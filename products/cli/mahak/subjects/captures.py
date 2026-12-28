@@ -19,7 +19,7 @@ from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.formats import Format
 from rasm.rasters.files.images import display_size, opened
 from rasm.rasters.files.photos import develop, SUFFIXES
-from rasm.records.faults import combined, Outcome
+from rasm.records.faults import Outcome
 from rasm.records.fields import Finite, Name, NonNegative, Positive
 from rasm.records.hashes import file_hash
 
@@ -280,7 +280,7 @@ def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None =
         case suffix if suffix in SUFFIXES:
             return file_hash(file).bind(developed)
         case _:
-            return combined(display_size(file), opened(file, lambda image: Ok(image.spec()))).map(still)
+            return display_size(file).bind(lambda size: opened(file, lambda image: Ok(still(size, image.spec()))))
 
 
 def _instrument(make: str, model: str, /) -> str:

@@ -22,13 +22,14 @@ from rasm.mahak.views.lights import Light
 from rasm.mahak.views.shots import Channel
 from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.photos import SUFFIXES
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
 from rasm.records.fields import Positive
 from rasm.records.files import nearest_folder, read_bytes
 from rasm.records.names import words
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+LIST: Final = "comparisons.json"
 MANIFEST: Final = "captures.json"
 PICTURES: Final = STILLS | SUFFIXES | Clip.suffixes
 
@@ -56,7 +57,7 @@ class Row(Document, frozen=True, kw_only=True, omit_defaults=True, forbid_unknow
 class Subject(msgspec.Struct, frozen=True, kw_only=True):
     """One thing to compare, with the names a judge may give it and what it stands beside.
 
-    `word` names it again on the command line. `medium` is None where neither it nor the caller states one.
+    `word` names it again on the command line, from any folder and from the home of any machine. `medium` is None where neither it nor the caller states one.
     `reference` is the word of what it stands beside, its path starting at `folder`, and `width` the meters its row
     states for both. `families` are the names that count as recognizing it.
     """
@@ -149,11 +150,11 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
             case Error() as refused, _:
                 return (refused,)
             case Ok(path), _ if path.is_file() and path.suffix.lower() not in PICTURES:
-                return _read(self, path, str(path), said)
+                return _read(self, path, _spelled(path), said)
             case Ok(path), _:
                 match measure(said):
                     case Ok(width):
-                        sized, whole = msgspec.structs.replace(self, width=width or self.width), f"{path}#{said}" if said else str(path)
+                        sized, whole = msgspec.structs.replace(self, width=width or self.width), f"{_spelled(path)}#{said}" if said else _spelled(path)
                         return _folder(sized, path, whole) if path.is_dir() else (_captured(sized, Captures(captures=(Capture(file=path.name),)), path, whole),)
                     case Error() as refused:
                         return (refused,)
@@ -175,7 +176,7 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
             case None, "":
                 return Ok(None)
             case None, named:
-                return msgspec.structs.replace(beside, folder=subject.folder).subject(named)
+                return msgspec.structs.replace(beside, folder=subject.folder).subject(named).map_error(partial(_owned, subject.name))
 
     def _placed(self, place: str, /) -> Outcome[Path]:
         """Finds a file or folder by its path, or a folder by its title in the library."""
@@ -201,11 +202,13 @@ class Catalog(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _folder(catalog: Catalog, folder: Path, word: str, /) -> tuple[Outcome[Subject], ...]:
-    """Reads a folder as one thing: what its manifest states, the maps of a surface or every picture it holds. A folder without pictures stands for the only folder in it, or for the lists below it."""
-    entries, manifest = tuple(entry for entry in folder.iterdir() if not entry.name.startswith(".")), folder / MANIFEST
+    """Reads a folder as the list it holds, or as one thing: what its manifest states, the maps of a surface or every picture it holds. A folder without pictures stands for the only folder in it, or for the lists below it."""
+    entries, listed, manifest = tuple(entry for entry in folder.iterdir() if not entry.name.startswith(".")), folder / LIST, folder / MANIFEST
     files, inner = _pictures(entries), tuple(filter(Path.is_dir, entries))
     maps = tuple(file for file in files if file.suffix.lower() in STILLS and "preview" not in words(file.stem.casefold()))
     match files, inner:
+        case _ if listed.is_file():
+            return _read(catalog, listed, _spelled(listed), "")
         case _ if manifest.is_file():
             return _read(catalog, manifest, word, "")
         case (_, *_), _ if Maps.recognized(maps):
@@ -218,7 +221,7 @@ def _folder(catalog: Catalog, folder: Path, word: str, /) -> tuple[Outcome[Subje
         case _:
             kinds = ", ".join(sorted({entry.suffix.lower() for entry in entries if entry.suffix}))
             nothing = Error(Fault.of(Reason.ABSENT, folder, f"It has {kinds}" if kinds else None, member="picture, clip, map set, manifest or list this reads"))
-            return tuple(chain.from_iterable(_read(catalog, file, str(file), "") for file in sorted(folder.rglob("*.json")))) or (nothing,)
+            return tuple(chain.from_iterable(_read(catalog, file, _spelled(file), "") for file in sorted(folder.rglob(LIST)) or sorted(folder.rglob("*.json")))) or (nothing,)
 
 
 def _read(catalog: Catalog, path: Path, word: str, chosen: str, /) -> tuple[Outcome[Subject], ...]:
@@ -233,7 +236,7 @@ def _read(catalog: Catalog, path: Path, word: str, chosen: str, /) -> tuple[Outc
 
 
 def _stated(catalog: Catalog, raw: bytes, path: Path, word: str, chosen: str, /) -> tuple[Outcome[Subject], ...]:
-    """Reads JSON as a list of rows, whose file is named by the word a stranger calls them, one row or design, or a manifest."""
+    """Reads JSON as a list of rows, whose file, or whose folder for a `comparisons.json`, is named by the word a stranger calls them, one row or design, or a manifest."""
     near = msgspec.structs.replace(catalog, folder=path.parent)
     try:
         match msgspec.json.decode(raw):
@@ -249,11 +252,11 @@ def _stated(catalog: Catalog, raw: bytes, path: Path, word: str, chosen: str, /)
     except msgspec.DecodeError as error:
         return (Error(Fault.of(Reason.INVALID, path, error)),)
     names = tuple(row.name or Path(row.candidate.partition("#")[0]).stem or f"{at}" for at, row in enumerate(rows, 1))
-    repeated = tuple(name for name, count in Counter(names).items() if count > 1)
-    picked = tuple((name, msgspec.structs.replace(row, families=row.families | {path.stem})) for name, row in zip(names, rows, strict=True) if chosen in {"", name})
+    repeated, title = tuple(name for name, count in Counter(names).items() if count > 1), path.parent.name if path.name == LIST else path.stem
+    picked = tuple((name, msgspec.structs.replace(row, families=row.families | {title})) for name, row in zip(names, rows, strict=True) if chosen in {"", name})
     return (
         *(Error(Fault.of(Reason.INVALID, path, f"{names.count(name)} rows are named {name}")) for name in repeated),
-        *(_row(near, row, f"{path.stem}/{name}", f"{word}#{name}") for name, row in picked if name not in repeated),
+        *(_row(near, row, f"{title}/{name}", f"{word}#{name}").map_error(partial(_owned, f"{title}/{name}")) for name, row in picked if name not in repeated),
     ) or (Error(Fault.of(Reason.ABSENT, path, f"Close: {', '.join(close)}" if (close := get_close_matches(chosen, names)) else None, member=chosen or "row")),)
 
 
@@ -266,7 +269,7 @@ def _row(catalog: Catalog, row: Row, name: str, word: str, /) -> Outcome[Subject
         case (), str(candidate) if candidate:
             subject = msgspec.structs.replace(catalog, medium=row.medium or catalog.medium, width=row.width or catalog.width).subject(candidate)
         case _:
-            return Error(Fault.of(Reason.UNMET, name, member="either a candidate or the stages of a design"))
+            return Error(Fault.of(Reason.UNMET, "the row", member="either a candidate or the stages of a design"))
     return subject.map(
         lambda held: msgspec.structs.replace(
             held,
@@ -287,7 +290,7 @@ def _row(catalog: Catalog, row: Row, name: str, word: str, /) -> Outcome[Subject
 
 def _captured(catalog: Catalog, held: Captures, path: Path, word: str, /) -> Outcome[Subject]:
     """Completes a manifest by what the names and headers of its pictures say, loose pictures being a manifest that says nothing."""
-    folder, name = path if path.is_dir() else path.parent, held.name or str(path)
+    folder, name = path if path.is_dir() else path.parent, held.name or f"{path.parent.name}/{path.name}"
 
     def subject(readings: tuple[Reading, ...], /) -> Subject:
         rows = metered(readings)
@@ -300,7 +303,7 @@ def _captured(catalog: Catalog, held: Captures, path: Path, word: str, /) -> Out
             provenance=msgspec.structs.replace(
                 origin,
                 specimen=origin.specimen or name,
-                input=origin.input or str(path),
+                input=origin.input or f"{path.parent.name}/{path.name}",
                 settings={**origin.settings, **({"exposures": f"metered, with {', '.join(aside)} set aside"} if aside else {})},
             ),
             captures=tuple(row[0].capture for row in rows),
@@ -373,6 +376,18 @@ def measure(text: str, /) -> Outcome[float | Ruler | None]:
             return catch(Ruler, exception=ValueError)(ends=((left, top), (right, bottom)), meters=float(between)).map_error(partial(Fault.of, Reason.INVALID, f"#{text}"))
         case _:
             return Error(Fault.of(Reason.OUTSIDE, "#", text, member="0.8 for meters across, 600dpi for a scan or 812,1040,3120,1052=0.3 for two pixels and the meters between them"))
+
+
+def _spelled(path: Path, /) -> str:
+    """Spells a path from the home folder where it lies below it, so another machine finds it too."""
+    home = Path.home().resolve()
+    return f"~/{path.relative_to(home)}" if path.is_relative_to(home) else str(path)
+
+
+def _owned(name: str, faults: Faults, /) -> Faults:
+    """Says which subject some faults keep out."""
+    first, *rest = (msgspec.structs.replace(fault, subject=f"{name}: {fault.subject}") for fault in faults)
+    return first, *rest
 
 
 def _pictures(files: Iterable[Path], /) -> tuple[Path, ...]:

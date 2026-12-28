@@ -52,7 +52,7 @@ class Maps(msgspec.Struct, frozen=True, kw_only=True):
             wide, high = stated.size_m or (stated.width_m, None)
             across = (width.width(columns) if isinstance(width, Ruler) else width) or wide
             share = 1.0 if across is None or wide is None else across / wide
-            held = stated.provenance or Provenance(route=Route.MAPS, input=str(folder))
+            held = stated.provenance or Provenance(route=Route.MAPS, input=f"{folder.parent.name}/{folder.name}")
             origin = msgspec.structs.replace(held, route=Route.MAPS) if held.route.recorded else held
             differs = {} if math.isclose(share, 1.0, rel_tol=0.01) else {"width": f"{across:g} m stated, {wide:g} m by its supplier"}
             return cls(
