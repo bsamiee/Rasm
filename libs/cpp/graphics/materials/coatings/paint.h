@@ -75,7 +75,7 @@ typedef struct SUBJECT(color) material_pigmentation {
 #ifdef __METAL_VERSION__
     auto dispersed(const float ior) const -> Pigment;
     auto dissolved(const float reduction = 0.0F) const -> Pigment;
-    auto mixture(const float ior, const Dual<2> thickness) const -> Film_mixture;
+    auto mixture(const float ior, const Dual<2> thickness) const -> struct Film_mixture;
 #endif
 } material_pigmentation;
 
