@@ -282,7 +282,8 @@ extension PassGraph {
 
     internal mutating func cut(_ picture: any MTLTexture, to region: MTLRegion) throws(RenderingError) -> any MTLTexture {
         let (first, size) = (SIMD2(region.origin.x, region.origin.y), SIMD2(region.size.width, region.size.height))
-        try RenderingError.require(first.min() >= 0 && size.min() > 0 && all(first &+ size .<= SIMD2(picture.width, picture.height)), .region)
+        let (end, whole) = (first &+ size, SIMD2(picture.width, picture.height))
+        try RenderingError.require(first.min() >= 0 && size.min() > 0 && all(end .<= whole), .region)
         let target = try effectTexture(like: picture, size: size, label: "Effects.Picture", usage: .shaderRead)
         try encode(.copy(from: picture, region: region, to: target))
         return target

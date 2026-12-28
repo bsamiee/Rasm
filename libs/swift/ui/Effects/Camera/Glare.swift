@@ -85,7 +85,8 @@ internal import SwiftUI
     }
 
     public func reach(in frame: EffectFrame) throws(RenderingError) -> PictureWindows.Reach {
-        let read: [imaging_glare_role] = [.scene] + Array(fields.keys) + (frame.held == nil ? [] : [.far])
+        let light: [imaging_glare_role] = frame.held == nil ? [.scene] : [.scene, .far]
+        let read: [imaging_glare_role] = light + Array(fields.keys)
         return try plan(in: frame, size: frame.pixels, halved: frame.held?.halvings ?? 0, reading: .expected(read)).reach
     }
 

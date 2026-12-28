@@ -9,7 +9,10 @@ struct EffectClock: Equatable, Sendable {
 
     var isRunning: Bool { resumed != nil }
 
-    func time(at moment: @autoclosure () -> Double) -> Double { held ?? elapsed + (resumed.map { start in max(0, max(moment(), boundary) - start) } ?? 0) }
+    func time(at moment: @autoclosure () -> Double) -> Double {
+        let running: Double = resumed.map { start in max(0, max(moment(), boundary) - start) } ?? 0
+        return held ?? elapsed + running
+    }
 
     func moment(of time: Double) -> Double? { resumed.map { start in start + time - elapsed } }
 

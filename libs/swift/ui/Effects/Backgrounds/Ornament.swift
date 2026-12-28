@@ -123,7 +123,8 @@ extension Ornament {
         let spreading = unsafe field_touches(
             touches: .init(), basis: .site, clock: 0, speed: tilesPerSecond * side, wavelength: 0, attack: max(attack, 0), decay: max(decay, 0.0001), fading: 0, glow: 0,
             facets: UInt32(clamping: facets), reserved: 0)
-        return Following(Field(unsafe spreading, .rows(touches, at: \.touches), .field(.value(0), at: \.clock)), at: [.init(0, resting), .init(1, 1 + resting)], blend: .linear)
+        let rings = unsafe Field(spreading, .rows(touches, at: \.touches), .field(.value(0), at: \.clock))
+        return Following(rings, at: [.init(0, resting), .init(1, 1 + resting)], blend: .linear)
     }
 
     private func window(of pulse: Pulse, in frame: EffectFrame) -> Range<Double>? {
