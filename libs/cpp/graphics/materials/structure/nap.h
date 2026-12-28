@@ -20,7 +20,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_tuft_strands = 1024, material_tuft_window = 32, material_tuft_visits = 5120, material_tuft_layers = 4 };
+enum { material_tuft_strands = 1024, material_tuft_window = 32, material_tuft_visits = 4096, material_tuft_layers = 4 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
