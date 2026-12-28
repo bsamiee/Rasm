@@ -17,6 +17,7 @@
 #include <limits>
 #include <numbers>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -214,16 +215,24 @@ auto drawn(const Study& study) -> Drawn {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Edges join across a seam of vertices, and a drawn line marks an edge or stands alone", "[viewport]") {
+TEST_CASE("Edges join across a seam of vertices, one inside a flat face comes last, and a drawn line marks an edge or stands alone", "[viewport]") {
     const Solid square{
         .positions = {{.x = 0, .y = 0, .z = 0}, {.x = 1, .y = 0, .z = 0}, {.x = 1, .y = 1, .z = 0}, {.x = 1, .y = 1, .z = 0}, {.x = 0, .y = 1, .z = 0}, {.x = -0.0F, .y = 0, .z = 0}},
         .triangles = {0, 1, 2, 5, 3, 4}
     };
-    const auto net = Net::of(square, std::array{3U, 5U, 1U, 4U});
+    const auto edges_of = [](const Net& found) static {
+        return found.edges
+               | std::views::transform([](const viewport_edge& edge) static { return std::array{edge.ends[0], edge.ends[1], edge.faces[0], edge.faces[1]}; })
+               | std::ranges::to<std::vector>();
+    };
     constexpr std::uint32_t none = viewport_none;
-    const auto edges =
-        net.edges | std::views::transform([](const viewport_edge& edge) static { return std::array{edge.ends[0], edge.ends[1], edge.faces[0], edge.faces[1]}; }) | std::ranges::to<std::vector>();
-    CHECK(edges == std::vector<std::array<std::uint32_t, 4>>{{0, 1, 0, none}, {0, 2, 0, 1}, {0, 4, 1, none}, {1, 2, 0, none}, {1, 4, none, none}, {2, 4, 1, none}});
+    const auto plain = Net::of(square);
+    CHECK(plain.drawn == 4U);
+    CHECK(edges_of(plain) == std::vector<std::array<std::uint32_t, 4>>{{0, 1, 0, none}, {0, 4, 1, none}, {1, 2, 0, none}, {2, 4, 1, none}, {0, 2, 0, 1}});
+    CHECK(plain.sides == std::vector<std::uint32_t>{0, 2, 4, 4, 3, 1});
+    const auto net = Net::of(square, std::array{3U, 5U, 1U, 4U});
+    CHECK(net.drawn == 6U);
+    CHECK(edges_of(net) == std::vector<std::array<std::uint32_t, 4>>{{0, 1, 0, none}, {0, 2, 0, 1}, {0, 4, 1, none}, {1, 2, 0, none}, {1, 4, none, none}, {2, 4, 1, none}});
     CHECK(net.sides == std::vector<std::uint32_t>{0, 3, 1, 1, 5, 2});
     CHECK(net.marks == std::vector<std::uint32_t>{0, 1, 0, 0, 1, 0});
 }
@@ -270,7 +279,7 @@ TEST_CASE("A box draws its outline as one closed line and its other folds one by
     });
 }
 
-TEST_CASE("A section keeps of each line what it leaves, and draws its cut around the solid", "[gpu][viewport]") {
+TEST_CASE("A section keeps of each line what it leaves, and draws its cut around the solid in one line, across faces that lie in one plane", "[gpu][viewport]") {
     struct Opened {
         std::string name;
         std::vector<viewport_plane> planes;
@@ -293,6 +302,9 @@ TEST_CASE("A section keeps of each line what it leaves, and draws its cut around
             .notched = subject.notched,
             .mirror = mirror});
     CAPTURE(subject.name, mirror);
+    const auto cuts =
+        result.segments | std::views::filter([](const viewport_segment& segment) static { return segment.pen == 0U; }) | std::views::transform(&viewport_segment::chain) | std::ranges::to<std::set>();
+    CHECK(cuts.size() == 1U);
     CHECK_THAT(result.length(1U, 0U), Catch::Matchers::WithinAbs(subject.cut, 2e-3));
     CHECK(result.length(2U, 0U) == 0.0F);
     CHECK_THAT(result.length(1U, 1U), Catch::Matchers::WithinAbs(subject.left[0], 2e-3));
