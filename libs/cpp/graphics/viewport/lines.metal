@@ -407,9 +407,9 @@ static inline auto station_values(const float distance, const viewport_line_samp
     const uint number [[thread_position_in_grid]]) {
     const auto joined = [&] {
         const device viewport_segment& segment = segments[number];
-        each(Steps<2U>(segment.level == viewport_none ? 2U : 0U), [&](const uint end) {
+        const auto join = [&](const uint end) {
             const auto met = [&] {
-                const uint key = junction_key(segment, topologies[segment.body], lines, segment.ends[end]);
+                const uint key = junction_key(segment, topologies[segment.body], lines, end);
                 const uint row = junction_of(key, last, [&](const uint at) {
                     uint held = 0U;
                     return metal::atomic_compare_exchange_weak_explicit(&junctions[at].key, &held, key, metal::memory_order_relaxed, metal::memory_order_relaxed) ? key : held;
@@ -420,10 +420,13 @@ static inline auto station_values(const float distance, const viewport_line_samp
                 };
                 row != viewport_none ? added() : void();
             };
-            (segment.ends[end] & viewport_turning) == 0U ? met() : void();
-        });
+            (end & viewport_turning) == 0U ? met() : void();
+        };
+        join(segment.ends[0]);
+        join(segment.ends[1]);
     };
-    number < count ? joined() : void();
+    const bool edge = number < count && segments[number].level == viewport_none;
+    edge ? joined() : void();
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_links(device Chain_link* const links [[buffer(0)]],
