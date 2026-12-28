@@ -217,7 +217,7 @@ def _resolved(source: Source, substituted: Callable[[str, Form], tuple[str, ...]
     own = source.key(code, shaped)
     if own in source.named:
         return (own,)
-    if shaped and (held := substituted(source.key(code), shaped)):
+    if shaped is not None and (held := substituted(source.key(code), shaped)):
         return held
     match unicodedata.decomposition(chr(code)).split():
         case [tag, head, *rest] if tag[1:5] in Form:

@@ -150,7 +150,7 @@ class Glyph(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     @property
     def seats(self) -> tuple[Anchor, ...]:
-        """Points the classes of marks of the original sit at that `top` and `bottom` do not hold, those of parts among them."""
+        """Points for the classes of marks of the original that `top` and `bottom` do not hold, those of parts among them."""
         return tuple(anchor for anchor in self.anchors if anchor.name.startswith(SEAT_ANCHOR))
 
 

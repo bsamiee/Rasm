@@ -3,9 +3,8 @@
 lazy from collections import Counter, deque
 lazy from collections.abc import Callable, Container, Iterable, Iterator, Mapping, Sequence
 lazy import copy
-lazy from functools import cache, partial
+lazy from functools import cache, partial, reduce
 lazy from graphlib import CycleError, TopologicalSorter
-lazy from itertools import chain
 lazy import unicodedata
 
 import msgspec
@@ -14,7 +13,7 @@ lazy from fontTools.otlLib.builder import LOOKUP_FLAG_USE_MARK_FILTERING_SET
 lazy from fontTools.pens.filterPen import DecomposingFilterPen
 lazy from fontTools.ttLib import TTLibError
 lazy from fontTools.ttLib.tables.otBase import BaseTable
-lazy from fontTools.ttLib.tables.otTables import AlternateSubst, Coverage, CursivePos, LigatureSubst, MultipleSubst, SingleSubst
+lazy from fontTools.ttLib.tables.otTables import AlternateSubst, Coverage, LigatureSubst, MultipleSubst, SingleSubst
 lazy from fontTools.unicodedata import script_extension
 lazy import numpy
 lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PREFIX
@@ -27,6 +26,24 @@ lazy from rasm.fonts.sources.names import Form, GlyphName
 lazy from rasm.fonts.sources.outlines import Outline
 lazy from rasm.records.faults import Fault, Outcome, Reason
 lazy from rasm.records.iterables import grouped, reachable
+
+# --- [TYPES] ----------------------------------------------------------------------------
+
+
+class _Attachment(msgspec.Struct, frozen=True, kw_only=True):
+    """Class of marks with the point of each, and the point on every letter they sit on, by the letter and the suffix of a ligature's component."""
+
+    marks: dict[str, tuple[int, int]]
+    letters: dict[tuple[str, str], tuple[int, int]]
+
+    def differs(self, other: _Attachment, /) -> bool:
+        """Whether another class holds another point for one of its marks or letters."""
+        return any(other.marks.get(mark, point) != point for mark, point in self.marks.items()) or any(other.letters.get(letter, point) != point for letter, point in self.letters.items())
+
+    def meets(self, other: _Attachment, /) -> bool:
+        """Whether another class sets one of its marks on one of its letters."""
+        return not self.marks.keys().isdisjoint(other.marks) and not self.letters.keys().isdisjoint(other.letters)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -372,32 +389,47 @@ def _kerned(subs: tuple[BaseTable, ...], texts: Mapping[str, str], /) -> tuple[f
 
 
 def _placed(subs: Sequence[BaseTable], named: Mapping[str, GlyphName], /) -> Iterator[tuple[str, Anchor]]:
-    """Anchors of glyphs in the order subtables take effect: the points one joining letter meets the next at, and one for each class of marks. The class of each side on the most letters is `top` or `bottom` to its marks a character names, and every other a name of its own."""
-    yield from (
-        (letter, Anchor(name=label, x=point.XCoordinate, y=point.YCoordinate))
-        for sub in subs
-        if isinstance(sub, CursivePos)
-        for letter, joint in zip(sub.Coverage.glyphs, sub.EntryExitRecord, strict=True)
-        for label, point in (("entry", joint.EntryAnchor), ("exit", joint.ExitAnchor))
-        if point
-    )
-    coded = {glyph: Side.of(name.codes[0]) for glyph, name in named.items() if name.codes}
-    groups = tuple((next((side for side, _ in Counter(coded[mark] for mark in marks if mark in coded).most_common(1)), None), marks, letters) for marks, letters in _mark_classes(subs))
-    widest = {side: max((place for place, (held, _, _) in enumerate(groups) if held is side), key=lambda place: len(groups[place][2])) for side, _, _ in groups if side}
-    yield from (
-        (glyph, Anchor(name=name, x=point.XCoordinate, y=point.YCoordinate))
-        for place, (side, marks, letters) in enumerate(groups)
-        for own in (f"{SEAT_ANCHOR}{place:04}{side or ''}",)
-        for labels in ({mark: side if side and widest[side] == place and mark in coded else own for mark in marks if mark in named},)
-        for glyph, name, point in chain(
-            ((mark, f"{MARK_PREFIX}{label}", marks[mark]) for mark, label in labels.items()),
-            ((letter, f"{label}{part}", point) for (letter, part), point in letters.items() for label in dict.fromkeys(labels.values())),
-        )
-    )
+    """Names the anchors of glyphs: classes of marks of one side that agree on every point `top` or `bottom` for the marks a character names, any other by a name of its own, as every class for the marks no character names.
+
+    Yields:
+        A glyph with the point it meets the next letter at, or one a class of marks attaches at, in the order subtables take effect.
+    """
+    for sub in subs:
+        match sub:
+            case BaseTable(Coverage=Coverage(glyphs=letters), EntryExitRecord=joints):
+                yield from (
+                    (str(letter), Anchor(name=label, x=point.XCoordinate, y=point.YCoordinate))
+                    for letter, joint in zip(letters, joints, strict=True)
+                    for label, point in (("entry", joint.EntryAnchor), ("exit", joint.ExitAnchor))
+                    if point
+                )
+            case _:
+                pass
+    coded, classes = {glyph: Side.of(name.codes[0]) for glyph, name in named.items() if name.codes}, tuple(_mark_classes(subs))
+    sides = tuple(next((side for side, _ in Counter(coded[mark] for mark in held.marks if mark in coded).most_common(1)), None) for held in classes)
+
+    def agreeing(side: Side, /) -> frozenset[int]:
+        """Classes of a side that hold one point for each mark and letter, from the last to take effect, where no class that holds another sets one of those marks on one of those letters."""
+
+        def joined(held: tuple[frozenset[int], _Attachment], place: int, /) -> tuple[frozenset[int], _Attachment]:
+            places, whole = held
+            one = classes[place]
+            grown = _Attachment(marks=whole.marks | {mark: point for mark, point in one.marks.items() if mark in coded}, letters=whole.letters | one.letters)
+            return held if one.differs(whole) or any(other.meets(grown) and other.differs(grown) for other in classes) else (places | {place}, grown)
+
+        places, _ = reduce(joined, (place for place in reversed(range(len(classes))) if sides[place] is side), (frozenset[int](), _Attachment(marks={}, letters={})))
+        return places
+
+    shared = {place: side for side in Side for place in agreeing(side)}
+    for place, held in enumerate(classes):
+        own = f"{SEAT_ANCHOR}{place:04}{'' if (side := sides[place]) is None else side}"
+        labels = {mark: shared.get(place, own) if mark in coded else own for mark in held.marks if mark in named}
+        yield from ((mark, Anchor(name=f"{MARK_PREFIX}{label}", x=x, y=y)) for mark, label in labels.items() for x, y in (held.marks[mark],))
+        yield from ((letter, Anchor(name=f"{label}{part}", x=x, y=y)) for (letter, part), (x, y) in held.letters.items() for label in dict.fromkeys(labels.values()))
 
 
-def _mark_classes(subs: Iterable[BaseTable], /) -> Iterator[tuple[dict[str, BaseTable], dict[tuple[str, str], BaseTable]]]:
-    """Points of the marks of each class subtables attach, and of the letters they sit on by letter and the suffix of a ligature's component."""
+def _mark_classes(subs: Iterable[BaseTable], /) -> Iterator[_Attachment]:
+    """Classes of marks subtables attach."""
     for sub in subs:
         match sub:
             case BaseTable(MarkCoverage=Coverage(glyphs=marks), MarkArray=BaseTable(MarkRecord=records), BaseCoverage=Coverage(glyphs=letters), BaseArray=BaseTable(BaseRecord=rows)):
@@ -411,7 +443,10 @@ def _mark_classes(subs: Iterable[BaseTable], /) -> Iterator[tuple[dict[str, Base
             case _:
                 continue
         yield from (
-            ({mark: record.MarkAnchor for mark, record in zip(marks, records, strict=True) if record.Class == klass}, {(letter, part): points[klass] for letter, part, points in held if points[klass]})
+            _Attachment(
+                marks={str(mark): (record.MarkAnchor.XCoordinate, record.MarkAnchor.YCoordinate) for mark, record in zip(marks, records, strict=True) if record.Class == klass},
+                letters={(str(letter), part): (point.XCoordinate, point.YCoordinate) for letter, part, points in held if (point := points[klass])},
+            )
             for klass in sorted({record.Class for record in records})
         )
 

@@ -417,9 +417,14 @@ def _joins(subject: _Subject, /) -> Iterable[_Breach]:
             (float((1 - numpy.prod(1 - shares, axis=0)).sum()) * unit * unit / whole, " ".join(name for name, _ in parts))
             for column in Box(xmin=left * unit, ymin=bottom * unit, xmax=right * unit, ymax=top * unit).strips(right - left)
             for frame in (shapely.box(*msgspec.structs.astuple(column)),)
-            if len(parts := tuple((name, part) for name, region, extent in line if extent & column and (part := region.intersection(frame)).area)) > 1
+            if len(parts := tuple((name, part) for name, region, extent in line if extent & column and (part := shapely.intersection(region, frame)).area)) > 1
             if (whole := shapely.union_all([part for _, part in parts]).area)
-            for shares in (shapely.area(shapely.intersection(numpy.array([part for _, part in parts])[:, None], shapely.box(column.xmin, rows, column.xmax, rows + unit))) / (unit * unit),)
+            for shares in (
+                shapely.area(
+                    shapely.intersection(numpy.array([part for _, part in parts])[:, None], shapely.box(numpy.full_like(rows, column.xmin), rows, numpy.full_like(rows, column.xmax), rows + unit))
+                )
+                / (unit * unit),
+            )
         )
 
     return (
