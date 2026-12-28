@@ -41,10 +41,17 @@ struct Operation_stage {
     id<MTLDevice> _Nullable device = MTLCreateSystemDefaultDevice();
     id<MTL4CommandQueue> _Nullable queue = [device newMTL4CommandQueue];
     std::unique_ptr<graphics_session, std::constant_wrapper<graphics_session_close>> session{};
+    std::unique_ptr<graphics_shaders, std::constant_wrapper<graphics_shaders_destroy>> shaders{};
 
     Operation_stage(std::uint32_t width, std::uint32_t height)
         : size{.width = width, .height = height} {
         REQUIRE(graphics_session_open(queue, nullptr, std::out_ptr(session), nullptr) == scheduling_status_done);
+    }
+
+    Operation_stage(std::uint32_t width, std::uint32_t height, const char* _Nonnull library)
+        : Operation_stage{width, height} {
+        const scheduling_shaders source{.path = library, .bytes = nullptr, .size = 0U};
+        REQUIRE(graphics_shaders_create(session.get(), &source, std::out_ptr(shaders), nullptr) == scheduling_status_done);
     }
 
     // --- [RESOURCES]
@@ -96,6 +103,7 @@ struct Operation_stage {
         const graphics_operation operation{
             .planner = reinterpret_cast<scheduling_planner>(planner),
             .record = &record,
+            .shaders = shaders.get(),
             .request = {.width = size.width, .height = size.height, .held = held, .wanted = 1ULL << result.role},
             .resources = resources.data(),
             .resource_count = resources.size()
