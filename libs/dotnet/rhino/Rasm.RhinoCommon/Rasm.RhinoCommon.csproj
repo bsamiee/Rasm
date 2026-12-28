@@ -48,9 +48,11 @@
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
         <ProjectReference Include="../../geometry/Rasm.Geometry.Meshes/Rasm.Geometry.Meshes.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Materials/Rasm.Materials.csproj" />
+        <ProjectReference Include="../../graphics/Rasm.Materials.Meshes/Rasm.Materials.Meshes.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />

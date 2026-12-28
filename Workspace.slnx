@@ -26,6 +26,7 @@
     <Folder Name="/libs/dotnet/graphics/">
         <Project Path="libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
+        <Project Path="libs/dotnet/graphics/Rasm.Materials.Meshes/Rasm.Materials.Meshes.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.csproj" />
         <Project Path="libs/dotnet/graphics/Rasm.Metal.Denoising/Rasm.Metal.Denoising.csproj" />

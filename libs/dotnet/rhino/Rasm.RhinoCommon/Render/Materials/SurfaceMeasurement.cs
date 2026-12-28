@@ -1,7 +1,9 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Rasm.Geometry.Meshes;
 using Rasm.Materials;
+using Rasm.Materials.Meshes;
 using Rasm.Materials.Surroundings;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -24,6 +26,7 @@ public sealed record MeasuredObject(
     public void Dispose() => Mesh.Dispose();
 }
 
+[SupportedOSPlatform("macos")]
 public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures Measures) {
     private sealed record Wall(BoundedObject Body, Seq<ComponentIndex> Faces, UInt128 Alone, UInt128 Among);
 

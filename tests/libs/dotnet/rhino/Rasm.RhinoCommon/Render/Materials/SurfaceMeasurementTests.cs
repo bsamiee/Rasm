@@ -1,4 +1,6 @@
+using System.Runtime.Versioning;
 using Rasm.Materials;
+using Rasm.Materials.Meshes;
 using Rasm.Materials.Surroundings;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Units;
@@ -10,6 +12,7 @@ namespace Rasm.RhinoCommon.Tests.Render.Materials;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
+[SupportedOSPlatform("macos")]
 public sealed class SurfaceMeasurementTests {
     [Fact]
     public async Task ACanopyThatLeavesAWallChangesItsShelterAndKeepsItsEdges()

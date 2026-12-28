@@ -17,10 +17,11 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../Rasm.Geometry/Rasm.Geometry.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)meshes/*.h" Access="Public" LibraryPath="$(InterfaceLibrary)" />
+        <BindingHeader Include="$(NativeSources)meshes/*.h" Exclude="$(NativeSources)meshes/body.h" Access="Public" LibraryPath="$(InterfaceLibrary)" />
         <BindingRemap Include="MeshAxes" Declaration="metal_packed_float3x3" />
     </ItemGroup>
 </Project>

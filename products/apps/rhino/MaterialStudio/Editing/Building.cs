@@ -2,6 +2,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Materials;
+using Rasm.Materials.Meshes;
 using Rasm.Materials.Surroundings;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Documents.Events;
