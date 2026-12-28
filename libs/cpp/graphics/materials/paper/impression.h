@@ -21,53 +21,69 @@ typedef struct ROLE(finish, 0.1F) material_impression {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/surfaces/diffuse.h"
 #include "graphics/shading/surfaces/properties.h"
-#include "optics.h"
+#include "graphics/shading/surfaces/sheets.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto glowing_ink(const Ink_fluorescence glow, const metal_surface_properties under, const float share) -> metal_surface_properties {
+static inline auto glowing(const metal_surface_properties printed, const Ink_fluorescence glow, const float share) -> metal_surface_properties {
     constexpr uint samples = sizeof(glow.excitation.values) / sizeof(float);
     constexpr float half_height = 2.3548F;
-    const float3 moments = fold(Steps<samples>(), float3(0.0F), [&](const uint index, const float3 sum) {
-        const float length = glow.excitation.shortest + float(index) * glow.excitation.interval;
-        return sum + glow.excitation.values[index] * float3(1.0F, length, length * length);
-    });
-    const float center = moments.y / moments.x;
-    const float width = half_height * metal::sqrt(metal::max(moments.z / moments.x - center * center, 0.0F));
-    const float3 seen = sampled_bands(glow.emission).color();
-    const auto lit = with<&metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(
-        under, float4(safe_div(seen, float3(metal::max3(seen.x, seen.y, seen.z))), glow.efficiency), float2(center, width));
-    return moments.x * glow.efficiency > 0.0F ? phase_mixed(under, lit, share) : under;
+    const auto lit = [&] {
+        const float3 moments = fold(Steps<samples>(), float3(0.0F), [&](const uint index, const float3 sum) {
+            const float wave = glow.excitation.shortest + float(index) * glow.excitation.interval;
+            return sum + glow.excitation.values[index] * float3(1.0F, wave, wave * wave);
+        });
+        const float center = safe_div(moments.y, moments.x);
+        const float width = half_height * metal::sqrt(metal::max(safe_div(moments.z, moments.x) - center * center, 0.0F));
+        const float3 seen = metal::max(Band_spectrum::sampled(glow.emission).color(), 0.0F);
+        const float4 given(safe_div(seen, float3(metal::max3(seen.x, seen.y, seen.z))), glow.efficiency * float(moments.x > 0.0F));
+        return phase_mixed(printed, with<&metal_surface_properties::fluorescence, &metal_surface_properties::fluorescence_band>(printed, given, float2(center, width)), share);
+    };
+    return share * glow.efficiency * glow.excitation.interval * glow.emission.interval > 0.0F ? lit() : printed;
+}
+
+static inline auto metallized(const metal_surface_properties printed, const Ink_metal leaf, const float share) -> metal_surface_properties {
+    const auto flaked = [&] {
+        const float3 facing = metal::max(flakes_reflectance(leaf, 1.0F).color(), 0.0F);
+        const float3 along = metal::max(flakes_reflectance(leaf, least_binder_cosine).color(), 0.0F);
+        const float peak = leaf.titania > 0.0F ? metal::max3(facing.x, facing.y, facing.z) : 1.0F;
+        const float3 color = safe_div(facing, float3(peak));
+        const float3 edge = metal::mix(color, safe_div(along, float3(peak)), fresnel_schlick(conductor_edge_cosine, 0.0F)) / fresnel_schlick(conductor_edge_cosine, color);
+        const auto flakes = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
+            printed, float4(color, 1.0F), metal::clamp(edge, 0.0F, 1.1F), leaf.roughness);
+        return phase_mixed(printed, flakes, share * leaf.cover * peak);
+    };
+    return share * leaf.cover > 0.0F ? flaked() : printed;
 }
 
 inline auto material_impression::operator()(const Surface_state held) const -> Surface_state {
+    constexpr float yielding = 0.25F;
     const Ink_layer film = filmed(ink_layer(ink, thickness), 1.0F, load);
-    const float3 turned = film.reflected.color();
-    const float3 passed = metal::min(metal::sqrt(metal::max((film.passed * film.passed).color(), 0.0F)), 1.0F - turned);
+    const float3 turned = metal::saturate(film.reflected.color());
+    const float3 passed = metal::max(metal::min(metal::sqrt(metal::max((film.passed * film.passed).color(), 0.0F)), 1.0F - turned), FLT_MIN);
     const float soaked = soaking * held.pores.value;
-    const shading::Sheet bare = sheet_light(held.surface);
-    const shading::Sheet stained = (Sheet_body::of(bare) + Sheet_body{-metal::log(metal::max(passed, FLT_MIN)) * soaked, float3(0.0F)}).light();
-    const shading::Sheet left{turned * (1.0F - soaked), metal::powr(metal::max(passed, FLT_MIN), float3(1.0F - soaked))};
+    const shading::Sheet bare = shading::sheet_light(held.surface);
+    const shading::Sheet stained =
+        shading::layer_light(shading::layer_of(bare) + Pigment{Band_spectrum::reflecting(passed).mapped([&](const float4 band) { return -metal::log(metal::max(band, FLT_MIN)) * soaked; }), 0.0F});
+    const shading::Sheet left{turned * (1.0F - soaked), metal::powr(passed, float3(1.0F - soaked))};
     const shading::Sheet inked = behind != 0U ? laid_over(stained, left) : laid_over(left, stained);
-    const Dual<2> met = (reach > 0.0F ? coverage(-held.height - reach) : Dual<2>(1.0F)) * cover;
+    const auto reached = [&] {
+        const float soft = metal::sqrt(yielding * yielding * reach * reach + held.height.variance);
+        return normal_survival((held.height.without_unresolved_variance() + reach) * (-1.0F / soft));
+    };
+    const Dual<2> met = (reach > 0.0F && behind == 0U ? reached() : Dual<2>(1.0F)) * cover;
     const float seen = met.value * float(behind == 0U && thickness * load > 0.0F);
     const auto printed = with<&metal_surface_properties::roughness, &metal_surface_properties::anisotropy, &metal_surface_properties::fluorescence>(
-        lit_through(held.surface, bare * (1.0F - met.value) + inked * met.value),
+        shading::lit_through(held.surface, bare * (1.0F - met.value) + inked * met.value),
         metal::mix(held.surface.roughness, roughness, seen),
         held.surface.anisotropy * (1.0F - seen),
         held.surface.fluorescence * float4(float3(1.0F), metal::mix(1.0F, passed.b, seen)));
-
-    const float3 facing = flakes_reflectance(ink.metal, 1.0F).color();
-    const float peak = ink.metal.titania > 0.0F ? metal::max3(facing.x, facing.y, facing.z) : 1.0F;
-    const float3 along = metal::min(safe_div(flakes_reflectance(ink.metal, least_binder_cosine).color(), facing, float3(1.0F)), 1.1F);
-    const auto flakes =
-        with<&metal_surface_properties::conductor, &metal_surface_properties::edge>(dielectric_surface(float3(1.0F), ink.metal.roughness), float4(safe_div(facing, float3(peak)), 1.0F), along);
-    return held.with<&Surface_state::surface>(glowing_ink(ink.fluorescence, printed, seen))
-        .replaced(flakes, seen * ink.metal.cover * peak, held.constituent)
-        .raised(met * (behind != 0U ? bite : thickness * load * (1.0F - soaked) - bite));
+    const float rise = behind != 0U ? bite : thickness * load * (1.0F - soaked) - bite;
+    return held.with<&Surface_state::surface>(metallized(glowing(printed, ink.fluorescence, seen), ink.metal, seen)).raised(met * rise);
 }
 
 #endif

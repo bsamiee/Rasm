@@ -1,5 +1,6 @@
 internal import Effects
 internal import Foundation
+internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Observation
 internal import Rendering
@@ -35,7 +36,6 @@ internal import Rendering
         let device: ObjectIdentifier
         let shader: HUDShaderPass
         let pixelFormat: MTLPixelFormat
-        let reflects: Bool
     }
 
     static let shared = HUDPipelineRegistry()
@@ -46,8 +46,8 @@ internal import Rendering
     @ObservationIgnored private var entries: [Key: Entry] = [:]
     private(set) var revision = 0
 
-    func entry(for shader: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice, reflects: Bool = false) -> Entry {
-        let key = Key(device: ObjectIdentifier(device), shader: shader, pixelFormat: pixelFormat, reflects: reflects)
+    func entry(for shader: HUDShaderPass, pixelFormat: MTLPixelFormat, device: any MTLDevice) -> Entry {
+        let key = Key(device: ObjectIdentifier(device), shader: shader, pixelFormat: pixelFormat)
         return switch entries[key] {
         case .coolingDown(_, let failures, let deadline) where ContinuousClock.now >= deadline: compile(key, device: device, failedAttempts: failures)
         case let entry?: entry
@@ -76,7 +76,7 @@ internal import Rendering
                     return try await library.pipeline(
                         for: RenderRequest(
                             .vertex(key.shader.entryPoints.vertex), fragment: key.shader.entryPoints.fragment, attachments: [.init(key.pixelFormat, blend: .premultipliedAlpha)],
-                            constants: key.shader.functionConstants, reflects: key.reflects))
+                            constants: key.shader.functionConstants, reflects: false))
                 }
                 switch result {
                 case .success(let pipeline): entries[key] = .ready(pipeline)

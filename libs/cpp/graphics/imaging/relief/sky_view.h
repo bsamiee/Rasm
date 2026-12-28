@@ -45,19 +45,14 @@ static inline auto sky_view(const float2 slope, const uint slices, const Horizon
     return present(sky) ? float4(safe_normalize(bent), metal::saturate(sky.w)) : float4(0.0F, 0.0F, 1.0F, 1.0F);
 }
 
-static inline auto horizon_slope(const metal::texture2d<float, metal::access::sample> heights,
-    const Relief_domain domain,
-    const Relief_sky_view settings,
-    const float2 at,
-    const float height,
-    const float2 along,
-    const float tangent) -> float {
+template <typename Sampled>
+static inline auto horizon_slope(const Sampled sampled, const float2 texel_size, const Relief_sky_view settings, const float height, const float2 along, const float tangent) -> float {
     struct Horizon {
         float slope;
         float octave;
     };
 
-    const float2 direction = safe_div(along, float2(domain.texel_size));
+    const float2 direction = safe_div(along, texel_size);
     const float density = metal::length(direction);
     const float2 ray = safe_div(direction, float2(density));
     const float reach = metal::min(settings.radius * density, float(relief_side));
@@ -68,7 +63,7 @@ static inline auto horizon_slope(const metal::texture2d<float, metal::access::sa
     const float breadth = metal::log2(metal::max(M_LN2_F * pace, FLT_MIN));
     const auto steeper = [&](const Horizon held, const float octave, const float halvings) {
         const float distance = metal::fast::exp2(octave);
-        const float rise = domain_sample(heights, domain, at + distance * ray, metal::max(0.0F, octave + breadth - halvings)).r - height;
+        const float rise = sampled(distance * ray, metal::max(0.0F, octave + breadth - halvings)) - height;
         const float slope = rise * density / distance;
         return slope > held.slope ? Horizon{slope, octave} : held;
     };
@@ -79,6 +74,17 @@ static inline auto horizon_slope(const metal::texture2d<float, metal::access::sa
         const Horizon nearer = steeper(held, metal::max(held.octave - aside, 0.0F), halvings);
         return steeper(nearer, metal::min(held.octave + aside, farthest), halvings);
     }).slope;
+}
+
+static inline auto horizon_slope(const metal::texture2d<float, metal::access::sample> heights,
+    const Relief_domain domain,
+    const Relief_sky_view settings,
+    const float2 at,
+    const float height,
+    const float2 along,
+    const float tangent) -> float {
+    const auto sampled = [&](const float2 offset, const float level) { return domain_sample(heights, domain, at + offset, level).r; };
+    return horizon_slope(sampled, float2(domain.texel_size), settings, height, along, tangent);
 }
 
 static inline auto sky_view(const metal::texture2d<float, metal::access::sample> heights, const Relief_domain domain, const Relief_sky_view settings, const uint2 pixel) -> float4 {

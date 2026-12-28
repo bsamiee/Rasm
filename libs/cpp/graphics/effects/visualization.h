@@ -17,7 +17,6 @@ enum : uint32_t {
     shader_comparison_most_reach = 8U,
     shader_most_series_samples = 1U << 19U,
     shader_most_stroke_columns = 256U,
-    shader_most_terrain_lights = 32U,
     shader_most_convolution_steps = 32U,
     shader_convolution_tile = 256U,
     shader_most_glyph_bands = 255U,
@@ -33,7 +32,12 @@ enum : uint32_t {
 
 // --- [CHARTS]
 
-typedef enum shader_scatter_shape : uint32_t { shader_scatter_shape_disk, shader_scatter_shape_square, shader_scatter_shape_triangle, shader_scatter_shape_diamond } shader_scatter_shape;
+typedef enum __attribute__((enum_extensibility(closed))) shader_scatter_shape : uint32_t {
+    shader_scatter_shape_disk,
+    shader_scatter_shape_square,
+    shader_scatter_shape_triangle,
+    shader_scatter_shape_diamond
+} shader_scatter_shape;
 
 typedef struct shader_series_reduction {
     simd_uint2 samples;
@@ -132,7 +136,11 @@ typedef struct shader_treemap_style {
 
 // --- [RASTERS]
 
-typedef enum shader_comparison_mode : uint32_t { shader_comparison_mode_split, shader_comparison_mode_perceptual, shader_comparison_mode_signed_lightness } shader_comparison_mode;
+typedef enum __attribute__((enum_extensibility(closed))) shader_comparison_mode : uint32_t {
+    shader_comparison_mode_split,
+    shader_comparison_mode_perceptual,
+    shader_comparison_mode_signed_lightness
+} shader_comparison_mode;
 
 typedef struct shader_image_comparison {
     metal_packed_float3x2 alignment MEANING("Place in the first picture to place in the second, both from 0 to 1");
@@ -144,35 +152,6 @@ typedef struct shader_image_comparison {
     uint32_t reach PARAMETER(parameter_unit_one, 0U, shader_comparison_most_reach, "Texels around a pixel searched for the match of a shifted edge");
     uint32_t colors;
 } shader_image_comparison;
-
-typedef struct shader_heat_cells {
-    simd_float4 missing;
-    simd_float4 hatch;
-    simd_float2 domain;
-    float gap;
-    float corner_radius;
-    float smoothing;
-    uint32_t levels;
-    float hatch_pitch;
-    float hatch_angle;
-    float hatch_width;
-    float hatch_phase;
-    uint32_t colors;
-} shader_heat_cells;
-
-typedef struct shader_terrain_light {
-    packed_float3 toward;
-    float weight;
-} shader_terrain_light;
-
-typedef struct shader_hillshade {
-    simd_float2 rise MEANING("Exaggerated height over the size of a cell, across and down");
-    float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the shading over the plain ramp");
-    float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a slope facing away keeps");
-    float aspect PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight a light keeps on slopes that run across it");
-    uint32_t lights PARAMETER(parameter_unit_one, 0U, shader_most_terrain_lights, "Lights bound");
-    uint32_t colors;
-} shader_hillshade;
 
 typedef struct shader_convolution_field {
     float lowest MEANING("Length at the start of the ramp");
@@ -190,22 +169,6 @@ typedef struct shader_line_convolution {
     uint32_t axes MEANING("Whether a vector and its opposite mean the same");
     uint32_t colors;
 } shader_line_convolution;
-
-typedef struct shader_spectrogram_column {
-    uint32_t column;
-    uint32_t decibels;
-} shader_spectrogram_column;
-
-typedef struct shader_spectrogram {
-    float lowest MEANING("Decibels at the start of the ramp");
-    float span MEANING("Decibels from there to its end");
-    float first_bin MEANING("Bin at the bottom, its binary logarithm on a logarithmic axis");
-    float last_bin MEANING("Bin at the top, its binary logarithm on a logarithmic axis");
-    uint32_t head MEANING("Column written next");
-    uint32_t populated;
-    uint32_t logarithmic;
-    uint32_t colors;
-} shader_spectrogram;
 
 // --- [GLYPHS]
 
@@ -261,7 +224,7 @@ typedef struct shader_glyph_halo {
     float shoulder PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the radius after which it fades to nothing");
 } shader_glyph_halo;
 
-typedef enum shader_glyph_look : uint32_t { shader_glyph_look_solid, shader_glyph_look_neon, shader_glyph_look_ink } shader_glyph_look;
+typedef enum __attribute__((enum_extensibility(closed))) shader_glyph_look : uint32_t { shader_glyph_look_solid, shader_glyph_look_neon, shader_glyph_look_ink } shader_glyph_look;
 
 typedef struct shader_glyph_solid {
     simd_float4 face;
@@ -389,28 +352,6 @@ typedef struct shader_radial_gauge {
 
 // --- [STROKES]
 
-typedef struct shader_dry_media {
-    simd_float4 color;
-    simd_float2 page_origin;
-    float grain_size;
-    float pressure_curve;
-    float tilt_response;
-    float opacity;
-    float coarse_grain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the fine grain over the coarse");
-    float softness;
-    float grain_ratio MEANING("Fine grains to a coarse one, away from whole numbers so they never line up");
-    float tooth_grain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Grain left where a page gives its own height");
-    uint32_t seed;
-    uint32_t reserved;
-} shader_dry_media;
-
-typedef struct shader_dry_substrate {
-    simd_float2 origin;
-    simd_float2 size;
-    float lowest;
-    float span;
-} shader_dry_substrate;
-
 typedef struct shader_stroke_vertex {
     simd_float2 at;
     float radius;
@@ -429,8 +370,7 @@ typedef struct shader_stroke_track {
     simd_float2 size;
     simd_uint2 vertices;
     simd_float2 arrow MEANING("Half the width and half the length of the arrow, 0 for none");
-    simd_float2 tilt;
-    shader_dry_media medium;
+    simd_float2 tilt MEANING("Lean of the pen on the page, 1 where it lies flat");
     float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the length drawn");
     float spacing;
     float pulse_length MEANING("Pixels of a pulse, 0 for none");
@@ -438,14 +378,14 @@ typedef struct shader_stroke_track {
     float pulse_feather;
     float arrow_apex;
     float pressure_radius MEANING("Radius drawn at full pressure, 0 for even color");
-    uint32_t reserved;
+    uint32_t reserved[3];
 } shader_stroke_track;
 
 typedef struct shader_flow_emission {
     simd_float2 extent;
     simd_float2 lifetime;
     uint32_t seed;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
 } shader_flow_emission;
 
 typedef struct shader_flow_particle {
@@ -485,13 +425,8 @@ static_assert(sizeof(shader_scatter_style) == 80U && alignof(shader_scatter_styl
 static_assert(sizeof(shader_treemap_node) == 48U && alignof(shader_treemap_node) == 16U);
 static_assert(sizeof(shader_treemap_style) == 32U && alignof(shader_treemap_style) == 16U);
 static_assert(sizeof(shader_image_comparison) == 52U && alignof(shader_image_comparison) == 4U);
-static_assert(sizeof(shader_heat_cells) == 80U && alignof(shader_heat_cells) == 16U);
-static_assert(sizeof(shader_terrain_light) == 16U && alignof(shader_terrain_light) == 4U);
-static_assert(sizeof(shader_hillshade) == 32U && alignof(shader_hillshade) == 8U);
 static_assert(sizeof(shader_convolution_field) == 12U && alignof(shader_convolution_field) == 4U);
 static_assert(sizeof(shader_line_convolution) == 40U && alignof(shader_line_convolution) == 8U);
-static_assert(sizeof(shader_spectrogram_column) == 8U && alignof(shader_spectrogram_column) == 4U);
-static_assert(sizeof(shader_spectrogram) == 32U && alignof(shader_spectrogram) == 4U);
 static_assert(sizeof(shader_glyph_curve) == 36U && alignof(shader_glyph_curve) == 4U);
 static_assert(sizeof(shader_glyph_instance) == 144U && alignof(shader_glyph_instance) == 16U);
 static_assert(sizeof(shader_glyph_drawing) == 24U && alignof(shader_glyph_drawing) == 8U);
@@ -508,11 +443,9 @@ static_assert(sizeof(shader_reveal_slot) == 12U && alignof(shader_reveal_slot) =
 static_assert(sizeof(shader_glyph_reveal) == 36U && alignof(shader_glyph_reveal) == 4U);
 static_assert(sizeof(shader_group_reveal) == 20U && alignof(shader_group_reveal) == 4U);
 static_assert(sizeof(shader_radial_gauge) == 72U && alignof(shader_radial_gauge) == 8U);
-static_assert(sizeof(shader_dry_media) == 64U && alignof(shader_dry_media) == 16U);
-static_assert(sizeof(shader_dry_substrate) == 24U && alignof(shader_dry_substrate) == 8U);
 static_assert(sizeof(shader_stroke_vertex) == 16U && alignof(shader_stroke_vertex) == 8U);
 static_assert(sizeof(shader_stroke_piece) == 8U && alignof(shader_stroke_piece) == 4U);
-static_assert(sizeof(shader_stroke_track) == 176U && alignof(shader_stroke_track) == 16U);
+static_assert(sizeof(shader_stroke_track) == 112U && alignof(shader_stroke_track) == 16U);
 static_assert(sizeof(shader_flow_emission) == 24U && alignof(shader_flow_emission) == 8U);
 static_assert(sizeof(shader_flow_particle) == 32U && alignof(shader_flow_particle) == 8U);
 static_assert(sizeof(shader_flow_step) == 8U && alignof(shader_flow_step) == 4U);

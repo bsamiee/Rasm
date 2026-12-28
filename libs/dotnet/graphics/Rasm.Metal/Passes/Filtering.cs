@@ -127,7 +127,8 @@ internal static class Filtering {
                 from after in estimate.Colored
                 let denoised = residual.Estimate is Picture.Denoised
                 from fitted in IO.lift(Fault.Unless(!denoised || before == after, MetalReason.Mismatch, (before, after)))
-                from restored in target.Scope.Dispatch(denoised ? "denoise_residual" : "apply_residual",
+                from restored in target.Scope.Dispatch(
+                    Parameters.NoArguments.Called("imaging_residual_restored") with { Constants = [((int)InternalMetalTypes.residual_constant_denoised, denoised.Flag)] },
                     target.Destination, [target.Source, reference, estimate])
                 select restored),
             ImageFilter.Ghosts ghosts => Pass(target => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(ghosts.Parameters(), target.Destination, [target.Source, wide], ghosts.Count))),
@@ -136,7 +137,7 @@ internal static class Filtering {
             ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),
             ImageFilter.NoiseReduction noise => Pass(target => Restoration.Quieted(target, noise)),
             ImageFilter.DefectRepair defects => Pass(target => Restoration.Repaired(target, defects)),
-            ImageFilter.HoleFill fill => Pass(target => target.Scope.Image(fill.Holes).Bind(holes => Restoration.Filled(target, holes))),
+            ImageFilter.Repair repair => Pass(target => target.Read(repair.Holes).Bind(holes => Restoration.Filled(target, repair.Filling, holes))),
             ImageFilter.FringeRemoval fringes => Pass(target => Restoration.Defringed(target, fringes)),
             ImageFilter.FlickerRemoval flicker => Pass(target => Restoration.Steadied(target, flicker)),
             ImageFilter.Foreground foreground => Pass(target => Restoration.Parted(target, foreground)),

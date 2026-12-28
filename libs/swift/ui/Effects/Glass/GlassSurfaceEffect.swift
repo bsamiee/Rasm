@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Imaging
 internal import Interface
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -69,15 +70,15 @@ public enum GlassEffect: Sendable {
             return body.panel(record, in: frame.context, tint: tint, tintOpacity, rim: rimColor, rimOpacity)
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let radius = frame.context.reduceTransparency ? 0 : max(0, frost) / frame.context.pixelLength
             let backdrop: (any MTLTexture)? =
-                switch image {
-                case let image?: image
+                switch textures.picture {
+                case let picture?: picture
                 case nil: try frosted(source, radius: radius, context: frame.context, session: textures.session, into: &graph)
                 }
-            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: backdrop)
+            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph, levels: backdrop)
         }
 
         private func frosted(_ source: any MTLTexture, radius: CGFloat, context: EffectContext, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError) -> (any MTLTexture)?
@@ -204,7 +205,7 @@ extension metal_lens_glass {
 }
 
 extension metal_refractive_index {
-    fileprivate func index(at wavelength: Float) -> Float {
+    internal func index(at wavelength: Float) -> Float {
         let squared = wavelength * wavelength
         let strengths = SIMD4(strengths.x, strengths.y, strengths.z, strengths.w)
         let resonances = SIMD4(resonances.x, resonances.y, resonances.z, resonances.w)

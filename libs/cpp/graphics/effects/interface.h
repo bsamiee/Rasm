@@ -7,32 +7,16 @@
 #include <stdint.h>
 #endif
 
+#include "graphics/effects/layers/regions.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "illumination.h"
-#include "layers/regions.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { shader_orb_steps = 12 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct shader_merge_region {
-    effect_layer_region region;
-    simd_float4 fill;
-} shader_merge_region;
-
-typedef struct shader_control_merge {
-    simd_float4 rim_color;
-    shader_illumination room;
-    float radius MEANING("Points over which neighboring shapes flow together");
-    float rim;
-    float reach MEANING("Points content may move into a joint");
-    float relief MEANING("Points the middle of a control rises above its edge");
-    float index PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index of the glossy skin") USUAL(1.3F, 1.8F);
-    uint32_t regions PARAMETER(parameter_unit_one, 0.0F, effect_layer_most_regions, "Shapes read after the record");
-} shader_control_merge;
 
 typedef struct shader_pointer_light {
     simd_float4 color;
@@ -45,18 +29,6 @@ typedef struct shader_pointer_light {
     float falloff;
 } shader_pointer_light;
 
-typedef struct shader_contrast_veil {
-    float dark;
-    float light;
-    float pole;
-    float limit;
-    float softness;
-    float blur;
-    float history;
-    float center;
-    uint32_t mapped MEANING("Whether the picture beside the layer holds the luminance and its history");
-} shader_contrast_veil;
-
 typedef struct shader_spotlight {
     simd_float4 dim;
     simd_float4 rim_color;
@@ -66,15 +38,6 @@ typedef struct shader_spotlight {
     float falloff;
     uint32_t regions;
 } shader_spotlight;
-
-typedef struct shader_selection_ants {
-    simd_float4 first;
-    simd_float4 second;
-    float phase;
-    float dash;
-    float width;
-    float range;
-} shader_selection_ants;
 
 typedef struct shader_voice_orb {
     simd_float4 color;
@@ -99,35 +62,6 @@ typedef struct shader_voice_orb {
     float depth MEANING("Optical depth of one radius of fluid");
     uint32_t seed;
 } shader_voice_orb;
-
-typedef struct shader_pixel_loupe {
-    effect_layer_region region;
-    simd_float4 grid;
-    simd_float4 mark;
-    simd_float2 center;
-    simd_float2 anchor;
-    simd_float2 marked;
-    packed_float2 onset MEANING("Zoom at which the grid appears, and at which it is whole");
-    float zoom;
-} shader_pixel_loupe;
-
-typedef struct shader_liquid_level {
-    effect_layer_region region;
-    simd_float4 top;
-    simd_float4 bottom;
-    simd_float4 rim;
-    simd_float2 waves;
-    simd_float2 phase;
-    simd_float2 back_phase;
-    packed_float2 back MEANING("Height and opacity of the wave behind, as shares of the one in front");
-    float value;
-    float tilt;
-    float amplitude;
-    float meniscus MEANING("Points the liquid climbs a wall");
-    float noise;
-    float crest MEANING("Share of the rim light that enters the liquid under a crest");
-    uint32_t seed;
-} shader_liquid_level;
 
 typedef struct shader_hold_fill {
     effect_layer_region region;
@@ -154,14 +88,8 @@ typedef struct shader_scan_reveal {
     float fade MEANING("Share of the progress over which the scan leaves");
 } shader_scan_reveal;
 
-static_assert(sizeof(shader_merge_region) == 80U && alignof(shader_merge_region) == 16U);
-static_assert(sizeof(shader_control_merge) == 128U && alignof(shader_control_merge) == 16U);
 static_assert(sizeof(shader_pointer_light) == 64U && alignof(shader_pointer_light) == 16U);
-static_assert(sizeof(shader_contrast_veil) == 36U && alignof(shader_contrast_veil) == 4U);
 static_assert(sizeof(shader_spotlight) == 64U && alignof(shader_spotlight) == 16U);
-static_assert(sizeof(shader_selection_ants) == 48U && alignof(shader_selection_ants) == 16U);
 static_assert(sizeof(shader_voice_orb) == 208U && alignof(shader_voice_orb) == 16U);
-static_assert(sizeof(shader_pixel_loupe) == 144U && alignof(shader_pixel_loupe) == 16U);
-static_assert(sizeof(shader_liquid_level) == 176U && alignof(shader_liquid_level) == 16U);
 static_assert(sizeof(shader_hold_fill) == 128U && alignof(shader_hold_fill) == 16U);
 static_assert(sizeof(shader_scan_reveal) == 80U && alignof(shader_scan_reveal) == 16U);

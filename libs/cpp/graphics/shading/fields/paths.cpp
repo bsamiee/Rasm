@@ -7,7 +7,9 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <utility>
@@ -24,7 +26,7 @@ struct Vector {
     double y{};
     double z{};
 
-    static auto of(const packed_float3& held) -> Vector { return {held.x, held.y, held.z}; }
+    static auto of(const packed_float3& held) -> Vector { return {double{held.x}, double{held.y}, double{held.z}}; }
 
     auto packed() const -> packed_float3 { return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)}; }
 
@@ -34,7 +36,7 @@ struct Vector {
 
     friend auto operator*(double scale, Vector a) -> Vector { return {scale * a.x, scale * a.y, scale * a.z}; }
 
-    auto operator==(const Vector&) const -> bool = default;
+    friend auto operator==(Vector a, Vector b) -> bool { return (a - b).length() == 0.0; }
 
     auto dot(Vector other) const -> double { return x * other.x + y * other.y + z * other.z; }
 
@@ -174,23 +176,22 @@ auto write_tree(std::span<const field_tree_leaf> leaves, std::span<const field_w
     const auto sizes = level_sizes(static_cast<std::uint32_t>(leaves.size()));
     auto header = field_tree{
         .leaf_count = static_cast<std::uint32_t>(leaves.size()),
-        .node_count = 0U,
+        .node_count = std::ranges::fold_left(sizes, std::uint32_t{}, std::plus{}),
         .level_count = static_cast<std::uint32_t>(sizes.size()),
         .waypoint_count = static_cast<std::uint32_t>(waypoints.size()),
         .seam = seam,
         .first_node = {},
     };
-    std::ranges::for_each(std::views::zip(sizes, std::span{header.first_node}), [&](const auto& level) {
-        const auto& [size, first] = level;
-        first = header.node_count;
-        header.node_count += size;
-    });
+    std::exclusive_scan(sizes.begin(), sizes.end(), std::begin(header.first_node), std::uint32_t{});
     tree = header;
     const auto nodes = beyond<field_tree_node>(std::span{&tree, 1UZ}, header.node_count);
     const auto ordered = beyond<field_tree_leaf>(nodes, leaves.size());
     const auto rows = beyond<field_waypoint>(ordered, waypoints.size());
     const auto hulls = leaves | std::views::transform(Box::of) | std::ranges::to<std::vector>();
-    const auto order = along_curve(hulls);
+    const auto pieces =
+        std::views::indices(hulls.size() / 2UZ) | std::views::transform([&](std::size_t piece) { return hulls[2UZ * piece].joined(hulls[2UZ * piece + 1UZ]); }) | std::ranges::to<std::vector>();
+    const auto order =
+        along_curve(pieces) | std::views::transform([](std::uint32_t piece) static { return std::array{2U * piece, 2U * piece + 1U}; }) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::transform(order, ordered.begin(), [&](std::uint32_t leaf) { return leaves[leaf]; });
     std::ranges::copy(waypoints, rows.begin());
     std::ranges::copy(extents, beyond<field_path_extent>(rows, extents.size()).begin());

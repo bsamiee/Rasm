@@ -94,7 +94,7 @@ public protocol BackgroundEffect: DrawnEffect {}
     public func draw(in frame: EffectFrame) -> EffectDraw { EffectDraw(BackdropFunction.girih, record, colors: [ground, upper, lower].map(frame.context.resolveRGBA)) }
 
     public func encodeRelief(to output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
-        let frame = shader_effect_frame(pixel: 1, encoding: .linear_srgb, size: Int32(MemoryLayout<EffectsLayout.shader_girih>.size))
+        let frame = shader_effect_frame(pixel: 1, encoding: .init(), size: Int32(MemoryLayout<EffectsLayout.shader_girih>.size))
         try EffectLibrary.encode([EffectLibrary.pass("girih_relief", textures: [output], buffers: [.value(frame), .value(record)])], into: &graph, label: "Girih relief")
     }
 }
@@ -143,7 +143,7 @@ public protocol BackgroundEffect: DrawnEffect {}
     public var flow: Float = 0.21
     public var rays: Float = 6
     public var rayDepth: Float = 0.88
-    public var octaves: WarpEffect.Octaves = .init(detail: 2, roughness: 0.52, lacunarity: 2.13)
+    public var octaves: Octaves = .init(detail: 2, roughness: 0.52, lacunarity: 2.13)
 
     public var drivers: EffectDriver { speed != 0 ? .clock : [] }
     public var authoredColors: Set<Color> { [sky, lower, upper] }

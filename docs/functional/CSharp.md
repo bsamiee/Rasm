@@ -8,7 +8,8 @@ Use [architecture](../architecture/CSharp.md) for assemblies, files, and visibil
 
 Each concept has one owner type, a closed sum of its states over refined fields, and every other shape derives from it:
 - Types exist for an enforced invariant, a matched case, owned operations, or one value public signatures repeat, and arguments read once are a tuple
-- Structs serve a native layout, a package contract, or a JIT-specialized kernel, and every other type is a sealed record, class, or `readonly union`
+- Structs serve a native layout, a package contract, a JIT-specialized kernel, or numbers held in bulk (`CurvePoint`) with a valid all-zero value
+- Every other type is a sealed record, class, or `readonly union`
 - Refined types are `[ValueObject<T>]` or `[ComplexValueObject]` classes whose `Validated` factory returns `Fin<T>` with the assembly's reason
 - `DomainType<D, R>` adds a static `From` and a `To` where generic code decodes any refinement through `D.From`
 - `[MethodShape]` on a factory lets interfaces, commands, and codecs reading PolyType shapes build the value through its rules
@@ -264,7 +265,7 @@ Each smell review finds sits beside its rebuild:
 |  [01]   | Static class of unrelated members, static fed its one caller's fields | Each member on the type whose state it reads          |
 |  [02]   | Declared `out`, sentinel, `ValueUnsafe`, `Match` per overload         | `Option` or tuple, host sentinel at lowering          |
 |  [03]   | Case wrapping one existing type                                       | `readonly union` over that type                       |
-|  [04]   | Cases with the same data, or with none                                | One case with a parameter, smart enum items           |
+|  [04]   | Cases with the same data, with none, or switching one choice on       | One case with a parameter, smart enum items, property |
 |  [05]   | `Fold` or `Range(0, n).Iter` restating a named operation              | `Max(seed)`, `string.Join`, `Exists`                  |
 |  [06]   | `Filter` discarding a finished `Traverse`                             | `switch` arms ahead of the traversal                  |
 |  [07]   | Lookup by reference of a record copied through `with`                 | Property holding the original, passed to each copy    |

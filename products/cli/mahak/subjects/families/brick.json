@@ -16,7 +16,12 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_brick", "base": "flush_pointed", "clay": { "porosity": 0.28 }, "pointing": { "mortar": { "porosity": 0.41 } } },
-            { "stage": "material_plaster_coat", "base": "limewash", "tool": { "direction": 0.12, "spending": 0.54 }, "compliance": 0.00185 }
+            {
+                "stage": "material_paint",
+                "base": "limewash",
+                "primer": { "film": { "colorants": { "lime": { "share": 0.4 }, "cadmium_orange": { "share": 0.0 }, "iron_oxide_yellow": { "share": 0.0 } } } },
+                "color": { "film": { "colorants": { "lime": { "share": 0.4 }, "cadmium_orange": { "share": 0.0 }, "iron_oxide_yellow": { "share": 0.0 } } } }
+            }
         ]
     },
     {

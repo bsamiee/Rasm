@@ -6,19 +6,21 @@
 #include <atomic>
 #include <cmath>
 #include <concepts>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <utility>
 
-#include "contours.h"
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "drawings.h"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/vector/interface_digest.h"
+#include "nearest.h"
 #include "paints.h"
 #include "paths.h"
 #include "tiles.h"
@@ -74,12 +76,6 @@ struct Picture_library {
 struct vector_error {
     vector_status status;
     std::string message{};
-};
-
-struct vector_contours {
-    std::vector<vector_curve> curves{};
-    std::vector<vector_subpath> subpaths{};
-    std::vector<uint32_t> levels{};
 };
 
 struct vector_library {
@@ -390,7 +386,7 @@ auto prepare_outlines(vector_picture& picture, const vector_viewport& viewport) 
         const auto placed = storing.copy(placements);
         const auto placed_lengths = storing.copy(placed_spans);
         const auto pieces = storing.room<vector_piece>(listed);
-        const auto arcs = storing.room<vector_arc>(capacity);
+        const auto arcs = storing.room<vector_arc>(capacity, MTLResourceStorageModeShared);
         const auto tiles = storing.room<vector_tile>(storage.tiles + 1UZ);
         const auto dense = storing.room<vector_tile_reference>(storage.tiles + 1UZ);
         const auto totals = storing.room<vector_totals>(1U, MTLResourceStorageModeShared);
@@ -860,68 +856,55 @@ auto encode_external(vector_picture& picture, const vector_encoder& encoder, Met
     });
 }
 
-// --- [CONTOURS]
+// --- [DISTANCE]
 
-auto join_contours(std::span<const vector_contour_piece> pieces, std::span<const vector_curve> curves) -> std::unique_ptr<vector_contours> {
-    auto made = std::make_unique<vector_contours>();
-    std::vector<bool> followed(pieces.size());
-    std::vector<bool> taken(pieces.size());
-    std::ranges::for_each(pieces | std::views::transform(&vector_contour_piece::next) | std::views::filter([](std::uint32_t next) static { return next != vector_none; }),
-        [&](std::uint32_t next) { followed[next] = true; });
-    const auto take = [&](std::size_t at) -> std::size_t {
-        taken[at] = true;
-        made->curves.push_back(curves[at]);
-        return pieces[at].next;
-    };
-    const auto follow = [&](std::size_t head) {
-        const auto before = made->curves.size();
-        const auto end = data::outcomes::iterate(head, [&](std::size_t at) { return at == vector_none || taken[at] ? std::nullopt : std::optional{take(at)}; });
-        made->subpaths.push_back({.curve_count = static_cast<std::uint32_t>(made->curves.size() - before), .closed = end == head ? 1U : 0U});
-        made->levels.push_back(pieces[head].level);
-    };
-    const auto indices = std::views::indices(pieces.size());
-    std::ranges::for_each(indices | std::views::filter([&](std::size_t index) { return !followed[index]; }), follow);
-    std::ranges::for_each(indices | std::views::filter([&](std::size_t index) { return !taken[index]; }), follow);
-    return made;
+auto around(const vector_viewport& viewport, std::uint32_t margin) -> vector_viewport {
+    const auto shifted = [aside = static_cast<float>(margin)](packed_float3 column) { return packed_float3{column.x + aside * column.z, column.y + aside * column.z, column.z}; };
+    auto wider = viewport;
+    wider.transform = {.c0 = shifted(viewport.transform.c0), .c1 = shifted(viewport.transform.c1), .c2 = shifted(viewport.transform.c2)};
+    wider.width += 2U * margin;
+    wider.height += 2U * margin;
+    return wider;
 }
 
-auto trace_contours(Picture_library& library, const vector_field& field) -> std::expected<std::unique_ptr<vector_contours>, Failure> {
-    const auto source = (__bridge id<MTLTexture>)field.texture;
-    const auto levels = viewed(field.levels, field.level_count);
-    const simd_uint2 grid{static_cast<std::uint32_t>(source.width - 1U), static_cast<std::uint32_t>(source.height - 1U)};
-    Storing storing{.device = library.device()};
-    const auto held = storing.copy(levels);
-    const auto cells = storing.room<vector_field_cell>(static_cast<std::size_t>(grid.x) * grid.y);
-    const auto used = storing.room<std::uint32_t>(1U, MTLResourceStorageModeShared);
-    const auto trace = [&](std::uint32_t capacity) -> std::expected<std::unique_ptr<vector_contours>, Failure> {
-        const auto pieces = storing.room<vector_contour_piece>(capacity, MTLResourceStorageModeShared);
-        const auto curves = storing.room<vector_curve>(capacity, MTLResourceStorageModeShared);
-        const auto contours = storing.room<vector_contour>(capacity);
-        const vector_field_view view{.frame = field.frame, .channels = field.channels, .level_count = static_cast<std::uint32_t>(levels.size()), .capacity = capacity, .smoothness = field.smoothness};
-        const id<MTLBuffer> none = nil;
-        const auto tracing = bindings(std::array{none, held, cells, pieces, used, curves, contours}, {{.slot = 0U, .value = bytes(view)}});
-        const auto linking = bindings(std::array{none, none, cells, pieces}, {{.slot = 0U, .value = bytes(grid)}});
-        const auto run = [&] {
-            Schedule schedule{*library.machine, library.queue, library.pace};
-            return schedule.finish([&] {
-                return schedule.fill({.buffer = used})
-                    .and_then([&] { return schedule.run(Pass{.kernel = {.name = "vector_contours"}, .grid = MTLSizeMake(grid.x, grid.y, 1U), .textures = {source}, .arguments = tracing}); })
-                    .and_then([&] { return schedule.run(Pass{.kernel = {.name = "vector_contour_links"}, .grid = MTLSizeMake(capacity, 1U, 1U), .arguments = linking}); });
-            });
+auto measure_distance(const vector_picture& picture, const vector_viewport& viewport, std::uint32_t layer, float reach, id<MTLTexture> target) -> std::expected<void, Failure> {
+    constexpr auto longest = vector_grid_limit * tile_side;
+    auto alone = picture;
+    alone.prepared.reset();
+    alone.shapes = {picture.shapes[layer]};
+    alone.shapes.front().mask = alone.shapes.front().over = vector_none;
+    const auto side = std::max(viewport.width, viewport.height);
+    const auto margin = side < longest ? static_cast<std::uint32_t>(std::min(std::ceil(reach), static_cast<float>((longest - side) / 2U))) : 0U;
+    return prepare_outlines(alone, around(viewport, margin)).and_then([&](const Outline_buffers& outlines) {
+        const auto arcs = contents<vector_arc>(outlines.arcs, outlines.totals.arcs);
+        const auto count = static_cast<std::uint32_t>(arcs.size());
+        const auto size = vector_outline_tree_size(arcs.data(), count);
+        auto& library = *picture.library;
+        const vector_nearest_request request{
+            .frame = {.rows = {{1.0F, 0.0F}, {0.0F, 1.0F}, {static_cast<float>(margin), static_cast<float>(margin)}}}, .reach = reach, .shape_count = 1U, .merged = 0U, .hit_count = 0U
         };
-        return storing.outcome.and_then(run).transform([&] { return join_contours(contents<vector_contour_piece>(pieces, capacity), contents<vector_curve>(curves, capacity)); });
-    };
-    const auto whole = [&] {
-        return trace(0U).and_then([&](std::unique_ptr<vector_contours> empty) {
-            const auto needed = contents<std::uint32_t>(used, 1U).front();
-            return needed > vector_curve_limit ? failure(Cause::invalid, std::format("the levels cross the field in {} places, and a drawing holds {} curves", needed, +vector_curve_limit))
-                   : needed > 0U               ? trace(needed)
-                                               : std::expected<std::unique_ptr<vector_contours>, Failure>{std::move(empty)};
-        });
-    };
-    return levels.size() > vector_level_limit || !std::ranges::is_sorted(levels) ? failure(Cause::invalid, std::format("a field takes at most {} levels in ascending order", +vector_level_limit))
-           : source.width < 2U || source.height < 2U || levels.empty()           ? std::make_unique<vector_contours>()
-                                                                                 : whole();
+        Storing storing{.device = library.device()};
+        const std::array rules{std::uint32_t{alone.shapes.front().fill_rule}};
+        const std::array bound{storing.room<std::byte>(size, MTLResourceStorageModeShared), storing.room<std::byte>(size, MTLResourceStorageModeShared), storing.copy(rules)};
+        const auto run = [&] {
+            auto& traced = *static_cast<field_tree*>(bound[0].contents);
+            vector_outline_tree_write(arcs.data(), count, &traced);
+            std::memcpy(bound[1].contents, &traced, size);
+            const auto inputs = bindings(bound, {{.slot = bound.size(), .value = bytes(request)}});
+            const std::array passes{
+                Pass{.kernel = {.name = "vector_outline_edges"}, .grid = MTLSizeMake(traced.leaf_count / 2U, 1U, 1U), .arguments = inputs},
+                Pass{
+                    .kernel = {.name = "vector_nearest_grid"},
+                    .grid = MTLSizeMake(std::min<NSUInteger>(target.width, viewport.width), std::min<NSUInteger>(target.height, viewport.height), 1U),
+                    .textures = {target},
+                    .arguments = inputs
+                },
+            };
+            Schedule schedule{*library.machine, library.queue, library.pace};
+            return schedule.finish([&] { return schedule.run(std::span{passes}.subspan(traced.leaf_count > 0U ? 0UZ : 1UZ)); });
+        };
+        return size > 0UZ ? storing.outcome.and_then(run) : failure(Cause::unsupported, std::format("the outline is longer than {} pieces", field_tree_leaf_limit / 2U));
+    });
 }
 
 }
@@ -1029,90 +1012,12 @@ auto vector_distance_draw(vector_picture* picture, const vector_viewport* viewpo
     -> vector_status {
     return answered(borrowed(error), contain([&] {
         const auto texture = (__bridge id<MTLTexture>)target;
-        const auto measured = [&](const Prepared_picture* held) {
-            const vector_distance_request request{.shape = layer, .reach = reach};
-            auto& library = *picture->library;
-            const auto& outlines = held->outlines;
-            const auto extent = contents<vector_placement>(outlines.placements, picture->shapes.size())[layer].outline.extent;
-            const auto grid = MTLSizeMake(std::min<NSUInteger>(texture.width, viewport->width), std::min<NSUInteger>(texture.height, viewport->height), 1U);
-            const auto rounds = vector_distance_rounds(outlines.view, outlines.totals, extent, reach);
-            const auto height = rounds > 1U ? std::min<NSUInteger>(grid.height, vector_tile_grid(outlines.view).y) : grid.height;
-            const auto progress = rounds > 1U ? grid.width * height * sizeof(vector_distance_cursor) : 0UZ;
-            const auto count = simd_all(extent > 0U) ? outlines.totals.segments : 0U;
-            const auto windows = count > 0U ? vector_segment_windows(outlines.totals) : 0U;
-            const auto probing = (windows > 1U ? count : 1U) * sizeof(vector_exposure_cursor);
-            const auto searching = static_cast<std::size_t>(extent.x) * extent.y * sizeof(std::uint32_t) + progress;
-            Storing storing{.device = library.device()};
-            const auto exposures = storing.room<vector_exposure>(count);
-            const auto occupied = storing.room<std::byte>(std::max(probing, searching));
-            const auto run = [&] {
-                Schedule schedule{*library.machine, library.queue, library.pace};
-                const Argument stated{.slot = std::to_underlying(Buffer_slot::bins), .value = bytes(request)};
-                const id<MTLBuffer> none = nil;
-                const auto [view, shapes, placements, tiles, segments] =
-                    std::array{held->bound[std::to_underlying(Buffer_slot::view)], held->bound[std::to_underlying(Buffer_slot::shapes)], outlines.placements, outlines.tiles, outlines.segments};
-                const auto summing = [&](std::uint32_t down) {
-                    return Pass{
-                        .kernel = {.name = "vector_occupancy"},
-                        .grid = MTLSizeMake(down != 0U ? extent.x : extent.y, 1U, 1U),
-                        .arguments = bindings(std::array{none, none, placements, tiles, none, none, occupied}, {stated, {.slot = 7U, .value = bytes(down)}})
-                    };
-                };
-                const auto edges = std::views::indices(windows) | std::views::transform([&](std::uint32_t round) {
-                    return Pass{
-                        .kernel = {.name = "vector_exposures"},
-                        .grid = MTLSizeMake(count, 1U, 1U),
-                        .origin = MTLSizeMake(0U, windows > 1U ? round + 1U : 0U, 0U),
-                        .arguments = bindings(std::array{view, shapes, placements, tiles, segments, none, exposures, occupied}, {stated})
-                    };
-                });
-                const std::array sums{summing(0U), summing(1U)};
-                const auto bands = height > 0U ? (grid.height + height - 1U) / height : 0U;
-                const auto drawing = std::views::indices(bands * rounds) | std::views::transform([&](NSUInteger index) {
-                    const auto row = index / rounds * height;
-                    return Pass{
-                        .kernel = {.name = "vector_distance"},
-                        .grid = MTLSizeMake(grid.width, std::min(height, grid.height - row), 1U),
-                        .origin = MTLSizeMake(0U, row, rounds > 1U ? index % rounds + 1U : 0U),
-                        .textures = {texture},
-                        .arguments = bindings(std::array{view, shapes, placements, tiles, segments, none, exposures, occupied, held->bound[std::to_underlying(Buffer_slot::areas)]}, {stated})
-                    };
-                });
-                const auto submit = [&](const Pass& pass) { return schedule.run(pass); };
-                return schedule.finish([&] {
-                    return each(edges, submit).and_then([&] { return each(sums | std::views::filter([](const Pass& pass) static { return pass.grid.width > 0U; }), submit); }).and_then([&] {
-                        return each(drawing, submit);
-                    });
-                });
-            };
-            return storing.outcome.and_then(run);
-        };
-        return (layer >= picture->shapes.size()         ? failure(Cause::invalid, std::format("the picture has {} layers", picture->shapes.size()))
-                : !std::isfinite(reach) || reach < 0.0F ? failure(Cause::invalid, "distance reach is a finite nonnegative pixel length")
-                                                        : writable(*picture, texture))
-            .and_then([&] { return prepare_picture(*picture, *viewport, nil); })
-            .and_then([&] { return prepared_picture(*picture); })
-            .and_then(measured);
+        return (layer >= picture->shapes.size()                   ? failure(Cause::invalid, std::format("the picture has {} layers", picture->shapes.size()))
+                : !std::isfinite(reach) || reach < 0.0F           ? failure(Cause::invalid, "distance reach is a finite nonnegative pixel length")
+                : viewport->width == 0U || viewport->height == 0U ? failure(Cause::invalid, "a view has at least one pixel")
+                                                                  : writable(*picture, texture))
+            .and_then([&] { return measure_distance(*picture, *viewport, layer, reach, texture); });
     }));
 }
-
-// --- [CONTOURS]
-
-auto vector_contours_trace(vector_library* library, const vector_field* field, vector_contours* _Nullable* _Nonnull contours, const vector_error* _Nullable* _Nullable error) noexcept
-    -> vector_status {
-    return answered(borrowed(error), contain([&] { return trace_contours(*library->state, *field).transform([&](std::unique_ptr<vector_contours> made) { *contours = made.release(); }); }));
-}
-
-auto vector_contours_read(const vector_contours* contours) noexcept -> vector_lines {
-    return {
-        .curves = contours->curves.data(),
-        .curve_count = contours->curves.size(),
-        .subpaths = contours->subpaths.data(),
-        .levels = contours->levels.data(),
-        .subpath_count = contours->subpaths.size(),
-    };
-}
-
-auto vector_contours_destroy(vector_contours* _Nullable contours) noexcept -> void { std::default_delete<vector_contours>{}(contours); }
 
 #pragma clang assume_nonnull end

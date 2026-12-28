@@ -1,0 +1,124 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "graphics/scheduling/commands.h"
+#include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/status.h"
+#include "graphics/shading/parameter.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct graphics_shaders graphics_shaders;
+
+typedef struct graphics_stream graphics_stream;
+
+typedef struct graphics_opening {
+    const char* _Nullable archives MEANING("Folder of compiled pipelines the library owns, null to compile them each time");
+    uint64_t prepared_limit MEANING(
+        "Bytes of prepared resources and scratch memory kept between calls, the ones used longest ago given up first. 0 for an eighth of the working set the device recommends");
+    scheduling_memory memory;
+} graphics_opening;
+
+// --- [OPERATIONS_OF_A_CALL]
+
+typedef struct graphics_resource {
+    METAL_OBJECT(MTLResource)
+    _Nullable object MEANING("Texture or buffer the operation reads or fills. Where it is null for a role the request wants, the library makes it and leaves it here, retained for the caller");
+    uint64_t offset MEANING("First byte of a buffer");
+    uint64_t version MEANING("Raised by the caller when what the object holds changes. 0 where that is not known, so what is prepared from it is made each time");
+    uint32_t passed MEANING("Number, counted from 1, of a picture one operation fills and any later one of the same call reads, made for that call. 0 for the object above");
+    scheduling_format format MEANING("Format of a passed picture whose plan leaves it to the caller");
+} graphics_resource;
+
+typedef struct graphics_operation {
+    scheduling_planner _Nullable planner MEANING("Function that states the passes, as imaging_film_plan. Null where record is a finished scheduling_plan");
+    const void* record MEANING("Settings the planner reads");
+    const graphics_shaders* _Nullable shaders MEANING("Where the functions the passes name are looked for before those of this library, null for those alone");
+    scheduling_request request MEANING("What the planner is asked. The library sets kept from the stream");
+    graphics_resource* _Nullable resources MEANING("One for each role, at the value its enumeration gives it");
+    size_t resource_count;
+    METAL_OBJECT(MTLResource) _Nonnull const* _Nullable reached MEANING("Textures and buffers the passes read through an ID or an address inside a buffer, which no role names");
+    size_t reached_count;
+    graphics_stream* _Nullable stream MEANING("Frames this operation follows, null where it stands alone");
+} graphics_operation;
+
+typedef struct graphics_submission {
+    scheduling_pace pace MEANING("A field of 0 takes that of the shared pace");
+    const uint32_t* _Nullable cancelled MEANING("Read between commands. Any thread sets it to other than 0 to leave out the rest");
+    double* _Nullable share MEANING("Set between commands to the share of the work done");
+} graphics_submission;
+
+typedef struct graphics_fault {
+    uint32_t operation MEANING("Operation of the call, counted from 1. 0 where none is at fault");
+    uint32_t role MEANING("Role of that operation, counted from 1. 0 where none is at fault");
+    uint32_t row MEANING("Row of the array the refused control lies in, counted from 1. 0 where it lies in none");
+    uint32_t limited MEANING("1 where a control was refused for its value, which the three below state");
+    double value;
+    double least;
+    double most;
+} graphics_fault;
+
+static_assert(sizeof(graphics_opening) == 32U && sizeof(graphics_resource) == 32U && sizeof(graphics_submission) == 32U && sizeof(graphics_fault) == 40U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] MEANING("Answers done for a caller built against these headers and unsupported for any other") scheduling_status graphics_interface_verify(uint64_t digest);
+
+[[gnu::nothrow]] MEANING("Reads what is at fault from the NSError of any library opened on a queue. Its failure reason names the refused control") graphics_fault
+    graphics_error_read(const void* error);
+
+// --- [SESSION]
+
+[[gnu::nothrow]] MEANING("Opens the library on a queue the caller owns. Libraries opened on one queue share its order and its clock") scheduling_status
+    graphics_session_open(METAL_OBJECT(MTL4CommandQueue) queue, const graphics_opening* _Nullable opening, graphics_session* _Nullable* _Nonnull session, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Compiles every pipeline and makes every prepared resource whose sources are given, so the first frame does neither. seconds receives the GPU time the operations are "
+                         "predicted to take, by which a caller chooses to record or to run them") scheduling_status
+    graphics_session_prepare(graphics_session* session, const graphics_operation* operations, size_t count, double* _Nullable seconds, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Runs the operations in order on the queue of the session, cut to the pace, and returns once the GPU has finished. A failure starts their streams again") scheduling_status
+    graphics_session_run(graphics_session* session, const graphics_operation* operations, size_t count, const graphics_submission* _Nullable submission, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Writes the operations into the commands of the caller, after what they hold. It never waits for a run on another thread. retained receives one object to release once the "
+                         "last buffer has ended, after a failure too, or null for Metal 3 command buffers, which release it themselves. unsupported answers work that fits no buffer, and leaves it as "
+                         "it was. After any other failure the buffer can hold a part of the work and is not to be committed") scheduling_status
+    graphics_session_record(
+        graphics_session* session, const graphics_operation* operations, size_t count, scheduling_commands* commands, void* _Nullable* _Nullable retained, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] scheduling_usage graphics_session_usage_read(const graphics_session* session);
+
+[[gnu::nothrow]] MEANING("Streams, shaders and pictures made with the session stay valid") void graphics_session_close(graphics_session* _Nullable session);
+
+// --- [SHADERS]
+
+[[gnu::nothrow]] MEANING("Reads a compiled shader library of the caller, whose functions its own plans name") scheduling_status
+    graphics_shaders_create(graphics_session* session, const scheduling_shaders* source, graphics_shaders* _Nullable* _Nonnull shaders, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] void graphics_shaders_destroy(graphics_shaders* _Nullable shaders);
+
+// --- [STREAMS]
+
+[[gnu::nothrow]] MEANING("Holds what operations keep from frame to frame. One thread at a time uses it, and its frames are committed in the order they were recorded. Null where memory ran out")
+    graphics_stream* _Nullable graphics_stream_create();
+
+[[gnu::nothrow]] MEANING("Forgets the frames before, as at a cut or after a recorded frame that was never committed") void graphics_stream_clear(graphics_stream* stream);
+
+[[gnu::nothrow]] MEANING("Texture or buffer the last frame left for a role, which the stream owns and the frame after next writes again. Null where it keeps "
+                         "none") void* _Nullable graphics_stream_resource_read(const graphics_stream* stream, uint32_t role);
+
+[[gnu::nothrow]] void graphics_stream_destroy(graphics_stream* _Nullable stream);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif

@@ -21,7 +21,8 @@ class Order(msgspec.Struct, frozen=True, kw_only=True):
 - `copy.replace(order, placed=at)` has each keyword checked. Methods returning `Self` use `msgspec.structs.replace`, whose keywords go unchecked
 - Decode a generic record as parametrized (`Box[Order]`). An omitted parameter decodes unchecked, even with a default
 - `msgspec.UNSET` tells an omitted key from `null`. `KEEP = sentinel("KEEP")` tells "unchanged" from `None`, tested by `is KEEP`
-- Give a record holding arrays `eq=False`, as `==` over arrays returns an array, and mark each array read-only when the record is built
+- Derive a record holding arrays from `rasm.records.structs.ArrayRecord`, as `==` over arrays returns an array. It also makes each one read-only
+- Look in `rasm.records` before declaring a bounded number (`fields`), a base for union cases (`structs.Case`) or a file write (`files`)
 
 ## [02]-[FUNCTIONS]
 
@@ -141,17 +142,18 @@ def loaded(path: Path, /) -> Outcome[Order]:
 
 `Outcome[T]` is `Result[T, Faults]`, and `Faults` holds one fault or more. `rasm.records.faults` owns how results combine:
 - `accumulated(map(loaded, paths))` reads every result and keeps every fault. `completed` stops at the first and leaves later effects unstarted
-- `combined` keeps the faults of independent results and hands their values to one function as separate parameters
+- `combined(size, name).map(Entry)` keeps the faults of independent results and hands each value over as its own argument, `bind` to a fallible step
 - `bind` continues with a step that depends on the value before it and stops at the first fault
 
 Members of `Result` and `Option` cover the rest:
 - `traverse(f, block)` calls `f` from last to first and returns the first error in input order, so keep `f` free of effects
 - `Result.map2(other, f)` takes its partner first and `Option.map2(f, other)` its function first
 - Steps failing with different records chain through `bind`, and the function's return type declares both (`Result[T, Missing | Conflict]`)
-- `T | None` holds plain absence. `Option` chains, and tells a missing row from an empty one (`Option[Option[T]]`)
+- Declare an optional parameter or field as `T | None`, so callers pass the value itself
+- Return an `Option` where callers chain it, or where it tells a missing row from an empty one (`Option[Option[T]]`)
 - Convert through the member named for its target (`to_option()`, `option.of_optional`, `to_result_with(f)`). `merge()` unwraps `Result[T, T]`
 - `catch(f, exception=E)` wraps a return in `Ok` and passes a returned `Result` through. It takes one class
-- Read a call's second failure as a value. Stacked `@catch` types the inner `Result` as the success under ty and drops its error under mypy
+- Convert more than one class in one `try` whose `except (A, B) as error:` returns the fault, as nested `catch` types the inner `Result` as a success
 - `catch(tuple, exception=E)(rows)` converts a raise from any row a generator yields. The generator's first iterable evaluates outside it
 - `except*` and `ExceptionGroup.split` sort a task group's defects. Tasks return expected failures, as a raised one cancels its siblings
 
@@ -161,10 +163,13 @@ Keep calculations independent of native resources. The operation that owns resou
 
 ```python
 async def orders(paths: Collection[Path], limiter: CapacityLimiter, /) -> Outcome[tuple[Order, ...]]:
-    return accumulated(await amap(lambda path: to_thread.run_sync(loaded, path, limiter=limiter), paths))
+    async with create_task_group() as group:
+        tasks = tuple(group.create_task(to_thread.run_sync(loaded, path, limiter=limiter)) for path in paths)
+    return accumulated(task.return_value for task in tasks)
 ```
 
-- `amap` starts one task per input and returns results in input order. Bound the tasks with a worker stream when the input is unbounded
+- Leaving the group waits for every task, and `return_value` then reads them in input order. Members on 3.15 alone can call `amap`
+- Bound the tasks with a worker stream when the input is unbounded
 - Pass a capability (store, clock, random source) as one `Protocol` value the program builds, and bind it into each step with `partial`
 - Register each release as its resource is acquired, on an `ExitStack`. `pop_all()` hands the finished scope to its owner
 - Run writes that commit together in one transaction
@@ -176,25 +181,28 @@ async def orders(paths: Collection[Path], limiter: CapacityLimiter, /) -> Outcom
 
 ## [07]-[BLENDER]
 
-Blender's objects are native state with their own lifetimes, names and failures. Take the ID, context or `BlendData` an operation acts on as an argument, and undo every edit of a step that fails.
+Blender's objects are native state with their own lifetimes, names and failures. Take the ID, context or `BlendData` an operation acts on as an argument. Read what it needs into values, compute on the values, on other threads where that helps, and write every result in one pass at the end, so a failed computation has changed nothing.
+
+Operators that raise or return `CANCELLED` keep their writes, as Blender undoes none. Undo every edit of a step that fails:
 
 ```python
-def filled[B: bpy.types.ID, T](made: Outcome[B], fill: Callable[[B], Outcome[T]], /) -> Outcome[T]:
-    def attempted(block: B) -> Outcome[T]:
-        with ExitStack() as rollback:
-            rollback.callback(bpy.data.batch_remove, ids=(block,))
-            outcome = fill(block)
-            if outcome.is_ok():
-                rollback.pop_all()
-            return outcome
-
-    return made.bind(attempted)
+def textured(target: IdReference[bpy.types.Material], planes: Mapping[str, NDArray[float32]], /) -> Outcome[tuple[bpy.types.Image, ...]]:
+    with ExitStack() as rollback:
+        images = completed(remove_on_exit(rollback, bpy.data.images.remove, blank(name, plane)).bind(partial(filled, plane)) for name, plane in planes.items())
+        return commit(combined(target.resolve(), images).bind(partial(shown, rollback)), rollback)
 ```
 
-Blocks leave the file when `fill` returns faults or raises, and stay when it succeeds.
+`blank` makes an image, `filled` writes its pixels, and `shown` links the images and registers what they replaced on `rollback`. `remove_on_exit` and `commit` come from `rasm.records.transactions`. The first registers each image's removal, and the second drops every undo step once all of it succeeded. `build_id` of `rasm.datablocks.ids.blocks` does both for one block.
 
 - Register the inverse of each write on the rollback before the next write, so any later failure restores what the artist had
+- Restore borrowed state (render engine, active UV map, `temp_override`) through a second scope, which closes after success too
+- Take the caller's `ExitStack` as `scope` in an operation others compose, so a later failure undoes it as well
 - Hold an ID across events by `session_uid` and resolve it again on use, as undo, file loads and removal free the object behind a reference
+- Let `draw`, `poll` and enum `items` read held values alone, as they run on every redraw. They write, load and compute nothing
+- Request a value `draw` lacks once, under a key of all it depends on (content, size, theme), and tag the region for redraw when it arrives
+- Lists draw only the rows in view, so requests from `draw_item` load pictures as they scroll in. Drop a request once its row leaves
+- Cut long main-thread work into short steps that each return the rest, run by one timer the extension's registration owns
+- Push an undo step after a write outside an operator (`bpy.ops.ed.undo_push(message=...)`), as it joins the artist's next step without one
 - Name RNA members through their class (`bpy.types.Light.bl_rna.properties["type"]`), and read labels, limits and enum items from that definition
 - Type an identifier Blender defines by its `rna_enums` literal, and a closed choice of your own by an enum
 - Turn a `None` return into an absent fault with `option.of_optional`, and catch the class a call raises (`RuntimeError` from an operator)
@@ -264,3 +272,4 @@ Each smell rebuilds into the form its section teaches:
 |  [24]   | Eager `or_else(build())` or `dict.get(k, build())` | `default_with`, `or_else_with`, `filter_with` or a conditional expression      |
 |  [25]   | Handle or listener registered outside a scope      | `ExitStack.callback`, or a context manager restoring entry state               |
 |  [26]   | One `match` arm spanning a whole algorithm         | Flat chain of owner calls, each unowned step a member of its read type         |
+|  [27]   | Blender data made before the values it holds       | Values computed first, then one scope of writes                                |

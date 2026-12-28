@@ -17,7 +17,7 @@ private struct GrownInk: BitwiseCopyable {
 }
 
 private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) async throws {
-    let made = ["vector_tile_bins", "vector_dense_areas"]
+    let made = ["shading_area_reached", "shading_area_counted"]
     try await made.async.forEach { name in
         let renderer = try Renderer(device: device, pipelineArchive: folder)
         _ = try await renderer.pipelineLibrary().pipeline(for: ComputeRequest(name))
@@ -25,7 +25,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
     }
     let library = try PipelineLibrary.loadEffectsLibrary(device: device)
     let archives = try PipelineArchives(of: .rendering, in: folder, device: device).load { url in try? device.makeArchive(url: url) }
-    let held = (made + ["vector_distance"]).map { name in
+    let held = (made + ["shading_pieces_reached"]).map { name in
         let function = MTL4LibraryFunctionDescriptor()
         (function.library, function.name) = (library, name)
         let descriptor = MTL4ComputePipelineDescriptor()
@@ -77,7 +77,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         let stale = try PipelineArchives(of: .rendering, in: folder, device: device).next()
         try Data(content).write(to: stale)
         let library = try Renderer(device: device, pipelineArchive: folder).pipelineLibrary()
-        _ = try await library.pipeline(for: ComputeRequest("vector_tile_bins"))
+        _ = try await library.pipeline(for: ComputeRequest("shading_area_reached"))
         #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
     }
 }

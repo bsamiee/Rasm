@@ -60,6 +60,8 @@ auto reads_heights(const Relief_requests& requests, const Relief_survey& survey)
 
 auto Surveys::plan(const Program& program) -> void {
     held.clear();
+    span = program.width();
+    exposed = std::ranges::any_of(program.upstream.back(), [&](std::size_t index) { return program.surfaces.nodes[index].stage == weathering_stage; });
     const auto add_survey = [&](Relief_survey survey) -> std::size_t {
         const auto found =
             std::ranges::find_if(held, [&](const Relief_survey& known) { return Relief_survey{.source = known.source, .external = known.external, .exposure = known.exposure}.answers(survey); });
@@ -110,6 +112,12 @@ auto Surveys::inherit(std::vector<Relief_survey> earlier, std::size_t unchanged)
     });
 }
 
+auto Surveys::ask(Wanted_measures more) -> void {
+    const Wanted_measures joined{.sky = wanted.sky || more.sky, .shape = wanted.shape || more.shape};
+    const bool changed = std::exchange(wanted, joined) != joined;
+    std::ranges::for_each(held | std::views::filter([=](const Relief_survey& survey) { return changed && survey.external; }), &Relief_survey::forget);
+}
+
 auto Surveys::forget() -> void {
     forming.clear();
     measured = false;
@@ -120,11 +128,8 @@ auto Surveys::forget() -> void {
 
 auto Surveys::search_of(Relief_sky_view stated) const -> Relief_sky_view {
     constexpr auto radius_share = 1.0F / 16.0F;
-    const auto& domain = recorder.domain;
-    const auto& texel = domain.relief.texel_size;
-    const auto reach = radius_share * std::min(texel.x * static_cast<float>(domain.raster.width), texel.y * static_cast<float>(domain.raster.height));
     return {
-        .radius = stated.radius > 0.0F ? stated.radius : reach,
+        .radius = stated.radius > 0.0F ? stated.radius : radius_share * span,
         .slices = stated.slices > 0U ? stated.slices : relief_directions,
         .steps = stated.steps > 0U ? std::max(2U, stated.steps) : relief_directions
     };
@@ -140,27 +145,30 @@ auto Surveys::requests_of(const Relief_survey& survey) const -> Relief_requests 
     const auto process = [](const material_weathering& exposure) static {
         const material_wash wash{
             .property = material_property_deposit,
-            .slope = {.drift = exposure.weather.drift, .radius = exposure.weather.scale},
+            .slope = {.drift = exposure.weather.storm.drift, .radius = exposure.weather.ground.scale},
             .path = {.distance = exposure.run, .decay = exposure.reach > 0.0F ? exposure.reach : exposure.run, .carried = transport_code_highest}
         };
         return Relief_requests{
             .search = exposure.sky,
             .opens = true,
-            .weathering = exposure.weather.mobility > 0.0F ? std::optional{exposure.weather} : std::nullopt,
+            .weathering = exposure.weather.storm.storms > 0.0F ? std::optional{exposure.weather} : std::nullopt,
             .wash = exposure.run > 0.0F ? std::optional{wash} : std::nullopt,
             .finest = exposure.finest
         };
     };
     const auto stated = [&] {
+        constexpr auto finest_share = 1.0F / 1024.0F;
         const auto& given = environment.given;
+        const auto texel = recorder.domain.relief.texel_size.x;
+        const auto finest = environment.finest > 0.0F ? environment.finest : wanted.shape && !exposed ? std::max(texel, finest_share * span) : 0.0F;
         return Relief_requests{
             .supplied = given,
             .search = environment.exposure.value_or(Relief_sky_view{}),
-            .opens = given.sky == nullptr && environment.exposure,
+            .opens = given.sky == nullptr && (environment.exposure || (wanted.sky && !exposed)),
             .weathering = given.ground == nullptr ? environment.weathering : std::nullopt,
             .wash = environment.wash,
             .grouping = given.regions == nullptr ? environment.grouping : std::nullopt,
-            .finest = given.curvature == nullptr ? environment.finest : 0.0F
+            .finest = given.curvature == nullptr ? finest : 0.0F
         };
     };
     return survey.exposure ? process(*survey.exposure) : survey.external ? stated() : Relief_requests{};
@@ -264,9 +272,9 @@ auto Surveys::planes_of(std::size_t index) const -> std::vector<material_plane> 
     const auto& made = forming.at(index);
     const auto requests = requests_of(held[index]);
     const std::array formed{
-        material_plane{.texture = (__bridge void*)made.relief, .property = material_property_coat_height},
-        material_plane{.texture = (__bridge void*)made.taken, .property = requests.wash ? requests.wash->property : material_property_base},
-        material_plane{.texture = (__bridge void*)made.divided, .property = requests.grouping ? requests.grouping->property : material_property_base}
+        material_plane{.texture = (__bridge void*)made.relief, .lanes = {{.property = material_property_coat_height}}},
+        material_plane{.texture = (__bridge void*)made.taken, .lanes = {{.property = requests.wash ? requests.wash->property : material_property_base}}},
+        material_plane{.texture = (__bridge void*)made.divided, .lanes = {{.property = requests.grouping ? requests.grouping->property : material_property_base}}}
     };
     return formed | std::views::filter([](const material_plane& plane) static { return plane.texture != nullptr; }) | std::ranges::to<std::vector>();
 }
@@ -307,7 +315,8 @@ auto Surveys::finish(std::size_t index, const Window& over, const Window& need) 
     auto& survey = held[index];
     const auto requests = requests_of(survey);
     const auto& given = requests.supplied;
-    const auto [heights, relief, taken, divided] = std::exchange(forming[index], {});
+    const auto [heights, relief, taken, divided] = forming.at(index);
+    survey.derived.clear();
     std::ranges::for_each(std::views::iota(1UZ, heights != nil ? heights.mipmapLevelCount : 1UZ), [&](std::size_t level) {
         const id<MTLTexture> coarse = levels_of(heights, level);
         recorder.dispatch("relief_statistics", MTLSizeMake(coarse.width, coarse.height, 1U), {coarse, levels_of(heights, level - 1U)}, {{.slot = 0U, .value = bytes(Relief_level{})}});

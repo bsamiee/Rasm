@@ -12,7 +12,7 @@ internal import Testing
         #include <metal_stdlib>
         using namespace metal;
         kernel void doubled(device const float *input [[buffer(0)]], device float *output [[buffer(1)]], texture2d<float, access::write> image [[texture(0)]], uint2 at [[thread_position_in_grid]]) {
-            output[at.x] = input[at.x] * 2;
+            if (at.y == 0) { output[at.x] = input[at.x] * 2; }
             image.write(float4(at.x, at.y, 0, 1), at);
         }
         """
@@ -33,7 +33,7 @@ internal import Testing
         let numbers = try output.values(Float.self, count: 6)
         let pixels = try image.raster(.rgba32)
         let written: SIMD4<Float> = [3, 1, 0, 1]
-        expectNoDifference(numbers.filter { number in !number.isNaN }, [2, 4, 6, 8])
+        expectNoDifference(numbers.map { number in number.isNaN ? nil : number }, [2, 4, 6, 8, nil, nil])
         #expect(pixels.map(\.x.isNaN) == Raster(width: 5, height: 3) { x, y in x == 4 || y == 2 })
         #expect(pixels[3, 1] == written)
     }

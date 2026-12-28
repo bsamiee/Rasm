@@ -48,10 +48,7 @@ extension FrameRing {
         units count: Int, within budget: SubmissionBudget, label: String? = nil, encode: (inout PassGraph, Range<Int>) throws(RenderingError) -> Void
     ) async throws(RenderingError) -> SubmissionBudget {
         var budget = budget
-        try await budget.spend(on: count) { units throws(RenderingError) in
-            let metrics = try await submit(label: label) { graph throws(RenderingError) in try encode(&graph, units) }.completion()
-            return metrics.gpuEndTime - metrics.gpuStartTime
-        }
+        try await budget.spend(on: count) { units throws(RenderingError) in try await submit(label: label) { graph throws(RenderingError) in try encode(&graph, units) }.completion().gpuTime }
         return budget
     }
 }

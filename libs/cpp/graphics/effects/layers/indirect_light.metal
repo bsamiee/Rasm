@@ -113,7 +113,7 @@ auto rays_of(const metal::texture2d<float, metal::access::read> level, const uin
     const effect_indirect_light light = parameters;
     const float share = metal::is_null_texture(sources) ? 1.0F : sources.read(position).r;
     const float wall = metal::is_null_texture(walls) ? 0.0F : walls.read(position).r;
-    output.write(light.matter(display_decoded_premultiplied(scene.read(position), light.source), share, wall), position);
+    output.write(light.matter(display_decoded(scene.read(position), light.source), share, wall), position);
 }
 
 [[kernel]] void effect_indirect_light_rays(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -177,8 +177,8 @@ auto rays_of(const metal::texture2d<float, metal::access::read> level, const uin
     constant effect_indirect_light& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const effect_indirect_light light = parameters;
-    const float4 base = display_decoded_premultiplied(scene.read(position), light.source);
+    const float4 base = display_decoded(scene.read(position), light.source);
     const float wall = metal::is_null_texture(walls) ? 0.0F : walls.read(position).r;
     const float own = 1.0F - (1.0F - metal::saturate(light.opacity * base.a)) * (1.0F - metal::saturate(wall));
-    output.write(display_encoded_premultiplied(light.joined(base, arriving.read(position), own), light.destination), position);
+    output.write(display_encoded(light.joined(base, arriving.read(position), own), light.destination), position);
 }

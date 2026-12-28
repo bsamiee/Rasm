@@ -1,29 +1,24 @@
 #include "paths.h"
 
-#include <simd/common.h>
-#include <simd/geometry.h>
-#include <simd/logic.h>
-#include <simd/matrix.h>
-#include <simd/matrix_types.h>
-#include <simd/types.h>
-#include <simd/vector_make.h>
-
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <ranges>
-#include <tuple>
+#include <span>
+
+#include "graphics/shading/vectors.h"
 
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto extended(const vector_curve& curve) -> bool {
-    const simd_float2 start = curve.start;
-    const simd_float2 end = curve.end;
-    return simd_any(start != end) || simd_any(start != simd_float2(curve.start_control)) || simd_any(end != simd_float2(curve.end_control));
-}
+auto met(simd_float2 one, simd_float2 other) -> bool { return std::is_eq(one.x <=> other.x) && std::is_eq(one.y <=> other.y); }
+
+auto extended(const vector_curve& curve) -> bool { return !met(curve.start, curve.end) || !met(curve.start, curve.start_control) || !met(curve.end, curve.end_control); }
 
 auto straight(const vector_curve& curve) -> bool {
     const simd_float2 start = curve.start;
@@ -44,7 +39,9 @@ auto placed(simd_float2 at, const simd_float3x3& matrix) -> simd_float3 {
 }
 
 auto length(const vector_curve& curve, const simd_float3x3& matrix) -> double {
-    const std::array<simd_float3, 4> controls{placed(curve.start, matrix), placed(curve.start_control, matrix), placed(curve.end_control, matrix), placed(curve.end, matrix)};
+    const std::array<simd_float3, 4> controls{
+        placed(curve.start, matrix), curve.weight * placed(curve.start_control, matrix), curve.weight * placed(curve.end_control, matrix), placed(curve.end, matrix)
+    };
     const auto& [start, start_control, end_control, end] = controls;
     const auto bent = [&] {
         constexpr simd_float8 middles{0.5F, 1.5F, 2.5F, 3.5F, 4.5F, 5.5F, 6.5F, 7.5F};
@@ -67,6 +64,126 @@ auto length(const vector_curve& curve, const simd_float3x3& matrix) -> double {
     return static_cast<double>(straight(curve) ? simd_distance(start.xy / start.z, end.xy / end.z) : bent());
 }
 
+template <typename Item>
+auto write(std::span<Item> rows, std::size_t index, const Item& item) -> void {
+    std::ranges::for_each(rows | std::views::drop(index) | std::views::take(1), [&](Item& row) { row = item; });
+}
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Verb_needs {
+    std::size_t points;
+    std::size_t weights;
+    bool lifts;
+
+    static auto of(vector_verb verb) -> std::optional<Verb_needs> {
+        switch (verb) {
+        case vector_verb_move:
+            return Verb_needs{.points = 1U, .weights = 0U, .lifts = true};
+        case vector_verb_line:
+            return Verb_needs{.points = 1U, .weights = 0U, .lifts = false};
+        case vector_verb_quadratic:
+            return Verb_needs{.points = 2U, .weights = 0U, .lifts = false};
+        case vector_verb_cubic:
+            return Verb_needs{.points = 3U, .weights = 0U, .lifts = false};
+        case vector_verb_conic:
+            return Verb_needs{.points = 2U, .weights = 1U, .lifts = false};
+        case vector_verb_close:
+            return Verb_needs{.points = 0U, .weights = 0U, .lifts = true};
+        }
+        return std::nullopt;
+    }
+};
+
+struct Outline_pen {
+    vector_curve* _Nullable curves;
+    vector_contour* _Nullable contours;
+    simd_float2 start{};
+    simd_float2 at{};
+    std::span<const packed_float2> points;
+    std::span<const float> weights;
+    vector_outline made{};
+    vector_contour drawing{};
+    bool placed{};
+    bool resting{};
+    bool sound{true};
+
+    auto lift(bool closed) -> void {
+        const bool drawn = drawing.curve_count > 0U;
+        drawing.closed = closed ? 1U : 0U;
+        write(std::views::counted(contours, contours != nullptr && drawn ? made.contour_count + std::ptrdiff_t{1} : 0), made.contour_count, drawing);
+        made.contour_count += drawn ? 1U : 0U;
+        drawing = {.first_curve = made.curve_count, .curve_count = 0U, .closed = 0U};
+        at = start;
+        placed = closed;
+        resting = false;
+    }
+
+    auto draw(const vector_curve& curve) -> void {
+        write(std::views::counted(curves, curves != nullptr ? made.curve_count + std::ptrdiff_t{1} : 0), made.curve_count, curve);
+        ++made.curve_count;
+        ++drawing.curve_count;
+        at = curve.end;
+        resting = false;
+    }
+
+    auto curve(vector_verb verb) const -> std::optional<vector_curve> {
+        switch (verb) {
+        case vector_verb_move:
+            return std::nullopt;
+        case vector_verb_line:
+            return vector_line(at, points[0]);
+        case vector_verb_quadratic:
+            return vector_quadratic(at, points[0], points[1]);
+        case vector_verb_cubic:
+            return vector_cubic(at, points[0], points[1], points[2]);
+        case vector_verb_conic:
+            return vector_conic(at, points[0], points[1], weights[0]);
+        case vector_verb_close:
+            return resting || !met(at, start) ? std::optional{vector_line(at, start)} : std::nullopt;
+        }
+        return std::nullopt;
+    }
+
+    auto follow(vector_verb verb) -> void {
+        const auto needs = Verb_needs::of(verb).value_or(Verb_needs{.points = points.size() + 1U, .weights = 0U, .lifts = false});
+        const bool moves = verb == vector_verb_move;
+        sound = sound && (placed || moves) && needs.points <= points.size() && needs.weights <= weights.size()
+                && std::ranges::all_of(weights.first(std::min(needs.weights, weights.size())), [](float weight) static { return std::isfinite(weight) && weight > 0.0F; });
+        std::ranges::for_each(sound ? curve(verb) : std::nullopt, [&](const vector_curve& drawn) { draw(drawn); });
+        std::ranges::for_each(sound && needs.lifts ? std::optional{!moves} : std::nullopt, [&](bool closed) { lift(closed); });
+        std::ranges::for_each(sound && moves ? std::optional{simd_float2(points[0])} : std::nullopt, [&](simd_float2 place) {
+            start = at = place;
+            placed = resting = true;
+        });
+        points = points.subspan(sound ? needs.points : 0U);
+        weights = weights.subspan(sound ? needs.weights : 0U);
+    }
+};
+
+}
+
+vector_outline vector_paths_outline(const vector_paths paths, vector_curve* _Nullable const curves, vector_contour* _Nullable const contours, uint32_t* _Nullable const contours_before) noexcept {
+    const auto listed = std::views::counted(paths.paths, static_cast<std::ptrdiff_t>(paths.path_count));
+    const auto numbered = std::views::counted(contours_before, contours_before != nullptr ? static_cast<std::ptrdiff_t>(paths.path_count) + 1 : 0);
+    auto verbs = std::views::counted(paths.verbs, static_cast<std::ptrdiff_t>(paths.verb_count));
+    Outline_pen pen{
+        .curves = curves,
+        .contours = contours,
+        .points = std::views::counted(paths.points, static_cast<std::ptrdiff_t>(paths.point_count)),
+        .weights = std::views::counted(paths.weights, static_cast<std::ptrdiff_t>(paths.weight_count)),
+    };
+    std::ranges::for_each(std::views::indices(listed.size()), [&](std::size_t index) {
+        const auto count = std::size_t{listed[index].verb_count};
+        const auto own = verbs.first(std::min(count, verbs.size()));
+        write(numbered, index, pen.made.contour_count);
+        std::ranges::for_each(own, [&](vector_verb verb) { pen.follow(verb); });
+        pen.lift(false);
+        pen.sound = pen.sound && own.size() == count;
+        verbs = verbs.subspan(own.size());
+    });
+    write(numbered, listed.size(), pen.made.contour_count);
+    return pen.sound && verbs.empty() && pen.points.empty() && pen.weights.empty() ? pen.made : vector_outline{};
 }
 
 void vector_paths_measure(const vector_curve* _Nullable const curves,
@@ -91,18 +208,20 @@ void vector_paths_measure(const vector_curve* _Nullable const curves,
     std::ranges::for_each(std::views::iota(first, contour_count), [&](std::uint32_t index) {
         const auto& contour = named[index];
         const auto own = std::views::iota(contour.first_curve, contour.first_curve + contour.curve_count);
-        const auto whole = std::ranges::fold_left(own, Walk{.distance = 0.0, .first = vector_none, .last = vector_none}, [&](const Walk& held, std::uint32_t at) {
-            const bool drawn = extended(path[at]);
-            measured[at - origin] = {.distance = static_cast<float>(held.distance), .whole = 0.0F, .contour = index, .previous = held.last, .next = vector_none};
-            return Walk{.distance = held.distance + length(path[at], transform), .first = drawn && held.first == vector_none ? at : held.first, .last = drawn ? at : held.last};
-        });
         const bool closed = contour.closed != 0U;
-        std::ignore = std::ranges::fold_left(own | std::views::reverse, closed ? whole.first : uint32_t{vector_none}, [&](std::uint32_t next, std::uint32_t at) {
+        Walk whole{.distance = 0.0, .first = vector_none, .last = vector_none};
+        std::ranges::for_each(own, [&](std::uint32_t at) {
+            const bool drawn = extended(path[at]);
+            measured[at - origin] = {.distance = static_cast<float>(whole.distance), .whole = 0.0F, .contour = index, .previous = whole.last, .next = vector_none};
+            whole = {.distance = whole.distance + length(path[at], transform), .first = drawn && whole.first == vector_none ? at : whole.first, .last = drawn ? at : whole.last};
+        });
+        auto next = closed ? whole.first : uint32_t{vector_none};
+        std::ranges::for_each(own | std::views::reverse, [&](std::uint32_t at) {
             auto& span = measured[at - origin];
             span.whole = static_cast<float>(whole.distance);
             span.previous = closed && span.previous == vector_none ? whole.last : span.previous;
             span.next = next;
-            return extended(path[at]) ? at : next;
+            next = extended(path[at]) ? at : next;
         });
     });
 }

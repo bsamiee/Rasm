@@ -1,69 +1,25 @@
-internal import Color
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
-public import Rendering
 public import SwiftUI
-internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum InterfaceFunction: String, EffectFunction {
-    case controlMerge = "control_merge"
-    case contentMerge = "content_merge"
     case pointerLight = "pointer_light"
-    case contrastVeil = "contrast_veil"
     case spotlight
     case spotlightColor = "spotlight_color"
-    case selectionAnts = "selection_ants"
     case voiceOrb = "voice_orb"
-    case pixelLoupe = "pixel_loupe"
-    case liquidLevel = "liquid_level"
     case holdFill = "hold_fill"
     case scanReveal = "scan_reveal"
 
     var usage: Shader.UsageType {
         switch self {
-        case .contentMerge, .contrastVeil, .spotlight, .pixelLoupe: .layerEffect
-        case .controlMerge, .pointerLight, .spotlightColor, .selectionAnts, .voiceOrb, .liquidLevel, .holdFill, .scanReveal: .colorEffect
+        case .spotlight: .layerEffect
+        case .pointerLight, .spotlightColor, .voiceOrb, .holdFill, .scanReveal: .colorEffect
         }
-    }
-}
-
-@MemberwiseInit(.public) public struct SelectionAnts: Equatable, Sendable {
-    public enum Distance: Equatable, Sendable {
-        case signed
-        case normalized(range: CGFloat)
-    }
-
-    public var first: Color = .white
-    public var second: Color = .black
-    public var dash: CGFloat = 5
-    public var width: CGFloat = 1
-    public var speed: CGFloat = 18
-
-    fileprivate func record(phase: CGFloat, pixel: CGFloat, distance: Distance, context: EffectContext) -> shader_selection_ants {
-        let range: CGFloat =
-            switch distance {
-            case .signed: 0
-            case .normalized(let range): max(pixel, range)
-            }
-        let dash = max(pixel, dash)
-        return shader_selection_ants(
-            first: context.resolveLinearSRGB(first), second: context.resolveLinearSRGB(second), phase: Float((phase + context.time * speed).truncatingRemainder(dividingBy: 2 * dash)),
-            dash: Float(dash), width: Float(max(0, width)), range: Float(range))
-    }
-
-    public func encode(
-        distance: any MTLTexture, into output: any MTLTexture, graph: inout PassGraph, encoding: Distance = .signed, over source: (any MTLTexture)? = nil, phase: CGFloat = 0,
-        context: EffectContext = .idle
-    ) throws(RenderingError) {
-        let record = record(phase: phase, pixel: 1, distance: encoding, context: context)
-        let frame = shader_effect_frame(pixel: 1, encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(MemoryLayout<shader_selection_ants>.size))
-        try EffectLibrary.encode([EffectLibrary.pass("selection_ants_field", textures: [output, distance, source], buffers: [.value(frame), .value(record)])], into: &graph)
     }
 }
 
@@ -136,16 +92,6 @@ extension VoiceOrbActivity.State {
 public enum InterfaceEffect: Sendable {
     fileprivate static let mostRegions = Int(effect_layer_most_regions)
 
-    public struct MergeRegion: Equatable, Sendable {
-        public let shape: SurfaceRegion
-        public let fill: Color?
-
-        public init(_ shape: SurfaceRegion, fill: Color? = nil) {
-            self.shape = shape
-            self.fill = fill
-        }
-    }
-
     @MemberwiseInit(.public) public struct Pointer: Equatable, Sendable {
         public var position: CGPoint
         public var presence: CGFloat = 1
@@ -154,46 +100,6 @@ public enum InterfaceEffect: Sendable {
     public enum SpotlightSource: Equatable, Sendable {
         case color
         case layer
-    }
-
-    // --- [MERGING]
-
-    @MemberwiseInit(.public) public struct MergeRim: Equatable, Sendable {
-        public var color: Color = .clear
-        public var width: CGFloat = 0
-        public var light: Angle = .degrees(53.13)
-        public var lightShare: CGFloat = 0.12
-        public var relief: CGFloat? = nil
-        public var refractiveIndex: Float = 1.5
-    }
-
-    @MemberwiseInit(.public) public struct ControlMerge: DrawnEffect {
-        public var regions: [MergeRegion]
-        public var radius: CGFloat = 10
-        public var fill: Color = .clear
-        public var rim: MergeRim = MergeRim()
-
-        public var authoredColors: Set<Color> { Set(regions.compactMap(\.fill)).union([fill, rim.color]) }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let records = regions.filter(\.shape.isDrawable).prefix(mostRegions).map { region in
-                shader_merge_region(region: region.shape.record(isRTL: frame.context.isRTL), fill: frame.context.resolveLinearSRGB(region.fill ?? fill))
-            }
-            return rim.draw(records, function: .controlMerge, radius: radius, context: frame.context)
-        }
-    }
-
-    @MemberwiseInit(.public) public struct MergedContent: DrawnEffect {
-        public var regions: [SurfaceRegion]
-        public var radius: CGFloat = 10
-        public var rim: MergeRim = MergeRim()
-
-        public var authoredColors: Set<Color> { [rim.color] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let records = regions.filter(\.isDrawable).prefix(mostRegions).map { region in shader_merge_region(region: region.record(isRTL: frame.context.isRTL), fill: .zero) }
-            return rim.draw(records, function: .contentMerge, radius: radius, context: frame.context)
-        }
     }
 
     // --- [LIGHTS]
@@ -244,56 +150,7 @@ public enum InterfaceEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct ContrastVeil: DrawnEffect {
-        public var text: Color
-        public var ratio: CGFloat = 4.5
-        public var limit: CGFloat = 1
-        public var softness: CGFloat = 0.02
-        public var blurRadius: CGFloat = 4
-        public var luminance: Image? = nil
-        public var historyWeight: CGFloat = 0
-        public var centerShare: CGFloat = 0.4
-
-        public var authoredColors: Set<Color> { [text] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let reach = !frame.context.reduceTransparency && luminance == nil && centerShare < 1 ? max(0, blurRadius) : 0
-            let ink = frame.context.resolveLinearSRGB(text)
-            let luma = simd_dot(SIMD3(ink.x, ink.y, ink.z), Gamut.sRGB.luminanceWeights)
-            let offset: Float = 0.05
-            let level = max(0, luma) + offset
-            let share = Float(max(1, ratio))
-            let pole: Float = level * level >= offset * (1 + offset) ? 0 : 1
-            let record = EffectsLayout.shader_contrast_veil(
-                dark: level / share - offset, light: level * share - offset, pole: pole, limit: unit(limit), softness: positive(softness), blur: Float(reach), history: unit(historyWeight),
-                center: unit(centerShare), mapped: luminance == nil ? 0 : 1)
-            return EffectDraw(InterfaceFunction.contrastVeil, record, images: [luminance], reach: CGSize(width: reach, height: reach))
-        }
-    }
-
     // --- [INDICATORS]
-
-    @MemberwiseInit(.public) public struct SelectionOutline: DrawnEffect {
-        public var distance: Image
-        public var range: CGFloat
-        public var style: SelectionAnts = SelectionAnts()
-        public var phase: CGFloat = 0
-
-        public var drivers: EffectDriver { style.speed != 0 ? .clock : [] }
-        public var authoredColors: Set<Color> { [style.first, style.second] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            EffectDraw(InterfaceFunction.selectionAnts, style.record(phase: phase, pixel: frame.context.pixelLength, distance: .normalized(range: range), context: frame.context), images: [distance])
-        }
-
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            switch image {
-            case let measured?: try style.encode(distance: measured, into: textures.destination, graph: &graph, encoding: .normalized(range: range), over: source, phase: phase, context: frame.context)
-            case nil: throw .unmet(.requiredInput)
-            }
-        }
-    }
 
     @MemberwiseInit(.public) public struct VoiceOrb: DrawnEffect {
         public var activity: VoiceOrbActivity
@@ -328,73 +185,6 @@ public enum InterfaceEffect: Sendable {
             (record.resting, record.haze, record.sheet) = (max(0, appearance.resting), max(0, appearance.haze), max(0, appearance.sheet))
             (record.swirl, record.depth, record.seed) = (appearance.swirl, max(0, appearance.depth), seed)
             return EffectDraw(InterfaceFunction.voiceOrb, record, payload: room.lamps)
-        }
-    }
-
-    @MemberwiseInit(.public) public struct PixelLoupe: DrawnEffect {
-        public var center: CGPoint
-        public var zoom: CGFloat
-        public var region: SurfaceRegion? = nil
-        public var marked: SIMD2<Int32> = .zero
-        public var grid: Color = .black.opacity(0.5)
-        public var mark: Color = .white
-
-        public var gridZoom: ClosedRange<Float> = 5...7
-
-        public var authoredColors: Set<Color> { [grid, mark] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let region = region ?? .whole(frame.bounds.size, in: frame.context)
-            let zoom = zoom.isFinite ? max(1, zoom) : 1
-            let anchor = CGPoint(x: region.frame.midX, y: region.frame.midY)
-            let read = CGPoint(x: center.x.isFinite ? center.x : anchor.x, y: center.y.isFinite ? center.y : anchor.y)
-            let inset = 1 - 1 / zoom
-            let reach = CGSize(
-                width: abs(read.x - anchor.x) + region.frame.width / 2 * inset + frame.context.pixelLength, height: abs(read.y - anchor.y) + region.frame.height / 2 * inset + frame.context.pixelLength
-            )
-            let record = EffectsLayout.shader_pixel_loupe(
-                region: region.record(isRTL: frame.context.isRTL), grid: frame.context.resolveLinearSRGB(grid), mark: frame.context.resolveLinearSRGB(mark),
-                center: SIMD2(Float(read.x), Float(read.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)), marked: SIMD2<Float>(marked), onset: SIMD2(gridZoom.lowerBound, gridZoom.upperBound),
-                zoom: Float(zoom))
-            return EffectDraw(InterfaceFunction.pixelLoupe, record, reach: reach)
-        }
-    }
-
-    @MemberwiseInit(.public) public struct LiquidLevel: DrawnEffect {
-        public var level: CGFloat
-        public var tilt: CGFloat = 0
-        public var amplitude: CGFloat = 4
-        public var phase: Double? = nil
-        public var top: Color = .cyan
-        public var bottom: Color = .blue
-        public var rim: Color = .white.opacity(0.55)
-        public var region: SurfaceRegion? = nil
-        public var meniscus: CGFloat = 2
-        public var waveCount: SIMD2<Float> = SIMD2(1.65, 2.8)
-        public var waveRate: SIMD2<Double> = SIMD2(1, -0.7)
-        public var noise: CGFloat = 0.16
-        public var seed: UInt32 = 0
-        public var backWaveRate: SIMD2<Double>? = nil
-        public var backWave: SIMD2<Float> = SIMD2(0.85, 0.42)
-        public var crest: CGFloat = 0.4
-
-        public var drivers: EffectDriver { phase == nil && level > 0 && level < 1 && amplitude > 0 && (waveRate != .zero || (backWaveRate ?? .zero) != .zero) ? .clock : [] }
-        public var authoredColors: Set<Color> { [top, bottom, rim] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let time = phase ?? frame.context.time
-            func turns(_ rate: SIMD2<Double>) -> SIMD2<Float> {
-                let angle = rate * time
-                return SIMD2(Float(angle.x.truncatingRemainder(dividingBy: 1)), Float(angle.y.truncatingRemainder(dividingBy: 1)))
-            }
-            var record = shader_liquid_level()
-            record.region = (region ?? .whole(frame.bounds.size, in: frame.context)).record(isRTL: frame.context.isRTL)
-            (record.top, record.bottom, record.rim) = (frame.context.resolveLinearSRGB(top), frame.context.resolveLinearSRGB(bottom), frame.context.resolveLinearSRGB(rim))
-            (record.waves, record.phase, record.back_phase) = (waveCount, turns(waveRate), turns(backWaveRate ?? -0.72 * waveRate))
-            (record.back, record.value, record.tilt) = (backWave, unit(level), Float(tilt))
-            (record.amplitude, record.meniscus, record.noise) = (positive(amplitude), positive(meniscus), positive(noise))
-            (record.crest, record.seed) = (unit(crest), seed)
-            return EffectDraw(InterfaceFunction.liquidLevel, record)
         }
     }
 
@@ -490,22 +280,6 @@ extension SurfaceRegion {
             return area < target ? (radius, range.upper) : (range.lower, radius)
         }
         return (interval.lower + interval.upper) / 2
-    }
-}
-
-extension InterfaceEffect.MergeRim {
-    fileprivate func draw(_ regions: [shader_merge_region], function: InterfaceFunction, radius: CGFloat, context: EffectContext) -> EffectDraw {
-        let radius = max(0, radius)
-        let pixel = context.pixelLength
-        let support = radius * log(CGFloat(max(1, regions.count)) / CGFloat(Float16.ulpOfOne))
-        let reach = function == .contentMerge ? support + max(width, pixel) + pixel : 0
-        let edge = SIMD2(Float(cos(light.radians)), Float(sin(light.radians)))
-        let lamp = MaterialLighting.Light(direction: SIMD3(edge.x, edge.y, 1), intensity: .pi * unit(lightShare))
-        let room = MaterialLighting(roughness: 0.4, environment: 0, lights: [lamp]).illumination(in: context)
-        let record = EffectsLayout.shader_control_merge(
-            rim_color: context.resolveLinearSRGB(color), room: room.record, radius: Float(radius), rim: positive(width), reach: Float(reach),
-            relief: relief.map(positive) ?? Float(radius) * unit(lightShare), index: max(1, refractiveIndex), regions: UInt32(regions.count))
-        return EffectDraw(function, record, payload: Data(elements: regions) + room.lamps, reach: CGSize(width: reach, height: reach))
     }
 }
 

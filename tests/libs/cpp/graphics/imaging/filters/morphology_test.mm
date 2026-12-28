@@ -29,12 +29,12 @@ TEST_CASE("An extremum along any axis equals a search of every pixel in reach", 
         const auto runs = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite, {}, {.slices = 2}));
         const auto settings = image.uniform(Extremum{.radius = static_cast<float>(radius), .across = across, .down = down});
         const test::metal::Dispatch sweep{
-            .entry = "extremum_runs",
+            .entry = "imaging_extremum_runs",
             .grid = MTLSizeMake(down == 0 ? 1 : width, down == 0 ? height : 1, 2),
             .buffers = {{.buffer = settings}},
             .textures = {{.texture = runs}, {.index = 1, .texture = source}}
         };
-        const auto actual = image.pass({.entry = "extremum", .buffers = {{.buffer = settings}}, .textures = {{.index = 1, .texture = source}, {.index = 2, .texture = runs}}}, {sweep});
+        const auto actual = image.pass({.entry = "imaging_extremum", .buffers = {{.buffer = settings}}, .textures = {{.index = 1, .texture = source}, {.index = 2, .texture = runs}}}, {sweep});
         image.each_pixel(actual, [&](NSUInteger x, NSUInteger y, const auto& pixel) {
             CAPTURE(x, y, across, down, radius);
             const auto reached = std::views::iota(-std::abs(radius), std::abs(radius) + 1)

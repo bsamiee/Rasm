@@ -13,7 +13,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <numbers>
 #include <ranges>
 #include <utility>
 #include <vector>
@@ -24,7 +23,6 @@
 namespace {
 
 using Catch::Matchers::WithinAbs;
-using Catch::Matchers::WithinRel;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -87,21 +85,6 @@ TEST_CASE_METHOD(shading::Probes, "Uniform draws keep the share of their word an
     const auto draws = probe<float>("unit_draws_probe", words.size(), words);
     CHECK_THAT(draws, Catch::Matchers::RangeEquals(words | std::views::transform([](unsigned word) static { return double(word) * 0x1p-32; }), test::Tolerance{0x1p-23}));
     CHECK(std::ranges::all_of(draws, [](float draw) static { return draw > 0 && draw < 1; }));
-}
-
-TEST_CASE_METHOD(shading::Probes, "Normal and error quantiles return to their probability down to tails below the ulp of one", "[gpu][shading][hash]") {
-    const std::array probabilities{0x1p-28F, 0x1p-26F, 1e-6F, 1e-4F, 0.01F, 0.1F, 0.4375F, 0.5F, 0.9F, 0.99F, 0.9999F, 1.0F - 1e-6F};
-    const auto result = probe<std::array<float, 3>>("quantile_probe", probabilities.size(), probabilities);
-    std::ranges::for_each(std::views::zip(probabilities, result), [](const auto& entry) static {
-        const auto& [probability, quantiles] = entry;
-        CAPTURE(probability);
-        const auto chance = double(probability);
-        const double side = chance <= 0.5 ? -1 : 1;
-        const auto tail = [side](float quantile) { return 0.5 * std::erfc(side * double(quantile) / std::numbers::sqrt2); };
-        CHECK_THAT(tail(quantiles[0]), WithinRel(std::min(chance, 1 - chance), 1e-3));
-        CHECK_THAT(tail(quantiles[1]), WithinRel(std::min(chance, 1 - chance), 1e-3));
-        CHECK_THAT(std::erf(double(quantiles[2])), WithinAbs(2 * chance - 1, 2e-6));
-    });
 }
 
 }

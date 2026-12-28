@@ -14,11 +14,12 @@
     },
     "material_drywall": {
         "taped": {
-            "source": "studies/evidence/masonry/cement.md, First coat 150 mm wide, second 180 to 250 mm, third 280 to 350 mm, 2 to 3 coats over a fastener, fasteners at most 406 mm apart, 0.8 mm of filler under the tape at most. Tape of 50 mm, screw spots, the crown of an end joint, pores and colors are estimates",
+            "source": "studies/evidence/masonry/cement.md, First coat 150 mm wide, second 180 to 250 mm, third 280 to 350 mm, 2 to 3 coats over a fastener, fasteners at most 406 mm apart, 0.8 mm of filler under the tape at most. Tape of 50 mm, screw spots, the crown of an end joint, pores and colors are estimates. Hardness is that of gypsum, Mohs 2",
             "boards": "drywall",
             "face": { "color": [0.5, 0.49, 0.45], "roughness": 0.85, "ior": 1.5 },
-            "compound": { "color": [0.78, 0.77, 0.74], "roughness": 0.9, "ior": 1.52, "relief": 0.0003 },
-            "pores": [0.15, 0.45],
+            "build": 0.0003,
+            "compound": { "body": { "color": [0.78, 0.77, 0.74], "roughness": 0.9, "ior": 1.52, "hardness": 0.2 }, "porosity": 0.45 },
+            "porosity": 0.15,
             "coats": 3,
             "band": 0.16,
             "butt": 1.8,
@@ -37,7 +38,7 @@
         },
         "untaped": { "base": "taped", "coats": 0, "fixings": { "radius": 0.004 }, "dish": -0.0008, "popped": 0.0 },
         "first_coat": { "base": "taped", "source": "studies/evidence/masonry/cement.md, Tape in a first coat of 150 mm at least", "coats": 1, "band": 0.075, "feather": 0.2, "ridge": 0.00015, "print": 0.0002, "fixings": { "radius": 0.025 }, "dish": 0.0003, "sanding": { "density": 0.0 } },
-        "skimmed": { "base": "taped", "source": "A thin coat of filler over the whole board, which hides joints and paper alike. The thickness is an estimate", "face": { "color": [0.76, 0.75, 0.72], "roughness": 0.9 }, "pores": [0.42, 0.45], "crown": 0.0005, "ridge": 0.0, "print": 0.0, "dish": 0.0 },
+        "skimmed": { "base": "taped", "source": "A thin coat of filler over the whole board, which hides joints and paper alike. The thickness is an estimate", "face": { "color": [0.76, 0.75, 0.72], "roughness": 0.9 }, "porosity": 0.42, "crown": 0.0005, "ridge": 0.0, "print": 0.0, "dish": 0.0 },
         "popped": { "base": "taped", "source": "Screws that worked loose as the framing dried. Share and height are estimates", "popped": 0.25, "pop": 0.0015, "seed": 6 }
     }
 }

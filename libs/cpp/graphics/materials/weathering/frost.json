@@ -46,5 +46,10 @@
             "roughness": 0.4
         },
         "masonry_hoar": { "base": "hoar", "growth": { "preference": "damp_masonry" } }
+    },
+    "material_frost_damage": {
+        "soft_brick": { "source": "Soaked brick by a gutter, assumed", "frosts": 120.0, "endurance": 60.0, "critical": 0.85, "arris": 0.012, "face": 0.35, "breadth": 0.035, "least": 0.25, "thickness": 0.12, "raggedness": 0.3, "roughness": 0.95, "softening": 0.3, "crumbs": 0.03, "seed": 41 },
+        "scaling_stone": { "source": "Bedded limestone or sandstone, assumed", "frosts": 200.0, "endurance": 120.0, "critical": 0.8, "arris": 0.03, "face": 0.6, "breadth": 0.09, "least": 0.2, "thickness": 0.05, "raggedness": 0.4, "roughness": 0.9, "softening": 0.2, "crumbs": 0.05, "seed": 42 },
+        "salted_paving": { "source": "Concrete scaling under deicing salt, assumed", "frosts": 60.0, "endurance": 40.0, "critical": 0.7, "arris": 0.004, "face": 0.9, "breadth": 0.012, "least": 0.3, "thickness": 0.15, "raggedness": 0.35, "roughness": 0.9, "softening": 0.1, "crumbs": 0.08, "seed": 43 }
     }
 }

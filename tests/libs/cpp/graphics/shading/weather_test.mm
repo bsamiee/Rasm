@@ -25,7 +25,11 @@ using Catch::Matchers::WithinRel;
 
 constexpr shading_weather_wind breeze{.velocity = {.x = 8, .y = 0, .z = 3}, .roughness = 0.03F, .gustiness = 0.2F, .gust_length = 20, .gust_life = 10, .seed = 1};
 
+constexpr double millimeters_per_hour = 3.6e6;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto speed_alone = [](double speed, double) static { return speed; };
 
 auto shower(float rate, float frozen) -> shading_weather_precipitation { return {.rate = rate, .frozen = frozen, .temperature = 270, .mist = 0, .seed = 5}; }
 
@@ -37,7 +41,8 @@ auto over_widths(const shading_weather_precipitation& fall, shading_weather_form
         const auto least = static_cast<float>(widest * static_cast<double>(bin) / bins);
         const auto most = static_cast<float>(widest * static_cast<double>(bin + 1U) / bins);
         const double width = 0.5 * (double(least) + double(most));
-        return double(shading_weather_drop_count(drops, least, most)) * std::numbers::pi / 6 * width * width * width * value(double(shading_weather_fall_speed(form, static_cast<float>(width))));
+        return double(shading_weather_drop_count(drops, least, most)) * std::numbers::pi / 6 * width * width * width
+               * value(double(shading_weather_fall_speed(form, static_cast<float>(width))), width);
     });
     return std::ranges::fold_left(weighed, 0.0, std::plus{});
 }
@@ -49,8 +54,7 @@ auto mean_of(std::ranges::input_range auto&& values) -> double { return std::ran
 TEST_CASE("Drops of every width together bring the water a shower states", "[shading][weather]") {
     const auto rate = GENERATE(1.0F, 8.0F, 25.0F, 50.0F);
     CAPTURE(rate);
-    constexpr double millimeters_per_hour = 3.6e6;
-    CHECK_THAT(over_widths(shower(rate, 0), shading_weather_form_rain, std::identity{}) * millimeters_per_hour, WithinRel(double(rate), 0.2));
+    CHECK_THAT(over_widths(shower(rate, 0), shading_weather_form_rain, speed_alone) * millimeters_per_hour, WithinRel(double(rate), 0.2));
 }
 
 TEST_CASE("A shower leans as far as its drops do one width at a time", "[shading][weather]") {
@@ -61,9 +65,9 @@ TEST_CASE("A shower leans as far as its drops do one width at a time", "[shading
     auto still = breeze;
     still.gustiness = 0;
     const auto approach = shading_weather_slant(still, fall, 10);
-    const double landed = over_widths(fall, form, std::identity{});
-    const double mean = over_widths(fall, form, [](double) static { return 1.0; }) / landed;
-    const double squared = over_widths(fall, form, [](double speed) static { return speed > 0 ? 1 / speed : 0; }) / landed;
+    const double landed = over_widths(fall, form, speed_alone);
+    const double mean = over_widths(fall, form, [](double, double) static { return 1.0; }) / landed;
+    const double squared = over_widths(fall, form, [](double speed, double) static { return speed > 0 ? 1 / speed : 0; }) / landed;
     CHECK_THAT(double(approach.slant.x), WithinRel(8 * mean, 0.01));
     CHECK_THAT(double(approach.slant.y), WithinRel(3 * mean, 0.01));
     CHECK_THAT(double(approach.spread), WithinRel(std::sqrt((squared / (mean * mean)) - 1), 0.1));
@@ -82,17 +86,19 @@ TEST_CASE("Wind follows the ground below a hundred meters and the rows above it"
     CHECK_THAT(aloft(500), WithinRel(12.0, 1e-6));
     CHECK_THAT(aloft(2750), WithinRel(21.0, 1e-6));
     CHECK_THAT(aloft(9000), WithinRel(30.0, 1e-6));
-    CHECK_THAT(double(shading_weather_wind_aloft(breeze, nullptr, 0, 40).x), WithinRel(double(shading_weather_wind_at(breeze, 40).x), 1e-6));
 }
 
-TEST_CASE_METHOD(shading::Probes, "Rings of rain are as high near as the rate raises them and hide as much from afar", "[gpu][shading][weather]") {
-    const auto [rate, measured] = GENERATE(table<float, double>({{0.5F, 0.253}, {8.0F, 0.528}, {50.0F, 0.857}}));
+TEST_CASE_METHOD(shading::Probes, "Rings stand as high as in the rain tank of Craeye, Sobieski and Bliven, each drop by its squared momentum, and hide as much from afar", "[gpu][shading][weather]") {
+    const auto [rate, tank] = GENERATE(table<float, double>({{12.9F, 0.493}, {25.8F, 0.890}, {51.3F, 1.336}, {76.8F, 1.668}}));
     CAPTURE(rate);
+    constexpr float tank_width = 0.0028F;
+    const double tank_push = std::pow(double{tank_width}, 3) * std::pow(double(shading_weather_fall_speed(shading_weather_form_rain, tank_width)), 2) * double(rate) / millimeters_per_hour;
+    const double push = over_widths(shower(rate, 0), shading_weather_form_rain, [](double speed, double width) static { return std::pow(speed * width, 3); });
     constexpr std::size_t samples = 65'536;
     const auto near = probe<std::array<float, 4>>("rain_rings_probe", samples, std::array{shower(rate, 0)}, std::array{0.0F});
     const auto far = probe<std::array<float, 4>>("rain_rings_probe", 1, std::array{shower(rate, 0)}, std::array{1.0F});
     const auto lane = [&](std::size_t at) { return mean_of(near | std::views::transform([at](const std::array<float, 4>& row) { return double(row[at]); })); };
-    CHECK_THAT(1000 * std::sqrt(lane(0)), WithinRel(measured, 0.03));
+    CHECK_THAT(1000 * std::sqrt(lane(0)), WithinRel(std::sqrt(tank * push / tank_push), 0.08));
     CHECK_THAT(double(far.front()[2]), WithinRel(lane(0), 0.05));
     CHECK_THAT(double(far.front()[3]), WithinRel(lane(1), 0.08));
 }

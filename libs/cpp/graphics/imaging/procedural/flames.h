@@ -7,7 +7,7 @@
 #include "graphics/shading/random/hash.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/program.h"
+#include "graphics/imaging/color/records.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
@@ -15,7 +15,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Flame_limit : uint32_t { flame_limit_slices = 16U } Flame_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Flame_limit : uint32_t { flame_limit_slices = 16U } Flame_limit;
 
 typedef struct Flame {
     metal_table_texture glow MEANING("Light of soot from the coolest to the hottest");

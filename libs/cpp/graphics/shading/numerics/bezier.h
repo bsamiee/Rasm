@@ -291,11 +291,11 @@ struct Cubic_curve {
 
     auto length(const float2 range) const -> float {
         constexpr float2 nodes(0.3399810436F, 0.8611363116F);
-        constexpr float2 weights(0.6521451549F, 0.3478548451F);
+        constexpr float2 node_shares(0.6521451549F, 0.3478548451F);
         const float half_width = 0.5F * (range.y - range.x);
         const float middle = 0.5F * (range.x + range.y);
         const auto speeds = [&](const float node) { return metal::length(velocity(middle - half_width * node)) + metal::length(velocity(middle + half_width * node)); };
-        return half_width * metal::dot(weights, float2(speeds(nodes.x), speeds(nodes.y)));
+        return half_width * metal::dot(node_shares, float2(speeds(nodes.x), speeds(nodes.y)));
     }
 };
 

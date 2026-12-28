@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum viewport_tone : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) viewport_tone : uint32_t {
     viewport_tone_right MEANING("Cosine between the normal and the right of the picture"),
     viewport_tone_up MEANING("Cosine between the normal and the top of the picture"),
     viewport_tone_light MEANING("Cosine between the normal and the light"),
@@ -36,7 +36,10 @@ typedef struct viewport_relief {
     metal_depth_view camera;
     float ridge PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light an edge that stands out gains") USUAL(0.0F, 2.0F);
     float valley PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light a crease loses") USUAL(0.0F, 2.0F);
-    float edge PARAMETER(parameter_unit_stop, 0.0F, INFINITY, "Light lost for each doubling of the distance from a nearer neighbor to the surface") USUAL(0.0F, 4.0F);
+    float edge PARAMETER(parameter_unit_stop,
+        0.0F,
+        INFINITY,
+        "Light lost at a surface twice as far as the neighbor it lies behind, its slope left out. A parallel view counts from an eye as far away as its picture is high") USUAL(0.0F, 4.0F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Way to a neighbor beyond which it belongs to another surface and forms no ridge or valley");
     uint32_t near_radius PARAMETER(parameter_unit_pixel, 1U, 128U, "Distance to the neighbors that draw fine edges");
     uint32_t far_radius PARAMETER(parameter_unit_pixel, 1U, 128U, "Distance to the neighbors that part large shapes");

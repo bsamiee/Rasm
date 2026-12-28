@@ -21,7 +21,7 @@ constexpr constant float2 image_to_view_axis(1.0F, -1.0F);
 extern "C" {
 #endif
 
-typedef enum metal_projection_code {
+typedef enum __attribute__((enum_extensibility(closed))) metal_projection_code {
     metal_projection_code_rectilinear,
     metal_projection_code_fitted,
     metal_projection_code_orthographic,

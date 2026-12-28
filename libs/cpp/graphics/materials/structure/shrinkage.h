@@ -48,7 +48,7 @@ inline auto material_shrinkage::breadth() const -> float {
     return metal::max(spacing * metal::powr(depth / stated, growth), closest * depth);
 }
 
-inline auto material_shrinkage::cracks() const -> material_fractures {
+[[gnu::always_inline]] inline auto material_shrinkage::cracks() const -> material_fractures {
     constexpr float parting = 0.6F;
     constexpr float ripening = 4.0F;
     constexpr float tensile = 0.5F;
@@ -82,7 +82,7 @@ inline auto material_shrinkage::cracks() const -> material_fractures {
 }
 
 template <typename Older>
-inline auto material_shrinkage::parted(const Surface_state& held, const Dual<2>& shrunk, const Older older) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_shrinkage::parted(const Surface_state& held, const Dual<2>& shrunk, const Older older) const -> Surface_state {
     const auto split = [&] {
         const material_fractures set = cracks();
         const Fractured found = fractures(set, held, shrunk);
@@ -91,7 +91,7 @@ inline auto material_shrinkage::parted(const Surface_state& held, const Dual<2>&
     return shrunk.value > 0.0F && active() ? split() : older(held, Fractured{.edge = INFINITY, .stock = held.stock});
 }
 
-inline auto material_shrinkage::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_shrinkage::operator()(const Surface_state held) const -> Surface_state {
     return parted(held, saturate(1.0F - held.moisture.field()), [](const Surface_state plate, const Fractured&) { return plate; });
 }
 

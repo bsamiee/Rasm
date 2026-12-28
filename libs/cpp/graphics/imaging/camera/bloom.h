@@ -17,12 +17,12 @@ typedef struct Bright_pass_parameters {
 typedef struct Glare_source {
     Bright_pass_parameters bright;
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its brightness a source holds back light with");
-    metal_display_encoding encoding MEANING("How the picture is stored");
+    shading_color_encoding encoding MEANING("How the picture is stored");
 } Glare_source;
 
 typedef struct Glare_join {
-    metal_display_encoding source MEANING("How the picture is stored");
-    metal_display_encoding destination MEANING("How the result is stored");
+    shading_color_encoding source MEANING("How the picture is stored");
+    shading_color_encoding destination MEANING("How the result is stored");
     float intensity MEANING("Factor on the light added");
     float core MEANING("Share of the source its spread replaces, 0 where the spread adds to it");
     float occlusion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture the opacity of the spread holds back");

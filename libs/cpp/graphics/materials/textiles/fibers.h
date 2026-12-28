@@ -15,7 +15,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_fiber {
-    float diameter PARAMETER(parameter_unit_meter, 0.000001F, 0.001F, "Diameter of a fiber") USUAL(0.00001F, 0.00005F);
+    float diameter PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Diameter of a fiber, 0 for a solid strand, which keeps the surface it is laid on") USUAL(0.00001F, 0.00005F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness along a fiber: filament silk low, scaled wool high") USUAL(0.2F, 0.6F);
     float ior PARAMETER(parameter_unit_one, 1.0F, 2.5F, "Refractive index") USUAL(1.46F, 1.64F);
     float passing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of light one layer of yarn lets through") USUAL(0.0F, 0.5F);
@@ -45,7 +45,7 @@ struct Yarn_irregularity {
         const float whole = metal::floor(at);
         const float local = at - whole;
         const uint cell = as_type<uint>(int(whole));
-        const auto draw = [&](const uint corner) { return (2.0F * unit_draws(pcg(uint4(key, cell + corner, 0U, 1U))) - 1.0F) / deviation; };
+        const auto draw = [&](const uint corner) { return (2.0F * unit_draws(key, cell + corner, 0U, 1U) - 1.0F) / deviation; };
         const float4 first = draw(0U);
         const float4 rise = draw(1U) - first;
         const float rest = local * (1.0F - local);
@@ -107,7 +107,7 @@ static inline auto sample_resolved_fibers(const material_fiber fiber, const Fibe
         const Dual<2> place = (section.across + side * fiber.disorder * section.along) / fiber.diameter + bend * fiber.run * sway.at(run, 0U);
         const float whole = metal::floor(place.value);
         const Dual<2> local = 2.0F * (place - whole) - 1.0F;
-        const auto draw = [&](const float cell) { return unit_draws(pcg(uint4(section.key, as_type<uint>(int(cell)), layer, 5U))).xyz; };
+        const auto draw = [&](const float cell) { return unit_draws(section.key, as_type<uint>(int(cell)), layer, 5U).xyz; };
         const float3 here = draw(whole);
         const Dual<2> gap = 1.0F - abs(local);
         const Dual<2> blend = gap.value < width.value ? smoothstep(0.0F, 1.0F, 0.5F - 0.5F * gap / width) : Dual<2>();
@@ -157,8 +157,8 @@ static inline auto sample_fiber_course(
     constexpr uint most = 4U;
     constexpr float growth = 4.0F;
     const Dual<2> span = max(squeezed / tuft, strand_width(fibers.along, footprint) / (fiber.run * fiber.diameter));
-    const Dual<2> seen = noise_visibility(span / 1.5F);
-    const Dual<2> gathered = fiber.clumping > 0.0F ? 1.0F - exp(metal::log(1.0F - fiber.clumping) * tuft) : Dual<2>();
+    const Dual<2> seen = frequency_clamp(span / 1.5F);
+    const Dual<2> gathered = fiber.clumping > 0.0F ? -expm1(metal::log(1.0F - fiber.clumping) * tuft) : Dual<2>();
     const Dual<2> distinct = gathered * seen;
     const Fiber_course courses = distinct.value > 0.0F ? sample_fiber_bundles(fiber, fibers, tuft, footprint, end_face) : Fiber_course{};
     const Dual<2> octaves = min(log(max(breadth / fiber.diameter, 1.0F)) / metal::log(growth), float(most));
@@ -171,7 +171,7 @@ static inline auto sample_fiber_course(
             const float size = wide * fiber.diameter;
             const auto at = placed(float2(0.0F), footprint).moved({{{(fibers.across + lean * fibers.along) / size, fibers.along / (fiber.run * size)}}});
             const Dual<2> noise = gradient_noise(fibers.key + octave)(at);
-            const Dual<2> weight = saturate(octaves - float(octave)) * noise_visibility(squeezed / (2.0F * wide));
+            const Dual<2> weight = saturate(octaves - float(octave)) * frequency_clamp(squeezed / (2.0F * wide));
             return {
                 held.rise + fiber.relief * size * weight * noise,
                 held.tone + metal::sqrt(share) * weight.value * noise.value,
@@ -203,7 +203,7 @@ inline auto material_fiber::operator()(const Dual<2> across, const Dual<2> along
         const metal::float2x2 pixel(1.0F);
         const Dual<2> width = strand_width(across, pixel) / diameter;
         const Fiber_course course = sample_fiber_course(*this, path, breadth, count, width, pixel, 0.0F);
-        const Dual<2> seen = noise_visibility(max(width, strand_width(along, pixel) / (diameter * run)));
+        const Dual<2> seen = frequency_clamp(max(width, strand_width(along, pixel) / (diameter * run)));
         const Fiber_bundle fine = seen.value > 0.0F ? sample_resolved_fibers(*this, path, width) : Fiber_bundle{};
         const Dual<2> rise = course.rise + seen * fine.rise;
         const auto lost = rise.slope_covariance;

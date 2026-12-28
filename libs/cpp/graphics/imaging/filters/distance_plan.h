@@ -12,7 +12,7 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_distance_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_distance_role : uint32_t {
     imaging_distance_role_mask MEANING("Picture whose channels mark the sites"),
     imaging_distance_role_sites MEANING("Nearest site of the first set in red and green and of the second in blue and alpha, as (column + 1, row + 1) / 65,535, 0 for none"),
     imaging_distance_role_field MEANING(

@@ -220,11 +220,11 @@ inline auto material_runs::operator()(const Surface_location at, const uint seed
     return fold(Steps<most_columns>(last - first + 1.0F), Dual<2>(), [&](const uint index, const Dual<2> held) {
         const int offset = int(first) + int(index);
         const int column = place.neighbor(int2(0, offset)).y;
-        const float shift = drawn(int4(column, 0, 0, 0), seed).x;
+        const float shift = unit_draws(as_type<uint>(column), seed).x;
         const float along = metal::fma(shift, cell.x, local.x);
         const float origin = metal::floor(along / cell.x);
         const int row = place.neighbor(int2(int(origin), 0)).x;
-        const float4 draw = drawn(int4(column, row, 0, 1), seed);
+        const float4 draw = unit_draws(int2(column, row), seed);
         const auto ran = [&] {
             const float size = metal::exp2(-spread * draw.y);
             const float extent = length * draw.z * size;
@@ -269,14 +269,14 @@ static inline auto mixture(const thread material_film& film, const Unit_fields& 
     });
 }
 
-static inline auto shade_film(const thread material_film& film, const Pigment layer, const Surface_state bare, const float thickness, const float clear, const float chalked, const float3 spread)
+static inline auto shade_film(const thread material_film& film, const Pigment layer, const Surface_state bare, const float thickness, const float clear, const float chalked)
     -> metal_surface_properties {
     const float bound = 1.0F - chalked;
     const float starved = film.hunger * metal::exp(-2.0F * safe_div(thickness, film.thickness));
     const float3 ground = metal::saturate(surface_color(bare.surface));
     const float surface = metal::mix(1.0F, film.ior, bound);
     const float3 body = layer.over(Band_spectrum::reflecting(ground)).mapped([&](const float4 within) { return saunderson_external(within, surface); }).color();
-    const auto face = roughened(dielectric_surface(body, 1.0F - (1.0F - film.roughness) * (1.0F - starved) * bound), spread, bare.site);
+    const auto face = dielectric_surface(body, 1.0F - (1.0F - film.roughness) * (1.0F - starved) * bound);
     const auto veil = hazed(with<&metal_surface_properties::diffuse_roughness,
         &metal_surface_properties::specular,
         &metal_surface_properties::ior,
@@ -333,7 +333,7 @@ inline auto material_blisters::operator()(const Surface_location at, const metal
             const Dual<2> volume = 1.0F - area * (3.0F * moments.x - area * (3.0F * moments.y - area * moments.z));
             const float square = area.value * area.value;
             const float energy = 1.0F - square * (6.0F * moments.y - area.value * (8.0F * moments.z - 3.0F * area.value * moments.w));
-            const Dual<2> seen = noise_visibility(pixel / level.size);
+            const Dual<2> seen = frequency_clamp(pixel / level.size);
             const Dual<2> mean = (level.share * level.radius * slope / 3.0F) * (1.0F - seen) * volume;
             const float power = (4.0F / 3.0F) * level.share * slope * slope * energy;
             const Dual<2> holes = area * (level.share * moments.x);
@@ -353,9 +353,9 @@ static inline auto sample_film_damage(const thread material_coating& coat, const
     const material_loss loss = coat.loss;
     const thread material_fractures& set = coat.cracks;
     const bool divided = set.network.divides();
-    const float4 pose = drawn(int4(as_type<int>(crack.piece), 0, 0, 0), branch(coat.seed, 5U));
+    const float4 pose = unit_draws(crack.piece, coat.seed, 5U);
     const bool exposed = loss.dose > 0.0F || weather.dose > 0.0F;
-    const float broken = divided ? loss.breakage * noise_visibility(attacked.site.footprint() / metal::min(set.network.across, set.network.along)) : 0.0F;
+    const float broken = divided ? loss.breakage * frequency_clamp(attacked.site.footprint() / metal::min(set.network.across, set.network.along)) : 0.0F;
     const auto anchor = [&] {
         const float3 normal = set.network.attitude()[2];
         const auto shift = [&](const float3 offset) { return broken * (set.network.down > 0.0F ? offset : offset - normal * metal::dot(normal, offset)); };
@@ -472,7 +472,7 @@ inline auto material_coating::applied(const Surface_state bare, const Dual<2> le
         const float spread = film.roughness_spread;
         const float width = film.roughness * metal::exp(spread * (drying.field.standard().w - 2.0F * spread * drying.field.seen));
         const auto finish = with<&material_film::roughness>(film, metal::saturate(width));
-        return phase_mixed(bare.surface, shade_film(finish, layer.pigment, bare, remaining.thickness.value, clear.value, chalked, hand.spread / hand.cover.value), kept.value);
+        return phase_mixed(bare.surface, shade_film(finish, layer.pigment, bare, remaining.thickness.value, clear.value, chalked), kept.value);
     };
     const auto face = kept.value > 0.0F ? coated() : bare.surface;
     const Dual<2> open = 1.0F - kept;
@@ -486,8 +486,8 @@ inline auto material_coating::applied(const Surface_state bare, const Dual<2> le
         const Dual<2> filling = seam.rise * present;
         const float4 tint(metal::mix(float3(1.0F), seam.kept, present.value), 1.0F);
         const auto toned = with<&metal_surface_properties::base, &metal_surface_properties::coat>(face, face.base * tint, face.coat * tint);
-        const auto inlaid = phase_mixed(toned, surfaced(seam.body), seam.opacity * seam.share.value * present.value);
-        const auto sealed_face = seam.margin.value > 0.0F ? phase_mixed(inlaid, surfaced(seam.residue), seam.margin.value * present.value) : inlaid;
+        const auto inlaid = phase_mixed(toned, seam.body.surface(), seam.opacity * seam.share.value * present.value);
+        const auto sealed_face = seam.margin.value > 0.0F ? phase_mixed(inlaid, seam.residue.surface(), seam.margin.value * present.value) : inlaid;
         return painted.with<&Surface_state::surface>(sealed_face).raised(filling);
     };
     const bool seamed = attached.value > 0.0F && (metal::isfinite(crack.edge.value) || crack.unseen.value > 0.0F);

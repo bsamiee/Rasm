@@ -1,8 +1,8 @@
 #include "graphics/shading/camera.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
@@ -92,9 +92,7 @@ auto sectioned(const float4 position, constant float4* const planes, const uint 
 
 // --- [COLOR]
 
-auto transfer_only(const metal_pixel_encoding stored) -> metal_pixel_encoding {
-    return {transferred(stored.encoding) ? metal_display_encoding_srgb : metal_display_encoding_linear_srgb, stored.alpha};
-}
+auto transfer_only(const metal_pixel_encoding stored) -> metal_pixel_encoding { return {{shading_color_primaries_rec709, stored.encoding.transfer}, stored.alpha}; }
 
 auto rolled_off(const float3 light, const float source, const float peak) -> float3 {
 #pragma METAL fp math_mode(safe)
@@ -110,10 +108,10 @@ auto signal_of(const float3 light, const Present_color color) -> float3 {
     const auto fitted = [&] {
         const float3 finite = metal::min(light, FLT_MAX);
         const float3 rolled = color.source_peak > peak ? rolled_off(finite, color.source_peak, peak) : finite;
-        return within_gamut(rolled, gamut_of(color.source.encoding), gamut_of(color.destination.encoding), peak);
+        return gamut_mapped(rolled, gamut_of(color.source.encoding), gamut_of(color.destination.encoding), peak);
     };
     const float3 shown = peak > 0.0F ? fitted() : gamut_converted(light, color.source.encoding, color.destination.encoding);
-    return transferred(color.destination.encoding) ? srgb_encoded(shown) : shown;
+    return transfer_encoded(shown, color.destination.encoding);
 }
 
 auto target_alpha(const Present_color color) -> metal_pixel_alpha { return is_function_constant_defined(stated_alpha) ? metal_pixel_alpha(stated_alpha) : color.destination.alpha; }
@@ -122,14 +120,14 @@ auto mapped_color(const float4 light, const Present_color color, const float opa
     const auto alpha = target_alpha(color);
     const bool opaque = alpha == metal_pixel_alpha_opaque;
     const bool apart = alpha == metal_pixel_alpha_straight;
-    const bool encoded = transferred(color.destination.encoding);
+    const bool encoded = color.destination.encoding.transfer != shading_color_transfer_linear;
     const bool associated = !straight && !opaque && (apart || encoded || color.peak() > 0.0F);
-    const float held = associated ? translucency(light.a) : 1.0F;
+    const float held = associated ? association(light.a) : 1.0F;
     const float weight = opaque || apart ? 1.0F : opacity * held;
     const float covered = opaque ? 1.0F : opacity * light.a;
     const float4 code(weight * signal_of(light.rgb * (opaque ? opacity : 1.0F / held), color), apart ? 1.0F : covered);
     const auto decode = [&](const float3 stored) { return encoded ? srgb_decoded(stored / weight) : stored; };
-    const float4 shown = color.levels > 0.0F ? quantized_associated(code, color.levels, sample_sequence(at, color.frame, 0U).triple(0U) - 0.5F, decode) : code;
+    const float4 shown = color.levels > 0.0F ? quantized(code, color.levels, sample_sequence(at, color.frame, 0U).triple(0U) - 0.5F, decode) : code;
     return float4(shown.rgb, apart ? covered : shown.a);
 }
 
@@ -149,9 +147,8 @@ auto sample_image(const metal::texture2d<float> source, const float2 at, constan
     const auto shown = [&] {
         const auto transfer = transfer_only(color.source);
         const auto decode = [&](const float4 stored) { return display_decoded(stored, transfer); };
-        const bool texels = uniforms.software_linear != 0U || transferred(transfer.encoding) || transfer.alpha == metal_pixel_alpha_straight;
-        const float4 light = texels ? bilinear(source, at * float2(texture_extent(source)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), decode)
-                                    : decode(source.sample(linear, at, metal::level(0.0F)));
+        const bool texels = uniforms.software_linear != 0U || transfer.encoding.transfer != shading_color_transfer_linear || transfer.alpha == metal_pixel_alpha_straight;
+        const float4 light = texels ? bilinear(source, at * float2(texture_extent(source)), decode) : decode(source.sample(linear, at, metal::level(0.0F)));
         return mapped_color(light, color, uniforms.opacity, pixel);
     };
     return uniforms.opacity > 0.0F ? shown() : float4(0.0F, 0.0F, 0.0F, float(target_alpha(color) == metal_pixel_alpha_opaque));

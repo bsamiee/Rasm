@@ -5,24 +5,23 @@
 
 #include "graphics/simulation/fluids/flow.hpp"
 
+using data::outcomes::each;
 using graphics::scheduling::buffer;
 using graphics::scheduling::bytes;
-using graphics::scheduling::each;
 using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
-using graphics::scheduling::target_of;
+using graphics::scheduling::reported;
 using graphics::scheduling::viewed;
 using graphics::simulation::bounded;
-using graphics::simulation::reported;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
 using graphics::simulation::valid;
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-auto simulation_particles_create(simulation_library* library, uint32_t capacity, simulation_particles** particles, const simulation_error** error) noexcept -> simulation_status {
-    return reported(target_of(error), [&] {
+auto simulation_particles_create(simulation_library* library, uint32_t capacity, simulation_particles** particles, void** error) noexcept -> scheduling_status {
+    return reported(error, [&] {
         const auto stored = [&] {
             const std::array lengths{capacity * sizeof(particle), capacity * sizeof(std::uint32_t), sizeof(std::uint32_t)};
             std::array<id<MTLBuffer>, lengths.size()> made{};
@@ -39,9 +38,9 @@ auto simulation_particles_create(simulation_library* library, uint32_t capacity,
 }
 
 auto simulation_particles_advance(
-    simulation_particles* particles, const particle_step* step, const fluid_source* source, float births, const simulation_fluid* _Nullable air, const simulation_error** error) noexcept
-    -> simulation_status {
-    return reported(target_of(error), [&] {
+    simulation_particles* particles, const particle_step* step, const simulation_fluid_source* source, float births, const simulation_fluid* _Nullable air, scheduling_pace pace, void** error) noexcept
+    -> scheduling_status {
+    return reported(error, [&] {
         auto& [library, capacity, first, buffers, drafts, owed, ready, path] = *particles;
         const auto& [grains, alive, count] = drafts;
         auto placed = *step;
@@ -53,13 +52,10 @@ auto simulation_particles_advance(
                      })
             .and_then([&] { return shapes(viewed(source, 1U)); })
             .and_then([&](const Shapes& fed) {
-                auto schedule = library.schedule();
+                auto schedule = library.schedule(pace);
                 const auto due = owed + static_cast<double>(births);
                 const auto born = static_cast<std::uint32_t>(std::min(due, static_cast<double>(capacity)));
-                const auto flow = [](const simulation_fluid& fluid) static {
-                    const auto faces = fluid.open(0U);
-                    return std::vector<id<MTLTexture> _Nullable>{fluid.velocity, faces, faces != nil ? fluid.walls : nil};
-                };
+                const auto flow = [](const simulation_fluid& fluid) static { return std::vector<id<MTLTexture> _Nullable>{fluid.standing.velocity, fluid.enclosure.faces, fluid.enclosure.walls}; };
                 placed.capacity = capacity;
                 placed.first = first;
                 placed.born = born;

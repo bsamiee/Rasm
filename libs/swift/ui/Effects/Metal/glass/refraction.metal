@@ -1,7 +1,8 @@
+#include "callable.h"
 #include "graphics/effects/effect.h"
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
-#include "graphics/imaging/warping/displacements.h"
+#include "graphics/imaging/warping/maps.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
@@ -9,7 +10,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
-#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,19 +37,7 @@ struct Drop_hit {
 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto frosted(const Layer_site<Layer> at, const float radius) {
-    return [at, radius, tap = at.clamped_linear()](const float2 position) __attribute__((always_inline)) -> float4 {
-        const metal::texture2d<half> image = at.site.image;
-        const auto pyramid = [&] {
-            constexpr metal::sampler trilinear(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
-            const float level = metal::min(metal::log2(metal::max(radius / at.site.pixel, 1.0F)), float(image.get_num_mip_levels() - 1U));
-            const float2 size = float2(texture_extent(image, uint(metal::ceil(level))));
-            const auto read = [&](const float2 texel, const float weight) { return float4(image.sample(trilinear, texel / size, metal::level(level))) * weight; };
-            const float4 color = cubic_bspline_taps(read, (position - at.site.bounds.xy) / at.site.extent() * size - 0.5F, bool2(true));
-            return float4(gamut_decoded(color.rgb, at.site.encoding), color.a);
-        };
-        const bool filtered = !metal::is_null_texture(image) && image.get_num_mip_levels() > 1U;
-        return radius <= 0.0F ? tap(position) : filtered ? pyramid() : at.soft(position, metal::float2x2(0.5F * radius));
-    };
+    return [at, radius](const float2 position) __attribute__((always_inline)) -> float4 { return at.soft(position, metal::float2x2(0.5F * radius)); };
 }
 
 // --- [PANELS]
@@ -74,7 +62,7 @@ template <typename Layer>
         const auto color = [&] { return at.clamped(point); };
         return record.from_alpha != 0U ? float(color().a) : covered(record.field, with<&Site::position>(site, point), color);
     };
-    const float2 slope = relief_slope(level, site.position, record.smoothness) * (record.glass.thickness / (relief_slope_gain * record.smoothness));
+    const float2 slope = record.glass.thickness * rise_per_texel(level, site.position, record.smoothness);
     const Lens_surface surface{safe_normalize(float3(-slope, 1.0F)), record.glass.thickness * level(site.position)};
     return Glazing{Glass_form{-FLT_MAX, float2(0.0F), surface, 0.0F, 1.0F}, frosted(at, record.glass.frost)};
 }
@@ -131,7 +119,7 @@ template <typename Layer>
     const auto turn = rotation(record.phase.x + math_tau / float(record.count));
     const auto kept = [&](const uint index, const float2 center) {
         const float2 position = site.bounds.xy + 0.5F * site.bounds.zw + center;
-        const float draw = unit_draws(pcg(uint3(index, record.seed, 0U))).x;
+        const float draw = unit_draws(index, record.seed).x;
         return draw < varied(record.density, with<&Site::position>(site, position), [&] { return at.clamped(position); });
     };
 
@@ -202,9 +190,7 @@ struct Glazed {
         const float share = pane.form.coverage * held.opacity;
         const float shadow = held.shadow > 0.0F ? held.opacity * blurred_coverage(pane.form.distance, held.shadow) * (1.0F - pane.form.coverage) : 0.0F;
         const auto glazed = [&]() __attribute__((always_inline)) {
-            const Glass glass{
-                held, {held.room, site.items<shader_finish_light>()}, collected([&](const uint name) { return site.linear(site.colors[name]); }, metal::make_integer_sequence<uint, glass_ink_count>{})
-            };
+            const Glass glass{held, {held.room, site.items<shader_finish_light>()}, collected<glass_ink_count>([&](const uint name) { return site.linear(site.colors[name]); })};
             const float4 ground = site.linear(at.center());
             const float4 shade = glass.inks[shader_glass_ink_shadow];
             const float3 tint = float3(held.transmittance) / metal::max(metal::max3(held.transmittance.x, held.transmittance.y, held.transmittance.z), FLT_MIN);

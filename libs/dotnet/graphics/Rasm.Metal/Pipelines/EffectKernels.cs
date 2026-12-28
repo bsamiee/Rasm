@@ -20,7 +20,7 @@ internal static class EffectKernels {
 
     // --- [DRAFTING]
 
-    internal static Fin<Work> Encode(Drafting field)
+    internal static Fin<Work> Encode(Drafting field, PixelExtent extent)
         => field switch {
             Drafting.SurfaceMarks surface => Marked(surface),
             Drafting.Bands bands =>
@@ -30,15 +30,32 @@ internal static class EffectKernels {
                     && bands.Channel.Key is >= 0 and <= 3 && float.IsFinite(bands.Contours.Origin)
                     && float.IsFinite(bands.Contours.Range.High - bands.Contours.Range.Low) && bands.Contours.Range is { Low: var low, High: var high } && low < high,
                     ImagingReason.Range, (bands.Contours, bands.Channel))
-                from ramp in PixelTable.Row(bands.Ramp.Samples.AsSpan())
-                select (Work)Dispatch(new Isoline_band {
-                    lines = new metal_isolines {
-                        interval = bands.Contours.Interval, index_every = bands.Contours.IndexEvery, origin = bands.Contours.Origin, width = bands.LineWidth,
-                        index_width = bands.IndexWidth, banding = bands.Contours.BandFill, range = new Vector2(bands.Contours.Range.Low, bands.Contours.Range.High), ink = bands.Ink,
-                    },
-                    channel = (uint)bands.Channel.Key,
-                }, [bands.Scalar, bands.LabelMask.IfNone(Clear)], taps: 7L, tables: [ramp]),
+                select (Work)Banded(bands, extent),
         };
+
+    private static Work.Kernel Banded(Drafting.Bands bands, PixelExtent extent) {
+        ImmutableArray<Vector4> samples = bands.Ramp.Samples;
+        Isolines contours = bands.Contours;
+        (value_scale across, value_scale up) = (Even(0f, extent.Width), Even(0f, extent.Height));
+        return new Work.Kernel(Parameters.Of(new chart_scaled {
+            frame = new chart_frame { across = across, up = up, extent = new Vector2(extent.Width, extent.Height), sweep = 1f },
+            lattice = new chart_lattice { across = across, up = up, columns = (uint)extent.Width, rows = (uint)extent.Height },
+            scale = Even(contours.Range.Low, contours.Range.High) with { origin = contours.Origin, interval = contours.Interval, banding = contours.BandFill },
+            lines = new chart_isolines {
+                origin = contours.Origin, interval = contours.Interval, every = contours.IndexEvery, widths = new Vector2(bands.LineWidth, bands.IndexWidth), ink = bands.Ink,
+            },
+            colors = new field_response { knots = new field_knot_rows { count = (uint)samples.Length }, blend = field_blend.linear },
+            tones = Vector2.One,
+            value = (field_lane)bands.Channel.Key,
+            coverage = field_lane.w,
+        }).Called("chart_scaled_colors", 12L) with {
+            Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<field_knot>([
+                .. samples.Select((color, index) => new field_knot { at = index / float.Max(1f, samples.Length - 1f), value = color }),
+            ])).ToArray(),
+        }, [bands.Scalar, s_white, .. bands.LabelMask.ToSeq()]);
+
+        static value_scale Even(float lowest, float highest) => new() { lowest = lowest, highest = highest, middle = lowest, strength = 1f };
+    }
 
     private static Fin<Work> Marked(Drafting.SurfaceMarks surface)
         => from valid in Fault.Unless(surface.Marks.Count is > 0 and <= (int)InternalMetalTypes.viewport_most_marks
@@ -95,8 +112,8 @@ internal static class EffectKernels {
         => field switch {
             Shading.Occlusion occlusion => Occluded(occlusion, extent),
             Shading.Shadow shadow =>
-                Dispatch(new Render_shadow {
-                    view = shadow.Camera.Metric(),
+                new Work.Kernel(Parameters.Of(new viewport_shadow {
+                    camera = shadow.Camera.Metric(),
                     contact = new metal_contact_parameters {
                         bias = (float)shadow.Settings.Bias.Meters,
                         thickness = (float)shadow.Settings.Thickness.Meters,
@@ -109,21 +126,19 @@ internal static class EffectKernels {
                     sun_cosine = float.Cos((float)shadow.Settings.Radius.Radians),
                     up = Vector3.Normalize(shadow.Settings.Up),
                     reach = (float)shadow.Settings.Reach.Meters,
+                    lift = (float)shadow.Settings.Bias.Meters,
                     strength = shadow.Settings.Strength,
                     samples = (uint)shadow.Settings.Samples,
                     seed = unchecked((uint)shadow.Settings.Seed),
                     frame = shadow.Period,
                     grazing = shadow.Settings.Grazing,
-                    has_normals = shadow.NormalMap.IsSome.Flag,
-                },
-                [shadow.PositionMap, shadow.NormalMap.IfNone(shadow.PositionMap), shadow.Input], taps: (long)shadow.Settings.Steps * shadow.Settings.Samples),
+                }).Called("viewport_shadowed", (long)shadow.Settings.Steps * shadow.Settings.Samples), [shadow.PositionMap, shadow.Input, .. shadow.NormalMap.ToSeq()]),
         };
 
     private static Work.Kernel Occluded(Shading.Occlusion pass, PixelExtent extent) {
         AmbientOcclusion settings = pass.Settings;
-        Picture normals = pass.NormalMap.IfNone(pass.PositionMap);
-        Picture measured = new Picture.Kernel(new PixelKernel<Render_occlusion>(new Render_occlusion {
-            view = pass.Camera.Metric(),
+        Picture measured = new Picture.Kernel(new PixelKernel<viewport_occlusion>(new viewport_occlusion {
+            camera = pass.Camera.Metric(),
             occlusion = new metal_occlusion_parameters {
                 radius = (float)settings.Radius.Meters,
                 thickness = (float)settings.Thickness.Meters,
@@ -133,14 +148,16 @@ internal static class EffectKernels {
                 seed = unchecked((uint)settings.Seed),
                 frame = pass.Period,
             },
-            has_normals = pass.NormalMap.IsSome.Flag,
-        }) { Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, normals], extent);
+        }) { Entry = "viewport_occluded", Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, .. pass.NormalMap.ToSeq()], extent);
 
-        return Dispatch(new metal_occlusion_filter {
-            smoothing = (float)settings.Smoothing.Meters,
-            normal_power = settings.NormalPower,
-            stride = (uint)settings.FilterStride,
-        }, [measured, pass.PositionMap, pass.Input], taps: 13L);
+        return new Work.Kernel(Parameters.Of(new viewport_occlusion_filter {
+            camera = pass.Camera.Metric(),
+            filter = new metal_occlusion_filter {
+                smoothing = (float)settings.Smoothing.Meters,
+                normal_power = settings.NormalPower,
+                stride = (uint)settings.FilterStride,
+            },
+        }).Called("viewport_occlusion_filtered", 13L), [measured, pass.PositionMap, pass.Input]);
     }
 
     // --- [FINISHING]

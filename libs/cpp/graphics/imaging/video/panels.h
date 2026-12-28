@@ -6,10 +6,33 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+enum { display_subfield_limit = 12 };
+
+typedef struct Display_backlight {
+    uint32_t columns MEANING("Zones across that dim apart, 0 for a light that never dims");
+    uint32_t rows MEANING("Zones down that dim apart");
+    float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of brightness over the face") USUAL(0.0F, 0.15F);
+    float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the patches it varies by");
+    float edge_glow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that leaks in at the edges of a dark picture against white") USUAL(0.0F, 0.03F);
+    float edge_width PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance over which that glow falls to 1/e");
+} Display_backlight;
+
+typedef struct Display_projection {
+    float distance PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Distance from the lens to the wall, 0 for a panel looked at itself");
+    packed_float2 aim MEANING("Turn of the projector away from square to the wall, about its upright and its level axis in radians");
+    float falloff PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light lost at the corners of the picture") USUAL(0.0F, 0.4F);
+    float softness PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Blur of the lens in widths of a cell") USUAL(0.0F, 4.0F);
+    float fringe PARAMETER(parameter_unit_one, -0.1F, 0.1F, "Growth of the red picture and shrinkage of the blue one") USUAL(-0.004F, 0.004F);
+    packed_float3 wall MEANING("Color of the wall, linear Rec.709");
+    float gain PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Light the wall sends back against a matte white one");
+} Display_projection;
 
 typedef struct Display_panel {
     Display_screen screen;
@@ -20,6 +43,10 @@ typedef struct Display_panel {
     float gamma PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Exponent from an even step to light");
     float falloff PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Exponent of the cosine a cell dims by off axis");
     float wash PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Contrast lost at a grazing view");
+    uint32_t subfields MEANING("Pulses of doubling length a cell gives its light in, as plasma and mirrors do, 0 for steady light");
+    uint32_t sequence MEANING("Rounds of red, green and blue in one picture, as through a color wheel, 0 where all three shine together");
+    float dither PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of a step cells are switched by from picture to picture to reach levels between");
+    float stuck PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of cells stuck dark or lit") USUAL(0.0F, 0.0001F);
     uint32_t scan MEANING("Rows that share a driver and light in turn, 0 or 1 where every row holds its light");
     uint32_t reflective MEANING("1 where cells switch the room light that a reflector returns");
     packed_float3 reflector MEANING("Room light returned between cells, linear Rec.709");
@@ -28,9 +55,14 @@ typedef struct Display_panel {
     float penumbra PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Radius of the light that casts them");
     float capsule PARAMETER(parameter_unit_meter, 0.0F, 1e-3F, "Diameter of ink capsules, whose outlines the cells take, 0 for sharp cells");
     float speckle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of shade between capsules of a middle gray");
+    Display_backlight backlight;
+    Display_response response MEANING("How fast its cells follow");
+    Display_projection projection;
 } Display_panel;
 
-static_assert(sizeof(Display_panel) == 784U && alignof(Display_panel) == 4U);
+static_assert(sizeof(Display_backlight) == 24U && alignof(Display_backlight) == 4U);
+static_assert(sizeof(Display_projection) == 40U && alignof(Display_projection) == 4U);
+static_assert(sizeof(Display_panel) == 952U && alignof(Display_panel) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -43,6 +75,12 @@ PRESET Display_layout display_layout_light_emitting_diodes = {
 };
 
 PRESET Display_layout display_layout_dots = {.aspect = 1.017F, .count = 1U, .apertures = {{.center = {0.5F, 0.5085F}, .half_extent = {0.455F, 0.455F}}}};
+
+PRESET Display_layout display_layout_ribs = {
+    .aspect = 1.0F, .triad = {1.0F / 3.0F, 0.0F}, .count = 1U, .apertures = {{.center = {1.0F / 6.0F, 0.5F}, .half_extent = {0.125F, 0.46F}, .corner = 0.02F}}
+};
+
+PRESET Display_layout display_layout_mirrors = {.aspect = 1.0F, .count = 1U, .apertures = {{.center = {0.5F, 0.5F}, .half_extent = {0.47F, 0.47F}}}};
 
 PRESET Display_layout display_layout_paper = {.aspect = 1.0F, .count = 1U, .apertures = {{.center = {0.5F, 0.5F}, .half_extent = {0.5F, 0.5F}}}};
 
@@ -118,7 +156,9 @@ PRESET Display_panel display_panel_desktop_lcd = {
     .levels = 256.0F,
     .gamma = 2.2F,
     .falloff = 1.5F,
-    .wash = 0.25F
+    .wash = 0.25F,
+    .backlight = {.unevenness = 0.04F, .patch = 0.12F, .edge_glow = 0.006F, .edge_width = 0.02F},
+    .response = {.rise = {0.004F, 0.004F, 0.004F}, .fall = {0.006F, 0.006F, 0.006F}, .overdrive = 0.2F}
 };
 
 PRESET Display_panel display_panel_iphone_4 = {
@@ -133,7 +173,8 @@ PRESET Display_panel display_panel_iphone_4 = {
     .levels = 256.0F,
     .gamma = 2.2F,
     .falloff = 1.5F,
-    .wash = 0.03F
+    .wash = 0.03F,
+    .response = {.rise = {0.009F, 0.009F, 0.009F}, .fall = {0.011F, 0.011F, 0.011F}}
 };
 
 PRESET Display_panel display_panel_pixel_2 = {
@@ -160,6 +201,66 @@ PRESET Display_panel display_panel_light_wall = {
     .scan = 16U,
     .reflector = {0.012F, 0.012F, 0.012F},
     .dye = {4.0F, 4.0F, 4.0F}
+};
+
+PRESET Display_panel display_panel_television_lcd = {
+    .screen =
+        {.face = {.size = {1.21F, 0.68F}, .bezel = 0.01F, .frame = {0.02F, 0.02F, 0.02F}, .gloss = 0.05F, .glass = display_glass_matte},
+            .rate = 60.0F,
+            .leak = 0.0004F,
+            .pitch = 3.15e-4F,
+            .layout = display_layout_stripe},
+    .primaries = display_primaries_p3,
+    .emission = 1.0F,
+    .levels = 256.0F,
+    .gamma = 2.2F,
+    .falloff = 2.0F,
+    .wash = 0.4F,
+    .dither = 1.0F,
+    .backlight = {.columns = 16U, .rows = 9U, .unevenness = 0.05F, .patch = 0.2F},
+    .response = {.rise = {0.005F, 0.005F, 0.005F}, .fall = {0.008F, 0.008F, 0.008F}, .overdrive = 0.25F}
+};
+
+PRESET Display_panel display_panel_plasma = {
+    .screen =
+        {.face = {.size = {0.922F, 0.519F}, .bezel = 0.035F, .frame = {0.015F, 0.015F, 0.015F}, .gloss = 0.08F, .glass = {.thickness = 0.003F, .index = 1.52F, .reflectance = 0.03F}},
+            .rate = 60.0F,
+            .leak = 0.0006F,
+            .pitch = 9.0e-4F,
+            .life = {7.0F, 6.0F, 3.5F},
+            .layout = display_layout_ribs},
+    .primaries = display_primaries_rec709,
+    .emission = 1.0F,
+    .levels = 256.0F,
+    .gamma = 1.0F,
+    .falloff = 0.4F,
+    .subfields = 10U,
+    .dither = 1.0F
+};
+
+PRESET Display_panel display_panel_projector_mirrors = {
+    .screen = {.face = {.size = {2.4F, 1.35F}}, .rate = 60.0F, .leak = 0.0012F, .pitch = 1.875e-3F, .layout = display_layout_mirrors},
+    .primaries = display_primaries_rec709,
+    .emission = 1.0F,
+    .levels = 256.0F,
+    .gamma = 2.2F,
+    .sequence = 4U,
+    .dither = 1.0F,
+    .projection = {.distance = 3.2F, .falloff = 0.2F, .softness = 0.35F, .wall = {0.78F, 0.77F, 0.74F}, .gain = 1.0F}
+};
+
+PRESET Display_panel display_panel_projector_crystals = {
+    .screen =
+        {.face = {.size = {2.0F, 1.5F}},
+            .rate = 60.0F,
+            .leak = 0.003F,
+            .pitch = 1.953e-3F,
+            .layout = {.aspect = 1.0F, .count = 1U, .apertures = {{.center = {0.5F, 0.5F}, .half_extent = {0.42F, 0.42F}}}}},
+    .primaries = display_primaries_rec709,
+    .emission = 1.0F,
+    .levels = 256.0F,
+    .gamma = 2.2F,
+    .projection = {.distance = 3.0F, .falloff = 0.3F, .softness = 0.5F, .fringe = 0.0012F, .wall = {0.78F, 0.77F, 0.74F}, .gain = 1.0F}
 };
 
 PRESET Display_panel display_panel_digits_red = {
@@ -204,7 +305,8 @@ PRESET Display_panel display_panel_game_boy = {
     .reflector = {0.42F, 0.45F, 0.1F},
     .dye = {0.05F, 0.11F, 0.07F},
     .gap = 7e-4F,
-    .penumbra = 0.12F
+    .penumbra = 0.12F,
+    .response = {.rise = {0.05F, 0.05F, 0.05F}, .fall = {0.09F, 0.09F, 0.09F}}
 };
 
 PRESET Display_panel display_panel_calculator = {
@@ -229,7 +331,8 @@ PRESET Display_panel display_panel_carta = {
     .reflector = {0.44F, 0.445F, 0.42F},
     .dye = {0.066F, 0.067F, 0.066F},
     .capsule = 4e-5F,
-    .speckle = 0.08F
+    .speckle = 0.08F,
+    .response = {.rise = {0.12F, 0.12F, 0.12F}, .fall = {0.12F, 0.12F, 0.12F}, .residue = 0.03F}
 };
 
 #ifdef __METAL_VERSION__
@@ -238,43 +341,84 @@ PRESET Display_panel display_panel_carta = {
 
 namespace display {
 
-static inline auto quantized(const float3 light, const float levels, const float gamma) -> float3 {
+// --- [LEVELS]
+
+static inline auto quantized(const float3 light, const float levels, const float gamma, const float shift = 0.0F) -> float3 {
     const float steps = levels - 1.0F;
-    return levels > 1.0F ? metal::powr(metal::rint(metal::powr(metal::saturate(light), 1.0F / gamma) * steps) / steps, gamma) : light;
+    return levels > 1.0F ? metal::powr(metal::clamp(metal::rint(metal::powr(metal::saturate(light), 1.0F / gamma) * steps + shift), 0.0F, steps) / steps, gamma) : light;
 }
 
-template <typename Panel, typename Read>
-static inline auto panel_light(const Panel panel, const Display_view view, const Sight sight, const Read read) -> float3 {
+static inline auto pulsed(const float3 now, const float3 prior, const uint subfields, const float2 window) -> float3 {
+    constexpr float lit_share = 0.6F;
+    const Steps<display_subfield_limit> pulses(subfields);
+    const float whole = float((1U << pulses.count) - 1U);
+    const uint3 lit = uint3(metal::rint(metal::saturate(now) * whole));
+    const uint3 before = uint3(metal::rint(metal::saturate(prior) * whole));
+    return fold(pulses, float3(0.0F), [&](const uint index, const float3 held) {
+        const float share = float(1U << index) / whole;
+        const float start = (1.0F - lit_share) * float(index + 1U) / float(pulses.count) + lit_share * (share - 1.0F / whole);
+        const auto given = [&](const uint3 level) { return share * float3((level >> index) & 1U); };
+        return held + emitted(given(lit), given(before), float3(0.0F), lit_share * share, float3(start), window, INFINITY);
+    });
+}
+
+// --- [FACES]
+
+template <typename Panel, typename Masked, typename Read, typename Zones>
+[[gnu::always_inline]] static inline auto panel_light(const Panel panel, const Display_view view, const Sight sight, const Wall_face face, const Masked mask, const Read read, const Zones zones)
+    -> float3 {
     const auto screen = &panel->screen;
     const bool indexed = screen->layout.indexed != 0U;
+    const float2 size = screen->face.size;
     const float2 tile = float2(1.0F, screen->layout.aspect) * screen->pitch;
     const Footprint seen = sight.footprint(screen->face, view);
     const float upright = sight.upright();
     const float washed = panel->wash * (1.0F - upright * upright);
+    const Display_backlight backlight = panel->backlight;
+    const float zone = panel->emission > 0.0F ? zones(face.place(seen.center)) : 1.0F;
+    const auto working = [&](const float3 drive, const Footprint cell) {
+        const float4 draws = unit_draws(int4(int2(metal::floor(cell.center / tile)), int2(face.index)), branch(screen->wall.seed, 1U));
+        const float2 share = metal::min(tile / cell.extent, 1.0F);
+        return metal::mix(drive, float3(draws.w > 0.5F), share.x * share.y * float3(draws.xyz < panel->stuck));
+    };
     const auto state = [&](const Footprint cell, const bool older) {
-        const float3 drive = read(cell, older);
-        return metal::mix(quantized(monochrome(panel->primaries) ? float3(rec709_luma(drive)) : drive, panel->levels, panel->gamma), float3(0.5F), washed);
+        const float3 given = read(cell, older);
+        const float3 light = zone < 1.0F ? metal::min(given, zone) : given;
+        const float3 drive = monochrome(panel->primaries) ? float3(luminance(light)) : light;
+        const uint2 cycle = uint2(view.refresh, view.refresh >> 1U) & 1U;
+        const float shift = panel->dither > 0.0F ? panel->dither * (bayer_threshold(uint2(int2(metal::floor(cell.center / tile))) + cycle, 1U) - 0.5F) : 0.0F;
+        const float3 level = quantized(drive, panel->levels, panel->gamma, shift);
+        return metal::mix(panel->stuck > 0.0F ? working(level, cell) : level, float3(0.5F), washed);
     };
     const auto glowing = [&] {
         const float2 window = shutter(view, screen->rate, sight.down);
         const float rows = float(metal::max(panel->scan, 1U));
+        const float rounds = float(metal::max(panel->sequence, 1U));
+        const float3 turn = panel->sequence > 0U ? float3(0.0F, 1.0F, 2.0F) / 3.0F : float3(0.0F);
         const auto lit = [&](const float4 passed, const Footprint cell) {
             const float3 now = state(cell, false);
             const float3 before = window.y > 0.0F ? state(cell, true) : now;
             const float phase = metal::fract(metal::floor(safe_div(cell.center.y, tile.y)) / rows);
-            return passed.rgb * emitted(now, before, float3(0.0F), 1.0F / rows, phase, window, INFINITY);
+            const auto pulses = [&] { return pulsed(now, before, panel->subfields, window); };
+            const auto steady = [&] { return emitted(now, before, float3(0.0F), panel->sequence > 0U ? 1.0F / 3.0F : 1.0F / rows, turn + phase, window * rounds, INFINITY); };
+            return passed.rgb * (panel->subfields > 0U && window.y > 0.0F ? pulses() : steady());
         };
-        const float3 cells = arranged(screen, seen, panel->core, lit);
+        const float3 cells = mask(seen, panel->core, lit);
         const auto spread = [&] {
-            const float3 open = openness(&screen->layout).rgb;
+            const float3 open = metal::max(mask.open().rgb, FLT_EPSILON);
             return kept(lit(float4(1.0F), Footprint{seen.center, metal::max(seen.extent, tile)}), cells / open, open, view);
         };
-        return panel->emission * metal::powr(upright, panel->falloff) * colored(panel->primaries, metal::mix(indexed ? cells : spread(), 1.0F, screen->leak));
+        const float2 inset = metal::min(seen.center, size - seen.center);
+        const float edge = backlight.edge_width > 0.0F ? backlight.edge_glow * metal::exp(-metal::max(metal::min(inset.x, inset.y), 0.0F) / backlight.edge_width) : 0.0F;
+        const auto uneven = [&] { return 1.0F + backlight.unevenness * gradient_noise(seen.center / backlight.patch + 17.0F * float2(face.index), branch(screen->wall.seed, 2U)) / noise_deviation; };
+        const float even = backlight.unevenness > 0.0F && backlight.patch > 0.0F ? metal::max(uneven(), 0.0F) : 1.0F;
+        const float3 light = metal::mix(indexed ? cells : spread(), zone, screen->leak) + edge;
+        return panel->emission * even * metal::powr(upright, panel->falloff) * colored(panel->primaries, light);
     };
     const auto returned = [&] {
         const auto shade = [&](const float4 passed, const float3 held) { return passed.w - (panel->reflective != 0U ? passed.rgb * metal::mix(held, 1.0F, screen->leak) : float3(0.0F)); };
         const auto dimmed = [&](const float3 covered) { return 1.0F - covered * (1.0F - float3(panel->dye)); };
-        const auto celled = [&](const Footprint at) { return arranged(screen, at, float2(0.0F), [&](const float4 passed, const Footprint cell) { return shade(passed, state(cell, false)); }); };
+        const auto celled = [&](const Footprint at) { return mask(at, float2(0.0F), [&](const float4 passed, const Footprint cell) { return shade(passed, state(cell, false)); }); };
         const auto inked = [&] {
             const auto capsule = Cells<>{{}, 1.0F, 0.0F}(placed(seen.center / panel->capsule));
             const float2 middle = seen.center + panel->capsule * capsule.first.from;
@@ -291,6 +435,31 @@ static inline auto panel_light(const Panel panel, const Display_view view, const
         return view.ambient * float3(panel->reflector) * dimmed(covered) * (panel->gap > 0.0F ? shadowed() : float3(1.0F));
     };
     return (panel->emission > 0.0F ? glowing() : float3(0.0F)) + (metal::any(float3(panel->reflector) > 0.0F) ? returned() : float3(0.0F));
+}
+
+// --- [WALLS]
+
+struct Beamed {
+    Sight sight;
+    float light;
+};
+
+static inline auto projected(const Display_projection projection, const Display_face face, const float pitch, const Sight seen) -> Beamed {
+    const float2 turn = bearing(projection.aim[0]);
+    const float2 nod = bearing(projection.aim[1]);
+    const float3 forward(nod.x * turn.y, -nod.y, nod.x * turn.x);
+    const float3 right(turn.x, 0.0F, -turn.y);
+    const float3 below = metal::cross(forward, right);
+    const float3 ray = float3(seen.point, 0.0F) - projection.distance * forward;
+    const float depth = -metal::dot(ray, forward);
+    const float far = metal::length(ray);
+    const float scale = projection.distance / metal::max(depth, FLT_EPSILON);
+    const float2 point = scale * float2(metal::dot(ray, right), metal::dot(ray, below));
+    const float2 reach = 2.0F * point / float2(face.size);
+    const float outside = metal::max(metal::abs(reach.x), metal::abs(reach.y));
+    const float arriving = scale * scale * far * metal::max(-ray.z / far, 0.0F) / metal::max(depth, FLT_EPSILON) * (1.0F - 0.5F * projection.falloff * metal::min(metal::length_squared(reach), 2.0F));
+    const float blur = metal::length(float2(scale * seen.blur, projection.softness * pitch));
+    return {Sight{point, scale * seen.step, seen.toward, seen.normal, seen.down, blur}, depth > 0.0F && outside < 1.0F ? arriving : 0.0F};
 }
 
 }

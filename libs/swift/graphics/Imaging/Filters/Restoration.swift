@@ -3,6 +3,7 @@ public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
+public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -40,8 +41,8 @@ public enum ImageExtremum: Equatable, Sendable {
         return zip(pictures.adjacentPairs(), drawn).flatMap { planes, line in
             let sweeps = MTLSize(width: line.down == 0 ? 1 : source.width, height: line.down == 0 ? source.height : 1, depth: 2)
             return [
-                ImageGPU.kernel("extremum_runs", into: runs, reading: [planes.0], buffers: [.value(line)], grid: .threads(sweeps)),
-                ImageGPU.kernel("extremum", into: planes.1, reading: [planes.0, runs], buffers: [.value(line)])
+                ImageGPU.kernel("imaging_extremum_runs", into: runs, reading: [planes.0], buffers: [.value(line)], grid: .threads(sweeps)),
+                ImageGPU.kernel("imaging_extremum", into: planes.1, reading: [planes.0, runs], buffers: [.value(line)])
             ]
         }
     }
@@ -65,11 +66,11 @@ public enum ImageExtremum: Equatable, Sendable {
         let record = Noise_reduction(noise: profile ?? .init(), measured: profile == nil ? 1 : 0, luminance: luminance, chroma: chroma)
         let measurement = Noise_measurement(share: smoothShare, clipping: clipping)
         let measured = try ImageGPU.surface(source, width: 1, height: 1)
-        let measuring = profile == nil ? [ImageGPU.kernel("noise_measurement", into: measured, reading: [source], buffers: [.value(measurement)], grid: Self.cells)] : []
+        let measuring = profile == nil ? [ImageGPU.kernel("imaging_noise_measurement", into: measured, reading: [source], buffers: [.value(measurement)], grid: Self.cells)] : []
         let noisy = try ImageGPU.surface(source)
         let quiet = try quieted(noisy, levels, record, measurement)
-        return measuring + [ImageGPU.kernel("noise_stabilized", into: noisy, reading: [source, measured], buffers: [.value(record)])] + quiet.passes + [
-            ImageGPU.kernel("noise_restored", into: target, reading: [quiet.texture, measured, source], buffers: [.value(record)])
+        return measuring + [ImageGPU.kernel("imaging_noise_stabilized", into: noisy, reading: [source, measured], buffers: [.value(record)])] + quiet.passes + [
+            ImageGPU.kernel("imaging_noise_restored", into: target, reading: [quiet.texture, measured, source], buffers: [.value(record)])
         ]
     }
 
@@ -77,8 +78,8 @@ public enum ImageExtremum: Equatable, Sendable {
         let deviations = try ImageGPU.surface(noisy, width: 2, height: 1)
         let filtered = try ImageGPU.surface(noisy)
         let passes = [
-            ImageGPU.kernel("noise_deviations", into: deviations, reading: [noisy], buffers: [.value(measurement)], grid: Self.cells),
-            ImageGPU.kernel("noise_filtered", into: filtered, reading: [noisy, deviations], buffers: [.value(record)])
+            ImageGPU.kernel("imaging_noise_deviations", into: deviations, reading: [noisy], buffers: [.value(measurement)], grid: Self.cells),
+            ImageGPU.kernel("imaging_noise_filtered", into: filtered, reading: [noisy, deviations], buffers: [.value(record)])
         ]
         let (width, height) = ((noisy.width - 1) / 2 + 1, (noisy.height - 1) / 2 + 1)
         switch levels {
@@ -87,12 +88,62 @@ public enum ImageExtremum: Equatable, Sendable {
             let quieter = try quieted(below, levels - 1, record, measurement)
             let joined = try ImageGPU.surface(noisy)
             return (
-                passes + [ImageGPU.kernel("noise_halved", into: below, reading: [noisy]), ImageGPU.kernel("noise_halved", into: replaced, reading: [filtered])] + quieter.passes + [
-                    ImageGPU.kernel("noise_merged", into: joined, reading: [filtered, quieter.texture, replaced])
+                passes + [ImageGPU.kernel("imaging_noise_halved", into: below, reading: [noisy]), ImageGPU.kernel("imaging_noise_halved", into: replaced, reading: [filtered])] + quieter.passes + [
+                    ImageGPU.kernel("imaging_noise_merged", into: joined, reading: [filtered, quieter.texture, replaced])
                 ], joined
             )
         default: return (passes, filtered)
         }
+    }
+}
+
+@MemberwiseInit(.public) public struct ImageRepair: Sendable {
+    @MemberwiseInit(.public) public struct Donor: Sendable {
+        public var picture: any MTLTexture
+        public var evidence: Repair_evidence
+        public var offset: SIMD2<Float> = .zero
+        public var motion: (vectors: any MTLTexture, field: motion_field)? = nil
+        public var seconds: Float = 1
+    }
+
+    public var donors: [Donor] = []
+    public var stage: Repair_stage = .repair_stage_density
+    public var black: Float = 0.002
+    public var sampling: metal_sampling_code = .nearest
+
+    public func passes(from source: any MTLTexture, marked holes: any MTLTexture, into target: any MTLTexture, evidence: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
+        try ImageGPU.match([source, holes], target, sampling: donors.flatMap { [$0.picture, $0.motion?.vectors].compactMap(\.self) })
+        try ImageGPU.match([source, holes], evidence ?? target)
+        try RenderingError.require(
+            donors.count <= Int(repair_most_donors) && black.isFinite && black > 0
+                && donors.allSatisfy { $0.offset.x.isFinite && $0.offset.y.isFinite && $0.seconds.isFinite && ($0.motion.map { $0.field.span != 0 } ?? true) }, .parameters)
+        var around = self
+        around.donors = []
+        let borrowed = try donors.first.map { _ throws(RenderingError) in (given: try ImageGPU.surface(source), open: try ImageGPU.surface(source, format: .rgba16Float)) }
+        let given = try borrowed.map { held throws(RenderingError) in try filled(source, holes, before: nil, into: held.given, held.open) } ?? []
+        return try given + around.filled(borrowed?.given ?? source, borrowed?.open ?? holes, before: borrowed?.open, into: target, evidence)
+    }
+
+    private var record: Imaging_repair {
+        let rows = donors.map { donor in Repair_donor(motion: donor.motion?.field ?? .init(), seconds: donor.seconds, offset: donor.offset, evidence: donor.evidence) }
+        return Imaging_repair(stage: stage, black: black, sampling: sampling, donors: UInt32(rows.count), donor: (rows.first ?? .init(), rows.dropFirst().first ?? .init()))
+    }
+
+    private func filled(
+        _ source: any MTLTexture, _ holes: any MTLTexture, before: (any MTLTexture)?, into target: any MTLTexture, _ evidence: (any MTLTexture)?
+    ) throws(RenderingError) -> [Pass] {
+        let settings = Pass.Argument.value(record)
+        let slots = 0..<Int(repair_most_donors)
+        let pictures = slots.map { donors.indices.contains($0) ? donors[$0].picture : nil } + slots.map { donors.indices.contains($0) ? donors[$0].motion?.vectors : nil }
+        let count = Int.bitWidth - (max(target.width, target.height) - 1).leadingZeroBitCount
+        func plane(_ level: Int) throws(RenderingError) -> any MTLTexture { try ImageGPU.surface(source, width: 1 + (source.width - 1) >> level, height: 1 + (source.height - 1) >> level) }
+        let levels = try (0...count).map(plane)
+        let joined = chain(try (0..<count).map(plane), levels.suffix(1))
+        let reductions = levels.adjacentPairs().map { finer, coarse in ImageGPU.kernel("imaging_spread_reduced", into: coarse, reading: [finer]) }
+        let joins = zip(levels.dropLast().reversed(), joined.adjacentPairs().reversed()).map { level, pair in ImageGPU.kernel("imaging_spread_joined", into: pair.0, reading: [level, pair.1]) }
+        return [ImageGPU.kernel("imaging_repair_differences", into: levels[0], reading: [source, holes] + pictures, buffers: [settings])] + reductions + joins + [
+            Pass("imaging_repaired", bindings: Pass.bindings([target, evidence, source, holes] + pictures + [joined.first, before], buffers: [settings]), library: .imaging)
+        ]
     }
 }
 
@@ -103,45 +154,30 @@ public enum ImageExtremum: Equatable, Sendable {
     }
 
     public var bounds: Bounds
-    public var parameters: Defect_repair
+    public var search: Defect_search
     public var growth: Float = 1
+    public var repair: ImageRepair = ImageRepair()
 
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let weights = [parameters.threshold, parameters.softness, parameters.isolation, parameters.reach]
-        try RenderingError.require(weights.allSatisfy { $0.isFinite && $0 >= 0 } && [parameters.dark, parameters.bright].allSatisfy { (0...1).contains($0) }, .parameters)
+    public func passes(from source: any MTLTexture, into target: any MTLTexture, evidence: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
+        let weights = [search.threshold, search.softness, search.isolation, search.reach]
+        try RenderingError.require(weights.allSatisfy { $0.isFinite && $0 >= 0 } && [search.dark, search.bright].allSatisfy { (0...1).contains($0) }, .parameters)
         let (found, grown) = (try ImageGPU.surface(source, format: .rgba16Float), try ImageGPU.surface(source, format: .rgba16Float))
         func marked(_ previous: any MTLTexture, _ next: any MTLTexture) throws(RenderingError) -> [Pass] {
-            [ImageGPU.kernel("defects_found", into: found, reading: [source, previous, next], buffers: [.value(parameters)])]
+            [ImageGPU.kernel("imaging_defects_found", into: found, reading: [source, previous, next], buffers: [.value(search)])]
                 + (try ImageExtremum.square(radius: growth).passes(from: found, into: grown))
         }
         switch bounds {
         case .frames(let previous, let next):
             try ImageGPU.match([source, previous, next], target)
-            return try marked(previous, next) + [ImageGPU.kernel("defects_repaired", into: target, reading: [source, previous, next, grown])]
+            var frames = repair
+            frames.donors = repair.donors.isEmpty ? [previous, next].map { .init(picture: $0, evidence: .repair_evidence_recorded) } : repair.donors
+            return try marked(previous, next) + frames.passes(from: source, marked: grown, into: target, evidence: evidence)
         case .small(let radius):
             try ImageGPU.match([source], target)
             let still = try ImageGPU.surface(source)
             let opened = [radius, -2 * radius, radius].flatMap { [Extremum(radius: $0, across: 1, down: 0), Extremum(radius: $0, across: 0, down: 1)] }
-            return try ImageExtremum.passes(opened, from: source, into: still) + marked(still, still) + ImageHoles.filled(in: source, marked: grown, into: target)
+            return try ImageExtremum.passes(opened, from: source, into: still) + marked(still, still) + repair.passes(from: source, marked: grown, into: target, evidence: evidence)
         }
-    }
-}
-
-public enum ImageHoles: Sendable {
-    public static func filled(in source: any MTLTexture, marked holes: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([source, holes], target)
-        let count = Int.bitWidth - 1 - max(target.width, target.height).leadingZeroBitCount
-        func plane(_ level: Int) throws(RenderingError) -> any MTLTexture {
-            func side(_ length: Int) -> Int { 1 + (length - 1) >> level }
-            return try ImageGPU.surface(source, width: side(target.width), height: side(target.height))
-        }
-        let levels = try (0...count).map(plane)
-        let joined = chain(try (0..<count).map(plane), levels.suffix(1))
-        let reductions = levels.adjacentPairs().map { finer, coarse in ImageGPU.kernel("interpolation_reduced", into: coarse, reading: [finer]) }
-        let joins = zip(levels.dropLast().reversed(), joined.adjacentPairs().reversed()).map { level, pair in ImageGPU.kernel("interpolation_joined", into: pair.0, reading: [level, pair.1]) }
-        return [ImageGPU.kernel("hole_surround", into: levels[0], reading: [source, holes])] + reductions + joins + [
-            ImageGPU.kernel("holes_filled", into: target, reading: [source, joined.first, holes])
-        ]
     }
 }
 
@@ -165,17 +201,17 @@ public enum ImageHoles: Sendable {
         }.flatMap(\.self)
         let estimates = chain(CollectionOfOne((front: source, back: source)), planes).adjacentPairs().enumerated().map { index, pair in
             ImageGPU.kernel(
-                "foreground_estimate", into: pair.1.front, alsoWriting: [pair.1.back], reading: [source, matte, pair.0.front, pair.0.back],
+                "imaging_foreground_estimate", into: pair.1.front, alsoWriting: [pair.1.back], reading: [source, matte, pair.0.front, pair.0.back],
                 buffers: [.value(Foreground_estimate(smoothness: smoothness, edge_weight: edgeWeight, refined: index > 0 ? 1 : 0))])
         }
-        return estimates + [ImageGPU.kernel("foreground_matted", into: target, reading: [planes.last?.front, matte])]
+        return estimates + [ImageGPU.kernel("imaging_foreground_matted", into: target, reading: [planes.last?.front, matte])]
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Fringe_removal: SingleImageKernel {
-    public static let function = "fringes_removed"
+    public static let function = "imaging_fringes_removed"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) {
         try RenderingError.require(radius.isFinite && radius > 0 && contrast.isFinite && contrast > 0 && (0...1).contains(amount) && hue.isFinite && width > 0 && width <= 0.5, .parameters)
@@ -183,7 +219,7 @@ extension Fringe_removal: SingleImageKernel {
 }
 
 extension Flicker_removal: ImageKernel {
-    public static let function = "flicker_removed"
+    public static let function = "imaging_flicker_removed"
 
     public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require((0...1).contains(amount) && limit.isFinite && limit >= 0, .parameters) }
 

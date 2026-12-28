@@ -40,14 +40,27 @@ struct Held_bytes {
     auto beside(Held_bytes other) const -> Held_bytes { return {.kept = kept + other.kept, .working = std::max(working, other.working)}; }
 };
 
+struct Host_object {
+    std::uint32_t object{};
+    std::uint32_t instance{};
+    std::uint32_t face{};
+
+    auto operator==(const Host_object&) const -> bool = default;
+};
+
 struct Domain {
     material_domain bounds;
     float footprint{};
+    Host_object owner{};
     Relief_domain relief{.texel_size = bounds.placement.texel, .across = bounds.across, .down = bounds.down};
     Texels extent{.x = bounds.width, .y = bounds.height};
     MTLSize raster{MTLSizeMake(bounds.width, bounds.height, 1U)};
 
+    auto covers_all() const -> bool { return bounds.positions == nullptr && bounds.slots == nullptr; }
+
     auto all() const -> Window { return {.size = extent}; }
+
+    auto texel() const -> float { return footprint > 0.0F ? footprint : bounds.placement.texel; }
 
     auto over(const Window& window) const -> Relief_domain;
 

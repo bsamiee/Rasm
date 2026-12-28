@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
+#include "callable.h"
 #include "coverage.h"
 #include "graphics/effects/blur.h"
 #include "graphics/effects/coverage.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/textures.h"
-#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -28,8 +28,8 @@ INSTANTIATE_NAMED_EFFECT("image_coverage", Coverage_preview);
     const metal::texture2d<float, metal::access::read> picture [[texture(3)]],
     constant shader_effect_frame& frame [[buffer(0)]],
     constant shader_limit& limit [[buffer(1)]],
-    constant metal_display_encoding& picture_encoding [[buffer(2)]],
-    constant metal_display_encoding& destination [[buffer(3)]]) {
+    constant shading_color_encoding& picture_encoding [[buffer(2)]],
+    constant shading_color_encoding& destination [[buffer(3)]]) {
     const uint2 pixel = grid_position();
     const auto original = [&] { return source.read(pixel); };
     const Site site = texture_site(pixel, texture_extent(output), frame, image);

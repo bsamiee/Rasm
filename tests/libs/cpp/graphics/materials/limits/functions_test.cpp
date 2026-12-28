@@ -9,10 +9,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <random>
 #include <ranges>
+#include <string_view>
 
 #include "functions.hpp"
 
@@ -109,6 +111,38 @@ TEST_CASE("a mixture is never smoother than the smoother of its sides", "[limits
     CHECK(functions::mixed(one, other, share).lanes[roughness] >= std::min(one.lanes[roughness], other.lanes[roughness]) - 1e-3F);
 }
 
+TEST_CASE("a ground face shows the same share of stone near and far, however little of the form it took off", "[limits]") {
+    constexpr std::size_t side = 256;
+    constexpr float width = 128.0F;
+    const auto cut = GENERATE(0.2F, 0.45F, 3.0F);
+    const auto shown = std::views::indices(side * side) | std::views::transform([&](const std::size_t index) {
+        const auto at = [](const std::size_t place) { return (static_cast<float>(place) + 0.5F) * (width / static_cast<float>(side)); };
+        return functions::stony(cut, {at(index % side), at(index / side)}, 0.02F);
+    });
+    const float near = std::ranges::fold_left(shown, 0.0F, std::plus{}) / static_cast<float>(side * side);
+    const float far = functions::stony(cut, {0.0F, 0.0F}, 40.0F);
+    CAPTURE(cut, near, far);
+    CHECK(std::abs(far / near - 1.0F) < 0.12F);
+}
+
+TEST_CASE("marks press the same mean depth into a face whatever share of one a texel spans", "[limits]") {
+    constexpr std::size_t side = 192;
+    constexpr float width = 96.0F;
+    const auto [name, marks] = GENERATE(table<std::string_view, functions::Marks>(
+        {{"sparse", {.share = 0.2F, .easing = 1.0F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 0U}},
+            {"crowded", {.share = 4.0F, .easing = 0.6F, .stretch = 0.0F, .contrast = 0.0F, .halvings = 2U}},
+            {"crowded and clustered", {.share = 4.0F, .easing = 1.0F, .stretch = 1.0F, .contrast = 2.5F, .halvings = 0U}}}));
+    const auto mean = [&](const float texel) {
+        const auto at = [](const std::size_t place) { return (static_cast<float>(place) + 0.5F) * (width / static_cast<float>(side)); };
+        const auto depths = std::views::indices(side * side) | std::views::transform([&](const std::size_t index) { return functions::pressed(marks, {at(index % side), at(index / side)}, texel); });
+        return std::ranges::fold_left(depths, 0.0F, std::plus{}) / static_cast<float>(side * side);
+    };
+    const float fine = mean(0.05F);
+    const auto texel = GENERATE(0.3F, 0.7F, 1.5F, 48.0F);
+    CAPTURE(name, texel, fine);
+    CHECK(std::abs(mean(texel) / fine - 1.0F) < 0.12F);
+}
+
 TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of its edges, whichever hand their frame is", "[limits]") {
     const auto hand = GENERATE(1.0F, -1.0F);
     const auto [right, rise] = GENERATE(table<float, float>({{0.0F, 0.0F}, {0.6F, -0.2F}, {-3.0F, 5.0F}, {1e-4F, 0.0F}}));
@@ -122,4 +156,36 @@ TEST_CASE("a tilted texel keeps facing out of its plane and stands on both of it
     CHECK(along(normal, plane.outward) > 0.0F);
     CHECK(std::abs(along(normal, climbed(plane.across, right))) < 1e-5F);
     CHECK(std::abs(along(normal, climbed(plane.down, rise))) < 1e-5F);
+}
+
+TEST_CASE("damp climbs a wall as high as Hall and Hoff's theory and two walls of Rirsch and Zhang say", "[limits]") {
+    struct Row {
+        const char* wall;
+        functions::Wall built;
+        float years;
+        float height;
+        float tolerance;
+    };
+
+    const auto [name, built, years, height, tolerance] = GENERATE(values<Row>({
+        {.wall = "limestone, 150 mm, steady", .built = {0.15F, 0.001F, 0.2F, 0.526F}, .years = 100.0F, .height = 0.61F, .tolerance = 0.03F},
+        {.wall = "the same after 31 days", .built = {0.15F, 0.001F, 0.2F, 0.526F}, .years = 31.0F / 365.25F, .height = 0.95F * 0.61F, .tolerance = 0.03F},
+        {.wall = "gravity against 1000 mm", .built = {0.056F, 0.001F, 0.2F, 0.07363F}, .years = 100.0F, .height = 0.951F, .tolerance = 0.005F},
+        {.wall = "gravity against 500 mm", .built = {0.056F, 0.001F, 0.2F, 0.29453F}, .years = 100.0F, .height = 0.488F, .tolerance = 0.005F},
+        {.wall = "brick in lean mortar", .built = {0.11F, 0.0012F, 0.34F, 0.526F}, .years = 1.0F, .height = 0.48F, .tolerance = 0.03F},
+        {.wall = "brick in cement mortar", .built = {0.11F, 0.00025F, 0.34F, 0.526F}, .years = 1.0F, .height = 0.09F, .tolerance = 0.15F},
+        {.wall = "no drying at all", .built = {0.15F, 0.001F, 0.2F, 0.0F}, .years = 1e4F, .height = 10.0F, .tolerance = 0.05F},
+        {.wall = "dry ground", .built = {0.15F, 0.001F, 0.2F, 0.526F}, .years = 0.0F, .height = 0.0F, .tolerance = 0.0F},
+    }));
+    CAPTURE(name, years);
+    CHECK(std::abs(functions::damp_height(built, years) - height) <= tolerance * height);
+}
+
+TEST_CASE("each Blue Wool class pales at the dose the Canadian Conservation Institute lists, with ultraviolet and without", "[limits]") {
+    const auto [lightfastness, open, filtered] = GENERATE(table<float, float, float>(
+        {{1.0F, 0.22F, 0.3F}, {2.0F, 0.6F, 1.0F}, {3.0F, 1.5F, 3.0F}, {4.0F, 3.5F, 10.0F}, {5.0F, 8.0F, 30.0F}, {6.0F, 20.0F, 100.0F}, {7.0F, 50.0F, 300.0F}, {8.0F, 120.0F, 1000.0F}}));
+    constexpr float listed = 0.12F;
+    CAPTURE(lightfastness);
+    CHECK(std::abs(functions::fading_dose(lightfastness, 0.0F) / open - 1.0F) < listed);
+    CHECK(std::abs(functions::fading_dose(lightfastness, 1.0F) / filtered - 1.0F) < listed);
 }

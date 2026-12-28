@@ -107,6 +107,83 @@
             "faces": ["buffed", "buffed"],
             "thickness": 0.012
         },
-        "crackle_glass": { "matrix": "green_glass", "inclusions": ["drawn_seeds", "stones"], "clefts": ["quenched"], "faces": ["cast", "wavy"], "cords": { "height": 0.0001, "width": 0.012 }, "thickness": 0.022 }
+        "crackle_glass": { "matrix": "green_glass", "inclusions": ["drawn_seeds", "stones"], "clefts": ["quenched"], "faces": ["cast", "wavy"], "cords": { "height": 0.0001, "width": 0.012 }, "thickness": 0.022 },
+        "jade": {
+            "synonyms": ["nephrite", "jadeite"],
+            "matrix": { "absorption": [48.0, 14.0, 34.0], "scattering": [420.0, 480.0, 540.0], "ior": 1.62 },
+            "zoning": {
+                "layers": {
+                    "folds": [{ "name": "major", "amplitude": 0.006, "wavelength": 0.06, "hinge": 0.1, "persistence": 0.03, "roughness": 0.5, "octaves": 3 }],
+                    "beds": { "thickness": 0.003, "variation": 0.8, "correlation": 0.3, "extent": 15.0, "pinching": 1.4, "gradation": 0.8, "doublings": 4 },
+                    "inclination": 1.2,
+                    "azimuth": 0.7
+                },
+                "grading": { "contrast": 1.1, "coherence": 0.4 },
+                "second": { "absorption": [330.0, 62.0, 300.0], "scattering": [380.0, 430.0, 480.0], "ior": 1.62 },
+                "share": 1.2,
+                "clouding": 1.5,
+                "cloud": 0.011,
+                "stretch": 1.5,
+                "hurst": 0.5
+            },
+            "inclusions": [
+                { "color": [0.62, 0.66, 0.58], "matter": 1.0, "content": 0.0076, "diameter": 0.0009, "spread": 1.2, "elongation": 1.0, "direction": 0.7, "disorder": 0.8, "deepest": 0.08, "clustering": 1.6, "cluster": 0.02, "raggedness": 0.35 },
+                { "color": [0.03, 0.035, 0.03], "matter": 1.0, "content": 0.0011, "diameter": 0.0006, "spread": 1.0, "elongation": 0.6, "disorder": 3.1416, "deepest": 0.06, "clustering": 2.0, "cluster": 0.03, "raggedness": 0.3, "seed": 1 }
+            ],
+            "faces": [{ "base": "buffed" }, { "base": "buffed" }],
+            "thickness": 0.014
+        },
+        "alabaster": {
+            "synonyms": ["gypsum alabaster"],
+            "matrix": { "absorption": [0.16, 0.34, 1.36], "scattering": [260.0, 290.0, 330.0], "ior": 1.523 },
+            "zoning": {
+                "layers": {
+                    "folds": [{ "name": "major", "amplitude": 0.012, "wavelength": 0.14, "hinge": 0.2, "persistence": 0.06, "roughness": 0.55, "octaves": 4 }],
+                    "beds": { "thickness": 0.004, "variation": 1.1, "correlation": 0.35, "extent": 30.0, "pinching": 1.4, "gradation": 0.6, "doublings": 4 },
+                    "inclination": 1.4,
+                    "azimuth": 0.4
+                },
+                "grading": { "contrast": 2.0, "coherence": 0.3 },
+                "second": { "absorption": [30.0, 72.0, 170.0], "scattering": [520.0, 560.0, 620.0], "ior": 1.523 },
+                "share": 0.5,
+                "clouding": 1.8,
+                "cloud": 0.008,
+                "stretch": 4.0,
+                "hurst": 0.35
+            },
+            "clefts": [
+                {
+                    "cracks": {
+                        "network": {
+                            "walls": { "amplitude": 0.004, "reach": 0.05, "hurst": 0.8, "ductility": 0.6 },
+                            "attitude": { "strike": 0.4, "lean": 0.7 },
+                            "across": 0.07,
+                            "along": 0.12,
+                            "down": 0.05,
+                            "turn": 0.5,
+                            "spread": 0.9,
+                            "bend": 0.4,
+                            "share": 0.16,
+                            "aperture": 0.0001,
+                            "aperture_spread": 0.7,
+                            "scaling": 0.5,
+                            "sheets": 2,
+                            "ratio": 0.5,
+                            "taper": 0.5,
+                            "segment": 1.0
+                        }
+                    },
+                    "depth": 0.003,
+                    "air": 0.12,
+                    "hackle": 0.008,
+                    "stretch": 6.0,
+                    "fraying": 0.65,
+                    "contrast": 1.2
+                }
+            ],
+            "faces": [{ "base": "buffed" }, { "base": "buffed" }],
+            "thickness": 0.018
+        },
+        "fluted_onyx": { "synonyms": ["ribbed onyx", "onyx marble"], "base": "onyx", "faces": [{ "base": "fluted", "roughness": 0.16 }, "sandblasted"] }
     }
 }

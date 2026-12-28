@@ -215,7 +215,7 @@ inline auto material_pelage::dyed(const material_hair_section (&along)[material_
 }
 
 inline auto material_pelage::grown(const float3 body, const uint name, const float seen) const -> float3 {
-    const float4 draw = unit_draws(pcg(uint4(name, 0U, 0U, 1U)));
+    const float4 draw = unit_draws(name, 0U, 0U, 1U);
     const float unpigmented = metal::mix(paling, float(draw.y < paling), seen);
     return metal::mix(body, float3(pale), unpigmented) * metal::mix(1.0F, lognormal(shade, normal_quantile(draw.x)), seen);
 }
@@ -253,7 +253,7 @@ inline auto material_fur_locks::placed(const Surface_location at, const Fur_lock
     const float open = 0.5F * width * lock.size;
     const Dual<2> along = plane_axis(at, lock.heading) - metal::dot(lock.center, lock.heading);
     const Dual<2> run = along * (1.0F / (extent() * lock.size)) + 0.5F;
-    const Dual<2> phase = 2.0F * turns * run + 2.0F * unit_draws(pcg(uint3(lock.name, 3U, 0U))).x;
+    const Dual<2> phase = 2.0F * turns * run + 2.0F * unit_draws(lock.name, 3U).x;
     const float sine = metal::sinpi(phase.value);
     const Dual<2> swing = phase.mapped(sine, M_PI_F * metal::cospi(phase.value), -M_PI_F * M_PI_F * sine) * run * (curl * open);
     const Dual<2> across = plane_axis(at, aside) - metal::dot(lock.center, aside) - swing;
@@ -283,14 +283,13 @@ inline auto material_fur_markings::operator()(const float2 root, const float pix
 // --- [COAT]
 
 inline auto material_fur::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float water = 1.333F;
     const Surface_location at = held.stock;
     const float pixel = at.footprint();
     const Surface_state bare = held.with<&Surface_state::surface>(dielectric_surface(float3(skin), 0.6F));
 
     const auto wooled = [&] {
-        const Strand_sample found = wool.drawn<material_strand_tooled>(straight_guide(at, lie.direction), undercoat.fiber);
-        const float seen = found.order > 0.0F ? noise_visibility(pixel / wool.width) : 0.0F;
+        const Strand_sample found = wool.sampled(straight_guide(at, lie.direction), undercoat.fiber);
+        const float seen = found.order > 0.0F ? frequency_clamp(pixel / wool.width) : 0.0F;
         const float place = 0.5F + 0.5F * found.place.x;
         const float3 body = undercoat.dyed(undercoat.sections, [&](const float end) { return metal::mix(1.0F - end, undercoat.reached(place, end), seen); });
         const float light = 1.0F - undercoat.hollow * (1.0F - found.coverage() * metal::mix(0.5F, found.order, seen));
@@ -308,7 +307,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         const float extent = coat.extent();
         const float least = 1.0F - coat.variety;
         const float squares = (1.0F + least + least * least) / 3.0F;
-        const float resolution = noise_visibility(pixel / coat.width);
+        const float resolution = frequency_clamp(pixel / coat.width);
         const float reach = metal::length(float2(1.0F, (1.0F + coat.curl) * coat.width / extent));
         const float share = coat.layers * M_PI_4_F * extent / (coat.width * coat.fullness());
         const float crowd = share / (Boolean_model::disc * squares);
@@ -336,8 +335,9 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         };
         const Boolean_model law{.share = share * standing, .size = extent, .least = least, .ratio = 1.0F, .levels = levels, .stray = reach - 1.0F};
         const Lock_pile pile =
-            resolution > 0.0F ? boolean_fold<2>(law, at, branch(seed, 3U), Lock_pile{}, rooted, [](const Lock_pile held_pile, const Lock_pile level, const Boolean_level) { return held_pile.joined(level); })
-                              : Lock_pile{};
+            resolution > 0.0F
+                ? boolean_fold<2>(law, at, branch(seed, 3U), Lock_pile{}, rooted, [](const Lock_pile held_pile, const Lock_pile level, const Boolean_level) { return held_pile.joined(level); })
+                : Lock_pile{};
 
         const auto topped = [&](const uint index, const Coat_sample over) {
             const Fur_lock lock = pile.tops[index];
@@ -347,9 +347,9 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
                 const float beside = metal::clamp(place.beside.value, -1.0F, 1.0F);
                 const float run = metal::saturate(place.run.value);
                 const Dual<2> row = place.beside * (open / (guard.fiber.diameter * guard.fiber.tuft));
-                const float seen = noise_visibility(metal::length(row.slope));
-                const uint hair = pcg(uint3(lock.name, as_type<uint>(int(metal::floor(row.value))), 0U)).x;
-                const float2 draw = unit_draws(pcg(uint3(hair, 1U, 0U))).xy;
+                const float seen = frequency_clamp(metal::length(row.slope));
+                const uint hair = branch(lock.name, as_type<uint>(int(metal::floor(row.value))));
+                const float2 draw = unit_draws(hair, 1U).xy;
                 const float end = 1.0F - 0.5F * coat.raggedness * (draw.x * draw.x + beside * beside);
                 const float left = coat.raggedness > 0.0F ? metal::sqrt(metal::saturate(2.0F * (1.0F - run) / coat.raggedness - beside * beside)) : 1.0F;
                 const Dual<2> area = place.area() * mix(Dual<2>(left), coverage(place.run - end), seen);
@@ -358,7 +358,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
                 const float marking = marked(root);
                 const auto reached = [&](const float place_end) { return guard.reached(grown, place_end); };
                 const float3 body = metal::mix(guard.dyed(guard.sections, reached), guard.dyed(markings.sections, reached), metal::mix(marking, float(draw.y < marking), seen));
-                const float tone = lognormal(0.5F * guard.shade, normal_quantile(unit_draws(pcg(uint3(lock.name, 4U, 0U))).x));
+                const float tone = lognormal(0.5F * guard.shade, normal_quantile(unit_draws(lock.name, 4U).x));
                 const Strand_texture finish = guard.fiber(place.beside * open, place.along, 2.0F * open, lock.name);
                 const float3 shown = guard.grown(body, hair, seen) * (tone * metal::exp(finish.tone));
                 return over.over(area, shown, place.direction(at), 1.0F - guard.hollow * (1.0F - run) * (1.0F - run), lock.name, finish);
@@ -372,7 +372,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
             const float2 heading = lie(at.point.xy, lying);
             const auto reached = [&](const float end) { return safe_div(1.0F - coat.beneath(end), 1.0F - hidden_share); };
             const float3 body = metal::mix(guard.dyed(guard.sections, reached), guard.dyed(markings.sections, reached), marked(at.point.xy - 0.4F * extent * heading));
-            return over.over(1.0F - metal::exp(-density), guard.grown(body, 0U, 0.0F), metric_relief(at, plane_axis(at, heading)).slope, 1.0F - 0.25F * guard.hollow, 0U);
+            return over.over(-expm1(-density), guard.grown(body, 0U, 0.0F), metric_relief(at, plane_axis(at, heading)).slope, 1.0F - 0.25F * guard.hollow, 0U);
         };
         const float missing = coat.layers * (1.0F - standing);
         const Coat_sample near = resolution > 0.0F && missing > 0.0F ? distant(tops, missing) : tops;
@@ -390,18 +390,14 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
         const Dual<2> heaped = pile.height * resolution + mounded * (1.0F - resolution * standing) + hidden(aside, steepness, resolution);
         const float stand = 0.5F * (1.0F - hidden_share) * coat.length * metal::cos(coat.lean);
 
-        const Strand_sample sample{.height = heaped + near.rise * resolution + stand, .spread = seen(&Coat_sample::spread), .clear = clear.value, .element = near.element, .edge = -clear.slope};
+        const Strand_sample sample{.height = heaped + near.rise * resolution + stand + hidden(seen(&Coat_sample::spread)), .clear = clear.value, .element = near.element, .edge = -clear.slope};
         const float3 shown = safe_div(seen(&Coat_sample::color), float3(cover));
         const float shaded = beneath.local_visibility * (1.0F - guard.hollow * cover) * (1.0F - cover);
         return laid_fibers(beneath, sample, guard.fiber, shown, safe_normalize(seen(&Coat_sample::tangent)), 1.0F)
             .with<&Surface_state::element, &Surface_state::local_visibility>(cover > 0.5F ? near.element : beneath.element, shaded + bare.local_visibility * seen(&Coat_sample::open));
     };
     const Surface_state furred = coat.active() ? covered() : beneath;
-    const auto soaked = [&] {
-        const auto surface = wetted(furred.surface, 1.0F, wetness, water);
-        return furred.with<&Surface_state::surface, &Surface_state::moisture>(with<&metal_surface_properties::coat_roughness>(surface, 0.5F * guard.fiber.roughness), Dual<2>(wetness));
-    };
-    return wetness > 0.0F ? soaked() : furred;
+    return wetness > 0.0F ? furred.with<&Surface_state::pores, &Surface_state::moisture>(Dual<2>(1.0F), Dual<2>(wetness)) : furred;
 }
 
 #endif

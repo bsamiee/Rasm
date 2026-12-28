@@ -8,6 +8,7 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <random>
 #include <ranges>
@@ -29,6 +30,10 @@ namespace {
 using Catch::Matchers::WithinAbs;
 using Catch::Matchers::WithinRel;
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr double degree = std::numbers::pi / 180;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Finish {
@@ -42,6 +47,18 @@ struct Item {
     packed_float4 view;
 };
 
+struct Shine {
+    std::string_view name;
+    metal_surface_properties surface;
+    double mirrored;
+};
+
+struct Strike {
+    float coat;
+    double angle;
+    double inside;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto white(auto change) -> metal_surface_properties {
@@ -53,6 +70,10 @@ auto white(auto change) -> metal_surface_properties {
 auto direction(double cosine, double turn) -> packed_float4 {
     const double sine = std::sqrt(1 - cosine * cosine);
     return {static_cast<float>(sine * std::cos(turn)), static_cast<float>(sine * std::sin(turn)), static_cast<float>(cosine), 0};
+}
+
+auto small_lamp(packed_float4 toward) -> metal_light {
+    return {.shape = metal_light_shape_distant, .center = {.x = toward.x, .y = toward.y, .z = toward.z}, .angular_radius = 0.04F, .radiance = {.x = 1, .y = 1, .z = 1}};
 }
 
 auto finishes(float roughness) -> std::vector<Finish> {
@@ -71,7 +92,7 @@ auto finishes(float roughness) -> std::vector<Finish> {
         {.name = "hazy metal",
             .surface = rough([](metal_surface_properties& at) static {
                 at.conductor.w = 1;
-                at.haze.w = 0.5F;
+                at.haze = {1, 0.5F, 0.1F, 0.6F};
                 at.haze_roughness = std::lerp(at.roughness, 1.0F, 0.4F);
             }),
             .tolerance = 0.03},
@@ -194,7 +215,7 @@ auto stacks(std::mt19937& engine, std::size_t count) -> std::vector<metal_surfac
             at.diffuse_roughness = draw();
             at.ior = between(1, 2.5F);
             at.anisotropy = {between(-0.6F, 0.6F), between(-0.6F, 0.6F)};
-            at.haze.w = draw();
+            at.haze = {draw(), draw(), draw(), draw()};
             at.haze_roughness = std::lerp(at.roughness, 1.0F, draw());
             at.haze_anisotropy = at.anisotropy;
             at.retroreflection = draw();
@@ -275,34 +296,94 @@ TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with vie
     std::ranges::for_each(albedo, [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
 }
 
-TEST_CASE_METHOD(shading::Probes, "One evaluation lights metal under a coat as sampling its lamp does, short of the mirror direction too", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(shading::Probes, "A response keeps the light it mirrors apart from what it scatters, passes and sends back", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 64;
-    constexpr double degree = std::numbers::pi / 180;
-    const auto metal = white([](metal_surface_properties& at) static {
-        at.conductor = {0.9F, 0.9F, 0.9F, 1};
-        at.roughness = 0.4F;
-        at.coat.w = 1;
-        at.coat_roughness = 0.1F;
-        at.coat_ior = 1.5F;
-    });
-    constexpr std::array angles{60.0, 75.0};
-    constexpr std::array inside{8.0, 16.0};
-    const auto views = shading::crossed([](double angle, double) static { return direction(std::cos(angle * degree), 0); }, angles, inside);
-    const auto lamps = shading::crossed(
-        [](double angle, double offset) static {
-            const auto toward = direction(std::cos((angle - offset) * degree), std::numbers::pi);
-            return metal_light{.shape = metal_light_shape_distant, .center = {.x = toward.x, .y = toward.y, .z = toward.z}, .angular_radius = 0.04F, .radiance = {.x = 1, .y = 1, .z = 1}};
+    const auto polished = [](auto change) static {
+        return white([&](metal_surface_properties& at) {
+            at.roughness = 0.1F;
+            change(at);
+        });
+    };
+    const double face = exact_reflectance(1.5, 0.95);
+    const std::array shines{
+        Shine{.name = "matte", .surface = polished([](metal_surface_properties& at) static { at.specular.w = 0; }), .mirrored = 0},
+        Shine{.name = "polished body", .surface = polished([](metal_surface_properties&) static {}), .mirrored = face},
+        Shine{
+            .name = "matte under lacquer",
+            .surface = polished([](metal_surface_properties& at) static {
+                at.specular.w = 0;
+                at.coat.w = 1;
+                at.coat_ior = 1.5F;
+                at.coat_roughness = 0.1F;
+            }),
+            .mirrored = face
         },
-        angles,
-        inside);
-    const std::vector surfaces(views.size(), metal);
+        Shine{
+            .name = "pane",
+            .surface = polished([](metal_surface_properties& at) static {
+                at.transmission.w = 1;
+                at.thin_wall = 1;
+            }),
+            .mirrored = 2 * face / (1 + face)
+        },
+        Shine{.name = "metal", .surface = polished([](metal_surface_properties& at) static { at.conductor.w = 1; }), .mirrored = 1},
+        Shine{
+            .name = "returning metal",
+            .surface = polished([](metal_surface_properties& at) static {
+                at.conductor.w = 1;
+                at.retroreflection = 1;
+            }),
+            .mirrored = 0
+        },
+    };
+    const auto surfaces = shines | std::views::transform(&Shine::surface) | std::ranges::to<std::vector>();
+    const auto drawn = probe<float>("mirrored_probe", shines.size() * repeats, surfaces, std::array{direction(0.95, 0)}, std::array{repeats});
+    std::ranges::for_each(std::views::indices(shines.size()), [&](std::size_t item) {
+        const double mirrored = std::ranges::fold_left(std::span{drawn}.subspan(item * repeats, repeats), 0.0, std::plus{}) / repeats;
+        CAPTURE(shines[item].name);
+        CHECK_THAT(mirrored, WithinAbs(shines[item].mirrored, 0.02));
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "One evaluation lights bare and coated metal as sampling its lamp does, at grazing and short of the mirror direction too", "[gpu][shading][reflectance]") {
+    constexpr std::uint32_t repeats = 64;
+    const auto metal = [](float coat) static {
+        return white([&](metal_surface_properties& at) {
+            at.conductor = {0.9F, 0.9F, 0.9F, 1};
+            at.roughness = 0.4F;
+            at.coat.w = coat;
+            at.coat_roughness = 0.1F;
+            at.coat_ior = 1.5F;
+        });
+    };
+    constexpr std::array strikes{Strike{1, 60, 8}, Strike{1, 60, 16}, Strike{1, 75, 8}, Strike{1, 75, 16}, Strike{0, 75, 8}, Strike{0, 85, 4}, Strike{0, 85, 8}};
+    const auto surfaces = strikes | std::views::transform([&](const Strike& at) { return metal(at.coat); }) | std::ranges::to<std::vector>();
+    const auto views = strikes | std::views::transform([](const Strike& at) static { return direction(std::cos(at.angle * degree), 0); }) | std::ranges::to<std::vector>();
+    const auto lamps =
+        strikes | std::views::transform([](const Strike& at) static { return small_lamp(direction(std::cos((at.angle - at.inside) * degree), std::numbers::pi)); }) | std::ranges::to<std::vector>();
     const auto result = probe<std::array<float, 2>>("lamp_probe", views.size() * repeats, surfaces, views, lamps, std::array{repeats});
     std::ranges::for_each(std::views::indices(views.size()), [&](std::size_t item) {
         const auto drawn = std::span{result}.subspan(item * repeats, repeats);
         const double sampled = std::ranges::fold_left(drawn, 0.0, [](double held, const std::array<float, 2>& next) static { return held + (double(next[1]) / repeats); });
-        CAPTURE(views[item].z, lamps[item].center.z);
+        CAPTURE(strikes[item].coat, strikes[item].angle, strikes[item].inside);
         CHECK_THAT(double(drawn.front()[0]), WithinRel(sampled, 0.3));
     });
+}
+
+TEST_CASE_METHOD(shading::Probes, "An opaque painted sheet keeps its lacquer and its raised relief seen from behind", "[gpu][shading][reflectance]") {
+    const auto lacquered = white([](metal_surface_properties& at) static {
+        at.conductor = {0.9F, 0.9F, 0.9F, 0.5F};
+        at.roughness = 0.4F;
+        at.coat.w = 1;
+        at.coat_roughness = 0.2F;
+    });
+    const auto front = direction(std::cos(40 * degree), 0);
+    const auto lamp = direction(std::cos(35 * degree), std::numbers::pi);
+    const std::array views{front, packed_float4{front.x, front.y, -front.z, 0}};
+    const std::array lamps{small_lamp(lamp), small_lamp({lamp.x, lamp.y, -lamp.z, 0})};
+    const auto seen = probe<float>("sheet_probe", views.size(), std::array{lacquered}, views, lamps);
+    CHECK(seen[0] > 0);
+    CHECK_THAT(double(seen[1]), WithinRel(double(seen[0]), 1e-3));
 }
 
 TEST_CASE_METHOD(shading::Probes, "Flakes smaller than a pixel keep their number and their flicker at any distance, slant and turn", "[gpu][shading][glints]") {

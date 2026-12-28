@@ -122,7 +122,7 @@ public struct ImageAcesTables: Sendable {
 public protocol ColorRecord: ShaderRecord { static var alpha: ImageColorProgram.Alpha { get } }
 
 extension ColorRecord {
-    public static var library: Pass.Library { .rendering }
+    public static var library: Pass.Library { .imaging }
     public static var alpha: ImageColorProgram.Alpha { .straight }
 }
 
@@ -276,7 +276,7 @@ extension ImageColorStep {
         return Self(calling: "shape_vignette", ImageRecord(program, attaching: [(\.color, color)], followedBy: shape.steps), alpha: (.premultiplied, .premultiplied))
     }
 
-    public static func density(_ record: density_picture, colors: any MTLTexture, glow: (any MTLTexture)? = nil, cover: (any MTLTexture)? = nil) -> Self {
+    public static func density(_ record: imaging_density_picture, colors: any MTLTexture, glow: (any MTLTexture)? = nil, cover: (any MTLTexture)? = nil) -> Self {
         Self(record, attaching: [(\.paint.colors, colors), (\.paint.glow, glow), (\.cover.coverage, cover)])
     }
 
@@ -382,8 +382,8 @@ extension Overlay: ColorRecord {
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 
-extension density_picture: ColorRecord {
-    public static let function = "density"
+extension imaging_density_picture: ColorRecord {
+    public static let function = "imaging_density_step"
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 
@@ -394,11 +394,6 @@ extension Lens_vignette: ColorRecord {
 
 extension Bright_pass_parameters: ColorRecord {
     public static let function = "bright_pass"
-    public static let alpha = ImageColorProgram.Alpha.premultiplied
-}
-
-extension Photon_noise_parameters: ColorRecord {
-    public static let function = "photon_noise"
     public static let alpha = ImageColorProgram.Alpha.premultiplied
 }
 

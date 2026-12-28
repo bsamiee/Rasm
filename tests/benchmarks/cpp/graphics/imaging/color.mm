@@ -59,7 +59,13 @@ constexpr Primary_parameters default_primary{
 
 constexpr Gamut_compression_parameters default_gamut{.threshold = {.x = 0.815F, .y = 0.803F, .z = 0.880F}, .scale = {.x = 0.332F, .y = 0.311F, .z = 0.266F}, .power = 1.2F, .inverted = 0U};
 
-constexpr Transfer_gamma_parameters default_gamma{.transfer = {.inverted = 0U}, .exponent = 2.4F, .offset = 0.055F};
+constexpr auto default_encoding = [] static {
+    auto step = Imaging_transfer{};
+    step.curve.law = shading_transfer_law_power;
+    step.curve.exponent = {.x = 2.4F, .y = 2.4F, .z = 2.4F};
+    step.curve.offset = {.x = 0.055F, .y = 0.055F, .z = 0.055F};
+    return step;
+}();
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
@@ -81,8 +87,8 @@ auto grade_chain(const Compute_harness& harness, const benchmark::State& state) 
             step("unpremultiply"),
             step("primary", default_primary),
             step("gamut_compression", default_gamut),
-            step("tone_curve_rational", tone_curve_aces_fitted({})),
-            step("transfer_gamma", default_gamma),
+            step("tone_curve_rational", tone_curve_aces_fitted({.peak = 1.0F, .middle_gray = 0.18F})),
+            step("imaging_transfer", default_encoding),
             step("premultiply")
         },
         {.alpha = metal_pixel_alpha_premultiplied});

@@ -1,0 +1,93 @@
+#pragma once
+
+#include <metal_simdgroup>
+#include <metal_stdlib>
+
+namespace metal {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+template <typename T, int Columns, int Rows = Columns>
+struct simdgroup_matrix {
+    static_assert(Columns == 8 && Rows == 8);
+
+    T held[Rows][Columns]{};
+
+    constexpr simdgroup_matrix() = default;
+
+    explicit constexpr simdgroup_matrix(const T diagonal) {
+        for (int at = 0; at < Rows; ++at) held[at][at] = diagonal;
+    }
+};
+
+using simdgroup_half8x8 = simdgroup_matrix<half, 8, 8>;
+using simdgroup_float8x8 = simdgroup_matrix<float, 8, 8>;
+
+namespace emulation {
+
+template <typename T, int Columns, int Rows, typename Visit>
+constexpr auto each_cell(simdgroup_matrix<T, Columns, Rows>& matrix, const Visit visit) -> void {
+    for (int cell = 0; cell < Columns * Rows; ++cell) visit(matrix.held[cell / Columns][cell % Columns], std::size_t(cell % Columns), std::size_t(cell / Columns));
+}
+
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename T, int Columns = 8, int Rows = Columns, typename U>
+constexpr auto make_filled_simdgroup_matrix(const U value) -> simdgroup_matrix<T, Columns, Rows> {
+    simdgroup_matrix<T, Columns, Rows> filled;
+    emulation::each_cell(filled, [&](T& cell, std::size_t, std::size_t) { cell = T(value); });
+    return filled;
+}
+
+// --- [MEMORY]
+
+template <typename T, int Columns, int Rows>
+auto simdgroup_load(simdgroup_matrix<T, Columns, Rows>& matrix,
+    const std::type_identity_t<T>* const source,
+    const ulong row = Columns,
+    const vec<ulong, 2> origin = vec<ulong, 2>(0U),
+    const bool turned = false) -> void {
+    emulation::each_cell(matrix, [&](T& cell, const std::size_t x, const std::size_t y) { cell = source[(origin.lanes[1] + (turned ? x : y)) * row + origin.lanes[0] + (turned ? y : x)]; });
+}
+
+template <typename T, int Columns, int Rows>
+[[gnu::always_inline]] inline auto simdgroup_store(
+    simdgroup_matrix<T, Columns, Rows> matrix, std::type_identity_t<T>* const target, const ulong row = Columns, const vec<ulong, 2> origin = vec<ulong, 2>(0U), const bool turned = false) -> void {
+    const bool leads = simd_is_first();
+    emulation::each_cell(matrix, [&](const T& cell, const std::size_t x, const std::size_t y) {
+        leads ? void(target[(origin.lanes[1] + (turned ? x : y)) * row + origin.lanes[0] + (turned ? y : x)] = cell) : void();
+    });
+}
+
+// --- [PRODUCTS]
+
+template <typename R, typename T, typename U, typename V>
+constexpr auto simdgroup_multiply_accumulate(simdgroup_matrix<R, 8, 8>& target, const simdgroup_matrix<T, 8, 8> left, const simdgroup_matrix<U, 8, 8> right, const simdgroup_matrix<V, 8, 8> added)
+    -> void {
+    emulation::each_cell(target, [&](R& cell, const std::size_t x, const std::size_t y) {
+        float sum = float(added.held[y][x]);
+        for (int at = 0; at < 8; ++at) sum += float(left.held[y][at]) * float(right.held[at][x]);
+        cell = R(sum);
+    });
+}
+
+template <typename R, typename T, typename U>
+constexpr auto simdgroup_multiply(simdgroup_matrix<R, 8, 8>& target, const simdgroup_matrix<T, 8, 8> left, const simdgroup_matrix<U, 8, 8> right) -> void {
+    simdgroup_multiply_accumulate(target, left, right, simdgroup_matrix<R, 8, 8>());
+}
+
+template <typename T, typename U>
+constexpr auto operator*(const simdgroup_matrix<T, 8, 8> left, const simdgroup_matrix<U, 8, 8> right) -> simdgroup_matrix<T, 8, 8> {
+    simdgroup_matrix<T, 8, 8> product;
+    simdgroup_multiply(product, left, right);
+    return product;
+}
+
+template <typename T, typename U>
+constexpr auto operator*=(simdgroup_matrix<T, 8, 8>& left, const simdgroup_matrix<U, 8, 8> right) -> simdgroup_matrix<T, 8, 8>& {
+    return left = left * right;
+}
+
+}

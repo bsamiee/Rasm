@@ -1,6 +1,7 @@
 #import <Metal/Metal.h>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 #include <simd/simd.h>
 
@@ -48,6 +49,7 @@ struct Sketch {
     std::vector<vector_layer> layers{};
     std::vector<vector_ink> inks{};
     std::vector<vector_paint> paints{};
+    std::vector<vector_stroke> strokes{};
 
     auto add(std::span<const vector_curve> outline, simd_float4 color) -> Sketch& {
         curves.append_range(outline);
@@ -74,6 +76,8 @@ struct Sketch {
         made.curve_count = curves.size();
         made.subpaths = subpaths.data();
         made.subpath_count = subpaths.size();
+        made.strokes = strokes.data();
+        made.stroke_count = strokes.size();
         made.layers = layers.data();
         made.layer_count = layers.size();
         made.palette = palette();
@@ -117,7 +121,7 @@ auto view(simd_float2 shift = {0, 0}) -> vector_viewport {
         .height = side,
         .tolerance = 0,
         .dither = 0,
-        .encoding = metal_display_encoding_linear_srgb
+        .encoding = {}
     };
 }
 
@@ -125,7 +129,7 @@ struct Bench {
     test::metal::Compute_harness gpu = checked(test::metal::Compute_harness::open({}));
     id<MTLCommandQueue> queue = [gpu.device() newCommandQueue];
     std::unique_ptr<vector_library, std::constant_wrapper<vector_library_destroy>> library = made<vector_library, vector_library_destroy>([this](auto value, auto error) {
-        const vector_shaders shaders{.path = LIBRARY_SHADERS, .bytes = nullptr, .size = 0U};
+        const vector_shaders shaders{.path = VECTOR_PICTURES_SHADERS, .bytes = nullptr, .size = 0U};
         return vector_library_open(vector_interface_digest(), (__bridge void*)gpu.device(), &shaders, nullptr, scheduling_pace_shared, value, error);
     });
 
@@ -290,62 +294,79 @@ TEST_CASE("New paint shows without a new outline", "[gpu][vector][pictures]") {
     }
 }
 
-TEST_CASE("Distances to a square are those of its nearest edge or corner", "[gpu][vector][pictures]") {
+TEST_CASE("Distances to a square are those of its nearest edge or corner, in the view or beside it", "[gpu][vector][pictures]") {
+    const auto shift = GENERATE(simd_float2{0, 0}, simd_float2{-52.5F, 6.25F}, simd_float2{0, 50});
+    CAPTURE(shift.x, shift.y);
+    constexpr float reach = 30;
     @autoreleasepool {
         const Bench bench;
         const auto held = bench.picture(Sketch{}.add(square(), {1, 0, 0, 1}));
         const auto output = bench.target(MTLTextureUsageShaderWrite);
-        const auto seen = view();
-        done([&](auto error) { return vector_distance_draw(held.get(), &seen, 0U, side, (__bridge void*)output, error); });
-        const auto expected = std::views::indices(side * side) | std::views::transform([](std::uint32_t pixel) {
-            const auto row = pixel / side;
-            const simd_double2 at{pixel % side + 0.5, row + 0.5};
-            const simd_double2 beyond = simd_max(box.xy - at, at - box.zw);
-            return simd_length(simd_max(beyond, simd_double2{0, 0})) + std::min(simd_reduce_max(beyond), 0.0);
+        const auto seen = view(shift);
+        done([&](auto error) { return vector_distance_draw(held.get(), &seen, 0U, reach, (__bridge void*)output, error); });
+        const simd_double4 moved = box + simd_double(simd_make_float4(shift, shift));
+        const auto pixels = bench.pixels(output);
+        std::ranges::for_each(std::views::indices(pixels.size()), [&](std::size_t pixel) {
+            const auto& texel = pixels[pixel];
+            const simd_double2 at{static_cast<double>(pixel % side) + 0.5, static_cast<double>(pixel / side) + 0.5};
+            const simd_double2 beyond = simd_max(moved.xy - at, at - moved.zw);
+            const double distance = simd_length(simd_max(beyond, simd_double2{0, 0})) + std::min(simd_reduce_max(beyond), 0.0);
+            const simd_double2 shares = simd_clamp(simd_min(at + 0.5, moved.zw) - simd_max(at - 0.5, moved.xy), simd_double2{0, 0}, simd_double2{1, 1});
+            const simd_double2 place = at - static_cast<double>(texel[0]) * simd_double2{double(texel[1]), double(texel[2])};
+            const simd_double2 inset = simd_max(moved.xy - place, place - moved.zw);
+            CAPTURE(at.x, at.y);
+            CHECK(exact(static_cast<double>(texel[0]), std::clamp(distance, -double(reach), double(reach))));
+            CHECK(exact(static_cast<double>(texel[3]), shares.x * shares.y));
+            CHECK((distance >= double(reach) || std::abs(simd_reduce_max(inset)) < 5e-3));
         });
-        CHECK_THAT(bench.pixels(output) | std::views::transform([](const auto& texel) static { return static_cast<double>(texel[0]); }), Catch::Matchers::RangeEquals(expected, exact));
     }
 }
 
-TEST_CASE("Contours of a cone fill the disks of its levels", "[gpu][vector][pictures]") {
-    constexpr simd_double2 center{24.2, 23.6};
-    constexpr std::array levels{5.0F, 12.25F, 19.0F};
+TEST_CASE("Distances to crossed strokes ignore the edges buried where they overlap", "[gpu][vector][pictures]") {
+    constexpr std::array<simd_double2, 4> ends{{{5, 9}, {43, 34}, {8, 40}, {39, 6}}};
+    constexpr double half_width = 4;
+    const auto from_segment = [&](simd_double2 at, std::size_t line) {
+        const simd_double2 along = ends[2U * line + 1U] - ends[2U * line];
+        return simd_distance(at, ends[2U * line] + std::clamp(simd_dot(at - ends[2U * line], along) / simd_length_squared(along), 0.0, 1.0) * along);
+    };
+    const auto depth = [&](simd_double2 at) { return std::min(from_segment(at, 0U), from_segment(at, 1U)) - half_width; };
+    const auto rim = std::views::indices(std::size_t{32'000}) | std::views::transform([&](std::size_t entry) {
+        const std::size_t line = entry / 16'000U;
+        const simd_double2 start = ends[2U * line];
+        const simd_double2 end = ends[2U * line + 1U];
+        const simd_double2 along = simd_normalize(end - start);
+        const simd_double2 across{-along.y, along.x};
+        const double length = simd_distance(start, end);
+        const double cap = half_width * std::numbers::pi;
+        const double at = 2 * (length + cap) * static_cast<double>(entry % 16'000U) / 16'000;
+        const double turn = (at < 2 * length + cap ? at - 2 * length : at - 2 * length - cap) / half_width;
+        const simd_double2 spoke = half_width * (along * std::sin(turn) + across * std::cos(turn));
+        return at < length ? start + along * at + across * half_width : at < 2 * length ? start + along * (at - length) - across * half_width : at < 2 * length + cap ? end + spoke : start - spoke;
+    }) | std::views::filter([&](simd_double2 at) {
+        return depth(at) > -1e-6;
+    }) | std::ranges::to<std::vector>();
     @autoreleasepool {
         const Bench bench;
-        const auto cone = std::views::indices(side * side) | std::views::transform([](std::uint32_t pixel) {
+        const std::array lines{vector_line(simd_float(ends[0]), simd_float(ends[1])), vector_line(simd_float(ends[2]), simd_float(ends[3]))};
+        auto sketch = Sketch{}.add(lines, {1, 1, 1, 1});
+        sketch.subpaths = {{.curve_count = 1U, .closed = 0U}, {.curve_count = 1U, .closed = 0U}};
+        sketch.layers.front().subpath_count = 2U;
+        sketch.layers.front().stroke = 0U;
+        vector_stroke pen{};
+        pen.width = 2 * static_cast<float>(half_width);
+        pen.start_cap = pen.end_cap = vector_cap_round;
+        sketch.strokes = {pen};
+        const auto held = bench.picture(sketch);
+        const auto output = bench.target(MTLTextureUsageShaderWrite);
+        const auto seen = view();
+        done([&](auto error) { return vector_distance_draw(held.get(), &seen, 0U, side, (__bridge void*)output, error); });
+        const auto expected = std::views::indices(side * side) | std::views::transform([&](std::uint32_t pixel) {
             const auto row = pixel / side;
             const simd_double2 at{pixel % side + 0.5, row + 0.5};
-            return std::array{static_cast<float>(simd_distance(at, center)), 0.0F, 0.0F, 0.0F};
-        }) | std::ranges::to<std::vector>();
-        const auto source = bench.target(MTLTextureUsageShaderRead, std::as_bytes(std::span{cone}));
-        vector_field field{};
-        field.texture = (__bridge void*)source;
-        field.levels = levels.data();
-        field.level_count = levels.size();
-        field.frame = unmoved;
-        field.channels = simd_float4{1, 0, 0, 0};
-        field.smoothness = 1;
-        const auto contours = made<vector_contours, vector_contours_destroy>([&](auto value, auto error) { return vector_contours_trace(bench.library.get(), &field, value, error); });
-        const auto lines = vector_contours_read(contours.get());
-#pragma clang unsafe_buffer_usage begin
-        const std::span subpaths{lines.subpaths, lines.subpath_count};
-        const std::span numbers{lines.levels, lines.subpath_count};
-        const std::span curves{lines.curves, lines.curve_count};
-#pragma clang unsafe_buffer_usage end
-        REQUIRE(subpaths.size() == levels.size());
-        CHECK(std::ranges::all_of(subpaths, [](const vector_subpath& subpath) static { return subpath.closed == 1U; }));
-        std::size_t first = 0U;
-        std::ranges::for_each(std::views::zip(subpaths, numbers), [&](const auto& pair) {
-            const auto& [subpath, level] = pair;
-            const auto ring = curves.subspan(std::exchange(first, first + subpath.curve_count), subpath.curve_count);
-            const auto held = bench.picture(Sketch{}.add(ring, {1, 0, 0, 1}));
-            const auto filled = bench.drawn(*held, view(), MTLTextureUsageShaderWrite);
-            const auto area = std::ranges::fold_left(filled, 0.0, [](double sum, const auto& pixel) static { return sum + static_cast<double>(pixel[0]); });
-            const auto radius = static_cast<double>(std::span{levels}[level]);
-            CAPTURE(level, area);
-            CHECK(std::abs(std::sqrt(area / std::numbers::pi) - radius) < 0.05);
+            return std::copysign(std::ranges::min(rim | std::views::transform([at](simd_double2 edge) { return simd_distance(at, edge); })), depth(at));
         });
-        CHECK(first == curves.size());
+        CHECK_THAT(
+            bench.pixels(output) | std::views::transform([](const auto& texel) static { return static_cast<double>(texel[0]); }), Catch::Matchers::RangeEquals(expected, Tolerance{.absolute = 0.02}));
     }
 }
 

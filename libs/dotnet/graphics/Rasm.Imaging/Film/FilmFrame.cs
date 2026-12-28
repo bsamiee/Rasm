@@ -27,6 +27,7 @@ public sealed record FilmFrame(
     [Description("Wear of the camera film, which prints light where it blocks light")] public Option<FilmWear> CameraWear { get; init; }
     [Description("Wear of the film in the projector")] public Option<FilmWear> PrintWear { get; init; }
     [Description("Gate the picture is shown through. Omit to hold it still and whole")] public Option<FilmGate> Gate { get; init; }
+    [Description("Share of the film's own color and tone, 0 keeps the picture's color and takes the texture of the film alone")][Range(0d, 1d)] public float Color { get; init; } = 1f;
     [Description("Frames each second")][Range(1d, 120d)] public float Rate { get; init; } = 24f;
     [Description("Number of the frame on the strip")][Range(0, int.MaxValue)] public int Index { get; init; }
     public int Seed { get; init; }

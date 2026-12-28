@@ -63,7 +63,7 @@ inline auto material_flakes::over(const Surface_state held, const Surface_locati
     };
 
     const auto apply_flakes = [&] {
-        const float seen = noise_visibility(at.footprint() / size);
+        const float seen = frequency_clamp(at.footprint() / size);
         const auto sample_flake = [&] {
             const uint stream = branch(seed, 1U);
             const auto point = Dual_vector<3, 2>::made([&](const int axis) { return Dual<2>(at.point[axis], float2(at.dx[axis], at.dy[axis])) / size; });

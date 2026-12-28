@@ -8,7 +8,6 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 #include "pixel_sort.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -27,7 +26,7 @@
     const uint2 pixel = uint2(lines.pixel(at));
     const int line = lines.line(at);
     const float share = metal::is_null_texture(mask) ? 1.0F : coverage_read(mask, shading::sample_position(pixel) / float2(extent));
-    const float4 key = share > 0.5F ? spans.key(display_decoded_premultiplied(picture.read(pixel), parameters.encoding), spans.shift(line)) : float4(0.0F);
+    const float4 key = share > 0.5F ? spans.key(display_decoded(picture.read(pixel), parameters.encoding), spans.shift(line)) : float4(0.0F);
     const bool starts = at.x > 0 && (line != lines.line(at - int2(1, 0)) || spans.starts(int2(at.x, line)));
     keys.write(float4(key.x, key.y != float(span_place_outside) && starts ? float(span_place_start) : key.y, key.z, float(at.x)), position);
 }
@@ -66,7 +65,7 @@
     const float stride = metal::max(reach / float(half_taps), 1.0F);
     const Steps<half_taps - 1U> steps(reach / stride);
     const auto ordered = [&](const float2 at) {
-        const auto measured = [&] { return spans.order(spans.key(display_decoded_premultiplied(picture.read(uint2(at)), parameters.encoding), 0.0F)); };
+        const auto measured = [&] { return spans.order(spans.key(display_decoded(picture.read(uint2(at)), parameters.encoding), 0.0F)); };
         const auto covered = [&] { return metal::is_null_texture(mask) || coverage_read(mask, at / float2(extent)) > 0.5F; };
         return shading::inside_extent(at, extent) && covered() ? measured() : sorting::absent;
     };

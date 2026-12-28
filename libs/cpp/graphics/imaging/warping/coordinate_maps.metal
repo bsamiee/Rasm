@@ -6,6 +6,7 @@
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
@@ -17,15 +18,7 @@ struct Source_sampler {
     metal::texture2d<float, metal::access::sample> texture;
     float2 extent;
 
-    [[gnu::noinline]] auto operator()(const Map_parameters map, const float2 point) const -> float4 {
-        constexpr metal::sampler clamp(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
-        constexpr metal::sampler mirror(metal::coord::normalized, metal::filter::linear, metal::address::mirrored_repeat);
-        constexpr metal::sampler repeat(metal::coord::normalized, metal::filter::linear, metal::address::repeat);
-        const bool hardware = map.sampling == metal_sampling_code_linear && map.across == map.down && map.across != metal_wrap_mode_code_black;
-        const bool repeats = map.across == metal_wrap_mode_code_periodic;
-        const auto filtered = [&] { return texture.sample(repeats ? repeat : map.across == metal_wrap_mode_code_mirror ? mirror : clamp, point / extent); };
-        return !present(point) ? float4(0.0F) : hardware ? filtered() : sampled_associated(texture, point, {map.sampling, map.reach, map.across, map.down});
-    }
+    [[gnu::noinline]] auto operator()(const Map_parameters map, const float2 point) const -> float4 { return sampled(texture, point, {map.sampling, map.reach, map.across, map.down, true}); }
 };
 
 }

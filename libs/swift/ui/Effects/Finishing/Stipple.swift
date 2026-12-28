@@ -1,4 +1,5 @@
 internal import Color
+internal import Imaging
 internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
@@ -65,7 +66,7 @@ extension FinishingEffect {
             let dots = Pass.Grid.threads(MTLSize(width: columns, height: rows, depth: 1))
             let placed = Pass.Grid.threads(MTLSize(width: width, height: height, depth: 1))
             func stage(_ kernel: String, _ textures: [(any MTLTexture)?], grid: Pass.Grid? = nil) -> Pass {
-                Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .rendering, grid: grid)
+                Pass(kernel, bindings: Pass.bindings(textures, buffers: buffers), library: .imaging, grid: grid)
             }
             func cells(around seeds: any MTLTexture) -> [Pass] {
                 [Pass.fill(storage.state, range: 0..<storage.state.length, value: 0), stage("stipple_stamp", [seeds], grid: dots), stage("stipple_labels", [storage.sites], grid: placed)] + nearest
@@ -78,7 +79,7 @@ extension FinishingEffect {
                 func settle() -> [Pass] {
                     let count = max(0, Int(rounds) - 1)
                     let first = storage.seeds[count % 2]
-                    return [Pass("stipple_seeds", bindings: Pass.bindings([first], buffers: [record]), library: .rendering)]
+                    return [Pass("stipple_seeds", bindings: Pass.bindings([first], buffers: [record]), library: .imaging)]
                         + (0..<count).reversed().flatMap { index in round(input, from: storage.seeds[(index + 1) % 2], into: storage.seeds[index % 2]) }
                 }
                 let settling: [Pass] =

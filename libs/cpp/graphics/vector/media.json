@@ -1,0 +1,73 @@
+{
+    "vector_page": {
+        "copy": {
+            "source": "Tooth and felt of the copy sheet in materials/paper. Heights fall by half a power of the length, as profiles of 70 g/m2 printer paper do in Bertin, The physics of pencil drawing (2026), doi.org/10.21203/rs.3.rs-10448967/v1",
+            "across": [1.0, 0.0, 0.0],
+            "down": [0.0, 1.0, 0.0],
+            "unit": 1.0,
+            "tooth": 3e-6,
+            "felt": [0.0004, 0.0004],
+            "detail": 5.0,
+            "roughness": 0.71
+        },
+        "newsprint": { "base": "copy", "source": "Tooth and felt of the newsprint in materials/paper, whose Parker roughness is 2.6 to 4.5 um", "tooth": 3.6e-6, "felt": [0.0005, 0.0005], "seed": 1 },
+        "bristol": { "base": "copy", "source": "Estimated as a copy sheet pressed smooth", "tooth": 1.2e-6, "felt": [0.0003, 0.0003], "seed": 2 },
+        "laid": { "base": "copy", "source": "Laid lines 8 to 11 per cm and chain lines 25 to 30 mm apart (Heritage Science 11:180). Tooth and mark of the laid sheet in materials/paper, estimated", "tooth": 5.6e-6, "felt": [0.0008, 0.0008], "laid": 0.0011, "chain": 0.027, "mark": 2e-5, "seed": 3 },
+        "cold_press": { "base": "copy", "source": "Tooth and felt of the watercolor sheet in materials/paper, estimated", "tooth": 6e-5, "felt": [0.0016, 0.0016], "roughness": 0.6, "seed": 4 },
+        "hot_press": { "base": "cold_press", "source": "Estimated as that sheet pressed between hot rollers", "tooth": 8e-6, "felt": [0.0008, 0.0008], "seed": 5 },
+        "rough": { "base": "cold_press", "source": "Estimated as that sheet dried on its felt with no press after it", "tooth": 0.00011, "felt": [0.0026, 0.0026], "seed": 6 },
+        "sanded": { "base": "copy", "source": "Median grain of 35 um for P400 grit (FEPA 43-1). Height estimated as a quarter of it", "tooth": 9e-6, "felt": [7e-5, 7e-5], "detail": 2.0, "roughness": 0.5, "seed": 7 }
+    },
+    "vector_medium": {
+        "pencil_hb": {
+            "source": "Covers 6.6 times the load over hardness and area (Bertin, The physics of pencil drawing (2026), doi.org/10.21203/rs.3.rs-10448967/v1) at 250 g on a point worn to 0.3 mm. Film from a wear coefficient of 0.005 there. Hardness 600 MPa. Grain, tilt and hiding estimated",
+            "compliance": 0.0484,
+            "response": 1.0,
+            "softness": 2e-7,
+            "tilt_loss": 0.6,
+            "tilt_reach": 5e-5,
+            "grain": 8e-7,
+            "grain_size": [0.0003, 6e-5],
+            "grain_detail": 1.0,
+            "pigment": 0.3,
+            "hiding": 0.03
+        },
+        "pencil_4h": { "base": "pencil_hb", "source": "As pencil_hb, with its measured hardness of 1100 MPa", "compliance": 0.0264 },
+        "pencil_2h": { "base": "pencil_hb", "source": "As pencil_hb, with its measured hardness of 884 MPa", "compliance": 0.0328 },
+        "pencil_b": { "base": "pencil_hb", "source": "As pencil_hb, with its measured hardness of 262 MPa", "compliance": 0.1108 },
+        "pencil_2b": { "base": "pencil_hb", "source": "As pencil_hb, with its measured hardness of 332 MPa", "compliance": 0.0875 },
+        "pencil_4b": { "base": "pencil_hb", "source": "As pencil_hb, with its measured hardness of 117 MPa", "compliance": 0.2482 },
+        "pencil_6b": { "base": "pencil_hb", "source": "As pencil_hb, with its measured hardness of 50 MPa", "compliance": 0.5807 },
+        "colored_pencil": { "base": "pencil_hb", "source": "Estimated", "compliance": 0.12, "softness": 8e-7, "grain": 1.5e-6, "grain_size": [0.0006, 0.0001], "pigment": 2.5, "hiding": 2.5 },
+        "charcoal": { "source": "Estimated for a burned twig, which crumbles", "compliance": 0.9, "response": 1.2, "softness": 4e-6, "tilt_loss": 0.5, "tilt_reach": 0.00015, "grain": 2.5e-5, "grain_size": [0.0006, 0.00025], "grain_detail": 2.0, "pigment": 6.0, "hiding": 1.2 },
+        "charcoal_compressed": { "base": "charcoal", "source": "Estimated for a stick bound with gum", "compliance": 1.6, "grain": 1.2e-5, "pigment": 14.0, "hiding": 0.8 },
+        "conte": { "base": "charcoal", "source": "Estimated for a square stick of bound earth", "compliance": 0.7, "response": 1.0, "softness": 2e-6, "grain": 1e-5, "grain_size": [0.0005, 0.00012], "pigment": 9.0, "hiding": 2.0 },
+        "chalk": { "base": "charcoal", "source": "Estimated", "compliance": 1.0, "grain": 3e-5, "grain_size": [0.0008, 0.0003], "pigment": 25.0, "hiding": 12.0 },
+        "pastel": { "base": "chalk", "source": "Estimated for a soft pastel", "compliance": 2.5, "grain": 1.5e-5, "pigment": 30.0, "hiding": 6.0 },
+        "crayon": { "source": "Estimated for wax, whose face is dragged into streaks", "compliance": 0.35, "response": 0.8, "softness": 2e-6, "tilt_loss": 0.4, "grain": 1.2e-5, "grain_size": [0.03, 0.00015], "grain_detail": 2.0, "pigment": 18.0, "hiding": 10.0 },
+        "ballpoint": { "source": "Estimated for an oil paste rolled on by a ball", "compliance": 0.3, "response": 0.8, "softness": 5e-7, "grain": 1.5e-6, "grain_size": [0.004, 3e-5], "grain_detail": 1.0, "pigment": 0.8, "hiding": 0.5 },
+        "technical_pen": { "source": "Estimated", "compliance": 10.0, "response": 0.2, "pigment": 1.2, "hiding": 0.35, "water": 12.0, "speed": 0.05, "pooling": [0.1, 0.2], "pool_reach": 0.0003 },
+        "dip_pen": { "source": "Estimated for a steel nib and India ink", "compliance": 2.0, "response": 0.5, "pigment": 2.2, "hiding": 0.5, "water": 25.0, "spending": 0.9, "speed": 0.08, "pooling": [0.2, 0.6], "pool_reach": 0.0008, "rim": 0.15, "rim_reach": 0.00012 },
+        "marker": { "source": "Estimated for an alcohol marker, which stays wet and darkens where it rests", "compliance": 5.0, "response": 0.3, "pigment": 0.5, "hiding": 0.45, "water": 14.0, "speed": 0.1, "pooling": [0.5, 0.7], "pool_reach": 0.0012, "rim": 0.1, "rim_reach": 0.0002 },
+        "ink_brush": {
+            "source": "Estimated for a round brush of hair and India ink",
+            "compliance": 0.15,
+            "response": 0.6,
+            "softness": 2e-6,
+            "grain": 3e-5,
+            "grain_size": [0.08, 0.0003],
+            "grain_detail": 2.0,
+            "pigment": 4.0,
+            "hiding": 0.6,
+            "water": 160.0,
+            "spending": 0.45,
+            "speed": 0.15,
+            "pooling": [0.3, 1.0],
+            "pool_reach": 0.003,
+            "rim": 0.2,
+            "rim_reach": 0.0003
+        },
+        "dry_brush": { "base": "ink_brush", "source": "Estimated as that brush wiped before the stroke", "grain": 6e-5, "water": 40.0, "spending": 0.15, "pooling": [0.0, 0.1], "rim": 0.0 },
+        "watercolor": { "base": "ink_brush", "source": "Estimated for a brush full of thin paint", "compliance": 0.3, "grain": 1.5e-5, "pigment": 1.5, "hiding": 6.0, "water": 250.0, "spending": 0.35, "pooling": [0.1, 0.9], "pool_reach": 0.006, "rim": 0.35, "rim_reach": 0.0005 }
+    }
+}

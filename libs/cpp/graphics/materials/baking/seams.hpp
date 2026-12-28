@@ -11,6 +11,7 @@
 #include <functional>
 
 #include "domain.hpp"
+#include "graphics/shading/kernel.h"
 #include "stages.hpp"
 #include "windows.hpp"
 

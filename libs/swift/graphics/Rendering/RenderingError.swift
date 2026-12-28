@@ -45,7 +45,6 @@ public import Tagged
         case commandQueue
         case commandAllocator(Int)
         case commandBuffer(Int)
-        case sharedEvent
         case fence
         case renderEncoder
         case computeEncoder

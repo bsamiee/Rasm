@@ -21,24 +21,25 @@ public struct FilmStock: Equatable, Sendable {
         self.texels = texels
     }
 
-    public static func developed(_ process: Film_tables, measured stocks: [Film_stock] = [], lab: Film_lab? = nil, into table: any MTLTexture) throws(RenderingError) -> Pass {
+    public static func developed(_ process: Film_tables, measured stocks: [Film_stock] = [], into table: any MTLTexture) throws(RenderingError) -> Pass {
         try requireTable(table)
-        let settings = try settings(for: process, measured: stocks)
-        return lab.map { ImageGPU.kernel("film_lab_tables", into: table, reading: [], buffers: [settings, .value($0)]) }
-            ?? ImageGPU.kernel("film_tables", into: table, reading: [], buffers: [settings])
+        return ImageGPU.kernel("imaging_film_table", into: table, reading: [], buffers: [try settings(for: process, measured: stocks)])
     }
 
-    public static func captured(_ radiantExposure: any MTLTexture, by process: Film_tables, measured stocks: [Film_stock] = [], into layers: any MTLTexture) throws(RenderingError) -> Pass {
-        try RenderingError.require(radiantExposure.textureType == .type2DArray, .textureType(.type2DArray))
+    public static func captured(_ slices: any MTLTexture, as exposure: Film_exposure, beside held: (any MTLTexture)? = nil, on table: any MTLTexture, into layers: any MTLTexture) throws(RenderingError)
+        -> Pass
+    {
+        try requireTable(table)
+        try RenderingError.require(exposure.light == .reflectance || exposure.light == .radiance, .parameters)
+        try RenderingError.require(slices.textureType == .type2DArray, .textureType(.type2DArray))
         try RenderingError.require(layers.textureType == .type2D, .textureType(.type2D))
-        try RenderingError.require(radiantExposure.device === layers.device, .sameDevice)
-        try ImageGPU.requireDisjoint([radiantExposure], from: layers)
-        let settings = try settings(for: process, measured: stocks)
-        return ImageGPU.kernel("film_spectral_capture", into: layers, reading: [radiantExposure], buffers: [settings])
+        try RenderingError.require(slices.device === layers.device, .sameDevice)
+        try ImageGPU.requireDisjoint([slices] + [held].compactMap(\.self), from: layers)
+        return ImageGPU.kernel("imaging_film_exposure", into: layers, reading: [nil, slices, held, table], buffers: [.value(exposure)])
     }
 
     private static func settings(for process: Film_tables, measured stocks: [Film_stock]) throws(RenderingError) -> Pass.Argument {
-        let measured: [film_stock_code] = [process.camera, process.print].filter { $0 == .measured }
+        let measured: [film_stock_code] = [process.camera.stock, process.print.stock].filter { $0 == .measured }
         try RenderingError.require(measured.count == stocks.count, .parameters)
         let record: [UInt8] = withUnsafeBytes(of: process) { unsafe Array($0) }
         let layers: [UInt8] = stocks.withUnsafeBytes { unsafe Array($0) }

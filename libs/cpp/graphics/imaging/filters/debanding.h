@@ -28,7 +28,7 @@ static inline auto debanded(const Tap tap, const float2 position, const int2 pix
     const float4 center = tap(position);
     const bool smooth = record.radius > 0.0F && record.threshold > 0.0F;
     const auto restored = [&] {
-        const float coverage = translucency(center.a);
+        const float coverage = association(center.a);
         const float3 base = center.rgb / coverage;
         const Sample_sequence draws = sample_sequence(uint2(pixel), 0U, 0U);
         const Steps<uint(FLT_MANT_DIG)> octaves(metal::max(metal::ceil(metal::log2(record.radius)), 1.0F));

@@ -14,10 +14,13 @@
     "boost-scope",
     "catch2",
     "eigen3",
+    "embree",
+    "glaze",
     "magic-enum",
     "oidn",
     "sqlite-vec",
-    "unordered-dense"
+    "unordered-dense",
+    "utf8proc"
   ],
   "features": {
     "benchmark": {
@@ -61,9 +64,24 @@
       ]
     },
     "eigen3": {
-      "description": "Least squares and symmetric eigensolvers for mesh curvature",
+      "description": "Vectors, matrices, least squares and bounding boxes for mesh geometry",
       "dependencies": [
         "eigen3"
+      ]
+    },
+    "embree": {
+      "description": "Ray, occlusion and nearest-point queries over triangle and custom geometry, tree building and parallel loops",
+      "dependencies": [
+        {
+          "name": "embree",
+          "default-features": false,
+          "features": [
+            "geometry-triangle",
+            "geometry-user",
+            "tasking-tbb"
+          ]
+        },
+        "tbb"
       ]
     },
     "flux": {
@@ -112,6 +130,12 @@
       "description": "Contiguous vector-backed open-addressing hash maps and sets with bulk extraction",
       "dependencies": [
         "unordered-dense"
+      ]
+    },
+    "utf8proc": {
+      "description": "Unicode decomposition, case folding and character categories of UTF-8 text",
+      "dependencies": [
+        "utf8proc"
       ]
     },
     "xxhash": {

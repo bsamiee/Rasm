@@ -36,7 +36,7 @@ constexpr constant metal::sampler bounded_picture(metal::coord::normalized, meta
     const float2 point = Sheet_window{center, float2(texture_extent(output)) * texel}.place(position.xy, texel);
     const Sheet_window exposed{center, float2(texture_extent(edges)) * texel};
     const Paper_stock stock = process.stock;
-    const float seen = noise_visibility(texel / stock.tooth_size);
+    const float seen = frequency_clamp(texel / stock.tooth_size);
     const auto carried = [&] { return tooth.sample(smooth, Sheet_window{center, float2(texture_extent(tooth)) * texel}(point)).r / metal::max(stock.tooth, FLT_MIN); };
     const float height = metal::is_null_texture(tooth) ? tooth_of(stock, point, texel, seeded(process.paper)).value : seen > 0.0F ? carried() : 0.0F;
 
@@ -91,6 +91,27 @@ constexpr constant metal::sampler bounded_picture(metal::coord::normalized, meta
     const metal::float2x4 films = metal::transpose(metal::float4x2(laid(0U), laid(1U), laid(2U), laid(3U)));
     output.write(films[0], position.xy, group);
     output.write(films[1], position.xy, group + groups);
+}
+
+[[kernel]] void imaging_film_refusal(metal::texture2d_array<float, metal::access::read_write> impressions [[texture(0)]], const device Print_process& process [[buffer(0)]]) {
+    struct Laid {
+        Wet_ink wet;
+        float4 film;
+    };
+
+    const uint2 position = grid_position();
+    const uint groups = print_groups(process);
+    fold(Steps<(plate_limit_count + 3U) / 4U>(groups), Wet_ink{}, [&](const uint group, const Wet_ink beneath) {
+        const float4 share = impressions.read(position, group);
+        const float4 film = impressions.read(position, group + groups);
+        const Laid laid = fold(Steps<4U>(metal::subsat(process.count, 4U * group)), Laid{beneath, film}, [&](const uint lane, const Laid held) {
+            const device Print_plate& plate = print_plates(process)[4U * group + lane];
+            const float4 taken = metal::select(float4(1.0F), float4(held.wet.taken(plate)), uint4(0U, 1U, 2U, 3U) == lane);
+            return Laid{held.wet.under(plate, metal::min(share[lane], film[lane])), held.film * taken};
+        });
+        impressions.write(laid.film, position, group + groups);
+        return laid.wet;
+    });
 }
 
 [[kernel]] void imaging_print_relief(metal::texture2d<float, metal::access::write> output [[texture(0)]],

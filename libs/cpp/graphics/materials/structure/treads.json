@@ -1,0 +1,8 @@
+{
+    "material_tread": {
+        "zigzag": { "source": "Groove sizes assumed", "depth": 0.0075, "draft": 0.0008, "spacing": 0.0535, "width": [0.004, 0.011], "period": 0.102, "swing": 0.0085, "notch": 0.006, "notch_length": 0.005 },
+        "lugs": { "source": "Assumed", "depth": 0.016, "draft": 0.003, "pitch": 0.075, "land": 0.45, "lean": 0.55, "stagger": 0.5 },
+        "tractor_lugs": { "depth": 0.039, "draft": 0.014, "pitch": 0.17, "land": 0.26, "lean": 0.785, "stagger": 0.5, "source": "studies/evidence/masonry/ground.md [02]: tire 650/75 R32 with lugs 39 mm high and 44 mm wide. The spacing and the lean are assumed" },
+        "sole_bars": { "depth": 0.004, "draft": 0.0015, "pitch": 0.013, "land": 0.6, "lean": 0.34, "source": "Assumed: bars across the sole of a boot" }
+    }
+}

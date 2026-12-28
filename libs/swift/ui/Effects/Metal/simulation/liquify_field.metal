@@ -24,8 +24,8 @@
     constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const float2 extent = float2(output.get_width(), output.get_height());
     const auto mirrored = [&](const float2 point) {
-        const auto fold = [&] { return float2(folded(metal_wrap_mode_code_mirror, point.x, extent.x, 0.0F).x, folded(metal_wrap_mode_code_mirror, point.y, extent.y, 0.0F).x); };
-        return metal::all(point >= 0.5F) && metal::all(point <= extent - 0.5F) ? point : metal::clamp(fold(), 0.5F, extent - 0.5F);
+        const auto reflected = [&] { return wrapped_point(metal_wrap_mode_code_mirror, metal_wrap_mode_code_mirror, point, extent).xy; };
+        return metal::all(point >= 0.5F) && metal::all(point <= extent - 0.5F) ? point : metal::clamp(reflected(), 0.5F, extent - 0.5F);
     };
     const float2 p = shading::sample_position(gid);
     const auto origin = [&](const float2 at, const Brush_stroke stroke) __attribute__((always_inline)) {
@@ -36,7 +36,7 @@
         return metal::all(metal::abs(at - float2(stroke.center)) < stroke.radius) ? warped() : at;
     };
     const float2 start = fold(Steps<liquify_most_strokes>(count), p, [&](const uint index, const float2 at) { return origin(at, strokes[count - 1U - index]); });
-    const float2 history = metal::all(start == p) ? displacement.read(gid).xy : clamped_bilinear(displacement, start).xy;
+    const float2 history = metal::all(start == p) ? displacement.read(gid).xy : bilinear(displacement, start).xy;
     held.write(float4(start - p + history, 0.0F, 1.0F), gid);
     output.write(source.sample(linear, mirrored(start + history)), gid);
 }

@@ -7,6 +7,7 @@
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "layers.h"
 #endif
 
@@ -65,18 +66,18 @@ struct Fiber_response {
         const float blur = 0.25F * radius * radius;
         const float4 variance = variances + blur;
         const float4 across = cosines * cosine / variance;
-        const float4 along = metal::exp(across - (sines * light.x + 1.0F) / variance) * scaled_bessel(across) / (variance * (1.0F - metal::exp(-2.0F / variance)));
+        const float4 along = metal::exp(across - (sines * light.x + 1.0F) / variance) * scaled_bessel(across) / (variance * -expm1(-2.0F / variance));
 
         const float width = 2.0F * metal::sqrt(scale * scale + 3.0F * M_1_PI_F * M_1_PI_F * blur);
         const float4 turns = (metal::precise::atan2(light.y, light.z) - headings) / math_tau;
         const float4 slopes = metal::cosh(math_tau * (turns - metal::rint(turns)) / width);
         const float4 around(1.0F / (width * metal::precise::tanh(M_PI_F / width) * (2.0F * slopes.xyz * slopes.xyz)), 1.0F / math_tau);
         const float3 value = shares * (along * around);
-        return {value, rec709_luma(value)};
+        return {value, luminance(value)};
     }
 
     auto sample(const float3 random) const -> float3 {
-        const float4 weights(rec709_luma(shares[0]), rec709_luma(shares[1]), rec709_luma(shares[2]), rec709_luma(shares[3]));
+        const float4 weights(luminance(shares[0]), luminance(shares[1]), luminance(shares[2]), luminance(shares[3]));
         const float3 cumulative_weights = weights.x + float3(0.0F, weights.y, weights.y + weights.z);
         const float weighted_draw = random.x * (cumulative_weights.z + weights.w);
         const uint lobe = uint(weighted_draw >= cumulative_weights.x) + uint(weighted_draw >= cumulative_weights.y) + uint(weighted_draw >= cumulative_weights.z);

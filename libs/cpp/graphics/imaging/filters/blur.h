@@ -2,20 +2,19 @@
 
 #include "downsampling.h"
 #include "graphics/imaging/camera/lens.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/camera/motion_blur.h"
-#include "graphics/shading/color/spaces.h"
-#include "graphics/shading/filter.h"
+#include "graphics/imaging/camera/defocus.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #else
 #include "graphics/scheduling/plan.h"
-#include "graphics/shading/motion.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,100 +23,165 @@ extern "C" {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { imaging_blur_most_reads = 256 };
-
-PRESET float imaging_blur_separable_softness = 0.6F;
-PRESET float imaging_blur_least_rest = 0.85F;
+enum { imaging_blur_most_reads = 1024 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Imaging_blur_role : uint32_t {
+// --- [CHOICES]
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_blur_role : uint32_t {
     imaging_blur_role_scene MEANING("Picture to blur, linear and premultiplied"),
-    imaging_blur_role_share MEANING("Share of the reach at each place, in red. All of it where absent"),
-    imaging_blur_role_opening MEANING("Picture whose alpha draws the opening"),
+    imaging_blur_role_share MEANING("Share of the reach at each place, from 0 to 1 in red. All of it where absent. The light of the scene itself serves too"),
+    imaging_blur_role_opening MEANING("Picture whose alpha draws the opening, with its mip levels"),
     imaging_blur_role_motion MEANING("Picture of motion a path follows"),
     imaging_blur_role_picture MEANING("The blurred picture, linear and premultiplied")
-} Imaging_blur_role;
+} imaging_blur_role;
 
-typedef enum Imaging_blur_edge : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_blur_edge : uint32_t {
     imaging_blur_edge_transparent MEANING("Nothing lies beyond the picture, so its border fades"),
     imaging_blur_edge_clamp MEANING("The border goes on beyond the picture"),
-    imaging_blur_edge_normalize MEANING("What lies beyond the picture is left out of the mean")
-} Imaging_blur_edge;
+    imaging_blur_edge_normalize MEANING("What lies beyond the picture is left out of the mean"),
+    imaging_blur_edge_layer MEANING("The layer keeps its own coverage, and its color spreads within it alone"),
+    imaging_blur_edge_periodic MEANING("The picture repeats, as a tile does"),
+    imaging_blur_edge_mirror MEANING("The picture turns back at its border")
+} imaging_blur_edge;
 
-typedef enum Imaging_blur_opening : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_blur_opening : uint32_t {
     imaging_blur_opening_even MEANING("Falls off from the middle by softness"),
     imaging_blur_opening_lens MEANING("Light that meets the blades of a lens over a flat picture. A picture with depth takes the defocus of camera/defocus.h"),
     imaging_blur_opening_picture MEANING("Shape the alpha of a second picture draws")
-} Imaging_blur_opening;
+} imaging_blur_opening;
 
-typedef struct Imaging_blur {
-    packed_float2 radius MEANING("Reach in points along the axis and across it. Equal for an even blur, 0 across for one direction alone");
+// --- [BLURS]
+
+typedef struct imaging_blur {
+    packed_float2 radius MEANING("Reach in points along the axis and across it. Equal for an even blur, 0 on one of them for one direction alone");
     float angle PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the axis");
-    Imaging_blur_opening opening;
+    imaging_blur_opening opening;
     float softness PARAMETER(parameter_unit_one, 0.2F, 16.0F, "Standard deviation of an even falloff as a share of the reach. 0.42 falls off as a Gaussian does, 16 is a flat disc") USUAL(0.3F, 0.6F);
     Lens_pupil pupil MEANING("Blades, colors and barrel of a lens opening");
-    float highlights PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Stops of weight white light gains over black through a lens or a picture, which stands in for clipped highlights");
-    float steadiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its own light by which a read weighs less, which stops a single bright pixel from flickering and dims it");
-    Imaging_blur_edge edge;
+    float highlights PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Stops of weight white light gains over black, which stands in for clipped highlights");
+    float steadiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its own light by which a place weighs less, which stops a single bright pixel from flickering and dims it");
+    imaging_blur_edge edge;
+} imaging_blur;
 
-#ifdef __METAL_VERSION__
-    auto reached(float share) const -> Imaging_blur;
-#endif
-} Imaging_blur;
-
-typedef struct Imaging_path_blur {
+typedef struct imaging_path_blur {
     packed_float2 travel MEANING("Points from the middle of the path to its end, the same at every place");
     packed_float2 center MEANING("Place the zoom and the spin leave still, as a share of the picture");
     float zoom MEANING("Points the path adds away from the center at the rim, toward it below 0");
     float spin MEANING("Points the path adds around the center at the rim");
     float order PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Power of the distance from the center by which zoom and spin grow, 1 for a turning or approaching picture");
     float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shape of the rim through the corners, 1 a circle and 0 an ellipse with the sides of the picture");
-    float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Exposure over a picture of motion, 0 for the path alone");
+    float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Exposure over a picture of motion, which the light follows around its curves. 0 for the path alone");
+    float reach MEANING("Farthest a picture of motion carries light over the whole exposure, in points, which cuts its spikes. INFINITY where it has none");
     float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the exposure the shutter takes to open");
     float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the exposure the shutter takes to close");
-    float phase PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Exposures from the pictured moment to the middle of the path, -0.5 to end on it");
+    float phase PARAMETER(parameter_unit_one, -0.5F, 0.5F, "Exposures from the pictured moment to the middle of the path, -0.5 to end on it, which leaves a trail");
+    float softness PARAMETER(parameter_unit_one, 0.2F, 16.0F, "Standard deviation of the light along the path as a share of its half, 16 for an even one");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that parts into its wavelengths along the path");
-    Imaging_blur_edge edge;
+    float steadiness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its own light by which a place weighs less, which stops a single bright pixel from flickering and dims it");
+    imaging_blur_edge edge;
 
 #ifdef __METAL_VERSION__
-    auto reached(float share) const -> Imaging_path_blur;
+    auto passing(float place) const -> float;
     auto travelled(float2 position, float4 bounds) const -> float2;
 #endif
-} Imaging_path_blur;
+} imaging_path_blur;
 
-typedef struct Imaging_blur_frame {
-    float pixel MEANING("Points a pixel of the output spans");
-    uint32_t reads PARAMETER(parameter_unit_one, 1, imaging_blur_most_reads, "Most reads of the picture a pixel takes") USUAL(8, 256);
-} Imaging_blur_frame;
+// --- [PICTURES]
 
-static_assert(sizeof(Imaging_blur) == 32U + sizeof(Lens_pupil) && alignof(Imaging_blur) == 4U);
-static_assert(__builtin_offsetof(Imaging_blur, softness) == 16U && __builtin_offsetof(Imaging_blur, pupil) == 20U && __builtin_offsetof(Imaging_blur, highlights) == 20U + sizeof(Lens_pupil));
-static_assert(sizeof(Imaging_path_blur) == 56U && alignof(Imaging_path_blur) == 4U);
-static_assert(__builtin_offsetof(Imaging_path_blur, zoom) == 16U && __builtin_offsetof(Imaging_path_blur, seconds) == 32U && __builtin_offsetof(Imaging_path_blur, edge) == 52U);
-static_assert(sizeof(Imaging_blur_frame) == 8U && alignof(Imaging_blur_frame) == 4U);
+typedef struct imaging_blur_frame {
+    float pixel MEANING("Points a pixel of the picture spans");
+    uint32_t reads PARAMETER(parameter_unit_one, 1, imaging_blur_most_reads, "Most reads one pass takes for a pixel of the picture") USUAL(32, 256);
+    shading_color_primaries primaries MEANING("Colors of the picture, by which light parts into its wavelengths");
+    uint16_t exact PARAMETER(parameter_unit_one, 0, 1, "1 for a picture of measures, such as heights in meters, which keeps 32 bits between passes. 0 for light");
+} imaging_blur_frame;
+
+typedef struct imaging_blur_work {
+    imaging_blur blur;
+    imaging_blur_frame frame;
+} imaging_blur_work;
+
+typedef struct imaging_path_blur_work {
+    imaging_path_blur blur;
+    motion_field motion MEANING("How the picture of motion states it, read where the exposure is above 0");
+    imaging_blur_frame frame;
+} imaging_path_blur_work;
+
+typedef struct imaging_blur_walk {
+    float gap MEANING("Exposures between two reads of the picture as it is, so that the fastest light moves a pixel");
+    uint32_t tents MEANING("Gaps of one stage that the next one fills");
+    uint32_t stages MEANING("Pictures whose gaps are filled, each over the one before");
+    float reach MEANING("Exposures the pass covers, 1 for the whole path");
+} imaging_blur_walk;
+
+static_assert(sizeof(imaging_blur) == 32U + sizeof(Lens_pupil) && alignof(imaging_blur) == 4U);
+static_assert(__builtin_offsetof(imaging_blur, pupil) == 20U && __builtin_offsetof(imaging_blur, highlights) == 20U + sizeof(Lens_pupil));
+static_assert(sizeof(imaging_path_blur) == 68U && alignof(imaging_path_blur) == 4U);
+static_assert(__builtin_offsetof(imaging_path_blur, seconds) == 32U && __builtin_offsetof(imaging_path_blur, softness) == 52U && __builtin_offsetof(imaging_path_blur, edge) == 64U);
+static_assert(sizeof(imaging_blur_frame) == 12U && sizeof(imaging_blur_walk) == 16U);
+static_assert(sizeof(imaging_blur_work) == 44U + sizeof(Lens_pupil) && sizeof(imaging_path_blur_work) == 112U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline bool imaging_blur_round(const Imaging_blur blur) {
-    return blur.opening == imaging_blur_opening_even && blur.softness <= imaging_blur_separable_softness && blur.radius.x == blur.radius.y;
+MEANING("Lines that give an even blur one after the other, 0 for a shape no two lines make")
+
+static inline uint32_t imaging_blur_lines(const imaging_blur blur) {
+    const float wide = __builtin_fabsf(blur.radius.x);
+    const float narrow = __builtin_fabsf(blur.radius.y);
+    const uint32_t crossed = wide > 0.0F && narrow > 0.0F ? 2U : 1U;
+    return blur.opening != imaging_blur_opening_even || (crossed > 1U && blur.softness > 0.6F) ? 0U : crossed;
+}
+
+MEANING("One of those lines, the longer first, so that a share that changes from place to place shows along the shorter alone")
+
+static inline imaging_path_blur imaging_blur_line(const imaging_blur blur, const uint32_t index) {
+    const uint32_t upright = __builtin_fabsf(blur.radius.y) > __builtin_fabsf(blur.radius.x) ? 1U : 0U;
+    const uint32_t across = index != 0U ? 1U - upright : upright;
+    const float cosine = __builtin_cosf(blur.angle);
+    const float sine = __builtin_sinf(blur.angle);
+    const float reach = across != 0U ? blur.radius.y : blur.radius.x;
+    const imaging_path_blur line = {
+        .travel = {reach * (across != 0U ? -sine : cosine), reach * (across != 0U ? cosine : sine)},
+        .center = {0.5F, 0.5F},
+        .zoom = 0.0F,
+        .spin = 0.0F,
+        .order = 1.0F,
+        .roundness = 1.0F,
+        .seconds = 0.0F,
+        .reach = 0.0F,
+        .opening = 0.0F,
+        .closing = 0.0F,
+        .phase = 0.0F,
+        .softness = blur.softness,
+        .dispersion = 0.0F,
+        .steadiness = blur.steadiness,
+        .edge = blur.edge
+    };
+    return line;
+}
+
+static inline float imaging_path_blur_length(const imaging_path_blur blur, const float moved) {
+    return 2.0F * (__builtin_sqrtf(blur.travel.x * blur.travel.x + blur.travel.y * blur.travel.y) + __builtin_fabsf(blur.zoom) + __builtin_fabsf(blur.spin)) + moved;
+}
+
+static inline float imaging_blur_octave(const float variance, const float reads, const float most) {
+    const float narrowest = 1.21F + imaging_downsample_variance / 3.0F;
+    const float shaped = 0.5F * __builtin_log2f((variance + imaging_downsample_variance / 3.0F) / narrowest);
+    const float afforded = reads > 0.0F ? 0.5F * __builtin_log2f(reads / most) + 1.0F : 0.0F;
+    const float octave = shaped > afforded ? shaped : afforded;
+    return octave > 0.0F ? octave : 0.0F;
 }
 
 #ifndef __METAL_VERSION__
-size_t imaging_blur_plan(const Imaging_blur* _Nonnull blur,
-    const Imaging_blur_frame* _Nonnull frame,
-    const scheduling_request* _Nonnull request,
-    void* _Nullable storage,
-    size_t size,
-    scheduling_refusal* _Nullable refusal);
 
-size_t imaging_path_blur_plan(const Imaging_path_blur* _Nonnull blur,
-    const motion_field* _Nullable motion,
-    const Imaging_blur_frame* _Nonnull frame,
-    const scheduling_request* _Nonnull request,
-    void* _Nullable storage,
-    size_t size,
-    scheduling_refusal* _Nullable refusal);
+// --- [PLANS]
+
+[[gnu::nothrow]] MEANING("Passes that soften a picture around each place, evenly, along an axis or through an opening") size_t
+    imaging_blur_plan(const imaging_blur_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that smear a picture along a path, around a center or after a picture of motion") size_t
+    imaging_path_blur_plan(const imaging_path_blur_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
@@ -130,12 +194,15 @@ namespace blurs {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint most_reads = imaging_blur_most_reads;
-constexpr constant uint most_pairs = 7U;
+constexpr constant uint line_knots = 32U;
+constexpr constant float knot_pixels = 4.0F;
 constexpr constant float normal_reach = 3.0F;
-constexpr constant float narrowest_rest = 0.05F;
-constexpr constant float level_variance = imaging_downsample_variance / 3.0F;
+constexpr constant float narrowest_variance = 0.02F;
+constexpr constant float faintest = 1e-4F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [PLACES]
 
 struct Site {
     float4 bounds;
@@ -144,204 +211,373 @@ struct Site {
     uint reads;
 };
 
-struct Opened {
-    float2 place;
-    float4 weight;
+struct Corners {
+    float4 share;
+    float4 tint = float4(1.0F);
 };
 
-template <typename Place, typename Picture>
-struct Tap {
-    Place site;
+template <typename Picture>
+struct One_level {
     Picture picture;
-    Imaging_blur_edge edge;
-    float steadiness;
-    float highlights;
+    float2 extent;
+    float2 pixels;
 
-    auto inside(const float2 at, const float level) const -> float {
-        const float2 rate = 1.0F / (metal::exp2(level) * picture.texel());
-        const float2 local = at - site.bounds.xy;
-        const float2 shown = metal::clamp(0.5F + metal::min(local, site.bounds.zw - local) * rate, float2(0.0F), metal::saturate(site.bounds.zw * rate));
-        return shown.x * shown.y;
+    auto top() const -> float { return 0.0F; }
+
+    auto size(const uint) const -> float2 { return pixels; }
+
+    auto held(const uint) const -> float2 { return float2(0.0F); }
+
+    auto operator()(const float2 at, const uint) const -> float4 { return picture(at); }
+};
+
+template <typename Picture>
+One_level(Picture, float2, float2) -> One_level<Picture>;
+
+static inline auto wrap_of(const imaging_blur_edge edge) -> metal_wrap_mode_code {
+    switch (edge) {
+    case imaging_blur_edge_transparent:
+    case imaging_blur_edge_normalize:
+    case imaging_blur_edge_layer:
+        return metal_wrap_mode_code_black;
+    case imaging_blur_edge_clamp:
+        return metal_wrap_mode_code_clamp;
+    case imaging_blur_edge_periodic:
+        return metal_wrap_mode_code_periodic;
+    case imaging_blur_edge_mirror:
+        return metal_wrap_mode_code_mirror;
+    }
+}
+
+static inline auto bounded(const imaging_blur_edge edge) -> bool { return wrap_of(edge) == metal_wrap_mode_code_black; }
+
+static inline auto read_wrapped(const metal::texture2d<float> picture, const float2 share, const float level, const imaging_blur_edge edge) -> float4 {
+    const metal_wrap_mode_code wrap = bounded(edge) ? metal_wrap_mode_code_clamp : wrap_of(edge);
+    return trilinear(picture, share * float2(texture_extent(picture)), level, wrap, wrap);
+}
+
+struct Overlapping_levels {
+    metal::texture2d<float> picture;
+    float2 extent;
+    imaging_blur_edge edge = imaging_blur_edge_clamp;
+
+    auto top() const -> float { return float(picture.get_num_mip_levels() - 1U); }
+
+    auto size(const uint level) const -> float2 { return float2(texture_extent(picture, level)); }
+
+    auto held(const uint level) const -> float2 {
+        const float2 cell = extent / size(level);
+        const float2 finest = extent / size(0U);
+        return (cell * cell - finest * finest) * (imaging_downsample_variance / 3.0F);
     }
 
-    auto operator()(const float2 at, const float level, const float4 weight = float4(1.0F)) const -> metal::float2x4 {
-        const float shown = edge == imaging_blur_edge_clamp ? 1.0F : inside(at, level);
-        const auto read = [&] {
-            const float4 color = picture(at, level);
-            const float4 share = weight * (highlights > 0.0F ? highlight_weight(color, highlights) : float4(1.0F));
-            const float4 restrained = color / metal::fma(steadiness, metal::max(rec709_luma(color.rgb), 0.0F), 1.0F);
-            return metal::float2x4(restrained * share * shown, edge == imaging_blur_edge_normalize ? share * shown : share);
+    auto operator()(const float2 at, const uint level) const -> float4 { return read_wrapped(picture, at / extent, float(level), edge); }
+};
+
+struct Streamline {
+    metal::array<float2, 2U * line_knots + 1U> knots;
+    float2 start;
+    float2 travel;
+    float spacing;
+    bool straight;
+
+    auto operator()(const float time) const -> float2 {
+        const auto bent = [&] {
+            const float place = metal::clamp(time / spacing, -float(line_knots), float(line_knots)) + float(line_knots);
+            const uint before = metal::min(uint(place), 2U * line_knots - 1U);
+            return metal::mix(knots[before], knots[before + 1U], place - float(before));
         };
-        return shown > 0.0F ? read() : metal::float2x4(float4(0.0F), edge == imaging_blur_edge_normalize ? float4(0.0F) : weight);
-    }
-
-    auto mean(const metal::float2x4 sum) const -> float4 {
-        const float4 held = safe_div(float4(sum[0]), float4(sum[1]));
-        return held / metal::max(metal::fma(-steadiness, metal::max(rec709_luma(held.rgb), 0.0F), 1.0F), FLT_EPSILON);
+        return straight ? start - time * travel : bent();
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [SPACING]
+// --- [EDGES]
 
 template <typename Place>
-static inline auto draws(const Place site) -> float2 {
-    return sample_sequence(as_type<uint2>(int2(metal::floor(site.position / site.pixel))), 0U, 0U)(0U).square;
+static inline auto inside(const Place site, const float2 at) -> float {
+    const float2 shown = metal::saturate(0.5F + metal::min(at - site.bounds.xy, site.bounds.xy + site.bounds.zw - at) / site.pixel);
+    return shown.x * shown.y;
+}
+
+static inline auto kept(const float4 mean, const float coverage) -> float4 { return mean * safe_div(coverage, mean.a); }
+
+// --- [WEIGHING]
+
+static inline auto entered(const float4 color, const float steadiness, const float highlights) -> float4 {
+    const float4 raised = highlights > 0.0F ? highlights_raised(color, highlights) : color;
+    return raised / metal::fma(steadiness, metal::max(luminance(raised.rgb), 0.0F), 1.0F);
+}
+
+static inline auto left(const float4 mean, const float steadiness, const float highlights) -> float4 {
+    const float4 restored = mean / metal::max(metal::fma(-steadiness, metal::max(luminance(mean.rgb), 0.0F), 1.0F), FLT_EPSILON);
+    return highlights > 0.0F ? highlights_lowered(restored, highlights) : restored;
+}
+
+// --- [TEXELS]
+
+template <typename Levels, typename Weigh>
+[[gnu::always_inline]] static inline auto every_texel(const Levels levels, const float2 at, const uint level, const float3 form, const imaging_blur_edge edge, const Weigh weigh) -> float4 {
+    const float2 size = levels.size(level);
+    const float2 cell = levels.extent / size;
+    const float2 center = at / cell;
+    const float high = metal::sqrt(form.y) / cell.y;
+    const float lean = form.z * cell.y / (form.y * cell.x);
+    const float wide = metal::sqrt(metal::max(form.x - form.z * form.z / form.y, 0.0F)) / cell.x + 0.5F * metal::abs(lean);
+    const float2 fours = metal::floor(float2(wide, high) + 0.5F) + 1.0F;
+    const float top = metal::floor(center.y - high) + 1.0F;
+    const float4 right = float4(-0.5F, 0.5F, -0.5F, 0.5F);
+    const float4 down = right.xxyy;
+    const metal::float2x4 sum = fold(Steps<most_reads>(fours.x * fours.y), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
+        const float row = top + 2.0F * float(index / uint(fours.x));
+        const float column = metal::floor(center.x + lean * (row - center.y) - wide) + 1.0F + 2.0F * float(index % uint(fours.x));
+        const float4 x = column + right;
+        const float4 y = row + down;
+        const Corners corners = weigh((x - center.x) * cell.x, (y - center.y) * cell.y, cell);
+        const float4 shown = metal::select(float4(0.0F), corners.share, x > 0.0F && x < size.x && y > 0.0F && y < size.y);
+        const float4 share = bounded(edge) ? shown : corners.share;
+        const float total = metal::dot(share, float4(1.0F));
+        const auto read = [&] {
+            const float2 place = float2(column, row) + float2(metal::dot(share, right), metal::dot(share, down)) / total;
+            return total * corners.tint * levels(place * cell, level);
+        };
+        return held + metal::float2x4(total > 0.0F ? read() : float4(0.0F), corners.tint * (edge == imaging_blur_edge_transparent ? metal::dot(corners.share, float4(1.0F)) : total));
+    });
+    return safe_div(float4(sum[0]), float4(sum[1]));
+}
+
+template <typename Levels, typename Read>
+[[gnu::always_inline]] static inline auto across_levels(const Levels levels, const float octave, const Read read) -> float4 {
+    const float held = metal::min(octave, levels.top());
+    const uint level = uint(held);
+    const float next = metal::smoothstep(0.75F, 1.0F, held - float(level));
+    const float4 nearer = read(level);
+    return next > 0.0F ? metal::mix(nearer, read(level + 1U), next) : nearer;
+}
+
+template <typename Levels>
+[[gnu::always_inline]] static inline auto softened(const Levels levels, const float2 at, const float3 spread, const uint reads, const imaging_blur_edge edge) -> float4 {
+    const float2 texel = levels.extent / levels.size(0U);
+    const float square = metal::max(texel.x, texel.y) * metal::max(texel.x, texel.y);
+    const float middle = 0.5F * (spread.x + spread.y);
+    const float apart = metal::length(float2(0.5F * (spread.x - spread.y), spread.z));
+    const float least = metal::max(middle - apart, 0.0F);
+    const float needed = 1.5F * normal_reach * normal_reach * metal::sqrt((middle + apart) / square * metal::max(least / square, 0.36F));
+    return across_levels(levels, imaging_blur_octave(least / square, needed, float(metal::max(reads, 1U))), [&](const uint level) {
+        const float2 cell = levels.extent / levels.size(level);
+        const float2 held = levels.held(level);
+        const float narrowest = narrowest_variance * metal::max(cell.x, cell.y) * metal::max(cell.x, cell.y);
+        const float widened = metal::max(narrowest - (least - metal::max(held.x, held.y)), 0.0F);
+        const float3 rest(spread.xy - held + widened, spread.z);
+        const float3 inverse = float3(rest.yx, -2.0F * rest.z) / (rest.x * rest.y - rest.z * rest.z);
+        return every_texel(levels, at, level, normal_reach * normal_reach * rest, edge, [&](const float4 x, const float4 y, const float2) {
+            return Corners{metal::exp(-0.5F * (inverse.x * x * x + inverse.y * y * y + inverse.z * x * y))};
+        });
+    });
 }
 
 template <typename Picture>
-static inline auto level_across(const Picture picture, const float gap) -> float {
-    const float2 texel = picture.texel();
-    return metal::log2(metal::max(gap / metal::max(texel.x, texel.y), 1.0F));
+[[gnu::always_inline]] static inline auto gathered(const Picture picture, const float2 at, const metal::float2x2 deviations, const uint reads, const float turn) -> float4 {
+    const Steps<most_reads> steps(metal::max(reads, 1U));
+    const float evened = metal::rsqrt(1.0F - 0.5F * M_LN2_F / float(steps.count));
+    const metal::float2x2 turned = deviations * rotation(math_tau * turn);
+    const auto spot = [&](const uint index) { return evened * fibonacci_point(index, steps.count).gaussian(); };
+    return fold(steps, float4(0.0F), [&](const uint index, const float4 held) { return held + picture(at + turned * spot(index)); }) / float(steps.count);
 }
 
-static inline auto shifted(const float draw, const float pixel, const float gap) -> float { return (draw - 0.5F) * metal::saturate(1.0F - safe_div(pixel, gap, 1.0F)); }
+static inline auto spread_of(const metal::float2x2 deviations) -> float3 {
+    const metal::float2x2 squared = deviations * metal::transpose(deviations);
+    return float3(squared[0].x, squared[1].y, squared[0].y);
+}
+
+// --- [OPENINGS]
 
 template <typename Place>
-static inline auto allowed(const Place site) -> float {
-    return float(metal::min(site.reads, most_reads));
+static inline auto drawn_at(const Place site) -> float2 {
+    return sample_sequence(as_type<uint2>(int2(metal::floor(site.position / site.pixel))), 0U, 0U)(0U).square;
 }
 
-static inline auto line_deviation(const float softness) -> float {
-    const float edge = 1.0F / softness;
-    const float density = 0.5F * M_2_SQRTPI_F * M_SQRT1_2_F * metal::exp(-0.5F * edge * edge);
-    return softness * metal::sqrt(metal::max(1.0F - 2.0F * edge * density / (1.0F - 2.0F * normal_survival(edge)), 0.0F));
+static inline auto even_opening(const metal::float2x2 inverse, const float softness) {
+    return [=](const float4 x, const float4 y, const float2 cell) {
+        const float4 across = inverse[0].x * x + inverse[1].x * y;
+        const float4 down = inverse[0].y * x + inverse[1].y * y;
+        const float4 squared = across * across + down * down;
+        const float4 distance = metal::sqrt(squared);
+        const float4 slope_across = (inverse[0].x * across + inverse[0].y * down) * cell.x;
+        const float4 slope_down = (inverse[1].x * across + inverse[1].y * down) * cell.y;
+        const float4 steepness = metal::sqrt(slope_across * slope_across + slope_down * slope_down);
+        const float4 covered = metal::saturate(0.5F + safe_div(distance, steepness, float4(1.0F / FLT_EPSILON)) * (1.0F - distance));
+        return Corners{covered * gaussian_weight(metal::min(squared, 1.0F), softness)};
+    };
 }
 
-// --- [SPREAD]
-
-template <typename Place, typename Picture>
-[[gnu::always_inline]] static inline auto line(const Imaging_blur record, const Place site, const Picture picture) -> float4 {
-    const Tap<Place, Picture> tap{site, picture, record.edge, record.steadiness, 0.0F};
-    const float reach = metal::abs(float2(record.radius).x);
-    const float held = metal::max(metal::floor(0.5F * (allowed(site) - 1.0F)), 1.0F);
-    const float count = metal::clamp(metal::ceil(reach / site.pixel), 1.0F, held);
-    const float gap = reach / count;
-    const float shift = shifted(draws(site).x, site.pixel, gap);
-    const float level = level_across(picture, gap);
-    const float2 axis = reach * bearing(record.angle);
-    return tap.mean(fold(Steps<most_reads>(2.0F * count + 1.0F), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
-        const float place = (float(index) - count + shift) / count;
-        return sum + tap(site.position + place * axis, level, float4(gaussian_weight(place * place, record.softness)));
-    }));
+template <typename Opening>
+static inline auto lens_shape(const metal::float2x2 inverse, const float radius, const Opening opening) {
+    return [=](const float4 x, const float4 y, const float2 cell) {
+        const float texels = radius / metal::max(cell.x, cell.y);
+        const metal::float4x4 passed = [&](const auto... corner) { return metal::float4x4(opening(-texels * (inverse * float2(x[corner], y[corner])), float4(texels))...); }(0, 1, 2, 3);
+        const float4 share = metal::max(float4(0.25F) * passed, 0.0F);
+        return Corners{share, safe_div(passed * float4(1.0F), float4(metal::dot(share, float4(1.0F))), float4(1.0F))};
+    };
 }
 
-template <typename Place, typename Picture, typename Opening>
-[[gnu::always_inline]] static inline auto area(const Imaging_blur record, const Place site, const Picture picture, const float highlights, const Opening opening) -> float4 {
-    const Tap<Place, Picture> tap{site, picture, record.edge, record.steadiness, highlights};
-    const float2 reach = metal::abs(float2(record.radius));
-    const float2 sides = 2.0F * reach / site.pixel + 1.0F;
-    const float count = footprint_taps(sides.x * sides.y, allowed(site));
-    const float level = level_across(picture, metal::sqrt(M_PI_F * reach.x * reach.y / count));
+template <typename Shape>
+static inline auto picture_shape(const metal::float2x2 inverse, const Shape shape) {
+    return [=](const float4 x, const float4 y, const float2 cell) {
+        const float2 place = inverse * float2(0.25F * metal::dot(x, float4(1.0F)), 0.25F * metal::dot(y, float4(1.0F)));
+        const float footprint = metal::max(metal::length(inverse[0]) * cell.x, metal::length(inverse[1]) * cell.y);
+        return Corners{float4(metal::all(metal::abs(place) <= 1.0F) ? shape(0.5F - 0.5F * place, footprint) : 0.0F)};
+    };
+}
+
+template <typename Place, typename Levels, typename Weigh>
+[[gnu::always_inline]] static inline auto scattered(const Place site, const Levels levels, const float2 at, const metal::float2x2 window, const imaging_blur_edge edge, const Weigh weigh) -> float4 {
+    const Steps<most_reads> steps(site.reads);
+    const float2 draw = drawn_at(site);
+    const float2 cell = float2(metal::sqrt(M_PI_F * metal::abs(metal::determinant(window)) / float(steps.count)));
+    const metal::float2x4 sum = fold(steps, metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) {
+        const float2 offset = window * fibonacci_point(index, steps.count, draw.yx).disc();
+        const Corners corners = weigh(float4(offset.x), float4(offset.y), cell);
+        const float shown = bounded(edge) ? corners.share.x * inside(site, site.bounds.xy + at + offset) : corners.share.x;
+        return held + metal::float2x4(shown > 0.0F ? shown * corners.tint * levels(at + offset, 0U) : float4(0.0F), corners.tint * (edge == imaging_blur_edge_transparent ? corners.share.x : shown));
+    });
+    return safe_div(float4(sum[0]), float4(sum[1]));
+}
+
+template <typename Place, typename Levels, typename Shape>
+[[gnu::always_inline]] static inline auto opened(const imaging_blur record, const Place site, const Levels levels, const Shape shape, const float share) -> float4 {
+    const float2 texel = levels.extent / levels.size(0U);
+    const float pixel = metal::max(texel.x, texel.y);
+    const float2 at = site.position - site.bounds.xy;
+    const float2 radius = metal::max(share * metal::abs(float2(record.radius)), faintest * pixel);
     const metal::float2x2 turn = rotation(record.angle);
-    const float2 draw = draws(site);
-    return tap.mean(fold(Steps<most_reads>(count), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
-        const Opened opened = opening(float2((float(index) + draw.x) / count, metal::fract(float(index) * (math_golden_angle / math_tau) + draw.y)));
-        return metal::any(opened.weight > 0.0F) ? sum + tap(site.position + turn * (reach * opened.place), level, opened.weight) : sum;
-    }));
-}
-
-template <typename Place, typename Picture>
-[[gnu::always_inline]] static inline auto even(const Imaging_blur record, const Place site, const Picture picture) -> float4 {
-    const float held = 1.0F - gaussian_weight(1.0F, record.softness);
-    return area(record, site, picture, 0.0F, [&](const float2 square) {
-        const float squared = -2.0F * record.softness * record.softness * metal::log(metal::max(metal::fma(-square.x, held, 1.0F), FLT_EPSILON));
-        return Opened{metal::sqrt(metal::min(squared, 1.0F)) * bearing(math_tau * square.y), float4(1.0F)};
-    });
-}
-
-template <typename Place, typename Picture>
-[[gnu::always_inline]] static inline auto lens(const Imaging_blur record, const Place site, const Picture picture) -> float4 {
-    const float2 centered = site.position - site.bounds.xy - 0.5F * site.bounds.zw;
-    const auto opening = lens_opening(record.pupil, field_offset(centered, site.bounds.zw));
-    const float2 stretch = float2(1.0F / record.pupil.iris.squeeze, 1.0F) * record.pupil.iris.circumradius;
-    const float2 reach = metal::abs(float2(record.radius)) / site.pixel;
-    const float radius = metal::max(reach.x, reach.y);
-    return area(record, site, picture, record.highlights, [&](const float2 square) {
-        const float2 place = stretch * metal::sqrt(square.x) * bearing(math_tau * square.y);
-        return Opened{place, opening(-place * radius, float4(radius))};
-    });
-}
-
-template <typename Place, typename Picture, typename Shape>
-[[gnu::always_inline]] static inline auto shaped(const Imaging_blur record, const Place site, const Picture picture, const Shape shape) -> float4 {
-    return area(record, site, picture, record.highlights, [&](const float2 square) {
-        const float2 place = 2.0F * square - 1.0F;
-        return Opened{place, float4(shape(0.5F - 0.5F * place))};
-    });
-}
-
-template <typename Place, typename Picture, typename Shape>
-[[gnu::always_inline]] static inline auto spread(const Imaging_blur record, const Place site, const Picture picture, const Shape shape) -> float4 {
+    const metal::float2x2 reach(radius.x * turn[0], radius.y * turn[1]);
+    const metal::float2x2 inverse = metal::transpose(metal::float2x2(turn[0] / radius.x, turn[1] / radius.y));
+    const auto gathered = [&](const float wider, const auto weigh) __attribute__((always_inline)) {
+        constexpr float rim = 1.2F;
+        const metal::float2x2 window = wider * reach;
+        const float reads = rim * metal::abs(metal::determinant(window)) / (pixel * pixel);
+        const auto exact = [&] {
+            return across_levels(levels, imaging_blur_octave(0.0F, reads, float(site.reads)), [&](const uint level) { return every_texel(levels, at, level, spread_of(window), record.edge, weigh); });
+        };
+        return levels.top() == 0.0F && reads > float(site.reads) ? scattered(site, levels, at, window, record.edge, weigh) : exact();
+    };
     switch (record.opening) {
     case imaging_blur_opening_even:
-        return float2(record.radius).y == 0.0F ? line(record, site, picture) : even(record, site, picture);
+        return gathered(1.0F, even_opening(inverse, record.softness));
     case imaging_blur_opening_lens:
-        return lens(record, site, picture);
+        return gathered(lens_reach(record.pupil), lens_shape(inverse, metal::max(radius.x, radius.y), lens_opening(record.pupil, field_offset(at - 0.5F * site.bounds.zw, site.bounds.zw))));
     case imaging_blur_opening_picture:
-        return shaped(record, site, picture, shape);
+        return gathered(M_SQRT2_F, picture_shape(inverse, shape));
     }
 }
 
-// --- [LEVELS]
+// --- [PATHS]
 
-template <typename Place, typename Levels>
-[[gnu::always_inline]] static inline auto leveled(const Imaging_blur record, const Place site, const Levels levels) -> float4 {
-    const Tap<Place, Levels> tap{site, levels, record.edge, record.steadiness, 0.0F};
-    const float2 deviation = line_deviation(record.softness) * metal::abs(float2(record.radius).x) / levels.texel();
-    const float2 variance = deviation * deviation + level_variance;
-    const float finest = metal::min(variance.x, variance.y);
-    const float level = metal::min(metal::floor(0.5F * metal::log2(metal::max(finest / (imaging_blur_least_rest * imaging_blur_least_rest + level_variance), 1.0F))), levels.top());
-    const float2 rest = metal::sqrt(metal::max(variance * metal::exp2(-2.0F * level) - level_variance, narrowest_rest));
-    const float2 size = levels.size(level);
-    const float2 cell = site.bounds.zw / size;
-    const float2 center = (site.position - site.bounds.xy) / cell;
-    const float2 reach = metal::min(normal_reach * rest, 0.5F * float(2U * most_pairs - 2U));
-    const float2 first = metal::floor(center - reach);
-    const float2 pairs = metal::ceil(0.5F * (metal::floor(center + reach) - first + 1.0F));
-    const auto weigh = [&](const float2 texel) { return metal::exp(-0.5F * ((texel - center) / rest) * ((texel - center) / rest)); };
-    return tap.mean(fold(Steps<most_pairs * most_pairs>(pairs.x * pairs.y), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
-        const float2 left = first + 2.0F * float2(float(index % uint(pairs.x)), float(index / uint(pairs.x))) + 0.5F;
-        const float2 near = weigh(left);
-        const float2 far = weigh(left + 1.0F);
-        const float2 weight = near + far;
-        return sum + tap(site.bounds.xy + (left + safe_div(far, weight)) * cell, level, float4(weight.x * weight.y));
-    }));
-}
-
-// --- [PATH]
-
-template <typename Place, typename Picture, typename Moved>
-[[gnu::always_inline]] static inline auto path(const Imaging_path_blur record, const Place site, const Picture picture, const Moved moved) -> float4 {
-    const Tap<Place, Picture> tap{site, picture, record.edge, 0.0F, 0.0F};
-    const float2 travel = record.travelled(site.position, site.bounds) + (record.seconds > 0.0F ? 0.5F * moved(site.position, record.seconds) : float2(0.0F));
-    const float length = 2.0F * metal::length(travel);
-    const float count = footprint_taps(length / site.pixel, allowed(site));
-    const float gap = length / count;
-    const float shift = shifted(draws(site).x, site.pixel, gap);
-    const float level = level_across(picture, gap);
-    const metal_shutter shutter{.exposure = 2.0F, .interval = 1.0F, .opening = record.opening, .closing = record.closing, .phase = record.phase, .readout = packed_float2(0.0F)};
-    const auto exposed = [&] {
-        return tap.mean(fold(Steps<most_reads>(count), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 sum) {
-            return sum + tap(site.position - shutter((float(index) + 0.5F + shift) / count, float2(0.5F)) * travel, level);
-        }));
+template <typename Place, typename Moved>
+static inline auto flow_of(const imaging_path_blur record, const Place site, const Moved moved) {
+    return [=, bounds = site.bounds](const float2 at) {
+        const auto followed = [&] {
+            const float2 motion = moved(at, record.seconds);
+            return motion * metal::min(1.0F, record.reach / metal::max(metal::length(motion), FLT_MIN));
+        };
+        return 2.0F * record.travelled(at, bounds) + (record.seconds > 0.0F ? followed() : float2(0.0F));
     };
-    const auto parted = [&] { return dispersed_along([&](const float2 at) { return tap(at, level); }, site.position - 2.0F * record.phase * travel, travel, site.pixel, allowed(site)); };
-    const float share = metal::saturate(record.dispersion);
-    return metal::mix(share < 1.0F ? exposed() : float4(0.0F), share > 0.0F ? parted() : float4(0.0F), share);
+}
+
+template <typename Flow>
+[[gnu::always_inline]] static inline auto streamline(const float2 start, const float2 span, const bool straight, const float pixels, const Flow flow) -> Streamline {
+    const float farthest = metal::max(-span.x, span.y);
+    const float steps = metal::clamp(metal::ceil(pixels / knot_pixels), 1.0F, float(line_knots));
+    Streamline line{{}, start, flow(start), farthest / steps, straight};
+    line.knots[line_knots] = start;
+    const auto walked = [&](const float side, const float length) {
+        each(Steps<line_knots>(straight ? 0.0F : metal::ceil(length / line.spacing)), [&](const uint index) {
+            const int heading = side < 0.0F ? -1 : 1;
+            const int from = int(line_knots) + heading * int(index);
+            const float2 held = line.knots[from];
+            const float step = side * line.spacing;
+            line.knots[from + heading] = held - step * flow(held - 0.5F * step * flow(held));
+        });
+    };
+    walked(1.0F, span.y);
+    walked(-1.0F, -span.x);
+    return line;
+}
+
+template <typename Place, typename Picture, typename Flow>
+[[gnu::always_inline]] static inline auto along(
+    const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const imaging_blur_walk walk, const float share, const metal_working_gamut gamut) -> float4 {
+    const float length = metal::max(share * walk.reach, 1e-3F * walk.gap);
+    const float2 span = length * (record.phase + float2(-0.5F, 0.5F));
+    const float allowed = float(metal::clamp(site.reads, 1U, most_reads));
+    const float ratio = metal::log2(metal::max(length / (walk.gap * allowed), 1.0F));
+    const float stage = walk.stages > 0U ? metal::min(metal::ceil(ratio / metal::log2(float(walk.tents)) - faintest), float(walk.stages)) : 0.0F;
+    const float filled = walk.gap * metal::powr(float(metal::max(walk.tents, 1U)), stage);
+    const float gap = metal::max(filled, length / allowed);
+    const float shift = gap > filled ? (drawn_at(site).y - 0.5F) * (1.0F - filled / gap) : 0.0F;
+    const Streamline line = streamline(site.position, span + gap * float2(-0.5F, 0.5F), record.zoom == 0.0F && record.spin == 0.0F && record.seconds == 0.0F, length / walk.gap, flow);
+    const auto read = [&](const float time) __attribute__((always_inline)) {
+        const float covered = metal::saturate((metal::min(time + 0.5F * gap, span.y) - metal::max(time - 0.5F * gap, span.x)) / gap);
+        const float weight = covered * record.passing(2.0F * (metal::clamp(time, span.x, span.y) / length - record.phase));
+        const float2 at = line(time);
+        const float shown = bounded(record.edge) ? weight * inside(site, at) : weight;
+        return metal::float2x4(shown > 0.0F ? shown * picture(at, uint(stage)) : float4(0.0F), float4(record.edge == imaging_blur_edge_transparent ? weight : shown));
+    };
+    const auto exposed = [&] {
+        const float first = metal::floor(span.x / gap - shift + 0.5F);
+        const float last = metal::ceil(span.y / gap - shift - 0.5F);
+        const metal::float2x4 sum =
+            fold(Steps<most_reads + 4U>(last - first + 1.0F), metal::float2x4(0.0F), [&](const uint index, const metal::float2x4 held) { return held + read((first + float(index) + shift) * gap); });
+        return safe_div(float4(sum[0]), float4(sum[1]));
+    };
+    const auto parted = [&] {
+        const float half_band = 0.5F * (visible_light.longest - visible_light.shortest);
+        const float middle = visible_light.shortest + half_band;
+        const auto wavelength = [&](const float time) { return middle - 2.0F * half_band * (time / length - record.phase); };
+        const float2 ends(metal::floor(span.x / gap - shift), metal::ceil(span.y / gap - shift));
+        const float count = 4.0F * metal::ceil(0.25F * (ends.y - ends.x));
+        const float first = ends.x - metal::floor(0.5F * (count - (ends.y - ends.x)));
+        const metal_spectral_quadrature band{wavelength((first + count + shift) * gap), wavelength((first + shift) * gap), uint(count), 0.5F, 1.0F};
+        return dispersed<most_reads>(uint(count), [&](const float seen) { return read(length * (record.phase + (middle - seen) / (2.0F * half_band))); }, gamut, band);
+    };
+    const float parting = metal::saturate(record.dispersion) * metal::saturate(0.5F * length / gap - 1.0F);
+    return metal::mix(parting < 1.0F ? exposed() : float4(0.0F), parting > 0.0F ? parted() : float4(0.0F), parting);
+}
+
+// --- [VIEWS]
+
+template <typename Place, typename Picture, typename Flow>
+[[gnu::always_inline]] static inline auto view(
+    const imaging_path_blur record, const Place site, const Picture picture, const Flow flow, const float share, const metal_working_gamut gamut = rec709_gamut) -> float4 {
+    const float farthest = metal::isfinite(record.reach) ? record.reach : metal::length(site.bounds.zw);
+    const float length = imaging_path_blur_length(record, record.seconds > 0.0F ? farthest : 0.0F);
+    const imaging_blur_walk walk{.gap = site.pixel / metal::max(length, site.pixel), .tents = 1U, .stages = 0U, .reach = 1.0F};
+    const auto weighed = [&](const float2 at, const uint) { return entered(picture(at), record.steadiness, 0.0F); };
+    const float4 mean = left(along(record, site, weighed, flow, walk, share, gamut), record.steadiness, 0.0F);
+    return record.edge == imaging_blur_edge_layer ? kept(mean, picture(site.position).a) : mean;
+}
+
+template <typename Place, typename Picture, typename Shape>
+[[gnu::always_inline]] static inline auto view(const imaging_blur record, const Place site, const Picture picture, const Shape shape, const float share) -> float4 {
+    const auto weighed = [&](const float2 at) { return entered(picture(site.bounds.xy + at), record.steadiness, record.highlights); };
+    const One_level level{weighed, site.bounds.zw, metal::max(metal::round(site.bounds.zw / site.pixel), 1.0F)};
+    const float4 mean = left(opened(record, site, level, shape, share), record.steadiness, record.highlights);
+    return record.edge == imaging_blur_edge_layer ? kept(mean, picture(site.position).a) : mean;
 }
 
 }
 
-inline auto Imaging_blur::reached(const float share) const -> Imaging_blur { return with<&Imaging_blur::radius>(*this, packed_float2(share * float2(radius))); }
-
-inline auto Imaging_path_blur::reached(const float share) const -> Imaging_path_blur {
-    return with<&Imaging_path_blur::travel, &Imaging_path_blur::zoom, &Imaging_path_blur::spin, &Imaging_path_blur::seconds>(
-        *this, packed_float2(share * float2(travel)), share * zoom, share * spin, share * seconds);
+inline auto imaging_path_blur::passing(const float place) const -> float {
+    const float2 ramps = metal::saturate(float2(opening, closing));
+    const float2 blades = metal::max(ramps / metal::max(ramps.x + ramps.y, 1.0F), FLT_EPSILON);
+    const float light = 0.5F + 0.5F * place;
+    const float open = metal::saturate(metal::min(light / blades.x, (1.0F - light) / blades.y));
+    return metal::max(open * gaussian_weight(place * place, softness), blurs::faintest);
 }
 
-inline auto Imaging_path_blur::travelled(const float2 position, const float4 bounds) const -> float2 {
+inline auto imaging_path_blur::travelled(const float2 position, const float4 bounds) const -> float2 {
     const float2 rim = metal::mix(M_SQRT1_2_F * bounds.zw, float2(0.5F * metal::length(bounds.zw)), roundness);
     const float2 place = (position - bounds.xy - float2(center) * bounds.zw) / rim;
     const float distance = metal::length(place);

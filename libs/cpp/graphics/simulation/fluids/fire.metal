@@ -1,6 +1,7 @@
 #include "fire.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/geometry.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -20,7 +21,7 @@
             const fire_line band = medium.lines[line];
             const float width = metal::max(band.width / nanometers, spacing);
             const float4 offset = (at.length - band.wavelength / nanometers) / width;
-            return held + band.energy * metal::exp(-0.5F * offset * offset) / (width * metal::sqrt(math_tau));
+            return held + band.energy * normal_density(offset) / width;
         });
     };
     const auto hot = [&] { return index.y == fire_row_soot ? observed(visible, glowing, absorbing) : observed(visible, glowing); };
@@ -44,9 +45,9 @@
     const float4 gathered = fold(Steps<most * most * most>(taps.x * taps.y * taps.z), float4(0.0F), [&](const uint tap, const float4 held) {
         const uint3 cell = start + cell_of(tap, taps);
         const float3 share = float3(metal::min(end, (cell + 1U) * coarse) - metal::max(first, cell * coarse)) / float3(fine);
-        const Burning_gas gas = Burning_gas::of(metal::max(quantity.read(cell), 0.0F));
+        const Matter gas = Matter::of(metal::max(quantity.read(cell), 0.0F));
         const float reacting = metal::is_null_texture(reaction) ? 0.0F : reaction.read(cell).g;
-        return held + (share.x * share.y * share.z) * float4(fire.emitted(gas, reacting), gas.soot);
+        return held + (share.x * share.y * share.z) * float4(fire.emitted(gas, reacting), gas.smoke);
     });
     output.write(gathered, index);
 }

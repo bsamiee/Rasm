@@ -92,14 +92,14 @@ public struct ImageNetwork: Sendable {
             let weights = try target.device.buffer(copying: layer.weights.span)
             return [
                 Pass(
-                    "neural_weights", bindings: Pass.bindings(buffers: [.buffer(weights), .buffer(stored), .value(record.network)]), library: .rendering,
+                    "neural_weights", bindings: Pass.bindings(buffers: [.buffer(weights), .buffer(stored), .value(record.network)]), library: .imaging,
                     grid: .threads(MTLSize(width: layer.weights.count, height: 1, depth: 1))),
                 Pass(
                     "neural_pass",
                     bindings: [
                         .texture(0): filled(written), .texture(slots): filled(Array(guides.prefix(layer.guides)) + previous), .buffer(0): .value(record), .buffer(1): .buffer(stored),
                         .threadgroupMemory(0): .threadgroupMemory(Int(neural_scratch_bytes(record)))
-                    ], library: .rendering, constants: [Int(neural_constant_width.rawValue): .uint32(record.network.width), Int(neural_constant_weighs.rawValue): .bool(layer.weighs)], grid: grid)
+                    ], library: .imaging, constants: [Int(neural_constant_width.rawValue): .uint32(record.network.width), Int(neural_constant_weighs.rawValue): .bool(layer.weighs)], grid: grid)
             ]
         }.flatMap(\.self)
     }

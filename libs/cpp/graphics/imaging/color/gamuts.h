@@ -1,6 +1,12 @@
 #pragma once
 
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
+#endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -11,7 +17,17 @@ typedef struct Gamut_compression_parameters {
     uint32_t inverted;
 } Gamut_compression_parameters;
 
+typedef struct Imaging_gamut_fit {
+    metal_working_gamut source MEANING("Primaries of the picture");
+    metal_working_gamut target MEANING("Primaries it is converted to");
+    float onset PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way from gray to the edge of the target that keeps its chroma. Beyond it, the edge of the source lands on that of the target")
+        USUAL(0.6F, 0.95F);
+    float peak MEANING("Brightest light a channel of the target holds");
+    uint32_t inverted;
+} Imaging_gamut_fit;
+
 static_assert(sizeof(Gamut_compression_parameters) == 32U && alignof(Gamut_compression_parameters) == 4U);
+static_assert(sizeof(Imaging_gamut_fit) == 156U && alignof(Imaging_gamut_fit) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,5 +58,38 @@ inline auto gamut_compression_applied(const float3 color, const Gamut_compressio
         return metal::any(active) ? bent() : color;
     };
     return reach > 0.0F ? mapped() : float3(0.0F);
+}
+
+inline auto gamut_fit_applied(const float3 color, const Imaging_gamut_fit fit) -> float3 {
+    constexpr uint halvings = 12U;
+    constexpr float most_chroma = 0.6F;
+    const bool inverse = fit.inverted != 0U;
+    const float3 lab = rgb_to_oklab(color, inverse ? fit.target : fit.source);
+    const float lightness = inverse ? lab.x : metal::clamp(lab.x, 0.0F, metal::precise::powr(fit.peak, 1.0F / 3.0F));
+    const float chroma = metal::length(lab.yz);
+    const float3 hue = lab_to_lms * float3(0.0F, lab.yz / metal::max(chroma, FLT_MIN));
+    const auto edge = [&](const metal_working_gamut gamut) {
+        const metal::float3x3 shown = gamut_conversion(rec709_gamut, gamut) * lms_to_rgb;
+        const auto inside = [&](const float reach) {
+            const float3 lms = lightness + reach * hue;
+            const float3 light = shown * (lms * lms * lms);
+            return metal::all(light >= 0.0F && light <= fit.peak);
+        };
+        return fold(Steps<halvings>(), 0.0F, [&](const uint step, const float held) {
+            const float further = held + most_chroma * metal::ldexp(1.0F, -int(step) - 1);
+            return inside(further) ? further : held;
+        });
+    };
+    const auto fitted = [&] {
+        const float inner = edge(fit.target);
+        const float outer = metal::max(edge(fit.source), inner);
+        const float kept = fit.onset * inner;
+        const float bend = safe_div(1.0F, inner - kept) - safe_div(1.0F, outer - kept);
+        const float excess = metal::max(chroma - kept, 0.0F);
+        const float moved = excess / metal::max(1.0F + (inverse ? -bend : bend) * excess, FLT_EPSILON);
+        return metal::min(chroma, kept) + (inverse ? moved : metal::min(moved, inner - kept));
+    };
+    const float reach = chroma > 0.0F ? fitted() : 0.0F;
+    return oklab_to_rgb(float3(lightness, lab.yz * safe_div(reach, chroma)), inverse ? fit.source : fit.target);
 }
 #endif

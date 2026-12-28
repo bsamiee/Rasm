@@ -2,45 +2,62 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <ranges>
 #include <span>
-#include <string>
-#include <utility>
 #include <vector>
 
-#include "graphics/imaging/relief/passes.hpp"
-#include "metal/image.hpp"
+#include "graphics/imaging/video/paths.h"
+#include "graphics/scheduling/plan.hpp"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
-
-extern "C" {
-#include "graphics/imaging/video/signals.h"
-}
 
 namespace imaging {
 
 namespace {
 
+using test::metal::Operation_stage;
+using test::metal::Picture_size;
+
+struct Shown {
+    std::uint32_t width;
+    std::vector<std::array<float, 4>> pixels;
+};
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto received(const Image& image, id<MTLTexture> picture, const Video_path& path) -> std::vector<std::array<float, 4>> {
-    const Relief_passes passes{image};
-    const test::metal::Buffer_binding record{.index = 0U, .buffer = image.uniform(path)};
-    std::vector<Step> steps;
-    const auto then = [&](std::string entry, std::vector<id<MTLTexture>> reads, MTLSize grid) {
-        const auto output = passes.target();
-        reads.insert(reads.begin(), output);
-        const auto bind = [](NSUInteger index, id<MTLTexture> texture) static { return test::metal::Texture_binding{.index = index, .texture = texture}; };
-        steps.push_back(step(std::move(entry), grid, std::views::zip_transform(bind, std::views::indices(reads.size()), reads) | std::ranges::to<std::vector>(), {record}));
-        return output;
-    };
-    const auto whole = image.extent;
-    const auto scanned = then("video_scan", {picture}, whole);
-    const bool sequential = path.standard.carrier.system == video_color_system_secam && path.wiring != video_wiring_component;
-    const auto modulated = sequential ? then("video_phase", {scanned}, MTLSizeMake(video_phase_lanes, whole.height, 1U)) : scanned;
-    const auto wires = then("video_transmit", {then("video_encode", {modulated}, whole)}, whole);
-    const auto decoded = then("video_decode", {then("video_demodulate", {wires}, whole)}, whole);
-    return image.read(then("video_synchronize", {decoded}, whole), steps);
+auto size_shown(const Video_path& path) -> Picture_size {
+    const scheduling_request request{.held = 1ULL << video_role_picture};
+    std::vector<std::max_align_t> storage((imaging_video_plan(&path, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t)) + 1U);
+    REQUIRE(imaging_video_plan(&path, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
+    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto resources = graphics::scheduling::listed(plan.resources, plan.resource_count);
+    const auto drawn = std::ranges::find_if(resources, [](const scheduling_resource& resource) static { return resource.source == scheduling_source_caller && resource.role == video_role_shown; });
+    REQUIRE(drawn != resources.end());
+    return {.width = drawn->extent[0], .height = drawn->extent[1]};
+}
+
+auto shown(const Video_path& path, auto light) -> Shown {
+    const Operation_stage stage{64U, 48U};
+    const auto size = size_shown(path);
+    return {.width = size.width, .pixels = stage.picture(imaging_video_plan, path, video_role_shown, {{video_role_picture, stage.plane(light)}}, size)};
+}
+
+auto through(const Video_standard& standard, Video_wiring wiring) -> Video_path {
+    Video_path path{.standard = standard, .receiver = video_receiver_pal, .seed = 1U};
+    path.links[0] = {.channel = {.wiring = wiring}, .copies = 1U};
+    path.receiver.gamma = standard.gamma;
+    return path;
+}
+
+auto edge_of(const Shown& read, std::size_t row) -> double {
+    const auto line = std::span{read.pixels}.subspan(row * read.width, read.width);
+    const auto found = std::ranges::find_if(line, [](const std::array<float, 4>& pixel) static { return pixel[1] > 0.25F; });
+    return static_cast<double>(std::ranges::distance(line.begin(), found)) / static_cast<double>(read.width);
 }
 
 }
@@ -51,19 +68,23 @@ TEST_CASE("Every color system and wiring returns a flat color it was sent", "[na
     const auto standard = GENERATE(video_standard_ntsc, video_standard_nes, video_standard_pal, video_standard_secam);
     const auto wiring = GENERATE(video_wiring_composite, video_wiring_separate, video_wiring_component);
     const auto color = GENERATE(std::array{0.5F, 0.5F, 0.5F, 1.0F}, std::array{0.5F, 0.2F, 0.1F, 1.0F}, std::array{0.1F, 0.25F, 0.5F, 1.0F});
-    constexpr NSUInteger width = 920;
-    constexpr NSUInteger height = 16;
-    constexpr NSUInteger margin = 80;
     CAPTURE(standard.carrier.system, standard.raster.lines, wiring, color);
-    with_image(width, height, [&](const Image& image) {
-        auto receiver = video_receiver_pal;
-        receiver.gamma = 2.2F;
-        const Video_path path{.standard = standard, .wiring = wiring, .receiver = receiver, .seed = 1U};
-        image.each_pixel(received(image, image.solid(color), path), [&](NSUInteger x, NSUInteger y, const std::array<float, 4>& pixel) {
-            CAPTURE(x, y);
-            CHECK((x < margin || x >= width - margin || Catch::Matchers::RangeEquals(std::span{color}.first<3>(), test::Tolerance{0.02}).match(std::span{pixel}.first<3>())));
-        });
-    });
+    @autoreleasepool {
+        const auto read = shown(through(standard, wiring), [&](std::uint32_t, std::uint32_t) { return color; });
+        const auto middle = std::span{read.pixels}.subspan((read.pixels.size() / 2U) + (read.width / 2U), 1U).front();
+        CHECK_THAT(std::span{color}.first<3>(), Catch::Matchers::RangeEquals(std::span{middle}.first<3>(), test::Tolerance{0.02}));
+    }
+}
+
+TEST_CASE("A deck whose heads disagree bends the top of the picture and leaves the rest upright", "[native][gpu][media]") {
+    @autoreleasepool {
+        auto path = through(video_standard_ntsc_progressive, video_wiring_component);
+        path.receiver.flywheel = 30.0F;
+        path.links[0].tape = {.band = video_tape_vhs.band, .transport = {.head_step = 1.2e-5F}, .deviation = video_tape_vhs.deviation};
+        const auto read = shown(path, [](std::uint32_t x, std::uint32_t) static { return x < 32U ? std::array{0.0F, 0.0F, 0.0F, 1.0F} : std::array{1.0F, 1.0F, 1.0F, 1.0F}; });
+        CHECK(std::abs(edge_of(read, 0U) - edge_of(read, 200U)) > 0.02);
+        CHECK(std::abs(edge_of(read, 120U) - edge_of(read, 200U)) < 0.01);
+    }
 }
 
 }

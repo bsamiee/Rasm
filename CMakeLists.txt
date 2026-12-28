@@ -65,12 +65,13 @@ add_subdirectory(libs/cpp/graphics/scheduling)
 add_subdirectory(libs/cpp/graphics/imaging)
 add_subdirectory(libs/cpp/graphics/reconstruction)
 add_subdirectory(libs/cpp/graphics/viewport)
+add_subdirectory(libs/cpp/graphics/vector)
+add_subdirectory(libs/cpp/graphics/charts)
 
 # --- [APPLE] ----------------------------------------------------------------------------
 
 if(APPLE)
     add_subdirectory(libs/cpp/graphics/effects)
-    add_subdirectory(libs/cpp/graphics/vector)
 endif()
 
 # --- [APPLE_SILICON] --------------------------------------------------------------------
@@ -79,6 +80,7 @@ if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
     add_subdirectory(libs/cpp/graphics/denoising)
     add_subdirectory(libs/cpp/graphics/simulation)
     add_subdirectory(libs/cpp/graphics/materials)
+    add_subdirectory(libs/cpp/graphics/session)
     add_subdirectory(libs/cpp/rhino)
 endif()
 

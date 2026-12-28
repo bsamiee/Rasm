@@ -75,7 +75,7 @@ public enum ImageQuantization: Sendable {
         let record = ImageGPU.attach(settings.with { $0.dither.offset = diffusion.offset }, [(\.dither.weights, weights)])
         let argument = Pass.Argument.value(record, accesses: [PassResourceUsage(resource: weights, access: .read(stages: .dispatch))])
         let bindings = Pass.bindings([target, source, palette], buffers: [argument]).merging([.threadgroupMemory(0): .threadgroupMemory((bytes + 15) & ~15)]) { _, length in length }
-        return [Pass("diffused", bindings: bindings, library: .rendering, grid: groups)]
+        return [Pass("diffused", bindings: bindings, library: .imaging, grid: groups)]
     }
 }
 
@@ -129,8 +129,7 @@ extension Glitch: ImageKernel {
     }
 
     public func passes(
-        from source: any MTLTexture, following motion: (any MTLTexture)? = nil, attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [],
-        into target: any MTLTexture
+        from source: any MTLTexture, following motion: (any MTLTexture)? = nil, attaching coverage: [(WritableKeyPath<Self, metal_table_texture>, (any MTLTexture)?)] = [], into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source], sampling: [motion].compactMap(\.self), attaching: coverage)] }
 }
 

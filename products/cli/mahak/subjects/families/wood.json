@@ -9,13 +9,13 @@
         "formed": [
             { "stage": "material_units", "base": "plank_floor", "size": [1.8, 0.0196] },
             { "stage": "material_sawing", "base": "strip" },
-            { "stage": "material_culm", "base": "carbonized", "ground": [0.66, 0.35, 0.13], "strand": [0.36, 0.15, 0.045], "node": [0.32, 0.135, 0.045] },
+            { "stage": "material_culm", "base": "carbonized", "ground": [0.66, 0.35, 0.13], "strand": [0.36, 0.15, 0.045], "nodes": { "color": [0.32, 0.135, 0.045] } },
             { "stage": "material_coating", "base": "varnish" }
         ]
     },
-    { "name": "ambientcg-chipboard-004", "title": "Chipboard 004_ambientCG", "width": 0.5, "formed": [{ "stage": "material_strand_board", "base": "chipboard" }] },
+    { "name": "ambientcg-chipboard-004", "title": "Chipboard 004_ambientCG", "width": 0.5, "formed": [{ "stage": "material_panel", "base": "chipboard" }] },
     { "name": "substance-natural-cross-laminated-wood-timber", "title": "Natural Cross Laminated Wood Timber_Substance", "width": 0.8, "formed": [{ "stage": "material_timber", "base": "spruce_laminated" }] },
-    { "name": "polyhaven-oriented-strand-board", "title": "Oriented Strand Board_Poly Haven", "width": 2.51, "formed": [{ "stage": "material_strand_board", "base": "oriented" }] },
+    { "name": "polyhaven-oriented-strand-board", "title": "Oriented Strand Board_Poly Haven", "width": 2.51, "formed": [{ "stage": "material_panel", "base": "oriented" }] },
     { "name": "polyhaven-plywood", "title": "Plywood_Poly Haven", "width": 0.5, "formed": [{ "stage": "material_timber", "base": "meranti_rotary" }] },
     { "name": "ambientcg-tree-end-005", "title": "Tree End 005_ambientCG", "width": 0.45, "formed": [{ "stage": "material_timber", "base": "pine_round" }] },
     {

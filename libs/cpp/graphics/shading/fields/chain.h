@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -16,18 +17,24 @@ typedef struct field_chain_header {
     uint32_t reserved;
 } field_chain_header;
 
+typedef enum __attribute__((flag_enum)) field_step_flags : uint8_t {
+    field_step_flags_none = 0U,
+    field_step_flags_linked MEANING("The first two fields it reads vary with one source, so what a pixel hides of them is shared") = 1U << 0U,
+    field_step_flags_placed MEANING("Its result, or one it reads, follows where the point lies in the work or its stock, so it is read again where a loss moves them") = 1U << 1U
+} field_step_flags;
+
 typedef struct field_step {
     uint32_t stride MEANING("Bytes from this step to the next");
     uint16_t type MEANING("Place of its record in the list of types the evaluator is given");
     uint8_t place MEANING("Live place its result takes, field_places where no later step reads it");
-    uint8_t linked MEANING("1 where the first two fields it reads vary with one source, so what a pixel hides of them is shared");
+    field_step_flags flags;
     uint16_t own MEANING("Controls of its own record that follow results held in live places");
     uint16_t followers MEANING("Controls of the caller's record that follow its result");
     uint32_t result MEANING("Place of its result among those the caller reads, counted from 1, 0 where controls alone read it");
 } field_step;
 
 static_assert(sizeof(field_chain_header) == 16U && alignof(field_chain_header) == 4U);
-static_assert(sizeof(field_step) == 16U && alignof(field_step) == 4U && __builtin_offsetof(field_step, own) == 8U);
+static_assert(sizeof(field_step) == 16U && alignof(field_step) == 4U && __builtin_offsetof(field_step, flags) == 7U && __builtin_offsetof(field_step, own) == 8U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

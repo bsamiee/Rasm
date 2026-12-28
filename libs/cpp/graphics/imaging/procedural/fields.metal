@@ -3,8 +3,8 @@
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

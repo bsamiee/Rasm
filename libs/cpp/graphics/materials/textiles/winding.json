@@ -3,14 +3,13 @@
         "manila_rope": {
             "cord": "hawser",
             "hairs": {
-                "strands": { "length": 0.012, "length_spread": 1.0, "width": 0.00015, "width_spread": 0.6, "depth": 0.0001, "curvature_spread": 120.0, "orientation_spread": 3.1416, "density": 0.05, "density_spread": 2.0, "taper": 0.4, "seed": 9 },
+                "strands": { "length": 0.012, "length_spread": 1.0, "width": 0.00015, "width_spread": 0.6, "depth": 0.0001, "curvature_spread": 144.2, "orientation_spread": 3.1416, "density": 0.05, "density_spread": 2.0, "taper": 0.4, "seed": 9 },
                 "fiber": "jute",
-                "color": [0.62, 0.47, 0.28],
+                "color": { "sections": [{ "color": [0.62, 0.47, 0.28] }] },
                 "paling": 0.5,
                 "lift": 0.002,
                 "fuzz": 0.08,
-                "lie": 0.6,
-                "curl": 80.0
+                "lie": 0.6
             },
             "pitch": 0.018,
             "layers": 2,

@@ -4,14 +4,6 @@ module ReconstructionLayout {
     umbrella "."
     exclude header "denoised_scaling.hpp"
     exclude header "frames.h"
-    exclude header "interface_digest.h"
-    export *
-}
-
-module ReconstructionFrames {
-    use ReconstructionLayout
-    use SchedulingLayout
-    use ShadingLayout
-    header "frames.h"
+    exclude header "requests.hpp"
     export *
 }

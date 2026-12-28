@@ -38,7 +38,10 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum field_kind : uint32_t { field_kind_none, FIELD_KINDS(FIELD_KIND) field_kind_added MEANING("Number of the first type a library adds after these") } field_kind;
+typedef enum __attribute__((enum_extensibility(closed))) field_kind : uint32_t {
+    field_kind_none,
+    FIELD_KINDS(FIELD_KIND) field_kind_added MEANING("Number of the first type a library adds after these")
+} field_kind;
 
 typedef struct field_follower {
     uint32_t knots MEANING("Points of its answer, 0 to pass the field through");
@@ -75,6 +78,11 @@ struct Field_textures {
         return slot != 0U && pictures != nullptr ? bound() : Texture_picture{};
     }
 
+    auto layers(const uint slot) const -> Texture_layers {
+        const auto bound = [&]() -> Texture_layers { return reinterpret_cast<const device Texture_layers*>(pictures)[slot - 1U]; };
+        return slot != 0U && pictures != nullptr ? bound() : Texture_layers{};
+    }
+
     auto volume(const uint slot) const -> Texture_volume {
         const auto bound = [&]() -> Texture_volume { return reinterpret_cast<const device Texture_volume*>(pictures)[slot - 1U]; };
         return slot != 0U && pictures != nullptr ? bound() : Texture_volume{};
@@ -85,6 +93,13 @@ struct Field_textures {
         return basis == field_basis_frame ? with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, at.point * share, at.dx * share, at.dy * share) : at;
     }
 };
+
+static inline auto textures_of(const thread Field_textures& host) -> Field_textures { return host; }
+
+template <typename Host>
+static inline auto textures_of(const thread Host& host) -> Field_textures {
+    return host.textures;
+}
 
 template <typename Host>
 struct Field_reading {
@@ -98,7 +113,7 @@ struct Field_reading {
 
     // --- [RESULTS]
 
-    auto linked() const -> bool { return step().linked != 0U; }
+    auto linked() const -> bool { return (step().flags & field_step_flags_linked) != 0U; }
 
     auto before(const uint place) const -> Field_sample { return place != 0U ? held[place - 1U] : Field_sample(); }
 
@@ -114,15 +129,19 @@ struct Field_reading {
         return listed.first != nullptr ? listed.first : reinterpret_cast<decltype(listed.first)>(record + listed.offset);
     }
 
-    auto picture(const uint slot) const { return host.picture(slot); }
+    auto picture(const field_picture_slot bound, const float layer) const {
+        const bool layered = bound.form == field_picture_form_layers;
+        const Texture_layers stack = layered ? textures_of(host).layers(bound.slot) : Texture_layers{};
+        return Bound_picture<decltype(host.picture(bound.slot))>{host.picture(bound.slot), stack, uint(metal::clamp(layer, 0.0F, float(metal::max(stack.count(), 1U) - 1U))), layered};
+    }
 
-    auto volume(const uint slot) const { return host.volume(slot); }
+    auto volume(const uint slot) const -> Texture_volume { return textures_of(host).volume(slot); }
 
     auto extent() const -> float2 { return host.extent(); }
 
     auto placed(const Field_site at, const field_basis basis) const -> Field_site { return host.placed(at, basis); }
 
-    auto surface() const { return host.surface(); }
+    auto surface(const uint number) const { return host.surface(number); }
 
     template <typename Map>
     auto measured(const Map map, const float4 otherwise) const -> Field_sample {
@@ -194,7 +213,7 @@ template <typename Record, typename Host, typename... Type>
         const device field_follower* const following = read.followers() + read.step().own;
         each(Steps<field_controls_limit>(read.step().followers), [&](const uint index) {
             const auto stored = [&] { following[index].control().store(following[index].answer(found), bytes); };
-            field_reach(following[index].reach) == reach ? stored() : void();
+            field_reach(following[index].reach) == reach&& following[index].offset < sizeof(Record) ? stored() : void();
         });
         return count + 1U;
     });

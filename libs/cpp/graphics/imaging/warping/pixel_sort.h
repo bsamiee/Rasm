@@ -11,7 +11,7 @@
 #else
 #include "graphics/scheduling/plan.h"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,7 +24,7 @@ enum { sort_view_run = 1U << 10U, sort_walk_taps = 1U << 8U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_sort_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_sort_role : uint32_t {
     imaging_sort_role_scene MEANING("Picture whose pixels move"),
     imaging_sort_role_mask MEANING("Where pixels may move, in red. Everywhere where absent"),
     imaging_sort_role_share MEANING("Share of its way each pixel goes, in red"),
@@ -34,12 +34,12 @@ typedef enum imaging_sort_role : uint32_t {
     imaging_sort_role_picture
 } imaging_sort_role;
 
-typedef enum Sort_metric : uint32_t { sort_metric_hue, sort_metric_saturation, sort_metric_luma } Sort_metric;
+typedef enum __attribute__((enum_extensibility(closed))) Sort_metric : uint32_t { sort_metric_hue, sort_metric_saturation, sort_metric_luma } Sort_metric;
 
 typedef struct Spans_parameters {
     Sort_metric metric;
     Grading_style_parameters style;
-    metal_display_encoding encoding MEANING("Form of the stored picture, whose light the metric measures");
+    shading_color_encoding encoding MEANING("Form of the stored picture, whose light the metric measures");
     packed_float3 luminance;
     float low MEANING("Least value a run holds. Above high, runs pass through the seam of the hue circle");
     float high MEANING("Greatest value a run holds");
@@ -60,7 +60,7 @@ static_assert(sizeof(Spans_parameters) == 144U && alignof(Spans_parameters) == 4
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-size_t imaging_sort_plan(const Spans_parameters* _Nonnull spans,
+[[gnu::nothrow]] size_t imaging_sort_plan(const Spans_parameters* _Nonnull spans,
     const motion_field* _Nullable motion,
     const metal_varying_parameters* _Nullable share,
     const scheduling_request* _Nonnull request,
@@ -168,9 +168,9 @@ struct Spans {
         case sort_metric_hue:
             return hexcone_hue(light.rgb);
         case sort_metric_saturation:
-            return to_hsy(unpremultiply_translucent(light).rgb, weights, record.style).y;
+            return to_hsy(unpremultiply(light).rgb, weights, record.style).y;
         case sort_metric_luma:
-            return metal::dot(light.rgb, weights) / translucency(light.a);
+            return metal::dot(light.rgb, weights) / association(light.a);
         }
     }
 

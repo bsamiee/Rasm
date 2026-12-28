@@ -54,7 +54,9 @@ public static partial class ShaderTypes {
 
     internal static film_stock_code Code(this FilmStock item)
         => item.Map(vision3Tungsten500: film_stock_code.vision3_500t, vision3Daylight250: film_stock_code.vision3_250d, ektachrome100: film_stock_code.ektachrome_100d,
-            portra400: film_stock_code.portra_400, ektar100: film_stock_code.ektar_100, triX400: film_stock_code.tri_x_400, vision2383: film_stock_code.vision_2383);
+            portra400: film_stock_code.portra_400, ektar100: film_stock_code.ektar_100, triX400: film_stock_code.tri_x_400, vision2383: film_stock_code.vision_2383,
+            kodachrome64: film_stock_code.kodachrome_64, threeStrip: film_stock_code.three_strip, dyeTransfer: film_stock_code.dye_transfer, colorInfrared: film_stock_code.color_infrared,
+            instant: film_stock_code.instant, colorPaper: film_stock_code.color_paper, silverPaper: film_stock_code.silver_paper, scanner: film_stock_code.scanner);
 
     internal static film_mark_code Code(this FilmMarkShape item)
         => item.Map(stroke: film_mark_code.stroke, particle: film_mark_code.particle, fiber: film_mark_code.fiber, mold: film_mark_code.mold, water: film_mark_code.water);
@@ -255,8 +257,6 @@ public static partial class ShaderTypes {
 
     internal static partial Bright_pass_parameters Parameters(this PositionalOperation.BrightPass source);
 
-    internal static partial Tone_curve_sigmoid_parameters Parameters(this ToneCurveShape.Sigmoid source, Tone_curve_parameters tone_curve, float middle_gray, float shown_gray);
-
     internal static partial Color_match Parameters(this Matching.Apply source);
 
     internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
@@ -269,10 +269,10 @@ public static partial class ShaderTypes {
 
     internal static partial Ghost_copies Parameters(this ImageFilter.Ghosts source);
 
-    internal static partial Defect_repair Parameters(this ImageFilter.DefectRepair source, Vector3 luminance);
+    internal static partial Defect_search Parameters(this ImageFilter.DefectRepair source, Light_weights light);
 
     [MapProperty(nameof(ImageFilter.FringeRemoval.HueWidth), nameof(Fringe_removal.width))]
-    internal static partial Fringe_removal Parameters(this ImageFilter.FringeRemoval source, Vector3 luminance);
+    internal static partial Fringe_removal Parameters(this ImageFilter.FringeRemoval source, Light_weights light);
 
     internal static partial Flicker_removal Parameters(this ImageFilter.FlickerRemoval source);
 
@@ -374,8 +374,6 @@ public static partial class ShaderTypes {
 
     // --- [FILM]
 
-    internal static partial Film_tables Parameters(this FilmProcess source, metal_working_gamut working);
-
     internal static partial Film_marks Parameters(this FilmMarks source, film_place_code place, Vector2 position, uint frame, metal_seed_parameters seed);
 
     internal static partial Film_damage Parameters(
@@ -389,7 +387,7 @@ public static partial class ShaderTypes {
 
     internal static metal_grid_origin Parameters(this Point origin) => new() { x = uint.CreateSaturating(origin.X), y = uint.CreateSaturating(origin.Y) };
 
-    private static film_stock_code Code(Option<FilmStock> stock) => stock.Map(static held => held.Code()).IfNone(film_stock_code.none);
+    internal static film_stock_code Code(this Option<FilmStock> stock) => stock.Map(static held => held.Code()).IfNone(film_stock_code.none);
 
     [UserMapping]
     private static float Micrometers(UnitsNet.Length value) => (float)value.Micrometers;

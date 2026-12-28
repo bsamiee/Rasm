@@ -4,6 +4,7 @@
 #include <objc/objc.h>
 
 #include <bitset>
+#include <chrono>
 #include <compare>
 #include <concepts>
 #include <cstddef>
@@ -16,7 +17,6 @@
 #include <set>
 #include <span>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -36,16 +36,25 @@ inline constexpr auto texture_slots = 128UZ;
 // --- [DESCRIPTORS]
 
 struct Constant {
-    std::uint32_t index;
-    std::uint32_t value;
+    std::uint32_t index{};
+    std::uint32_t value{};
     MTLDataType type{MTLDataTypeUInt};
 
     auto operator<=>(const Constant&) const = default;
 };
 
+struct Function {
+    std::string name;
+    std::vector<Constant> constants{};
+
+    auto operator<=>(const Function&) const = default;
+
+    auto specialized() const -> std::string;
+};
+
 struct Chain {
     std::string name;
-    std::vector<std::string> steps;
+    std::vector<Function> steps;
     std::string advance{};
     std::uint32_t inputs{2U};
 
@@ -58,15 +67,9 @@ struct Kernel {
     std::vector<std::string> reachable{};
     std::optional<Chain> chain{};
     id<MTLLibrary> _Nullable library{};
+    std::optional<std::uint32_t> omitted{};
 
-    auto operator<(const Kernel& other) const -> bool {
-        const auto key = [](const Kernel& kernel) static {
-            return std::tuple<const std::string&, const std::vector<Constant>&, const std::vector<std::string>&, const std::optional<Chain>&, const void*>{
-                kernel.name, kernel.constants, kernel.reachable, kernel.chain, (__bridge const void*)kernel.library
-            };
-        };
-        return key(*this) < key(other);
-    }
+    auto operator<(const Kernel& other) const -> bool;
 };
 
 // --- [COMPILED_PIPELINES]
@@ -96,6 +99,11 @@ public:
 
     auto read() const -> Cost {
         const std::unique_lock held{lock_};
+        return cost_.known() ? cost_ : guessed_;
+    }
+
+    auto measured() const -> Cost {
+        const std::unique_lock held{lock_};
         return cost_;
     }
 
@@ -106,16 +114,20 @@ public:
 
 private:
     Cost cost_{};
+    Cost guessed_{};
     mutable std::mutex lock_{};
 };
 
 class Pipeline {
 public:
-    explicit Pipeline(id<MTLComputePipelineState> compiled);
+    explicit Pipeline(id<MTLComputePipelineState> compiled, std::optional<std::chrono::duration<double>> built = {});
 
     auto state() const -> id<MTLComputePipelineState> { return state_; }
 
+    auto built() const -> std::optional<std::chrono::duration<double>> { return built_; }
+
     auto timing(std::uint64_t workload = 0U) const -> std::shared_ptr<Timing>;
+    auto cost(std::uint64_t workload = 0U) const -> Cost;
 
     auto uses_buffer(std::size_t slot) const -> bool { return buffers_[slot]; }
 
@@ -139,6 +151,7 @@ private:
     };
 
     id<MTLComputePipelineState> state_;
+    std::optional<std::chrono::duration<double>> built_;
     std::bitset<buffer_slots> written_buffers_{};
     std::bitset<texture_slots> written_textures_{};
     std::bitset<buffer_slots> buffers_{};
@@ -149,9 +162,12 @@ private:
 
 class Pipelines {
 public:
-    static auto open(id<MTLDevice> device, std::filesystem::path archives = {}, std::optional<std::uint64_t> layout = {}) -> std::expected<std::unique_ptr<Pipelines>, Failure>;
+    static auto open(id<MTLDevice> device,
+        std::filesystem::path archives = {},
+        std::optional<std::uint64_t> layout = {},
+        std::function<std::chrono::steady_clock::time_point()> now = std::chrono::steady_clock::now) -> std::expected<std::unique_ptr<Pipelines>, Failure>;
 
-    auto device() const -> id<MTLDevice> { return compiler_.device; }
+    auto device() const -> id<MTLDevice>;
 
     auto compiler() const -> id<MTL4Compiler> { return compiler_; }
 
@@ -161,7 +177,9 @@ public:
     auto library(const std::string& name) const -> id<MTLLibrary> _Nullable;
     auto known(const Kernel& kernel) const -> std::optional<const Pipeline&>;
     auto find(const Kernel& kernel) -> std::expected<std::reference_wrapper<const Pipeline>, Failure>;
-    auto prepare(std::span<const Kernel> kernels, const std::uint32_t* _Nullable cancelled = nullptr) -> std::expected<void, Failure>;
+    auto begin(std::span<const Kernel> kernels) -> void;
+    auto ready(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) -> std::expected<void, Failure>;
+    auto prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled = {}) -> std::expected<void, Failure>;
     auto save() -> void;
 
 private:
@@ -172,10 +190,11 @@ private:
 
     struct Compilation;
 
-    Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout);
+    Pipelines(id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now);
 
-    auto function(const Kernel& kernel, const std::string& name, std::span<const Constant> constants = {}) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
+    auto function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized = nil) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
+    auto built(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled, std::predicate<const Compilation&, const Kernel&> auto enough) -> std::expected<void, Failure>;
     auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure>;
     auto archived(MTL4ComputePipelineDescriptor* descriptor) -> id<MTLComputePipelineState> _Nullable;
     auto renew_archives() -> void;
@@ -184,6 +203,7 @@ private:
     std::filesystem::path folder_;
     std::vector<Archive> archives_;
     std::optional<std::uint64_t> layout_;
+    std::function<std::chrono::steady_clock::time_point()> now_;
     std::vector<id<MTLLibrary>> libraries_{};
     std::shared_ptr<Compilation> compilation_;
     std::set<std::filesystem::path> read_archives_{};

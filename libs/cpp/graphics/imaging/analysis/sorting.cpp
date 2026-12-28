@@ -87,6 +87,6 @@ auto sorted_rows(Plan& plan, Resource table, Resource keys, const imaging_row_so
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_row_sort_plan(const imaging_row_sort* sort, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_row_sort_plan(const imaging_row_sort* sort, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*sort, *request); }, storage, size, refusal);
 }

@@ -4,6 +4,7 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "repeats.h"
@@ -55,7 +56,7 @@ struct Blur {
 
     template <typename T>
     auto averaged(const T near, const T far) const -> T {
-        return ((1.0F - 3.0F * shoulder) * near + shoulder * far) / width;
+        return (near * (1.0F - 3.0F * shoulder) + far * shoulder) * (1.0F / width);
     }
 };
 
@@ -209,7 +210,7 @@ struct Place {
             const float deviation = metal::sqrt(variance);
             const float standard = level.value / deviation;
             const float side = 1.0F - 2.0F * normal_survival(standard);
-            const float density = M_SQRT1_2_F * M_2_SQRTPI_F * metal::exp(-0.5F * standard * standard);
+            const float density = 2.0F * normal_density(standard);
             const Dual<N> mean = level.mapped(deviation * density + level.value * side, side, density / deviation);
             return Dual<N>{
                 mean.value,
@@ -267,36 +268,130 @@ template <typename Then>
 
 // --- [PROFILES]
 
+struct Section_moments {
+    float height = 0.0F;
+    float square = 0.0F;
+    float power MEANING("Of the squared slope") = 0.0F;
+    float slope = 0.0F;
+    float leaning MEANING("Of slope times height") = 0.0F;
+    float bend = 0.0F;
+
+    static auto at(const float level, const float rate, const float turning, const float lost) -> Section_moments {
+#pragma METAL fp contract(off)
+        return {level, level * level + lost * rate * rate, rate * rate + lost * turning * turning, rate, rate * (level + lost * turning), turning};
+    }
+
+    auto stepped(const Section_moments next) const -> Section_moments { return {0.0F, 0.0F, 0.0F, next.height - height, 0.5F * (next.square - square), next.slope - slope}; }
+
+    friend auto operator+(const Section_moments a, const Section_moments b) -> Section_moments {
+        return {a.height + b.height, a.square + b.square, a.power + b.power, a.slope + b.slope, a.leaning + b.leaning, a.bend + b.bend};
+    }
+
+    friend auto operator*(const Section_moments a, const float share) -> Section_moments {
+        return {a.height * share, a.square * share, a.power * share, a.slope * share, a.leaning * share, a.bend * share};
+    }
+
+    friend auto operator-(const Section_moments a, const Section_moments b) -> Section_moments { return a + b * -1.0F; }
+};
+
+struct Section_mean {
+    Section_moments moments;
+    float2 blur_rate = 0.0F;
+
+    template <typename Section>
+    static auto under(const Section section, const float x, const Blur blur) -> Section_mean {
+        const auto blurred = [&]() -> Section_mean {
+            const float reach = 0.5F * blur.width;
+            const Section_moments near = section.over(x, -reach, reach);
+            const Section_moments far = section.over(x, -3.0F * reach, 3.0F * reach);
+            const Section_moments mean = blur.averaged(near, far);
+            const auto ends = [&](const float away) { return section.at(x - away).height + section.at(x + away).height; };
+            const float width_rate = 0.5F * blur.averaged(ends(reach), 3.0F * ends(3.0F * reach)) - mean.height / blur.width;
+            return {mean, float2(width_rate, (far.height - 3.0F * near.height) / blur.width)};
+        };
+        return blur.width > section.finest(x) ? blurred() : Section_mean{section.at(x, blur.variance())};
+    }
+
+    auto response() const -> Response<float> {
+#pragma METAL fp contract(off)
+        const Section_moments mean = moments;
+        return {mean.height, mean.slope, mean.bend, metal::fdim(mean.square, mean.height * mean.height), metal::fdim(mean.power, mean.slope * mean.slope), blur_rate};
+    }
+};
+
 template <typename Shape>
 struct Profile {
     Shape shape;
+
+    auto finest(const float x) const -> float {
+        constexpr float resolution = 0x1p-8F;
+        return metal::max(resolution * shape.feature(), FLT_EPSILON / resolution * metal::abs(x));
+    }
+
+    auto at(const float x, const float lost = 0.0F) const -> Section_moments {
+        const float4 met = shape.integral(x);
+        return Section_moments::at(met.z, met.w, shape.bend(x), lost);
+    }
+
+    auto over(const float x, const float from, const float to) const -> Section_moments {
+        const auto until = [&](const float place) -> Section_moments {
+            const float4 met = shape.integral(place);
+            return {met.x, met.y, shape.steepness(place), met.z, 0.5F * met.z * met.z, met.w};
+        };
+        return until(x + to) - until(x + from);
+    }
+
+    auto averaged(const float x, const Blur blur) const -> Response<float> { return Section_mean::under(*this, x, blur).response(); }
 
     template <int N>
     auto averaged(const Dual<N>& level) const -> Dual<N> {
         return averaged(level.value, Blur::of(float2(0.0F), level.variance)).applied(level);
     }
+};
+
+template <typename Section, bool Alternating = false>
+struct Repeated {
+    Section section;
+    float period = 1.0F;
+    float start = 0.0F;
+
+    static auto side(const float lap) -> float { return Alternating ? 1.0F - 4.0F * metal::fract(0.5F * lap) : 1.0F; }
+
+    auto lap(const float x) const -> float { return metal::floor(safe_div(x - start, period)); }
+
+    auto finest(const float x) const -> float { return section.finest(x - lap(x) * period); }
+
+    auto at(const float x, const float lost = 0.0F) const -> Section_moments {
+        const float own = lap(x);
+        return section.at(x - own * period, lost) * side(own);
+    }
+
+    auto over(const float x, const float from, const float to) const -> Section_moments {
+        const float first = lap(x + from);
+        const float laps = lap(x + to) - first;
+        const float local = x - first * period;
+        const auto crossed = [&] {
+            const float last = local - laps * period;
+            const float turned = side(laps);
+            const float wholes = Alternating ? -0.5F * (1.0F + turned) : laps - 1.0F;
+            const float seams = Alternating ? 0.5F * (1.0F - turned) : laps;
+            const Section_moments seam = section.at(start + period).stepped(section.at(start) * side(1.0F));
+            const Section_moments ends = section.over(local, from, start + period - local) + section.over(last, start - last, to) * turned + seam * seams;
+            return laps > 1.0F ? ends + section.over(start, 0.0F, period) * wholes : ends;
+        };
+        return (laps > 0.0F ? crossed() : section.over(local, from, to)) * side(first);
+    }
 
     auto averaged(const float x, const Blur blur) const -> Response<float> {
-        constexpr float resolution = 0x1p-8F;
-        const float finest = metal::max(resolution * shape.feature(), FLT_EPSILON / resolution * metal::abs(x));
-        const auto sharp = [&] {
-            const float4 at = shape.integral(x);
-            const float bend = shape.bend(x);
-            return Response<float>{at.z, at.w, bend, blur.variance() * at.w * at.w, blur.variance() * bend * bend};
-        };
-        const auto blurred = [&] {
-            const float half_width = 0.5F * blur.width;
-            const float4 left = shape.integral(x - half_width);
-            const float4 right = shape.integral(x + half_width);
-            const float4 first = shape.integral(x - 3.0F * half_width);
-            const float4 last = shape.integral(x + 3.0F * half_width);
-            const float4 mean = blur.averaged(right - left, last - first);
-            const float power = blur.averaged(shape.steepness(x + half_width) - shape.steepness(x - half_width), shape.steepness(x + 3.0F * half_width) - shape.steepness(x - 3.0F * half_width));
-            const float width_rate = 0.5F * blur.averaged(right.z + left.z, 3.0F * (last.z + first.z)) - mean.x / blur.width;
-            const float shoulder_rate = (last.x - first.x - 3.0F * (right.x - left.x)) / blur.width;
-            return Response<float>{mean.x, mean.z, mean.w, metal::fdim(mean.y, mean.x * mean.x), metal::fdim(power, mean.z * mean.z), float2(width_rate, shoulder_rate)};
-        };
-        return blur.width > finest ? blurred() : sharp();
+        constexpr float widest = 0x1p8F;
+        return period > 0.0F && blur.width >= widest * period ? whole() : Section_mean::under(*this, x, blur).response();
+    }
+
+    auto operator()(const Dual<2> x) const -> Dual<2> { return placed(0.0F, 1.0F).averaged(*this, x); }
+
+    auto whole() const -> Response<float> {
+        const Section_moments mean = section.over(start, 0.0F, period) * (1.0F / period);
+        return {mean.height, 0.0F, 0.0F, metal::fdim(mean.square, mean.height * mean.height), mean.power};
     }
 };
 
@@ -355,20 +450,18 @@ struct Wave_shape {
     auto integral(const float x) const -> float4 {
         const float2 ramp(rise, fall);
         const float2 inverse = 1.0F / metal::max(ramp, FLT_EPSILON);
-        const float whole = metal::floor(x);
-        const float2 since = x - whole - float2(0.0F, rise + hold);
+        const float2 since = x - float2(0.0F, rise + hold);
         const float2 part = metal::saturate(since * inverse);
         const float2 past = metal::max(since - ramp, 0.0F);
         const float2 area = 0.5F * ramp * part * part + past;
         const float2 energy = ramp * part * part * part / 3.0F + past;
         const float2 active = float2(part > 0.0F && part < 1.0F) * inverse;
-        return float4(area.x - area.y + whole * (0.5F * (rise + fall) + hold), energy.x - 2.0F * area.y + energy.y + whole * ((rise + fall) / 3.0F + hold), part.x - part.y, active.x - active.y);
+        return float4(area.x - area.y, energy.x - 2.0F * area.y + energy.y, part.x - part.y, active.x - active.y);
     }
 
     auto steepness(const float x) const -> float {
-        const float whole = metal::floor(x);
         const float2 inverse = safe_div(float2(1.0F), float2(rise, fall));
-        return metal::dot(metal::saturate((x - whole - float2(0.0F, rise + hold)) * inverse) + whole, inverse);
+        return metal::dot(metal::saturate((x - float2(0.0F, rise + hold)) * inverse), inverse);
     }
 
     auto bend(const float) const -> float { return 0.0F; }
@@ -524,7 +617,7 @@ struct Field {
     }
 
     template <typename Other, typename Mask>
-    auto blended(const Other& other, const Mask& mask) const {
+    auto blended(const Other& other, const Mask& mask, const float carried = 0.0F) const {
         const bool same_field = same_instance(*this, other);
         const bool mask_is_left = same_instance(*this, mask);
         const bool mask_is_right = same_instance(other, mask);
@@ -532,7 +625,7 @@ struct Field {
             const auto joined = [&] {
                 const auto next = other(at);
                 const auto& shared_mask = mask_is_left ? level : next;
-                return mask_is_left || mask_is_right ? mix(level, next, shared_mask) : mix(level, next, mask(at));
+                return mask_is_left || mask_is_right ? mix(level, next, shared_mask) : mix(level, next, mask(at), carried);
             };
             return same_field ? level : joined();
         });
@@ -580,6 +673,16 @@ struct Field {
     }
 
     template <typename Other>
+    friend auto added(const Field a, const Other b, const float correlation) {
+        return a.then([=](const auto level, const auto at) { return added(level, b(at), correlation); });
+    }
+
+    template <typename Other>
+    friend auto multiplied(const Field a, const Other b, const float correlation) {
+        return a.then([=](const auto level, const auto at) { return multiplied(level, b(at), correlation); });
+    }
+
+    template <typename Other>
     friend auto min(const Field a, const Other b) {
         return a.then([=](const auto level, const auto at) { return min(level, valued(b, at)); });
     }
@@ -611,7 +714,7 @@ static inline auto valued(const Field<Body> field, const At at) {
 
 static inline auto smooth_step(const float low, const float high) -> Profile<Step_shape> { return {{low, high}}; }
 
-static inline auto wave_form(const float rise, const float hold, const float fall) -> Profile<Wave_shape> { return {{rise, hold, fall}}; }
+static inline auto wave_form(const float rise, const float hold, const float fall) -> Repeated<Profile<Wave_shape>> { return {{{rise, hold, fall}}}; }
 
 template <typename Body>
 static inline auto curl(const Field<Body> potential) {

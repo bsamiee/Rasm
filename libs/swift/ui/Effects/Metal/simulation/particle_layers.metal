@@ -4,7 +4,8 @@
 #include "graphics/effects/particles.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/numerics/morton.h"
+#include "graphics/shading/random/sequences.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/viewport/view.h"
 #include "particle_flow.h"
@@ -56,8 +57,8 @@ static inline auto image_particle_uv(const uint slot, const uint2 lattice) -> fl
 static inline auto image_position_key(const float2 position) -> uint { return 1U + morton_code(uint2(metal::saturate(position) * float(metal::numeric_limits<ushort>::max() >> 1U))); }
 
 static inline auto image_luminance_key(const float4 color) -> uint {
-    const float luminance = straight_luma(color);
-    const uint word = as_type<uint>(metal::isfinite(luminance) ? luminance : 0.0F);
+    const float light = luminance(color);
+    const uint word = as_type<uint>(metal::isfinite(light) ? light : 0.0F);
     const uint ordered = word ^ ((word & 0x80000000U) == 0U ? 0x80000000U : ~0U);
     return metal::max(1U, ordered >> 1U);
 }
@@ -217,7 +218,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         const float2 viewport = bounds.viewport;
         const float side = metal::min(viewport.x, viewport.y);
         const float2 half_extent = 0.5F * viewport / side;
-        const float rank = unit_draws(pcg(uint3(index, settings.y, phase))).x;
+        const float rank = unit_draws(index, settings.y, phase).x;
         const int level = metal::min(int(-0.5F * metal::fast::log2(rank)), int(elements.levels) - 1);
         const Scatter_lattice lattice = scatter_lattice(elements, level);
         const float2 minimum = metal::ceil((-half_extent - lattice.origin) / lattice.cell - 0.5F);
@@ -313,13 +314,12 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
         strand.set_vertex(corner + edge, Layer_particle{metal::fma(reach, float4(outward), section.clip), float2(outward, shade), color, layout.softness});
     });
     const bool drawn = lane > 0U && lane <= ribbon_segments && linked && (finite & next_finite) != 0U;
-    const uint rank = metal::simd_prefix_exclusive_sum(uint(drawn));
-    const uint total = metal::simd_sum(uint(drawn));
+    const Ranked<uint> quads = simd_ranked(uint(drawn));
     each(Steps<6U>(drawn ? 6U : 0U), [&](const uint index) {
         constexpr metal::array<uint, 6> corners{0U, 1U, 2U, 2U, 1U, 3U};
-        strand.set_index(6U * rank + index, uchar(corner + corners[index]));
+        strand.set_index(6U * quads.before + index, uchar(corner + corners[index]));
     });
-    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { strand.set_primitive_count(2U * total); });
+    each(Steps<1U>(uint(metal::simd_is_first())), [&](const uint) { strand.set_primitive_count(2U * quads.total); });
 }
 
 [[fragment]] auto curl_ribbons_ink(const Layer_particle in [[stage_in]]) -> half4 { return particle_ink(in, metal::abs(in.local.x)); }

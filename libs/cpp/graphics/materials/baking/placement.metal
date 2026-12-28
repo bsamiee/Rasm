@@ -1,6 +1,11 @@
 #include "graphics/imaging/relief/domain.h"
+#include "graphics/imaging/relief/regions.h"
+#include "graphics/materials/layouts/drawn.h"
+#include "graphics/materials/layouts/unit_list.h"
 #include "graphics/materials/program.h"
 #include "graphics/materials/stage.h"
+#include "graphics/shading/fields/paths.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
@@ -15,36 +20,61 @@
     metal::texture2d<float, metal::access::read> relief [[texture(2)]],
     metal::texture2d<float, metal::access::read> distances [[texture(3)]],
     metal::texture2d<uint, metal::access::read> units [[texture(4)]],
-    metal::texture2d<float, metal::access::read> cuts [[texture(5)]],
-    metal::texture2d<float, metal::access::read> lifts [[texture(6)]],
-    metal::texture2d<float, metal::access::read> mesh [[texture(7)]],
+    metal::texture2d<float, metal::access::read> mesh [[texture(5)]],
     constant Material_region& region [[buffer(2)]],
-    device Surface_state* after [[buffer(4)]]) {
+    constant Region_stock* stock [[buffer(3)]],
+    device Surface_state* after [[buffer(4)]],
+    const device material_set_unit* rows [[buffer(5)]],
+    const device field_tree* outlines [[buffer(6)]]) {
     const Bake_pixel texel{region};
-    const material_placement placement = region.placement;
-    const uint2 extent = extent_of(region);
-    const uint2 raster = texel.pixel % extent;
-    const float2 period = placement.texel * metal::select(float2(0.0F), float2(extent), wraps(region.domain, metal_wrap_mode_code_periodic));
+    const uint2 raster = texel.pixel % extent_of(region);
     const auto stated = [&] {
         return region.footprint > 0.0F ? planar(positions.read(texel.pixel).xyz, region.footprint)
                                        : surface_steps(positions, texel.pixel, positions.read(texel.pixel), same_chart(charts, texel.pixel));
     };
-    const auto flat = [&] { return planar(float3(shading::sample_position(continued_pixel(region, texel.pixel)) * placement.texel, 0.0F), placement.texel); };
+    const auto flat = [&] { return planar(float3(shading::sample_position(continued_pixel(region, texel.pixel)) * region.texel, 0.0F), region.texel); };
     const auto rise = [&] { return image_duals(relief, region.domain, shading::sample_position(raster))[0]; };
     const float3 shape = read_or(mesh, raster, float4(0.0F, 0.0F, 1.0F, 0.0F)).xyz;
     const Surface_surroundings around{.sky = float3(0.0F, 0.0F, 1.0F), .visibility = Dual<2>(shape.z), .shapes = {{{float2(0.0F), shape.xy}}}};
-    const Surface_state bare = unformed(placed(metal::is_null_texture(positions) ? flat() : stated(), placement), around, period);
+    const Surface_location place = placed(metal::is_null_texture(positions) ? flat() : stated(), region);
+    const Pattern_period period = period_of(region);
+    const Surface_state bare = unformed(place, around, period).with<&Surface_state::object>(Surface_object{region.object, region.instance, region.face});
     const Surface_state risen = metal::is_null_texture(relief) ? bare : bare.raised(rise());
     const auto drawn = [&] {
-        const float2 texel_size(region.domain.texel_size);
-        const float4 edge = distances.read(raster);
-        const uint unit = units.read(raster).y;
-        const float4 lift = lifts.read(raster);
-        const auto laid = [&] {
-            const auto cut = surface_steps(cuts, raster, cuts.read(raster), same_chart(units, raster));
-            return risen.with<&Surface_state::stock, &Surface_state::element>(placed(cut, placement), unit).raised(Dual<2>(lift.x, lift.yz * texel_size));
+        const bool pictured = outlines == nullptr;
+        const Surface_location own = pictured ? planar(float3(shading::sample_position(raster) * region.texel, 0.0F), region.texel) : place;
+        const auto texels = [&]() -> Drawn_edge {
+            const float4 edge = distances.read(raster);
+            const uint4 entry = units.read(raster);
+            return {
+                Dual<2>(metal::clamp(edge.x, -FLT_MAX, FLT_MAX), edge.yz * float2(region.domain.texel_size)),
+                entry.x != 0U ? entry.x : uint(field_none),
+                raster_up(float3(float2(as_type<int2>(entry.yz)) * float2(region.extent.x, region.extent.y) * region.texel, 0.0F)).xy
+            };
         };
-        return (unit != 0U ? laid() : risen).with<&Surface_state::edge>(Dual<2>(metal::clamp(edge.x, -FLT_MAX, FLT_MAX), edge.yz * texel_size));
+        const auto outline = [&] {
+            const auto side = [&](const float3 step) { return raster_up(rotated(region.turn, step)).xy; };
+            const metal::float2x2 repeat(side(float3(period.length.x, 0.0F, 0.0F)), side(float3(0.0F, period.length.y, 0.0F)));
+            return Drawn_outlines{outlines, raster_up(float3(region.origin)).xy, repeat}.at(own);
+        };
+        const Drawn_edge edge = pictured ? texels() : outline();
+        const auto laid = [&] {
+            const material_set_unit row = rows[edge.unit];
+            const Drawn_unit unit = Drawn_unit::of(row, *stock, own, edge.copy);
+            return risen.with<&Surface_state::stock, &Surface_state::element>(pictured ? placed(unit.stock, region) : unit.stock, uint(row.element)).raised(unit.lift);
+        };
+        return (edge.unit != field_none ? laid() : risen).with<&Surface_state::edge>(edge.distance);
     };
-    after[texel.index] = metal::is_null_texture(distances) ? risen : drawn();
+    after[texel.index] = stock == nullptr ? risen : drawn();
+}
+
+[[kernel]] void material_region_units(const device Region* found [[buffer(0)]], device material_set_unit* units [[buffer(3)]]) {
+    const uint entry = grid_index().x;
+    const Region own = found[entry];
+    material_set_unit unit{};
+    unit.middle = packed_float2(raster_up(float3(float2(own.centroid), 0.0F)).xy);
+    unit.along = packed_float2(raster_up(float3(float2(own.axis), 0.0F)).xy);
+    unit.size = packed_float2(2.0F * float2(own.half_extent));
+    unit.element = own.key + 1U;
+    units[entry] = unit;
 }

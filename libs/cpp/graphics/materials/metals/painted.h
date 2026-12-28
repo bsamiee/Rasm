@@ -32,7 +32,7 @@ typedef struct ROLE(substance, 0.2F) material_painted_metal {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] inline auto material_painted_metal::operator()(const Surface_state substrate) const -> Surface_state {
-    const float elapsed = failure.sites.speed > 0.0F && (failure.sites.spacing > 0.0F || edge_delay > 0.0F) ? age : 0.0F;
+    const float elapsed = failure.active() || metal::min(failure.sites.speed, edge_delay) > 0.0F ? age : 0.0F;
     const float primer_age = paint.primer.film.thickness > 0.0F ? elapsed * primer : elapsed;
     const float bare_metal_age = metal::min(primer_age, elapsed * bare);
     const Surface_state bare_surface = substrate >> metal;
@@ -50,8 +50,8 @@ typedef struct ROLE(substance, 0.2F) material_painted_metal {
     };
     const Surface_state coated = opened.covered.value > 0.0F ? weathered() : sealed;
     const float reach = saturating_growth(max(opened.depth + opened.radius, 0.0F), corrosion.system.bleed).value;
-    const Dual<2> rust_stain = opened.beyond(reach) * (1.0F - opened.covered) * corrosion.system.stain;
-    return leaks.over(stained(coated, corrosion.system.outer.matter, rust_stain), bare_surface, failure, bare_metal_age);
+    const Dual<2> halo = opened.beyond(reach) * (1.0F - opened.covered) * corrosion.spilled(corrosion.air(bare_surface), bare_metal_age);
+    return leaks.over(corrosion.stained(coated, halo), bare_surface, failure, bare_metal_age);
 }
 
 #endif

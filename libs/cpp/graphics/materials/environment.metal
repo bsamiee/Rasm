@@ -34,7 +34,7 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
         const float2 offset = map_reach * ((float2(tap % (2U * map_taps), tap / (2U * map_taps)) + 0.5F) / float(map_taps) - 1.0F);
         const float2 beside = 1.0F - metal::abs(offset) / map_reach;
         const float3 light = metal::max(radiance(octahedral_direction(octahedral_wrapped((sample_position(texel) + offset) / size))), 0.0F);
-        return sum + float4(float(metal::all(metal::abs(offset) < 0.5F)) * light, beside.x * beside.y * rec709_luma(light) / (map_reach * map_reach));
+        return sum + float4(float(metal::all(metal::abs(offset) < 0.5F)) * light, beside.x * beside.y * luminance(light) / (map_reach * map_reach));
     }) / center_weight;
 }
 
@@ -42,7 +42,7 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void environment_map(
+[[kernel]] void material_environment_map(
     metal::texture2d<float, metal::access::write> map [[texture(0)]], const metal::texture2d<float, metal::access::sample> panorama [[texture(1)]], constant metal_studio& studio [[buffer(0)]]) {
     constexpr metal::sampler around(metal::filter::linear, metal::s_address::repeat, metal::t_address::clamp_to_edge);
     const float tap = metal::sqrt(4.0F * M_PI_F) * map_reach / float(map_taps * map.get_width());
@@ -58,7 +58,8 @@ auto integrate_environment_texel(const uint2 texel, const float2 size, const Rad
     map.write(integrate_environment_texel(texel, float2(texture_extent(map)), seen), texel);
 }
 
-[[kernel]] void environment_filter(metal::texture2d<float, metal::access::write> filtered [[texture(0)]], constant metal_environment& source [[buffer(0)]], constant uint2& level [[buffer(1)]]) {
+[[kernel]] void material_environment_filter(
+    metal::texture2d<float, metal::access::write> filtered [[texture(0)]], constant metal_environment& source [[buffer(0)]], constant uint2& level [[buffer(1)]]) {
     constexpr uint taps = 256U;
     constexpr float3 view(0.0F, 0.0F, 1.0F);
     const Environment environment{source};

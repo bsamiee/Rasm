@@ -35,7 +35,7 @@ internal static class ProceduralKernels {
             Enhancement filter => Enhancements.Encode(filter, generated.Extent),
             Reprojection projected => Reprojections.Encode(projected, generated.Extent),
             Finishing finishing => EffectKernels.Encode(finishing, generated.Extent),
-            Drafting drawing => EffectKernels.Encode(drawing),
+            Drafting drawing => EffectKernels.Encode(drawing, generated.Extent),
             ProceduralField.AirTable table => Atmospheres.Encode(table),
             ProceduralField.ClearSky sky => Atmospheres.Encode(sky, generated.Extent),
             ProceduralField.CloudDeck clouds => Atmospheres.Encode(clouds, generated.Extent),
@@ -191,15 +191,15 @@ internal static class ProceduralKernels {
                 from noise in layer.Source.Parameters(layer.Time)
                 from bend in layer.Warp is 0f ? default(metal_noise_source_parameters) : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time)
                 let vortex = layer.Vortex.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) })
-                select (Work)new Work.Kernel(Parameters.Of(bind => new density_picture {
-                    paint = new density_transfer {
+                select (Work)new Work.Kernel(Parameters.Of(bind => new imaging_density_picture {
+                    paint = new imaging_density_transfer {
                         colors = bind(ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer)),
                         glow = layer.Glow.Map(ramp => bind(ColorKernels.Table(ramp.Samples.AsSpan(), layer.Encoding.Transfer))).IfNone(default(metal_table_texture)),
                         extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, toward = new Vector3(layer.Lighting, 0f), shadow = layer.Shadow,
                         lit = layer.Lit, risen = layer.Risen, level = layer.Level,
                     },
                     cover = new metal_varying_parameters { value = 1f, least = 1f },
-                    matter = new noise_density {
+                    matter = new imaging_noise_density {
                         noise = noise, bend = bend, seed = layer.Seed.Parameters(), bend_reach = layer.Warp,
                         vortex_radius = vortex.Radius, vortex_twist = (float)vortex.Twist.Revolutions, vortex_tunnel = vortex.Tunnel, vortex_turns = vortex.Turns(layer.Time),
                         vortex_arms = (uint)vortex.Arms,
@@ -257,47 +257,121 @@ internal static class ProceduralKernels {
                 }, [new Picture.Kernel(new PixelKernel<Bolt_path>(bolt.Parameters()), [], paths)], taps: (long)paths.Width * paths.Height),
             ProceduralField.DamagedSignal signal => new Work.Kernel(
                 Parameters.Of(bind => signal.Parameters(Scattering(signal.Blocks, plane => bind(plane)))).Called("imaging_glitch", taps: signal.Blocks.Cells + 3L * (long)Glitch_limit.smear), [signal.Codes]),
-            ProceduralField.VideoReception video => Received(video, generated.Extent),
-            ProceduralField.DisplayResponse cells => Kernel(Media(cells.Response, "display_respond", 256L), [cells.Picture, .. cells.Prior.ToSeq()]),
+            ProceduralField.VideoReception video => Received(video),
+            ProceduralField.DisplayResponse cells => Kernel(Media(cells.Response, "imaging_display_respond", 256L), [cells.Picture, .. cells.Prior.ToSeq()]),
+            ProceduralField.DisplayWear worn => Kernel(Media(worn.Screen, "imaging_display_wear", 4L) with { Companion = Bytes(worn.Wear) }, [worn.Picture, .. worn.Prior.ToSeq()]),
             ProceduralField.DisplayFace display => Displayed(display, generated.Extent),
         })
         .Map(work => work is Work.Kernel kernel ? kernel with { Extent = Some(generated.Extent) } : work);
 
-    private static PixelKernel Media<T>(T record, string entry, long taps) where T : unmanaged
-        => new(typeof(ProceduralKernels).Assembly, entry, taps, MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray());
+    private static byte[] Bytes<T>(T record) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray();
 
-    private static Picture Staged<T>(T record, Picture read, PixelExtent extent, params Seq<(string Entry, long Taps)> stages) where T : unmanaged
-        => stages.Fold(read, (held, stage) => new Picture.Kernel(Media(record, stage.Entry, stage.Taps), [held], extent));
+    private static PixelKernel Media<T>(T record, string entry, long taps) where T : unmanaged => new(typeof(ProceduralKernels).Assembly, entry, taps, Bytes(record));
 
     private static Fin<Work> Displayed(ProceduralField.DisplayFace display, PixelExtent extent) {
-        Display_face face = display.Machine.Screen.face;
-        return from size in face.Halo()
-               let halo = Staged(face, new Picture.Generated(size, new ProceduralField.DisplayResponse(display.Picture)), size, ("display_halo_across", 64L), ("display_halo_down", 64L))
+        Display_screen screen = display.Machine.Screen;
+        Display_wall wall = screen.wall;
+        (int columns, int rows) = wall.repeated is 0u ? (int.Max(1, (int)wall.columns), int.Max(1, (int)wall.rows)) : (1, 1);
+        return from size in (screen.face with { size = new Vector2(screen.face.size.X * columns, screen.face.size.Y * rows) }).Halo()
+               let reduced = (Picture)new Picture.Generated(size, new ProceduralField.DisplayResponse(display.Picture))
+               let halo = Seq(0u, 1u).Fold(reduced, (held, axis) => new Picture.Kernel(
+                   Media(screen, "imaging_display_halo", 64L) with { Constants = [((int)MediaTypes.display_constant_halo_axis, axis)] }, [held], size))
                from shown in display.Machine switch {
-                   DisplayMachine.Tube { Set: var tube } => PixelExtent.Validated(extent.Width, int.CreateSaturating(2L * tube.lines))
-                       .Map(beams => Viewed(tube, "tube_face", 24L, halo, picture => Staged(tube, picture, beams, ("tube_beam", 24L)))),
-                   DisplayMachine.Panel { Set: var panel } => Viewed(panel, "panel_face", 4L * long.Max(panel.screen.layout.count, 1L), halo, identity),
+                   DisplayMachine.Tube { Set: var tube } =>
+                       from beams in PixelExtent.Validated(extent.Width, int.CreateSaturating(2L * tube.lines * rows))
+                       from loads in PixelExtent.Validated(columns, size.Height)
+                       from line in PixelExtent.Validated(1, (size.Height + rows - 1) / rows)
+                       from lanes in PixelExtent.Validated((int)MediaTypes.display_supply_lanes, 1)
+                       let load = new Picture.Kernel(Media(tube, "imaging_tube_supply", 16L * size.Height) with { Block = Some(line), Group = Some(lanes) }, [reduced], loads)
+                       select Viewed(tube, "imaging_tube_face", 24L, [halo, load], picture => new Picture.Kernel(Media(tube, "imaging_tube_beam", 24L), [picture, load], beams)),
+                   DisplayMachine.Panel { Set: var panel } =>
+                       from lit in Picture.Table([Vector4.One])
+                       from zones in panel.backlight is { columns: > 0u, rows: > 0u } light
+                           ? PixelExtent.Validated((int)light.columns, (int)light.rows).Map(Picture (PixelExtent cells) => new Picture.Kernel(KernelPrograms.Unary("imaging_panel_zones", 256L), [reduced], cells))
+                           : Fin.Succ(lit)
+                       select Viewed(panel, "imaging_panel_face", 4L * long.Max(panel.screen.layout.count, 1L), [halo, zones], identity, Some(lit)),
                }
                select shown;
 
-        Work Viewed<T>(T machine, string entry, long taps, Picture halo, Func<Picture, Picture> plane) where T : unmanaged
-            => new Work.Kernel(Parameters.Of(machine).Called(entry, taps) with { Companion = Parameters.Of(display.View).Bytes }, [plane(display.Picture), halo, .. display.Prior.Map(plane).ToSeq()]);
+        Work Viewed<T>(T machine, string entry, long taps, Seq<Picture> beside, Func<Picture, Picture> plane, Option<Picture> wallPaint = default) where T : unmanaged {
+            Picture light = plane(display.Picture);
+            return new Work.Kernel(Parameters.Of(machine).Called(entry, taps) with { Companion = Parameters.Of(display.View).Bytes },
+                [light, .. beside, display.Prior.Map(plane).IfNone(light), display.Dose.IfNone(KernelPrograms.Clear), .. wallPaint.Map(paint => display.Wall.IfNone(paint)).ToSeq(), .. display.Tile.ToSeq()]);
+        }
     }
 
-    private static Fin<Work> Received(ProceduralField.VideoReception video, PixelExtent extent) {
+    private sealed record SignalStage(string Entry, Video_wiring Wiring, long Taps, byte[] Record, Video_drive Drive = Video_drive.none, bool Whole = false);
+
+    private static Fin<Work> Received(ProceduralField.VideoReception video) {
         Video_path path = video.Path;
-        return from line in PixelExtent.Validated(extent.Width, 1)
-               from lanes in PixelExtent.Validated((int)MediaTypes.video_phase_lanes, 1)
-               from copies in Fault.Unless(video.Copies >= 0, ImagingReason.Range, video.Copies).Map(_ => path.tape.deviation > 0f ? video.Copies : 0)
-               let scanned = video.Following.Map<Picture>(following => new Picture.Kernel(Media(path, "video_scan_fields", 4L), [video.Picture, following], extent))
-                   .IfNone(() => Staged(path, video.Picture, extent, ("video_scan", 4L)))
-               let copied = toSeq(Range(0, copies)).Fold(scanned, (signal, copy) =>
-                   Staged(path with { generation = path.generation + (uint)copy }, signal, extent, ("tape_record", 32L), ("tape_play", 160L)))
-               let modulated = path is { standard.carrier.system: Video_color_system.secam, wiring: not Video_wiring.component }
-                   ? new Picture.Kernel(Media(path, "video_phase", extent.Width) with { Block = Some(line), Group = Some(lanes) }, [copied], extent)
-                   : copied
-               select (Work)Kernel(Media(path, "video_synchronize", 16L),
-                   [Staged(path, modulated, extent, ("video_encode", 96L), ("video_transmit", 24L), ("video_demodulate", 64L), ("video_decode", 64L))]);
+        Seq<Video_link> links = toSeq(((ReadOnlySpan<Video_link>)path.links).ToArray()).Bind(static link => toSeq(Enumerable.Repeat(link, (int)link.copies))).Strict();
+        uint frame = unchecked((uint)(long)double.Floor(double.Max(path.seconds, 0d) / ((double)path.standard.raster.line * path.standard.raster.lines)));
+        (Seq<SignalStage> route, Video_wiring wiring) = links.Fold((Stages: Seq<SignalStage>(), Wiring: Video_wiring.component), (held, link) => (
+            held.Stages + Rewired(path.receiver.decoder, held.Wiring, link.channel.wiring) + Crossing(link) + (link.tape.deviation > 0f ? Copying(link) : []),
+            link.tape.deviation > 0f ? Video_wiring.component : link.channel.wiring));
+        Video_wiring last = links.Last.Map(static link => link.channel.wiring).IfNone(Video_wiring.component);
+        Seq<SignalStage> stages = (route + Rewired(path.receiver.decoder, wiring, last) + Rewired(path.receiver.decoder, last, Video_wiring.component)).Strict();
+        return from signal in path.Signal
+               from line in PixelExtent.Validated(signal.Width, 1)
+               from phaseLanes in PixelExtent.Validated((int)MediaTypes.video_phase_lanes, 1)
+               from lanes in PixelExtent.Validated((int)MediaTypes.video_lanes, 1)
+               from pair in PixelExtent.Validated(2, 1)
+               from pulses in PixelExtent.Validated(2, signal.Height)
+               from timing in PixelExtent.Validated(3, signal.Height)
+               from one in PixelExtent.Validated(1, 1)
+               let source = Scanned(path.camera, [video.Picture, .. video.Following.ToSeq()], signal)
+               let received = stages.Map(static (stage, index) => (Stage: stage, Place: (uint)index + 1u)).Fold(source, (held, row) => new Picture.Kernel(
+                   Media(Sent(row.Stage.Wiring, row.Place), row.Stage.Entry, row.Stage.Taps) with {
+                       Companion = row.Stage.Record,
+                       Block = Some(row.Stage.Whole ? line : lanes),
+                       Group = Some(row.Stage.Whole ? phaseLanes : lanes),
+                   }, [held, .. Driving(row.Stage.Drive, signal).ToSeq()], signal))
+               let measured = new Picture.Kernel(Media(Sent(last, 0u), "imaging_video_measure", 2048L) with { Block = Some(pair), Group = Some(lanes) }, [received], pulses)
+               let locked = new Picture.Kernel(
+                   Media(Sent(last, 0u), "imaging_video_lock", 8L * signal.Height) with { Companion = Bytes(path.receiver), Block = Some(timing), Group = Some(one) }, [measured], timing)
+               select (Work)Kernel(Media(Sent(last, 0u), "imaging_video_sweep", 8L) with { Companion = Bytes(path.receiver) }, [received, locked]);
+
+        Video_signal Sent(Video_wiring wires, uint place) => new() { standard = path.standard, wiring = wires, frame = frame, place = place, seed = path.seed };
+
+        Picture Scanned(Video_camera camera, Seq<Picture> pictures, PixelExtent signal)
+            => new Picture.Kernel(Media(Sent(Video_wiring.component, 0u), "imaging_video_scan", 16L) with { Companion = Bytes(camera) }, pictures, signal);
+
+        Option<Picture> Driving(Video_drive drive, PixelExtent signal)
+            => (drive switch {
+                Video_drive.none => None,
+                Video_drive.shown => video.Shown,
+                Video_drive.first or Video_drive.second or Video_drive.third or Video_drive.fourth => video.Drives.At((int)(drive - Video_drive.first)),
+            }).Map(picture => Scanned(default, [picture], signal));
+
+        Seq<SignalStage> Rewired(Video_decoder decoder, Video_wiring before, Video_wiring after)
+            => (before == after, before, after) switch {
+                (true, _, _) => [],
+                (_, Video_wiring.component, _) => Encoded(after),
+                (_, _, Video_wiring.component) => Decoded(decoder, before),
+                _ => Decoded(decoder, before) + Encoded(after),
+            };
+
+        Seq<SignalStage> Encoded(Video_wiring wires)
+            => path.standard.carrier.system is Video_color_system.secam
+                ? [new("imaging_video_phase", wires, 32L, [], Whole: true), new("imaging_video_encode", wires, 64L, [])]
+                : [new("imaging_video_encode", wires, 64L, [])];
+
+        static Seq<SignalStage> Decoded(Video_decoder decoder, Video_wiring wires)
+            => [new("imaging_video_demodulate", wires, 96L, Bytes(decoder)), new("imaging_video_decode", wires, 96L, Bytes(decoder))];
+
+        static Seq<SignalStage> Crossing(Video_link link)
+            => (Bends(link.patch) ? Seq(new SignalStage("imaging_video_patch", link.channel.wiring, 32L, Bytes(link.patch), link.drive)) : [])
+                + (Disturbs(link.channel) ? Seq(new SignalStage("imaging_video_transmit", link.channel.wiring, 48L, Bytes(link.channel))) : []);
+
+        Seq<SignalStage> Copying(Video_link link)
+            => Rewired(link.tape.input, link.channel.wiring, Video_wiring.component)
+                + Seq(new SignalStage("imaging_tape_record", Video_wiring.component, 96L, Bytes(link.tape), link.drive), new SignalStage("imaging_tape_play", Video_wiring.component, 192L, Bytes(link.tape), link.drive));
+
+        static bool Bends(Video_patch patch)
+            => (patch.gain, patch.bias, patch.fold, patch.smear, patch.oscillator, patch.mix, patch.product, patch.key_width, patch.pull) is not (0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f);
+
+        static bool Disturbs(Video_channel channel)
+            => (channel.loss, channel.carrier_noise, channel.noise, channel.bandwidth, channel.echo, channel.beat, channel.hum) is not (0f, 0f, 0f, 0f, 0f, 0f, 0f);
     }
 
     private static Work Selected(Picture input, Seq<Parameters> terms)

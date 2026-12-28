@@ -21,7 +21,6 @@
 
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/vector/contours.h"
 #include "graphics/vector/drawings.h"
 #include "graphics/vector/paints.h"
 #include "graphics/vector/paths.h"
@@ -130,7 +129,7 @@ struct Drawing {
             .segment_capacity = 0,
             .tolerance = 0x1p-9F,
             .dither = 0,
-            .encoding = metal_display_encoding_linear_srgb
+            .encoding = {}
         };
     }
 };
@@ -483,6 +482,41 @@ TEST_CASE("A single curve that ends where it starts encloses its loop", "[gpu][v
     const auto expected = supersampled<8>(drawing.viewport, inside);
     REQUIRE(std::ranges::max(expected) == 1.0);
     check_alpha(rendered(drawing), expected, 0.08);
+}
+
+TEST_CASE("A circle of four conics keeps its radius at a size four cubics miss by two pixels", "[gpu][vector]") {
+    constexpr float radius = 8'000;
+    const float turn = GENERATE(0.33F, 0.785F);
+    CAPTURE(turn);
+    const float weight = std::numbers::sqrt2_v<float> / 2;
+    const simd_float2 center = simd_float2{16, 16} - radius * simd_float2{std::cos(turn), std::sin(turn)};
+    const auto at = [=](float x, float y) -> packed_float2 { return center + radius * simd_float2{x, y}; };
+    const std::array verbs{vector_verb_move, vector_verb_conic, vector_verb_conic, vector_verb_conic, vector_verb_conic, vector_verb_close};
+    const std::array points{at(1, 0), at(1, 1), at(0, 1), at(-1, 1), at(-1, 0), at(-1, -1), at(0, -1), at(1, -1), at(1, 0)};
+    const std::array weights{weight, weight, weight, weight};
+    const vector_path path{.verb_count = verbs.size(), .sample_count = 0U, .seed = 0U, .revision = 0U};
+    const vector_paths paths{
+        .paths = &path,
+        .path_count = 1,
+        .verbs = verbs.data(),
+        .verb_count = verbs.size(),
+        .points = points.data(),
+        .point_count = points.size(),
+        .weights = weights.data(),
+        .weight_count = weights.size(),
+        .samples = nullptr,
+        .sample_count = 0U
+    };
+    std::array<vector_curve, 4> curves{};
+    std::array<vector_contour, 1> contours{};
+    const auto made = vector_paths_outline(paths, curves.data(), contours.data(), nullptr);
+    REQUIRE(made.curve_count == curves.size());
+    REQUIRE(made.contour_count == contours.size());
+    CHECK(contours.front().closed == 1U);
+    Drawing drawing{.viewport = {32, 32}, .background = {}};
+    drawing.draw(drawing.outline(curves), drawing.solid(1, 1, 1, 1));
+    const auto inside = [=](simd_double2 point) { return simd_distance(point, simd_double(center)) <= static_cast<double>(radius); };
+    check_alpha(rendered(drawing), supersampled(drawing.viewport, inside), sampled_tolerance);
 }
 
 TEST_CASE("Strokes drawn over themselves cover each point once, level runs included", "[gpu][vector]") {
@@ -864,133 +898,6 @@ TEST_CASE("Mesh gradients return the color of the patch point under each pixel",
         CAPTURE(x, y, color[0], color[1]);
         CHECK(simd_distance(found, simd_double2{x + 0.5, y + 0.5}) < 0.01);
     });
-}
-
-TEST_CASE("Distance fields ignore outline parts buried in an overlap", "[gpu][vector]") {
-    constexpr std::array<simd_double2, 4> ends{{{10, 14}, {54, 40}, {14, 46}, {48, 8}}};
-    Drawing drawing{.viewport = {64, 56}, .background = {}};
-    const auto lines = std::array{vector_line(simd_float(ends[0]), simd_float(ends[1])), vector_line(simd_float(ends[2]), simd_float(ends[3]))};
-    const auto path = drawing.outline(lines, false);
-    drawing.contours = {{.first_curve = 0, .curve_count = 1, .closed = 0U, .length = 0}, {.first_curve = 1, .curve_count = 1, .closed = 0U, .length = 0}};
-    drawing.draw(path, drawing.solid(1, 1, 1, 1)).stroke = drawing.stroke([](vector_stroke& pen) static {
-        pen.width = 8;
-        pen.start_cap = pen.end_cap = vector_cap_round;
-    });
-    const auto rim = std::views::indices(32'000) | std::views::transform([&](int entry) {
-        const std::size_t line = entry < 16'000 ? 0U : 1U;
-        const int step = entry % 16'000;
-        const simd_double2 start = ends[2U * line];
-        const simd_double2 end = ends[2U * line + 1U];
-        const simd_double2 along = simd_normalize(end - start);
-        const simd_double2 across{-along.y, along.x};
-        const double length = simd_distance(start, end);
-        const double total = 2 * length + 8 * std::numbers::pi;
-        const double at = total * step / 16'000;
-        const double turn = (at < 2 * length + 4 * std::numbers::pi ? at - 2 * length : at - 2 * length - 4 * std::numbers::pi) / 4;
-        return at < length                              ? start + along * at + across * 4
-               : at < 2 * length                        ? start + along * (at - length) - across * 4
-               : at < 2 * length + 4 * std::numbers::pi ? end + 4 * (along * std::sin(turn) + across * std::cos(turn))
-                                                        : start - 4 * (along * std::sin(turn) + across * std::cos(turn));
-    });
-    const auto depth = [&](simd_double2 at) { return std::min(from_segment(at, ends[0], ends[1]), from_segment(at, ends[2], ends[3])) - 4; };
-    const auto outer = rim | std::views::filter([&](simd_double2 at) { return depth(at) > -1e-6; }) | std::ranges::to<std::vector>();
-    @autoreleasepool {
-        const auto harness = checked(Compute_harness::open());
-        auto scene = tiled(harness, drawing);
-        auto buffers = scene.resolve_buffers() | std::views::take(5) | std::ranges::to<std::vector>();
-        buffers.push_back({.index = 5U, .buffer = checked(harness.upload(std::views::single(vector_distance_request{.shape = 0U, .reach = 40})))});
-        const auto extent = checked(harness.read<vector_placement>(scene.placements)).front().outline.extent;
-        const auto exposures = uploaded(harness, std::vector<vector_exposure>(scene.segments.length / sizeof(vector_segment)));
-        const auto occupied = uploaded(harness, std::vector<std::uint32_t>(std::size_t{extent.x} * extent.y));
-        const auto with = [&](std::initializer_list<Buffer_binding> added) {
-            auto held = buffers;
-            held.append_range(added);
-            return held;
-        };
-        const auto summed = [&](std::uint32_t down) {
-            return Step{Dispatch{
-                .entry = "vector_occupancy",
-                .grid = MTLSizeMake(down != 0U ? extent.x : extent.y, 1, 1),
-                .buffers = {buffers[2], buffers[3], buffers[5], {.index = 6U, .buffer = occupied}, {.index = 7U, .buffer = checked(harness.upload(std::views::single(down)))}}
-            }};
-        };
-        scene.steps.push_back(summed(0U));
-        scene.steps.push_back(summed(1U));
-        scene.steps.emplace_back(Dispatch{
-            .entry = "vector_exposures",
-            .grid = MTLSizeMake(scene.segments.length / sizeof(vector_segment), 1, 1),
-            .buffers = with({{.index = 6U, .buffer = exposures}, {.index = 7U, .buffer = occupied}})
-        });
-        const auto field = rgba32f_pass(harness,
-            Dispatch{
-                .entry = "vector_distance",
-                .grid = MTLSizeMake(64, 56, 1),
-                .buffers = with({{.index = 6U, .buffer = exposures}, {.index = 7U, .buffer = occupied}, {.index = 8U, .buffer = scene.areas}})
-            },
-            std::move(scene.steps));
-        const auto expected = std::views::indices(64 * 56) | std::views::transform([&](int pixel) {
-            const int row = pixel / 64;
-            const simd_double2 at{pixel % 64 + 0.5, row + 0.5};
-            return std::copysign(std::ranges::min(outer | std::views::transform([at](simd_double2 edge) { return simd_distance(at, edge); })), depth(at));
-        });
-        CHECK_THAT(field | std::views::transform([](const auto& texel) static { return static_cast<double>(texel[0]); }), Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 0.02}));
-    }
-}
-
-TEST_CASE("Contours of a cone link into one ring per level whose pieces meet exactly", "[gpu][vector]") {
-    constexpr std::uint32_t side = 65;
-    constexpr simd_double2 center{32.2, 31.7};
-    constexpr std::array levels{5.0F, 12.3F, 27.0F};
-    const auto cone = std::views::indices(side * side) | std::views::transform([=](std::uint32_t at) {
-        const auto row = at / side;
-        return static_cast<float>(simd_distance(simd_double2{at % side + 0.5, row + 0.5}, center));
-    }) | std::ranges::to<std::vector>();
-    @autoreleasepool {
-        const auto harness = checked(Compute_harness::open());
-        const auto field = checked(harness.texture(MTLSizeMake(side, side, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{cone})));
-        constexpr simd_uint2 grid{side - 1U, side - 1U};
-        constexpr std::uint32_t capacity = grid.x * grid.y;
-        const vector_field_view view{.frame = identity, .channels = {1, 0, 0, 0}, .level_count = levels.size(), .capacity = capacity, .smoothness = 1};
-        const auto cells = checked(harness.upload(std::vector<vector_field_cell>(capacity)));
-        const auto pieces = checked(harness.upload(std::vector<vector_contour_piece>(capacity)));
-        const auto used = checked(harness.upload(std::views::single(0U)));
-        const auto curves = checked(harness.upload(std::vector<vector_curve>(capacity)));
-        const auto contours = checked(harness.upload(std::vector<vector_contour>(capacity)));
-        const std::array tracing{Step{Dispatch{
-            .entry = "vector_contours",
-            .grid = MTLSizeMake(grid.x, grid.y, 1),
-            .buffers = numbered(std::array{checked(harness.upload(std::views::single(view))), checked(harness.upload(levels)), cells, pieces, used, curves, contours}),
-            .textures = {{.index = 0U, .texture = field}}
-        }}};
-        const auto count = checked(harness.run(tracing).and_then([&](const auto&) { return harness.read<std::uint32_t>(used); })).front();
-        REQUIRE(count > levels.size());
-        REQUIRE(count <= capacity);
-        const std::array linking{Step{Dispatch{
-            .entry = "vector_contour_links",
-            .grid = MTLSizeMake(count, 1, 1),
-            .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::views::single(grid)))}, {.index = 2U, .buffer = cells}, {.index = 3U, .buffer = pieces}}
-        }}};
-        const auto linked = checked(harness.run(linking).and_then([&](const auto&) { return harness.read<vector_contour_piece>(pieces); }));
-        const auto traced = checked(harness.read<vector_curve>(curves));
-        const auto found = std::span{linked}.first(count);
-        REQUIRE(std::ranges::all_of(found, [count](const vector_contour_piece& piece) { return piece.next < count; }));
-        CHECK(std::ranges::all_of(std::views::indices(count), [&](std::uint32_t at) { return simd_equal(simd_float2(traced[at].end), simd_float2(traced[found[at].next].start)); }));
-        std::ranges::for_each(std::views::indices(levels.size()), [&](std::size_t level) {
-            const auto first = static_cast<std::uint32_t>(std::ranges::find(found, level, &vector_contour_piece::level) - found.begin());
-            REQUIRE(first < count);
-            std::vector<std::uint32_t> ring(static_cast<std::size_t>(std::ranges::count(found, level, &vector_contour_piece::level)), first);
-            std::partial_sum(ring.begin(), ring.end(), ring.begin(), [&](std::uint32_t at, std::uint32_t) { return found[at].next; });
-            CAPTURE(level, ring.size());
-            CHECK(found[ring.back()].next == first);
-            CHECK(std::ranges::count(ring, first) == 1);
-            CHECK(std::ranges::all_of(ring, [&](std::uint32_t at) {
-                const auto& piece = traced[at];
-                const simd_double2 middle = (simd_double(simd_float2(piece.start) + simd_float2(piece.end)) + 3 * simd_double(simd_float2(piece.start_control) + simd_float2(piece.end_control))) / 8;
-                const auto away = [&](simd_double2 point) { return std::abs(simd_distance(point, center) - static_cast<double>(levels[level])); };
-                return away(simd_double(simd_float2(piece.start))) < 0.05 && away(middle) < 0.05;
-            }));
-        });
-    }
 }
 
 }

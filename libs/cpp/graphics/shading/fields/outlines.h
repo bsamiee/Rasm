@@ -62,7 +62,7 @@ struct Closed_outline {
     template <typename Inset>
     auto corner(const Surface_location at, const uint count, const Inset inset) const -> Outline_corner;
 
-    auto corner(const Surface_location at, const uint count) const -> Outline_corner {
+    [[gnu::always_inline]] auto corner(const Surface_location at, const uint count) const -> Outline_corner {
         return corner(at, count, [](const Dual_vector<2, 2>) { return Dual<2>(); });
     }
 };
@@ -204,7 +204,7 @@ inline auto Closed_outline::side() const -> Outline_side {
 }
 
 template <typename Inset>
-inline auto Closed_outline::corner(const Surface_location at, const uint count, const Inset inset) const -> Outline_corner {
+[[gnu::always_inline]] inline auto Closed_outline::corner(const Surface_location at, const uint count, const Inset inset) const -> Outline_corner {
     const Dual<2> turn = first.turning(at);
     const Dual<2> shift = inset(varying_direction(first.normal, turn));
     const float ahead = (first.index + 1U) % count == second.index ? 1.0F : (second.index + 1U) % count == first.index ? -1.0F : 0.0F;

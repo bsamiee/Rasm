@@ -40,7 +40,7 @@
             { "stage": "material_mail", "base": "riveted" },
             { "stage": "material_alloy", "base": "chromium" },
             { "stage": "material_finish", "base": "scuffed" },
-            { "stage": "material_tarnish", "base": "straw", "thickness": 4e-8 },
+            { "stage": "material_tarnish", "base": "straw", "thickness": 0.04 },
             { "stage": "material_corrosion", "base": "flash_rust", "age": 0.02 }
         ]
     },
@@ -90,7 +90,7 @@
         "title": "Battered Nickel_Substance",
         "width": 1.0,
         "formed": [
-            { "stage": "material_dents", "base": "battered" },
+            { "stage": "material_marks", "base": "battered" },
             { "stage": "material_alloy", "base": "nickel" },
             { "stage": "material_finish", "base": "grit_blasted" }
         ]
@@ -102,7 +102,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "gold" },
             { "stage": "material_finish", "base": "mirror" },
-            { "stage": "material_crumpling", "base": "foil" }
+            { "stage": "material_folding", "base": "foil" }
         ]
     },
     {
@@ -132,7 +132,7 @@
         "formed": [
             { "stage": "material_stamping", "base": "teardrop" },
             { "stage": "material_painted_metal", "base": "weathered_steel" },
-            { "stage": "material_dust", "base": "household" }
+            { "stage": "material_dust", "base": "household", "up": [0.0, 0.0, 1.0] }
         ]
     },
     { "name": "substance-random-brushed-titanium", "title": "Random Brushed Titanium_Substance", "width": 1.0, "formed": [{ "stage": "material_metal", "base": "angel_hair_titanium" }] }

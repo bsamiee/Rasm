@@ -3,21 +3,41 @@
 #include "fibers.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/rows.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct ROLE(finish, 0.05F) material_hairs {
-    material_strands strands MEANING("Loose fibers over the cloth");
-    material_fiber fiber;
-    packed_float3 color COLOR("Color of a loose fiber, linear Rec.709");
-    float paling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that color against the color of the cloth under it");
-    float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the farthest loose fiber stands at") USUAL(0.0F, 0.002F);
-    float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the cloth under fibers too fine to see one by one") USUAL(0.0F, 0.4F);
-    float lie PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How flat those fibers lie, upright at 0") USUAL(0.3F, 0.8F);
-    float curl PARAMETER(parameter_unit_per_meter, 0.0F, 10000.0F, "Curvature a loose fiber winds through along its length") USUAL(300.0F, 2000.0F);
+typedef struct material_hair_section {
+    packed_float3 color COLOR("Color of this length of a hair, linear Rec.709");
+    float end PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place along the hair where the next color takes over, the last one running on to the tip");
+} material_hair_section;
+
+ROWS(material_hair_section);
+
+typedef struct material_hair_color {
+    material_hair_section_rows sections MEANING("Colors along a hair from root to tip, white where none is named");
+    float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Length over which one color gives way to the next, over the length of the hair") USUAL(0.03F, 0.3F);
+    packed_float3 white COLOR("Color of a hair that grew without pigment, linear Rec.709");
+    float grizzle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the hairs that grew without pigment, as in a silver fox or a roan horse");
+    float shade PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of the logarithm of tone between hairs") USUAL(0.05F, 0.4F);
 #ifdef __METAL_VERSION__
-    template <uint Candidates = material_strand_tooled>
+    auto operator()(float place, float stretch, uint hair, float seen) const -> float3;
+#endif
+} material_hair_color;
+
+typedef struct ROLE(finish, 0.05F) material_hairs {
+    material_strands strands MEANING("Loose hairs, by length, width, curl and number");
+    material_fiber fiber;
+    material_hair_color color;
+    float shorn PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its length that shears took off a hair, its root colors staying");
+    float paling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that color against the color of what the hairs lie on");
+    float lift PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height the farthest loose hair stands at") USUAL(0.0F, 0.002F);
+    float fuzz PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground under hairs too fine to see one by one") USUAL(0.0F, 0.4F);
+    float lie PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How flat those hairs lie, upright at 0") USUAL(0.3F, 0.8F);
+#ifdef __METAL_VERSION__
+    template <uint Visits = material_strand_visits>
     auto brushed(const Surface_state held, const Dual<2> opacity) const -> struct Cloth_layer;
 #endif
     STAGE
@@ -26,27 +46,63 @@ typedef struct ROLE(finish, 0.05F) material_hairs {
 #ifdef __METAL_VERSION__
 
 #include "cloth.h"
+#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <uint Candidates>
+// --- [COLOR]
+
+inline auto material_hair_color::operator()(const float place, const float stretch, const uint hair, const float seen) const -> float3 {
+    constexpr float widening = 1.5F;
+
+    struct Walk {
+        float3 color;
+        material_hair_section last;
+    };
+
+    const float width = metal::max(metal::length(float2(softness, widening * stretch)), FLT_EPSILON);
+    const auto dyed = [&] {
+        const material_hair_section root = sections.first[0];
+        return fold(Steps<field_rows_limit>(sections.count - 1U), Walk{float3(root.color), root}, [&](const uint index, const Walk held) {
+            const material_hair_section next = sections.first[index + 1U];
+            const float reached = metal::smoothstep(-0.5F, 0.5F, (place - held.last.end) / width);
+            return Walk{held.color + (float3(next.color) - float3(held.last.color)) * reached, next};
+        }).color;
+    };
+    const float4 draw = unit_draws(hair, 0U, 0U, 1U);
+    const float bleached = metal::mix(grizzle, float(draw.y < grizzle), seen);
+    const float tone = seen * shade > 0.0F ? metal::mix(1.0F, lognormal(shade, normal_quantile(draw.x)), seen) : 1.0F;
+    return metal::mix(sections.count > 0U ? dyed() : float3(1.0F), float3(white), bleached) * tone;
+}
+
+// --- [HAIRS]
+
+template <uint Visits>
 inline auto material_hairs::brushed(const Surface_state held, const Dual<2> opacity) const -> Cloth_layer {
-    const float3 tint = metal::mix(held.surface.base.rgb, float3(color), paling);
+    const float kept = 1.0F - shorn;
+    const float3 ground = held.surface.base.rgb;
     const auto loose = [&]() -> Cloth_layer {
-        const material_strands curled = with<&material_strands::curvature_spread>(strands, metal::length(float2(curl, strands.curvature_spread)));
-        const Strand_sample sample = curled.drawn<Candidates>(straight_guide(held.stock, 0.0F), fiber);
+        const material_strands cut = with<&material_strands::length>(strands, strands.length * kept);
+        const Strand_sample sample = cut.sampled<Visits>(straight_guide(held.stock, 0.0F), fiber);
+        const float seen = sample.order > 0.0F ? frequency_clamp(held.stock.footprint() / cut.width) : 0.0F;
+        const float3 tint = metal::mix(ground, color((0.5F + 0.5F * sample.place.x) * kept, (1.0F - seen) * kept, sample.element, seen), paling);
         const Dual<2> rise = lift * (1.0F - lie) * sample.loft;
-        const auto laid = laid_fibers(held, with<&Strand_sample::height>(sample, sample.height + rise), fiber, tint, sample.direction(held.stock), 1.0F - fiber_horizon(rise.value, strands.length));
+        const auto laid = laid_fibers(held, with<&Strand_sample::height>(sample, sample.height + rise), fiber, tint, sample.direction(held.stock), 1.0F - fiber_horizon(rise.value, cut.length));
         return {laid, mix(opacity, 1.0F, sample.area())};
     };
-    const Cloth_layer layer = strands.active() ? loose() : Cloth_layer{held, opacity};
+    const Cloth_layer layer = kept > 0.0F && strands.active() ? loose() : Cloth_layer{held, opacity};
     const Surface_state covered = layer.state;
     const auto fine = [&] {
         const float inherited = (1.0F - fuzz) * covered.surface.fuzz.a;
         const float share = fuzz / (inherited + fuzz);
-        const float3 dyed = metal::mix(covered.surface.fuzz.rgb, tint, share);
+        const float3 dyed = metal::mix(covered.surface.fuzz.rgb, metal::mix(ground, color(0.5F * kept, kept, 0U, 0.0F), paling), share);
         const float roughness = metal::mix(covered.surface.fuzz_roughness, lie, share);
         return covered.with<&Surface_state::surface>(with<&metal_surface_properties::fuzz, &metal_surface_properties::fuzz_roughness>(covered.surface, float4(dyed, inherited + fuzz), roughness));
     };

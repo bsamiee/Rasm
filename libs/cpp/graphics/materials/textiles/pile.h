@@ -154,7 +154,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
     const float2 projected_pixel = metal::sqrt(held.stock.dx.xy * held.stock.dx.xy + held.stock.dy.xy * held.stock.dy.xy);
     const Lattice_repeat ridges = wales.width > 0.0F ? Lattice_repeat::fitted(held.period, float2(wales.width, yarn.reach)) : Lattice_repeat{};
     const float spacing = ridges.pitch.x;
-    const float shared = spacing > 0.0F ? shares.x * noise_visibility(projected_pixel.x / spacing) * noise_visibility(projected_pixel.y / yarn.reach) : 0.0F;
+    const float shared = spacing > 0.0F ? shares.x * frequency_clamp(projected_pixel.x / spacing) * frequency_clamp(projected_pixel.y / yarn.reach) : 0.0F;
     const float separate = spacing > 0.0F ? shares.y : 1.0F;
     const material_wales fitted = with<&material_wales::width>(wales, spacing);
     const auto wale_at = [&](const float2 point) -> Pile_wale {
@@ -245,7 +245,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                 const float2 individual = together.y > 0.0F ? together.y * spread(form.xy) : float2(0.0F);
                 const float2 tilt = nap.lying(root, pixel).lean + common + individual;
                 const float stand = metal::rsqrt(1.0F + metal::length_squared(tilt)) * length;
-                const bool looped = tufts.looped >= 1.0F || (tufts.looped > 0.0F && unit_draws(pcg(uint3(key.x, 3U, seed))).x < tufts.looped);
+                const bool looped = tufts.looped >= 1.0F || (tufts.looped > 0.0F && unit_draws(key.x, 3U, seed).x < tufts.looped);
                 const float angle = math_tau * form.z;
                 const float2 way = looped ? bearing(angle) : float2(0.0F);
                 const float bow = tufts.bow * narrow * (2.0F * draw.w - 1.0F);
@@ -281,7 +281,7 @@ inline auto material_pile::operator()(const Surface_state held) const -> Surface
                         const Dual<2> seen = own * (1.0F - prior * (1.0F - front));
                         const auto lit = [&]() -> Pile_canopy {
                             const uint group = shared_lean ? clumped.z : clump_key().z;
-                            const float2 color = unit_draws(pcg(uint3(group, seed, 5U)).xy);
+                            const float2 color = unit_draws(group, seed, 5U).xy;
                             const float3 spun = color.x < heather_share ? sett_mean(rows, row_yarns, float3(heather), dyes, place.y + float2(0.0F, 1.0F)) : float3(yarn.color);
                             const float3 dyed = spun * lot.shade * lognormal(separate * yarn.shade, normal_quantile(color.y));
                             const Cloth_sample sample = shade_yarn_section(pile, section, dyed, footprint);

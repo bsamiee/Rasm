@@ -24,7 +24,7 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
     const float2 pixel = 1.0F / float2(texture_extent(output));
     const float4 color = source.read(position);
     const auto drawn = [&] {
-        const float darkness = 1.0F - metal::saturate(metal::dot(unpremultiply_translucent(color).rgb, float3(record.luminance)));
+        const float darkness = 1.0F - metal::saturate(luminance(color, float3(record.luminance)));
         const float2 shift = relief_shift(point, record, [&](const float2 at) { return relief.sample(relief_uv, at * pixel); });
         const auto rows = [&](const uint index, const Hatch_layer layer) {
             const auto solved = [&] {

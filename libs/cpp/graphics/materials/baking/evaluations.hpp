@@ -1,0 +1,126 @@
+#pragma once
+
+#import <Metal/MTLBuffer.h>
+#import <Metal/MTLTexture.h>
+#include <objc/objc.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <map>
+#include <memory>
+#include <span>
+#include <vector>
+
+#include "domain.hpp"
+#include "graphics/materials/following.hpp"
+#include "graphics/materials/library.hpp"
+#include "graphics/materials/slots.h"
+#include "graphics/scheduling/schedule.hpp"
+#include "graphics/shading/fields/preparation.h"
+#include "windows.hpp"
+
+#pragma clang assume_nonnull begin
+
+namespace graphics::materials {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Evaluations {
+    explicit Evaluations(Recorder& into)
+        : recorder{into} {}
+
+    Recorder& recorder;
+    Field_plan plan{};
+
+    auto open(std::shared_ptr<const Program> stated) -> void;
+
+    auto prepare() -> bool;
+
+    auto resize(std::uint32_t across) -> void;
+
+    auto supply(std::size_t evaluation, std::map<std::uint32_t, id<MTLTexture>> maps) -> void;
+
+    auto texel_bytes(std::size_t evaluation) const -> std::size_t { return sample_size_ * plan.evaluations[evaluation].results.size(); }
+
+    auto evaluate(const Tile& tile, const Material_region& region, std::size_t evaluation, const std::function<id<MTLBuffer>(std::size_t)>& state) -> void;
+
+    auto needed(std::size_t stage) const -> std::vector<std::size_t>;
+
+    auto bind(scheduling::Pass& pass, std::size_t stage) const -> void;
+
+private:
+    struct Chain {
+        std::vector<std::byte> bytes{};
+        std::vector<id<MTLTexture>> pictures{};
+    };
+
+    struct Evaluation {
+        std::map<std::uint32_t, id<MTLTexture>> maps{};
+        id<MTLBuffer> _Nullable chain{};
+        id<MTLBuffer> _Nullable pictures{};
+        id<MTLBuffer> _Nullable samples{};
+        std::vector<id<MTLAllocation>> textures{};
+    };
+
+    struct Stage {
+        id<MTLBuffer> record;
+        std::vector<id<MTLAllocation>> textures{};
+        id<MTLBuffer> _Nullable following{};
+    };
+
+    struct Plane {
+        field_grid grid;
+        material_field_map map;
+        id<MTLTexture> texture;
+    };
+
+    struct Guide {
+        std::uint32_t field;
+        field_lane lane;
+        packed_float2 extent;
+        Plane plane;
+    };
+
+    struct Share {
+        id<MTLBuffer> _Nullable counted{};
+        std::unique_ptr<field_distribution> found{};
+    };
+
+    auto graph(std::span<const field_measurement> measurements) const -> field_graph;
+
+    auto measurements() const -> std::vector<field_measurement>;
+
+    auto chain_of(std::span<const std::uint32_t> results, const std::map<std::uint32_t, id<MTLTexture>>& maps) const -> std::expected<Chain, field_lowered>;
+
+    auto plane_over(packed_float2 extent, bool reduced) -> std::expected<Plane, scheduling::Failure>;
+
+    auto guide_for(const material_guide& stated) -> std::expected<std::reference_wrapper<const Guide>, scheduling::Failure>;
+
+    auto keep_stage(const Node& node, const Followed_stage& followed) -> std::expected<void, scheduling::Failure>;
+
+    auto refused(const field_lowered& answer) const -> scheduling::Failure;
+
+    auto draw(const Plane& plane, std::uint32_t field, field_lane lane) -> void;
+
+    auto count(std::size_t share) -> void;
+
+    auto lower(std::size_t evaluation) -> void;
+
+    auto follow() -> void;
+
+    std::shared_ptr<const Program> program_{};
+    std::vector<field_node> nodes_{};
+    std::vector<Evaluation> evaluations_{};
+    std::vector<Stage> stages_{};
+    std::vector<Guide> guides_{};
+    std::vector<Share> shares_{};
+    std::size_t sample_size_{};
+    std::size_t texels_{};
+    bool prepared_{};
+};
+
+}
+
+#pragma clang assume_nonnull end

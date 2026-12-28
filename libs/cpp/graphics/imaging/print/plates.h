@@ -2,9 +2,9 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "halftones.h"
 #include "inks.h"
 #include "press.h"
-#include "screens.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -16,7 +16,7 @@
 
 // --- [PLATES]
 
-typedef enum Plate_source : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Plate_source : uint32_t {
     plate_source_color MEANING("Solved from the colors of the picture"),
     plate_source_inks MEANING("Wherever a plate solved from color prints, for an underbase or a varnish over the inks"),
     plate_source_artwork MEANING("Its channel of the artwork, for a spot varnish, a foil or a die"),
@@ -33,6 +33,7 @@ typedef struct Print_plate {
     Print_ink ink;
     Print_screen screen;
     Print_press press MEANING("Unit this plate prints on, its film and its faults");
+    uint32_t run PARAMETER(parameter_unit_one, 0.0F, 31.0F, "Trip of the sheet through the press in which the plate prints. Inks of one trip meet wet, and dry before the next");
     Plate_source source;
     uint32_t channel PARAMETER(parameter_unit_one, 0.0F, 31.0F, "Channel of the artwork the plate prints, four to a plane");
     uint32_t shared PARAMETER(parameter_unit_one, 0.0F, 32.0F, "Plates solved from color that hold one number here print one separation, as a double hit does. 0 for a separation of its own");
@@ -44,7 +45,7 @@ typedef struct Print_plate {
     float stretch PARAMETER(parameter_unit_one, -0.1F, 0.1F, "Growth of the printed picture as a share of the plate's length");
 } Print_plate;
 
-static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 48U && alignof(Print_plate) == 4U);
+static_assert(sizeof(Print_plate) == sizeof(Print_ink) + sizeof(Print_screen) + sizeof(Print_press) + 52U && alignof(Print_plate) == 4U);
 
 // --- [SETTER]
 
@@ -101,6 +102,19 @@ static inline Plate_extent plate_extent(const Plate_setter setter) {
 
 #ifdef __METAL_VERSION__
 
+// --- [WET_INK]
+
+struct Wet_ink {
+    uint run = 0U;
+    float open = 1.0F;
+
+    auto beneath(const device Print_plate& plate) const -> float { return plate.run == run ? 1.0F - open : 0.0F; }
+
+    auto taken(const device Print_plate& plate) const -> float { return 1.0F - plate.press.refusal * beneath(plate); }
+
+    auto under(const device Print_plate& plate, const float inked) const -> Wet_ink { return {plate.run, (1.0F - beneath(plate)) * (1.0F - metal::saturate(inked))}; }
+};
+
 // --- [TONES]
 
 static inline auto curved(const Plate_curve curve, const float tone) -> float {
@@ -129,14 +143,28 @@ static inline auto screen_bend(const metal::texture2d<float, metal::access::samp
         const auto shift = [&](const float2 offset) { return bends.sample(smooth, (point + offset) / size + 0.5F).xy; };
         const float2 across = (shift(float2(step.x, 0.0F)) - shift(float2(-step.x, 0.0F))) / (2.0F * step.x);
         const float2 down = (shift(float2(0.0F, step.y)) - shift(float2(0.0F, -step.y))) / (2.0F * step.y);
-        return Screen_bend{shift(float2(0.0F)), metal::float2x2(float2(across.x, down.x), float2(across.y, down.y))};
+        return Screen_bend{shift(float2(0.0F)), metal::float2x2(float2(across.x, down.x), float2(across.y, down.y)), {}};
     };
-    return metal::is_null_texture(bends) ? Screen_bend{float2(0.0F), metal::float2x2(0.0F)} : bent();
+    return metal::is_null_texture(bends) ? Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}} : bent();
+}
+
+template <typename Fields>
+static inline auto screen_rows(const Print_screen screen, const Fields stripes, const Fields waves, const float2 size, const float2 point) -> Solved_rows {
+    const uint field = metal::min(screen.field, uint(screen_tile_fields) - 1U);
+    return screen.layout == screen_layout_form && !metal::is_null_texture(stripes[field]) ? solved_rows(stripes[field], waves[field], point / size + 0.5F, 1.0F / size, screen.lattice.stagger)
+                                                                                          : Solved_rows{};
 }
 
 template <typename Table, typename Tone>
-static inline auto exposed_edge(
-    const device Print_plate& plate, const Table thresholds, const uint index, const Tone tone, const float2 point, const float texel, const uint field, const Screen_bend bend) -> float {
+static inline auto exposed_edge(const device Print_plate& plate,
+    const Table thresholds,
+    const uint index,
+    const Tone tone,
+    const float2 point,
+    const float texel,
+    const uint field,
+    const Screen_bend bend,
+    const float compensation) -> float {
     const Print_screen screen = plate.screen;
     const auto laid = [&](const float2 at) { return area_tone(tone(at), plate.press.depth); };
     const auto rounded = [&] {
@@ -151,7 +179,7 @@ static inline auto exposed_edge(
     };
     const Plate_tone held = screen.tool > 0.5F * texel ? rounded() : Plate_tone{laid(point), float2(0.0F)};
     const auto order = [&](const Screen_place place) { return tile_order(thresholds, index, screen, place); };
-    return screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend});
+    return screened_edge(screen, order, point, held, texel, field, {bend.shift * screen.bend, bend.rates * screen.bend, bend.rows}, compensation * plate.press.spread);
 }
 
 #endif

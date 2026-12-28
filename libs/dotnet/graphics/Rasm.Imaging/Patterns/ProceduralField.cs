@@ -84,9 +84,9 @@ public closed record ProceduralField {
 
     public sealed record Slice(Picture Table, int Index) : ProceduralField;
 
-    public sealed record SkyProfile(Picture Input, float Band = 0.14f) : ProceduralField;
+    public sealed record SkyProfile(Picture Input, float Band = 0.14f, Option<Picture> Matte = default) : ProceduralField;
 
-    public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f) : ProceduralField;
+    public sealed record SkyKey(Picture Input, Picture Profile, float ReachRetention = 0.8f, Option<Picture> Matte = default) : ProceduralField;
 
     public sealed record LevelKey(Picture Input, EdgeChannel Channel, Gamut Working, LevelRange Levels, float Softness) : ProceduralField;
 
@@ -296,13 +296,21 @@ public closed record ProceduralField {
         public float Stops { get; init; }
     }
 
-    public sealed record VideoReception(Picture Picture, Video_path Path, int Copies) : ProceduralField {
+    public sealed record VideoReception(Picture Picture, Video_path Path) : ProceduralField {
         public Option<Picture> Following { get; init; }
+        public Seq<Picture> Drives { get; init; }
+        public Option<Picture> Shown { get; init; }
     }
 
     public sealed record DisplayResponse(Picture Picture, Display_response Response = default, Option<Picture> Prior = default) : ProceduralField;
 
-    public sealed record DisplayFace(Picture Picture, DisplayMachine Machine, Display_view View, Option<Picture> Prior = default) : ProceduralField;
+    public sealed record DisplayWear(Picture Picture, Display_screen Screen, Display_wear Wear, Option<Picture> Prior = default) : ProceduralField;
+
+    public sealed record DisplayFace(Picture Picture, DisplayMachine Machine, Display_view View, Option<Picture> Prior = default) : ProceduralField {
+        public Option<Picture> Dose { get; init; }
+        public Option<Picture> Wall { get; init; }
+        public Option<Picture> Tile { get; init; }
+    }
 }
 
 [SmartEnum]

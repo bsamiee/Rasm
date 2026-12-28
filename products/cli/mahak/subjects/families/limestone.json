@@ -6,9 +6,9 @@
         "missing": "Slabs that crazed in place, their pieces still fitting along the cracks, beside the fines they crumble to: stones are strewn alone, never broken from one slab",
         "formed": [
             {
-                "stage": "material_granular",
+                "stage": "material_bed",
                 "base": "scree",
-                "bed": { "body": { "color": [0.21, 0.135, 0.07] } },
+                "fines": { "body": { "color": [0.21, 0.135, 0.07] } },
                 "stones": {
                     "aggregate": {
                         "packing": {

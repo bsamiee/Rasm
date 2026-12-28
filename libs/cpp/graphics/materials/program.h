@@ -5,11 +5,11 @@
 #include "slots.h"
 #include "texel.h"
 #ifdef __METAL_VERSION__
-#include "bake.h"
+#include "baking/region.h"
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
+#include "loss.h"
 #include "stage.h"
 #endif
 
@@ -28,11 +28,11 @@ enum { material_field_lane_each = 4, material_field_lane_luminance = 5 };
 
 #define MATERIAL_SCALAR(name, type) material_scalar_##name ANNOTATED("scalar", #type),
 
-typedef enum material_scalar : uint32_t { MATERIAL_SCALARS(MATERIAL_SCALAR) } material_scalar;
+typedef enum __attribute__((enum_extensibility(closed))) material_scalar : uint32_t { MATERIAL_SCALARS(MATERIAL_SCALAR) } material_scalar;
 
 #undef MATERIAL_SCALAR
 
-typedef enum material_field_kind : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) material_field_kind : uint32_t {
     material_field_kind_image,
     material_field_kind_noise,
     material_field_kind_property,
@@ -41,7 +41,12 @@ typedef enum material_field_kind : uint32_t {
     material_field_kind_identity
 } material_field_kind;
 
-typedef enum material_field_space : uint32_t { material_field_space_automatic, material_field_space_site, material_field_space_stock, material_field_space_raster } material_field_space;
+typedef enum __attribute__((enum_extensibility(closed))) material_field_space : uint32_t {
+    material_field_space_automatic,
+    material_field_space_site,
+    material_field_space_stock,
+    material_field_space_raster
+} material_field_space;
 
 typedef struct material_field {
 #ifdef __METAL_VERSION__
@@ -139,17 +144,26 @@ struct Stage_parameters {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template <typename Stage>
+template <typename Stage, bool Loses = false>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
     const device material_varying* controls [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
-    const device uint* values [[buffer(7), function_constant(material_is_varied)]]) {
+    const device uint* values [[buffer(7), function_constant(material_is_varied)]],
+    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
     const uint index = Bake_pixel{region}.index;
     const Stage own = material_is_varied ? Stage_parameters<Stage>{record, controls, values}.at(region, index) : Stage{};
     const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
-    after[index] = (*active)(before[index]);
+    const auto past = [&] { return Stage_history{history, index}; };
+    const auto form = [&]() __attribute__((always_inline)) {
+        const Surface_location stock = before[index].stock;
+        const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
+        after[index] = formed_after<Loses>(*active, held, past);
+        material_has_losses ? past().settle(stock, held.stock, after[index]) : void();
+    };
+    const bool skips = material_has_losses ? past().skipped() : false;
+    skips ? void() : form();
 }
 
 template <typename Stage, auto Own, uint... Second>
@@ -160,18 +174,47 @@ template <typename Stage, auto Own, uint... Second>
     device Surface_state* after [[buffer(4)]],
     const device Surface_state* second [[buffer(5)]],
     const device Dual<2>* shares [[buffer(6), function_constant(material_is_varied)]],
+    const device uint* values [[buffer(7), function_constant(material_is_varied)]],
+    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
+    const uint index = Bake_pixel{region}.index;
+    const Stage own = material_is_varied ? Stage_parameters<Stage>{record, controls, values}.at(region, index) : Stage{};
+    const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
+    const auto past = [&] { return Stage_history{history, index}; };
+    const auto form = [&]() __attribute__((always_inline)) {
+        const Surface_location stock = before[index].stock;
+        const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
+        after[index] = (*active)(held, second[index + Second]..., material_is_varied && region.led != 0U ? shares[index] : Dual<2>(record.*Own));
+        material_has_losses ? past().settle(stock, held.stock, after[index]) : void();
+    };
+    const bool skips = material_has_losses ? past().skipped() : false;
+    skips ? void() : form();
+}
+
+template <typename Stage>
+[[kernel]] void material_lost(const device Stage& record [[buffer(0)]],
+    const device material_varying* controls [[buffer(1), function_constant(material_is_varied)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Surface_state* before [[buffer(3)]],
+    device Differential* losses [[buffer(4)]],
+    device Surface_location* places [[buffer(5)]],
     const device uint* values [[buffer(7), function_constant(material_is_varied)]]) {
     const uint index = Bake_pixel{region}.index;
     const Stage own = material_is_varied ? Stage_parameters<Stage>{record, controls, values}.at(region, index) : Stage{};
     const Stage* const active = material_is_varied ? static_cast<const Stage*>(&own) : static_cast<const Stage*>(&record);
-    after[index] = (*active)(before[index], second[index + Second]..., material_is_varied && region.led != 0U ? shares[index] : Dual<2>(record.*Own));
+    const auto loss = active->lost(before[index]);
+    losses[index] = depth_in(loss);
+    keep_place(loss, places, index);
 }
 
-#define MATERIAL_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_formed, stage)
+#define MATERIAL_STAGE(stage) INSTANTIATE(#stage, kernel, material_formed, stage)
 
-#define MATERIAL_FIELD_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_led, stage, &stage::height)
+#define MATERIAL_FIELD_STAGE(stage) INSTANTIATE(#stage, kernel, material_led, stage, &stage::height)
 
-#define MATERIAL_JOIN(stage) INSTANTIATE_KERNEL(#stage, material_led, stage, &stage::share, 0U)
+#define MATERIAL_JOIN(stage) INSTANTIATE(#stage, kernel, material_led, stage, &stage::share, 0U)
+
+#define MATERIAL_LOSS(stage) \
+    INSTANTIATE(#stage, kernel, material_formed, stage, true); \
+    INSTANTIATE(#stage "_lost", kernel, material_lost, stage)
 
 #else
 
@@ -180,5 +223,7 @@ template <typename Stage, auto Own, uint... Second>
 #define MATERIAL_FIELD_STAGE(stage) MATERIAL_STAGE(stage)
 
 #define MATERIAL_JOIN(stage) typedef stage material_joined_##stage
+
+#define MATERIAL_LOSS(stage) typedef stage material_lost_##stage
 
 #endif

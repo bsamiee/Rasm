@@ -1,6 +1,10 @@
 internal import Foundation
 internal import PackagePlugin
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+private let interfaceConstant = "shaderInterfaceDigest"
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 enum ShaderPluginError: Error, CustomStringConvertible {
@@ -74,6 +78,16 @@ extension Target {
     }
 }
 
+extension SourceModuleTarget {
+    fileprivate func holdsShaderLibrary() throws(ShaderPluginError) -> Bool {
+        let offered = metalDirectory.isDirectory ? [] : directTargets.filter(\.isNative)
+        let kernels = try offered.map { native throws(ShaderPluginError) in try native.shaderInputs().files }.flatMap(\.self).filter(\.isMetalSource)
+        let sources = kernels.isEmpty ? [] : sourceFiles.filter { $0.type == .source }.map(\.url)
+        let texts = try sources.map { file throws(ShaderPluginError) in try file.reading { try String(contentsOf: file, encoding: .utf8) } }
+        return metalDirectory.isDirectory || texts.contains { $0.contains(interfaceConstant) }
+    }
+}
+
 extension SystemLibraryTarget {
     fileprivate var metalSearchOptions: [String] {
         let flags = compilerFlags
@@ -143,7 +157,7 @@ extension URL {
         let generatedSources = module?.pluginGeneratedSources ?? []
         let declaredShaders = try declared.map(\.url).filter(\.isMetalSource).filter { url throws(ShaderPluginError) in try url.isRegularFile }
         let generatedShaders = generatedSources.filter(\.isMetalSource)
-        let importedMetal = target.recursiveTargetDependencies.compactMap(\.sourceModule).filter { !$0.isNative && $0.metalDirectory.isDirectory }
+        let importedMetal = try target.recursiveTargetDependencies.compactMap(\.sourceModule).filter { module throws(ShaderPluginError) in try !module.isNative && module.holdsShaderLibrary() }
         let inherited = importedMetal.flatMap(\.directTargets).filter(\.isNative)
         let provided = Set(inherited.lazy.map(\.id))
         let linked = target.directTargets.filter { $0.isNative && !provided.contains($0.id) }
@@ -166,7 +180,7 @@ extension URL {
             let includeRoot = directory.appending(path: "libs/cpp", directoryHint: .isDirectory).canonical
             let search = clangSearch + inputs.flatMap(\.search) + [includeRoot].filter(\.isDirectory)
             let inputDirectories = localDirectories + (generatedShaders + generatedHeaders).map { $0.deletingLastPathComponent() }
-            let headerDirectories = declaredShaders.map { $0.deletingLastPathComponent() } + modules.compactMap(\.publicHeaderDirectory) + importedMetal.map(\.metalDirectory)
+            let headerDirectories = declaredShaders.map { $0.deletingLastPathComponent() } + modules.compactMap(\.publicHeaderDirectory) + importedMetal.map(\.metalDirectory).filter(\.isDirectory)
             let includes = (inputDirectories + headerDirectories + search).map(\.canonical).uniqued(on: \.filePath)
             let covered = (inputDirectories + roots.map(\.directoryURL)).map(\.canonical.pathComponents)
             let remaining = includes.filter { directory in
@@ -201,7 +215,7 @@ extension URL {
             let compiler = try Result { try context.tool(named: "MetalCompiler") }.mapError(ShaderPluginError.tool).get()
             let digest = [
                 "-Dinterface_root:PATH=\(directory.filePath)", "-Dinterface_include:PATH=\(includeRoot.filePath)", "-Dinterface_headers:STRING=\(interface.map(\.filePath).joined(separator: ";"))",
-                "-Dinterface_output:STRING=\(constant.filePath);\(stamp.filePath)", "-Dinterface_content:STRING=let shaderInterfaceDigest: UInt64 = 0x@digest@;[[visible]] void layout_@digest@() {}",
+                "-Dinterface_output:STRING=\(constant.filePath);\(stamp.filePath)", "-Dinterface_content:STRING=let \(interfaceConstant): UInt64 = 0x@digest@;[[visible]] void layout_@digest@() {}",
                 "-P", script.filePath
             ]
             let arguments = digest.indices.map { "\"$\($0 + 1)\"" }.joined(separator: " ")

@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/viewport/view.h"
+#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -1,7 +1,11 @@
 module VectorLayout {
+    use SchedulingLayout
     use ShadingLayout
     umbrella "."
+    exclude header "chains.hpp"
+    exclude header "contours.hpp"
     exclude header "interface_digest.h"
+    exclude header "paths.hpp"
     exclude header "picture.h"
     export *
 }

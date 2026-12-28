@@ -3,16 +3,10 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/vectors.h"
 #include "tiles.h"
 
 #ifndef __METAL_VERSION__
-#include <simd/common.h>
-#include <simd/conversion.h>
-#include <simd/geometry.h>
-#include <simd/logic.h>
-#include <simd/matrix.h>
-#include <simd/types.h>
-#include <simd/vector_make.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -37,7 +31,7 @@ typedef struct vector_view {
     uint32_t segment_capacity MEANING("Segments the buffer holds, 0 while they are counted");
     float tolerance MEANING("Pixels an arc may leave its curve by, at least one step of the grid of vector_pixel_steps outline ends sit on");
     float dither;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
 } vector_view;
 
 typedef struct vector_storage {
@@ -50,7 +44,7 @@ typedef struct vector_storage {
     uint32_t spans MEANING("Spans measured in this view for strokes whose lengths are pixels");
 } vector_storage;
 
-typedef enum vector_resolve_kind : uint32_t { vector_resolve_kind_plain, vector_resolve_kind_masked, vector_resolve_kind_nested } vector_resolve_kind;
+typedef enum __attribute__((enum_extensibility(closed))) vector_resolve_kind : uint32_t { vector_resolve_kind_plain, vector_resolve_kind_masked, vector_resolve_kind_nested } vector_resolve_kind;
 
 typedef struct vector_resolve_request {
     uint32_t first MEANING("Layers of each tile that earlier passes have drawn");
@@ -118,10 +112,6 @@ extern "C" {
 #endif
 
 // --- [COVERAGE]
-
-[[gnu::nothrow]] uint32_t vector_distance_rounds(vector_view view, vector_totals totals, simd_uint2 extent, float reach);
-
-static inline uint32_t vector_segment_windows(const vector_totals totals) { return totals.most / vector_dense_window + (totals.most % vector_dense_window != 0U); }
 
 static inline uint32_t vector_dense_rounds(const vector_totals totals) {
     const uint32_t sampled = totals.checkpoints > 0U ? totals.most / vector_dense_segments + (totals.most % vector_dense_segments != 0U) : 0U;
@@ -235,7 +225,7 @@ static inline vector_storage vector_arranged(const vector_view view,
         before.row_shapes + (shape.drawn != 0U ? shown.extent.y : 0U),
         before.mask_depth > mask_depth ? before.mask_depth : mask_depth,
         before.dash_count > stroke.dash_count ? before.dash_count : stroke.dash_count,
-        before.spans + (measured ? shape.curve_count : 0U)
+        vector_accumulated(before.spans, measured ? shape.curve_count : 0U)
     };
     placements[index] = placement;
     return after;

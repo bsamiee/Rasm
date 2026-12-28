@@ -1,0 +1,217 @@
+#pragma once
+
+#include <glaze/json/generic_fwd.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <variant>
+#include <vector>
+
+#include "catalog.hpp"
+#include "design.h"
+#include "graphics/scheduling/outcome.hpp"
+#include "library.h"
+
+#pragma clang assume_nonnull begin
+
+namespace graphics::materials {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [REFUSALS]
+
+struct Refusal : scheduling::Failure {
+    explicit(false) Refusal(scheduling::Failure held, material_refusal reason = material_refusal_none, std::array<double, 2U> limits = {})
+        : Failure{std::move(held)}, kind{reason}, fits{limits} {}
+
+    material_refusal kind;
+    std::array<double, 2U> fits;
+};
+
+// --- [VALUES]
+
+struct Step;
+
+struct Record;
+
+struct Source {
+    std::string name{};
+    std::vector<Step> own{};
+};
+
+struct Knot {
+    float at{};
+    std::array<double, 4U> value{};
+};
+
+struct Response {
+    std::vector<Knot> knots{};
+    field_blend blend{};
+    field_measure measure{};
+};
+
+struct Follower {
+    Source source{};
+    Response response{};
+    field_lane lane{};
+    field_reach reach{};
+    std::uint32_t first{};
+    std::uint32_t lanes{};
+    bool follows{true};
+};
+
+struct Control {
+    std::array<double, 4U> lanes{};
+    std::string name{};
+    std::vector<Follower> followers{};
+};
+
+struct Guide {
+    Source source{};
+    Response response{};
+    field_lane lane{};
+    std::array<double, 2U> extent{};
+};
+
+struct Picture {
+    std::string path{};
+    field_picture_content content{};
+    void* _Nullable texture{};
+};
+
+struct Value {
+    std::variant<std::vector<Control>, std::vector<Record>, Picture, Guide, Response> held{};
+    bool stated{};
+};
+
+struct Record {
+    const Definition* _Nullable definition{};
+    std::string name{};
+    std::string base{};
+    std::string source{};
+    std::vector<Value> values{};
+};
+
+// --- [STEPS]
+
+struct Input {
+    std::string surface{};
+    std::vector<Step> steps{};
+};
+
+struct Repeat {
+    std::uint32_t times{1U};
+    std::string field{};
+};
+
+struct Step {
+    Record record{};
+    std::string chain{};
+    std::map<std::string, Source> handed{};
+    Repeat repeat{};
+    std::optional<Input> on{};
+    std::optional<Input> with{};
+};
+
+struct Listed_preset {
+    Node record;
+    std::vector<Node> fields;
+};
+
+// --- [CODECS]
+
+struct Numbering {
+    std::function<std::expected<std::uint32_t, Refusal>(const Source&, const std::string&)> field;
+    std::function<std::expected<std::uint32_t, Refusal>(const std::string&, const std::string&)> surface;
+    std::function<bool(const Source&)> even;
+};
+
+struct Decoder {
+    std::reference_wrapper<const Catalog> catalog;
+    std::string inserted{};
+    bool fields_only{};
+
+    auto step(Step& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
+
+    auto steps(std::vector<Step>& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
+
+    auto named_steps(std::map<std::string, Step>& held, const glz::generic& value, const std::string& place) const -> std::expected<void, Refusal>;
+
+    auto record(Record& held, const glz::generic& value, const std::string& place, const Record* _Nullable standing) const -> std::expected<void, Refusal>;
+};
+
+struct Importer {
+    std::reference_wrapper<const Catalog> catalog;
+    std::span<const material_node> fields{};
+    std::function<std::string(std::uint32_t)> surface{};
+    std::span<const std::string> added{};
+
+    auto step(const material_node& node, const std::string& place) const -> std::expected<Step, Refusal>;
+
+    auto source(std::uint32_t number, const std::string& place) const -> std::expected<Source, Refusal>;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PLACES]
+
+auto joined(const std::string& path, std::string_view key) -> std::string;
+
+auto indexed(const std::string& path, std::size_t index) -> std::string;
+
+auto index_of(std::string_view token) -> std::optional<std::size_t>;
+
+// --- [REFUSING]
+
+auto refused(material_refusal kind, const std::string& place, std::string_view reason, std::array<double, 2U> fits = {}) -> std::unexpected<Refusal>;
+
+auto offered(std::string_view wanted, std::vector<std::string> names) -> std::string;
+
+// --- [PRESETS]
+
+auto preset_graph(const Catalog& catalog, const Definition& definition, const glz::generic& row) -> std::expected<Listed_preset, Refusal>;
+
+auto preset_record(const Catalog& catalog, const Definition& definition, std::string_view name) -> std::optional<Record>;
+
+auto updated(const Catalog& catalog, const Record& record) -> Record;
+
+auto state_changes(Record& record, const Record& usual) -> void;
+
+// --- [CONVERSIONS]
+
+auto blank(const Definition& definition) -> Record;
+
+auto node_of(const Catalog& catalog, const Record& record, const std::string& place, const Numbering& numbering) -> std::expected<Node, Refusal>;
+
+auto rows_of(std::span<const Record> rows, const std::string& place, const Numbering& numbering) -> std::expected<Record_bytes, Refusal>;
+
+auto json_of(const Step& step) -> glz::generic;
+
+auto json_of(const field_control& control, const Source& source) -> glz::generic;
+
+auto text_of(const glz::generic& value) -> std::string;
+
+// --- [REFERENCES]
+
+auto each_step(Step& step, const std::function<void(Step&)>& visit) -> void;
+
+auto each_source(Step& step, const std::function<void(Source&)>& visit) -> void;
+
+auto each_name(Record& record, const std::function<void(const material_parameter&, Control&)>& visit) -> void;
+
+// --- [BOUNDARY]
+
+auto answered(std::optional<const material_error* _Nullable&> error, std::expected<void, Refusal> outcome) noexcept -> material_status;
+
+}
+
+#pragma clang assume_nonnull end

@@ -24,7 +24,7 @@ constexpr constant uint luma_threads = 256U;
     const auto read = [&](const uint2 at) {
         const float4 pixel = source.read(at);
         const float4 linear = display_decoded(float4(pixel.rgb, metal::saturate(pixel.a)), sampling.pixels);
-        const float weighted = rec709_luma(linear.rgb);
+        const float weighted = luminance(linear.rgb);
         return linear.a > 0.0F && metal::isfinite(weighted) ? float2(metal::max(weighted, 0.0F), linear.a) : float2(0.0F);
     };
     const auto spread = [&] {
@@ -34,14 +34,7 @@ constexpr constant uint luma_threads = 256U;
             return held + 0.25F * read(metal::min(uint2((float2(position) + phase) * step), extent - 1U));
         });
     };
-    const float2 sum = group_reduced(
-        metal::all(sampling.grid == extent) ? read(position) : spread(),
-        float2(0.0F),
-        subtotals,
-        total,
-        {wave, waves},
-        [](const float2 value) { return metal::simd_sum(value); },
-        metal::plus<float2>{});
+    const float2 sum = group_sum(metal::all(sampling.grid == extent) ? read(position) : spread(), subtotals, total, {wave, waves});
     const auto publish = [&](device metal::atomic_float& held, const float part) { return metal::atomic_fetch_add_explicit(&held, part, metal::memory_order_relaxed); };
     each(Steps<1U>(uint(index == 0U && sum.y > 0.0F)), [&](const uint) { return float2(publish(result.sum_luma, sum.x), publish(result.sum_weight, sum.y)); });
 }

@@ -54,7 +54,7 @@ inline auto material_texture::operator()(const Surface_state held, const Dual<2>
         const float step = 0.5F * (metal::length_squared(held.site.dx) + metal::length_squared(held.site.dy));
         return {relief.value, held.site.differential(float3(-facing.xy / outward, 0.0F)), metal::float2x2(0.0F), relief.variance, scattered * step};
     };
-    return held.replaced(surface, color.a, held.constituent).raised((metal::any(facing != 0.0F) ? leaning() : relief) * color.a);
+    return held.replaced(surface, color.a, held.constituent, held.pores).raised((metal::any(facing != 0.0F) ? leaning() : relief) * color.a);
 }
 
 inline auto material_displacement::operator()(const Surface_state held, const Dual<2> relief) const -> Surface_state { return held.raised(relief); }

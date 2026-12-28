@@ -1,7 +1,11 @@
 #include "application.h"
+#include "chipping.h"
+#include "crests.h"
+#include "detachment.h"
 #include "flow.h"
 #include "fractures.h"
 #include "graphics/materials/program.h"
+#include "graphics/materials/stated_steps.h"
 #include "nap.h"
 #include "shrinkage.h"
 #include "solids.h"
@@ -9,8 +13,11 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_STAGE(material_application);
+MATERIAL_LOSS(material_chipping);
+MATERIAL_STAGE(material_crests);
 MATERIAL_STAGE(material_flow);
-MATERIAL_STAGE(material_fractures);
+MATERIAL_LOSS(material_fractures);
+MATERIAL_STAGE(material_rind);
 MATERIAL_STAGE(material_nap);
 MATERIAL_STAGE(material_shrinkage);
 MATERIAL_STAGE(material_face);
@@ -18,3 +25,4 @@ MATERIAL_STAGE(material_zoning);
 MATERIAL_STAGE(material_inclusions);
 MATERIAL_STAGE(material_clefts);
 MATERIAL_STAGE(material_solid);
+MATERIAL_SPACINGS(material_application);

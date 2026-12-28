@@ -5,7 +5,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Color_planes_limit : uint32_t { color_planes_limit_ratio = 4U } Color_planes_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Color_planes_limit : uint32_t { color_planes_limit_ratio = 4U } Color_planes_limit;
 
 typedef struct Color_planes {
     float red PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of red in luma, 0.2126 for high definition and 0.2627 for BT.2020");

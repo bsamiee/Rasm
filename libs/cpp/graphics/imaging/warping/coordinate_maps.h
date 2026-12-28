@@ -5,7 +5,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/camera/lens.h"
@@ -20,7 +19,7 @@ enum { warp_sample_limit = 256, warp_map_limit = 32, warp_axis_limit = 33, warp_
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Coordinate_map_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Coordinate_map_code : uint32_t {
     coordinate_map_code_composed,
     coordinate_map_code_planar,
     coordinate_map_code_reprojection,
@@ -268,7 +267,7 @@ static inline auto map_point(const St_map_map_parameters record, const float2 at
         const bool2 cyclic = periodic && point.xy >= 0.0F && point.xy <= 1.0F && phase >= 0.0F && phase <= 1.0F;
         return point.w > 0.0F && present(point.xyw) ? float4((phase + periodic_delta(point.xy - phase, float2(1.0F), cyclic)) * point.w, 0.0F, point.w) : float4(0.0F);
     };
-    const float4 read = bilinear(record.coordinates, lookup, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, float2(0.0F), unwound);
+    const float4 read = bilinear(record.coordinates, lookup, unwound);
     const float2 uv = safe_div(read.xy, float2(read.w));
     return float3(float2(uv.x, 1.0F - uv.y) * frame.source, read.w);
 }
@@ -359,9 +358,8 @@ struct Coordinate_map_visitor {
 // --- [MAP_CHAINS]
 
 static inline auto bounded_point(const float3 point, const float2 size, const Map_parameters map) -> float3 {
-    const float2 across = bounded(map.across, map.sampling, point.x, size.x);
-    const float2 down = bounded(map.down, map.sampling, point.y, size.y);
-    return float3(across.x, down.x, point.z * across.y * down.y);
+    const float3 held = Texture_filter{map.sampling, map.reach, map.across, map.down}.wrapped(point.xy, size);
+    return float3(held.xy, point.z * held.z);
 }
 
 static inline auto cyclic(const Map_parameters map) -> bool2 {
@@ -440,7 +438,7 @@ template <bool Lit, typename Picture, typename Bend>
 [[gnu::always_inline]] static inline auto sample_refracted_color(
     const Gradient_map_parameters record, const Picture picture, const Map_parameters map, const float3 at, const float2 still, const float share, const Bend bend) -> float4 {
     const auto softened = [&](const float2 point) {
-        return sampled_associated(record.light, point * float2(texture_extent(record.light)) / picture.extent, {map.sampling, map.reach, map.across, map.down});
+        return sampled(record.light, point * float2(texture_extent(record.light)) / picture.extent, {map.sampling, map.reach, map.across, map.down, true});
     };
     const auto seen = [&](const float2 point) {
         const float strength = metal::abs(share);

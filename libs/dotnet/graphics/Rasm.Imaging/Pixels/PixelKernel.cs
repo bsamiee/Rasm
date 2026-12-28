@@ -27,10 +27,12 @@ public sealed class PixelTable {
 public record PixelKernel {
     private static readonly ConditionalWeakTable<Type, string> s_entries = [];
     private readonly ReadOnlyMemory<byte> _parameters;
+    private readonly ReadOnlyMemory<byte> _companion;
 
     public Assembly Library { get; init; }
     public string Entry { get; init; }
     public ReadOnlyMemory<byte> Parameters { get => _parameters; init => _parameters = value.ToArray(); }
+    public ReadOnlyMemory<byte> Companion { get => _companion; init => _companion = value.ToArray(); }
     public Seq<(int Offset, Picture Plane)> Planes { get; init; } = [];
     public Seq<PixelTable> Tables { get; init; } = [];
     public Seq<(int Index, uint Value)> Constants { get; init; } = [];

@@ -14,7 +14,6 @@
                         { "place": 0.04, "height": 0.02, "radius": 0.012 },
                         { "place": 0.055, "height": 0.0, "radius": 0.004 }
                     ],
-                    "count": 4,
                     "mirrored": 1
                 },
                 "fasteners": { "base": "pan_screws", "spacing": 2.4, "place": 0.16 },

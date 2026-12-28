@@ -86,7 +86,7 @@ public import ShadingLayout
             Self(given: given, exposure: Relief_sky_view(), finest: domain.placement.texel * Float(min(domain.width, domain.height)) / 1024)
         }
 
-        @unsafe fileprivate func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_environment {
+        @unsafe func record(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> material_environment {
             let passes = try unsafe material_passes(
                 relaxation: arena.stored(relaxation), exposure: arena.stored(exposure), weathering: arena.stored(weathering), wash: arena.stored(wash), grouping: arena.stored(grouping),
                 outline: arena.stored(outline.map { outline throws(RenderingError) in try unsafe outline.record(in: library) }), finest: finest, reserved: 0)
@@ -114,20 +114,16 @@ public import ShadingLayout
     // --- [PROGRAMS]
 
     public convenience init(_ material: Material, in library: MaterialLibrary) throws(RenderingError) {
-        let arena = Arena()
-        defer { withExtendedLifetime((library, arena, material)) {} }
-        let graph = try unsafe material.graph(in: library, arena: arena)
-        let handle = try unsafe library.runtime.made { program, error in unsafe library.runtime.program_create(library.handle, graph, program, error) }
-        unsafe self.init(handle, in: library)
+        try self.init(MaterialDesign(material, in: library)) { _ in nil }
     }
 
     @concurrent public convenience init(_ design: MaterialDesign) async throws(RenderingError) {
         try RenderingError.checkCancellation()
         let pictures = design.library.pictures
-        let sources = Set(design.images.lazy.map { image in PictureCache.Source(url: image.url, isColor: image.isColor) })
+        let sources = Set(design.images.lazy.compactMap(\.source))
         let resolved = try await sources.concurrentMap { source async throws(RenderingError) in (source, try await pictures.picture(source)) }
         let bindings = Dictionary(uniqueKeysWithValues: resolved)
-        try self.init(design) { image in bindings[PictureCache.Source(url: image.url, isColor: image.isColor)] }
+        try self.init(design) { image in image.source.flatMap { source in bindings[source] } }
     }
 
     public convenience init(_ design: MaterialDesign, resolving resolve: (MaterialDesign.Image) throws(RenderingError) -> ImageBinding?) throws(RenderingError) {
@@ -149,7 +145,8 @@ public import ShadingLayout
         let stated = unsafe library.runtime.program_graph_read(handle).pointee
         stages = unsafe UnsafeBufferPointer(start: stated.nodes, count: stated.count).compactMap { node in
             let stage = unsafe library.stages[String(cString: node.stage)]
-            let preset = unsafe node.base.map { unsafe String(cString: $0) }
+            let entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).map { entry in unsafe MaterialDesign.Entry(entry) }
+            let preset = entries.first { entry in entry.place.isEmpty }?.preset
             return stage.map { ($0, preset) }
         }
         self.library = library

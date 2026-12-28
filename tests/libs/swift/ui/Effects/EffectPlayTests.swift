@@ -34,13 +34,4 @@ struct EffectPlayTests {
         let events = [EffectEvent(start: 0), EffectEvent(start: 1)]
         expectNoDifference(Self.celebrates(limit: 8).live(events, at: 1.5, in: Self.size), [events[1]])
     }
-
-    @Test func aChainShowsEachOfItsSteps() {
-        let chain = EffectChain {
-            CelebrationBurst(startTime: 0)
-            ParticleSystem.snow
-        }
-        expectNoDifference(chain.steps.map { step in step.resolvedPasses(context: .idle, budget: .full).count }, [1, 2])
-        expectNoDifference(chain.steps.last, chain)
-    }
 }

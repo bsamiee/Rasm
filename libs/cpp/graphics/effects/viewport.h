@@ -11,15 +11,10 @@
 
 #include "coverage.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/fields/lines.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/visibility.h"
 #include "graphics/viewport/view.h"
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { shader_ray_most_samples = 8, shader_sun_most_positions = shader_ray_most_samples };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -109,95 +104,6 @@ typedef struct shader_splat_view {
     uint32_t degree MEANING("Highest band of spherical harmonics");
 } shader_splat_view;
 
-typedef struct shader_occlusion {
-    metal_depth_view camera;
-    metal_occlusion_parameters occlusion;
-} shader_occlusion;
-
-typedef struct shader_contact_shadow {
-    metal_depth_view camera;
-    simd_float3 light;
-    metal_contact_parameters contact;
-    float length PARAMETER("m", 0.000001F, INFINITY, "Reach of the shadow toward the light");
-    float normal_bias PARAMETER("m", 0.0F, INFINITY, "Height above its surface a ray starts at");
-    uint32_t seed;
-} shader_contact_shadow;
-
-typedef struct shader_ground_reflection {
-    metal_depth_view camera;
-    viewport_plane plane;
-    simd_float4 environment;
-    float reach PARAMETER("m", 0.00001F, INFINITY, "Farthest thing the ground mirrors");
-    float thickness PARAMETER("m", 0.000001F, INFINITY, "Depth given to a surface seen from one side");
-    float steps PARAMETER("1", 8.0F, 128.0F, "Cells a ray crosses");
-    float reflectance PARAMETER("1", 0.0F, 1.0F, "Share of light mirrored straight on");
-    float plane_tolerance PARAMETER("m", 0.00001F, INFINITY, "Distance from the plane at which a surface still belongs to the ground");
-    float normal_bias PARAMETER("m", 0.0F, INFINITY, "Height above the ground a ray starts at");
-    float roughness PARAMETER("1", 0.0F, 1.0F, "Polish of the ground, 0 for a mirror");
-    float edge_fade PARAMETER("1", 0.0F, 0.5F, "Share of the picture over which reflections fade at its edges");
-    float normal_alignment PARAMETER("1", 0.0F, 1.0F, "Cosine of the angle to the plane up to which a surface belongs to the ground");
-    float distance_fade_start PARAMETER("1", 0.0F, 1.0F, "Share of the reach from which reflections fade, 1 for never");
-} shader_ground_reflection;
-
-typedef struct shader_isoline_band {
-    metal_isolines lines;
-    shader_texture_channel channel;
-} shader_isoline_band;
-
-typedef struct shader_angle_bands {
-    float lower;
-    float upper;
-    float opacity PARAMETER("1", 0.0F, 1.0F, "Opacity of the map");
-    float bands PARAMETER("1", 2.0F, INFINITY, "Colors the range is cut into");
-    float period MEANING("Angle after which the measure repeats, infinity for never");
-} shader_angle_bands;
-
-typedef struct shader_reflection_lines {
-    metal_depth_view camera;
-    simd_float3 axis;
-    simd_float3 dark;
-    simd_float3 light;
-    float cycles PARAMETER("1", 1.0F, INFINITY, "Stripes from the axis to its side") USUAL(4.0F, 32.0F);
-    float softness PARAMETER("1", 0.0F, 0.5F, "Share of a stripe over which its edge fades");
-    float opacity PARAMETER("1", 0.0F, 1.0F, "Opacity of the stripes");
-} shader_reflection_lines;
-
-typedef struct shader_ray_tracing {
-    float lift PARAMETER("m", 0.0F, INFINITY, "Height above its surface a ray starts at");
-    float reach PARAMETER("m", 0.000001F, INFINITY, "Distance after which nothing hides light");
-    uint32_t mask MEANING("Bits of the instances that hide light in the low 8. Any above them where curves are among those");
-    uint32_t sequence MEANING("First sample taken, so passes add up");
-} shader_ray_tracing;
-
-typedef struct shader_sun_shadow {
-    packed_float3 sun MEANING("Unit direction toward the sun");
-    float edge MEANING("Cosine of half the angle the sun covers");
-    shader_ray_tracing tracing;
-    packed_float3 up;
-} shader_sun_shadow;
-
-typedef struct shader_sun_position {
-    packed_float3 direction MEANING("Unit direction toward the sun");
-    float light MEANING("Hours it stands there, or the energy it sends in them");
-} shader_sun_position;
-
-typedef struct shader_sunlight {
-    shader_ray_tracing tracing;
-    uint32_t count PARAMETER("1", 1U, shader_sun_most_positions, "Positions of the sun bound");
-} shader_sunlight;
-
-typedef struct shader_sky_exposure {
-    packed_float3 up;
-    float contrast PARAMETER("1", 0.0F, 0.995F, "Brightening of the sky from the horizon to the zenith, over their mean");
-    shader_ray_tracing tracing;
-    uint32_t rays PARAMETER("1", 1U, shader_ray_most_samples, "Directions traced in one pass");
-} shader_sky_exposure;
-
-typedef struct shader_daylight_ramp {
-    packed_float2 range MEANING("Values at the first and last color of the ramp");
-    uint32_t relative MEANING("1 for the share of the sky that is seen, 0 for a sum of light");
-} shader_daylight_ramp;
-
 static_assert(sizeof(shader_line_segment) == 44U && alignof(shader_line_segment) == 4U);
 static_assert(sizeof(shader_mesh_vertex) == 32U && alignof(shader_mesh_vertex) == 8U);
 static_assert(sizeof(shader_splat) == 52U && alignof(shader_splat) == 4U);
@@ -207,11 +113,3 @@ static_assert(sizeof(shader_draft_lines) == 352U && alignof(shader_draft_lines) 
 static_assert(sizeof(shader_xray) == 200U && alignof(shader_xray) == 4U);
 static_assert(sizeof(shader_glass_layers) == 208U && alignof(shader_glass_layers) == 16U);
 static_assert(sizeof(shader_splat_view) == 224U && alignof(shader_splat_view) == 16U);
-static_assert(sizeof(shader_occlusion) == 204U && alignof(shader_occlusion) == 4U);
-static_assert(sizeof(shader_contact_shadow) == 240U && alignof(shader_contact_shadow) == 16U);
-static_assert(sizeof(shader_ground_reflection) == 288U && alignof(shader_ground_reflection) == 16U);
-static_assert(sizeof(shader_isoline_band) == 52U && alignof(shader_isoline_band) == 4U);
-static_assert(sizeof(shader_angle_bands) == 20U && alignof(shader_angle_bands) == 4U);
-static_assert(sizeof(shader_reflection_lines) == 240U && alignof(shader_reflection_lines) == 16U);
-static_assert(sizeof(shader_ray_tracing) == 16U && sizeof(shader_sun_position) == 16U && sizeof(shader_daylight_ramp) == 12U);
-static_assert(sizeof(shader_sun_shadow) == 44U && sizeof(shader_sunlight) == 20U && sizeof(shader_sky_exposure) == 36U);

@@ -6,6 +6,7 @@
 #include "rows.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "sample.h"
 #include "site.h"
 #endif
@@ -24,7 +25,7 @@ ROWS(field_touch);
 typedef struct field_touches {
     field_touch_rows touches MEANING("Fingers, drops, steps or blows, in any order");
     field_basis basis;
-    uint32_t clock MEANING("Field whose seconds they are timed by, counted from 1, 0 for the time of the picture");
+    uint32_t clock FIELD("Field whose seconds they are timed by, counted from 1, 0 for the time of the picture");
     float speed PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length a ring travels a second, 0 to answer everywhere at once") SUBJECT(motion);
     float wavelength PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from crest to crest, 0 for one swell without rings") SUBJECT(pattern);
     float attack PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time a place takes to rise once the front reaches it") USUAL(0.0F, 1.0F) SUBJECT(motion);
@@ -68,12 +69,12 @@ template <typename Read>
             const Dual<2> lasting = max(since - attack, 0.0F);
             const auto waved = [&] {
                 const Dual<2> turns = since * (speed / wavelength);
-                const float2 seen = metal::max(wave_response(turns.slope), 0.0F);
+                const float2 seen = metal::max(sinc(turns.slope), 0.0F);
                 const float angle = 2.0F * turns.value;
                 const float kept = seen.x * seen.y;
                 const float sine = metal::sinpi(angle);
                 const Dual<2> wave = turns.mapped(kept * sine, kept * math_tau * metal::cospi(angle), -kept * math_tau * math_tau * sine);
-                return with<&Dual<2>::variance>(wave, 0.5F * (1.0F - kept * kept));
+                return beyond_slope(with<&Dual<2>::variance>(wave, 0.5F * (1.0F - kept * kept)));
             };
             const Dual<2> wave = wavelength > 0.0F && speed > 0.0F ? waved() : Dual<2>(1.0F);
             return since.value > 0.0F ? risen * fallen(lasting, decay) * fallen(distance, fading) * wave * touch.strength : Dual<2>();

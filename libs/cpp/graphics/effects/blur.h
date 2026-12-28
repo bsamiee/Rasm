@@ -24,7 +24,7 @@ PRESET float least_blur = 0.25F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum shader_blur_edge : uint32_t { shader_blur_edge_transparent = 0U, shader_blur_edge_clamp = 1U, shader_blur_edge_normalize = 2U } shader_blur_edge;
+typedef enum __attribute__((enum_extensibility(closed))) shader_blur_edge : uint32_t { shader_blur_edge_transparent = 0U, shader_blur_edge_clamp = 1U, shader_blur_edge_normalize = 2U } shader_blur_edge;
 
 // --- [BLURS]
 
@@ -109,7 +109,7 @@ typedef struct shader_blur_stage {
 
 typedef struct shader_blur_import {
     simd_uint2 origin;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
 } shader_blur_import;
 
 typedef struct shader_blur_raster {
@@ -130,8 +130,8 @@ typedef struct shader_surface_blur {
     float pixel_length;
     float max_lod;
     shader_blur_edge edge;
-    metal_display_encoding source_encoding;
-    metal_display_encoding destination_encoding;
+    shading_color_encoding source_encoding;
+    shading_color_encoding destination_encoding;
 } shader_surface_blur;
 
 static_assert(sizeof(shader_blur_stage) == 12U && alignof(shader_blur_stage) == 4U);
@@ -242,7 +242,7 @@ static inline auto blur_travel(const shader_directional_blur blur, const float2 
 }
 
 static inline auto blur_tint(const float4 color, const shader_backdrop_blur backdrop, const float4 tint) -> float4 {
-    const float3 saturated = backdrop.brightness * metal::mix(float3(rec709_luma(color.rgb)), color.rgb, backdrop.saturation);
+    const float3 saturated = backdrop.brightness * metal::mix(float3(luminance(color.rgb)), color.rgb, backdrop.saturation);
     return float4(metal::mix(saturated, tint.rgb * color.a, tint.a), color.a);
 }
 

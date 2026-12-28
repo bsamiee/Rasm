@@ -2,6 +2,7 @@ internal import Color
 internal import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
+internal import Imaging
 public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -80,11 +81,11 @@ public enum FinishingEffect: Sendable {
 
         public func draw(in frame: EffectFrame) -> EffectDraw { fault == nil ? EffectDraw(FinishingFunction.gainMap, record(weight: weight(on: frame.context.headroom)), images: [image]) : .unchanged }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             try refuseFault()
-            try RenderingError.require(image != nil, .requiredInput)
-            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: image)
+            try RenderingError.require(textures.picture != nil, .requiredInput)
+            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, into: &graph, image: textures.picture)
         }
 
         public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
@@ -94,7 +95,7 @@ public enum FinishingEffect: Sendable {
             let weights = channels == .rgb ? .zero : Gamut.sRGB.luminanceWeights
             let settings = Gain_encode(
                 minimum: map.minimum, maximum: map.maximum, gamma: map.gamma, standard_offset: map.standard_offset, alternate_offset: map.alternate_offset, luminance: .init(weights))
-            try EffectLibrary.encode([Pass("gain_encode", bindings: Pass.bindings([gain, standard, hdr], buffers: [.value(settings)]), library: .rendering)], into: &graph)
+            try EffectLibrary.encode([Pass("gain_encode", bindings: Pass.bindings([gain, standard, hdr], buffers: [.value(settings)]), library: .imaging)], into: &graph)
         }
 
         private func refuseFault() throws(RenderingError) {
@@ -138,12 +139,12 @@ public enum FinishingEffect: Sendable {
 
         public func draw(in frame: EffectFrame) -> EffectDraw { EffectDraw(FinishingFunction.lightLeak, record(in: frame.context, color: .zero), colors: [frame.context.resolveRGBA(color)]) }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let light = EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(color), to: frame.context.destination.stored(in: source.pixelFormat).linear)
             let record = record(in: frame.context, color: SIMD3(light.x, light.y, light.z) * light.w)
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
-                [Pass("light_leak", bindings: Pass.bindings([output, input], buffers: [.value(record)]), library: .rendering)]
+                [Pass("light_leak", bindings: Pass.bindings([output, input], buffers: [.value(record)]), library: .imaging)]
             }
         }
     }
@@ -178,10 +179,10 @@ public enum FinishingEffect: Sendable {
             return EffectDraw(FinishingFunction.antialias, record, images: [protection], reach: .square(Float(record.search) * Float(frame.context.pixelLength)))
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             try textures.destination.requireExtent(of: [source])
-            try RenderingError.require(protection == nil || image != nil, .requiredInput)
+            try RenderingError.require(protection == nil || textures.picture != nil, .requiredInput)
             let stored = frame.context.destination.stored(in: source.pixelFormat)
             try RenderingError.require(stored == frame.context.destination.stored(in: textures.destination.pixelFormat), .pixelFormat(textures.destination.pixelFormat))
             let settings = Pass.Argument.value(record(budget: frame.budget, encoded: stored != stored.linear))
@@ -189,8 +190,8 @@ public enum FinishingEffect: Sendable {
                 try allocator.texture(width: source.width, height: source.height, pixelFormat: .rg16Float, label: "Finishing.EdgeSignal")
             }
             let passes = [
-                Pass("antialias_signal", bindings: Pass.bindings([signal, source], buffers: [settings]), library: .rendering),
-                Pass("antialias", bindings: Pass.bindings([textures.destination, source, signal, image], buffers: [settings]), library: .rendering)
+                Pass("antialias_signal", bindings: Pass.bindings([signal, source], buffers: [settings]), library: .imaging),
+                Pass("antialias", bindings: Pass.bindings([textures.destination, source, signal, textures.picture], buffers: [settings]), library: .imaging)
             ]
             try EffectLibrary.encode(passes, into: &graph, label: "Effects.Antialias")
         }
@@ -233,18 +234,23 @@ public enum FinishingEffect: Sendable {
                 return spaced
             }
             let hatching = ImagingLayout.Hatching(
-                ink: ink, paper: paper, luminance: .init(Gamut.sRGB.luminanceWeights), hand: 0, following: 0, toning: toning.isFinite ? simd_clamp(toning, 0, 1) : 0,
-                bend: bend.isFinite ? bend : 0, relief: kind, layers: 2, seed: 0)
+                ink: ink, paper: paper, luminance: .init(Gamut.sRGB.luminanceWeights), hand: 0, following: 0, toning: toning.isFinite ? simd_clamp(toning, 0, 1) : 0, bend: bend.isFinite ? bend : 0,
+                relief: kind, layers: 2, seed: 0)
             return Engraving(hatching: hatching, layers: (spaced(first), spaced(crossing)))
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            try RenderingError.require(map == nil || image != nil, .requiredInput)
+            try RenderingError.require(map == nil || textures.picture != nil, .requiredInput)
             let engraving = record(
-                isBent: image != nil, ink: FinishingEffect.light(ink, in: frame.context, for: source.pixelFormat), paper: FinishingEffect.light(paper, in: frame.context, for: source.pixelFormat))
+                isBent: textures.picture != nil, ink: FinishingEffect.light(ink, in: frame.context, for: source.pixelFormat),
+                paper: FinishingEffect.light(paper, in: frame.context, for: source.pixelFormat))
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
-                [Pass("imaging_hatching", bindings: Pass.bindings([output, input, image], buffers: [.value(engraving.hatching), .array([engraving.layers.0, engraving.layers.1])]), library: .rendering)]
+                [
+                    Pass(
+                        "imaging_hatching", bindings: Pass.bindings([output, input, textures.picture], buffers: [.value(engraving.hatching), .array([engraving.layers.0, engraving.layers.1])]),
+                        library: .imaging)
+                ]
             }
         }
     }

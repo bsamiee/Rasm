@@ -5,12 +5,11 @@
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/filter.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -110,7 +109,7 @@ inline auto hexcone_saturation(const float3 rgb) -> float {
     const auto weighted = [&](const float distance) {
         const float4 texel = source.sample(linear_clamp, center + distance * float2(-along.y, along.x));
         const float2 weights = metal::exp(-0.5F * distance * distance / variance);
-        return float4(weights * metal::clamp(rec709_luma(texel.rgb), 0.0F, texel.a), weights * texel.a);
+        return float4(weights * metal::clamp(luminance(texel.rgb), 0.0F, texel.a), weights * texel.a);
     };
     const float4 sum = fold(Steps<line_profile_taps>(metal::ceil(reach / spacing)), weighted(0.0F), [&](const uint tap, const float4 held) {
         const float distance = float(tap + 1U) * spacing;

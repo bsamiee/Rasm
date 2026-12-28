@@ -4,18 +4,18 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/imaging/color/luts.h"
+#include "graphics/imaging/color/luminance.h"
+#include "graphics/imaging/color/measures.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Selection_limit : uint32_t { selection_limit_terms = 32U } Selection_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Selection_limit : uint32_t { selection_limit_terms = 32U } Selection_limit;
 
-typedef enum Selection_measure : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Selection_measure : uint32_t {
     selection_measure_light MEANING("Luminance in stops"),
     selection_measure_mean_light MEANING("Root mean square of the channels in stops"),
     selection_measure_peak_light MEANING("Brightest channel in stops"),
@@ -36,13 +36,13 @@ typedef enum Selection_measure : uint32_t {
     selection_measure_facing MEANING("Cosine between a stored normal and the axis")
 } Selection_measure;
 
-typedef enum Selection_answer : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Selection_answer : uint32_t {
     selection_answer_window MEANING("Whole between the bounds, with an edge of twice the softness centered on each"),
     selection_answer_outside MEANING("Whole beyond the bounds, with the same edges"),
     selection_answer_value MEANING("The measured value itself, held between 0 and 1")
 } Selection_answer;
 
-typedef enum Selection_join : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Selection_join : uint32_t {
     selection_join_start MEANING("The term alone"),
     selection_join_add MEANING("The greater of the two"),
     selection_join_least MEANING("The lesser of the two"),
@@ -52,7 +52,7 @@ typedef enum Selection_join : uint32_t {
     selection_join_unite MEANING("The share that either covers, as for unrelated edges")
 } Selection_join;
 
-typedef enum Selection_place : uint32_t { selection_place_canvas, selection_place_layer } Selection_place;
+typedef enum __attribute__((enum_extensibility(closed))) Selection_place : uint32_t { selection_place_canvas, selection_place_layer } Selection_place;
 
 typedef struct Selection_key {
 #ifdef __METAL_VERSION__
@@ -99,43 +99,10 @@ static_assert(sizeof(Selection) == sizeof(metal_step_header) && alignof(Selectio
 
 // --- [MEASURES]
 
-inline auto hexcone_hue(const float3 rgb) -> float {
-    const uint3 order = channel_order(rgb);
-    const uint peak = order.x;
-    const float low = rgb[order.z], high = rgb[peak];
-    const float3 value = channel_fraction(rgb, float3(low), float3(high));
-    return high > low ? metal::fract((1.0F + 2.0F * float(peak) + (value.gbr - value.brg)[peak]) / 6.0F) : 0.0F;
-}
-
-static inline auto colorfulness(const float3 chroma) -> float {
-    const float3 magnitude = metal::abs(chroma);
-    return magnitude.r + magnitude.g + magnitude.b;
-}
-
-struct Relative_colorfulness {
-    static constexpr constant float knee = 0.15F;
-    static constexpr constant float low_gain = 5.0F;
-    static constexpr constant float chroma_floor = 0.07F;
-    static constexpr constant float least_divisor = 1e-6F;
-
-    static auto brightness(const float luma) -> float { return metal::saturate((luma - 0.001F) / 0.009F); }
-
-    static auto of(const float3 rgb, const float luma) -> float {
-        const float distance = colorfulness(rgb - luma);
-        const float bright = distance / metal::max(least_divisor + chroma_floor * distance, knee + rgb.r + rgb.g + rgb.b);
-        return metal::mix(distance * low_gain, bright, brightness(luma));
-    }
-};
-
-template <typename T>
-static inline auto light_stops(const T light) -> T {
-    return metal::log2(metal::max(light, 1e-6F));
-}
-
 inline auto Selection_key::measured(const float4 stored) const -> float2 {
     constexpr float least_chroma = 1e-4F;
     const float3 weights(axis);
-    const float3 rgb = unpremultiply_translucent(stored).rgb;
+    const float3 rgb = unpremultiply(stored).rgb;
     const float luma = metal::dot(rgb, weights);
     const float2 range = channel_range(rgb);
     const auto perceived = [&] { return rgb_to_oklab(rgb); };

@@ -5,9 +5,9 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+#include "halftones.h"
 #include "plates.h"
 #include "processes.h"
-#include "screens.h"
 
 namespace {
 
@@ -44,6 +44,8 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     metal::texture2d_array<float, metal::access::sample> dots [[texture(3)]],
     metal::texture2d<float, metal::access::sample> bends [[texture(4)]],
     metal::texture2d_array<float, metal::access::sample> labels [[texture(5)]],
+    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> stripes [[texture(6)]],
+    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> waves [[texture(14)]],
     const device Print_process& process [[buffer(0)]],
     constant Plate_setter& setter [[buffer(2)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
@@ -61,7 +63,13 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const bool mirrored = (uint(setter.flags) & uint(setter_flags_mirrored)) != 0U;
     const bool reversed = (uint(setter.flags) & uint(setter_flags_reversed)) != 0U;
 
-    const auto screened = [&](const float2 point, const auto tone) { return exposed_edge(plate, thresholds, index, tone, point, pitch, chance, screen_bend(bends, size, point)) < 0.0F; };
+    const auto screened = [&](const float2 point, const auto tone) {
+        const float2 within = point - float2(process.place);
+        const Screen_bend bend = screen_bend(bends, size, within);
+        return exposed_edge(
+                   plate, thresholds, index, tone, point, pitch, chance, {bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, size, within)}, process.separation.gain_compensation)
+               < 0.0F;
+    };
     const auto pictured = [&](const float2 point) {
         const float2 uv = picture_place(process, point);
         const auto tone = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), index / 4U)[index % 4U]; };

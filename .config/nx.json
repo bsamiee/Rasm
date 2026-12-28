@@ -73,7 +73,10 @@
     "targetDefaults": { "@rasm/nx-blender:pack": { "options": { "hostDistributions": "constraints" } }, "@nx/js:release-publish": { "executor": "@rasm/nx:release-publish", "dependsOn": ["..."] } },
     "sync": { "applyChanges": true },
     "release": {
-        "groups": { "Rasm.RhinoCommon": { "projects": ["tag:rasm-rhino"], "projectsRelationship": "fixed", "releaseTag": { "pattern": "{releaseGroupName}@{version}" }, "changelog": false }, "independent": { "projects": ["tag:release", "!tag:rasm-rhino"], "projectsRelationship": "independent" } },
+        "groups": {
+            "Rasm.RhinoCommon": { "projects": ["tag:rasm-rhino"], "projectsRelationship": "fixed", "version": { "updateDependents": "auto" }, "releaseTag": { "pattern": "{releaseGroupName}@{version}" }, "changelog": false },
+            "independent": { "projects": ["tag:release", "!tag:rasm-rhino"], "projectsRelationship": "independent" }
+        },
         "releaseTag": { "strictPreid": false },
         "conventionalCommits": { "useCommitScope": false },
         "version": { "conventionalCommits": true, "fallbackCurrentVersionResolver": "disk", "applyPreidToDependents": true, "preserveMatchingDependencyRanges": false },

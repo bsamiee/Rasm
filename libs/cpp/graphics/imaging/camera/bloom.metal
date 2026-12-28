@@ -5,6 +5,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 #include "lens.h"
@@ -32,7 +33,7 @@ constexpr constant uint ghost_limit = 64U;
     const uint2 position = grid_position();
     const Glare_source record = parameters;
     const float share = metal::is_null_texture(coverage) ? 1.0F : coverage.read(position).r;
-    const float3 light = share > 0.0F ? share * record.bright(display_decoded_premultiplied(picture.read(position), record.encoding)) : float3(0.0F);
+    const float3 light = share > 0.0F ? share * record.bright(display_decoded(picture.read(position), record.encoding)) : float3(0.0F);
     output.write(float4(light, record.opacity * metal::saturate(metal::max3(light.r, light.g, light.b))), position);
 }
 
@@ -49,7 +50,7 @@ constexpr constant uint ghost_limit = 64U;
     const float4 light = spread.read(position);
     const float4 layered(light.r, metal::is_null_texture(green) ? light.g : green.read(position).g, metal::is_null_texture(blue) ? light.b : blue.read(position).b, light.a);
     const float3 emitted = record.core > 0.0F ? source.read(position).rgb : float3(0.0F);
-    output.write(display_encoded_premultiplied(record(display_decoded_premultiplied(picture.read(position), record.source), layered, emitted, tint), record.destination), position);
+    output.write(display_encoded(record(display_decoded(picture.read(position), record.source), layered, emitted, tint), record.destination), position);
 }
 
 // --- [PYRAMID]
@@ -72,7 +73,7 @@ constexpr constant uint ghost_limit = 64U;
     const uint2 position = grid_position();
     const float2 scale = float2(texture_extent(coarse)) / float2(texture_extent(output));
     const float4 kept = record.weight < 1.0F ? fine.read(position) : float4(0.0F);
-    const auto spread = [&] { return float4(float3(record.tint), 1.0F) * cubic_bspline_pixel(coarse, (float2(position) + 0.5F) * scale, scale != 1.0F); };
+    const auto spread = [&] { return float4(float3(record.tint), 1.0F) * cubic_bspline(coarse, (float2(position) + 0.5F) * scale, scale != 1.0F); };
     output.write(record.weight > 0.0F ? metal::mix(kept, spread(), record.weight) : kept, position);
 }
 

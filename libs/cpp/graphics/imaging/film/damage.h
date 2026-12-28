@@ -331,7 +331,7 @@ struct Film_mark {
         const float web = fold(Steps<6U>(), 0.0F, [&](const uint level, const float thickest) {
             const float arms = trunks * float(1U << level);
             const float place = turned * arms;
-            const float4 arm = unit_draws(pcg(uint4(uint(place), level, key, 0U)));
+            const float4 arm = unit_draws(uint(place), level, key);
             const float lean = 0.35F * noise(float2(reach, 53.0F * kind.width * metal::floor(place)), 9.0F * kind.width * metal::exp2(0.5F * float(level)), 5U);
             const float offset = (metal::fract(place) - metal::mix(0.35F, 0.65F, arm.x) - lean) * math_tau * reach / arms;
             const float born = metal::saturate((reach / kind.width - spacing * arms * arm.w / math_tau) / 4.0F);
@@ -507,7 +507,7 @@ static inline auto damaged(const float4 dyes, const uint2 at, const Film_damage 
 
 template <typename Marks>
 static inline auto damaged(const float4 color, const uint2 at, const Picture_damage picture, const Marks marks) -> float4 {
-    const float4 dyes(metal::max(-metal::log10(metal::max(unpremultiply_translucent(color).rgb, FLT_MIN)), 0.0F), 0.0F);
+    const float4 dyes(metal::max(-metal::log10(metal::max(unpremultiply(color).rgb, FLT_MIN)), 0.0F), 0.0F);
     const float4 left = damaged(dyes, at, picture.damage, marks, Film_curve{film_stock(picture.stock, nullptr), {}}.depths());
     return float4(color.a * metal::exp10(-left.rgb - left.a), color.a);
 }

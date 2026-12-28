@@ -399,7 +399,7 @@ public struct EffectLimit: Equatable, Sendable {
         let record: shader_limit
         let texture: (any MTLTexture)?
 
-        func composite(_ picture: any MTLTexture, over source: any MTLTexture, into destination: any MTLTexture, frame: shader_effect_frame, presented: metal_display_encoding) -> Pass {
+        func composite(_ picture: any MTLTexture, over source: any MTLTexture, into destination: any MTLTexture, frame: shader_effect_frame, presented: shading_color_encoding) -> Pass {
             EffectLibrary.pass("limited_image", textures: [destination, source, texture, picture], buffers: [.value(frame), .value(record), .value(frame.encoding), .value(presented)])
         }
     }
@@ -489,7 +489,7 @@ extension Limited: SurfaceEffect where Base: DrawnEffect {
 }
 
 extension Limited: InlineSurfaceEffect where Base: DrawnEffect {
-    public func inlinePass(in frame: EffectFrame) -> InlinePass { base.draw(in: frame).limited(by: limit, at: frame.context.time, in: frame.bounds.size).inline }
+    public func inlinePass(in frame: EffectFrame) -> InlinePass { base.draw(in: frame).limited(by: limit, at: frame.context.time, in: frame.bounds.size).inline(in: frame) }
 }
 
 extension Limited: FiniteSurfaceEffect where Base: DrawnEffect {
@@ -500,30 +500,27 @@ extension Limited: FiniteSurfaceEffect where Base: DrawnEffect {
 
 extension Limited: ComputeEffect where Base: ComputeEffect {
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try encode(textures, image: nil, coverage: nil, in: frame, into: &graph)
-    }
-
-    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         try textures.destination.requireExtent(of: [source])
-        let reads = [source, image, coverage?.texture].compactMap(\.self)
+        let reads = [source, textures.picture, textures.mask?.texture].compactMap(\.self)
         try RenderingError.require(([textures.destination] + reads).allSatisfy { $0.device === textures.session.device } && textures.session.device === graph.commandQueue.device, .sameDevice)
         func rendered() throws(RenderingError) -> any MTLTexture {
             let overlaps = reads.contains { StorageIdentity.overlaps($0, textures.destination) }
             let target = try overlaps ? graph.effectTexture(like: textures.destination, label: "Effects.Limited.Destination") : textures.destination
             switch base as? any DrawnEffect {
             case let drawn?:
-                try drawn.encode(EffectTextures(source: source, destination: target, session: textures.session), image: image, limitedBy: limit, coverage: coverage, in: frame, into: &graph)
+                try drawn.encode(
+                    EffectTextures(source: source, picture: textures.picture, mask: textures.mask, destination: target, session: textures.session), limitedBy: limit, in: frame, into: &graph)
             case nil:
-                try RenderingError.require(image == nil, .parameters)
-                try limit.composite(source: source, coverage: coverage, into: target, context: frame.context, session: textures.session, graph: &graph) {
+                try RenderingError.require(textures.picture == nil, .parameters)
+                try limit.composite(source: source, coverage: textures.mask, into: target, context: frame.context, session: textures.session, graph: &graph) {
                     picture, working, graph throws(RenderingError) in
                     try base.encode(EffectTextures(source: source, destination: picture, session: textures.session), in: frame.with(context: working), into: &graph)
                 }
             }
             return target
         }
-        let result = try isEnabled(context: frame.context, budget: frame.budget) && limit.mix > 0 ? rendered() : source
+        let result = try limit.mix > 0 ? rendered() : source
         try graph.transferEffect(result, into: textures.destination, context: frame.context)
     }
 }

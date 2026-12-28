@@ -37,7 +37,7 @@ public class SortingBenchmarks : FramePassBenchmarks {
 
     private protected override int ExpectedStages
         => Regime switch {
-            SortingRegime.HorizontalSpans => 2,
+            SortingRegime.HorizontalSpans => 4,
             SortingRegime.TailQuantiles => 3,
         };
 

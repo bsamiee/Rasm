@@ -16,6 +16,7 @@ internal static class KernelPrograms {
             .Map(static held => (held.Offset, (TextureBinding)held.Plane)))) {
             WorkUnits = kernel.Taps,
             Constants = kernel.Constants,
+            Companion = kernel.Companion,
             Block = kernel.Block.Map(static size => (size.Width, size.Height)).IfNone((1, 1)),
             Collective = kernel.Group.Map(static size => new ThreadgroupShape(new MTLSize(size.Width, size.Height, 1))),
             SupportsRegions = kernel.Library == typeof(KernelPrograms).Assembly || kernel.SupportsRegions,

@@ -52,23 +52,23 @@ typedef struct Print_ink {
 // --- [LAMPS]
 
 typedef struct Viewing_lamp {
-    metal_sampled_spectrum power MEANING("Relative spectral power of the lamp the sheet hangs under, with its ultraviolet where measured. Left out for daylight of 6504 K");
+    lamp_emitter emitter MEANING("Lamp the sheet hangs under, with its ultraviolet where measured. Daylight of 6504 K where left out");
     float adaptation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's own color that eyes take for white") USUAL(0.6F, 1.0F);
 } Viewing_lamp;
 
-static_assert(sizeof(Ink_fluorescence) == 148U && sizeof(Ink_metal) == 36U && sizeof(Viewing_lamp) == 76U);
+static_assert(sizeof(Ink_fluorescence) == 148U && sizeof(Ink_metal) == 36U && sizeof(Viewing_lamp) == 84U);
 static_assert(sizeof(Print_ink) == 356U && alignof(Print_ink) == 4U && __builtin_offsetof(Print_ink, density) == 144U && __builtin_offsetof(Print_ink, fluorescence) == 164U);
 
 // --- [TABLES]
 
-typedef enum Plate_limit { plate_limit_count MEANING("Most plates of one job, as many colorants as one DeviceN separation holds") = 32U } Plate_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Plate_limit { plate_limit_count MEANING("Most plates of one job, as many colorants as one DeviceN separation holds") = 32U } Plate_limit;
 
-typedef enum Ink_table {
-    ink_table_passed MEANING("Light one crossing of a full film passes, two columns of four bands"),
+typedef enum __attribute__((enum_extensibility(closed))) Ink_table {
+    ink_table_passed MEANING("Light one crossing of a full film passes, two columns of four bands") = 0U,
     ink_table_reflected MEANING("Light a full film turns back, two columns of four bands") = 2U,
     ink_table_facing MEANING("Color of flakes and foil seen head on, then the darkness of a solid") = 4U,
-    ink_table_edge MEANING("Color of them seen along the sheet, then their roughness"),
-    ink_table_width
+    ink_table_edge MEANING("Color of them seen along the sheet, then their roughness") = 5U,
+    ink_table_width = 6U
 } Ink_table;
 
 #ifdef __METAL_VERSION__
@@ -327,17 +327,18 @@ static inline auto flakes_reflectance(const Metal& flakes, const float cosine) -
 template <typename Ink>
 static inline auto ink_layer(const Ink& ink, const float thickness) -> Ink_layer {
     const bool opaque = ink.sheet.interval <= 0.0F;
+    const bool glows = ink.fluorescence.efficiency > 0.0F;
     const float4 scattering = metal::max(ink.scattering * thickness, 0.0F);
     const auto layered = [&](const float4 printed, const float4 sheet) {
-        const float4 measured = metal::clamp(printed, FLT_MIN, 1.0F);
+        const float4 measured = metal::clamp(printed, FLT_MIN, glows ? 2.0F : 1.0F);
         const float4 stock = metal::clamp(sheet, FLT_MIN, 1.0F);
         const float4 absorption = opaque ? kubelka_munk_ratio(measured) * scattering : metal::max(-0.5F * metal::log(measured / stock), 0.0F);
         const float4 solid = opaque ? kubelka_munk_reflectance(absorption, scattering, stock) : measured;
         const float4 scattered = kubelka_munk_reflectance(absorption, scattering, float4(0.0F));
         const float4 brighter = metal::max(solid - stock, 0.0F);
         const float4 minimum = safe_div(brighter, (1.0F - stock) * (1.0F - stock) + stock * brighter);
-        const float4 front = metal::clamp(scattered, metal::min(minimum, solid), solid);
-        const float4 through = metal::min(metal::sqrt((solid - front) * (1.0F - front * stock) / stock), 1.0F - front);
+        const float4 front = glows ? metal::min(scattered + brighter, solid) : metal::clamp(scattered, metal::min(minimum, solid), solid);
+        const float4 through = metal::min(metal::sqrt((solid - front) * (1.0F - front * stock) / stock), glows ? float4(1.0F) : 1.0F - front);
         return metal::float2x4(through, front);
     };
     const Band_spectrum printed = Band_spectrum::sampled(ink.printed) * Band_spectrum::reflecting(metal::exp10(-float3(ink.density)));
@@ -399,7 +400,7 @@ struct Lamp_response {
             return laid.x > 0.0F ? glowing() : held;
         };
         const auto seen = [&] { return fold(Steps<plate_limit_count>(count), Emitted{1.0F, lit(0U, reflected).rgb}, over).color; };
-        return metal::max(metal::is_null_texture(table) ? reflected.color() : seen(), 0.0F);
+        return metal::is_null_texture(table) ? reflected.color() : seen();
     }
 };
 

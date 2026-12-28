@@ -21,7 +21,7 @@ internal enum LightFunction: String, EffectFunction {
     case rimLight = "rim_light"
     case layerStyles = "layer_styles"
     case backlitTile = "backlit_tile"
-    case gathered = "gathered_light"
+    case gathered = "indirect_light"
 
     var usage: Shader.UsageType {
         switch self {
@@ -138,7 +138,7 @@ public enum LightingEffect: Sendable {
         public var authoredColors: Set<Color> { .stated(shadow?.blur.color, inset?.blur.color, outerGlow?.color, innerGlow?.color, stroke?.color, bevel?.highlight, bevel?.shade) }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = record(taps: frame.budget.maxBlurTaps)
+            let record = record(taps: frame.reads(passes: [shadow?.blur, inset?.blur, outerGlow, innerGlow].count { glow in glow != nil }))
             let radius = max(record.outer_glow_radius, record.inner_glow_radius, record.stroke_width, record.bevel_depth)
             let shadow = pointwiseMax(record.drop_shadow_offset, -record.drop_shadow_offset) + record.drop_shadow_radius
             let inset = pointwiseMax(record.inner_shadow_offset, -record.inner_shadow_offset) + record.inner_shadow_radius
@@ -178,7 +178,7 @@ public enum LightingEffect: Sendable {
             return length > 0 ? heading / length : .zero
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             try textures.destination.requireExtent(of: [source])
             let (width, height) = (source.width, source.height)
@@ -218,12 +218,12 @@ public enum LightingEffect: Sendable {
         public func draw(in frame: EffectFrame) -> EffectDraw {
             let record = shader_light_spread(
                 source: emission(in: frame.context), join: LightingEffect.join(frame.context, intensity: Float(max(0, intensity)), core: Float(max(core, 0))), shares: .init(x: 1, y: 1, z: 1),
-                radius: max(Float(radius) * frame.bounds.size.shortSide, 0), taps: Float(frame.budget.maxBlurTaps + 4), falloff: Float(min(max(0, falloff), 8)), sigma: 1.0 / 3)
+                radius: max(Float(radius) * frame.bounds.size.shortSide, 0), taps: Float(frame.reads()), falloff: Float(min(max(0, falloff), 8)), sigma: 1.0 / 3)
             return EffectDraw(
                 LightFunction.spread, record, colors: [frame.context.resolveColor(tint, fallback: \.primaryInk)], images: [from.picture(in: frame.bounds.size)?.image], reach: .square(record.radius))
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let support = Double(radius) * Double(min(source.width, source.height))
             let extent = Double(max(source.width, source.height))
@@ -231,12 +231,12 @@ public enum LightingEffect: Sendable {
             let levels = Int(ceil(octaves))
             let outermostWeight = levels == 1 ? 1 : Float(1 + octaves - Double(levels))
             let color = EffectContext.convertLinearDisplayP3(frame.context.resolveColor(tint, fallback: \.primaryInk), to: .extendedLinearSRGB)
-            try RenderingError.require(!from.readsPicture || image != nil, .requiredInput)
+            try RenderingError.require(!from.readsPicture || textures.picture != nil, .requiredInput)
             switch (levels, intensity, color.w) {
             case (...0, _, _), (_, ...0, _), (_, _, ...0): try EffectDraw.unchanged.encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
             default:
                 try LightingEffect.spread(
-                    source: source, mask: image, selection: emission(in: frame.context), destination: textures.destination, intensity: Float(Double(intensity) * min(1, octaves)), core: 1,
+                    source: source, mask: textures.picture, selection: emission(in: frame.context), destination: textures.destination, intensity: Float(Double(intensity) * min(1, octaves)), core: 1,
                     occlusion: 0, tint: SIMD4(1, 1, 1, color.w), context: frame.context, session: textures.session, into: &graph
                 ) { input, output, graph throws(RenderingError) in
                     try graph.encode(
@@ -269,18 +269,18 @@ public enum LightingEffect: Sendable {
             let shares = shares
             let record = shader_light_spread(
                 source: emission(in: frame.context), join: LightingEffect.join(frame.context, intensity: Float(max(0, strength))), shares: .init(shares),
-                radius: max(Float(radius) * frame.bounds.size.shortSide, 0), taps: Float(frame.budget.maxBlurTaps + 4), falloff: 0, sigma: 1.0 / 3)
+                radius: max(Float(radius) * frame.bounds.size.shortSide, 0), taps: Float(frame.reads()), falloff: 0, sigma: 1.0 / 3)
             return EffectDraw(
                 LightFunction.spread, record, colors: [frame.context.resolveRGBA(tint)], images: [from.picture(in: frame.bounds.size)?.image], reach: .square(record.radius * shares.max()))
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let shares = shares
-            try RenderingError.require(!from.readsPicture || image != nil, .requiredInput)
+            try RenderingError.require(!from.readsPicture || textures.picture != nil, .requiredInput)
             try radius > 0 && strength > 0 && shares.max() > 0
                 ? LightingEffect.spread(
-                    source: source, mask: image, selection: emission(in: frame.context), destination: textures.destination, intensity: Float(strength), core: 0, occlusion: 0,
+                    source: source, mask: textures.picture, selection: emission(in: frame.context), destination: textures.destination, intensity: Float(strength), core: 0, occlusion: 0,
                     tint: frame.context.resolveLinearSRGB(tint) * SIMD4(shares, 1), context: frame.context, session: textures.session, into: &graph
                 ) { input, output, graph throws(RenderingError) in
                     let unique = Set([shares.x, shares.y, shares.z].filter { $0 > 0 }).sorted()
@@ -293,7 +293,7 @@ public enum LightingEffect: Sendable {
                     let widest = radius * CGFloat(min(source.width, source.height)) * frame.context.pixelLength
                     let layers = try zip(unique, [output] + additional).enumerated().map { layer, entry throws(RenderingError) in
                         let (share, target) = entry
-                        try blur(input, into: target, radius: widest * CGFloat(share), layer: layer, context: frame.context, budget: frame.budget, session: textures.session, graph: &graph)
+                        try blur(input, into: target, radius: widest * CGFloat(share), layer: layer, in: frame, session: textures.session, graph: &graph)
                         return (share, target)
                     }
                     let plane = Dictionary(uniqueKeysWithValues: layers)
@@ -302,13 +302,13 @@ public enum LightingEffect: Sendable {
         }
 
         private func blur(
-            _ input: any MTLTexture, into target: any MTLTexture, radius: CGFloat, layer: Int, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, graph: inout PassGraph
+            _ input: any MTLTexture, into target: any MTLTexture, radius: CGFloat, layer: Int, in frame: EffectFrame, session: ComputeEffectSession, graph: inout PassGraph
         ) throws(RenderingError) {
-            let sigma = Double(radius) / (3 * Double(context.pixelLength))
+            let sigma = Double(radius) / (3 * Double(frame.context.pixelLength))
             let window = ceil(4 * sigma)
             switch window {
             case 0: try graph.encode(.copy(from: input, to: target))
-            case 1... where window <= Double(2 * budget.maxBlurTaps):
+            case 1... where 2 * window <= Double(frame.reads(passes: 2)):
                 let weights = ImageConvolution.gaussianWeights(sigma: sigma, reach: Int(window))
                 let across = try ImageConvolution(size: SIMD2(Int32(weights.count), 1), weights: weights)
                 let down = try across.transposed
@@ -319,7 +319,7 @@ public enum LightingEffect: Sendable {
             default:
                 try BlurEffect.Gaussian(radius: radius, sigma: radius / 3, edge: .clamp).encode(
                     EffectTextures(source: input, destination: target, session: session.instance(layer)),
-                    in: EffectFrame(covering: target, context: context.withTime(context.time, destination: .extendedLinearSRGB), budget: budget), into: &graph)
+                    in: EffectFrame(covering: target, context: frame.context.withTime(frame.context.time, destination: .extendedLinearSRGB), budget: frame.budget), into: &graph)
             }
         }
     }
@@ -382,7 +382,7 @@ public enum LightingEffect: Sendable {
                 payload: Data(elements: coatings.colors), colors: [frame.context.resolveRGBA(primaryTint ?? .white), frame.context.resolveRGBA(ghostTint ?? .white)])
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             try textures.destination.requireExtent(of: [source])
             let coatings = appearance.sampled(fitting: graph.commandQueue.device.maximumTexture2DExtent)
@@ -416,38 +416,36 @@ public enum LightingEffect: Sendable {
         public var drivers: EffectDriver { from.drivers }
         public var authoredColors: Set<Color> { .stated(tint) }
 
-        private func march(over extent: SIMD2<Float>, budget: EffectBudget) -> Ray_march {
+        private func march(over extent: SIMD2<Float>, in frame: EffectFrame) -> Ray_march {
             let position = SIMD2(Float(lightOrigin.x), Float(lightOrigin.y)) * extent
             return Ray_march(
                 anchor: .init(camera: .init(), target: .zero, position: position, projected: 0), seed: metal_seed_parameters(seed: Int32(bitPattern: seed), draw: 0, stream: Self.self),
                 reach: simd_length(extent) * Float(min(max(reach, 0), 1)), jitter: Float(min(max(jitter, 0), 1)), gain: Float(max(weight, 0)),
-                falloff: Float(max(falloff, 0)) - Float(log2(min(max(decay, 0.001), 1))), samples: UInt32(min(2 * (budget.maxBlurTaps + 4), Int(ray_sample_limit))),
-                density: Float(min(max(density, 0), 1.5)))
+                falloff: Float(max(falloff, 0)) - Float(log2(min(max(decay, 0.001), 1))), samples: UInt32(min(frame.reads(), Int(ray_sample_limit))), density: Float(min(max(density, 0), 1.5)))
         }
 
         private func emission(in context: EffectContext) -> shader_light_source { LightingEffect.emission(Float(exp2(thresholdStops)), knee: 0.1, coverage: from, context: context) }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = EffectsLayout.shader_god_rays(
-                source: emission(in: frame.context), march: march(over: SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height)), budget: frame.budget))
+            let record = EffectsLayout.shader_god_rays(source: emission(in: frame.context), march: march(over: SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height)), in: frame))
             let span = CGFloat(record.march.density)
             let reach = CGSize(
                 width: frame.bounds.size.width * max(abs(lightOrigin.x), abs(1 - lightOrigin.x)) * span, height: frame.bounds.size.height * max(abs(lightOrigin.y), abs(1 - lightOrigin.y)) * span)
             return EffectDraw(LightFunction.godRays, record, colors: [frame.context.resolveColor(tint, fallback: \.primaryInk)], images: [from.picture(in: frame.bounds.size)?.image], reach: reach)
         }
 
-        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            try RenderingError.require(!from.readsPicture || image != nil, .requiredInput)
+            try RenderingError.require(!from.readsPicture || textures.picture != nil, .requiredInput)
             try textures.destination.requireExtent(of: [source])
-            let march = march(over: SIMD2(Float(source.width), Float(source.height)), budget: frame.budget)
+            let march = march(over: SIMD2(Float(source.width), Float(source.height)), in: frame)
             let color = EffectContext.convertLinearDisplayP3(frame.context.resolveColor(tint, fallback: \.primaryInk), to: .extendedLinearSRGB)
             switch (march.gain, color.w) {
             case (...0, _), (_, ...0): try EffectDraw.unchanged.encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
             default:
                 let format = LightingEffect.spreadFormat(source, textures.destination)
                 let selected = try LightingEffect.extracted(
-                    source, mask: image, selection: emission(in: frame.context), format: format, context: frame.context, session: textures.session, into: &graph)
+                    source, mask: textures.picture, selection: emission(in: frame.context), format: format, context: frame.context, session: textures.session, into: &graph)
                 let rays = try textures.session.resources(of: Self.self, for: (source.width, source.height, format), in: graph) { allocator throws(RenderingError) in
                     try allocator.texture(width: source.width, height: source.height, pixelFormat: format, label: "Light.Rays")
                 }
@@ -521,7 +519,7 @@ public enum LightingEffect: Sendable {
 
         public func draw(in frame: EffectFrame) -> EffectDraw { field(in: frame.context).draw(in: frame).limited(by: limit, at: frame.context.time, in: frame.bounds.size) }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             try Limited(base: field(in: frame.context), limit: limit).encode(textures, in: frame, into: &graph)
         }
     }
@@ -537,15 +535,22 @@ public enum LightingEffect: Sendable {
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
             let extent = max(Float(reach), 0)
-            let rays = 1 << (2 * min(max(1, levels), 6))
-            let steps = min(Float(max(1, frame.budget.maxBlurTaps)), max(1, (extent / Float(max(1, probeSpacing))).rounded(.up)))
-            let record = shader_gathered_light(
-                reach: extent, intensity: Float(max(0, intensity)), falloff: Float(max(0, falloff)), threshold: Float(max(emissionThreshold, 0)), relative: 0, knee: Float(max(0, knee)), occlusion: 0,
-                spill: 1, rays: UInt32(min(rays, frame.budget.maxBlurTaps + 4, Int(shader_most_gather_rays))), steps: UInt32(min(steps, Float(shader_most_gather_steps))))
-            return EffectDraw(LightFunction.gathered, record, reach: .square(record.reach))
+            let reads = frame.reads()
+            let rays = min(1 << (2 * min(max(1, levels), 6)), reads / 4, Int(effect_indirect_light_ray_limit))
+            let steps = min(Float(reads / rays), max(1, (extent / Float(max(1, probeSpacing))).rounded(.up)))
+            let gain = Float(max(0, intensity))
+            var record = effect_indirect_light_glow
+            record.threshold = Float(max(emissionThreshold, 0))
+            record.knee = Float(max(0, knee))
+            record.reach = extent
+            record.falloff = Float(max(0, falloff))
+            record.tint = packed_float3(x: gain, y: gain, z: gain)
+            record.rays = UInt32(rays)
+            record.steps = UInt32(min(steps, Float(effect_indirect_light_step_limit)))
+            return EffectDraw(LightFunction.gathered, record, reach: .square(extent))
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             try LightingEffect.illuminate(
                 source: source, destination: textures.destination, reach: reach, gain: intensity, threshold: emissionThreshold, knee: knee, occlusion: 0, falloff: falloff, spacing: probeSpacing,
@@ -562,13 +567,18 @@ public enum LightingEffect: Sendable {
         public var levels: Int = 2
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = shader_gathered_light(
-                reach: max(Float(radius), 0), intensity: Float(max(0, bounceStrength)), falloff: Float(max(0, falloff)), threshold: 0, relative: 1, knee: 0,
-                occlusion: Float(min(max(aoStrength, 0), 1)), spill: 0, rays: UInt32(min(8, frame.budget.maxBlurTaps + 4)), steps: UInt32(min(max(1, frame.budget.maxBlurTaps), 4)))
-            return EffectDraw(LightFunction.gathered, record, reach: .square(record.reach))
+            let extent = max(Float(radius), 0)
+            let gain = Float(max(0, bounceStrength))
+            var record = effect_indirect_light_bounce
+            record.reach = extent
+            record.falloff = Float(max(0, falloff))
+            record.tint = packed_float3(x: gain, y: gain, z: gain)
+            record.occlusion = Float(min(max(aoStrength, 0), 1))
+            record.rays = min(record.rays, UInt32(frame.reads() / 4))
+            return EffectDraw(LightFunction.gathered, record, reach: .square(extent))
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             try LightingEffect.illuminate(
                 source: source, destination: textures.destination, reach: radius, gain: bounceStrength, threshold: 0, knee: 0, occlusion: aoStrength, falloff: falloff, spacing: probeSpacing,

@@ -93,14 +93,7 @@
         const float2 side(local.x < uint(codec_limit_macroblock), local.x >= uint(codec_limit_macroblock));
         const float3 apart = metal::abs(now.rgb - expected.rgb);
         threadgroup float2* const sums = reinterpret_cast<threadgroup float2*>(texels);
-        const float2 total = group_reduced(
-            jpeg::white * metal::max3(apart.r, apart.g, apart.b) * side,
-            float2(0.0F),
-            sums,
-            sums[group_waves],
-            {wave, waves},
-            [](const float2 share) { return metal::simd_sum(share); },
-            [](const float2 first, const float2 second) { return first + second; });
+        const float2 total = group_sum(jpeg::white * metal::max3(apart.r, apart.g, apart.b) * side, sums, sums[group_waves], {wave, waves});
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         return metal::dot(side, total) / macroblock_texels;
     };

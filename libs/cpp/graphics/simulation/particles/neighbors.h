@@ -8,7 +8,7 @@
 #else
 #include <stddef.h>
 
-#include "graphics/simulation/library.h"
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -24,6 +24,19 @@ typedef struct neighbor_grid {
     uint32_t stride MEANING("Floats from one point to the next. Nonfinite points follow the last cell in the order");
 } neighbor_grid;
 
+typedef struct simulation_neighbors {
+    neighbor_grid grid;
+    uint32_t capacity MEANING("Most points");
+} simulation_neighbors;
+
+typedef enum __attribute__((enum_extensibility(closed))) simulation_neighbors_role : uint32_t {
+    simulation_neighbors_role_count MEANING("How many points there are, where the GPU counted them. Without it the capacity holds"),
+    simulation_neighbors_role_points MEANING("Points in the unit of the grid, one at each stride"),
+    simulation_neighbors_role_starts MEANING("Place of the first point of each cell in the order, and one more that ends the last cell"),
+    simulation_neighbors_role_order MEANING("Pairs of a cell and a point by cell, those of one cell in the order of the points")
+} simulation_neighbors_role;
+
+static_assert(sizeof(simulation_neighbors) == 36U && alignof(simulation_neighbors) == 4U);
 static_assert(sizeof(neighbor_grid) == 32U && alignof(neighbor_grid) == 4U && __builtin_offsetof(neighbor_grid, cells) == 16U);
 
 #ifdef __METAL_VERSION__
@@ -81,10 +94,8 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Bytes the offsets take, 0 for a grid no index can hold") size_t simulation_neighbors_size_read(const neighbor_grid* grid);
-
-[[gnu::nothrow]] simulation_status simulation_neighbors_index(
-    simulation_library* library, void* points, uint32_t count, const neighbor_grid* grid, void* offsets, void* ordered, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Passes that sort points into the cells of a grid, for Neighbor_cells to read") size_t
+    simulation_neighbors_plan(const simulation_neighbors* neighbors, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

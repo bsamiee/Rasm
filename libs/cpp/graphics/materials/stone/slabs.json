@@ -1,0 +1,9 @@
+{
+    "material_slabs": {
+        "single": { "feed": 0.024, "kerf": 0.004 },
+        "bookmatched": { "extent": [1.6, 3.2], "match": "book", "feed": 0.024, "kerf": 0.004 },
+        "quadmatched": { "extent": [1.5, 1.5], "match": "box", "feed": 0.024, "kerf": 0.004 },
+        "running": { "extent": [1.6, 3.2], "match": "slip", "feed": 0.024, "kerf": 0.004 },
+        "tiles": { "extent": [0.6, 0.6], "match": "random", "feed": 0.024, "kerf": 0.004 }
+    }
+}

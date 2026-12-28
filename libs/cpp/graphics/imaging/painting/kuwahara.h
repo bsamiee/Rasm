@@ -2,18 +2,24 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
+#include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/textures.h"
+#else
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { kuwahara_reach = 64, brush_trace_steps = 64 };
+enum { kuwahara_reach = 64, imaging_kuwahara_pairs = 64, brush_trace_steps = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -50,6 +56,27 @@ typedef struct Brush_resolve_parameters {
     float bristle MEANING("Texels between hairs");
 } Brush_resolve_parameters;
 
+typedef struct imaging_kuwahara {
+    float radius PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance from the middle of a brush to its rim") USUAL(0.002F, 0.03F);
+    float least PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that radius where the picture of radii is black");
+    float sharpness PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Power by which the calmest side of the brush outweighs the others. High values cut the picture into flat patches") USUAL(1.0F, 16.0F);
+    float eccentricity PARAMETER(parameter_unit_one, -0.9F, 4.0F, "How far a brush stretches along the form. 0 keeps it round and reads no form, below 0 it lies across") USUAL(0.0F, 1.0F);
+    float uniformity PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance over which the direction of form is averaged") USUAL(0.0F, 0.01F);
+    float hold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture kept where it changes most");
+    float faintest PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Change of light between neighbors from which the picture is kept") USUAL(0.0F, 0.1F);
+    float strongest PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Change at which the whole share is kept") USUAL(0.05F, 0.5F);
+    uint32_t labeled MEANING("1 where the picture of regions holds integers, 0 where it holds numbers");
+} imaging_kuwahara;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_kuwahara_role : uint32_t {
+    imaging_kuwahara_role_finished,
+    imaging_kuwahara_role_picture,
+    imaging_kuwahara_role_radii MEANING("Share of the radius each place takes, in red"),
+    imaging_kuwahara_role_regions MEANING("A number for each region. A brush reads its own alone"),
+    imaging_kuwahara_role_form MEANING("Direction of form as a structure tensor, for brushes that lie along another form than that of the picture")
+} imaging_kuwahara_role;
+
+static_assert(sizeof(imaging_kuwahara) == 36U && alignof(imaging_kuwahara) == 4U);
 static_assert(sizeof(Canvas_weave_parameters) == 28U && alignof(Canvas_weave_parameters) == 4U);
 static_assert(sizeof(Kuwahara_finish_parameters) == 48U && alignof(Kuwahara_finish_parameters) == 4U);
 static_assert(sizeof(Kuwahara_sectors_parameters) == 72U && alignof(Kuwahara_sectors_parameters) == 8U);
@@ -57,7 +84,14 @@ static_assert(sizeof(Brush_resolve_parameters) == 60U && alignof(Brush_resolve_p
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+[[gnu::nothrow]] size_t imaging_kuwahara_plan(
+    const imaging_kuwahara* _Nonnull kuwahara, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#else
 struct Brush_taps {
     metal::float2x3 light;
     float2 share;
@@ -132,5 +166,39 @@ static inline auto brushed(const Steps<Most> pairs, const Tap tap, const float4 
         const float2 disk = fibonacci_point(index, pairs.count).disc();
         return held.with(Brush_sectors::weights(disk), read(reach * disk));
     }).flattened(pixel, straight, sharpness);
+}
+
+struct Kuwahara_brush {
+    float radius;
+    float sharpness;
+    float eccentricity;
+    float uniformity;
+
+    auto reach(const Orientation flow) const -> float2 {
+        const float stretch = 1.0F + eccentricity * flow.coherence;
+        return float2(radius * stretch, radius / stretch);
+    }
+};
+
+template <typename Tap>
+[[gnu::always_inline]] static inline auto kuwahara(const Kuwahara_brush brush, const float pixel, const Tap tap) -> float4 {
+    const float4 center = tap(float2(0.0F));
+    const auto painted = [&] {
+        const auto tensor = [&](const float2 point) {
+            const auto slope = [&](const float2 step) { return tap(point + step).rgb - tap(point - step).rgb; };
+            return structure_tensor(slope(float2(pixel, 0.0F)), slope(float2(0.0F, pixel)));
+        };
+        const auto averaged = [&] {
+            const float3 local = tensor(float2(0.0F));
+            const float2 aside(metal::sqrt(3.0F) * brush.uniformity, 0.0F);
+            return brush.uniformity > 0.0F ? 2.0F * local + tensor(aside) + tensor(-aside) + tensor(aside.yx) + tensor(-aside.yx) : local;
+        };
+        const Orientation flow = Orientation::of(brush.eccentricity != 0.0F ? averaged() : float3(0.0F));
+        const float2 reach = brush.reach(flow);
+        const metal::float2x2 spread(reach.x * flow.along, reach.y * float2(-flow.along.y, flow.along.x));
+        const float covered = 0.5F * M_PI_F * brush.radius * brush.radius / (pixel * pixel);
+        return brushed(Steps<imaging_kuwahara_pairs>(metal::max(covered, 1.0F)), tap, center, spread, brush.sharpness);
+    };
+    return brush.radius >= 0.75F * pixel && center.a > 0.0F ? painted() : center;
 }
 #endif

@@ -205,6 +205,22 @@ TEST_CASE_METHOD(shading::Probes, "Windows and box averages read the texels thei
     });
 }
 
+TEST_CASE_METHOD(shading::Probes, "A box past the texels one read walks still averages all it covers", "[gpu][shading][sampling]") {
+    constexpr int width = 160;
+    constexpr int height = 96;
+    const auto image = shading::crossed(
+        [](int y, int x) static {
+            const double across = (x + 0.5) / width;
+            const double down = (y + 0.5) / height;
+            return std::array{float(across * across), float(down * down), float(across * down), 1.0F};
+        },
+        std::views::indices(height),
+        std::views::indices(width));
+    constexpr std::array boxes{std::array<float, 4>{0.5F * width, 0.5F * height, width, height}};
+    const auto averages = texture_probe<std::array<float, 4>>("area_probe", boxes.size(), MTLSizeMake(width, height, 1), image, boxes);
+    CHECK_THAT(averages.front(), Catch::Matchers::RangeEquals(std::array{1.0 / 3, 1.0 / 3, 0.25, 1.0}, test::Tolerance{2e-3}));
+}
+
 TEST_CASE_METHOD(shading::Probes, "Signed-lobe reconstruction clears negative alpha and retains straight color on overshoot", "[gpu][shading][sampling]") {
     constexpr std::array<float, 4> clear{};
     constexpr std::array<float, 4> opaque{0.25F, 0.5F, 0.75F, 1};

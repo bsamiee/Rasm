@@ -13,7 +13,6 @@
 #include "graphics/shading/textures.h"
 #include "graphics/vector/coverage.h"
 #include "graphics/vector/strokes.h"
-#include "pigment.h"
 #include "visualization.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -300,8 +299,8 @@ static inline auto shaded(const shader_glyph_ink record, const Glyph_site site, 
         const float2 at = site.at / record.fiber_scale;
         const float2 along = at * record.fiber_stretch;
         const float footprint = site.pixel / record.fiber_scale;
-        const float fibers = 1.0F - metal::abs(gradient_noise(along, record.seed)) * noise_visibility(footprint * metal::max(record.fiber_stretch.x, record.fiber_stretch.y));
-        const float paper = gradient_noise(at, branch(record.seed, 1U)) * noise_visibility(footprint);
+        const float fibers = 1.0F - metal::abs(gradient_noise(along, record.seed)) * frequency_clamp(footprint * metal::max(record.fiber_stretch.x, record.fiber_stretch.y));
+        const float paper = gradient_noise(at, branch(record.seed, 1U)) * frequency_clamp(footprint);
         const float center = metal::saturate(-2.0F * site.distance / width);
         const float kept = metal::saturate(record.settled_deposit + record.paper_grain * paper - record.center_depletion * center);
         return premultiply(record.color, shape_coverage(site.distance - reach * fibers, site.pixel) * record.density * metal::mix(1.0F, kept, record.paper_height));
@@ -404,18 +403,4 @@ static inline auto shaded(const shader_glyph_ink record, const Glyph_site site, 
     case shader_glyph_look_ink:
         return styled(*reinterpret_cast<constant shader_glyph_ink*>(record));
     }
-}
-
-[[kernel]] void dry_media(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float> stroke [[texture(1)]],
-    const metal::texture2d<float> height [[texture(2), function_constant(has_dry_substrate)]],
-    constant shader_dry_media& medium [[buffer(0)]],
-    constant shader_dry_substrate& substrate [[buffer(1), function_constant(has_dry_substrate)]],
-    const uint2 gid [[thread_position_in_grid]]) {
-    constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 position = shading::sample_position(gid);
-    const float4 input = stroke.sample(lookup, position / float2(texture_extent(output)));
-    const auto page = [&] { return Dry_page{medium, has_dry_substrate ? shader_dry_substrate(substrate) : shader_dry_substrate{}, has_dry_substrate ? height : metal::texture2d<float>()}; };
-    const float coverage = metal::saturate(input.x);
-    output.write(coverage > 0.0F ? premultiply(medium.color, coverage * page().deposit(position, input.zw, input.y)) : float4(0.0F), gid);
 }

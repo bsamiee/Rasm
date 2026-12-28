@@ -68,6 +68,6 @@ auto relit(const Relit_scene& scene, const scheduling_request& request) -> Plan 
 }
 
 size_t imaging_relight_plan(
-    const Relit_scene* _Nonnull const scene, const scheduling_request* _Nonnull const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) {
+    const Relit_scene* _Nonnull const scene, const scheduling_request* _Nonnull const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) noexcept {
     return stated([&] { return accepted(*scene, *request).transform([&] { return relit(*scene, *request); }); }, storage, size, refusal);
 }

@@ -20,10 +20,11 @@ enum : uint32_t { viewport_most_marks = 64U, viewport_every_surface = 0xFFFFFFFF
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum viewport_paper : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) viewport_paper : uint32_t {
     viewport_paper_model MEANING("The three planes of the frame, each on the surfaces that face it"),
     viewport_paper_plane MEANING("The plane alone, seen straight on through every surface"),
-    viewport_paper_screen MEANING("The picture, whose marks stay in place as the model turns")
+    viewport_paper_screen MEANING("The picture, whose marks stay in place as the model turns"),
+    viewport_paper_cut MEANING("The plane that opened each cut, bound beside the marks. Surfaces of the model take the planes of the frame")
 } viewport_paper;
 
 typedef struct viewport_mark {
@@ -98,8 +99,11 @@ template <typename Mark>
 }
 
 template <typename Records>
-[[gnu::always_inline]] static inline auto marked(const viewport_marks marks, const Records rows, const Surface surface, const uint2 pixel, const float darkness) -> float4 {
-    const metal::float3x3 frame(float3(marks.frame.across), float3(marks.frame.up), marks.frame.normal());
+[[gnu::always_inline]] static inline auto marked(const viewport_marks marks, const Records rows, constant viewport_plane* const cuts, const Surface surface, const uint2 pixel, const float darkness)
+    -> float4 {
+    const bool cut = marks.paper == viewport_paper_cut && surface.identity.cut > 0U;
+    const viewport_plane sheet = cut ? viewport_plane(cuts[surface.identity.cut - 1U]) : marks.frame;
+    const metal::float3x3 frame(float3(sheet.across), float3(sheet.up), sheet.normal());
     const auto laid = [&](const float2 point, const metal::float2x2 step) {
         return held_apart(point, step, marks, [&](const float2 at, const metal::float2x2 across) {
             return fold(Steps<viewport_most_marks>(marks.count), premultiply(float4(marks.ground)), [&](const uint index, const float4 held) {
@@ -115,16 +119,10 @@ template <typename Records>
             const float3 held = way * frame;
             return axis == 0U ? held.yz : axis == 1U ? held.xz : held.xy;
         };
-        return laid(project(surface.position - float3(marks.frame.origin)), metal::float2x2(project(surface.across), project(surface.down)));
+        return laid(project(surface.position - float3(sheet.origin)), metal::float2x2(project(surface.across), project(surface.down)));
     };
-    switch (marks.paper) {
-    case viewport_paper_model:
-        return facing_planes(surface.normal * frame, marks.sharpness, placed);
-    case viewport_paper_plane:
-        return placed(2U);
-    case viewport_paper_screen:
-        return laid(shading::sample_position(pixel) * float2(1.0F, -1.0F), metal::float2x2(float2(1.0F, 0.0F), float2(0.0F, -1.0F)));
-    }
+    const auto shown = [&] { return laid(shading::sample_position(pixel) * float2(1.0F, -1.0F), metal::float2x2(float2(1.0F, 0.0F), float2(0.0F, -1.0F))); };
+    return marks.paper == viewport_paper_screen ? shown() : cut || marks.paper == viewport_paper_plane ? placed(2U) : facing_planes(surface.normal * frame, marks.sharpness, placed);
 }
 
 static inline auto faded(const float reach, const float distance) -> float {

@@ -1,7 +1,7 @@
 #include "graphics/effects/particles/flight.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/reservation.h"
+#include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/simulation/domain.h"
@@ -13,7 +13,7 @@
 
 namespace {
 
-inline auto born(constant particle_step& step, constant fluid_source& source, const uint index) -> particle {
+inline auto born(constant particle_step& step, constant simulation_fluid_source& source, const uint index) -> particle {
     constexpr uint attempts = 32U;
     const uint seed = pcg(uint3(index, as_type<uint>(step.time), step.seed)).x;
     const float3 center(source.shape.center);
@@ -120,7 +120,7 @@ inline auto carried(constant particle_step& step, const Flow flow, const Grid_fi
 
 [[kernel]] void particle_motion(device particle* particles [[buffer(0)]],
     constant particle_step& step [[buffer(1)]],
-    constant fluid_source& source [[buffer(2)]],
+    constant simulation_fluid_source& source [[buffer(2)]],
     device uint* alive [[buffer(3)]],
     device metal::atomic_uint& count [[buffer(4)]],
     const device particle* previous [[buffer(5)]],

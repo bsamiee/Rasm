@@ -10,7 +10,7 @@ public import ShadingLayout
 
 @MemberwiseInit(.public) public struct FilmPhotograph: Sendable {
     public enum Exposure: Sendable {
-        case photograph(leak: (any MTLTexture)? = nil)
+        case photograph
         case layers
     }
 
@@ -21,7 +21,7 @@ public import ShadingLayout
 
     @MemberwiseInit(.public) public struct Stage: Sendable {
         public var grain: SIMD3<Float> = .zero
-        public var seed: metal_seed_parameters = .init()
+        public var reel: UInt32 = 0
         public var damage: Film_damage? = nil
         public var marks: [Film_marks] = []
     }
@@ -32,9 +32,14 @@ public import ShadingLayout
     public let scale: Scale
     public var camera: Stage = .init()
     public var print: Stage? = .init()
+    public var enlargement: Float = 1
+    public var index: UInt32 = 0
     public var flicker: Float = 0
+    public var finish: Film_finish = .init(color: 1)
     public var origin: metal_grid_origin = .init()
-    public var exposure: Exposure = .photograph()
+    public var exposure: Exposure = .photograph
+    public var held: (any MTLTexture)? = nil
+    public var burn: (any MTLTexture)? = nil
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         let pixel =
@@ -44,44 +49,49 @@ public import ShadingLayout
             }
         try ImageGPU.match([source], target, sampling: [table])
         try FilmStock.requireTable(table)
-        try RenderingError.require(pixel.isFinite && pixel > 0 && flicker.isFinite, .parameters)
-        let light = try ImageGPU.surface(target, format: .rgba32Float)
-        let record: Pass.Argument = .value(Film_exposure(flicker: flicker))
-        let exposed =
+        try RenderingError.require(pixel.isFinite && pixel > 0 && flicker.isFinite && enlargement.isFinite && enlargement > 0, .parameters)
+        try ImageGPU.match([held, burn].compactMap(\.self), target)
+        let light = try ImageGPU.surface(target, format: .rgba16Float)
+        let kind: film_light_code =
             switch exposure {
-            case .photograph(nil): run("film_exposure", into: light, reading: [source], buffers: [record])
-            case .layers: run("film_layer_exposure", into: light, reading: [source], buffers: [record])
-            case .photograph(let leak?): try exposurePass(source: source, leak: leak, into: light, record: record)
+            case .photograph: .color
+            case .layers: .layers
             }
-        let negative = try stage(camera, Film_format(pixel: pixel, stage: .camera), after: ([exposed], light))
-        let shown = try print.map { positive throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) in
+        let record = Film_exposure(light: kind, shortest: 0, interval: 0, flicker: flicker)
+        let exposed = run("imaging_film_exposure", into: light, reading: [source, nil, held], buffers: [.value(record)])
+        let taken = frame(pixel, .camera, camera, of: target)
+        let negative = try stage(camera, taken, after: ([exposed], light))
+        let shown = try print.map { positive throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture, frame: Film_frame) in
             let paper = try ImageGPU.surface(target, format: .rgba16Float)
-            return try stage(positive, Film_format(pixel: pixel, stage: .print), after: (negative.passes + [run("film_printing", into: paper, reading: [negative.texture])], paper))
+            let frame = frame(pixel * enlargement, .print, positive, of: target)
+            let made = try stage(positive, frame, after: (negative.passes + [run("imaging_film_printing", into: paper, reading: [negative.texture, burn])], paper))
+            return (made.passes, made.texture, frame)
         }
-        let last = shown ?? negative
-        let format = Film_format(pixel: pixel, stage: shown == nil ? .camera : .print)
+        let last = shown ?? (negative.passes, negative.texture, taken)
+        let passed = try ImageGPU.surface(target, format: .rgba16Float)
         let screen = try ImageGPU.surface(target, format: .rgba16Float)
         let focused = try ImageGPU.surface(screen, format: .rgba16Float)
-        let projected = run("film_projection", into: screen, reading: [last.texture], buffers: [.value(format)])
-        let covered = ImageGPU.kernel("film_coverage", into: target, reading: [focused, source])
-        return last.passes + [projected] + (try spread(screen, into: focused, by: .lens, format)) + [covered]
+        let projected = [
+            run("imaging_film_transmission", into: passed, reading: [last.texture], buffers: [.value(last.frame)]),
+            run("imaging_film_projection", into: screen, reading: [passed], buffers: [.value(last.frame)])
+        ]
+        return last.passes + projected + (try spread(screen, into: focused, by: .lens, last.frame)) + [run("imaging_film_finish", into: target, reading: [focused, source], buffers: [.value(finish)])]
     }
 
     // --- [STAGES]
 
-    private func exposurePass(source: any MTLTexture, leak: any MTLTexture, into light: any MTLTexture, record: Pass.Argument) throws(RenderingError) -> Pass {
-        try ImageGPU.match([leak], light)
-        return run("film_exposure_with_leak", into: light, reading: [source, leak], buffers: [record])
+    private func frame(_ pixel: Float, _ stage: film_stage_code, _ settings: Stage, of target: any MTLTexture) -> Film_frame {
+        let picture = pixel * SIMD2(Float(target.width), Float(target.height))
+        return Film_frame(gauge: Film_gauge(picture: picture, pitch: picture.y, travel: 0, rate: 24), stage: stage, index: index, reel: settings.reel, pixel: pixel, origin: origin)
     }
 
-    private func stage(_ settings: Stage, _ format: Film_format, after light: (passes: [Pass], texture: any MTLTexture)) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
-        let developed = try developed(light, format)
-        let grained = try settings.grain == .zero ? developed : grained(developed, settings, format)
+    private func stage(_ settings: Stage, _ frame: Film_frame, after light: (passes: [Pass], texture: any MTLTexture)) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
+        let grained = try dyed(developed(light, frame), settings, frame)
         switch settings.damage {
         case nil: return grained
         case let damage?:
             var record = damage
-            (record.format, record.origin, record.populations) = (format, origin, UInt32(settings.marks.count))
+            (record.format, record.origin, record.populations) = (Film_format(pixel: frame.pixel, stage: frame.stage), origin, UInt32(settings.marks.count))
             try record.requireDrawable(settings.marks)
             let worn = try ImageGPU.surface(grained.texture, format: .rgba16Float)
             let head: [UInt8] = withUnsafeBytes(of: record) { unsafe Array($0) }
@@ -90,59 +100,63 @@ public import ShadingLayout
         }
     }
 
-    private func developed(_ light: (passes: [Pass], texture: any MTLTexture), _ format: Film_format) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
+    private func developed(_ light: (passes: [Pass], texture: any MTLTexture), _ frame: Film_frame) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
         let soft = try ImageGPU.surface(light.texture, format: light.texture.pixelFormat)
         let formed = try ImageGPU.surface(light.texture, format: .rgba16Float)
         let inhibitor = try ImageGPU.surface(light.texture, format: .rgba16Float)
-        let dyes = try ImageGPU.surface(light.texture, format: .rgba16Float)
-        let halo = try halo(light.texture, format)
-        let softened = try spread(light.texture, into: soft, by: .light, format)
-        let inhibited = try spread(formed, into: inhibitor, by: .inhibitor, format)
+        let image = try ImageGPU.surface(light.texture, format: .rgba16Float)
+        let halo = try halo(light.texture, frame)
+        let softened = try spread(light.texture, into: soft, by: .light, frame)
+        let inhibited = try spread(formed, into: inhibitor, by: .inhibitor, frame)
         return (
-            light.passes + softened + halo.passes + [run("film_inhibition", into: formed, reading: [soft], buffers: [.value(format)])] + inhibited + [
-                run("film_dyes", into: dyes, reading: [soft, halo.texture, inhibitor], buffers: [.value(format)])
-            ], dyes
+            light.passes + softened + halo.passes + [run("imaging_film_inhibition", into: formed, reading: [soft], buffers: [.value(frame)])] + inhibited + [
+                run("imaging_film_development", into: image, reading: [soft, halo.texture, inhibitor], buffers: [.value(frame)])
+            ], image
         )
     }
 
-    private func grained(_ dyes: (passes: [Pass], texture: any MTLTexture), _ settings: Stage, _ format: Film_format) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
-        func planes() throws(RenderingError) -> [any MTLTexture] { try (0..<3).map { _ throws(RenderingError) in try ImageGPU.surface(dyes.texture, format: .rgba16Float) } }
-        let (crystals, clouds) = (try planes(), try planes())
-        let grained = try ImageGPU.surface(dyes.texture, format: .rgba16Float)
-        let grain = Film_grain(format: format, origin: origin, seed: settings.seed, amount: .init(settings.grain))
-        return (
-            dyes.passes + [
-                run("film_grain", into: crystals[0], alsoWriting: Array(crystals.dropFirst()), reading: [dyes.texture], buffers: [.value(grain)]),
-                run("film_clouds", into: clouds[0], alsoWriting: Array(clouds.dropFirst()), reading: crystals, buffers: [.value(format)]),
-                run("film_image", into: grained, reading: [dyes.texture] + clouds, buffers: [.value(format)])
-            ], grained
-        )
+    private func dyed(_ image: (passes: [Pass], texture: any MTLTexture), _ settings: Stage, _ frame: Film_frame) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
+        func planes() throws(RenderingError) -> [any MTLTexture] { try (0..<3).map { _ throws(RenderingError) in try ImageGPU.surface(image.texture, format: .rgba16Float) } }
+        func clouded() throws(RenderingError) -> (passes: [Pass], planes: [(any MTLTexture)?]) {
+            let (crystals, clouds) = (try planes(), try planes())
+            let grain = Film_grain(frame: frame, amount: .init(settings.grain))
+            return (
+                [
+                    run("imaging_film_grain", into: crystals[0], alsoWriting: Array(crystals.dropFirst()), reading: [image.texture], buffers: [.value(grain)]),
+                    run("imaging_film_clouds", into: clouds[0], alsoWriting: Array(clouds.dropFirst()), reading: crystals, buffers: [.value(frame)])
+                ], clouds
+            )
+        }
+        let dyes = try ImageGPU.surface(image.texture, format: .rgba16Float)
+        let grain = settings.grain == .zero ? ([], [nil, nil, nil]) : try clouded()
+        return (image.passes + grain.passes + [run("imaging_film_dyes", into: dyes, reading: [image.texture] + grain.planes, buffers: [.value(frame)])], dyes)
     }
 
     // --- [LIGHT]
 
-    private func spread(_ light: any MTLTexture, into output: any MTLTexture, by cause: film_spread_code, _ format: Film_format) throws(RenderingError) -> [Pass] {
+    private func spread(_ light: any MTLTexture, into output: any MTLTexture, by cause: film_spread_code, _ frame: Film_frame) throws(RenderingError) -> [Pass] {
         let middle = try ImageGPU.surface(light, format: light.pixelFormat)
         return [(middle, light, UInt32(0)), (output, middle, 1)].map { target, source, vertical in
-            run("film_spread", into: target, reading: [source], buffers: [.value(Film_spread(format: format, cause: cause, vertical: vertical))])
+            run("imaging_film_spread", into: target, reading: [source], buffers: [.value(Film_spread(frame: frame, cause: cause, vertical: vertical))])
         }
     }
 
-    private func halo(_ light: any MTLTexture, _ format: Film_format) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
-        let halvings = min(max(0, Int((Self.longestTexel / format.pixel).exponent)), Int.bitWidth - 1 - min(light.width, light.height).leadingZeroBitCount)
+    private func halo(_ light: any MTLTexture, _ frame: Film_frame) throws(RenderingError) -> (passes: [Pass], texture: any MTLTexture) {
+        let halvings = min(max(0, Int((Self.longestTexel / frame.pixel).exponent)), Int.bitWidth - 1 - min(light.width, light.height).leadingZeroBitCount)
         let levels = try (1..<(halvings + 1)).map { level throws(RenderingError) in
             try ImageGPU.surface(light, width: max(1, light.width >> level), height: max(1, light.height >> level), format: light.pixelFormat)
         }
-        let reductions = chain(CollectionOfOne(light), levels).adjacentPairs().map { finer, coarse in ImageGPU.kernel("film_reduction", into: coarse, reading: [finer]) }
+        let reductions = chain(CollectionOfOne(light), levels).adjacentPairs().map { finer, coarse in ImageGPU.kernel("imaging_film_reduction", into: coarse, reading: [finer]) }
         let smallest = levels.last ?? light
         let halo = try ImageGPU.surface(smallest, format: light.pixelFormat)
-        let coarse = Film_format(pixel: format.pixel * Float(light.width) / Float(smallest.width), stage: format.stage)
-        return (reductions + [run("film_halation", into: halo, reading: [smallest], buffers: [.value(coarse)])], halo)
+        var coarse = frame
+        coarse.pixel *= Float(light.width) / Float(smallest.width)
+        return (reductions + [run("imaging_film_halation", into: halo, reading: [smallest], buffers: [.value(coarse)])], halo)
     }
 
     // --- [KERNELS]
 
-    private func run(_ function: String, into target: any MTLTexture, alsoWriting outputs: [any MTLTexture] = [], reading inputs: [any MTLTexture], buffers: [Pass.Argument?] = []) -> Pass {
+    private func run(_ function: String, into target: any MTLTexture, alsoWriting outputs: [any MTLTexture] = [], reading inputs: [(any MTLTexture)?], buffers: [Pass.Argument?] = []) -> Pass {
         ImageGPU.kernel(function, into: target, alsoWriting: outputs, reading: inputs + [table], buffers: buffers)
     }
 }

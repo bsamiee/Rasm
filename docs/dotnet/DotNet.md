@@ -39,9 +39,9 @@ These proposals have no form in the compiler: dictionary expressions (`["a": 1]`
 Closed records hold states that share a base, and unions join types that exist already:
 
 ```csharp
-public readonly record struct Ack(uint Sequence);
-public readonly record struct Resend(uint Expected);
-public readonly record struct Reject(int Code);
+public sealed record Ack(uint Sequence);
+public sealed record Resend(uint Expected);
+public sealed record Reject(int Code);
 public readonly union Reply(Ack, Resend, Reject);
 public closed record Link {
     public sealed record Open(uint Next) : Link;
@@ -65,6 +65,7 @@ Closed hierarchies:
 
 Unions:
 - Generated unions hold one `object?`, so a value type boxes when it enters and a pattern unboxes it
+- Types declared for a union are sealed records, as a struct gains nothing there
 - `default(Reply)` holds no case and throws in a `switch` with no `null` arm, which the compiler does not report
 - Cases match by the type of the value held, so give 2 roles of one scalar 2 types
 - `Reply?` adds an outer absence, and a `null` arm matches both that and an empty union
@@ -86,14 +87,21 @@ Patterns and copies:
 - Members of a type win over extensions, so an extension stops being called once a rebuilt type gains that member
 - Arrays convert to spans during binding, so an added span overload takes calls an `IEnumerable<T>` overload served before
 - `[OverloadResolutionPriority]` picks between applicable overloads of one type
-- Type parameters that appear in a constraint alone need explicit arguments at the call
+- Type parameters that appear in a constraint alone need explicit arguments at the call, as inference reads neither constraints nor the target
+- Lambdas returning a value on one path and an error on another state their result (`static Fin<int> (row) => …`), as no common type is inferred
+- Attributes on a record parameter stay on the parameter. `[property: JsonPropertyName("data")]` reaches the property a serializer reads
 - `scoped` keeps a reference inside a call, and `[UnscopedRef]` lets a struct member return a reference to its own storage
 - Readonly receivers copy a struct before a member not marked `readonly`
 - Interpolated string handlers can skip holes, and `[Conditional]` skips arguments, so neither holds a call the program needs
 
 [Collection arguments](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/collection-expression-arguments.md) · [Extension indexers](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-15.0/extension-indexers.md) · [Span conversions](https://github.com/dotnet/csharplang/blob/main/proposals/csharp-14.0/first-class-span-types.md) · [Ref safety](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/ref-struct)
 
-## [04]-[EXPRESSION_TREES]
+## [04]-[QUERIES_AND_TREES]
+
+Query clauses become lambdas passed to `Select` and `SelectMany` of the source's type:
+- First source of a query runs while the query is built, and every later one inside a lambda. Over `IO`, put a host read there in `IO.lift`
+- Spans, `ref` locals, and `in` parameters cannot enter a clause, as no lambda holds them
+- `let` is a `Select` that runs once per element in process, and a provider translating the query can repeat its expression
 
 Libraries that read a member selector (`static state => state.Name`) receive a tree, never a compiled function:
 - Reuse the `ParameterExpression` objects a body already names. New parameters of the same name are unbound
@@ -136,9 +144,9 @@ public sealed class FrameGenerator : IIncrementalGenerator {
 Bytes arrive in segments of any size, so a decoder returns what it read and how far it looked:
 
 ```csharp
-public readonly record struct Frame(short Channel, int Reading);
-public readonly record struct Need(long Bytes);
-public readonly record struct Unknown(byte Kind);
+public sealed record Frame(short Channel, int Reading);
+public sealed record Need(long Bytes);
+public sealed record Unknown(byte Kind);
 public readonly union FrameRead(Frame, Need, Unknown);
 internal static class Frames {
     private const byte Kind = 1;
@@ -168,8 +176,10 @@ internal static class Frames {
 - Results hold copied values, so the pipe takes its buffer back before anyone awaits further work
 - `examined` reaches the end only when the frame is short. Reporting complete bytes as examined leaves them unread until more arrive
 - `Need` at the end of input tells a clean end from a truncated frame by its size
+- Input that ended can still hold whole frames, so the caller reads on until `Need`
 - `FirstSpan` alone misreads a frame crossing 2 segments
 - `BinaryPrimitives` states byte order, and `MemoryMarshal.Cast` takes the machine's order and alignment
+- Spans end with their call, as no field, lambda, `await`, or iterator holds one. Methods returning `IO` or a task take `ReadOnlyMemory<T>`
 - Pooled buffers can be longer than asked, so read the logical length, and drop each view before the release
 - `IBufferWriter<T>.GetSpan` ends its loan at `Advance`. Ask again for the next write
 
@@ -205,6 +215,7 @@ public closed record Reading {
 ```
 
 - Each case needs its `JsonDerivedType` row, as an unlisted one fails when written
+- Stored keys, ids, and random seeds never derive from the name of a type, as a rename then changes saved files and pictures
 - `[GenerateShape(InferClosedTypePolymorphism = true)]` derives the cases of a closed record for PolyType readers, MessagePack included
 - Smart enums and value objects write their key through generated converters, and reading runs their validation
 - Unions carry no discriminator, so a reader tells their cases apart by token kind or by property names no other case has
@@ -219,6 +230,7 @@ public closed record Reading {
 - `CreateChecked` throws past the range, `CreateSaturating` stops at its bound, and `CreateTruncating` keeps the low bits
 - `FusedMultiplyAdd` rounds once where `a * b + c` rounds twice. Use one form for a vector pass and its scalar tail, or their results differ
 - Sums of integers widen before they multiply, and `Int128` holds sums of squares of any `int` sequence
+- Passes over bands join count, sum, and sum of squares, and divide once at the end, as a mean of band means weighs each band alike
 - `TensorPrimitives` covers named operations over spans. Write a kernel with `Vector128<T>` or wider where none fits
 - `Vector<T>` takes the machine's width, so a layout or test that assumes a count uses a fixed-width type
 - `Avx2.IsSupported` and `AdvSimd.IsSupported` guard their own calls, and the portable vector types need no guard
@@ -239,22 +251,38 @@ public closed record Reading {
 
 ## [11]-[NATIVE_CALLS]
 
-C headers bind through ClangSharp at build, as [DotNet](../DotNet.md) lists, and `[LibraryImport]` declares a call no header here owns:
+C headers bind through ClangSharp at build, as [DotNet](../DotNet.md) lists, and one public type owns each object native code hands out. `[LibraryImport]` declares a call no header here owns:
 
 ```csharp
-internal static partial class Posix {
-    [LibraryImport("libc", EntryPoint = "read", SetLastError = true)]
-    private static unsafe partial nint Read(int descriptor, byte* buffer, nuint count);
-    internal static unsafe nint ReadInto(int descriptor, Span<byte> destination) {
-        fixed (byte* start = destination)
-            return Read(descriptor, start, (nuint)destination.Length);
-    }
+public sealed unsafe class DistanceField : IDisposable {
+    private readonly NativeResource _field;
+    private DistanceField(nint opened) => _field = new(opened, static address => NativeMethods.distance_field_close((distance_field*)address));
+    public static IO<DistanceField> Open(ReadOnlyMemory<Vector3> points)
+        => IO.lift(() => {
+            distance_field* opened = null;
+            using PinnedMemory pinned = new();
+            return NativeMethods.distance_field_open(pinned.Of(points), (nuint)points.Length, &opened)
+                .ToFin(points.Length, (nint)opened).Map(static made => new DistanceField(made));
+        });
+    public IO<ReadOnlyMemory<float>> Distances(ReadOnlyMemory<Vector3> at)
+        => IO.lift(() => {
+            float[] distances = new float[at.Length];
+            using PinnedMemory pinned = new();
+            return _field.Retained(address => NativeMethods.distance_field_read((distance_field*)address, pinned.Of(at), (nuint)at.Length, pinned.Of<float>(distances))
+                .ToFin(at.Length, (ReadOnlyMemory<float>)distances));
+        });
+    public void Dispose() => _field.Dispose();
 }
 ```
 
+`ToFin` maps each status to the assembly's reason in one `switch` and yields the value on success alone.
+
 - `fixed` holds an address for the call alone. Memory native code keeps is native or pinned until it reports completion
 - `long` in C is 32 bits on Windows and 64 on macOS and Linux, and a C `bool` is one byte. Take widths from the header
-- `SafeHandle` counts references around each call, so a close on another thread waits for calls in progress
+- `NativeResource` and `PinnedMemory` compile into each project binding a library. `Retained` counts the handle around a call, as generated bindings take raw pointers
+- `SafeHandle` parameters of a `[LibraryImport]` are counted without it, and a close on another thread waits for counted calls
+- Objects whose native memory points into another's name it as their `owner`, which holds a counted reference until their own release
+- Pointers are no type arguments, so one crosses `Fin`, `Func`, and tuples as `nint`
 - `[UnmanagedCallersOnly]` methods end the process when an exception leaves them
 - Callbacks, their context, and the thread they need stay alive until the library confirms removal
 - `SuppressGCTransition` suits calls under a microsecond that never block or call back

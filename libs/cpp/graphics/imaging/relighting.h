@@ -4,7 +4,10 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
-#ifndef __METAL_VERSION__
+#ifdef __METAL_VERSION__
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/surfaces/location.h"
+#else
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
@@ -19,7 +22,7 @@ enum { relighting_most_lamps = 256, relighting_most_taps = 256 };
 typedef struct Relighting_lamp {
     packed_float3 place MEANING("Meters in the world, or the direction toward a lamp without a range");
     float range PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance to which the lamp shines, 0 for light from one direction");
-    packed_float3 radiance;
+    packed_float3 radiance MEANING("Light that falls on a surface facing the lamp. A white matte one then shows a pi-th of it in the picture");
     float angular_radius PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Half the angle the lamp fills");
     float shadow_distance PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance over which a shadow is searched, 0 for none");
     float rim PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light kept for edges that turn away");
@@ -27,7 +30,8 @@ typedef struct Relighting_lamp {
 
 typedef struct Relighting {
     metal_depth_view view;
-    packed_float3 level MEANING("Full light on the scene as it was taken, by which albedo is found where none is bound");
+    packed_float3 level MEANING(
+        "What a white matte surface turned to the full light shows in the scene as it was taken, a pi-th of the light that falls on it. Albedo is found by it where none is bound");
     float retained PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the old light that stays with its shadows. 1 adds the lamps to the scene, 0 evens the old light out first");
     float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the full light left everywhere once it is evened out");
     float discontinuity PARAMETER(parameter_unit_meter, 0.0F, 1.0e+6F, "Distance between surfaces that hide one another");
@@ -51,7 +55,7 @@ static_assert(sizeof(Present_light) == 36U && alignof(Present_light) == 4U);
 
 #ifndef __METAL_VERSION__
 
-typedef enum relighting_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) relighting_role : uint32_t {
     relighting_role_scene MEANING("Linear light with coverage in alpha"),
     relighting_role_depth MEANING("Distance of each pixel, in the coding the record states"),
     relighting_role_normals MEANING("Unit vectors in the world. Left out, the slope of the depth gives them"),
@@ -79,4 +83,34 @@ extern "C" {
 #ifdef __cplusplus
 }
 #endif
+
+#else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SUBSTANCES]
+
+static inline auto substance(const float3 color) -> float3 {
+    const float3 lab = rgb_to_oklab(metal::max(color, 0.0F));
+    return float3(lab.x, lab.yz / metal::max(lab.x, 1e-3F));
+}
+
+static inline auto same_substance(const float3 first, const float3 second, const float likeness) -> float {
+    return metal::exp(-0.5F * metal::length_squared(first.yz - second.yz) / (likeness * likeness));
+}
+
+// --- [SURFACES]
+
+template <typename Depth>
+[[gnu::always_inline]] static inline auto depth_normal(const Depth depth, const metal_depth_view view, const uint2 pixel, const uint2 extent, const float3 facing) -> float3 {
+    const auto place = [&](const int2 at) {
+        const float meters = metal::all(at >= 0 && at < int2(extent)) ? depth(uint2(at)) : INFINITY;
+        return metal::isfinite(meters) ? float4(world_point(view, shading::sample_position(uint2(at)), meters), 1.0F) : float4(0.0F);
+    };
+    const float3 center = place(int2(pixel)).xyz;
+    const auto step = [&](const int2 way) { return safe_normalize(shading::surface_delta(place, pixel, center, way)); };
+    const float3 crossed = safe_normalize(metal::cross(step(int2(0, 1)), step(int2(1, 0))));
+    return metal::all(crossed == 0.0F) ? facing : metal::faceforward(-crossed, facing, crossed);
+}
+
 #endif

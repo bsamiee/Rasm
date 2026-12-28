@@ -5,11 +5,11 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/substances.h"
+#include "halftones.h"
 #include "inks.h"
 #include "paper.h"
 #include "plates.h"
 #include "press.h"
-#include "screens.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,17 +25,19 @@ typedef struct Print_process {
     uint32_t count PARAMETER(parameter_unit_one, 1.0F, 32.0F, "Plates in print order, first ink lowest. Their rows follow this record in the same buffer");
     float texel_size PARAMETER(parameter_unit_meter, 1.0e-7F, 0.1F, "Width of sheet one pixel shows");
     packed_float2 center MEANING("Place on the sheet the middle of this image shows, meters, for a print drawn in windows");
-    packed_float2 size MEANING("Width and height of the printed picture, meters, in the middle of the sheet");
+    packed_float2 place MEANING("Middle of the picture handed in, meters from the middle of the sheet. It can be one part of the print");
+    packed_float2 size MEANING("Width and height that picture covers, meters");
     metal_seed_parameters paper MEANING("Draw of the sheet's fibers");
     metal_seed_parameters registration MEANING("Draw of where every plate lands. Held through a clip, or drawn again at each impression as hand printing does");
     metal_seed_parameters screen MEANING("Draw of chance in the screens");
     metal_seed_parameters press MEANING("Draw of clouds, streaks, starvation, washes and drops");
     Print_separation separation;
     Paper_stock stock;
+    uint32_t reserved[2];
 } Print_process;
 
 static_assert(sizeof(Print_separation) == 20U && alignof(Print_process) == 4U);
-static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 44U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
+static_assert(sizeof(Print_process) % 16U == 0U && sizeof(Print_process) == 60U + 4U * sizeof(metal_seed_parameters) + sizeof(Paper_stock));
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -535,7 +537,7 @@ static inline auto print_plates(const device Print_process& process) -> const de
 
 static inline auto print_groups(const device Print_process& process) -> uint { return (metal::min(process.count, uint(plate_limit_count)) + 3U) / 4U; }
 
-static inline auto picture_place(const device Print_process& process, const float2 point) -> float2 { return point / float2(process.size) + 0.5F; }
+static inline auto picture_place(const device Print_process& process, const float2 point) -> float2 { return (point - float2(process.place)) / float2(process.size) + 0.5F; }
 
 template <typename Stock>
 static inline auto sheet_bands(const Stock& stock) -> Band_spectrum {

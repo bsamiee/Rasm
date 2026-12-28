@@ -10,6 +10,7 @@ using Rasm.Imaging.Film;
 using Rasm.Imaging.Painting;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 using UnitsNet;
 
 namespace Rasm.Imaging.Filters;
@@ -74,6 +75,7 @@ public closed record ImageFilter {
     }
     public sealed record Film(Picture Table, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public bool Printed { get; init; }
+        public float Enlargement { get; init; } = 1f;
         public Point Origin { get; init; }
         public FilmExposureSource Exposure { get; init; } = new FilmExposureSource.Scene();
         public ColorEncoding Output { get; init; } = ColorMetadata.LinearSrgb.Encoding;
@@ -107,8 +109,9 @@ public closed record ImageFilter {
         public float Dark { get; init; } = 1f;
         public float Bright { get; init; } = 1f;
         public double Growth { get; init; } = 2d;
+        [Description("Without a donor of its own, a defect between two frames takes them")] public HoleFilling Filling { get; init; } = new();
     }
-    public sealed record HoleFill(Picture Holes) : ImageFilter;
+    public sealed record Repair(Picture Holes, HoleFilling Filling) : ImageFilter;
     public sealed record FringeRemoval(float Radius, float Contrast, float Amount, float Hue, float HueWidth, Gamut Working) : ImageFilter;
     public sealed record FlickerRemoval(Picture Levels, Picture Steady, float Amount, float Limit) : ImageFilter;
     public sealed record Foreground(Picture Matte, float Smoothness = 0.005f, float EdgeWeight = 0.1f, int Sweeps = 3) : ImageFilter;
@@ -197,6 +200,27 @@ public sealed record HazeRemoval(float Strength, Option<Vector3> Air = default) 
     [Description("Halvings of the picture over which like light shares one haze, 0 to take a given veil as it is. Follows the size of the picture when empty")]
     public Option<int> VeilLevel { get; init; }
     public float VeilPower { get; init; } = 4f;
+public sealed record HoleFilling {
+    [Description("Up to two pictures a hole is filled from, each pixel taking the one it trusts more. The light around the hole where there is none")]
+    public Seq<RepairDonor> Donors { get; init; }
+    public RepairStage Stage { get; init; } = RepairStage.Density;
+    [Description("Light below which grain no longer shrinks with the light")] public float Black { get; init; } = 0.002f;
+    [Description("Nearest keeps grain whole. The others place a donor between pixels and soften its grain")] public Sampling Sampling { get; init; } = Sampling.Nearest;
+}
+
+public sealed record RepairDonor(Picture Picture, [property: Description("The same thing at another moment, in place of something else that looks alike")] bool Recorded) {
+    [Description("Pixels right and down from a hole to what fills it")] public Vector2 Offset { get; init; }
+    [Description("Vectors from each pixel to its place in the picture, how they read, and the seconds along them")]
+    public Option<(Picture Vectors, motion_field Field, float Seconds)> Motion { get; init; }
+}
+
+[SmartEnum]
+public sealed partial class RepairStage {
+    [Description("Noise of the electronics, as strong in shadow as in light")] public static readonly RepairStage Light = new();
+    [Description("Grain of counted light, even in the square root")] public static readonly RepairStage Photons = new();
+    [Description("Grain of film and texture of a surface, which are shares of the light")] public static readonly RepairStage Density = new();
+}
+
     public float Spread { get; init; } = 0.07f;
     public float Selectivity { get; init; } = 1f;
     public float Smoothness { get; init; } = 0.1f;

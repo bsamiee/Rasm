@@ -10,8 +10,9 @@
 #include <ranges>
 #include <vector>
 
-#include "catch2/tolerance.hpp"
+#include "graphics/shading/parameter.h"
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/warping/poses.h"

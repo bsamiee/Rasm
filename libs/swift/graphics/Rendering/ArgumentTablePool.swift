@@ -17,38 +17,31 @@ public enum BufferBinding: Sendable {
 
 public struct ArgumentTablePool: ~Copyable, Sendable {
     private let device: any MTLDevice
-    private var buckets: [SIMD3<Int>: FrameBucket<any MTL4ArgumentTable>] = [:]
-    private var generation: UInt64 = 1
+    private var tables: FramePool<SIMD3<Int>, any MTL4ArgumentTable>
 
-    public init(device: any MTLDevice) { self.device = device }
+    public init(device: any MTLDevice, idleFrames: Int = ScratchArena.Configuration.standard.idleFrameRetention) {
+        self.device = device
+        tables = FramePool(idleFrames: idleFrames)
+    }
 
     public mutating func acquire(
         residency: inout RecordingResidency, buffers: [BufferBinding] = [], textures: [(any MTLTexture)?] = [], samplers: [(any MTLSamplerState)?] = []
     ) throws(RenderingError) -> any MTL4ArgumentTable {
-        let invalidBinding =
-            buffers.firstIndex { binding in
-                switch binding {
-                case .buffer(let buffer, let offset): buffer.device !== device || !(0..<buffer.length ~= offset)
-                case .address, .resource: false
-                }
-            }.map(Pass.Binding.buffer) ?? textures.firstIndex { $0.map { $0.device !== device } == true }.map(Pass.Binding.texture)
-            ?? samplers.firstIndex { $0.map { $0.device !== device } == true }.map(Pass.Binding.sampler)
-        switch invalidBinding {
-        case let slot?: throw .unmet(.argument(slot))
-        case nil: ()
+        let outside = buffers.firstIndex { binding in
+            switch binding {
+            case .buffer(let buffer, let offset): !(0..<buffer.length ~= offset)
+            case .address, .resource: false
+            }
         }
+        try RenderingError.require(outside == nil, .argument(.buffer(outside ?? 0)))
         let slots = SIMD3(buffers.count, textures.count, samplers.count)
-        let device = self.device
-        let table = try buckets[slots, default: FrameBucket()].acquire(in: generation) { () throws(RenderingError) in
+        let table = try tables.lend(slots) { [device] () throws(RenderingError) in
             try RenderingError.bridging(as: { error in .creationFailed(.argumentTable, error) }) {
                 let descriptor = MTL4ArgumentTableDescriptor()
-                descriptor.maxBufferBindCount = slots.x
-                descriptor.maxTextureBindCount = slots.y
-                descriptor.maxSamplerStateBindCount = slots.z
+                (descriptor.maxBufferBindCount, descriptor.maxTextureBindCount, descriptor.maxSamplerStateBindCount) = (slots.x, slots.y, slots.z)
                 return try device.makeArgumentTable(descriptor: descriptor)
             }
-        }.element
-        residency.retain(table: table)
+        }
         buffers.enumerated().forEach { index, binding in
             switch binding {
             case .address(let address): table.setAddress(address, index: index)
@@ -59,23 +52,17 @@ public struct ArgumentTablePool: ~Copyable, Sendable {
             }
         }
         textures.enumerated().forEach { index, texture in
-            switch texture {
-            case let texture?:
-                residency.retain(texture)
-                table.setTexture(texture.gpuResourceID, index: index)
-            case nil: table.setTexture(MTLResourceID(), index: index)
-            }
+            texture.map { residency.retain($0) }
+            table.setTexture(texture?.gpuResourceID ?? MTLResourceID(), index: index)
         }
         samplers.enumerated().forEach { index, sampler in
-            switch sampler {
-            case let sampler?:
-                residency.retain(sampler: sampler)
-                table.setSamplerState(sampler.gpuResourceID, index: index)
-            case nil: table.setSamplerState(MTLResourceID(), index: index)
-            }
+            sampler.map { residency.retain(object: $0) }
+            table.setSamplerState(sampler?.gpuResourceID ?? MTLResourceID(), index: index)
         }
         return table
     }
 
-    public mutating func reset() { generation &+= 1 }
+    public mutating func reset() { tables.beginFrame() }
+
+    mutating func removeAll() { tables.removeAll() }
 }

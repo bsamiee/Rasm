@@ -1,8 +1,17 @@
 {
+    "material_forging": {
+        "ladder": { "pitch": [0.0125, 0.0], "mark": 0.011, "depth": 0.0016, "scatter": 0.03, "seed": 1 },
+        "raindrop": { "pitch": [0.0115, 0.01], "mark": 0.0095, "depth": 0.0018, "stagger": 0.5, "scatter": 0.08, "seed": 2 },
+        "twist": { "bar": 0.03, "twist": 40.0, "ground": 0.45, "mark": 0.01, "seed": 3 },
+        "opposed_twist": { "bar": 0.0095, "twist": 65.0, "ground": 0.35, "alternating": 1, "mark": 0.01, "seed": 4 },
+        "mosaic": { "tile": 0.018, "slice": 0.004, "turns": 1, "mark": 0.01, "seed": 5 },
+        "mirrored_mosaic": { "tile": 0.018, "slice": 0.0, "mirrored": 1, "mark": 0.01, "seed": 6 }
+    },
     "material_pattern_weld": {
         "random": {
             "billet": { "folds": [{ "name": "major", "amplitude": 0.004, "wavelength": 0.03, "hinge": 0.035, "persistence": 0.02, "roughness": 0.45, "octaves": 3 }], "beds": { "thickness": 0.0005, "variation": 0.35, "correlation": 0.2, "extent": 60.0, "pinching": 0.4, "doublings": 4, "seed": 1 }, "seed": 1 },
-            "darkened": [0.13, 0.13, 0.14, 1.0],
+            "forging": { "mark": 0.01 },
+            "darkened": [0.13, 0.13, 0.14],
             "etch": 1.5e-5,
             "undercut": 3e-5,
             "roughness": 0.45
@@ -19,20 +28,17 @@
                 "seed": 3
             }
         },
-        "raindrop": {
-            "billet": {
-                "folds": [
-                    { "name": "major", "amplitude": 0.005, "wavelength": 0.011, "hinge": 0.011, "persistence": 0.05, "cuspation": 0.5, "octaves": 1 },
-                    { "name": "minor", "amplitude": 0.0015, "wavelength": 0.03, "hinge": 0.03, "persistence": 0.02, "roughness": 0.5, "octaves": 2 }
-                ],
-                "beds": { "thickness": 0.00035, "variation": 0.25, "correlation": 0.2, "extent": 80.0, "pinching": 0.3, "doublings": 4, "seed": 2 },
-                "seed": 2
-            },
-            "darkened": [0.13, 0.13, 0.14, 1.0],
-            "etch": 1.5e-5,
-            "undercut": 3e-5,
-            "roughness": 0.45
-        }
+        "straight": {
+            "base": "random",
+            "source": "Knife makers press or cut marks to between a quarter and a third of the billet and grind it flat, about 2 mm deep at 6 to 8 mm. No measured turns per meter found for twist, set by eye",
+            "billet": { "folds": [{ "name": "major", "amplitude": 0.0004, "wavelength": 0.045, "hinge": 0.12, "persistence": 0.02, "roughness": 0.4, "octaves": 3 }], "beds": { "thickness": 0.0003, "variation": 0.25, "correlation": 0.2, "extent": 200.0, "pinching": 0.3, "doublings": 5, "seed": 2 }, "seed": 2 }
+        },
+        "ladder": { "base": "straight", "forging": "ladder" },
+        "raindrop": { "base": "straight", "forging": "raindrop" },
+        "twist": { "base": "straight", "billet": { "beds": { "thickness": 0.0011, "seed": 5 }, "seed": 5 }, "forging": "twist" },
+        "opposed_twist": { "base": "twist", "billet": { "beds": { "thickness": 0.0006 } }, "forging": "opposed_twist" },
+        "mosaic": { "base": "straight", "billet": { "folds": [{ "name": "major", "amplitude": 0.0045, "wavelength": 0.018, "hinge": 0.3, "persistence": 0.03, "roughness": 0.35, "octaves": 2 }], "beds": { "thickness": 0.0009, "variation": 0.3, "seed": 7 }, "seed": 7 }, "forging": "mosaic" },
+        "mirrored_mosaic": { "base": "mosaic", "forging": "mirrored_mosaic" }
     },
     "material_pattern_welded_steel": { "blade": { "steel": { "alloy": "nickel", "finish": "satin" }, "pattern": "random" }, "dial": { "steel": { "alloy": "stainless_steel", "finish": "mirror" }, "pattern": "raindrop" } }
 }

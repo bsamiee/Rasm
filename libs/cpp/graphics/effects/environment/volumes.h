@@ -17,7 +17,7 @@ enum { volume_most_lights = 64, volume_most_shadow_samples = 128, volume_most_sc
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Volume_source : uint32_t { volume_source_dome, volume_source_sun, volume_source_lamp } Volume_source;
+typedef enum __attribute__((enum_extensibility(closed))) Volume_source : uint32_t { volume_source_dome, volume_source_sun, volume_source_lamp } Volume_source;
 
 typedef struct Volume_light {
     Volume_source source MEANING("Light one pass gathers. The dome comes first and brings the glow of the medium");
@@ -88,7 +88,7 @@ struct Volume {
     }
 
     auto textured(const float3 point, const float width) const -> float {
-        return stored(point) * shading::swung(noise_sample(density.noise, float4(point, 0.0F), seeded(density.seed), width).value, density.variation);
+        return stored(point) * modulated(noise_sample<float>(density.noise, float4(point, 0.0F), seeded(density.seed), width), density.variation);
     }
 
     auto operator()(const float3 point, const float) const -> shading::Medium<> {

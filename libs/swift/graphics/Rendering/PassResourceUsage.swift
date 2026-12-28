@@ -34,6 +34,8 @@ public struct PassResourceUsage: Sendable {
     public let resource: any MTLAllocation
     public let access: ResourceAccess
     let storageRegions: [StorageIdentity.Region]
+
+    var stages: MTLStages { access.readStages.union(access.writeStages) }
 }
 
 extension PassResourceUsage {
@@ -45,6 +47,10 @@ extension PassResourceUsage {
             self.init(buffer: buffer, bytes: offset..<(offset + length), access: access)
         default: throw .unmet(.region)
         }
+    }
+
+    public init<Arguments: BitwiseCopyable>(arguments _: Arguments.Type, in buffer: any MTLBuffer, at offset: Int, stages: MTLStages) throws(RenderingError) {
+        try self.init(buffer: buffer, offset: offset, length: MemoryLayout<Arguments>.size, access: .read(stages: stages), alignment: MemoryLayout<Arguments>.alignment)
     }
 
     init(buffer: any MTLBuffer, bytes: Range<Int>, access: ResourceAccess) { self.init(resource: buffer, access: access, storageRegions: StorageIdentity.regions(of: buffer, bytes: bytes)) }
@@ -69,6 +75,10 @@ extension PassResourceUsage {
     }
 
     func staged(in stages: MTLStages) -> Self { Self(resource: resource, access: access.staged(in: stages), storageRegions: storageRegions) }
+
+    static func validate(_ usages: [Self], stages: MTLStages) throws(RenderingError) {
+        try RenderingError.require(usages.allSatisfy { usage in stages.isSuperset(of: usage.stages) }, .encoderStages(stages))
+    }
 
     package static func validateTextureBindings(_ usages: [Self]) throws(RenderingError) {
         let conflicts = usages.indices.contains { index in

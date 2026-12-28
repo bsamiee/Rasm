@@ -3,7 +3,6 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/filter.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
@@ -25,7 +24,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const uint2 position = grid_position();
     const float texel = scan.texel_size;
     const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
-    const uint field = pcg(uint3(scan.seed, 0U, 0U)).x;
+    const uint field = branch(scan.seed, 0U);
 
     const float from_spine = point.x - scan.spine;
     const float reach = metal::abs(from_spine) / scan.gutter_reach;
@@ -67,12 +66,12 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const auto line = [&](const float at, const float width, const uint stream) {
         const auto octave = [&](const uint index) {
             const float finer = metal::exp2(2.0F * float(index));
-            return gradient_noise(at * finer / width, branch(field, stream + index)) * noise_visibility(texel * finer / width) / noise_deviation;
+            return gradient_noise(at * finer / width, branch(field, stream + index)) * frequency_clamp(texel * finer / width) / noise_deviation;
         };
         return (octave(0U) + octave(1U) + octave(2U)) / metal::sqrt(3.0F);
     };
     const float gain = metal::exp(scan.streaks * line(point.x, scan.streak_width, 1U) + scan.banding * line(point.y, scan.drag_length, 5U));
-    const float drift = scan.debris.drift > 0.0F ? uniform_cdf(gradient_noise(point / scan.debris.drift, branch(field, 13U)) / noise_deviation, float2(1.0F, 2.0F)) : 1.0F;
+    const float drift = scan.debris.drift > 0.0F ? trapezoid_cdf(gradient_noise(point / scan.debris.drift, branch(field, 13U)) / noise_deviation, float2(1.0F, 2.0F)) : 1.0F;
     const Boolean_model grains{.size = scan.debris.size, .least = 0.25F, .falloff = 2.0F, .levels = 3U, .spacing = scan.debris.spacing};
     const Boolean_model threads{.size = scan.debris.hair_length, .least = 0.25F, .spacing = scan.debris.hair_spacing};
     const float dust = scan.debris.spacing > 0.0F ? drift * specks(grains, point, texel, branch(field, 9U)) : 0.0F;
@@ -94,11 +93,11 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const float texel = copier.texel_size;
     const float2 page = float2(texture_extent(output)) * texel;
     const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
-    const uint field = pcg(uint3(copier.seed, 0U, 0U)).x;
+    const uint field = branch(copier.seed, 0U);
     const float2 source = rotation(-copier.skew) * (point - float2(copier.shift)) / copier.enlargement;
     const auto darkness = [&](const float2 step, const float level) {
         const float4 seen = original.sample(smooth, (source + step) / page + 0.5F, metal::level(level));
-        const float light = metal::sqrt(metal::max(rec709_luma(seen.rgb), 0.0F));
+        const float light = metal::sqrt(metal::max(luminance(seen.rgb), 0.0F));
         return metal::mix(copier.open_lid, 1.0F - metal::saturate(seen.a > 0.0F ? light / metal::sqrt(seen.a) : 1.0F), seen.a);
     };
     const auto spread = [&](const float sigma, const auto taps) {
@@ -111,7 +110,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     };
     const float near = spread(copier.blur, Steps<12U>());
     const float charge = near - (copier.starvation > 0.0F ? copier.starvation * near * spread(copier.starvation_reach, Steps<48U>()) : 0.0F);
-    const float clumps = gradient_noise(point / copier.grain_size, branch(field, 1U)) / noise_deviation * noise_visibility(texel / copier.grain_size);
+    const float clumps = gradient_noise(point / copier.grain_size, branch(field, 1U)) / noise_deviation * frequency_clamp(texel / copier.grain_size);
     const float faded = copier.supply + copier.fading.amount * varied(copier.fading, point, texel, branch(field, 2U));
     const float toner = metal::saturate(0.5F + copier.contrast * (charge * faded - copier.exposure + copier.grain * clumps * metal::smoothstep(0.0F, copier.exposure, near)));
     const Boolean_model spilled{.size = 2.0F * copier.grain_size, .least = 0.25F, .spacing = copier.stray_spacing};

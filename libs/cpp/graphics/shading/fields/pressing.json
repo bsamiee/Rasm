@@ -1,0 +1,17 @@
+{
+    "field_pressing": {
+        "reeded": { "pitch": [1.0, 0.0], "depth": 0.126, "synonyms": ["ribbed"] },
+        "fluted": { "pitch": [1.0, 0.0], "depth": -0.088 },
+        "cross_reeded": { "pitch": [1.0, 1.0], "depth": 0.095 },
+        "prismatic": { "corners": [{}, { "place": 0.5, "height": 1.0 }], "pitch": [1.0, 0.0], "depth": 0.38 },
+        "diamond": { "base": "prismatic", "pitch": [1.0, 1.0], "depth": 0.146 },
+        "pyramid": { "base": "diamond", "crossing": 1.0 },
+        "cushion": { "pitch": [1.0, 1.0], "depth": 0.15, "crossing": 1.0, "synonyms": ["quilted", "pillow"] },
+        "blocks": { "corners": [{ "rounding": 0.02 }, { "place": 0.08, "height": 1.0, "rounding": 0.04 }, { "place": 0.92, "height": 1.0, "rounding": 0.04 }], "pitch": [1.0, 1.0], "depth": 0.1, "crossing": 1.0, "synonyms": ["waffle"] },
+        "basket": { "base": "cushion", "depth": 0.057, "alternation": 1.0, "synonyms": ["basketweave"] },
+        "seersucker": { "pitch": [1.0, 0.0], "depth": 0.1, "alternation": 0.5 },
+        "corrugated": { "corners": [{ "rounding": 0.25 }, { "place": 0.5, "height": 1.0, "rounding": 0.25 }], "pitch": [1.0, 0.0], "depth": 0.5 },
+        "trapezoidal": { "corners": [{ "rounding": 0.03 }, { "place": 0.15, "height": 1.0, "rounding": 0.03 }, { "place": 0.5, "height": 1.0, "rounding": 0.03 }, { "place": 0.65, "rounding": 0.03 }], "pitch": [1.0, 0.0], "depth": 0.15, "synonyms": ["box profile"] },
+        "corduroy": { "corners": [{ "rounding": 0.05 }, { "place": 0.15, "height": 0.6, "rounding": 0.1 }, { "place": 0.5, "height": 1.2, "rounding": 0.3 }, { "place": 0.85, "height": 0.6, "rounding": 0.1 }], "pitch": [1.0, 0.0], "depth": 0.35 }
+    }
+}

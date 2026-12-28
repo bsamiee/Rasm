@@ -1,9 +1,16 @@
 public import ImagingLayout
+internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct DisplayPictures: Sendable {
+    public var prior: (any MTLTexture)? = nil
+    public var dose: (any MTLTexture)? = nil
+    public var tile: (any MTLTexture)? = nil
+    public var wall: (any MTLTexture)? = nil
+}
 
 public enum ImageDisplay: Sendable {
     case tube(Display_tube = .pvm20m4u)
@@ -17,41 +24,42 @@ public enum ImageDisplay: Sendable {
     }
 
     public var view: Display_view {
-        var view = Display_view.front
         switch self {
-        case .panel(let panel) where panel.emission <= 0 && max(panel.reflector.x, panel.reflector.y, panel.reflector.z) > 0:
-            view.ambient = 1 / max(panel.reflector.x, panel.reflector.y, panel.reflector.z)
-        case .tube, .panel: ()
+        case .tube: .front
+        case .panel(let panel): display_panel_view(panel)
         }
-        return view
     }
 
     public func fitted(to picture: any MTLTexture) -> Self {
-        let aspect = Float(picture.width) / Float(picture.height)
+        let (width, height) = (UInt32(picture.width), UInt32(picture.height))
         switch self {
         case .tube(var tube):
-            tube.screen.face.size.x = tube.screen.face.size.y * aspect
+            tube.screen.face = display_face_fitted(tube.screen.face, width, height)
             return .tube(tube)
         case .panel(var panel):
-            panel.screen.face.size.x = panel.screen.face.size.y * aspect
+            panel.screen.face = display_face_fitted(panel.screen.face, width, height)
             return .panel(panel)
         }
     }
 
     // --- [PASSES]
 
-    public func passes(from picture: any MTLTexture, into target: any MTLTexture, view: Display_view? = nil, prior: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
-        let pictures = [picture] + [prior].compactMap(\.self)
+    public func passes(from picture: any MTLTexture, into target: any MTLTexture, view: Display_view? = nil, beside pictures: DisplayPictures = .init()) throws(RenderingError) -> [Pass] {
+        let lights = [picture] + [pictures.prior].compactMap(\.self)
+        try ImageGPU.requireCompatible(lights + [pictures.dose, pictures.tile, pictures.wall].compactMap(\.self), target)
+        try ImageGPU.requireDisjoint(lights, from: target)
         let viewed = Pass.Argument.value(view ?? self.view)
-        try ImageGPU.requireCompatible(pictures, target)
-        try ImageGPU.requireDisjoint(pictures, from: target)
         let halo = try halo(around: picture)
         switch self {
         case .tube(let tube):
-            let beams = try pictures.map { image throws(RenderingError) in try Self.beam(of: tube, from: image, across: target.width) }
-            let planes = [target, beams.first?.texture, halo.texture, beams.dropFirst().first?.texture]
-            return halo.passes + beams.map(\.pass) + [Pass("tube_face", bindings: Pass.bindings(planes, buffers: [.value(tube), viewed]), library: .rendering)]
-        case .panel(let panel): return halo.passes + [Pass("panel_face", bindings: Pass.bindings([target, picture, halo.texture, prior], buffers: [.value(panel), viewed]), library: .rendering)]
+            let load = try supply(of: tube, from: halo.reduced)
+            let beams = try lights.map { image throws(RenderingError) in try beam(of: tube, from: image, under: load?.texture, across: target.width) }
+            let planes = [target, beams.first?.texture, halo.texture, load?.texture, beams.dropFirst().first?.texture, pictures.dose, pictures.tile]
+            return halo.passes + [load?.pass].compactMap(\.self) + beams.map(\.pass) + [Pass("imaging_tube_face", bindings: Pass.bindings(planes, buffers: [.value(tube), viewed]), library: .imaging)]
+        case .panel(let panel):
+            let zones = try zones(of: panel, from: halo.reduced)
+            let planes = [target, picture, halo.texture, zones?.texture, pictures.prior, pictures.dose, pictures.wall, pictures.tile]
+            return halo.passes + [zones?.pass].compactMap(\.self) + [Pass("imaging_panel_face", bindings: Pass.bindings(planes, buffers: [.value(panel), viewed]), library: .imaging)]
         }
     }
 
@@ -61,45 +69,67 @@ public enum ImageDisplay: Sendable {
         try ImageGPU.requireDisjoint(inputs, from: state)
         try RenderingError.require(prior.map { held in held.width == state.width && held.height == state.height } ?? true, .matchingExtent)
         try RenderingError.require(response.interval >= 0, .parameters)
-        return Pass("display_respond", bindings: Pass.bindings([state, picture, prior], buffers: [.value(response)]), library: .rendering)
+        return Pass("imaging_display_respond", bindings: Pass.bindings([state, picture, prior], buffers: [.value(response)]), library: .imaging)
     }
 
-    private static func beam(of tube: Display_tube, from picture: any MTLTexture, across width: Int) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
-        let lines = Int(tube.lines)
+    public func wear(from picture: any MTLTexture, for years: Float, after prior: (any MTLTexture)? = nil, into dose: any MTLTexture) throws(RenderingError) -> Pass {
+        try ImageGPU.requireCompatible([picture] + [prior].compactMap(\.self), dose)
+        try RenderingError.require(prior.map { held in held.width == dose.width && held.height == dose.height } ?? true, .matchingExtent)
+        return ImageGPU.kernel("imaging_display_wear", into: dose, reading: [picture, prior], buffers: [.value(screen), .value(Display_wear(interval: years))])
+    }
+
+    // --- [STAGES]
+
+    private var pictureCount: (columns: Int, rows: Int) {
+        let wall = screen.wall
+        return wall.repeated != 0 ? (1, 1) : (Int(max(wall.columns, 1)), Int(max(wall.rows, 1)))
+    }
+
+    private func beam(of tube: Display_tube, from picture: any MTLTexture, under load: (any MTLTexture)?, across width: Int) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
+        let lines = Int(tube.lines) * pictureCount.rows
         try RenderingError.require(1...picture.device.maximumTexture2DExtent / 2 ~= lines, .parameters)
-        let error = (1 + tube.misconvergence) * max(abs(tube.red.x), abs(tube.blue.x))
-        let spread = (max(tube.spot.x, tube.spot.y) + 2 * error) / tube.screen.face.size.x * Float(picture.width)
-        let reach = Int(min(max(1, spread.rounded(.up)), Float(picture.width)))
         let beam = try ImageGPU.surface(picture, width: width, height: 2 * lines, format: .rgba16Float)
-        try ImageGPU.requireWork(reach * (1 + picture.height / lines), into: beam)
-        return (beam, ImageGPU.kernel("tube_beam", into: beam, reading: [picture], buffers: [.value(tube)], grid: .threads(MTLSize(width: width, height: lines, depth: 1))))
+        return (beam, ImageGPU.kernel("imaging_tube_beam", into: beam, reading: [picture, load], buffers: [.value(tube)], grid: .threads(MTLSize(width: width, height: lines, depth: 1))))
     }
 
-    private func halo(around picture: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, passes: [Pass]) {
-        let face = screen.face
-        let glass = face.glass
-        try RenderingError.require(
-            face.size.x > 0 && face.size.x.isFinite && face.size.y > 0 && face.size.y.isFinite && glass.thickness >= 0 && glass.thickness.isFinite && glass.index > 1, .parameters)
-        let radius = 2 * glass.thickness / (glass.index * glass.index - 1).squareRoot()
-        let width = min(max(8 * face.size.x / radius, 16), 256).rounded(.up)
-        let height = min(max(width * face.size.y / face.size.x, 1), 1024).rounded()
-        let planes = try (0..<2).map { _ throws(RenderingError) in try ImageGPU.surface(picture, width: Int(width), height: Int(height), format: .rgba16Float) }
+    private func supply(of tube: Display_tube, from reduced: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass)? {
+        switch tube.swelling > 0 || tube.loosening > 0 {
+        case false: return nil
+        case true:
+            let (columns, rows) = pictureCount
+            let load = try ImageGPU.surface(reduced, width: columns, height: reduced.height, format: .rgba16Float)
+            let grid = Pass.Grid.threadgroups(MTLSize(width: columns, height: rows, depth: 1), threadsPerThreadgroup: MTLSize(width: Int(display_supply_lanes), height: 1, depth: 1))
+            return (load, ImageGPU.kernel("imaging_tube_supply", into: load, reading: [reduced], buffers: [.value(tube)], grid: grid))
+        }
+    }
+
+    private func zones(of panel: Display_panel, from reduced: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass)? {
+        switch (Int(panel.backlight.columns), Int(panel.backlight.rows)) {
+        case (0, _), (_, 0): return nil
+        case (let columns, let rows):
+            let zones = try ImageGPU.surface(reduced, width: columns, height: rows, format: .r16Float)
+            return (zones, ImageGPU.kernel("imaging_panel_zones", into: zones, reading: [reduced]))
+        }
+    }
+
+    private func halo(around picture: any MTLTexture) throws(RenderingError) -> (texture: any MTLTexture, reduced: any MTLTexture, passes: [Pass]) {
+        let screen = screen
+        let (face, glass) = (screen.face, screen.face.glass)
+        try RenderingError.require(face.size.x > 0 && face.size.x.isFinite && face.size.y > 0 && face.size.y.isFinite, .parameters)
+        let size = SIMD2(face.size.x * Float(pictureCount.columns), face.size.y * Float(pictureCount.rows))
+        let radius = glass.thickness > 0 && glass.index > 1 ? 2 * glass.thickness / (glass.index * glass.index - 1).squareRoot() : 0
+        let width = min(max(8 * size.x / max(radius, size.x / 256), 16), 256).rounded(.up)
+        let height = min(max(width * size.y / size.x, 1), 1024).rounded()
+        let planes = try (0..<3).map { _ throws(RenderingError) in try ImageGPU.surface(picture, width: Int(width), height: Int(height), format: .rgba16Float) }
         let halvings = Int.bitWidth - (max(picture.width / planes[0].width, picture.height / planes[0].height) / 32).leadingZeroBitCount
-        let reduced: (passes: [Pass], texture: any MTLTexture) = halvings > 0 ? try ImagePyramid.level(halvings, of: picture, reduction: .average, format: .rgba16Float) : ([], picture)
-        let blurred = [
-            try Self.respond(to: reduced.texture, into: planes[0]), ImageGPU.kernel("display_halo_across", into: planes[1], reading: [planes[0]], buffers: [.value(face)]),
-            ImageGPU.kernel("display_halo_down", into: planes[0], reading: [planes[1]], buffers: [.value(face)])
-        ]
-        return (planes[0], reduced.passes + blurred)
+        let averaged: (passes: [Pass], texture: any MTLTexture) = halvings > 0 ? try ImagePyramid.level(halvings, of: picture, reduction: .average, format: .rgba16Float) : ([], picture)
+        let blurred = zip([UInt32(0), 1], [(planes[0], planes[1]), (planes[1], planes[2])]).map { axis, planes in
+            Pass("imaging_display_halo", bindings: Pass.bindings([planes.1, planes.0], buffers: [.value(screen)]), library: .imaging, constants: [Int(display_constant_halo_axis): .uint32(axis)])
+        }
+        return (planes[2], planes[0], averaged.passes + [try Self.respond(to: averaged.texture, into: planes[0])] + blurred)
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension Display_view {
-    public func advanced(by time: Double, rate: Float) -> Self {
-        var view = self
-        view.opening = Float((Double(opening) + time).truncatingRemainder(dividingBy: 1 / Double(rate)))
-        return view
-    }
-}
+extension Display_view { public func advanced(by time: Double, rate: Float) -> Self { display_view_shown(self, rate, time) } }

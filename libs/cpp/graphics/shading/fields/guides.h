@@ -1,6 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
@@ -17,11 +18,10 @@ struct Strand_guide {
     auto metric() const -> metal::float2x2 { return {along.slope * (closed ? math_tau * across.value : 1.0F), across.slope}; }
 
     auto location() const -> Surface_location {
-        const float2 outward = bearing(math_tau * along.value);
-        const metal::float2x2 axes = closed ? metal::float2x2(float2(-outward.y, outward.x), outward) : metal::float2x2(1.0F);
-        const metal::float2x2 steps = axes * metal::transpose(metric());
-        const float2 point = closed ? outward * across.value : float2(along.value, across.value);
-        return {float3(point, 0.0F), float3(steps[0], 0.0F), float3(steps[1], 0.0F)};
+        const Dual<2> x = closed ? across * cospi(along * 2.0F) : along;
+        const Dual<2> y = closed ? across * cospi(along * 2.0F - 0.5F) : across;
+        const auto bend = [&](const int right, const int down) { return float3(x.curvature[right][down], y.curvature[right][down], 0.0F); };
+        return {float3(x.value, y.value, 0.0F), float3(x.slope.x, y.slope.x, 0.0F), float3(x.slope.y, y.slope.y, 0.0F), metal::float3x3(bend(0, 0), bend(0, 1), bend(1, 1))};
     }
 
     auto footprint() const -> Dual_vector<2, 2> {
@@ -35,11 +35,37 @@ struct Strand_guide {
     }
 };
 
+struct Repeating_guide {
+    Strand_guide path;
+    float2 step MEANING("Meters along and across it after which its pattern comes round, as the tile took them");
+    int rows MEANING("Steps across that differ before the tile comes round, 0 where they never do");
+
+    auto row(const float index) const -> int { return Repeating_lines{metal::float2x2(1.0F), rows}.wrapped(int(index)); }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto straight_guide(const Surface_location at, const float angle) -> Strand_guide {
     const float2 heading = bearing(angle);
     return {plane_axis(at, heading), plane_axis(at, float2(-heading.y, heading.x)), false};
+}
+
+MEANING("Guide whose pattern closes the tile, step holding the meters along and across it after which that pattern comes round, 0 where it never does")
+
+static inline auto straight_guide(const Surface_location at, const float angle, const float2 step, const Pattern_period period) -> Repeating_guide {
+    const auto crossed = [&]() -> Repeating_lines {
+        const Repeating_lattice tile = repeating(metal::float2x2(float2(step.x, 0.0F), float2(0.0F, step.y)), period, angle);
+        return {tile.stated, tile.rows()};
+    };
+    const auto beside = [&]() -> Repeating_lines {
+        const Repeating_lines lines = repeating_lines(step.y, period, angle + M_PI_2_F);
+        return {rotation(float2(0.0F, 1.0F)) * lines.stated, lines.count};
+    };
+    const auto ahead = [&]() -> Repeating_lines { return {repeating_lines(step.x, period, angle).stated, 0}; };
+    const Repeating_lines fitted = metal::all(step > 0.0F) ? crossed() : step.y > 0.0F ? beside() : ahead();
+    const metal::float2x2 axes = metal::transpose(fitted.stated);
+    const float2 change(metal::length(axes[0]), metal::length(axes[1]));
+    return {{plane_axis(at, axes[0] / change.x), plane_axis(at, axes[1] / change.y), false}, step / change, fitted.count};
 }
 
 static inline auto round_guide(const Surface_location at, const float2 center) -> Strand_guide {
@@ -49,7 +75,7 @@ static inline auto round_guide(const Surface_location at, const float2 center) -
     return {squared > 0.0F ? turn(x, y) : Dual<2>(), length(x, y), true};
 }
 
-static inline auto swept_guide(const Surface_location at, const float angle, const float radius) -> Strand_guide {
+static inline auto arc_guide(const Surface_location at, const float angle, const float radius) -> Strand_guide {
     constexpr float widest = M_PI_F / 3.0F;
     const float2 border = bearing(widest);
     const Strand_guide path = straight_guide(at, angle);

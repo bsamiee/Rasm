@@ -17,7 +17,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(substance, 0.5F) material_paste {
-    material_constituent cement MEANING("Hardened paste, its relief the mean height of the skin above the ground");
+    material_constituent cement MEANING("Hardened paste");
     packed_float3 shade COLOR("Color of paste that kept less water");
     float shaded PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mean share of the face that paste takes");
     float cloud PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Size of the largest patch of one shade") USUAL(0.1F, 1.5F);
@@ -54,6 +54,7 @@ typedef struct ROLE(finish, 1.5F) material_concrete_form {
     material_units panels MEANING("Boards or sheets of the form, with the fin or groove cast between them");
     material_joint joint;
     material_constituent fin MEANING("Paste that ran into the joints, the cast face where none is stated");
+    float fin_rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height it stands out of the joint") USUAL(0.0F, 0.005F);
     float fin_share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far its color departs from that of the face toward its own");
     material_sawing sawing MEANING("The cut of the timber lining the form");
     material_log lumber MEANING("The timber whose pores and grain touch the paste");
@@ -82,8 +83,9 @@ typedef struct ROLE(finish, 3.0F) material_ties {
     float tolerance PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of a tie's place");
     float sleeve PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Radius of the hole behind the shelf over that at the bottom of the cone, 0 for none") USUAL(0.4F, 0.8F);
     float sleeve_depth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Depth of that hole behind the shelf") USUAL(0.0F, 0.05F);
-    material_breaks breaks MEANING("Chips the cone tore from its mouth");
-    material_constituent plug MEANING("Mortar pressed into the hole, matching the cast face where none is stated, its relief negative for a recessed plug");
+    material_chipping chips MEANING("Chips the cone tore from its mouth");
+    material_constituent plug MEANING("Mortar pressed into the hole, matching the cast face where none is stated");
+    float plug_rise PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height of the plug over the cast face, below 0 for a recessed one") USUAL(-0.01F, 0.002F);
     float plugged PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the holes it closes");
     uint32_t seed MEANING("Draw of the ties");
 #ifdef __METAL_VERSION__
@@ -141,6 +143,7 @@ typedef struct ROLE(substance, 1.5F) material_concrete {
 
 #include "graphics/materials/aggregates/matrix.h"
 #include "graphics/materials/structure/relief.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -158,7 +161,7 @@ struct Lift {
 
     auto fraction() const -> Dual<2> { return saturate(above / (above + below)); }
 
-    auto visibility(const Surface_location at) const -> Dual<2> { return noise_visibility(safe_div(at.footprint(), above + below)); }
+    auto visibility(const Surface_location at) const -> Dual<2> { return frequency_clamp(safe_div(at.footprint(), above + below)); }
 };
 
 struct Tie_site {
@@ -198,10 +201,10 @@ inline auto material_paste::formed(const Surface_state held) const -> Particle_b
         return (clump + fines * brownian) * metal::rsqrt(1.0F + brownian * brownian);
     };
     const Dual<2> speck = flour + relief > 0.0F ? granulated() : Dual<2>();
-    const float3 tone = metal::mix(float3(cement.color), float3(shade), share) * (uneven(speck)(flour) * clouds.uneven(2)(mottling * share));
+    const float3 tone = metal::mix(float3(cement.solved().color), float3(shade), share) * (uneven(speck, flour).value * clouds.uneven(2)(mottling * share));
     const auto skin = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
-        recolored(surfaced(cement), metal::mix(tone, metal::sqrt(tone), bleached * milk)), metal::saturate(cement.roughness * (1.0F - densified * share) + powdered * milk), porous);
-    return {held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U).raised(cement.relief), speck * relief};
+        recolored(cement.surface(), metal::mix(tone, metal::sqrt(tone), bleached * milk)), metal::saturate(cement.roughness * (1.0F - densified * share) + powdered * milk), porous);
+    return {held.with<&Surface_state::surface, &Surface_state::constituent>(skin, 0U), speck * relief};
 }
 
 inline auto material_paste::operator()(const Surface_state held) const -> Surface_state { return formed(held).surface(); }
@@ -231,11 +234,10 @@ inline auto material_lifts::operator()(const Surface_state held) const -> Surfac
         const Dual<2> gap = min(lift.below, lift.above);
         const Dual<2> seen = lift.visibility(held.site);
         const float fines =
-            bleed
-            * metal::mix(safe_div(depth, height) * (1.0F - metal::exp(-safe_div(height, depth, INFINITY))), metal::exp(-safe_div(metal::max(lift.below.value, 0.0F), depth, INFINITY)), seen.value);
+            bleed * metal::mix(safe_div(depth, height) * -expm1(-safe_div(height, depth, INFINITY)), metal::exp(-safe_div(metal::max(lift.below.value, 0.0F), depth, INFINITY)), seen.value);
         const Dual<2> width = max(2.0F * seam, length(gradient(gap.without_unresolved_variance())));
         const Dual<2> groove = seam > 0.0F ? exp(-max(gap, 0.0F) / width) * -seam : Dual<2>();
-        return held.with<&Surface_state::surface>(retoned(held.surface, lognormal(tone * seen.value, lift.standard) * (1.0F + fines))).raised(groove * seen);
+        return held.with<&Surface_state::surface>(recolored(held.surface, held.surface.base.rgb * (lognormal(tone * seen.value, lift.standard) * (1.0F + fines)))).raised(groove * seen);
     };
     return height > 0.0F ? placed() : held;
 }
@@ -247,30 +249,30 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
     const bool timber = lumber.wood.ring > 0.0F && (transfer > 0.0F || thirst != 0.0F || release > 0.0F || film > 0.0F || retained_fiber_share > 0.0F);
     const auto printed = [&] {
         const Surface_state blank = held.with<&Surface_state::height, &Surface_state::coat>(Dual<2>(), Dual<2>());
-        const Laid_unit panel = divided ? panels.laid(blank) : Laid_unit{.state = blank, .within = held.stock};
-        const Surface_state mold = divided ? rimmed(panel.state) : blank;
+        const Surface_state mold = panels.laid(blank);
         const Surface_state cast =
             divided ? mold.with<&Surface_state::height, &Surface_state::coat, &Surface_state::bed>(held.height - mold.height, held.coat - mold.coat, held.height - mold.bed) : held;
-        const Surface_location stock = panel.state.stock;
-        const Surface_location face{float3(panel.within.point.xy, stock.point.z), float3(panel.within.dx.xy, stock.dx.z), float3(panel.within.dy.xy, stock.dy.z)};
-        const uint key = panel.state.element;
-        const float standard = normal_quantile(unit_draws(pcg(uint3(key, 3U, 5U))).x);
+        const Surface_location stock = mold.stock;
+        const Surface_location within = mold.unit.within * wall_axes;
+        const Surface_location face{float3(within.point.xy, stock.point.z), float3(within.dx.xy, stock.dx.z), float3(within.dy.xy, stock.dy.z)};
+        const uint key = mold.element;
+        const float standard = normal_quantile(unit_draws(key, 3U, 5U).x);
         const auto lined = [&] {
-            const Surface_state liner = unformed(held.stock).with<&Surface_state::element>(held.element);
+            const Surface_state liner = unformed(held.stock).with<&Surface_state::unit, &Surface_state::element>(mold.unit, key);
             const Dual<2> profile = divided ? mold.height - mold.bed : Dual<2>();
-            return tooling(liner, face, key, sawing, lumber, profile);
+            return tooling(liner, sawing, lumber, profile);
         };
         const Wood_sample wood = timber ? lined() : Wood_sample{};
         const Dual<2> uptake = timber ? saturate(wood.softness() + wood.pore.share) : Dual<2>();
         const auto slipped = [&] {
             const float drift = 0.5F * folds.width * metal::sin(metal::min(folds.orientation_spread, M_PI_2_F));
             const Dual<2> sag = ruggedness(held.site, folds.length, metal::exp2(-brownian), branch(folds.seed, 1U)) * drift;
-            return folds.drawn<material_strand_tooled, Tooled_relief>(straight_guide(held.site, 0.0F).steered(sag));
+            return folds.relief(straight_guide(held.site, 0.0F).steered(sag));
         };
-        const Tooled_relief pleats = folds.active() ? slipped() : Tooled_relief{};
-        const Dual<2> parting = saturate(-pleats.height * safe_div(1.0F, metal::abs(folds.depth)));
+        const Dual<2> pleats = folds.active() ? slipped() : Dual<2>();
+        const Dual<2> parting = saturate(-pleats * safe_div(1.0F, metal::abs(folds.depth)));
         const Dual<2> contact = 1.0F - parting;
-        const float seam = divided && leakage > 0.0F ? metal::exp(metal::min(panel.state.edge.value, 0.0F) / leakage) : 0.0F;
+        const float seam = divided && leakage > 0.0F ? metal::exp(metal::min(mold.edge.value, 0.0F) / leakage) : 0.0F;
         const float lost = metal::mix(seam, 1.0F, parting.value);
         const float tone = lognormal(batch, standard) * (1.0F + thirst * uptake.value * contact.value) * (1.0F + leak * lost);
         const auto pooled = [&] {
@@ -279,18 +281,18 @@ inline auto material_concrete_form::operator()(const Surface_state held) const -
         };
         const Dual<2> oil = film > 0.0F ? (metal::all(spread > 0.0F) ? pooled() : Dual<2>(1.0F)) * (1.0F - uptake) : Dual<2>();
         const float polished = release * (1.0F - uptake.value) * (1.0F - lost) * (1.0F - oil.value);
-        const Dual<2> imprint = pleats.height + hidden(pleats.spread) - (wood.state.height * transfer + film * oil) * contact;
-        const Surface_state paste = cast.with<&Surface_state::surface>(retoned(held.surface, tone, polished)).raised(imprint);
+        const Dual<2> imprint = pleats - (wood.state.height * transfer + film * oil) * contact;
+        const Surface_state paste = cast.with<&Surface_state::surface>(recolored(held.surface, held.surface.base.rgb * tone, polished)).raised(imprint);
         const auto stripped = [&] {
             const Dual<2> retained = contact * retained_fiber_share;
             return paste.replaced(wood.state.surface, retained, 3U + uint(material_particle_kinds) + wood.state.constituent).with<&Surface_state::pores>(mix(paste.pores, wood.pore.share, retained));
         };
         const Surface_state pressed = timber && retained_fiber_share > 0.0F ? stripped() : paste;
         const auto joined = [&] {
-            const auto run = stated(fin) ? recolored(surfaced(fin, held.surface), metal::mix(paste.surface.base.rgb, float3(fin.color), fin_share)) : paste.surface;
-            return pointed(pressed, joint.bedded(cast).with<&Surface_state::surface>(run).raised(fin.relief)).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period);
+            const auto run = fin.stated() ? recolored(fin.surface(held.surface), metal::mix(paste.surface.base.rgb, float3(fin.solved().color), fin_share)) : paste.surface;
+            return pointed(pressed, joint.bedded(cast).with<&Surface_state::surface>(run).raised(fin_rise)).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period);
         };
-        return divided ? panel.clipped(joined()) : pressed;
+        return divided ? pierced(joined()) : pressed;
     };
     return divided || timber || release > 0.0F || film > 0.0F || folds.active() ? printed() : held;
 }
@@ -331,13 +333,13 @@ inline auto material_ties::operator()(const Surface_state held) const -> Surface
         const float bore = bottom * sleeve;
         const Dual<2> bored_out = cone * depth + (bore * sleeve_depth > 0.0F ? coverage(distance - bore) * sleeve_depth : Dual<2>());
         const uint key = tie.key;
-        const Unit_damage torn = breaks.lost(radius - distance, 1.0F - mouth, held.site, key);
+        const Chipped torn = chips.lost(radius - distance, 1.0F - mouth, held.site, key);
         const Dual<2> rise = -max(bored_out, torn.loss);
-        const Dual<2> filled = unit_draws(uint2(key, 0U)).x < plugged ? min(mouth, coverage(rise - plug.relief)) : Dual<2>();
+        const Dual<2> filled = unit_draws(uint2(key, 0U)).x < plugged ? min(mouth, coverage(rise - plug_rise)) : Dual<2>();
         const float lost = halo > 0.0F ? tone * metal::exp(-metal::max(distance.value - radius, 0.0F) / halo) * lognormal(unevenness, tie.standard) : 0.0F;
-        const auto exposed = retoned(held.surface, 1.0F + lost * (1.0F - mouth.value));
-        const Surface_state open = held.with<&Surface_state::surface, &Surface_state::wear>(exposed, metal::max(held.wear, torn.wear.value)).raised(mix(rise, plug.relief, filled));
-        return filled.value > 0.0F ? open.replaced(stated(plug) ? surfaced(plug) : held.surface, filled, 2U + uint(material_particle_kinds)) : open;
+        const auto exposed = recolored(held.surface, held.surface.base.rgb * (1.0F + lost * (1.0F - mouth.value)));
+        const Surface_state open = held.with<&Surface_state::surface, &Surface_state::wear>(exposed, metal::max(held.wear, torn.share.value)).raised(mix(rise, plug_rise, filled));
+        return filled.value > 0.0F ? open.replaced(plug.stated() ? plug.surface() : held.surface, filled, 2U + uint(material_particle_kinds)) : open;
     };
     return laid() ? bored() : held;
 }
@@ -348,7 +350,7 @@ inline auto material_trowel::operator()(const Surface_state held) const -> Surfa
     const auto worked = [&] {
         const Application_sample hand = passes.laid(held.site, 0.0F, 0.0F, held.period);
         const float closed = metal::saturate(hand.cover.value * hand.load.value / (1.0F + passes.load));
-        const auto pressed = retoned(roughened(held.surface, hand.spread, held.site), 1.0F + burnish * closed, gloss * closed);
+        const auto pressed = recolored(held.surface, held.surface.base.rgb * (1.0F + burnish * closed), gloss * closed);
         return held.with<&Surface_state::surface, &Surface_state::wear>(pressed, metal::max(held.wear, closed)).raised(hand.rise * hand.cover);
     };
     const bool stippled = passes.relief > 0.0F && metal::all(float2(passes.stipple) > 0.0F);
@@ -380,18 +382,18 @@ inline auto material_dressing::over(const Particle_bed bed, const metal_surface_
             return exp(-abs(held.edge) / reach) * (1.0F + leverage) * tearing;
         };
         const Dual<2> pry = tearing * reach > 0.0F && metal::isfinite(held.bed.value) ? stripped() : Dual<2>();
-        return exceeding(fracture + pry, -normal_quantile(share));
+        return positive_share(fracture + pry + normal_quantile(share));
     };
     const Dual<2> bare = share > 0.0F && share < 1.0F && patch > 0.0F ? detached() : Dual<2>(share);
     const Dual<2> clearance = level - held.height;
-    const Dual<2> reached = cutting ? bare * (clearance.variance > 0.0F ? exceeding(-clearance, 0.0F) : coverage(clearance)) : bare;
+    const Dual<2> reached = cutting ? bare * (clearance.variance > 0.0F ? positive_share(-clearance) : coverage(clearance)) : bare;
     const auto dressed_height = [&](const Dual<2>& top) {
         const Dual<2> gap = level - top;
         const auto struck = [&] {
             const float deviation = metal::sqrt(gap.variance);
             const float standard = gap.value / deviation;
             const float contact = normal_survival(standard);
-            const float density = 0.5F * M_2_SQRTPI_F * M_SQRT1_2_F * metal::exp(-0.5F * standard * standard);
+            const float density = normal_density(standard);
             const float drop = deviation * density;
             const Dual<2> faces = mix(top, level, Dual<2>(contact, 0.0F, metal::float2x2(0.0F), contact * (1.0F - contact)));
             const auto bend = faces.curvature - Dual<2>::outer(gap.slope, gap.slope * (density / deviation));
@@ -407,7 +409,9 @@ inline auto material_dressing::over(const Particle_bed bed, const metal_surface_
         };
         const Dual<2> wash = scour * patch * exposure.recess > 0.0F ? scoured() : Dual<2>(exposure.recess);
         const float crushed = relief > 0.0F ? metal::saturate(0.5F - blow.value / (2.0F * relief)) : 0.0F;
-        const auto finished = [&](const metal_surface_properties& surface, const float contact) { return retoned(surface, 1.0F + bruise * crushed * contact, polish * contact); };
+        const auto finished = [&](const metal_surface_properties& surface, const float contact) {
+            return recolored(surface, surface.base.rgb * (1.0F + bruise * crushed * contact), polish * contact);
+        };
         const auto shown = [&](const Particle_mineral& kind, const Aggregate_sample& sample) -> Particle_finish {
             constexpr float hemisphere_contact = 0.5F;
             const auto crown = [&] {

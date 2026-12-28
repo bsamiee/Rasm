@@ -10,5 +10,6 @@ module SimulationLayout {
     exclude header "particles/system.hpp"
     exclude header "potentials/poisson.hpp"
     exclude header "timeline.hpp"
+    exclude header "world.hpp"
     export *
 }

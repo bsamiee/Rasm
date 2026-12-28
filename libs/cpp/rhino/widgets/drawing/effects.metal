@@ -154,7 +154,7 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
 // --- [BURSTS]
 
 [[vertex]] auto burst_vertex(const uint index [[vertex_id]], constant Burst_uniforms& uniforms [[buffer(0)]]) -> Burst_point {
-    const float2 draw = unit_draws(pcg(uint3(index, uniforms.seed, 0U))).xy;
+    const float2 draw = unit_draws(index, uniforms.seed).xy;
     const float speed = metal::sqrt(draw.y);
     const float elapsed = uniforms.progress;
     const float2 offset = bearing(draw.x * math_tau) * speed * elapsed * (2.0F - elapsed) - float2(0.0F, elapsed * elapsed);

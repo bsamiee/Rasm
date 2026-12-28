@@ -1,3 +1,4 @@
+internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -10,7 +11,11 @@ public protocol SingleImageKernel: ImageKernel {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension ImageKernel { public static var library: Pass.Library { .rendering } }
+extension ShaderBundle { public static let imaging = Self(.module, digest: shaderInterfaceDigest) }
+
+extension Pass.Library { public static var imaging: Self { .bundle(.imaging) } }
+
+extension ImageKernel { public static var library: Pass.Library { .imaging } }
 
 extension SingleImageKernel where Self: BitwiseCopyable {
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { [try ImageGPU.pass(self, into: target, matching: [source])] }
@@ -93,6 +98,6 @@ enum ImageGPU {
     ) -> Pass {
         let accesses = indirectReads.map { $0.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } }
         let arguments = accesses.map { uses in buffers.prefix(1).map { $0?.declaringAccesses(uses) } + buffers.dropFirst() } ?? buffers
-        return Pass(function, bindings: Pass.bindings([target] + outputs + inputs, buffers: arguments), library: .rendering, grid: grid)
+        return Pass(function, bindings: Pass.bindings([target] + outputs + inputs, buffers: arguments), library: .imaging, grid: grid)
     }
 }

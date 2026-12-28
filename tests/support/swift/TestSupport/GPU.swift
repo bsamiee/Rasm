@@ -117,19 +117,3 @@ extension GPU {
         }
     }
 }
-
-// --- [REFLECTION] ----------------------------------------------------------------------
-
-extension Collection<any MTLBinding> {
-    public func expectBuffer<Layout>(_: Layout.Type, at index: Int, fields: [PartialKeyPath<Layout>] = [], sourceLocation: SourceLocation = #Testing::sourceLocation) throws {
-        let reflected = first { binding in binding.type == .buffer && binding.index == index } as? any MTLBufferBinding
-        let buffer = try #require(reflected, "No buffer \(index) for \(Layout.self)", sourceLocation: sourceLocation)
-        let element = buffer.bufferPointerType
-        let members = (buffer.bufferStructType ?? element?.elementStructType())?.members ?? []
-        #expect(buffer.isUsed, "\(buffer.name) is read by no stage", sourceLocation: sourceLocation)
-        #expect(element?.dataSize ?? buffer.bufferDataSize == MemoryLayout<Layout>.stride, "Stride of \(buffer.name)", sourceLocation: sourceLocation)
-        #expect(element?.alignment ?? buffer.bufferAlignment == MemoryLayout<Layout>.alignment, "Alignment of \(buffer.name)", sourceLocation: sourceLocation)
-        let offsets = fields.map { field in MemoryLayout<Layout>.offset(of: field) }
-        #expect(fields.isEmpty || members.map(\.offset) == offsets, "Offsets of \(members.map(\.name)) in \(buffer.name)", sourceLocation: sourceLocation)
-    }
-}

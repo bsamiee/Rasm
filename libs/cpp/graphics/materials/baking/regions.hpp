@@ -1,6 +1,7 @@
 #pragma once
 
 #import <Metal/MTLBuffer.h>
+#import <Metal/MTLPixelFormat.h>
 #import <Metal/MTLTexture.h>
 #include <objc/objc.h>
 
@@ -23,7 +24,9 @@ struct Region_labels {
 
 auto label_regions(Recorder& recorder, id<MTLTexture> values, Region_rule rule) -> Region_labels;
 
-auto number_regions(Recorder& recorder, const Region_labels& groups, const Region_stock& stock = {}, id<MTLTexture> _Nullable cut_from = nil, id<MTLTexture> _Nullable lifts = nil) -> id<MTLTexture>;
+auto number_regions(Recorder& recorder, const Region_labels& groups, MTLPixelFormat format = MTLPixelFormatR32Uint) -> id<MTLTexture>;
+
+auto lay_regions(Recorder& recorder, const Region_labels& groups) -> id<MTLBuffer>;
 
 auto region_bytes() -> double;
 

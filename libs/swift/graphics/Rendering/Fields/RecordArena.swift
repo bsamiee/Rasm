@@ -1,0 +1,33 @@
+public import Foundation
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@safe package final class RecordArena {
+    package static let alignment = 16
+
+    private var held = unsafe [UnsafeMutableRawBufferPointer]()
+
+    package init() {}
+
+    @unsafe package func room(_ count: Int) -> UnsafeMutableRawPointer {
+        let block = UnsafeMutableRawBufferPointer.allocate(byteCount: max(count, 1), alignment: Self.alignment)
+        unsafe held.append(block)
+        return unsafe block.baseAddress.unsafelyUnwrapped
+    }
+
+    @unsafe package func copy(_ bytes: Data) -> UnsafeMutableRawPointer {
+        let first = unsafe room(bytes.count)
+        unsafe bytes.copyBytes(to: UnsafeMutableRawBufferPointer(start: first, count: bytes.count))
+        return unsafe first
+    }
+
+    @unsafe package func list<Element: BitwiseCopyable>(_ elements: [Element]) -> UnsafeMutablePointer<Element>? {
+        let first = unsafe elements.isEmpty ? nil : room(elements.count * MemoryLayout<Element>.stride)
+        return unsafe first.map { first in
+            unsafe elements.withUnsafeBytes { bytes in unsafe first.copyMemory(from: bytes.baseAddress.unsafelyUnwrapped, byteCount: bytes.count) }
+            return unsafe first.bindMemory(to: Element.self, capacity: elements.count)
+        }
+    }
+
+    deinit { unsafe held.forEach { block in unsafe block.deallocate() } }
+}

@@ -19,7 +19,7 @@ public import SwiftUI
     public func drawing(in frame: EffectFrame) -> ColorDrawing {
         let width = max(cloudSize, .leastNormalMagnitude)
         let drift = speed == 0 ? CGSize.zero : CGSize(width: width / 24, height: 0)
-        let noise = WarpEffect.Noise(octaves: .init(detail: Float(octaves - 1), roughness: 0.52, lacunarity: 2.05), distortion: 0.15, drift: drift, evolution: speed)
+        let noise = Noise(octaves: .init(detail: Float(octaves - 1), roughness: 0.52, lacunarity: 2.05), distortion: 0.15, drift: drift, evolution: speed)
         return NoiseField(
             noise: noise, cell: CGSize(width: width, height: width * 19 / 60), opacity: density > 0 ? 1 : 0, colors: [tint.opacity(0), tint], contrast: 1.2, center: UnitPoint(x: 0.5, y: 1),
             bend: .init(noise: .init(evolution: speed), reach: 0.05), matter: .init(extinction: SIMD3(repeating: Float(max(density, 0))), shadow: 0.32, bank: max(0, height)), seed: seed

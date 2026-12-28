@@ -19,12 +19,11 @@
 #include "surfaces.hpp"
 
 extern "C" {
-#include "graphics/imaging/camera/sensors.h"
 #include "graphics/imaging/color/dither.h"
-#include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/video/jpeg.h"
 #include "graphics/imaging/video/signals.h"
+#include "graphics/imaging/video/tapes.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 }
@@ -80,45 +79,13 @@ auto palette_mapped(const Compute_harness& harness, const benchmark::State& stat
     });
 }
 
-auto picture_damage(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
-    struct Worn_print {
-        Picture_damage picture;
-        std::array<uint32_t, 3> padding;
-        std::array<Film_marks, 4> marks;
-    };
-
-    static_assert(offsetof(Worn_print, marks) % sizeof(metal_step_header) == 0U);
-    const Extent extent = extent_of(state);
-    constexpr float pixel = 24'890.0F / 3840.0F;
-    const Worn_print worn{
-        .picture =
-            {.damage =
-                    {.format = {.pixel = pixel, .stage = film_stage_code_print},
-                        .origin = {},
-                        .frame = {pixel * static_cast<float>(extent.width), pixel * static_cast<float>(extent.height)},
-                        .pitch = 19'000.0F,
-                        .index = 0U,
-                        .defocus = 0.3F,
-                        .lamp = {0.6F, 0.4F},
-                        .fading = {},
-                        .unevenness = 0.02F,
-                        .unevenness_size = 9000.0F,
-                        .seed = default_seed(0U),
-                        .populations = 4U},
-                .stock = film_stock_code_vision_2383},
-        .padding = {},
-        .marks = {film_marks_dust, film_marks_lint, film_marks_scratches, film_marks_abrasion}
-    };
-    return stitched_of(harness, extent, std::array{step("picture_damage", worn)}, {.alpha = metal_pixel_alpha_premultiplied});
-}
-
 auto jpeg(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     return harness.upload(std::views::single(Jpeg_parameters{.quality = 25, .color = jpeg_color_code_ratio420})).and_then([&](id<MTLBuffer> record) {
         return filter_of(harness, extent_of(state), {.entry = "imaging_jpeg", .buffers = {{.index = 0, .buffer = record}}}, {.alpha = metal_pixel_alpha_premultiplied});
     });
 }
 
-auto camera_noise(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto film_grain(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     auto grain_draws = lift(
         [&](id<MTLTexture> draws, id<MTLBuffer> settings) {
@@ -131,25 +98,10 @@ auto camera_noise(const Compute_harness& harness, const benchmark::State& state)
             return stitched_of(harness,
                 extent,
                 std::array{
-                    step("photon_noise",
-                        Photon_noise_parameters{
-                            .hot = {},
-                            .size = 0.001F,
-                            .row = 0.001F,
-                            .shot = 0.015F,
-                            .read = 0.002F,
-                            .mix = {0.5F, 0.5F, 0.5F, 0.5F},
-                            .luminance = rec709_luminance,
-                            .seed = default_seed(0U),
-                            .defect_weights = {},
-                            .defect_crosstalk = 0.0F,
-                            .defect_softness = 0.0F,
-                            .window = {}
-                        }),
                     step("picture_grain",
                         Picture_grain{
                             .scan = table_handle(draws),
-                            .grain = {.format = {.pixel = 6.5F, .stage = film_stage_code_camera}, .origin = {}, .seed = default_seed(0U), .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
+                            .grain = {.frame = {.gauge = film_gauge_super35, .stage = film_stage_code_camera, .index = 0, .reel = 0U, .pixel = 6.5F, .origin = {}}, .amount = {.x = 1.0F, .y = 1.0F, .z = 1.0F}},
                             .stock = film_stock_code_vision3_250d,
                             .chroma = 1.0F
                         },
@@ -160,12 +112,22 @@ auto camera_noise(const Compute_harness& harness, const benchmark::State& state)
         std::move(grain_draws));
 }
 
-auto signal(std::string name) {
-    return [entry = std::move(name)](const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto signal(std::string name, const auto& stage) {
+    return [entry = std::move(name), stage](const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
         const Extent extent = extent_of(state);
-        return harness.upload(std::views::single(video_path_vhs)).and_then([&](id<MTLBuffer> record) {
-            return filter_of(harness, extent, {.entry = entry, .buffers = {{.index = 0, .buffer = record}}}, {.alpha = metal_pixel_alpha_opaque});
-        });
+        const Video_signal sent{.standard = video_standard_ntsc, .wiring = video_wiring_composite, .frame = 0U, .place = 1U, .seed = 1U};
+        return lift(
+            [&](id<MTLBuffer> signal_record, id<MTLBuffer> stage_record) {
+                return filter_of(harness,
+                    extent,
+                    {.entry = entry,
+                        .buffers = {{.index = 0, .buffer = signal_record}, {.index = 1, .buffer = stage_record}},
+                        .threadgroup = MTLSizeMake(video_lanes, 1U, 1U),
+                        .threadgroups = MTLSizeMake((extent.width + video_lanes - 1U) / video_lanes, extent.height, 1U)},
+                    {.alpha = metal_pixel_alpha_opaque});
+            },
+            harness.upload(std::views::single(sent)),
+            harness.upload(std::views::single(stage)));
     };
 }
 
@@ -178,11 +140,11 @@ auto register_finish(const std::expected<std::shared_ptr<Bench_context>, std::st
     register_workload(context, "imaging/finish/uniform_diffusion", std::bind_back(diffusion, false));
     register_workload(context, "imaging/finish/palette/diffusion", std::bind_back(diffusion, true), colors);
     register_workload(context, "imaging/finish/palette/dispersed", palette_mapped, colors);
-    register_workload(context, "imaging/video/picture_damage", picture_damage);
     register_workload(context, "imaging/video/jpeg", jpeg);
-    register_workload(context, "imaging/finish/camera_noise", camera_noise);
-    register_workload(context, "imaging/video/tape_play", signal("tape_play"));
-    register_workload(context, "imaging/video/video_demodulate", signal("video_demodulate"));
+    register_workload(context, "imaging/film/grain", film_grain);
+    register_workload(context, "imaging/video/tape_play", signal("imaging_tape_play", video_tape_vhs));
+    register_workload(context, "imaging/video/demodulate", signal("imaging_video_demodulate", video_decoder_trap));
+    register_workload(context, "imaging/video/decode", signal("imaging_video_decode", video_decoder_comb));
 }
 
 }

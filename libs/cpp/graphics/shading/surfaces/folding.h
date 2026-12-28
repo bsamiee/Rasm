@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -31,7 +32,7 @@ typedef struct Sheet_stiffness {
     float crossing PARAMETER(parameter_unit_meter, 1.0e-5F, 0.1F, "Distance from a fold within which a later one lies pressed flat and both lose their face") USUAL(0.001F, 0.01F);
 } Sheet_stiffness;
 
-typedef enum Sheet_crossing : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Sheet_crossing : uint32_t {
     sheet_crossing_apart MEANING("Drawn on the flat sheet and held to its own side"),
     sheet_crossing_turning MEANING("Pressed through the layers folded before it, a mountain turning to a valley at each, as on a map"),
     sheet_crossing_zigzag MEANING("Pressed through the layers and held to its own side, as the zigzags of a Miura fold")
@@ -48,6 +49,8 @@ typedef struct Sheet_crease {
     float band PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Width of the broken band where half of that wear is left") USUAL(0.0003F, 0.0015F);
     Sheet_crossing crossing;
 } Sheet_crease;
+
+ROWS(Sheet_crease);
 
 typedef struct Sheet_crushing {
     float size PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Length of the ridges the first crushing left") USUAL(0.02F, 0.15F);
@@ -72,8 +75,8 @@ struct Creased_sheet {
     Dual<2> height = 0.0F;
     float2 drawn MEANING("Step from here, in the frame of the slopes, to the matter that lay here before the sheet drew in") = 0.0F;
     float strain MEANING("Share of the face broken here") = 0.0F;
-    float beside MEANING("Wear of the nearest crease, fading over the reach of a crossing") = 0.0F;
-    float crossing MEANING("Wear two creases share where they cross") = 0.0F;
+    float beside MEANING("1 on a crease, fading over the reach of a crossing") = 0.0F;
+    float crossing MEANING("1 where two creases cross, fading over that reach") = 0.0F;
     Dual<2> away MEANING("Distance to the nearest crease, below 0 to its left") = INFINITY;
     Dual<2> run MEANING("Distance along it from its start") = 0.0F;
     uint nearest MEANING("That crease, counted from 1 in the order they were folded, each repeat drawn apart") = 0U;
@@ -105,9 +108,9 @@ struct Crease_section {
         const Dual<2> left = max((half_pitch - apart) / reach, 0.0F);
         const float fallen = metal::exp(left.value - middle.value);
         const float returned = metal::exp(-2.0F * middle.value);
-        const float steady = shading::removed_share(2.0F * middle.value) / (1.0F + returned);
+        const float steady = -expm1(-2.0F * middle.value) / (1.0F + returned);
         const float whole = 1.0F / (1.0F + returned);
-        const float level = fallen * shading::removed_share(2.0F * left.value);
+        const float level = fallen * -expm1(-2.0F * left.value);
         const float rate = fallen * (1.0F + metal::exp(-2.0F * left.value));
         return {left.mapped(level, rate, level) * middle.mapped(whole, -whole * steady, whole * (2.0F * steady * steady - 1.0F)), rate * whole, steady};
     }
@@ -152,7 +155,7 @@ struct Crease_section {
     const bool raised = reach.value > finest;
     const Crease_section section = !raised ? Crease_section{0.0F, 0.0F, 0.0F} : crease.pitch > 0.0F ? Crease_section::among(apart, reach, half_pitch) : Crease_section::alone(apart, reach);
     const Dual<2> facing = crease.crossing == sheet_crossing_turning ? sheet.facing : Dual<2>(1.0F);
-    const float seen = crease.pitch > 0.0F ? noise_visibility(pixel / crease.pitch) : 1.0F;
+    const float seen = crease.pitch > 0.0F ? frequency_clamp(pixel / crease.pitch) : 1.0F;
     const float ratio = half_pitch / metal::max(reach.value, finest);
     const float power = tilt * tilt * 0.5F * (1.0F - section.steady * section.steady + safe_div(section.steady, ratio));
     const Dual<2> rise = section.crest * reach * facing * (tilt * side * seen);
@@ -167,7 +170,7 @@ struct Crease_section {
     const float spread = metal::length(float2(zone, pixel));
     const auto fading = [&](const float width) { return metal::exp(-0.5F * metal::pow(distance / width, 2.0F)); };
     const float wear = crease.wear * kept.value;
-    const Creased_sheet pressed = sheet.worn(wear * fading(spread) * zone / spread, wear * fading(metal::length(float2(stiffness.crossing, pixel))));
+    const Creased_sheet pressed = sheet.worn(wear * fading(spread) * zone / spread, kept.value * fading(metal::length(float2(stiffness.crossing, pixel))));
     const uint own = sheet.count + 1U;
     const bool closer = kept.value > 0.0F && distance < metal::abs(sheet.away.value);
 
@@ -254,12 +257,12 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
         const Crumpled found = fold(steps, Crumpled{}, [&](const uint turn, const Crumpled held) -> Crumpled {
             const uint generation = steps.count - 1U - turn;
             const float span = crushing.size * metal::powr(crushing.ratio, float(generation));
-            const float seen = noise_visibility(pixel / span);
+            const float seen = frequency_clamp(pixel / span);
             const float grade = crushing.slope * metal::sqrt(metal::powr(growth, float(generation)) / powers);
             const float reached = metal::mix(1.0F, crushing.evenness, float(generation) / float(metal::max(steps.count, 2U) - 1U));
             const uint field = branch(crushing.seed, 3U + generation);
             const auto mirrored = [&]() -> Crumpled {
-                const float4 draw = unit_draws(pcg(uint4(field, 0U, 0U, 1U)));
+                const float4 draw = unit_draws(field, 0U, 0U, 1U);
                 const float breadth = 0.5F * metal::max(crushing.width + stiffness.softness * metal::powr(stiffness.thickness * span * span, 1.0F / 3.0F), pixel);
                 const Repeating_lattice lattice = triangles(span, math_golden_angle * float(generation) + math_tau * draw.x);
                 const Dual<2> guide = faceted(lattice, moved, draw.yz, metal::min(breadth / (height_of_triangle * span), widest), field).pulled_back(stretch) * (grade * span / drawn_slope);
@@ -274,11 +277,11 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
                 const float zone = metal::length(float2(crushing.width, stiffness.thickness));
                 const float blurred = metal::length(float2(zone, pixel));
                 const float away = metal::abs(from.value) / metal::max(steepness, FLT_MIN);
-                const float severity = crushing.wear * share.value * (1.0F - metal::exp(-metal::pow(safe_div(steepness, crushing.slope), 2.0F)));
+                const float severity = share.value * -expm1(-metal::pow(safe_div(steepness, crushing.slope), 2.0F));
                 const auto fading = [&](const float width) { return metal::exp(-0.5F * metal::pow(metal::min(away / width, 16.0F), 2.0F)); };
                 return {
                     held.height + (crest * (draw.w < 0.5F ? -1.0F : 1.0F) - from) * share,
-                    held.whole * (1.0F - severity * fading(blurred) * zone / blurred),
+                    held.whole * (1.0F - crushing.wear * severity * fading(blurred) * zone / blurred),
                     metal::max(held.beside, severity * fading(metal::length(float2(stiffness.crossing, pixel))))
                 };
             };

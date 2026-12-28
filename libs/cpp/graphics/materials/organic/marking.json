@@ -1,0 +1,40 @@
+{
+    "material_marking_pattern": {
+        "python": { "lines": { "walls": "fold", "across": 0.12, "along": 0.17, "turn": 0.7, "spread": 0.5, "bend": 0.6, "share": 1.0, "aperture": 0.001, "division": 0.8, "seed": 5, "shortest": 0.7, "fraying": 0.4, "finest": 0.071 }, "band": 0.018, "rim_width": 0.0045, "scatter": 0.0018 },
+        "reticulated": {
+            "base": "python",
+            "lines": {
+                "across": 0.06,
+                "along": 0.11,
+                "share": 0.8,
+                "aperture": 0.002,
+                "aperture_spread": 0.35,
+                "scaling": 0.45,
+                "zone": 0.07,
+                "zoning": 0.6,
+                "rounding": 0.08,
+                "sheets": 2,
+                "ratio": 0.65,
+                "taper": 0.65,
+                "step": 0.002,
+                "segment": 0.014,
+                "branches": 2,
+                "branch_angle": 0.54,
+                "branch_length": 0.38,
+                "seed": 9,
+                "gathered": 0.72,
+                "band": [0.18, 0.047],
+                "fraying": 0.65,
+                "finest": 0.041
+            },
+            "band": 0.009,
+            "rim_width": 0.003,
+            "scatter": 0.001
+        },
+        "leopard": { "patch": [0.045, 0.038], "share": 0.55, "irregularity": 0.4, "raggedness": 0.35, "border": 0.006, "breaking": 0.8, "scatter": 0.0006, "seed": 3 },
+        "holstein": { "patch": [0.42, 0.36], "share": 0.45, "irregularity": 1.0, "raggedness": 0.6, "scatter": 0.002, "seed": 4 },
+        "tabby": { "stripe": 0.024, "share": 0.42, "breaking": 0.25, "scatter": 0.0015, "seed": 5 },
+        "tiger": { "stripe": 0.075, "share": 0.34, "breaking": 0.12, "scatter": 0.002, "seed": 6 }
+    },
+    "material_marking": { "python": { "pattern": "python", "color": [0.035, 0.025, 0.018], "strength": 0.92, "rim": [0.5, 0.3, 0.09], "rim_strength": 0.75 }, "reticulated": { "base": "python", "pattern": "reticulated" } }
+}

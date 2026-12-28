@@ -22,7 +22,7 @@ enum : uint32_t { vector_color_limit = 8U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum vector_status : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) vector_status : uint32_t {
     vector_status_done,
     vector_status_failed,
     vector_status_invalid,
@@ -37,8 +37,6 @@ typedef struct vector_error vector_error;
 typedef struct vector_library vector_library;
 
 typedef struct vector_picture vector_picture;
-
-typedef struct vector_contours vector_contours;
 
 typedef struct vector_resources vector_resources;
 
@@ -83,7 +81,7 @@ typedef struct vector_palette {
 } vector_palette;
 
 typedef struct vector_drawing {
-    const vector_curve* _Nullable curves MEANING("Cubic curves, not rational. Conics and rational curves are approximated by cubics first");
+    const vector_curve* _Nullable curves MEANING("Cubic curves. A conic keeps its exact shape through vector_conic");
     size_t curve_count;
     const vector_subpath* _Nullable subpaths MEANING("Together they take every curve once, in order. Layers may share them");
     size_t subpath_count;
@@ -107,7 +105,7 @@ typedef struct vector_viewport {
     uint32_t height;
     float tolerance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pixels an outline may leave its curve by. 0 takes the finest step the package holds") USUAL(0x1p-11F, 0x1p-4F);
     float dither PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Amplitude of the noise in a gradient. One step of the target's format hides its steps");
-    metal_display_encoding encoding MEANING("Color space of every color of the palette and of the target");
+    shading_color_encoding encoding MEANING("Color space of every color of the palette and of the target");
 } vector_viewport;
 
 typedef struct vector_attachments {
@@ -122,25 +120,6 @@ typedef struct vector_encoder {
     void* _Nullable command_buffer MEANING("The MTLCommandBuffer of a Metal 3 encoder; Metal 4 encoders supply their own");
     vector_resources* _Nullable* _Nullable resources MEANING("For Metal 4, receives the resources to retain until the frame completes");
 } vector_encoder;
-
-// --- [CONTOURS]
-
-typedef struct vector_field {
-    void* texture MEANING("MTLTexture holding the field");
-    const float* _Nullable levels MEANING("In ascending order, at most vector_level_limit");
-    size_t level_count;
-    metal_packed_float3x2 frame MEANING("Pixels of the field to units of the contours");
-    packed_float4 channels MEANING("Weight of each channel in the value contoured");
-    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Straight segments at 0, curves along the field's own level at 1");
-} vector_field;
-
-typedef struct vector_lines {
-    const vector_curve* curves MEANING("Joined end to end, higher values on the right in pixels of the field");
-    size_t curve_count;
-    const vector_subpath* subpaths;
-    const uint32_t* levels MEANING("Level of each subpath");
-    size_t subpath_count;
-} vector_lines;
 
 static_assert(sizeof(vector_subpath) == 8U && alignof(vector_subpath) == 4U);
 static_assert(sizeof(vector_layer) == 44U && alignof(vector_layer) == 4U);
@@ -199,18 +178,10 @@ static_assert(sizeof(vector_attachments) == 44U && alignof(vector_attachments) =
 
 // --- [DISTANCE]
 
-[[gnu::nothrow]] MEANING("Writes the signed distance in pixels to the outline of one layer, negative inside, the offset to its nearest point and the coverage, and waits for them. Distances end at "
-                         "reach and see the outline within the view. target is an MTLTexture of four float channels that shaders write") vector_status
+[[gnu::nothrow]] MEANING(
+    "Writes the signed distance in pixels to the edge of one layer, negative inside, the unit direction out of it and the coverage, and waits for them. Edges outside the view count. "
+    "Distances end at reach, where the direction is 0. target is an MTLTexture of four float channels that shaders write") vector_status
     vector_distance_draw(vector_picture* picture, const vector_viewport* viewport, uint32_t layer, float reach, void* target, const vector_error* _Nullable* _Nullable error);
-
-// --- [CONTOURS]
-
-[[gnu::nothrow]] MEANING("Traces the levels of a field as curves a drawing takes, and waits for them") vector_status
-    vector_contours_trace(vector_library* library, const vector_field* field, vector_contours* _Nullable* _Nonnull contours, const vector_error* _Nullable* _Nullable error);
-
-[[gnu::nothrow]] MEANING("Holds until the contours are destroyed") vector_lines vector_contours_read(const vector_contours* contours);
-
-[[gnu::nothrow]] void vector_contours_destroy(vector_contours* _Nullable contours);
 
 #pragma clang assume_nonnull end
 

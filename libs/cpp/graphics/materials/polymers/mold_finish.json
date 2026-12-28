@@ -1,0 +1,18 @@
+{
+    "material_marks": {
+        "vdi_12": { "share": 4.0, "least": 0.5, "abundance": 1.0, "depth": -0.1875, "spread": 0.3, "easing": 1.0, "halvings": 1, "seed": 1, "source": "VDI 3400, Ra 0.40 um. Breadth 35 times Ra and the profile of a crater assumed", "size": 1.39e-5, "ridge": 2.61e-7 },
+        "vdi_18": { "base": "vdi_12", "source": "VDI 3400, Ra 0.80 um. Breadth 35 times Ra and the profile of a crater assumed", "size": 2.78e-5, "ridge": 5.21e-7 },
+        "vdi_24": { "base": "vdi_12", "source": "VDI 3400, Ra 1.60 um. Breadth 35 times Ra and the profile of a crater assumed", "size": 5.55e-5, "ridge": 1.04e-6 },
+        "vdi_30": { "base": "vdi_12", "source": "VDI 3400, Ra 3.15 um. Breadth 35 times Ra and the profile of a crater assumed", "size": 0.000111, "ridge": 2.08e-6 },
+        "vdi_36": { "base": "vdi_12", "source": "VDI 3400, Ra 6.30 um. Breadth 35 times Ra and the profile of a crater assumed", "size": 0.000221, "ridge": 4.14e-6 },
+        "vdi_45": { "base": "vdi_12", "source": "VDI 3400, Ra 18 um. Breadth 35 times Ra and the profile of a crater assumed", "size": 0.000622, "ridge": 1.17e-5 }
+    },
+    "material_etching": { "stipple": { "pitch": 0.0009, "raggedness": 0.35, "share": 0.55, "depth": 4e-5, "undercut": 2.0, "seed": 1 }, "sand": { "pitch": 0.00035, "raggedness": 0.3, "share": 0.5, "depth": 2.5e-5, "undercut": 1.5, "seed": 2 } },
+    "material_section": { "pit": { "corners": [{ "place": -1.1, "height": -1.0, "radius": 1.2 }, { "radius": 0.2 }] }, "dome": { "corners": [{ "place": -0.55, "height": 1.0, "radius": 0.6 }, { "radius": 0.08 }] } },
+    "material_bosses": {
+        "dimples": { "shapes": { "section": "pit", "gauge": 0.00035, "pitch": [0.0025, 0.0022], "extent": [0.001, 0.001], "corner": 0.0005, "stagger": 0.5, "traffic": 1.0, "sides": 4, "bars": 1, "seed": 1 } },
+        "studs": { "shapes": { "section": "lug", "gauge": 0.0022, "pitch": [0.097, 0.056], "extent": [0.044, 0.044], "corner": 0.022, "stagger": 0.5, "tolerance": 0.0003, "worn": 0.0002, "traffic": 1.2, "sides": 4, "bars": 1, "seed": 2 }, "failing": 0.05, "slump": 0.9 },
+        "bubbles": { "shapes": { "section": "dome", "gauge": 0.0035, "pitch": [0.0112, 0.0091], "extent": [0.01, 0.01], "corner": 0.005, "stagger": 0.5, "traffic": 1.0, "sides": 4, "bars": 1, "seed": 3 }, "failing": 1.0, "slump": 1.0, "crumple": 0.006 },
+        "steam_vents": { "shapes": { "section": "lug", "gauge": 0.0004, "pitch": [0.05, 0.05], "extent": [0.0085, 0.0007], "corner": 0.0002, "gap": 0.0016, "traffic": 1.0, "sides": 4, "bars": 5, "seed": 4 } }
+    }
+}

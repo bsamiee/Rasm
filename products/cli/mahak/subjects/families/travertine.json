@@ -128,7 +128,7 @@
         "title": "Large Travertine Stone Tile Sidewalk_12395_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "cell": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "breaks": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },
+            { "stage": "material_units", "base": "wall_tile", "size": [0.62, 0.41], "joint": [0.005, 0.005], "depth": 0.006, "cell": "running", "cut": [1.6, 1.6, 1.6], "turns": 2, "edge": { "base": "eased", "chips": { "share": 0.3, "size": 0.012, "slope": 0.3, "halvings": 2 } } },
             {
                 "stage": "material_banded_stone",
                 "base": "travertine_classico",

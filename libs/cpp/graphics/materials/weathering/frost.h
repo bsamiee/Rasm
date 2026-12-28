@@ -36,9 +36,28 @@ typedef struct ROLE(wear, 0.2F) material_frost {
     STAGE
 } material_frost;
 
+typedef struct ROLE(wear, 0.2F) material_frost_damage {
+    float frosts PARAMETER(parameter_unit_one, 0.0F, 100000.0F, "Times it froze and thawed while wet") USUAL(0.0F, 1000.0F);
+    float endurance PARAMETER(parameter_unit_one, 1.0F, 100000.0F, "Frosts after which half of a soaked face with no hardness has scaled once") USUAL(5.0F, 200.0F);
+    float critical PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Fill of the pores past which ice has no room to grow in, 0.917 by the volume of ice and lower where water moves slowly")
+        USUAL(0.7F, 0.95F);
+    float arris PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance from an edge or a joint over which frost enters from two sides") USUAL(0.002F, 0.03F);
+    float face PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How readily an open face scales against such an edge, 1 for alike") USUAL(0.1F, 1.0F);
+    float breadth PARAMETER(parameter_unit_meter, 0.0005F, 1.0F, "Width of the largest scales") USUAL(0.005F, 0.08F);
+    float least PARAMETER(parameter_unit_one, 0.05F, 1.0F, "Width of the smallest over that of the largest");
+    float thickness PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Thickness of a scale over its width") USUAL(0.05F, 0.25F);
+    float raggedness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the outline of a scale strays, over its radius") USUAL(0.1F, 0.5F);
+    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of the fresh break");
+    float softening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its hardness the ground under a scale lost to fine cracks") USUAL(0.0F, 0.6F);
+    float crumbs PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of what broke off that lies loose on the break until water takes it") USUAL(0.0F, 0.1F);
+    uint32_t seed MEANING("Draw of the scales");
+    WEAR
+} material_frost_damage;
+
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -46,6 +65,8 @@ typedef struct ROLE(wear, 0.2F) material_frost {
 #include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [CRYSTALS]
 
 inline auto material_frost::operator()(const Surface_state held) const -> Surface_state {
     struct Branch {
@@ -80,14 +101,14 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
                 const Dual<2> span = min(min(width, radius), (width + radius - abs(offset)) * 0.5F);
                 const Dual<2> share = radius.value > 0.0F ? span / radius : Dual<2>(1.0F);
                 const Dual<2> section = 1.0F - (squared(middle) + squared(span) * (1.0F / 3.0F)) / squared(width);
-                return max(section, 0.0F) * share * noise_visibility(pixel / spacing);
+                return max(section, 0.0F) * share * frequency_clamp(pixel / spacing);
             };
             return width.value > 0.0F && metal::abs(offset.value) < width.value + radius.value ? integrated() : Dual<2>();
         };
         const auto unresolved = [&](const Dual<2> offset, const float spacing, const float gap, const float level) {
-            return hidden(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), noise_visibility(pixel / spacing));
+            return hidden(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), frequency_clamp(pixel / spacing));
         };
-        const Branch trunk{along, across, ridged(across, pitch, 1.0F - taper), unresolved(across, pitch, pitch, 1.0F), extent, pitch, pcg(uint3(front.parent, as_type<uint>(int(stem)), 0U)).x};
+        const Branch trunk{along, across, ridged(across, pitch, 1.0F - taper), unresolved(across, pitch, pitch, 1.0F), extent, pitch, branch(front.parent, as_type<uint>(int(stem)))};
         const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch parent) {
             const float2 lesser = metal::powr(float2(slimming, lowering), float(step + 1U));
             const float hand = metal::copysign(1.0F, parent.across.value);
@@ -105,19 +126,63 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
             return Branch{out, offset, max(parent.ridge, ridge), parent.hidden + unresolved(offset, spacing, parent.pitch, lesser.y), longest, ratio * parent.pitch, words.x};
         });
         const float dusted = metal::saturate(rime * uneven(held.site.point, 0.25F * pitch, brownian, brownian, pixel, branch(growth.seed, 9U)));
-        const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), noise_visibility(pixel / pitch));
+        const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), frequency_clamp(pixel / pitch));
         const Dual<2> thin = 1.0F - taper * thinning;
         const float stopped = turned * thin.value;
-        const material_medium host = material_medium::of(held.surface);
+        const material_constituent host = material_constituent::of(held.surface);
         const float body = held.surface.thickness * held.surface.transmission.a;
         const auto seen_through = [&] {
-            return material_medium::reflecting(float3(color), stopped, held.surface.thickness, {host.absorption, host.scattering, host.asymmetry, ior, host.dispersion})
-                .filling(with<&metal_surface_properties::roughness>(held.surface, roughness), held.surface.thickness);
+            constexpr float densest = 1.0F - 0x1p-10F;
+            const float returned = metal::min(stopped, densest);
+            const float returning = returned / ((1.0F - returned) * held.surface.thickness);
+            const auto rimed = host.attenuating(float3(host.absorption) + 0.5F * returning * kubelka_munk_ratio(float3(color)), float3(returning / shading::two_stream_scattering), 0.0F);
+            return with<&material_constituent::ior>(rimed, ior).filling(with<&metal_surface_properties::roughness>(held.surface, roughness), held.surface.thickness);
         };
         const auto crystal = body > 0.0F ? seen_through() : phase_mixed(held.surface, with<&metal_surface_properties::ior>(dielectric_surface(float3(color), roughness), ior), stopped);
         return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent).raised((grown.ridge + grown.hidden) * thin * (height * front.covered));
     };
     return metal::min3(hours, growth.sites.spacing, growth.sites.speed) > 0.0F ? crystallized() : held;
+}
+
+// --- [DAMAGE]
+
+[[gnu::always_inline]] inline auto material_frost_damage::lost(const Surface_state held) const -> Dual<2> {
+    constexpr float most_scales = 4.0F;
+    const float scaled = metal::min(M_LN2_F * frosts / endurance, most_scales);
+    const float soaked = metal::saturate(safe_div(held.moisture.value - critical, 1.0F - critical));
+    const float inward = metal::max(metal::min(-held.edge.value, held.boundary_distance), 0.0F);
+    const float cornered = metal::exp(-safe_div(inward, arris, INFINITY));
+    const float open = soaked * metal::saturate(1.0F - held.hardness.value) * metal::mix(face, 1.0F, cornered);
+    const auto burst = [&] {
+        const Dual<2> stray = raggedness > 0.0F ? raggedness * ruggedness(held.stock, breadth, metal::exp2(-brownian), branch(seed, 1U)) : Dual<2>();
+        const auto broken = [&](const Dual<2> depth, const Boolean_element<2> scale) {
+            const Dual<2> inside = (1.0F + stray - length(scale.local)) * scale.radius;
+            return scale.draw.z < open ? depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F) : depth;
+        };
+        return boolean_fold<2>(Boolean_model{.share = scaled, .size = breadth, .least = least, .stray = raggedness},
+            held.stock,
+            seed,
+            Dual<2>(),
+            broken,
+            [&](const Dual<2> before, const Dual<2> drawn, const Boolean_level sieve) {
+                return before + drawn * sieve.seen + 2.0F * thickness * sieve.radius * open * sieve.share * (1.0F - sieve.seen);
+            });
+    };
+    return metal::min(scaled, open) > 0.0F ? burst() : Dual<2>();
+}
+
+[[gnu::always_inline]] inline auto material_frost_damage::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+    const float bared = metal::saturate(safe_div(taken.value, 0.25F * thickness * least * breadth));
+    const Dual<2> left = taken.without_unresolved_variance() * crumbs;
+    const Dual<2> loose = held.surroundings.loose + left;
+    const float3 grains = held.surroundings.loose.value * held.surroundings.matter + left.value * held.surface.base.rgb;
+    return held.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::hardness, &Surface_state::deposit, &Surface_state::surroundings>(
+        with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
+            held.surface, metal::mix(held.surface.roughness, metal::max(roughness, held.surface.roughness), bared), metal::mix(held.surface.diffuse_roughness, 1.0F, bared)),
+        held.coat + left,
+        held.hardness * (1.0F - softening * bared),
+        held.deposit * (1.0F - bared),
+        with<&Surface_surroundings::loose, &Surface_surroundings::matter>(held.surroundings, loose, safe_div(grains, float3(loose.value), held.surroundings.matter)));
 }
 
 #endif

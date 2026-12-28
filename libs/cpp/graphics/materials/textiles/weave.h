@@ -8,6 +8,18 @@
 #include "sett.h"
 #include "yarn.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/materials/structure/strands.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/properties.h"
+#endif
+
 // --- [VALUES] --------------------------------------------------------------------------
 
 enum { material_draft_words = 128, material_draft_crossings = material_draft_words * 32, material_float_yarns = 32 };
@@ -24,17 +36,6 @@ typedef struct material_draft {
     uint32_t ends PARAMETER(parameter_unit_one, 1, material_draft_crossings, "Warp yarns in the repeat");
     uint32_t picks PARAMETER(parameter_unit_one, 1, material_draft_crossings, "Weft yarns in the repeat, constrained by the capacity of the crossing grid");
 #ifdef __METAL_VERSION__
-
-#include "graphics/materials/structure/strands.h"
-#include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
-#include "graphics/shading/numerics/special_functions.h"
-#include "graphics/shading/random/distributions.h"
-#include "graphics/shading/random/hash.h"
-#include "graphics/shading/surfaces/properties.h"
-
     auto repeat() const -> uint2 {
         const uint width = metal::clamp(ends, 1U, uint(material_draft_crossings));
         return uint2(width, metal::clamp(picks, 1U, uint(material_draft_crossings) / width));
@@ -97,7 +98,7 @@ typedef struct material_yarns {
     float pitch PARAMETER(parameter_unit_meter, 0.00001F, 0.1F, "Distance from one yarn to the next") USUAL(0.0002F, 0.003F);
     float count_spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of log yarn count between threads, measured in length per unit mass") USUAL(0.0F, 0.35F);
     float crimp PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the bending this system takes where yarns cross") USUAL(0.2F, 0.8F);
-    float compression PARAMETER(parameter_unit_one, 0.0F, 0.99F, "Thickness a yarn loses to its width, a ribbon near 1") USUAL(0.1F, 0.6F);
+    float compression PARAMETER(parameter_unit_one, 0.0F, 0.999F, "Thickness a yarn loses to its width, a ribbon near 1") USUAL(0.1F, 0.6F);
     float squeeze PARAMETER(parameter_unit_one, 0.0F, 0.9F, "Width a yarn loses where it dives between its neighbors") USUAL(0.0F, 0.4F);
     float bloom PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Width a yarn gains in the middle of a float") USUAL(0.0F, 0.6F);
 } material_yarns;
@@ -225,7 +226,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const material_yarn& yarn = system.yarn;
         const uint key = yarn_key(side, number);
         const auto spun = [&]() -> Yarn_feed {
-            const float2 draw = unit_draws(pcg(uint3(key, 0U, 7U)).xy);
+            const float2 draw = unit_draws(key, 0U, 7U).xy;
             const float length = lognormal(system.count_spread, normal_quantile(draw.x));
             const float reach = length * yarn.reach;
             const auto strand = with<&material_yarn::diameter, &material_yarn::reach, &material_yarn::twist, &material_yarn::ply_twist, &material_yarn::slubs, &material_yarn::slub_length>(
@@ -314,7 +315,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                     .pitch = step.y},
                 footprint);
         };
-        const auto sections = collected(laid, metal::make_integer_sequence<uint, 2U * neighbors>{});
+        const auto sections = collected<2U * neighbors>(laid);
         const auto local = metal::transpose(metal::float2x2(point[0].slope, point[1].slope)) * footprint;
         const float in_figure = drawn ? motif.inside(point.value(), metal::max(metal::length(local[0]), metal::length(local[1]))).value : 0.0F;
         return composite_yarn_sections(
@@ -353,7 +354,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const auto count = Dual_vector<2, 2>::made([&](const int axis) { return max(span[axis] / pitch[axis], 1.0F); });
         const auto resolved = [&](const uint2 repeat) {
             const float extent = metal::min(0.5F * float(metal::max(repeat.x, repeat.y)), float(window - 1U));
-            return noise_visibility(max(count[0], count[1]) / extent);
+            return frequency_clamp(max(count[0], count[1]) / extent);
         };
         const Dual<2> plain_share = resolved(ground.repeat());
         const Dual<2> visible = in_figure.value > 0.0F ? mix(plain_share, resolved(metal::max(ground.repeat(), pattern.repeat())), in_figure) : plain_share;
@@ -427,7 +428,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
             const int axis = 1 - side;
             const float squeezed = bare[side] * (1.0F - system.squeeze);
             const Band average{occupied(side, widths[side]), occupied(side, squeezed), pressed[side], 1.0F};
-            const Dual<2> share = noise_visibility(0.5F * count[side]) / count[side];
+            const Dual<2> share = frequency_clamp(0.5F * count[side]) / count[side];
             const Dual<2> at = point[side] / pitch[side];
             const float middle = metal::floor(at.value);
             const auto streak = [&](const uint index, const Band sum) -> Band {
@@ -437,9 +438,9 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
                     const Yarn_feed strand = feed(uint(side), number, point[axis]);
                     const material_yarn& yarn = strand.yarn;
                     const Yarn_irregularity variation = Yarn_irregularity::along(yarn, strand.key, strand.along.value);
-                    const Dual<2> lengthwise = noise_visibility(span[axis] / (yarn.drift * yarn.reach));
+                    const Dual<2> lengthwise = frequency_clamp(span[axis] / (yarn.drift * yarn.reach));
                     const Dual<2> girth = mix(1.0F, variation.girth(yarn, strand.along), lengthwise);
-                    const auto swollen = [&] { return yarn_slub(yarn, strand.key, strand.along).swell * noise_visibility(span[axis] / yarn.slub_length); };
+                    const auto swollen = [&] { return yarn_slub(yarn, strand.key, strand.along).swell * frequency_clamp(span[axis] / yarn.slub_length); };
                     const Dual<2> gauge = yarn.slubs > 0.0F && span[axis].value < yarn.slub_length ? girth * (1.0F + swollen()) : girth;
                     const Dual<2> width_scale = (yarn.diameter / thickness[side]) * gauge;
                     const Dual<2> depth = yarn.diameter * metal::sqrt(squash[side]) * sqrt(gauge);
@@ -493,7 +494,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         return {laid_in(ground_layer, cloth, opacity), mix(backing, 1.0F, opacity)};
     };
     const Cloth_layer layer = backing > 0.0F ? lined() : Cloth_layer{cloth, opacity};
-    return hairs.brushed<material_strand_tooled / (Embedded ? 2U : 1U)>(layer.state, layer.opacity);
+    return hairs.brushed<material_strand_visits / (Embedded ? 2U : 1U)>(layer.state, layer.opacity);
 }
 
 inline auto material_weave::operator()(const Surface_state held) const -> Surface_state { return woven<false>(held).state; }

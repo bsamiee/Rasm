@@ -1,0 +1,11 @@
+{
+    "material_vine_paths": {
+        "ivy": { "spacing": 0.25, "forking": 0.6, "forks": 4, "branching": 0.75, "speed": 0.5, "speed_spread": 0.6, "wander": 0.7, "pull": 0.01, "reach": 0.02, "age": 12.0, "tip": 0.002, "thickening": 0.0015, "seed": 1 },
+        "boston_ivy": { "base": "ivy", "spacing": 0.7, "forking": 0.45, "forks": 6, "branching": 0.9, "speed": 1.2, "speed_spread": 0.9, "wander": 0.6, "pull": 0.004, "age": 9.0, "thickening": 0.0025, "seed": 2 }
+    },
+    "material_vine_reading": { "ivy": { "paths": "ivy" } },
+    "material_vines": {
+        "ivy": { "paths": "ivy", "body": { "stiffness": 1.0 }, "shoot": { "color": [0.13, 0.12, 0.05], "roughness": 0.6 }, "wood": { "color": [0.15, 0.11, 0.075], "roughness": 0.85 }, "ripening": 2.0, "rise": 0.7, "variety": 0.25 },
+        "boston_ivy": { "base": "ivy", "paths": "boston_ivy", "shoot": { "color": [0.2, 0.075, 0.05], "roughness": 0.55 }, "ripening": 1.0 }
+    }
+}

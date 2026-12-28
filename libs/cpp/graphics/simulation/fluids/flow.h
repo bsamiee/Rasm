@@ -1,115 +1,124 @@
 #pragma once
 
+#include "combustion.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/simulation/domain.h"
+#include "matter.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/numerics/iteration.h"
 #else
 #include <stddef.h>
 
-#include "combustion.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/library.h"
 #include "graphics/simulation/potentials/poisson.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { fluid_most_sources = 1024, fluid_most_obstacles = 1024, fluid_most_refinement = 8, simulation_most_steps = 256 };
+enum { simulation_most_sources = 1024, simulation_most_refinement = 8, simulation_most_steps = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct fluid_obstacle {
-    simulation_shape shape;
-    packed_float3 velocity PARAMETER("m/s", -__FLT_MAX__, __FLT_MAX__, "Travel of the body");
-    packed_float3 spin PARAMETER("rad/s", -__FLT_MAX__, __FLT_MAX__, "Turning rate about its center");
-} fluid_obstacle;
+typedef enum __attribute__((enum_extensibility(closed))) simulation_measure : uint32_t { simulation_measure_crossed, simulation_measure_uneven, simulation_measures } simulation_measure;
 
-typedef struct fluid_source {
+typedef struct simulation_fluid_source {
     simulation_shape shape;
-    packed_float4 quantity MEANING("Each carried quantity that matter inside the source reaches");
-    packed_float3 velocity PARAMETER("m/s", -__FLT_MAX__, __FLT_MAX__, "Velocity that matter inside the source reaches");
-    float rate PARAMETER("1/s", 0.0F, __FLT_MAX__, "How quickly quantities reach the source") USUAL(1.0F, 200.0F);
-    float push PARAMETER("1/s", 0.0F, __FLT_MAX__, "How quickly the velocity reaches the source") USUAL(0.0F, 200.0F);
-    float expansion PARAMETER("1/s", 0.0F, __FLT_MAX__, "Volume the source adds per volume and second");
-    packed_float2 active PARAMETER("s", 0.0F, __FLT_MAX__, "When the source starts and ends");
-    float variation PARAMETER("1", 0.0F, 1.0F, "Share of the source that comes and goes in patches");
-    float patch PARAMETER("m", 0.0F, __FLT_MAX__, "Size of a patch");
-    float patch_life PARAMETER("s", 0.0F, __FLT_MAX__, "Time one patch lasts");
+    simulation_matter matter MEANING("What the source gives");
+    simulation_matter_rates rates MEANING("How quickly it gives each. A rate of 0 leaves that part of the matter as it is, so a heater warms smoke without thinning it");
+    simulation_supply supply;
+    packed_float3 velocity PARAMETER(parameter_unit_meter_per_second, -__FLT_MAX__, __FLT_MAX__, "Velocity that matter inside the source reaches");
+    float push PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly the velocity reaches the source") USUAL(0.0F, 200.0F);
+    packed_float3 force PARAMETER(parameter_unit_newton_per_cubic_meter, -__FLT_MAX__, __FLT_MAX__, "Force on what lies inside");
+    float expansion PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Volume the source adds per volume and second");
+    packed_float2 active PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "When the source starts and ends");
+    float variation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the source that comes and goes in patches");
+    float patch PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Size of a patch");
+    float patch_life PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time one patch lasts");
     uint32_t seed MEANING("Draw of the patches");
-} fluid_source;
+    uint32_t reserved;
+} simulation_fluid_source;
 
-typedef struct fluid_parameters {
-    packed_float4 lift PARAMETER("m/s2", -__FLT_MAX__, __FLT_MAX__, "Upward acceleration for one unit of each carried quantity");
-    packed_float4 decay PARAMETER("1/s", 0.0F, __FLT_MAX__, "Rate at which each carried quantity fades");
-    packed_float3 up MEANING("Direction against gravity, unit length");
-    packed_float3 wind PARAMETER("m/s", -__FLT_MAX__, __FLT_MAX__, "Velocity of the matter outside open sides");
-    float density PARAMETER("kg/m3", 0.0F, __FLT_MAX__, "Mass of the fluid at rest, which scales outside forces") USUAL(1.0F, 1000.0F);
-    float viscosity PARAMETER("m2/s", 0.0F, __FLT_MAX__, "Kinematic viscosity") USUAL(1e-6F, 1e-2F);
-    float diffusivity PARAMETER("m2/s", 0.0F, __FLT_MAX__, "Spread of the carried quantities") USUAL(0.0F, 1e-3F);
-    float drag PARAMETER("1/s", 0.0F, __FLT_MAX__, "How quickly the fluid settles to the wind");
-    float confinement PARAMETER("1/s", 0.0F, __FLT_MAX__, "Spin given back to vortices the grid blurs") USUAL(0.0F, 20.0F);
-    float turbulence PARAMETER("m/s2", 0.0F, __FLT_MAX__, "Strength of eddies stirred into the fluid");
-    float eddy PARAMETER("m", 0.0F, __FLT_MAX__, "Size of those eddies");
-    float eddy_life PARAMETER("s", 0.0F, __FLT_MAX__, "Time one eddy lasts");
-    float sharpness PARAMETER("1", 0.0F, 1.0F, "Share of the blur of each step that is measured and removed");
+typedef struct simulation_fluid_parameters {
+    packed_float3 gravity PARAMETER(parameter_unit_meter_per_second_squared, -__FLT_MAX__, __FLT_MAX__, "Acceleration of a free fall, 9.81 downward on the ground");
+    float buoyancy PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "How strongly weight lifts hot matter and sinks laden matter. 1 for its true weight") USUAL(0.0F, 2.0F);
+    packed_float3 wind PARAMETER(parameter_unit_meter_per_second, -__FLT_MAX__, __FLT_MAX__, "Velocity of the matter outside open sides");
+    float drag PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "How quickly the fluid settles to the wind");
+    simulation_matter_rates fading MEANING("How quickly heat, fuel, smoke and burned gas are lost, and smoke goes back to its own color");
+    float viscosity PARAMETER(parameter_unit_square_meter_per_second, 0.0F, __FLT_MAX__, "Kinematic viscosity") USUAL(1e-6F, 1e-2F);
+    float diffusivity PARAMETER(parameter_unit_square_meter_per_second, 0.0F, __FLT_MAX__, "Spread of heat, gas and smoke") USUAL(0.0F, 1e-3F);
+    float confinement PARAMETER(parameter_unit_per_second, 0.0F, __FLT_MAX__, "Spin given back to vortices the grid blurs") USUAL(0.0F, 20.0F);
+    float turbulence PARAMETER(parameter_unit_meter_per_second_squared, 0.0F, __FLT_MAX__, "Strength of eddies stirred into the fluid");
+    float eddy PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Size of those eddies");
+    float eddy_life PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time one eddy lasts");
+    float sharpness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the blur of each step that is measured and removed");
     uint32_t seed MEANING("Draw of the eddies");
-} fluid_parameters;
+} simulation_fluid_parameters;
 
-typedef struct fluid_step {
+typedef struct simulation_fluid_step {
     simulation_domain domain;
-    fluid_parameters fluid;
+    simulation_fluid_parameters fluid;
+    simulation_air air;
+    simulation_fuel fuel;
     float time;
     float interval;
-    uint32_t sources PARAMETER("1", 0, fluid_most_sources, "Sources bound beside the step");
-    uint32_t obstacles PARAMETER("1", 0, fluid_most_obstacles, "Obstacles bound beside the step");
-} fluid_step;
+    uint32_t sources PARAMETER(parameter_unit_one, 0, simulation_most_sources, "Sources bound beside the step");
+    uint32_t even MEANING("1 where pressure moves hot and cold matter alike, as the transform solves it. The weight that lifts and sinks stays true");
+} simulation_fluid_step;
 
-static_assert(sizeof(fluid_obstacle) == 80U && alignof(fluid_obstacle) == 8U);
-static_assert(sizeof(fluid_source) == 120U && alignof(fluid_source) == 8U && __builtin_offsetof(fluid_source, rate) == 84U);
-static_assert(sizeof(fluid_parameters) == 96U && alignof(fluid_parameters) == 4U && __builtin_offsetof(fluid_parameters, density) == 56U);
-static_assert(sizeof(fluid_step) == 148U && alignof(fluid_step) == 4U && __builtin_offsetof(fluid_step, time) == 132U);
+static_assert(sizeof(simulation_fluid_source) == 168U && alignof(simulation_fluid_source) == 8U);
+static_assert(__builtin_offsetof(simulation_fluid_source, rates) == 84U && __builtin_offsetof(simulation_fluid_source, push) == 120U && __builtin_offsetof(simulation_fluid_source, active) == 140U);
+static_assert(sizeof(simulation_fluid_parameters) == 84U && alignof(simulation_fluid_parameters) == 4U && __builtin_offsetof(simulation_fluid_parameters, viscosity) == 52U);
+static_assert(sizeof(simulation_fluid_step) == 192U && alignof(simulation_fluid_step) == 4U && __builtin_offsetof(simulation_fluid_step, time) == 176U);
 
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
-typedef enum simulation_solver : uint32_t { simulation_solver_automatic, simulation_solver_multigrid, simulation_solver_transform } simulation_solver;
+typedef enum __attribute__((enum_extensibility(closed))) simulation_solver : uint32_t { simulation_solver_automatic, simulation_solver_multigrid, simulation_solver_transform } simulation_solver;
 
-typedef enum simulation_field : uint32_t { simulation_field_velocity, simulation_field_pressure, simulation_field_quantity, simulation_field_reaction, simulation_field_openness } simulation_field;
+typedef enum __attribute__((enum_extensibility(closed))) simulation_quantity : uint32_t {
+    simulation_quantity_velocity MEANING("Three lanes in m/s, each on the lower face of a cell along its axis"),
+    simulation_quantity_pressure MEANING("Pressure above that of the matter at rest, in Pa"),
+    simulation_quantity_temperature MEANING("Temperature in K"),
+    simulation_quantity_fuel MEANING("Mass share of the gas that can still burn"),
+    simulation_quantity_smoke MEANING("Mass of smoke, dust or dye per volume, in kg/m3"),
+    simulation_quantity_products MEANING("Mass share of the gas that has burned"),
+    simulation_quantity_burning MEANING("Fuel burned per volume and second, in kg/(m3 s), in a flow with fuel"),
+    simulation_quantity_heat MEANING("Heat that burning gives, in W/m3, in a flow with fuel"),
+    simulation_quantity_color MEANING("Color of the smoke, in a flow that dyes it or tracks it"),
+    simulation_quantity_age MEANING("Mean time since the smoke was given, in s, in a flow that tracks it"),
+    simulation_quantity_openness MEANING("Share of each cell no wall fills, in a flow with bodies"),
+    simulation_quantities
+} simulation_quantity;
 
 typedef struct simulation_fluid simulation_fluid;
 
 typedef struct simulation_resolution {
-    float cell PARAMETER("m", 0.0F, __FLT_MAX__, "Side of a velocity cell. An axis shorter than one cell is flat");
-    uint32_t refinement PARAMETER("1", 1, fluid_most_refinement, "Cells of the carried quantities along one velocity cell");
-    float frame PARAMETER("s", 0.0F, __FLT_MAX__, "Time between two states a caller can ask for");
-    float courant PARAMETER("1", 0.1F, 10.0F, "Most cells matter crosses in one step") USUAL(1.0F, 3.0F);
-    uint32_t steps PARAMETER("1", 1, simulation_most_steps, "Most steps one frame is divided into");
-    uint32_t cycles PARAMETER("1", 1, simulation_most_cycles, "Multigrid cycles that solve the pressure of one step") USUAL(1.0F, 4.0F);
-    simulation_solver solver MEANING("Automatic takes the transform where nothing stands in the flow. The transform refuses a scene with obstacles");
+    float cell PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a velocity cell. An axis shorter than one cell is flat");
+    uint32_t refinement PARAMETER(parameter_unit_one, 1, simulation_most_refinement, "Cells of the matter along one velocity cell");
+    float frame PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time between two states a caller can ask for");
+    float courant PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Most cells matter crosses in one step") USUAL(1.0F, 3.0F);
+    uint32_t steps PARAMETER(parameter_unit_one, 1, simulation_most_steps, "Most steps one frame is divided into");
+    uint32_t cycles PARAMETER(parameter_unit_one, 1, simulation_most_cycles, "Multigrid cycles that solve the pressure of one step") USUAL(1.0F, 4.0F);
+    simulation_solver solver MEANING("Automatic takes the transform while no wall stands in the flow and all of it is about as heavy. The transform refuses a scene with walls, and moves hot and cold "
+                                     "matter alike");
     uint32_t reserved;
     uint64_t history MEANING("Bytes kept for states along the way, which make earlier times quick to reach");
 } simulation_resolution;
 
-typedef struct simulation_air {
-    float temperature PARAMETER("K", 1.0F, 1000.0F, "Temperature of the air");
-    float density PARAMETER("kg/m3", 0.0F, 100.0F, "Density of the air");
-    float oxygen PARAMETER("1", 0.0F, 1.0F, "Mass share of oxygen in the air");
-} simulation_air;
-
-typedef struct simulation_scene {
-    fluid_parameters fluid;
-    simulation_air air;
-    uint32_t reserved;
-    const fluid_source* _Nullable sources MEANING("What feeds the flow. The field of a stored shape holds the address of its texture object");
-    size_t source_count PARAMETER("1", 0, fluid_most_sources, "Sources given");
-    const fluid_obstacle* _Nullable obstacles MEANING("What stands in the flow, with fields as in sources");
-    size_t obstacle_count PARAMETER("1", 0, fluid_most_obstacles, "Obstacles given");
-    const combustion_fuel* _Nullable fuel MEANING("What burns where the carried quantities hold fuel, null for a flow that only carries");
-    void* _Nullable force MEANING("Volume texture of force in N/m3 over the domain");
-} simulation_scene;
+typedef struct simulation_fluid_scene {
+    simulation_fluid_parameters fluid;
+    simulation_air air MEANING("What fills the box at rest, and stands outside its open sides");
+    uint32_t tracked MEANING("Quantities kept though no source needs them, a bit for each. Color and age are kept only where asked, and begin with the smoke as it then stands, white and new");
+    const simulation_fluid_source* _Nullable sources MEANING("What feeds the flow. The field of a stored shape holds the address of its texture object");
+    size_t source_count PARAMETER(parameter_unit_one, 0, simulation_most_sources, "Sources given");
+    const simulation_body* _Nullable bodies MEANING("What stands in the flow, with fields as in sources");
+    size_t body_count PARAMETER(parameter_unit_one, 0, simulation_most_bodies, "Bodies given");
+    const simulation_fuel* _Nullable fuel MEANING("What burns where the matter holds fuel, null for a flow that only carries");
+    METAL_OBJECT(MTLTexture) _Nullable force MEANING("Volume texture of force in N/m3 over the domain");
+} simulation_fluid_scene;
 
 #pragma clang assume_nonnull end
 
@@ -141,6 +150,36 @@ struct Flow {
     }
 };
 
+struct Heaviness {
+    Grid grid;
+    Grid_cells loads;
+    bool even;
+
+    auto surplus(const int3 cell) const -> float { return loads.read(uint3(cell)).r; }
+
+    auto surplus(const int3 cell, const uint axis) const -> float {
+        const int3 before = grid.around(cell - axis_unit(axis));
+        const float own = surplus(cell);
+        return grid.holds(before) ? 0.5F * (own + surplus(before)) : own;
+    }
+
+    auto yielding(const float surplus) const -> float { return even ? 1.0F : 1.0F / (1.0F + surplus); }
+};
+
+struct Moment {
+    simulation_fluid_step record;
+    Flow flow;
+
+    template <typename Texture>
+    [[gnu::always_inline]] static auto of(constant simulation_fluid_step& step, const Texture cells, const Grid_field velocity, const Grid_field faces) -> Moment {
+        return {step, {Grid::of(step.domain, cells), velocity, faces, float3(step.fluid.wind)}};
+    }
+
+    auto heaviness(const Grid_cells loads) const -> Heaviness { return {flow.grid, loads, record.even != 0U}; }
+
+    auto lift(const Heaviness heaviness, const float surplus) const -> float3 { return record.fluid.buoyancy * surplus * heaviness.yielding(surplus) * float3(record.fluid.gravity); }
+};
+
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -153,23 +192,21 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] simulation_status simulation_fluid_create(simulation_library* library,
+[[gnu::nothrow]] scheduling_status simulation_fluid_create(simulation_library* library,
     const simulation_domain* domain,
     const simulation_resolution* resolution,
-    const simulation_scene* scene,
+    const simulation_fluid_scene* scene,
     simulation_fluid* _Nullable* _Nonnull fluid,
-    const simulation_error* _Nullable* _Nullable error);
+    void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Holds from the time the fluid stands at. Earlier times keep the scenes they ran with") simulation_status
-    simulation_fluid_change(simulation_fluid* fluid, const simulation_scene* scene, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Holds from the time the fluid stands at. Earlier times keep the scenes they ran with") scheduling_status
+    simulation_fluid_edit(simulation_fluid* fluid, const simulation_fluid_scene* scene, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Reaches the frame nearest to a time, earlier or later") simulation_status
-    simulation_fluid_advance(simulation_fluid* fluid, double time, const simulation_error* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Reaches the frame nearest to a time, earlier or later") scheduling_status
+    simulation_fluid_advance(simulation_fluid* fluid, double time, scheduling_pace pace, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] double simulation_fluid_time_read(const simulation_fluid* fluid);
-
-[[gnu::nothrow]] MEANING("Volume texture that holds until the next call on the fluid, null before the first state and for openness where nothing stands") void* _Nullable simulation_fluid_field_read(
-    const simulation_fluid* fluid, simulation_field field);
+[[gnu::nothrow]] MEANING("Fills a volume with a quantity where the fluid stands, at the slot the volume already names. Its texture stays whole until the next advance has ended") scheduling_status
+    simulation_fluid_field_read(const simulation_fluid* fluid, simulation_quantity quantity, field_volume* volume, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void simulation_fluid_destroy(simulation_fluid* _Nullable fluid);
 
@@ -181,28 +218,11 @@ extern "C" {
 
 #else
 
-template <typename Read>
-[[gnu::always_inline]] static inline auto limited(const Grid grid, const float3 place, const Read read) {
-
-    struct Range {
-        decltype(read(int3(0))) low;
-        decltype(read(int3(0))) high;
-
-        auto clamped(const decltype(read(int3(0))) value) const -> decltype(read(int3(0))) { return metal::clamp(value, low, high); }
-    };
-
-    const int3 first = int3(metal::floor(place - 0.5F));
-    return fold(Steps<8U>(grid.cells.z > 1 ? 8U : 4U), Range{decltype(read(int3(0)))(INFINITY), decltype(read(int3(0)))(-INFINITY)}, [&](const uint corner, const Range held) {
-        const decltype(read(int3(0))) value = read(metal::clamp(grid.wrapped(first + int3(cell_of(corner, uint3(2U)))), 0, grid.cells - 1));
-        return Range{metal::min(held.low, value), metal::max(held.high, value)};
-    });
-}
-
-[[gnu::always_inline]] static inline auto active_time(const fluid_source source, const float time, const float interval) -> float {
+[[gnu::always_inline]] static inline auto active_time(const simulation_fluid_source source, const float time, const float interval) -> float {
     return metal::max(metal::min(source.active.y - time, interval) - metal::max(source.active.x - time, 0.0F), 0.0F);
 }
 
-[[gnu::always_inline]] static inline auto supplied(const fluid_source source, const float3 point, const float width, const float time, const float active) -> float {
+[[gnu::always_inline]] static inline auto supplied(const simulation_fluid_source source, const float3 point, const float width, const float time, const float active) -> float {
     const float share = active > 0.0F ? occupied(source.shape, point, width) : 0.0F;
     const auto patchy = [&] { return metal::saturate(1.0F - source.variation * (0.5F - gradient_noise(float4(point / source.patch, time / source.patch_life), source.seed))); };
     return share > 0.0F && source.variation > 0.0F ? share * patchy() : share;

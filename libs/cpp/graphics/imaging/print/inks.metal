@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
@@ -60,15 +59,15 @@ inline auto band_share(const uint band, const float4 wave) -> float4 {
         constexpr uint rows = sizeof(cie_1931_observer.matching) / sizeof(packed_float3);
         const float start = cie_1931_observer.shortest;
         const float end = start + float(rows - 1U) * cie_1931_observer.interval;
-        const bool stated = lamp.power.interval > 0.0F;
-        const metal_spectral_quadrature range{stated ? metal::min(start, lamp.power.shortest) : start, end, metal_spectral_most_wavelengths, 0.5F, 1.0F};
+        const bool sampled = lamp.emitter.spectrum == lamp_spectrum_sampled;
+        const metal_spectral_quadrature range{sampled ? metal::min(start, lamp.emitter.sampled.shortest) : start, end, metal_spectral_most_wavelengths, 0.5F, 1.0F};
         const metal_daylight measuring{ink != nullptr && ink->light > 0.0F ? ink->light : judging, 1.0F};
         const Light total = fold(Steps<metal_spectral_most_wavelengths / 4U>(range.bundles()), Light{}, [&](const uint bundle, const Light held) {
             const Spectral_sample sample = range(bundle);
             const float4 wave = sample.at.length;
             const float4 band = band_share(at.x, wave);
             const float4 visible = float4(wave >= start);
-            const float4 hung = sample.width * (stated ? spectral_power(lamp.power, sample.at) : illuminant_d65(sample.at));
+            const float4 hung = sample.width * lamp.emitter(sample.at);
             const float4 measured = sample.width * visible * measuring(sample.at);
             const float4 emission = ink != nullptr ? sample.width * spectral_power(ink->fluorescence.emission, sample.at) : hung;
             const float4 excited = ink != nullptr ? band * metal::saturate(spectral_power(ink->fluorescence.excitation, sample.at)) : float4(0.0F);

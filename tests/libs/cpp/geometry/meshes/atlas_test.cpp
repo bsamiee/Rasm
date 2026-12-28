@@ -1,0 +1,94 @@
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <ranges>
+#include <vector>
+
+#include "geometry/meshes/atlas.h"
+#include "geometry/meshes/scene.h"
+#include "graphics/shading/primitives.h"
+#include "meshes/solids.hpp"
+#include "required.hpp"
+
+namespace test::meshes {
+
+namespace {
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+auto cut_strip() -> Solid {
+    return {
+        .positions = {{}, {.x = 1.0F}, {.x = 1.0F, .y = 1.0F}, {.y = 1.0F}, {.x = 2.0F}, {.x = 2.0F, .y = 1.0F}},
+        .triangles = {0U, 1U, 2U, 0U, 2U, 3U, 1U, 4U, 5U, 1U, 5U, 2U},
+        .normals = {},
+        .coordinates =
+            {{.x = 0.0625F, .y = 0.25F},
+                {.x = 0.3125F, .y = 0.25F},
+                {.x = 0.3125F, .y = 0.5F},
+                {.x = 0.0625F, .y = 0.25F},
+                {.x = 0.3125F, .y = 0.5F},
+                {.x = 0.0625F, .y = 0.5F},
+                {.x = 0.875F, .y = 0.25F},
+                {.x = 0.875F, .y = 0.5F},
+                {.x = 0.625F, .y = 0.5F},
+                {.x = 0.875F, .y = 0.25F},
+                {.x = 0.625F, .y = 0.5F},
+                {.x = 0.625F, .y = 0.25F}},
+        .frame = {}
+    };
+}
+
+}
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("windows of an atlas join into the whole, and coverage sums to the area of its charts") {
+    const auto stage = required(staged(std::array{cut_strip()}));
+    const auto [atlas, pitch] = required(charted(*stage.shapes.front(), 50U, 50U));
+    CHECK_THAT(pitch, Catch::Matchers::WithinRel(0.08, 1.0e-4));
+    std::vector<mesh_site> whole(2500UZ);
+    std::vector<std::uint32_t> charts(2500UZ);
+    const mesh_window all{.x = 0U, .y = 0U, .width = 50U, .height = 50U};
+    REQUIRE(mesh_atlas_sites_read(atlas.get(), &all, 3U, whole.data(), charts.data()) == mesh_status_done);
+    const auto covered = std::ranges::fold_left(whole | std::views::transform(&mesh_site::coverage), 0.0F, std::plus{});
+    CHECK_THAT(covered, Catch::Matchers::WithinRel(2.0 * 12.5 * 12.5, 1.0e-4));
+    CHECK(std::ranges::max(charts) == 2U);
+    std::vector<mesh_site> part(7UZ * 11UZ);
+    const mesh_window window{.x = 10U, .y = 27U, .width = 7U, .height = 11U};
+    REQUIRE(mesh_atlas_sites_read(atlas.get(), &window, 3U, part.data(), nullptr) == mesh_status_done);
+    CHECK(std::ranges::all_of(std::views::indices(part.size()), [&](std::size_t index) {
+        const auto& same = whole[(27UZ + index / 7UZ) * 50UZ + 10UZ + index % 7UZ];
+        return part[index].body == same.body && part[index].triangle == same.triangle && std::abs(part[index].coverage - same.coverage) <= 0.0F;
+    }));
+}
+
+TEST_CASE("a texel past the border goes on in the turned chart, in this tile paired both ways and in the next one counted from here") {
+    const auto tile = GENERATE(0U, 1U);
+    CAPTURE(tile);
+    auto strip = cut_strip();
+    std::ranges::for_each(strip.coordinates | std::views::drop(6), [&](packed_float2& place) { place.x += static_cast<float>(tile); });
+    const auto stage = required(staged(std::array{strip}));
+    const auto atlas = required(charted(*stage.shapes.front(), 64U, 64U)).atlas;
+    std::vector<mesh_continuation> found(4096UZ);
+    const mesh_window all{.x = 0U, .y = 0U, .width = 64U, .height = 64U};
+    REQUIRE(mesh_atlas_continue(atlas.get(), &all, 3U, found.data()) == mesh_status_done);
+    const auto& next = found[40UZ * 64UZ + 20UZ];
+    CHECK_THAT(next.texel.x, Catch::Matchers::WithinAbs(48.5 + 64.0 * tile, 0.01));
+    CHECK_THAT(next.texel.y, Catch::Matchers::WithinAbs(47.5, 0.01));
+    CHECK_THAT(next.right.y, Catch::Matchers::WithinAbs(-1.0, 1.0e-3));
+    CHECK_THAT(next.down.x, Catch::Matchers::WithinAbs(1.0, 1.0e-3));
+    constexpr auto left = 1U << 3U;
+    CHECK(((next.mutual & left) != 0U) == (tile == 0U));
+    CHECK(found[40UZ * 64UZ + 30UZ].texel.x >= std::numeric_limits<float>::max());
+}
+
+}

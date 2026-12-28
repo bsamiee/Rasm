@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -20,6 +21,7 @@ internal static class ColorKernels {
     private static readonly ConditionalWeakTable<RampTable, StrongBox<(Picture Colors, Fin<PixelTable> Opacity)>> s_ramps = [];
     private static readonly Seq<HueCurveKind> s_hues = toSeq(HueCurveKind.Items.OrderBy(static kind => kind.Code())).Strict();
     private static readonly ConditionalWeakTable<SignalLight, Picture> s_lights = [];
+    private static readonly LogCurve s_acesCc = new(2f, new(1f / 17.52f), new(9.72f / 17.52f), Vector3.One, Vector3.Zero);
 
     // --- [TRANSFORMS]
 
@@ -38,26 +40,26 @@ internal static class ColorKernels {
             })),
             ColorTransform.Affine affine => Call(Parameters.Of(affine.Parameters())),
             ColorTransform.Range range => Call(Parameters.Of(range.Parameters())),
-            ColorTransform.Log log => Call(Parameters.Of(new Log_parameters { curve = log.Curve.Parameters(), inverted = log.Inverted.Flag })),
-            ColorTransform.Exponent exponent => Call(Parameters.Of(new Exponent_parameters {
-                mon_curve = exponent.Style.HasToe.Flag, mirror = exponent.Style.Mirror.Flag, passthrough = exponent.Style.PassThru.Flag, forward = (!exponent.Inverted).Flag,
-                power = exponent.Power, offset = exponent.Offset,
-            })),
+            ColorTransform.Log log => Curved(new() { law = shading_transfer_law.logarithmic, logarithm = log.Curve.Parameters() }, log.Inverted),
+            ColorTransform.Exponent { Style: var style } exponent => Curved(new() {
+                law = shading_transfer_law.power, exponent = exponent.Power, offset = style.HasToe ? exponent.Offset : Vector3.Zero,
+                below = style.Mirror ? shading_transfer_below.mirrored : style.PassThru ? shading_transfer_below.kept : shading_transfer_below.continued,
+            }, !exponent.Inverted),
             ColorTransform.Cdl cdl => Call(Parameters.Of(new Cdl_parameters {
                 forward = (!cdl.Inverted).Flag, clamps = cdl.Clamps.Flag, slope = Directed(cdl.Inverted, cdl.Slope),
                 offset = cdl.Offset, power = Directed(cdl.Inverted, cdl.Power),
                 saturation = Directed(cdl.Inverted, new Vector3(cdl.Saturation)).X, luma = ColorTransform.Cdl.Luma,
             })),
             ColorTransform.FixedFunction { Style: var style } fitted when style == FixedFunctionStyle.AcesFitted => [Rational(new Tone_curve_rational_parameters {
-                tone_curve = new Tone_curve_parameters { inverted = fitted.Inverted.Flag }, exposure = 0.6f, white = 1f, ceiling = 1f,
+                tone_curve = Toned(fitted.Inverted), exposure = 0.6f, white = 1f, ceiling = 1f,
                 numerator = new Vector2(2.51f, 0.03f), denominator = new Vector3(2.43f, 0.59f, 0.14f),
             })],
             ColorTransform.FixedFunction { Style: var style, Inverted: var inverted } => [
-                (style.HasInverse ? Parameters.Of(new Tone_curve_parameters { inverted = inverted.Flag }) : Parameters.NoArguments)
+                (style.HasInverse ? Parameters.Of(Toned(inverted)) : Parameters.NoArguments)
                     .Called(JsonNamingPolicy.SnakeCaseLower.ConvertName(style.Key)),
             ],
             ColorTransform.Transfer { Function: Transfer.Linear } => [],
-            ColorTransform.Transfer transfer => [TransferRecord(transfer).Called(transfer, transfer.Function)],
+            ColorTransform.Transfer transfer => Curved(Curve(transfer.Function, transfer.Working), transfer.Inverted),
             ColorTransform.GamutCompression compression => Call(Parameters.Of(new Gamut_compression_parameters {
                 threshold = compression.Compression.Threshold, scale = compression.Compression.Scale, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
             })),
@@ -72,11 +74,16 @@ internal static class ColorKernels {
             ColorTransform.HueCurve curve => Call(Parameters.Of(bind => new Hue_curve_parameters {
                 style = curve.Style.Parameters(), luminance = curve.Working.Luminance, curves = bind(Knotted(s_hues.Map(kind => curve.Curves.Find(kind)))),
             })),
-            ColorTransform.HueRange range => Call(Parameters.Of(new Hue_range_parameters {
-                within = Qualified(range.Qualifier, range.Style, range.Working), shift = range.Shift,
-                saturation = range.Saturation, gain = range.Gain, tint = range.Tint, isolated = range.Isolated.Flag,
-            })),
-            ColorTransform.HueWeight weight => Call(Parameters.Of(Qualified(weight.Qualifier, weight.Style, weight.Working))),
+            ColorTransform.HueRange range => [Selective(range.Qualifier, range.Style, range.Working, new Imaging_selective_grade {
+                turn = range.Shift, chroma = range.Saturation, density = range.Density, stops = float.Log2(range.Gain), tint = range.Tint,
+                space = range.Perceived ? Imaging_hue_space.perceived : Imaging_hue_space.hexagonal,
+                shown = range.Isolated ? Imaging_selective_view.isolated : Imaging_selective_view.graded,
+            })],
+            ColorTransform.HueWeight weight => [Selective(weight.Qualifier, weight.Style, weight.Working, new Imaging_selective_grade { chroma = 1f, shown = Imaging_selective_view.matte })],
+            ColorTransform.Moves moves => Carried(moves),
+            ColorTransform.GamutFit fit => [Parameters.Of(new Imaging_gamut_fit {
+                source = fit.Source.Parameters(), target = fit.Target.Parameters(), onset = fit.Onset, peak = fit.Peak, inverted = fit.Inverted.Flag,
+            }).Called("imaging_gamut_fit")],
             ColorTransform.SelectiveColor selective => Call(Parameters.Of(bind => new Selective_color_parameters {
                 families = selective.Inks.Hues.IsEmpty ? default : bind(Families(selective.Inks.Hues)), count = (uint)selective.Inks.Hues.Count,
                 whites = Ink(selective.Inks.Whites), neutrals = Ink(selective.Inks.Neutrals), blacks = Ink(selective.Inks.Blacks),
@@ -123,24 +130,25 @@ internal static class ColorKernels {
         };
 
         Seq<KernelDispatch> Call(Parameters parameters) => [parameters.Called(transform)];
+
+        static Seq<KernelDispatch> Curved(shading_transfer curve, bool inverted) => [Parameters.Of(new Imaging_transfer { curve = curve, inverted = inverted.Flag }).Called("imaging_transfer")];
     }
 
-    private static Parameters TransferRecord(ColorTransform.Transfer step)
-        => (step.Function, new Transfer_parameters { inverted = step.Inverted.Flag }) switch {
-            (Transfer.Linear or Transfer.AcesCc, var transfer) => Parameters.Of(transfer),
-            (Transfer.Gamma gamma, var transfer) => Parameters.Of(new Transfer_gamma_parameters { transfer = transfer, exponent = gamma.Exponent, offset = gamma.Offset }),
-            (Transfer.Pq pq, var transfer) => Parameters.Of(new Transfer_pq_parameters { transfer = transfer, range = pq.Range.Parameters() }),
-            (Transfer.Hlg hlg, var transfer) => Parameters.Of(new Transfer_hlg_parameters {
-                transfer = transfer, range = hlg.Range.Parameters(), luminance = step.Working.Luminance, black = (float)hlg.Range.MinLuminance,
+    private static shading_transfer Curve(Transfer function, Gamut working)
+        => function switch {
+            Transfer.Linear => default,
+            Transfer.Gamma gamma => new() { law = shading_transfer_law.power, exponent = new(gamma.Exponent), offset = new(gamma.Offset) },
+            Transfer.Pq pq => new() { law = shading_transfer_law.pq, range = pq.Range.Parameters() },
+            Transfer.Hlg hlg => new() { law = shading_transfer_law.hlg, range = hlg.Range.Parameters(), black = (float)hlg.Range.MinLuminance, luminance = working.Luminance },
+            Transfer.AcesCc => new() {
+                law = shading_transfer_law.logarithmic, below = shading_transfer_below.clipped, greatest = (float)Half.MaxValue, logarithm = s_acesCc.Parameters(),
+                segment = shading_transfer_segment.logarithmic, joint = float.ScaleB(1f, -15),
+                lower = (s_acesCc with { LinSideSlope = new(0.5f), LinSideOffset = new(float.ScaleB(1f, -16)) }).Parameters(),
+            },
+            Transfer.Log log => log.Lower.Fold(new shading_transfer { law = shading_transfer_law.logarithmic, logarithm = log.Curve.Parameters() }, static (curve, segment) => segment switch {
+                LowerSegment.Logarithmic lower => curve with { segment = shading_transfer_segment.logarithmic, joint = lower.Joint, lower = lower.Curve.Parameters() },
+                LowerSegment.Power lower => curve with { segment = shading_transfer_segment.power, joint = lower.Joint, power = new(lower.Scale, lower.Shift, lower.Exponent) },
             }),
-            (Transfer.Log log, var transfer) => Parameters.Of(log.Lower.Map(static segment => (segment switch {
-                LowerSegment.Logarithmic logarithmic => new Transfer_log_parameters {
-                    lower = Lower_segment_code.logarithmic, joint = logarithmic.Joint, below = logarithmic.Curve.Parameters(),
-                },
-                LowerSegment.Power power => new Transfer_log_parameters {
-                    lower = Lower_segment_code.power, joint = power.Joint, scale = power.Scale, shift = power.Shift, exponent = power.Exponent,
-                },
-            }) with { has_lower_segment = true.Flag }).IfNone(new Transfer_log_parameters()) with { transfer = transfer, curve = log.Curve.Parameters() }),
         };
 
     private static (Picture Colors, Fin<PixelTable> Opacity) Ramped(RampTable ramp)
@@ -186,22 +194,48 @@ internal static class ColorKernels {
 
     private static Vector3 Directed(bool inverted, Vector3 factor) => inverted ? Vector3.One / Vector3.MaxNumber(factor, new Vector3(0.01f)) : factor;
 
-    private static Hue_weight_parameters Qualified(HueRange range, GradingStyle style, Gamut working)
-        => new() { center = range.Center, width = range.Width, softness = range.Softness, style = style.Parameters(), luminance = working.Luminance };
+    private static Seq<KernelDispatch> Carried(ColorTransform.Moves moves) {
+        Seq<(Vector3 From, Vector3 To, Vector3 Reach)> held = moves.Colors.Filter(static row => row.From == row.To).Strict();
+        return toSeq(moves.Colors.Filter(static row => row.From != row.To).Chunk(int.Max((int)Imaging_color_moves_limit.rows - held.Count, 1))).Map(rows => {
+            Imaging_color_move[] records = [.. (held + toSeq(rows)).Map(static row => new Imaging_color_move { from = row.From, to = row.To, reach = row.Reach })];
+            return Parameters.Of(new Imaging_color_moves { count = (uint)records.Length, share = moves.Share }, payload: MemoryMarshal.AsBytes(records.AsSpan()))
+                .Called("imaging_color_moves", (long)Imaging_color_moves_limit.steps * records.Length);
+        });
+    }
+
+    private static KernelDispatch Selective(HueRange range, GradingStyle style, Gamut working, Imaging_selective_grade grade) {
+        bool encoded = style.Encoding.IsSome;
+        Seq<Parameters> terms = Seq(
+            Window(Selection_measure.hue, range.Center.X, range.Width.X, range.Softness.X),
+            Window(encoded ? Selection_measure.relative_colorfulness : Selection_measure.colorfulness, range.Center.Y, range.Width.Y, range.Softness.Y, scale: 1f / style.SaturationScale),
+            Window(encoded ? Selection_measure.light : Selection_measure.level, range.Center.Z, range.Width.Z, range.Softness.Z, offset: encoded ? float.Log2(Metering.MiddleGray) : 0f))
+            .Somes().Map(key => Parameters.Of(new Selection_term { key = key with { axis = working.Luminance }, join = Selection_join.intersect, share = 1f })).Strict();
+        return Parameters.Of(grade with { terms = (uint)terms.Count, light = new Light_weights { rgb = working.Luminance }, style = style.Parameters() })
+            .Record(terms).Called("imaging_selective_grade", 1L + terms.Count);
+
+        static Option<Selection_key> Window(Selection_measure measure, float center, float width, float softness, float scale = 1f, float offset = 0f)
+            => float.IsPositiveInfinity(width) ? None : new Selection_key {
+                measure = measure, low = (center - (width + softness) * 0.5f) * scale + offset, high = (center + (width + softness) * 0.5f) * scale + offset, softness = softness * 0.5f * scale,
+            };
+    }
 
     private static Vector3 Wheel(GradingRgbm wheel) => new Vector3(wheel.Red, wheel.Green, wheel.Blue) * wheel.Master;
 
+    private static Tone_curve_parameters Toned(bool inverted, float preserveHue = 0f)
+        => new() { preserve_hue = preserveHue, peak = 1f, middle_gray = Metering.MiddleGray, inverted = inverted.Flag };
+
     private static KernelDispatch Shaped(ColorTransform.ToneCurve curve, Picture input)
-        => (curve.Shape, new Tone_curve_parameters { preserve_hue = curve.PreserveHue, inverted = curve.Inverted.Flag }, input) switch {
-            (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(sigmoid.Parameters(tone, Metering.MiddleGray, Metering.MiddleGray)).Called("tone_curve_sigmoid"),
+        => (curve.Shape, Toned(curve.Inverted, curve.PreserveHue), input) switch {
+            (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(new Tone_curve_sigmoid_parameters {
+                tone_curve = tone with { peak = sigmoid.White }, offset = sigmoid.Offset, exponent = sigmoid.Exponent, skew = sigmoid.Skew, shown_gray = Metering.MiddleGray,
+            }).Called("tone_curve_sigmoid"),
             (ToneCurveShape.Peak peak, var tone, _) => Parameters.Of(new Tone_curve_sigmoid_parameters {
-                tone_curve = tone, white = peak.White, exponent = peak.Contrast * peak.White / (peak.White - peak.ShownGray), skew = 1f,
-                middle_gray = Metering.MiddleGray, shown_gray = peak.ShownGray,
+                tone_curve = tone with { peak = peak.White }, exponent = peak.Contrast * peak.White / (peak.White - peak.ShownGray), skew = 1f, shown_gray = peak.ShownGray,
             }).Called("tone_curve_sigmoid"),
             (ToneCurveShape.Segmented segmented, var tone, _) => Parameters.Of(segmented.Parameters(tone)).Called("tone_curve_segmented"),
             (ToneCurveShape.Drago drago, var tone, var pass) => Parameters.Of(bind => {
                 (metal_table_texture statistic, float white) = Leveled(drago.White, curve.Working, pass, bind);
-                return new Tone_curve_logarithmic_parameters { statistic = statistic, tone_curve = tone, white = white, bias = drago.Bias, scale = drago.Scale };
+                return new Tone_curve_logarithmic_parameters { statistic = statistic, tone_curve = tone with { peak = drago.Scale }, white = white, bias = drago.Bias };
             }).Called("tone_curve_logarithmic"),
             (ToneCurveShape.Reinhard, var tone, _) => Rational(Reinhard(tone) with { white = float.PositiveInfinity }),
             (ToneCurveShape.ReinhardExtended extended, var tone, var pass) => Rational(Reinhard(tone), extended.White, curve.Working, pass),
@@ -212,7 +246,7 @@ internal static class ColorKernels {
         };
 
     private static Tone_curve_rational_parameters Reinhard(Tone_curve_parameters tone)
-        => new() { tone_curve = tone, exposure = 1f, role = Tone_curve_white.bent, ceiling = float.MaxValue, numerator = Vector2.UnitY, denominator = new Vector3(0f, 1f, 1f), mirrored = true.Flag };
+        => new() { tone_curve = tone with { mirrored = true.Flag }, exposure = 1f, role = Tone_curve_white.bent, ceiling = float.MaxValue, numerator = Vector2.UnitY, denominator = new Vector3(0f, 1f, 1f) };
 
     private static KernelDispatch Rational(Tone_curve_rational_parameters curve) => Parameters.Of(curve).Called("tone_curve_rational");
 

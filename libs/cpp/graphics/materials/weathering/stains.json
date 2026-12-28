@@ -1,0 +1,9 @@
+{
+    "material_stain": {
+        "coffee": { "color": [0.34, 0.17, 0.06], "spacing": 0.12, "size": 0.035, "strength": 0.25, "tide": 0.7, "rim": 0.0012, "raggedness": 0.18, "seed": 6 },
+        "tea": { "base": "coffee", "color": [0.62, 0.4, 0.17], "strength": 0.3, "tide": 0.5, "rewettings": 1, "shrinking": 0.75, "seed": 7 },
+        "water": { "source": "Plain water on aged paper or cloth, whose own browning makes the line. Share dissolved estimated", "color": [1.0, 1.0, 1.0], "size": 0.09, "washing": 0.3, "rim": 0.0014, "inset": 0.0006, "raggedness": 0.12, "seed": 8 },
+        "water_spots": { "base": "water", "spacing": 0.09, "size": 0.012 },
+        "damp_corner": { "base": "water", "rewettings": 2, "shrinking": 0.7 }
+    }
+}

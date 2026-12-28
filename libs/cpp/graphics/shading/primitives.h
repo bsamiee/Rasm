@@ -4,17 +4,19 @@
 #include <metal_stdlib>
 #else
 #include <stdint.h> // IWYU pragma: export
-#if __STDC_HOSTED__ && __has_include(<simd/packed.h>)
-#include <simd/packed.h>       // IWYU pragma: export
-#include <simd/vector_types.h> // IWYU pragma: export
+#if __STDC_HOSTED__ && __has_include(<math.h>)
+#include "vectors.h" // IWYU pragma: export
 #endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+#define PRECISE(function) metal::precise::function
 constexpr constant float math_tau = 2.0F * M_PI_F;
 constexpr constant float math_golden_angle = 2.39996323F;
+#else
+#define PRECISE(function) __builtin_##function##f
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -26,8 +28,9 @@ extern "C" {
 #ifdef __METAL_VERSION__
 typedef metal::texture2d<float, metal::access::read> metal_table_texture;
 typedef metal::texture3d<float, metal::access::sample> metal_table_texture_3d;
+#define DEVICE_POINTER(type) const device type*
 #else
-#if !__STDC_HOSTED__ || !__has_include(<simd/packed.h>)
+#if !__STDC_HOSTED__ || !__has_include(<math.h>)
 typedef struct packed_float2 {
     float x;
     float y;
@@ -77,6 +80,8 @@ typedef struct metal_table_texture {
 typedef struct metal_table_texture_3d {
     uint64_t handle;
 } metal_table_texture_3d;
+
+#define DEVICE_POINTER(type) uint64_t
 #endif
 
 typedef packed_float4 metal_packed_quaternion;
@@ -95,21 +100,6 @@ typedef struct metal_packed_float4x4 {
     packed_float4 rows[4];
 } metal_packed_float4x4;
 
-typedef struct metal_step_header {
-    uint32_t stride;
-    uint32_t reserved[3];
-} metal_step_header;
-
-typedef struct metal_grid_origin {
-    uint32_t x;
-    uint32_t y;
-} metal_grid_origin;
-
-typedef struct metal_step_window {
-    uint32_t start;
-    uint32_t end;
-} metal_step_window;
-
 static_assert(sizeof(packed_float2) == 8U && alignof(packed_float2) == 4U);
 static_assert(sizeof(packed_float3) == 12U && alignof(packed_float3) == 4U);
 static_assert(sizeof(packed_float4) == 16U && alignof(packed_float4) == 4U);
@@ -118,9 +108,6 @@ static_assert(sizeof(metal_table_texture_3d) == 8U && alignof(metal_table_textur
 static_assert(sizeof(metal_packed_float3x2) == 24U && alignof(metal_packed_float3x2) == 4U);
 static_assert(sizeof(metal_packed_float3x3) == 36U && alignof(metal_packed_float3x3) == 4U);
 static_assert(sizeof(metal_packed_float4x4) == 64U && alignof(metal_packed_float4x4) == 4U);
-static_assert(sizeof(metal_step_header) == 16U && alignof(metal_step_header) == 4U);
-static_assert(sizeof(metal_grid_origin) == 8U && alignof(metal_grid_origin) == 4U);
-static_assert(sizeof(metal_step_window) == 8U && alignof(metal_step_window) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
@@ -187,6 +174,15 @@ static inline auto periodic_box_average(const float phase, const float span, con
     };
     return tail > 0.0F ? partial() : span > 0.0F ? mean : average(point, 0.0F);
 }
+
+template <typename T>
+static inline auto linearstep(const T low, const T high, const T value) -> T {
+#pragma METAL fp math_mode(safe)
+    const T start = 0.5F * low;
+    return metal::saturate(safe_div(0.5F * value - start, 0.5F * high - start));
+}
+
+static inline auto modulated(const float level, const float depth) -> float { return metal::max(metal::fma(depth, 2.0F * level - 1.0F, 1.0F), 0.0F); }
 
 template <typename T>
 static inline auto smootherstep(const T t) -> T {
@@ -304,45 +300,6 @@ static inline auto cap_direction(const float2 bearing, const float offset) -> fl
 static inline auto cone_sample(const metal::float3x3 frame, const float cosine, const float azimuth) -> float3 { return frame * cap_direction(bearing(math_tau * azimuth), 1.0F - cosine); }
 
 }
-
-// --- [RESOURCES]
-
-static inline auto table_size(const metal_table_texture table) -> uint { return table.get_width() * table.get_height(); }
-
-static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
-
-template <typename Parameters>
-[[gnu::always_inline]] static inline auto parameters_of(const device uchar* const record) -> Parameters {
-    return *reinterpret_cast<const device Parameters*>(record + sizeof(metal_step_header));
-}
-
-template <typename T, typename Missing, typename Found>
-[[gnu::always_inline]] static inline auto load_record(const device void* const record, const int size, const Missing& missing, const Found& found) {
-    const auto copied = [record]() __attribute__((always_inline)) {
-        T value{};
-        __builtin_memcpy(&value, record, sizeof(T));
-        return value;
-    };
-    return record != nullptr && size >= static_cast<int>(sizeof(T)) ? found(copied()) : missing();
-}
-
-static inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device metal_step_header*>(record)->stride; }
-
-template <typename Parameters>
-static inline auto step_after(const device void* const buffer, const uint count = 1U) -> const device uchar* {
-    return static_cast<const device uchar*>(buffer) + (count * sizeof(Parameters) + sizeof(metal_step_header) - 1U) / sizeof(metal_step_header) * sizeof(metal_step_header);
-}
-
-template <typename Parameters>
-static inline auto step_after(const device Parameters& parameters) -> metal::enable_if_t<metal::is_class_v<Parameters>, const device uchar*> {
-    return step_after<Parameters>(&parameters);
-}
-
-template <typename Parameters>
-static inline auto payload_after(const device uchar* const record) -> const device uchar* {
-    return step_after<Parameters>(record + sizeof(metal_step_header));
-}
-
-#include "numerics/iteration.h"
-#include "numerics/special_functions.h"
 #endif
+
+#include "kernel.h" // IWYU pragma: export

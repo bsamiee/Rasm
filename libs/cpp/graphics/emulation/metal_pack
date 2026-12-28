@@ -1,0 +1,72 @@
+#pragma once
+
+#include <metal_stdlib>
+
+namespace metal {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+namespace emulation {
+
+template <bool Signed, int... Bits>
+struct Packing {
+    static constexpr int count = sizeof...(Bits);
+    static constexpr int bits[]{Bits...};
+
+    static constexpr auto full(const int at) -> float { return float((1U << (bits[at] - int(Signed))) - 1U); }
+
+    static constexpr auto packed(const vec<float, count> value) -> uint {
+        uint code = 0U;
+        int shift = 0;
+        for (int at = 0; at < count; shift += bits[at++]) {
+            const float lane = __builtin_fminf(__builtin_fmaxf(value.lanes[at], Signed ? -1.0F : 0.0F), 1.0F);
+            code |= (uint(int(__builtin_rintf(lane * full(at)))) & ((1U << bits[at]) - 1U)) << shift;
+        }
+        return code;
+    }
+
+    static constexpr auto unpacked(const uint code) -> vec<float, count> {
+        vec<float, count> value;
+        int shift = 0;
+        for (int at = 0; at < count; shift += bits[at++]) {
+            const uint high = code << (32 - bits[at] - shift);
+            value.lanes[at] = Signed ? __builtin_fmaxf(float(int(high) >> (32 - bits[at])) / full(at), -1.0F) : float(high >> (32 - bits[at])) / full(at);
+        }
+        return value;
+    }
+};
+
+constexpr auto srgb_encoded(const float linear) -> float { return linear <= 0.0031308F ? 12.92F * linear : 1.055F * __builtin_powf(linear, 1.0F / 2.4F) - 0.055F; }
+
+constexpr auto srgb_decoded(const float encoded) -> float { return encoded <= 0.04045F ? encoded / 12.92F : __builtin_powf((encoded + 0.055F) / 1.055F, 2.4F); }
+
+constexpr auto each_color(const vec<float, 4> value, float (*const step)(float)) -> vec<float, 4> { return {step(value.lanes[0]), step(value.lanes[1]), step(value.lanes[2]), value.lanes[3]}; }
+
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#define PACKED_FORMAT(name, count, Signed, ...)                                                                                                                                                         \
+    constexpr auto pack_float_to_##name(const vec<float, count> value) -> uint { return emulation::Packing<Signed, __VA_ARGS__>::packed(value); }                                                       \
+    constexpr auto pack_half_to_##name(const vec<half, count> value) -> uint { return emulation::Packing<Signed, __VA_ARGS__>::packed(vec<float, count>(value)); }                                      \
+    constexpr auto unpack_##name##_to_float(const uint code) -> vec<float, count> { return emulation::Packing<Signed, __VA_ARGS__>::unpacked(code); }                                                   \
+    constexpr auto unpack_##name##_to_half(const uint code) -> vec<half, count> { return vec<half, count>(emulation::Packing<Signed, __VA_ARGS__>::unpacked(code)); }
+
+PACKED_FORMAT(unorm4x8, 4, false, 8, 8, 8, 8)
+PACKED_FORMAT(snorm4x8, 4, true, 8, 8, 8, 8)
+PACKED_FORMAT(unorm2x16, 2, false, 16, 16)
+PACKED_FORMAT(snorm2x16, 2, true, 16, 16)
+PACKED_FORMAT(unorm10a2, 4, false, 10, 10, 10, 2)
+PACKED_FORMAT(snorm10a2, 4, true, 10, 10, 10, 2)
+
+#undef PACKED_FORMAT
+
+constexpr auto pack_float_to_srgb_unorm4x8(const vec<float, 4> value) -> uint { return pack_float_to_unorm4x8(emulation::each_color(saturate(value), emulation::srgb_encoded)); }
+
+constexpr auto pack_half_to_srgb_unorm4x8(const vec<half, 4> value) -> uint { return pack_float_to_srgb_unorm4x8(vec<float, 4>(value)); }
+
+constexpr auto unpack_unorm4x8_srgb_to_float(const uint code) -> vec<float, 4> { return emulation::each_color(unpack_unorm4x8_to_float(code), emulation::srgb_decoded); }
+
+constexpr auto unpack_unorm4x8_srgb_to_half(const uint code) -> vec<half, 4> { return vec<half, 4>(unpack_unorm4x8_srgb_to_float(code)); }
+
+}

@@ -1,4 +1,3 @@
-internal import CoreGraphics
 internal import EffectsLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
@@ -7,72 +6,6 @@ public import ShadingLayout
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-@MemberwiseInit(.public) public struct TrailAgents: Equatable, Sendable {
-    private struct State: Sendable {
-        let agents: any MTLBuffer
-        let deposits: any MTLBuffer
-        let trails: TextureExchange
-        let seeds: any MTLBuffer
-    }
-
-    public var count: Int
-    public var seed: UInt32 = 0
-    public var sensorDistance: Float = 8.0 / 1080
-    public var sensorAngle: Float = .pi / 4
-    public var turnRate: Float = 12
-    public var speed: Float = 48.0 / 1080
-    public var foodWeight: Float = 1
-    public var depositRate: Float = 10
-    public var decay: Float = 0.6
-    public var diffusion: Float = 7
-    public var diffusionRadius: Float = 1.0 / 1080
-    public var starts: Scatter? = Scatter(spacing: 0.24, size: 0.018, density: 0.6, evenness: 0.2, levels: 2, growth: 0.65)
-    public var angularDiffusion: Float = 0
-
-    public func encode(
-        food: any MTLTexture, destination: any MTLTexture, ink: SIMD4<Float>, frame: UInt32, deltaTime: Float, session: ComputeEffectSession, into graph: inout PassGraph,
-        context: EffectContext = .idle
-    ) throws(RenderingError) {
-        let width = destination.width
-        let height = destination.height
-        let device = graph.commandQueue.device
-        try destination.requireExtent(of: [food])
-        try RenderingError.require(starts?.pictures(in: CGSize(width: width, height: height)).isEmpty != false, .requiredInput)
-        let scalar = [sensorDistance, sensorAngle, turnRate, angularDiffusion, speed, foodWeight, depositRate, decay, diffusion, diffusionRadius, deltaTime]
-        try RenderingError.require(
-            1...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && width * height <= Int(UInt32.max)
-                && scalar.allSatisfy { value in value.isFinite && value >= 0 }, .parameters)
-        let side = Double(min(width, height))
-        let elapsed = Double(deltaTime)
-        let sensing = SIMD4(Float(Double(sensorDistance) * side), sensorAngle, Float(Double(turnRate) * elapsed), foodWeight)
-        let maximumDeposit = Float(min(Int(UInt32.max) / count, 1 << (Float.significandBitCount + 1)))
-        let angularStep = Float((6 * Double(angularDiffusion) * elapsed).squareRoot())
-        let motion = SIMD4(Float(Double(speed) * side * elapsed), Float(min(Double(depositRate) * elapsed, Double(maximumDeposit))), maximumDeposit, angularStep)
-        let relaxation = SIMD3(exp(-decay * deltaTime), -expm1(-diffusion * deltaTime), Float(Double(diffusionRadius) * side))
-        try RenderingError.require(sensing.x.isFinite && sensing.z.isFinite && motion.x.isFinite && relaxation.z.isFinite, .parameters)
-        let cache = try session.resources(of: State.self, for: (width, height, count, seed, starts), in: graph) { allocator throws(RenderingError) in
-            State(
-                agents: try allocator.buffer(of: SIMD4<Float>.self, count: count, label: "Trails.Agents"),
-                deposits: try allocator.buffer(of: UInt32.self, count: width * height, label: "Trails.Deposits"),
-                trails: TextureExchange(
-                    try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.History"),
-                    try allocator.texture(width: width, height: height, pixelFormat: .r32Float, label: "Trails.Next")),
-                seeds: try allocator.seedArguments(MTLSize(width: count, height: 1, depth: 1), MTLSize(width: width, height: height, depth: 1), label: "Trails.Seeds"))
-        }
-        let (trail, next) = graph.exchange(cache.trails)
-        let points = Pass.Grid.threads(MTLSize(width: count, height: 1, depth: 1))
-        let stepKey = SIMD2(seed, frame)
-        let passes = [
-            EffectLibrary.seed(
-                "trail_agents_seed", arguments: cache.seeds, textures: [food], buffers: [.buffer(cache.agents), .value(seed), .value(starts?.record(at: context.time) ?? shader_scatter())]),
-            EffectLibrary.seed("field_zero", arguments: cache.seeds, record: 1, textures: [trail]), Pass.fill(cache.deposits, range: 0..<cache.deposits.length, value: 0),
-            EffectLibrary.pass("trail_agents", textures: [trail, food], buffers: [.buffer(cache.agents), .buffer(cache.deposits), .value(sensing), .value(motion), .value(stepKey)], grid: points),
-            EffectLibrary.pass("trail_agents_diffuse", textures: [destination, next, trail], buffers: [.buffer(cache.deposits), .value(relaxation), .value(ink)])
-        ]
-        try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds)
-    }
-}
 
 @MemberwiseInit(.public) public struct LiquidParticles: Equatable, Sendable {
     private struct State: Sendable {

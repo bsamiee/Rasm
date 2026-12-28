@@ -1,11 +1,14 @@
 module MaterialsLayout {
     use ImagingLayout
+    use Meshes
     use SchedulingLayout
     use ShadingLayout
     umbrella "."
+    exclude header "baking/bake.hpp"
     exclude header "baking/delivery.hpp"
     exclude header "baking/domain.hpp"
     exclude header "baking/erosion.hpp"
+    exclude header "baking/evaluations.hpp"
     exclude header "baking/memory.hpp"
     exclude header "baking/placement.hpp"
     exclude header "baking/regions.hpp"
@@ -14,9 +17,14 @@ module MaterialsLayout {
     exclude header "baking/surveys.hpp"
     exclude header "baking/windows.hpp"
     exclude header "catalog.hpp"
+    exclude header "design.hpp"
+    exclude header "fields/types.hpp"
+    exclude header "following.hpp"
     exclude header "interface_digest.h"
+    exclude header "layouts/unit_tally.hpp"
     exclude header "library.hpp"
     exclude header "lists.hpp"
     exclude header "records.hpp"
+    exclude header "scene.hpp"
     export *
 }

@@ -41,7 +41,6 @@
             "rounding": 0.2,
             "seed": 52
         },
-        "diamond": { "walls": { "amplitude": 0.004, "reach": 0.06, "hurst": 0.8 }, "across": 0.22, "along": 0.3, "turn": 0.1, "spread": 0.9, "share": 0.3, "aperture": 0.0, "aperture_spread": 0.5, "scaling": 1.0, "zone": 1.0, "zoning": 0.6, "sheets": 1, "ratio": 0.4, "taper": 1.0, "seed": 53 },
         "corky": {
             "walls": { "amplitude": 0.01, "reach": 0.08, "hurst": 0.8 },
             "across": 0.09,
@@ -135,54 +134,119 @@
             "division": 0.5,
             "maturity": 1.0,
             "rounding": 0.35,
-            "seed": 58
+            "seed": 58,
+            "source": "Authored: round scales of 18 to 28 mm"
         },
-        "ribbons": {
-            "walls": { "amplitude": 0.02, "reach": 0.2, "hurst": 0.6, "ductility": 0.8 },
-            "across": 0.16,
-            "along": 0.7,
-            "turn": 0.12,
+        "diamond": {
+            "source": "Authored: slits that open into diamonds under white paper and meet as plates at the foot",
+            "walls": { "amplitude": 0.008, "reach": 0.07, "hurst": 0.8 },
+            "across": 0.065,
+            "along": 0.2,
+            "turn": 0.16,
             "spread": 0.9,
             "bend": 0.3,
-            "share": 0.9,
-            "aperture": 0.0004,
-            "aperture_spread": 0.4,
-            "scaling": 0.5,
-            "finest": 0.17,
-            "division": 0.6,
+            "share": 0.95,
+            "aperture": 0.0,
+            "aperture_spread": 0.5,
+            "scaling": 0.7,
+            "zone": 0.8,
+            "zoning": 0.6,
+            "finest": 0.055,
+            "division": 0.5,
             "maturity": 1.0,
-            "rounding": 0.3,
-            "seed": 59
+            "rounding": 0.2,
+            "sheets": 2,
+            "ratio": 0.5,
+            "taper": 1.0,
+            "seed": 53
         }
     },
-    "material_fractures": { "ridged": { "network": "ridged" }, "plated": { "network": "plated" }, "diamond": { "network": "diamond" }, "corky": { "network": "corky" } },
+    "material_fractures": { "ridged": { "network": "ridged" }, "plated": { "network": "plated" }, "corky": { "network": "corky" }, "diamond": { "network": "diamond" } },
+    "material_section": {
+        "furrow_ridged": {
+            "corners": [
+                { "place": -1.0, "height": -1.0, "radius": 0.5 },
+                { "place": -0.35, "height": -0.72, "radius": 0.6 },
+                { "place": 0.0, "height": -0.28, "radius": 0.25 },
+                { "place": 1.0, "height": 0.0, "radius": 1.0 }
+            ]
+        },
+        "furrow_plated": {
+            "corners": [
+                { "place": -1.0, "height": -1.0, "radius": 0.2 },
+                { "place": -0.5, "height": -0.95, "radius": 0.2 },
+                { "place": -0.08, "height": -0.07, "radius": 0.08 },
+                { "place": 1.0, "height": 0.0, "radius": 0.5 }
+            ]
+        },
+        "furrow_corky": {
+            "corners": [
+                { "place": -1.0, "height": -1.0, "radius": 0.3 },
+                { "place": -0.55, "height": -0.8, "radius": 0.4 },
+                { "place": 0.0, "height": -0.34, "radius": 0.3 },
+                { "place": 1.0, "height": 0.0, "radius": 1.0 }
+            ]
+        },
+        "furrow_diamond": {
+            "corners": [
+                { "place": -1.0, "height": -1.0, "radius": 0.3 },
+                { "place": -0.4, "height": -0.72, "radius": 0.3 },
+                { "place": 0.0, "height": -0.1, "radius": 0.12 },
+                { "place": 1.0, "height": 0.0, "radius": 1.0 }
+            ]
+        },
+        "furrow_shallow": {
+            "corners": [
+                { "place": -1.0, "height": -1.0, "radius": 0.2 },
+                { "place": 0.0, "height": -0.08, "radius": 0.1 },
+                { "place": 1.0, "height": 0.0, "radius": 0.5 }
+            ]
+        }
+    },
+    "material_silhouette": {
+        "heart": {
+            "parts": [
+                { "near": [0.0, -0.5], "far": [0.42, 0.05], "breadth": 0.055, "taper": 1.0, "load": 1.0 },
+                { "near": [0.42, 0.05], "far": [0.47, 0.27], "breadth": 0.055, "taper": 1.0, "load": 1.0 },
+                { "near": [0.47, 0.27], "far": [0.36, 0.45], "breadth": 0.055, "taper": 1.0, "load": 1.0 },
+                { "near": [0.36, 0.45], "far": [0.16, 0.46], "breadth": 0.055, "taper": 1.0, "load": 1.0 },
+                { "near": [0.16, 0.46], "far": [0.0, 0.28], "breadth": 0.055, "taper": 1.0, "load": 1.0 },
+                { "near": [0.0, -0.5], "far": [-0.42, 0.05], "breadth": 0.055, "taper": 1.0, "load": 1.0 },
+                { "near": [-0.42, 0.05], "far": [-0.47, 0.27], "breadth": 0.055, "taper": 1.0, "load": 1.0 },
+                { "near": [-0.47, 0.27], "far": [-0.36, 0.45], "breadth": 0.055, "taper": 1.0, "load": 1.0 },
+                { "near": [-0.36, 0.45], "far": [-0.16, 0.46], "breadth": 0.055, "taper": 1.0, "load": 1.0 },
+                { "near": [-0.16, 0.46], "far": [0.0, 0.28], "breadth": 0.055, "taper": 1.0, "load": 1.0 }
+            ],
+            "joining": 0.02
+        }
+    },
     "material_spots": {
         "lenticels_birch": {
-            "source": "3.6 by 0.3 mm on a shoot of 25 mm, 10.1 by 0.7 mm on a stem of 145 mm, black: US Plant Patent 15768, Betula papyrifera",
+            "source": "3.6 by 0.3 mm on wood 25 mm thick, 10.1 by 0.7 mm at 145 mm, black: US Plant Patent 15768, Betula papyrifera",
             "color": [0.045, 0.038, 0.03],
             "dark": [0.018, 0.015, 0.012],
             "opacity": 0.95,
-            "size": 0.00095,
+            "size": 0.0004,
             "share": 0.03,
             "relief": 0.4,
             "raggedness": 0.12,
-            "running": 11.0,
+            "running": 9.0,
             "fall": 1.5708,
             "roughness": 0.85,
             "halvings": 1,
             "seed": 61
         },
-        "lenticels_beech": { "color": [0.12, 0.1, 0.075], "dark": [0.07, 0.055, 0.04], "opacity": 0.8, "size": 0.0012, "share": 0.012, "relief": 0.5, "raggedness": 0.15, "running": 0.6, "fall": 1.5708, "roughness": 0.85, "halvings": 2, "seed": 62 },
+        "lenticels_beech": { "color": [0.12, 0.1, 0.075], "dark": [0.07, 0.055, 0.04], "opacity": 0.8, "size": 0.00035, "share": 0.012, "relief": 0.5, "raggedness": 0.15, "running": 1.8, "fall": 1.5708, "roughness": 0.85, "halvings": 2, "seed": 62 },
         "lenticels_cherry": {
             "source": "12 to 18 by 3 to 4 mm on trunks of 185 mm, 2 by 1 mm on a shoot: US Plant Patents 29988, 27578 and 30661. Color: palest thirtieth of Poly Haven sakura_bark",
             "color": [0.412, 0.287, 0.209],
             "dark": [0.241, 0.125, 0.07],
             "opacity": 0.95,
-            "size": 0.0028,
+            "size": 0.0019,
             "share": 0.14,
             "relief": 0.45,
             "raggedness": 0.18,
-            "running": 2.4,
+            "running": 1.4,
             "fall": 1.5708,
             "roughness": 0.85,
             "halvings": 2,
@@ -216,10 +280,10 @@
             "porosity": 0.5,
             "relief": 0.0009,
             "pitch": 0.007,
-            "persistence": 0.62,
+            "hurst": 0.69,
             "mottle": 0.25,
             "patch": 0.03,
-            "marbling": 0.7,
+            "mottle_hurst": 0.51,
             "seed": 63
         },
         "bark_pine": {
@@ -228,26 +292,26 @@
             "porosity": 0.4,
             "relief": 0.00025,
             "pitch": 0.01,
-            "persistence": 0.55,
+            "hurst": 0.86,
             "mottle": 0.16,
             "patch": 0.04,
-            "marbling": 0.65,
+            "mottle_hurst": 0.62,
             "seed": 64
         },
-        "bark_birch": { "source": "Color: mean of Betula pendula, Juola 2020, 10.17632/bzwd9fx45s", "body": { "color": [0.455, 0.38, 0.278], "roughness": 0.62, "ior": 1.5 }, "porosity": 0.15, "relief": 6e-5, "pitch": 0.012, "persistence": 0.5, "mottle": 0.1, "patch": 0.05, "marbling": 0.65, "seed": 65 },
+        "bark_birch": { "source": "Color: mean of Betula pendula, Juola 2020, 10.17632/bzwd9fx45s", "body": { "color": [0.455, 0.38, 0.278], "roughness": 0.62, "ior": 1.5 }, "porosity": 0.15, "relief": 6e-5, "pitch": 0.012, "hurst": 1, "mottle": 0.1, "patch": 0.05, "mottle_hurst": 0.62, "seed": 65 },
         "bark_beech": {
             "source": "Lightness: 15 % of visible light from trunks of Fagus sylvatica, Polish Journal of Environmental Studies",
             "body": { "color": [0.168, 0.15, 0.126], "roughness": 0.78, "ior": 1.5 },
             "porosity": 0.25,
             "relief": 0.0002,
             "pitch": 0.015,
-            "persistence": 0.55,
+            "hurst": 0.86,
             "mottle": 0.2,
             "patch": 0.1,
-            "marbling": 0.7,
+            "mottle_hurst": 0.51,
             "seed": 66
         },
-        "bark_cork": { "body": { "color": [0.21, 0.18, 0.145], "roughness": 0.94, "ior": 1.5 }, "porosity": 0.6, "relief": 0.0008, "pitch": 0.008, "persistence": 0.6, "mottle": 0.2, "patch": 0.04, "marbling": 0.7, "seed": 67 },
+        "bark_cork": { "body": { "color": [0.21, 0.18, 0.145], "roughness": 0.94, "ior": 1.5 }, "porosity": 0.6, "relief": 0.0008, "pitch": 0.008, "hurst": 0.74, "mottle": 0.2, "patch": 0.04, "mottle_hurst": 0.51, "seed": 67 },
         "bark_palm": { "source": "Color: median of the scan of a king palm", "base": "bark_beech", "body": { "color": [0.125, 0.092, 0.057] }, "relief": 0.0012, "seed": 68 },
         "bark_fern": { "source": "Color: darker half of the scan of Cyathea arborea", "base": "bark_cork", "body": { "color": [0.06, 0.05, 0.034] }, "relief": 0.0022, "seed": 69 },
         "bark_tropical": { "source": "Color: median of the scan", "base": "bark_oak", "body": { "color": [0.078, 0.052, 0.021] }, "seed": 70 },
@@ -257,27 +321,27 @@
             "porosity": 0.7,
             "relief": 0.001,
             "pitch": 0.008,
-            "persistence": 0.65,
+            "hurst": 0.62,
             "mottle": 0.18,
             "patch": 0.02,
-            "marbling": 0.7,
+            "mottle_hurst": 0.51,
             "seed": 81
         },
-        "cork_pine": { "source": "Color: lowest tenth of Poly Haven pine_bark", "body": { "color": [0.125, 0.087, 0.051], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0009, "pitch": 0.012, "persistence": 0.62, "mottle": 0.14, "patch": 0.03, "marbling": 0.75, "seed": 82 },
+        "cork_pine": { "source": "Color: lowest tenth of Poly Haven pine_bark", "body": { "color": [0.125, 0.087, 0.051], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0009, "pitch": 0.012, "hurst": 0.69, "mottle": 0.14, "patch": 0.03, "mottle_hurst": 0.42, "seed": 82 },
         "cork_birch": {
             "source": "Color: darkest of 20 stems of Betula pendula, Juola 2022, 10.17632/pwfxgzz5fj",
             "body": { "color": [0.101, 0.082, 0.054], "roughness": 0.95, "ior": 1.5 },
             "porosity": 0.7,
             "relief": 0.0012,
             "pitch": 0.01,
-            "persistence": 0.65,
+            "hurst": 0.62,
             "mottle": 0.3,
             "patch": 0.02,
-            "marbling": 0.7,
+            "mottle_hurst": 0.51,
             "seed": 83
         },
-        "cork_beech": { "body": { "color": [0.12, 0.1, 0.075], "roughness": 0.9, "ior": 1.5 }, "porosity": 0.5, "relief": 0.0004, "pitch": 0.006, "persistence": 0.6, "mottle": 0.2, "patch": 0.02, "marbling": 0.7, "seed": 84 },
-        "cork_natural": { "source": "Color: darker tenth of a photograph of cork", "body": { "color": [0.266, 0.151, 0.081], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0007, "pitch": 0.006, "persistence": 0.6, "mottle": 0.25, "patch": 0.02, "marbling": 0.7, "seed": 85 },
+        "cork_beech": { "body": { "color": [0.12, 0.1, 0.075], "roughness": 0.9, "ior": 1.5 }, "porosity": 0.5, "relief": 0.0004, "pitch": 0.006, "hurst": 0.74, "mottle": 0.2, "patch": 0.02, "mottle_hurst": 0.51, "seed": 84 },
+        "cork_natural": { "source": "Color: darker tenth of a photograph of cork", "body": { "color": [0.266, 0.151, 0.081], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0007, "pitch": 0.006, "hurst": 0.74, "mottle": 0.25, "patch": 0.02, "mottle_hurst": 0.51, "seed": 85 },
         "bark_ash": { "source": "Color: palest tenth of 20 stems of Fraxinus excelsior, Juola 2022, 10.17632/pwfxgzz5fj", "base": "bark_oak", "body": { "color": [0.367, 0.303, 0.219] }, "relief": 0.0006, "seed": 91 },
         "bark_spruce": { "source": "Color: mean of 20 stems of Picea abies, Juola 2022, 10.17632/pwfxgzz5fj", "base": "bark_pine", "body": { "color": [0.161, 0.122, 0.075] }, "relief": 0.0002, "pitch": 0.006, "seed": 92 },
         "bark_pine_crown": {
@@ -286,37 +350,59 @@
             "porosity": 0.2,
             "relief": 8e-5,
             "pitch": 0.01,
-            "persistence": 0.5,
+            "hurst": 1,
             "mottle": 0.18,
             "patch": 0.03,
-            "marbling": 0.65,
+            "mottle_hurst": 0.62,
             "seed": 93
         },
-        "bark_cherry": { "source": "Color: grey ground of Poly Haven sakura_bark", "body": { "color": [0.178, 0.136, 0.1], "roughness": 0.6, "ior": 1.5 }, "porosity": 0.2, "relief": 0.0002, "pitch": 0.012, "persistence": 0.55, "mottle": 0.18, "patch": 0.12, "marbling": 0.7, "seed": 94 },
-        "bark_plane": { "source": "Color: upper third of Poly Haven bark_platanus", "body": { "color": [0.129, 0.09, 0.064], "roughness": 0.8, "ior": 1.5 }, "porosity": 0.3, "relief": 0.00018, "pitch": 0.008, "persistence": 0.55, "mottle": 0.15, "patch": 0.04, "marbling": 0.65, "seed": 95 },
-        "bark_redwood": { "source": "Color: weathered ridges of Poly Haven metasequoia_bark", "body": { "color": [0.09, 0.045, 0.021], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.6, "relief": 0.0005, "pitch": 0.01, "persistence": 0.62, "mottle": 0.25, "patch": 0.08, "marbling": 0.7, "seed": 96 },
-        "bark_gum": { "source": "Color: middle fifth of Poly Haven bark_bluegum", "body": { "color": [0.103, 0.074, 0.052], "roughness": 0.7, "ior": 1.5 }, "porosity": 0.2, "relief": 0.00012, "pitch": 0.015, "persistence": 0.5, "mottle": 0.22, "patch": 0.15, "marbling": 0.7, "seed": 97 },
+        "bark_cherry": { "source": "Color: grey ground of Poly Haven sakura_bark", "body": { "color": [0.178, 0.136, 0.1], "roughness": 0.6, "ior": 1.5 }, "porosity": 0.2, "relief": 0.0002, "pitch": 0.012, "hurst": 0.86, "mottle": 0.18, "patch": 0.12, "mottle_hurst": 0.51, "seed": 94 },
+        "bark_plane": { "source": "Color: upper third of Poly Haven bark_platanus", "body": { "color": [0.129, 0.09, 0.064], "roughness": 0.8, "ior": 1.5 }, "porosity": 0.3, "relief": 0.00018, "pitch": 0.008, "hurst": 0.86, "mottle": 0.15, "patch": 0.04, "mottle_hurst": 0.62, "seed": 95 },
+        "bark_redwood": { "source": "Color: weathered ridges of Poly Haven metasequoia_bark", "body": { "color": [0.09, 0.045, 0.021], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.6, "relief": 0.0005, "pitch": 0.01, "hurst": 0.69, "mottle": 0.25, "patch": 0.08, "mottle_hurst": 0.51, "seed": 96 },
+        "bark_gum": { "source": "Color: middle fifth of Poly Haven bark_bluegum", "body": { "color": [0.103, 0.074, 0.052], "roughness": 0.7, "ior": 1.5 }, "porosity": 0.2, "relief": 0.00012, "pitch": 0.015, "hurst": 1, "mottle": 0.22, "patch": 0.15, "mottle_hurst": 0.51, "seed": 97 },
         "cork_ash": { "source": "Color: darkest tenth of 20 stems of Fraxinus excelsior, Juola 2022, 10.17632/pwfxgzz5fj", "base": "cork_oak", "body": { "color": [0.226, 0.176, 0.123] }, "seed": 101 },
         "cork_spruce": { "source": "Color: darkest tenth of 20 stems of Picea abies, Juola 2022, 10.17632/pwfxgzz5fj", "base": "cork_pine", "body": { "color": [0.12, 0.082, 0.053] }, "seed": 102 },
-        "cork_cherry": { "source": "Color: reddest hundredth of Poly Haven sakura_bark", "body": { "color": [0.241, 0.125, 0.07], "roughness": 0.92, "ior": 1.5 }, "porosity": 0.6, "relief": 0.0006, "pitch": 0.004, "persistence": 0.6, "mottle": 0.25, "patch": 0.01, "marbling": 0.7, "seed": 103 },
+        "cork_cherry": { "source": "Color: reddest hundredth of Poly Haven sakura_bark", "body": { "color": [0.241, 0.125, 0.07], "roughness": 0.92, "ior": 1.5 }, "porosity": 0.6, "relief": 0.0006, "pitch": 0.004, "hurst": 0.74, "mottle": 0.25, "patch": 0.01, "mottle_hurst": 0.51, "seed": 103 },
         "cork_plane": { "source": "Color: darkest tenth of Poly Haven bark_platanus", "base": "cork_beech", "body": { "color": [0.039, 0.025, 0.017] }, "seed": 104 },
-        "cork_redwood": { "source": "Color: reddest tenth of Poly Haven metasequoia_bark", "body": { "color": [0.083, 0.029, 0.012], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0006, "pitch": 0.006, "persistence": 0.62, "mottle": 0.25, "patch": 0.02, "marbling": 0.7, "seed": 105 }
+        "cork_redwood": { "source": "Color: reddest tenth of Poly Haven metasequoia_bark", "body": { "color": [0.083, 0.029, 0.012], "roughness": 0.95, "ior": 1.5 }, "porosity": 0.7, "relief": 0.0006, "pitch": 0.006, "hurst": 0.69, "mottle": 0.25, "patch": 0.02, "mottle_hurst": 0.51, "seed": 105 },
+        "bark_birch_plates": { "source": "Authored, no measurement found: the black of the plates at the foot", "base": "cork_birch", "body": { "color": [0.052, 0.044, 0.034] }, "relief": 0.0014, "pitch": 0.011, "mottle": 0.35, "seed": 86 },
+        "cork_mother": { "source": "Authored, no measurement found", "body": { "color": [0.055, 0.032, 0.022], "roughness": 0.88, "ior": 1.5 }, "porosity": 0.35, "relief": 0.00035, "pitch": 0.014, "hurst": 0.86, "mottle": 0.3, "patch": 0.2, "mottle_hurst": 0.51, "seed": 106 },
+        "dead_wood": { "source": "Authored, no measurement found", "body": { "color": [0.25, 0.225, 0.19], "roughness": 0.85, "ior": 1.5 }, "porosity": 0.6, "relief": 0.0004, "pitch": 0.0025, "hurst": 0.74, "mottle": 0.25, "patch": 0.02, "mottle_hurst": 0.51, "seed": 107 }
     },
     "material_girth": {
-        "oak": { "source": "Ring: Wood Research 57(4) 2012. Cork laid within the 0.4 to 1.6 mm a year of Quercus robur phloem, Whitmore 1963", "radius": 0.3, "ring": 0.0021, "years": 31.0, "laid": 0.0011, "stretch": 0.05 },
-        "ash": { "source": "Ring: Annals of Forest Science 2010, f09221", "radius": 0.2, "ring": 0.00297, "years": 16.0, "laid": 0.0009, "stretch": 0.05 },
-        "pine": { "source": "Ring: Forests 2020, f11111200", "radius": 0.22, "ring": 0.00184, "years": 28.5, "laid": 0.00083, "stretch": 0.05 },
-        "pine_crown": { "source": "Ring: young trees, PMC4267932", "radius": 0.06, "ring": 0.0033, "years": 4.0, "laid": 0.0004, "stretch": 0.4 },
-        "spruce": { "source": "Ring: PMC9024210", "radius": 0.18, "ring": 0.00178, "years": 8.0, "laid": 0.0005, "stretch": 0.12 },
-        "birch": { "source": "Ring: mean of sites, GenTree, PMC6940356", "radius": 0.15, "ring": 0.0026, "years": 23.0, "laid": 0.0011, "stretch": 0.4 },
-        "beech": { "source": "Ring: PMC9024210. One periderm serves the life of the tree, ModelBark 2024", "radius": 0.2, "ring": 0.0018, "years": 70.0, "laid": 2e-5, "stretch": 100.0 },
-        "cherry": { "source": "Ring: canopy trees, University of New Hampshire Rep9890", "radius": 0.16, "ring": 0.0013, "years": 61.0, "laid": 0.0009, "stretch": 0.9 },
-        "plane": { "radius": 0.3, "ring": 0.004, "years": 6.0, "laid": 0.0011, "stretch": 0.15 },
-        "cork_oak": { "source": "Cork laid: years of 1 to 3 mm, PMC11396231", "radius": 0.2, "ring": 0.003, "years": 17.7, "laid": 0.0022, "stretch": 0.03 },
-        "redwood": { "source": "Depth: mean bark of 36 mm over 571 trees, Sequoia sempervirens, UC eScholarship qt9kk176tx", "radius": 0.6, "ring": 0.003, "years": 57.0, "laid": 0.00074, "stretch": 0.05 },
-        "gum": { "radius": 0.3, "ring": 0.005, "years": 2.0, "laid": 0.0009, "stretch": 0.3 },
-        "tropical": { "radius": 0.2, "ring": 0.004, "years": 10.9, "laid": 0.0014, "stretch": 0.05 },
-        "palm": { "radius": 0.15, "years": 30.0 }
+        "oak": {
+            "source": "Ring: Wood Research 57(4) 2012. Cork laid within the 0.4 to 1.6 mm a year of Quercus robur phloem, Whitmore 1963. Closing: 2.7 mm of width for each mm of radial growth on oak, ash and locust, Neely 1979, Journal of Arboriculture 5(6)",
+            "radius": 0.3,
+            "ring": 0.0021,
+            "years": 31.0,
+            "laid": 0.0011,
+            "stretch": 0.05,
+            "splitting": 0.05,
+            "unevenness": 0.15,
+            "closing": 1.35
+        },
+        "ash": {
+            "source": "Ring: Annals of Forest Science 2010, f09221. Closing: 2.7 mm of width for each mm of radial growth on oak, ash and locust, Neely 1979, Journal of Arboriculture 5(6)",
+            "radius": 0.2,
+            "ring": 0.00297,
+            "years": 16.0,
+            "laid": 0.0009,
+            "stretch": 0.05,
+            "splitting": 0.07,
+            "unevenness": 0.15,
+            "closing": 1.35
+        },
+        "pine": { "source": "Ring: Forests 2020, f11111200", "radius": 0.22, "ring": 0.00184, "years": 28.5, "laid": 0.00083, "stretch": 0.05, "splitting": 0.12, "unevenness": 0.2, "closing": 1.0 },
+        "spruce": { "source": "Ring: PMC9024210", "radius": 0.18, "ring": 0.00178, "years": 8.0, "laid": 0.0005, "stretch": 0.12, "splitting": 0.06, "unevenness": 0.15, "closing": 1.0 },
+        "birch": { "source": "Ring: mean of sites, GenTree, PMC6940356. Closing: under half that of elm, maple and pin oak, Neely 1988, Journal of Arboriculture 14(10)", "radius": 0.138, "ring": 0.0026, "laid": 0.0011, "years": 30.0, "stretch": 0.1, "splitting": 0.12, "unevenness": 0.12, "closing": 0.6 },
+        "beech": { "source": "Ring: PMC9024210. One periderm serves the life of the tree, ModelBark 2024", "radius": 0.2, "ring": 0.0018, "splitting": 10.0, "closing": 1.0 },
+        "cherry": { "source": "Ring: canopy trees, University of New Hampshire Rep9890", "radius": 0.16, "ring": 0.0013, "years": 61.0, "laid": 0.0009, "stretch": 0.68, "splitting": 0.09, "unevenness": 0.2, "closing": 1.0 },
+        "plane": { "radius": 0.3, "ring": 0.004, "splitting": 0.35, "unevenness": 0.1, "years": 20.0, "laid": 0.0011, "stretch": 0.15, "closing": 0.6, "source": "Closing: sycamore among the three slowest of ten species, Neely 1988, Journal of Arboriculture 14(10)" },
+        "cork_oak": { "source": "Cork laid: years of 1 to 3 mm, PMC11396231", "radius": 0.2, "ring": 0.003, "years": 17.7, "laid": 0.0022, "stretch": 0.03, "splitting": 0.04, "unevenness": 0.15, "closing": 1.35 },
+        "redwood": { "source": "Depth: mean bark of 36 mm over 571 trees, Sequoia sempervirens, UC eScholarship qt9kk176tx", "radius": 0.6, "ring": 0.003, "years": 57.0, "laid": 0.00074, "stretch": 0.05, "splitting": 0.05, "unevenness": 0.15, "closing": 1.0 },
+        "gum": { "radius": 0.3, "ring": 0.005, "splitting": 10.0, "closing": 1.0 },
+        "tropical": { "radius": 0.2, "ring": 0.004, "years": 10.9, "laid": 0.0014, "stretch": 0.05, "splitting": 0.03, "unevenness": 0.15, "closing": 1.35 },
+        "palm": { "radius": 0.15, "splitting": 10.0 }
     },
     "material_bark_scales": {
         "oak": {
@@ -325,7 +411,6 @@
             "shedding": { "amplitude": 0.0032, "wavelength": 0.013, "hinge": 0.024, "persistence": 0.03, "cuspation": 0.3, "roughness": 0.6, "octaves": 4 },
             "steepness": 1.5,
             "interval": 4.0,
-            "turning": 2.0,
             "unevenness": 0.6
         },
         "pine": {
@@ -336,19 +421,7 @@
             "curl": 0.0004,
             "curl_reach": 0.003,
             "interval": 3.0,
-            "turning": 1.6,
             "unevenness": 1.0
-        },
-        "birch": {
-            "rhythm": { "thickness": 0.0001, "variation": 0.4, "correlation": 0.2, "extent": 200.0, "doublings": 1 },
-            "shade": { "contrast": 0.1, "coherence": 0.2 },
-            "shedding": { "amplitude": 0.0003, "wavelength": 0.14, "hinge": 0.03, "persistence": 0.05, "cuspation": 0.3, "roughness": 0.45, "calm": 0.55, "octaves": 3 },
-            "steepness": 1.0,
-            "curl": 0.0018,
-            "curl_reach": 0.0035,
-            "interval": 2.0,
-            "turning": 3.0,
-            "unevenness": 0.5
         },
         "cork_oak": {
             "source": "Years of 1 to 3 mm: cork facades review, PMC11396231",
@@ -357,7 +430,6 @@
             "shedding": { "amplitude": 0.0025, "wavelength": 0.03, "hinge": 0.05, "persistence": 0.04, "cuspation": 0.2, "roughness": 0.5, "octaves": 3 },
             "steepness": 1.5,
             "interval": 10.0,
-            "turning": 3.0,
             "unevenness": 0.8
         },
         "smooth": { "shedding": { "amplitude": 0.0012, "wavelength": 0.16, "hinge": 0.1, "persistence": 0.2, "roughness": 0.4, "octaves": 3 } },
@@ -370,268 +442,183 @@
             "curl": 0.0025,
             "curl_reach": 0.004,
             "interval": 1.0,
-            "turning": 0.8,
             "unevenness": 0.9
-        },
-        "cherry": {
-            "rhythm": { "thickness": 0.00015, "variation": 0.4, "correlation": 0.2, "extent": 200.0, "doublings": 1 },
-            "shade": { "contrast": 0.08, "coherence": 0.2 },
-            "shedding": { "amplitude": 0.0002, "wavelength": 0.25, "hinge": 0.04, "persistence": 0.05, "cuspation": 0.2, "roughness": 0.45, "calm": 0.75, "octaves": 3 },
-            "steepness": 1.5,
-            "curl": 0.0015,
-            "curl_reach": 0.004,
-            "interval": 6.0,
-            "turning": 3.0,
-            "unevenness": 0.6
-        },
-        "plane": {
-            "rhythm": { "thickness": 0.0011, "variation": 0.5, "correlation": 0.2, "extent": 80.0, "pinching": 0.6, "doublings": 2 },
-            "shade": { "contrast": 0.12, "coherence": 0.2 },
-            "shedding": { "amplitude": 0.0012, "wavelength": 0.08, "hinge": 0.11, "persistence": 0.03, "cuspation": 0.5, "roughness": 0.45, "octaves": 3 },
-            "steepness": 1.6,
-            "fallen": 0.003,
-            "curl": 0.0006,
-            "curl_reach": 0.004,
-            "interval": 2.0,
-            "turning": 0.9,
-            "unevenness": 1.3
         },
         "spruce": {
             "rhythm": { "thickness": 0.0006, "variation": 0.7, "correlation": 0.2, "extent": 40.0, "pinching": 0.8, "doublings": 2 },
             "shade": { "contrast": 0.12, "coherence": 0.2 },
             "shedding": { "amplitude": 0.0008, "wavelength": 0.03, "hinge": 0.04, "persistence": 0.03, "cuspation": 0.4, "roughness": 0.5, "octaves": 3 },
             "steepness": 1.5,
-            "fallen": 0.0018,
             "curl": 0.0008,
             "curl_reach": 0.003,
             "interval": 3.0,
-            "turning": 1.5,
             "unevenness": 1.0
         },
-        "gum": {
-            "rhythm": { "thickness": 0.0009, "variation": 0.4, "correlation": 0.2, "extent": 200.0, "pinching": 0.4, "doublings": 1 },
-            "shade": { "contrast": 0.08, "coherence": 0.2 },
-            "shedding": { "amplitude": 0.0008, "wavelength": 0.18, "hinge": 0.6, "persistence": 0.05, "cuspation": 0.3, "roughness": 0.4, "octaves": 3 },
-            "steepness": 1.5,
-            "fallen": 0.002,
-            "curl": 0.003,
-            "curl_reach": 0.008,
-            "interval": 1.0,
-            "turning": 0.5,
-            "unevenness": 0.9
+        "plane": {
+            "rhythm": { "thickness": 0.0011, "variation": 0.5, "correlation": 0.2, "extent": 80.0, "pinching": 0.6, "doublings": 2 },
+            "shade": { "contrast": 0.12, "coherence": 0.2 },
+            "shedding": { "amplitude": 0.0012, "wavelength": 0.08, "hinge": 0.11, "persistence": 0.03, "cuspation": 0.5, "roughness": 0.45, "octaves": 3 },
+            "steepness": 1.6,
+            "curl": 0.0006,
+            "curl_reach": 0.004,
+            "interval": 2.0,
+            "unevenness": 1.3
+        },
+        "papery": { "shedding": { "amplitude": 0.0003, "wavelength": 0.16, "hinge": 0.05, "persistence": 0.05, "roughness": 0.4, "octaves": 3 } },
+        "birch_plates": { "base": "oak", "rhythm": { "thickness": 0.0022 }, "shedding": { "amplitude": 0.0026, "wavelength": 0.02, "hinge": 0.03 }, "steepness": 1.8, "interval": 6.0 }
+    },
+    "material_bark_plates": {
+        "birch_paper": { "source": "Authored, no measurement found", "size": [0.035, 0.16], "least": 0.35, "raggedness": 0.3, "thickness": 0.0002, "interval": 5.0, "season": 1.0, "since": 0.4, "curl": 0.004, "curl_reach": 0.006 },
+        "cherry_strips": { "source": "Authored, no measurement found", "size": [0.03, 0.3], "least": 0.3, "raggedness": 0.25, "thickness": 0.00025, "interval": 9.0, "season": 1.0, "since": 0.5, "curl": 0.003, "curl_reach": 0.006 },
+        "plane": { "source": "Size: flakes 30 to 65 mm wide on Poly Haven bark_platanus, plates of the crown authored larger", "size": [0.13, 0.085], "least": 0.3, "raggedness": 0.2, "thickness": 0.0016, "interval": 2.2, "season": 1.0, "since": 0.5, "curl": 0.0012, "curl_reach": 0.006 },
+        "gum": { "source": "Authored, no measurement found", "size": [0.75, 0.17], "least": 0.35, "raggedness": 0.18, "thickness": 0.0016, "interval": 1.6, "season": 1.0, "since": 0.4, "curl": 0.006, "curl_reach": 0.012 }
+    },
+    "material_bark_face": {
+        "oak": {
+            "source": "Relief 26.5 mm and furrows 3 to 7 mm wide: Poly Haven bark_brown_02. Fresh color: mean of Quercus robur, Juola 2022",
+            "skin": "bark_oak",
+            "fresh": { "color": [0.193, 0.151, 0.102], "roughness": 0.9 },
+            "turned": { "color": [0.21, 0.169, 0.121], "roughness": 0.91 },
+            "turning": 2.0,
+            "scales": "oak"
+        },
+        "ash": { "base": "oak", "source": "Fresh color: mean of Fraxinus excelsior, Juola 2022", "skin": "bark_ash", "fresh": { "color": [0.281, 0.221, 0.156], "roughness": 0.9 }, "turned": { "color": [0.32, 0.26, 0.187], "roughness": 0.9 } },
+        "pine": { "source": "Relief 19 mm and fresh color: Poly Haven pine_bark, its reddest hundredth", "skin": "bark_pine", "fresh": { "color": [0.262, 0.074, 0.022], "roughness": 0.7 }, "turned": { "color": [0.215, 0.105, 0.055], "roughness": 0.78 }, "turning": 1.6, "scales": "pine" },
+        "pine_crown": { "source": "Fresh color: palest of six view angles of Pinus sylvestris, Juola 2020", "skin": "bark_pine_crown", "fresh": { "color": [0.429, 0.292, 0.2], "roughness": 0.45 }, "turned": { "color": [0.34, 0.21, 0.13], "roughness": 0.5 }, "turning": 0.8, "scales": "pine_crown" },
+        "spruce": { "source": "Fresh color: palest tenth of Picea abies, Juola 2022", "skin": "bark_spruce", "fresh": { "color": [0.228, 0.184, 0.112], "roughness": 0.75 }, "turned": { "color": [0.19, 0.15, 0.09], "roughness": 0.8 }, "turning": 1.5, "scales": "spruce" },
+        "cork_oak": { "source": "Relief: cork of 6 to 46 mm, Forest Ecology and Management 2018, S0378112718310181", "skin": "bark_cork", "fresh": { "color": [0.266, 0.151, 0.081], "roughness": 0.9 }, "turned": { "color": [0.24, 0.165, 0.11], "roughness": 0.92 }, "turning": 3.0, "scales": "cork_oak" },
+        "redwood": { "source": "Fresh color: reddest tenth of Poly Haven metasequoia_bark", "skin": "bark_redwood", "fresh": { "color": [0.118, 0.05, 0.022], "roughness": 0.9 }, "turned": { "color": [0.1, 0.046, 0.021], "roughness": 0.92 } },
+        "tropical": { "base": "oak", "source": "Fresh color: cracks of the scan", "skin": "bark_tropical", "fresh": { "color": [0.24, 0.075, 0.018], "roughness": 0.9 }, "turned": { "color": [0.14, 0.062, 0.02], "roughness": 0.9 } },
+        "beech": { "skin": "bark_beech", "fresh": { "color": [0.168, 0.15, 0.126], "roughness": 0.78 }, "turned": { "color": [0.168, 0.15, 0.126], "roughness": 0.78 }, "turning": 0.0, "scales": "smooth" },
+        "palm": { "source": "Fresh color: pale fifth of Poly Haven palm_bark", "skin": "bark_palm", "fresh": { "color": [0.168, 0.15, 0.126], "roughness": 0.78 }, "turned": { "color": [0.168, 0.15, 0.126], "roughness": 0.78 }, "turning": 0.0, "scales": "smooth" },
+        "royal_palm": { "base": "palm", "source": "Color: middle fifth of Poly Haven palm_tree_bark", "skin": { "body": { "color": [0.34, 0.282, 0.222] } } },
+        "fern": { "source": "Roots of Cyathea arborea run down the stem", "skin": "bark_fern", "fresh": { "color": [0.168, 0.15, 0.126], "roughness": 0.78 }, "turned": { "color": [0.12, 0.105, 0.085], "roughness": 0.85 }, "turning": 0.0, "scales": "roots" },
+        "grey": { "base": "beech", "source": "Authored, no measurement found: the grey bark of young oak, ash and spruce", "skin": { "body": { "color": [0.19, 0.175, 0.14] } }, "fresh": { "color": [0.19, 0.175, 0.14], "roughness": 0.75 }, "turned": { "color": [0.19, 0.175, 0.14], "roughness": 0.78 } },
+        "birch": { "source": "Fresh color: palest tenth of Betula pendula, Juola 2020", "skin": "bark_birch", "fresh": { "color": [0.515, 0.44, 0.33], "roughness": 0.45 }, "turned": { "color": [0.485, 0.41, 0.305], "roughness": 0.52 }, "turning": 3.0, "scales": "papery", "plates": "birch_paper" },
+        "birch_plates": {
+            "source": "Authored, no measurement found: black plates darker than the darkest of 20 stems of Betula pendula, Juola 2022",
+            "skin": "bark_birch_plates",
+            "fresh": { "color": [0.13, 0.085, 0.055], "roughness": 0.9 },
+            "turned": { "color": [0.08, 0.062, 0.045], "roughness": 0.93 },
+            "turning": 3.0,
+            "scales": "birch_plates"
+        },
+        "cherry": {
+            "source": "Fresh color: between the ground and the corky splits of Poly Haven sakura_bark",
+            "skin": "bark_cherry",
+            "fresh": { "color": [0.215, 0.13, 0.082], "roughness": 0.35 },
+            "turned": { "color": [0.2, 0.135, 0.092], "roughness": 0.45 },
+            "turning": 3.0,
+            "scales": "papery",
+            "plates": "cherry_strips"
+        },
+        "cherry_plates": { "source": "Color: reddest hundredth of Poly Haven sakura_bark, darkened by age", "base": "birch_plates", "skin": "cork_cherry", "fresh": { "color": [0.241, 0.125, 0.07], "roughness": 0.9 }, "turned": { "color": [0.2, 0.12, 0.075], "roughness": 0.92 } },
+        "plane": {
+            "source": "Fresh and turned colors estimated from pale green and cream patches under grey plates, Esper 2023. Flakes: Poly Haven bark_platanus",
+            "skin": "bark_plane",
+            "fresh": { "color": [0.52, 0.46, 0.29], "roughness": 0.5 },
+            "turned": { "color": [0.25, 0.245, 0.125], "roughness": 0.6 },
+            "turning": 0.9,
+            "scales": "papery",
+            "plates": "plane"
+        },
+        "plane_trunk": { "source": "Color and flakes: Poly Haven bark_platanus, its palest tenth fresh", "skin": "bark_plane", "fresh": { "color": [0.187, 0.136, 0.101], "roughness": 0.75 }, "turned": { "color": [0.155, 0.111, 0.08], "roughness": 0.8 }, "turning": 0.9, "scales": "plane" },
+        "gum": { "source": "Fresh color: palest tenth of Poly Haven bark_bluegum", "skin": "bark_gum", "fresh": { "color": [0.201, 0.15, 0.108], "roughness": 0.45 }, "turned": { "color": [0.15, 0.108, 0.077], "roughness": 0.55 }, "turning": 0.5, "scales": "papery", "plates": "gum" },
+        "cork_mother": {
+            "source": "Orange to red-brown on the day and darker over the next months: evertreen.com, hellergarden.com. The values are authored",
+            "skin": "cork_mother",
+            "fresh": { "color": [0.46, 0.2, 0.075], "roughness": 0.62 },
+            "turned": { "color": [0.17, 0.062, 0.03], "roughness": 0.78 },
+            "turning": 0.7
         }
     },
     "material_bark_rings": {
-        "palm": { "source": "Leaf scars ring the stem 10 to 60 mm apart: read off Poly Haven palm_bark", "rhythm": { "thickness": 0.04, "variation": 0.7, "correlation": 0.2, "extent": 14.0, "pinching": 0.5, "doublings": 2, "seed": 1 }, "width": 0.0035, "rise": -0.0014, "torn": 0.55 },
-        "royal_palm": { "source": "Leaf scars 80 to 130 mm apart: read off Poly Haven palm_tree_bark", "rhythm": { "thickness": 0.11, "variation": 0.3, "correlation": 0.2, "extent": 10.0, "pinching": 0.3, "doublings": 1, "seed": 2 }, "width": 0.006, "rise": 0.0016, "torn": 0.7 },
-        "cherry": { "source": "Bands 70 to 520 mm apart and about 20 mm wide: read off Poly Haven sakura_bark", "rhythm": { "thickness": 0.21, "variation": 0.8, "correlation": 0.2, "extent": 12.0, "pinching": 0.1, "doublings": 2, "seed": 3 }, "width": 0.01, "rise": 0.0012, "torn": 0.35, "gathering": 0.35 }
+        "palm": { "source": "Leaf scars ring the stem 10 to 60 mm apart: read off Poly Haven palm_bark", "rhythm": { "thickness": 0.04, "variation": 0.7, "correlation": 0.2, "extent": 14.0, "pinching": 0.5, "doublings": 2, "seed": 1 }, "width": 0.006, "rise": -0.0014, "torn": 0.55 },
+        "royal_palm": { "source": "Leaf scars 80 to 130 mm apart: read off Poly Haven palm_tree_bark", "rhythm": { "thickness": 0.11, "variation": 0.3, "correlation": 0.2, "extent": 10.0, "pinching": 0.3, "doublings": 1, "seed": 2 }, "width": 0.0106, "rise": 0.0016, "torn": 0.7 },
+        "cherry": { "source": "Bands 70 to 520 mm apart and about 20 mm wide: read off Poly Haven sakura_bark", "rhythm": { "thickness": 0.21, "variation": 0.8, "correlation": 0.2, "extent": 12.0, "pinching": 0.1, "doublings": 2, "seed": 3 }, "width": 0.02, "rise": 0.0012, "torn": 0.35, "gathering": 0.35 }
     },
     "material_branch_scars": {
-        "eyes": { "spacing": 0.45, "share": 0.5, "size": 0.035, "spread": 0.6, "collar": 0.12, "flow": 1.0, "brow": 3.0, "droop": 1.15 },
-        "chevrons": { "spacing": 0.3, "share": 0.6, "size": 0.022, "spread": 0.6, "collar": 0.18, "flow": 1.0, "brow": 2.6, "droop": 0.95 },
-        "knobs": { "spacing": 0.9, "share": 0.5, "size": 0.06, "spread": 0.6, "collar": 0.35, "flow": 1.0 }
+        "eyes": { "spacing": 0.45, "share": 0.5, "size": 0.035, "spread": 0.6, "years": 45.0, "lip": 0.24, "flow": 1.0, "brow": 3.0, "droop": 1.15 },
+        "chevrons": { "spacing": 0.3, "share": 0.6, "size": 0.022, "spread": 0.6, "years": 35.0, "lip": 0.36, "flow": 1.0, "brow": 2.6, "droop": 0.95 },
+        "knobs": { "spacing": 0.9, "share": 0.5, "size": 0.06, "spread": 0.6, "years": 50.0, "lip": 0.7, "flow": 1.0 }
     },
+    "material_bark_wound": {
+        "heart": { "drawing": "heart", "size": [0.12, 0.12], "years": 18.0, "depth": 0.004, "lip": 0.5, "crust": 0.9 },
+        "pruning": { "size": [0.16, 0.12], "years": 14.0, "depth": 0.02, "bared": 1.0, "lip": 0.5, "crust": 0.35 },
+        "blaze": { "size": [0.22, 0.09], "years": 1.0, "depth": 0.012, "bared": 1.0, "lip": 0.3, "crust": 0.2 },
+        "frost_rib": { "source": "Authored: a split that opened each winter and healed each summer", "size": [2.4, 0.02], "years": 25.0, "depth": 0.02, "bared": 1.0, "lip": 1.6, "crust": 0.6 }
+    },
+    "material_bark_stripping": { "two_years": { "source": "Authored, no measurement found", "mother": "cork_mother", "height": 1.9, "years": 2.0, "wander": 0.015 } },
+    "material_bark_damp": { "north_side": { "source": "Authored, no measurement found", "share": 0.75, "height": 3.0 } },
+    "material_growth": { "bark_algae": { "source": "Authored: green algae held to the damp side of a trunk", "base": "algae", "fronts": { "preference": { "moisture": 4.5, "shade": 0.5, "runoff": 0.5, "pit": 0.5 }, "sites": { "speed": 0.0012, "delay": 10.0 }, "drift": [0.0, 0.004] }, "age": 9.0 } },
     "material_climbers": { "ivy": { "stems": "ivy_stems", "color": [0.15, 0.11, 0.075], "roughness": 0.85, "variety": 0.25 } },
     "material_bark": {
         "oak": {
-            "source": "Relief 26.5 mm and furrows 3 to 7 mm wide: Poly Haven bark_brown_02. Fresh color: mean of Quercus robur, Juola 2022",
+            "source": "Relief 26.5 mm and furrows 3 to 7 mm wide: Poly Haven bark_brown_02",
             "girth": "oak",
-            "skin": "bark_oak",
+            "smooth": "grey",
+            "rough": "oak",
             "cork": "cork_oak",
-            "fresh": { "color": [0.193, 0.151, 0.102], "roughness": 0.9 },
-            "turned": { "color": [0.21, 0.169, 0.121], "roughness": 0.91 },
+            "wood": "dead_wood",
             "furrows": "ridged",
-            "scales": "oak",
+            "furrow": "furrow_ridged",
+            "scars": "eyes",
             "heading": 1.5708,
-            "crown": 0.008,
+            "lasting": 6.0,
             "reach": 0.009,
             "variety": 0.1,
             "seed": 71
         },
         "oak_mossy": { "base": "oak", "growth": "moss" },
         "oak_ivy": { "base": "oak", "growth": "algae", "climbers": "ivy", "seed": 78 },
-        "ash": {
-            "base": "oak",
-            "source": "Fresh color: mean of Fraxinus excelsior, Juola 2022",
-            "girth": "ash",
-            "skin": "bark_ash",
-            "cork": "cork_ash",
-            "fresh": { "color": [0.281, 0.221, 0.156], "roughness": 0.9 },
-            "turned": { "color": [0.32, 0.26, 0.187], "roughness": 0.9 },
-            "furrows": { "base": "ridged", "across": 0.035, "along": 0.13, "turn": 0.22, "seed": 60 },
-            "crown": 0.004,
-            "reach": 0.007,
-            "growth": "lichen",
-            "seed": 79
+        "ash": { "base": "oak", "girth": "ash", "rough": "ash", "cork": "cork_ash", "furrows": { "base": "ridged", "across": 0.035, "along": 0.13, "turn": 0.22, "seed": 60 }, "reach": 0.007, "growth": "lichen", "seed": 79 },
+        "pine": { "source": "Relief 19 mm: Poly Haven pine_bark", "girth": "pine", "smooth": "pine_crown", "rough": "pine", "cork": "cork_pine", "wood": "dead_wood", "furrows": "plated", "furrow": "furrow_plated", "heading": 1.5708, "lasting": 5.0, "reach": 0.03, "variety": 0.12, "seed": 72 },
+        "pine_crown": { "base": "pine", "source": "Ring: young trees, PMC4267932", "girth": { "radius": 0.06, "ring": 0.0033 }, "scars": "eyes", "seed": 80 },
+        "pine_tree": { "base": "pine", "source": "Orange paper of the crown over grey plates, one stem 18 m high", "girth": { "taper": 0.011, "foot": 18.0 }, "scars": "eyes", "seed": 88 },
+        "spruce": { "girth": "spruce", "smooth": "grey", "rough": "spruce", "cork": "cork_spruce", "wood": "dead_wood", "furrows": "shields", "furrow": "furrow_shallow", "motion": { "rise": 0.0008, "curl": 0.0006, "curl_reach": 0.004 }, "heading": 1.5708, "lasting": 6.0, "variety": 0.15, "seed": 81 },
+        "birch": { "girth": "birch", "smooth": "birch", "rough": "birch_plates", "cork": "cork_birch", "wood": "dead_wood", "lenticels": "lenticels_birch", "furrows": "diamond", "furrow": "furrow_diamond", "scars": "chevrons", "heading": 1.5708, "lasting": 14.0, "reach": 0.008, "variety": 0.1, "seed": 73 },
+        "birch_tree": {
+            "base": "birch",
+            "source": "One old stem 11 m high: black plates over the lowest meter, slits in white paper to about 3 m, smooth above, wet and green on its north side",
+            "girth": { "radius": 0.17, "taper": 0.0152, "foot": 11.0 },
+            "wounds": [
+                { "base": "heart", "place": [0.3, 9.3] },
+                { "base": "pruning", "place": [0.72, 8.4] },
+                { "base": "pruning", "place": [0.55, 6.5], "size": [0.09, 0.07], "years": 26.0 }
+            ],
+            "damp": "north_side",
+            "growth": "bark_algae",
+            "seed": 89
         },
-        "pine": {
-            "source": "Relief 19 mm and fresh color: Poly Haven pine_bark, its reddest hundredth",
-            "girth": "pine",
-            "skin": "bark_pine",
-            "cork": "cork_pine",
-            "fresh": { "color": [0.262, 0.074, 0.022], "roughness": 0.7 },
-            "turned": { "color": [0.215, 0.105, 0.055], "roughness": 0.78 },
-            "furrows": "plated",
-            "scales": "pine",
-            "heading": 1.5708,
-            "crown": 0.0012,
-            "reach": 0.03,
-            "variety": 0.12,
-            "seed": 72
-        },
-        "pine_crown": {
-            "source": "Fresh color: palest of six view angles of Pinus sylvestris, Juola 2020",
-            "girth": "pine_crown",
-            "skin": "bark_pine_crown",
-            "cork": "cork_pine",
-            "fresh": { "color": [0.429, 0.292, 0.2], "roughness": 0.45 },
-            "turned": { "color": [0.34, 0.21, 0.13], "roughness": 0.5 },
-            "scales": "pine_crown",
-            "scars": "eyes",
-            "heading": 1.5708,
-            "seed": 80
-        },
-        "spruce": {
-            "source": "Fresh color: palest tenth of Picea abies, Juola 2022",
-            "girth": "spruce",
-            "skin": "bark_spruce",
-            "cork": "cork_spruce",
-            "fresh": { "color": [0.228, 0.184, 0.112], "roughness": 0.75 },
-            "turned": { "color": [0.19, 0.15, 0.09], "roughness": 0.8 },
-            "furrows": "shields",
-            "scales": "spruce",
-            "heading": 1.5708,
-            "variety": 0.15,
-            "seed": 81
-        },
-        "birch": {
-            "source": "Fresh color: palest tenth of Betula pendula, Juola 2020",
-            "girth": "birch",
-            "skin": "bark_birch",
-            "cork": "cork_birch",
-            "fresh": { "color": [0.515, 0.44, 0.33], "roughness": 0.45 },
-            "turned": { "color": [0.485, 0.41, 0.305], "roughness": 0.52 },
-            "lenticels": "lenticels_birch",
-            "furrows": "diamond",
-            "scales": "birch",
-            "scars": "chevrons",
-            "heading": 1.5708,
-            "crown": 0.0008,
-            "reach": 0.008,
-            "seed": 73
-        },
-        "beech": { "girth": "beech", "skin": "bark_beech", "cork": "cork_beech", "fresh": { "color": [0.168, 0.15, 0.126], "roughness": 0.78 }, "turned": { "color": [0.168, 0.15, 0.126], "roughness": 0.78 }, "lenticels": "lenticels_beech", "scales": "smooth", "scars": "eyes", "heading": 1.5708, "seed": 74 },
-        "cherry": {
-            "source": "Fresh color: between the ground and the corky splits of Poly Haven sakura_bark",
-            "girth": "cherry",
-            "skin": "bark_cherry",
-            "cork": "cork_cherry",
-            "fresh": { "color": [0.215, 0.13, 0.082], "roughness": 0.35 },
-            "turned": { "color": [0.2, 0.135, 0.092], "roughness": 0.45 },
-            "lenticels": "lenticels_cherry",
-            "furrows": "corky_splits",
-            "scales": "cherry",
-            "rings": "cherry",
-            "scars": "knobs",
-            "heading": 1.5708,
-            "crown": 0.0004,
-            "reach": 0.004,
-            "seed": 82
-        },
-        "plane": {
-            "source": "Fresh and turned colors estimated from pale green and cream patches under grey plates, Esper 2023. Flakes: Poly Haven bark_platanus",
-            "girth": "plane",
-            "skin": "bark_plane",
-            "cork": "cork_plane",
-            "fresh": { "color": [0.52, 0.46, 0.29], "roughness": 0.5 },
-            "turned": { "color": [0.25, 0.245, 0.125], "roughness": 0.6 },
-            "furrows": "flakes",
-            "scales": "plane",
-            "scars": "eyes",
-            "heading": 1.5708,
-            "variety": 0.1,
-            "seed": 83
-        },
-        "plane_trunk": {
-            "base": "plane",
-            "source": "Color and flakes: Poly Haven bark_platanus, its palest tenth fresh",
-            "fresh": { "color": [0.187, 0.136, 0.101], "roughness": 0.75 },
-            "turned": { "color": [0.155, 0.111, 0.08], "roughness": 0.8 },
-            "scales": { "interval": 8.0 },
-            "girth": { "years": 20.0 },
-            "seed": 84
-        },
+        "birch_foot": { "base": "birch", "source": "The lowest meter of an old stem, its black plates giving way to paper", "girth": { "radius": 0.17, "taper": 0.0152, "foot": 1.0 }, "seed": 90 },
+        "birch_carved": { "base": "birch", "girth": { "radius": 0.115 }, "wounds": [{ "base": "heart", "place": [0.15, 0.15] }], "seed": 91 },
+        "beech": { "girth": "beech", "smooth": "beech", "cork": "cork_beech", "wood": "dead_wood", "lenticels": "lenticels_beech", "scars": "eyes", "heading": 1.5708, "seed": 74 },
+        "beech_carved": { "base": "beech", "wounds": [{ "base": "heart", "place": [0.15, 0.15], "years": 30.0, "crust": 0.5 }], "seed": 92 },
+        "cherry": { "girth": "cherry", "smooth": "cherry", "rough": "cherry_plates", "cork": "cork_cherry", "wood": "dead_wood", "lenticels": "lenticels_cherry", "furrows": "corky_splits", "furrow": "furrow_ridged", "rings": "cherry", "scars": "knobs", "heading": 1.5708, "lasting": 90.0, "reach": 0.004, "seed": 82 },
+        "plane": { "girth": "plane", "smooth": "plane", "rough": "plane_trunk", "cork": "cork_plane", "wood": "dead_wood", "furrows": "flakes", "furrow": "furrow_shallow", "scars": "eyes", "heading": 1.5708, "lasting": 3.0, "variety": 0.1, "seed": 83 },
+        "plane_shed": { "base": "plane", "source": "A month after the summer fall", "smooth": { "plates": { "since": 0.083 } }, "seed": 93 },
+        "plane_trunk": { "base": "plane", "girth": { "splitting": 0.12 }, "seed": 84 },
         "cork_oak": {
             "source": "Relief: cork of 6 to 46 mm, Forest Ecology and Management 2018, S0378112718310181",
             "girth": "cork_oak",
-            "skin": "bark_cork",
+            "smooth": "grey",
+            "rough": "cork_oak",
             "cork": "cork_natural",
-            "fresh": { "color": [0.266, 0.151, 0.081], "roughness": 0.9 },
-            "turned": { "color": [0.24, 0.165, 0.11], "roughness": 0.92 },
+            "wood": "dead_wood",
             "furrows": "corky",
-            "scales": "cork_oak",
+            "furrow": "furrow_corky",
             "heading": 1.5708,
-            "crown": 0.012,
+            "lasting": 5.0,
             "reach": 0.016,
             "variety": 0.1,
             "seed": 75
         },
-        "redwood": {
-            "source": "Fresh color: reddest tenth of Poly Haven metasequoia_bark",
-            "girth": "redwood",
-            "skin": "bark_redwood",
-            "cork": "cork_redwood",
-            "fresh": { "color": [0.118, 0.05, 0.022], "roughness": 0.9 },
-            "turned": { "color": [0.1, 0.046, 0.021], "roughness": 0.92 },
-            "furrows": "stringy",
-            "strings": "bark_strings",
-            "heading": 1.5708,
-            "crown": 0.012,
-            "reach": 0.02,
-            "growth": "lichen",
-            "seed": 85
-        },
-        "gum": {
-            "source": "Fresh color: palest tenth of Poly Haven bark_bluegum",
-            "girth": "gum",
-            "skin": "bark_gum",
-            "cork": "cork_plane",
-            "fresh": { "color": [0.201, 0.15, 0.108], "roughness": 0.45 },
-            "turned": { "color": [0.15, 0.108, 0.077], "roughness": 0.55 },
-            "furrows": "ribbons",
-            "scales": "gum",
-            "scars": "knobs",
-            "heading": 1.5708,
-            "variety": 0.12,
-            "seed": 86
-        },
-        "palm": {
-            "girth": "palm",
-            "heading": 1.5708,
-            "source": "Fresh color: pale fifth of Poly Haven palm_bark",
-            "skin": "bark_palm",
-            "cork": "cork_beech",
-            "fresh": { "color": [0.168, 0.15, 0.126], "roughness": 0.78 },
-            "turned": { "color": [0.168, 0.15, 0.126], "roughness": 0.78 },
-            "scales": "smooth",
-            "rings": "palm",
-            "growth": "lichen",
-            "seed": 76
-        },
-        "royal_palm": { "base": "palm", "source": "Color: middle fifth of Poly Haven palm_tree_bark", "skin": { "body": { "color": [0.34, 0.282, 0.222] } }, "rings": "royal_palm", "seed": 87 },
-        "fern": {
-            "girth": "palm",
-            "heading": 1.5708,
-            "source": "Roots of Cyathea arborea run down the stem",
-            "skin": "bark_fern",
-            "cork": "cork_beech",
-            "fresh": { "color": [0.168, 0.15, 0.126], "roughness": 0.78 },
-            "turned": { "color": [0.12, 0.105, 0.085], "roughness": 0.85 },
-            "scales": "roots",
-            "strings": "fern_roots",
-            "growth": "lichen",
-            "seed": 77
-        },
-        "tropical": { "base": "oak", "source": "Fresh color: cracks of the scan", "girth": "tropical", "skin": "bark_tropical", "fresh": { "color": [0.24, 0.075, 0.018], "roughness": 0.9 }, "turned": { "color": [0.14, 0.062, 0.02], "roughness": 0.9 }, "growth": "algae" }
+        "cork_oak_stripped": { "base": "cork_oak", "source": "Stripped to 1.9 m two years ago, the old cork standing above the cut", "girth": { "foot": 2.3 }, "stripping": "two_years", "seed": 94 },
+        "redwood": { "girth": "redwood", "smooth": "grey", "rough": "redwood", "cork": "cork_redwood", "wood": "dead_wood", "furrows": "stringy", "furrow": "furrow_corky", "strings": "bark_strings", "heading": 1.5708, "reach": 0.02, "growth": "lichen", "seed": 85 },
+        "gum": { "girth": "gum", "smooth": "gum", "cork": "cork_plane", "wood": "dead_wood", "scars": "knobs", "heading": 1.5708, "seed": 86 },
+        "palm": { "girth": "palm", "smooth": "palm", "cork": "cork_beech", "wood": "dead_wood", "rings": "palm", "heading": 1.5708, "growth": "lichen", "seed": 76 },
+        "royal_palm": { "base": "palm", "smooth": "royal_palm", "rings": "royal_palm", "seed": 87 },
+        "fern": { "girth": "palm", "smooth": "fern", "cork": "cork_beech", "wood": "dead_wood", "strings": "fern_roots", "heading": 1.5708, "growth": "lichen", "seed": 77 },
+        "tropical": { "base": "oak", "girth": "tropical", "rough": "tropical", "growth": "algae" }
     }
 }

@@ -6,8 +6,9 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
-#include "lighting.h"
+#include "paths.h"
 
 namespace {
 
@@ -85,6 +86,8 @@ auto sample_chart(const material_relief relief, const metal::texture2d<float, me
     const Dual<2> y = -Dual<2>::variable(centered.y, 1);
     switch (relief.form) {
     case material_form_plane:
+    case material_form_mesh:
+    case material_form_strands:
         return plane(relief, place, x, y);
     case material_form_sphere:
         return sphere(relief, place, x, y);
@@ -119,9 +122,8 @@ auto sample_chart(const material_relief relief, const metal::texture2d<float, me
     const float3 outward = safe_normalize(metal::cross(chart.down, chart.across));
     const float raised = wall && !chart.full ? -relief.thickness : height * chart.relief;
     const uint at = node.y * whole.x + node.x;
-    const float4 turn(relief.turn);
     const float open = float(!wall);
-    vertices[at] = {float3(relief.center) + rotated(turn, chart.position + raised * outward), open * rotated(turn, chart.across), open * rotated(turn, chart.down), chart.place};
+    vertices[at] = {chart.position + raised * outward, open * chart.across, open * chart.down, chart.place};
 
     const uint last = whole.x * whole.y - 1U;
     const bool cell = metal::all(node + 1U < whole);
@@ -132,4 +134,36 @@ auto sample_chart(const material_relief relief, const metal::texture2d<float, me
     const metal::array<uint, 6> back{{0U, whole.x - 1U, last + 1U - whole.x, last + 1U - whole.x, whole.x - 1U, last}};
     const uint first = 6U * (cell ? node.y * (whole.x - 1U) + node.x : (whole.x - 1U) * (whole.y - 1U));
     each(Steps<6U>(cell || at == last ? 6U : 0U), [&](const uint corner) { indices[first + corner] = absent ? at : cell ? quad[corner] : back[corner]; });
+}
+
+[[kernel]] void material_body_mesh(device material_vertex* vertices [[buffer(0)]], constant material_triangles& body [[buffer(1)]]) {
+    const uint at = grid_position().x;
+    const uint first = 3U * (body.order != nullptr ? body.order[at] : at);
+    const auto cornered = [&](const auto of) { return metal::float3x3(of(first), of(first + 1U), of(first + 2U)); };
+    const metal::float3x3 points = cornered([&](const uint corner) { return float3(body.positions[body.corners[corner]]); });
+    const float3 across = points[1] - points[0];
+    const float3 along = points[2] - points[0];
+    const float3 facing = safe_normalize(metal::cross(across, along));
+    const float3 scale(body.scale);
+    const float3 size = metal::abs(metal::cross(across * scale, along * scale));
+    const uint axis = size.z >= metal::max(size.x, size.y) ? 2U : uint(size.y > size.x);
+    const float sense = metal::copysign(1.0F, facing[axis]);
+    const auto laid = [&](const float3 point) { return axis == 2U ? float2(point.x, -sense * point.y) : float2(axis == 0U ? sense * point.y : -sense * point.x, -point.z); };
+    const auto place = [&](const uint corner) {
+        const auto stated = [&] {
+            const float2 coordinate(body.coordinates[first + corner]);
+            return float2(coordinate.x, 1.0F - coordinate.y) * float2(body.extent);
+        };
+        return body.coordinates != nullptr ? stated() : laid(points[corner] * scale);
+    };
+    const metal::float3x2 places(place(0U), place(1U), place(2U));
+    const float2 right = places[1] - places[0];
+    const float2 down = places[2] - places[0];
+    const float inverse = safe_div(1.0F, wedge(right, down));
+    const metal::float2x3 chart((across * down.y - along * right.y) * inverse, (along * right.x - across * down.x) * inverse);
+    each(Steps<3U>(), [&](const uint corner) {
+        const float3 normal = body.normals != nullptr ? safe_normalize(float3(body.normals[first + corner])) : facing;
+        const auto leveled = [&](const float3 tangent) { return tangent - metal::dot(tangent, normal) * normal; };
+        vertices[3U * at + corner] = {points[corner], leveled(chart[0]), leveled(chart[1]), places[corner]};
+    });
 }

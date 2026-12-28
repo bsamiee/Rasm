@@ -11,7 +11,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum field_reach : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_reach : uint32_t {
     field_reach_texel,
     field_reach_piece MEANING("Once for a whole piece, at its middle and over its size"),
     field_reach_element MEANING("Once for each element of a scatter, at its place"),
@@ -31,6 +31,8 @@ typedef struct field_control {
 #ifdef __METAL_VERSION__
     template <typename Knots>
     auto operator()(Field_sample followed, Knots knots, float moved = 0.0F) const -> float4;
+    template <typename Knots>
+    auto hidden(Field_sample followed, Knots knots) const -> float;
     auto store(float4 answer, thread uchar* record) const -> void;
 #endif
 } field_control;
@@ -50,6 +52,13 @@ inline auto field_control::operator()(const Field_sample followed, const Knots k
         return count == 0U ? float4(at) : answered(knots, count, response.blend, at, level.variance + metal::length_squared(level.slope) / 12.0F).level;
     };
     return lane == field_lane_each ? float4(answer(field_lane_x).x, answer(field_lane_y).y, answer(field_lane_z).z, answer(field_lane_w).w) : answer(lane);
+}
+
+template <typename Knots>
+inline auto field_control::hidden(const Field_sample followed, const Knots knots) const -> float {
+    const Dual<2> level = followed.lane(lane == field_lane_each ? field_lane_x : lane);
+    const float spread = level.variance + metal::length_squared(level.slope) / 12.0F;
+    return response.knots.count == 0U ? spread : answered(knots, response.knots.count, response.blend, level.value, spread).variance.x;
 }
 
 inline auto field_control::store(const float4 answer, thread uchar* const record) const -> void {

@@ -4,6 +4,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/motion.h"
 #include "graphics/shading/parameter.h"
+#include "motion.h"
 
 #ifndef __METAL_VERSION__
 #include "graphics/scheduling/plan.h"
@@ -16,14 +17,30 @@ extern "C" {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum history_role : uint32_t {
-    history_role_light MEANING("Linear light of this frame, as noisy as it was drawn"),
+    history_role_light MEANING("Linear light of this frame, as noisy as it was drawn. A pixel that holds no number was not drawn"),
+    history_role_reflected MEANING("Part of that light mirrored by the surface shown or a pane before it. It moves with its image, so it gathers apart from the rest"),
     history_role_depth MEANING("Depth of each pixel as its coding reads it, a depth buffer or a picture of meters"),
-    history_role_motion MEANING("Motion as its field describes it, none for a still view"),
+    history_role_motion MEANING(
+        "Motion of the surface shown, in the form the record names where the caller supplies it. Found from depth and the two cameras otherwise, and a caller can take it alone, as a "
+        "scaler reads it"),
+    history_role_identifiers MEANING("Number of the object each pixel shows, counted from 0"),
+    history_role_objects MEANING("Buffer of Object_motion, one row for each thing that moves, in the order of the numbers they cover"),
+    history_role_changes MEANING("Share of its history each pixel gives up, 1 where a material was edited or a screen shows something new. Read where motion is found here"),
     history_role_normal MEANING("Unit normal in world space, none to tell surfaces apart by distance alone"),
-    history_role_mean MEANING("Light gathered over the frames, the finished picture where no round follows"),
+    history_role_diffuse_albedo MEANING(
+        "Share of light the surface scatters. It is divided out before light gathers and multiplied back at the end, so the grain of a material stays as sharp as it was drawn"),
+    history_role_specular_albedo MEANING("Share of light the surface mirrors straight on, used as the one before"),
+    history_role_roughness MEANING("Roughness of what mirrors, none for a clear mirror"),
+    history_role_reflections MEANING("Meters along the ray from the surface shown to the image mirrored there, below 0 where a pane before it mirrors something nearer"),
+    history_role_reactive MEANING("Share of its history each pixel gives up, found with the motion for a scaler that reads both"),
+    history_role_mean MEANING("Light gathered over the frames, without the albedos supplied"),
     history_role_state MEANING("Samples, drift and deviation of the mean"),
     history_role_surface MEANING("Distance and packed normal of what each pixel shows"),
-    history_role_picture MEANING("Mean in which a short history took light from its own surface")
+    history_role_reflected_mean,
+    history_role_reflected_state,
+    history_role_antialiased MEANING("The finished picture averaged over the frames, kept where antialiasing asks for it"),
+    history_role_antialiased_state,
+    history_role_picture MEANING("The finished picture")
 } history_role;
 
 typedef struct History_filter {
@@ -39,35 +56,64 @@ typedef struct History_parameters {
 } History_parameters;
 
 typedef struct Frame_history {
-    History_parameters gathering;
-    float settled MEANING("Samples after which a pixel keeps its own light") USUAL(8.0F, 64.0F);
-    uint32_t rounds MEANING("Passes of the filter, each reaching twice as far, 0 for the mean alone");
+    metal_accumulation accumulation;
+    Frame_motion view MEANING(
+        "Cameras of this frame and the one before, and the coding of depth. Two equal cameras with no objects are a view at rest. A layer of reflections needs them beside a picture of motion");
+    motion_field motion MEANING("How a supplied picture of motion is stored");
+    float frames PARAMETER(parameter_unit_one, 1.0F, INFINITY, "Most frames a mean holds. Up to 64 it is kept in 16 bits, above that in 32") USUAL(16.0F, 64.0F);
+    float settled PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Samples after which a pixel keeps its own light") USUAL(8.0F, 64.0F);
+    uint32_t rounds PARAMETER(parameter_unit_one, 0U, 16U, "Passes in which a pixel with a short history takes light from its own surface, each reaching twice as far") USUAL(0U, 5U);
+    float antialiasing PARAMETER(
+        parameter_unit_second, 0.0F, INFINITY, "Time in which the finished picture forgets half of what it showed, for a camera moved within its pixel each frame. 0 averages nothing")
+        USUAL(0.0F, 0.2F);
 } Frame_history;
+
+typedef struct Froxel_grid {
+    metal_camera_parameters camera;
+    float reach MEANING("Meters from the eye to the end of the last slice");
+    float growth MEANING("Exponent of distance over slices. 1 keeps them even");
+} Froxel_grid;
 
 typedef struct Froxel_history {
     metal_accumulation accumulation;
-    metal_camera_parameters current;
-    metal_camera_parameters previous;
-    float reach MEANING("Meters from the eye to the end of the last slice");
-    float growth MEANING("Exponent of distance over slices. 1 keeps them even");
-    float previous_reach MEANING("Meters from the previous eye to the end of its last slice");
-    float previous_growth MEANING("Exponent of distance over the previous slices");
+    Froxel_grid current;
+    Froxel_grid previous;
 } Froxel_history;
 
 static_assert(sizeof(History_filter) == 40U && alignof(History_filter) == 4U);
 static_assert(sizeof(History_parameters) == 80U && alignof(History_parameters) == 4U);
-static_assert(sizeof(Frame_history) == 88U && alignof(Frame_history) == 4U);
+static_assert(sizeof(Frame_history) == 412U && alignof(Frame_history) == 4U);
+static_assert(__builtin_offsetof(Frame_history, motion) == 364U && __builtin_offsetof(Frame_history, frames) == 396U);
+static_assert(sizeof(Froxel_grid) == 160U && alignof(Froxel_grid) == 4U);
 static_assert(sizeof(Froxel_history) == 352U && alignof(Froxel_history) == 4U);
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+PRESET Frame_history frame_history_live = {
+    .accumulation = {.interval = 1.0F / 60.0F, .half_life = 0.5F, .response = 0.05F, .clip = 1.25F, .certainty = 3.0F, .separation = 0.02F, .turn = 0.436332F, .exposure = 1.0F},
+    .view = {},
+    .motion = frame_motion_field,
+    .frames = 64.0F,
+    .settled = 32.0F,
+    .rounds = 4U,
+    .antialiasing = 0.0F
+};
+
+PRESET Frame_history frame_history_still = {
+    .accumulation = {.interval = 1.0F / 60.0F, .half_life = INFINITY, .response = 0.05F, .clip = INFINITY, .certainty = 3.0F, .separation = 0.02F, .turn = 0.436332F, .exposure = 1.0F},
+    .view = {},
+    .motion = frame_motion_field,
+    .frames = 4096.0F,
+    .settled = 32.0F,
+    .rounds = 4U,
+    .antialiasing = 0.0F
+};
 
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#define RECONSTRUCTION_HISTORY_OPERATIONS(OPERATION) \
-    OPERATION(history_plan, size_t, (const Frame_history* _Nonnull history, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal))
-
-#define RECONSTRUCTION_DECLARATION(name, result, parameters) [[gnu::nothrow]] result reconstruction_##name parameters;
-
-RECONSTRUCTION_HISTORY_OPERATIONS(RECONSTRUCTION_DECLARATION)
+[[gnu::nothrow]] size_t reconstruction_history_plan(
+    const Frame_history* _Nonnull history, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

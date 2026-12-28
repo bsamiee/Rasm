@@ -13,7 +13,7 @@ Fields of the [surface record](../../libs/cpp/graphics/materials/texel.h) are th
 |  [05]   | Specular weight and color          | `0–1`, RGB                  | Strength and tint of a dielectric's reflection, never its width    |
 |  [06]   | Specular IOR                       | `1–5`                       | Index `n` in air reflects `((n − 1) / (n + 1))²` head-on           |
 |  [07]   | Roughness                          | `0–1`, GGX `α = r²`         | Intrinsic spread, without relief counted as slope variance         |
-|  [08]   | Haze and its spread                | `0–1`, `0–1`                | Share and width of a second lobe (polish, lacquer, gloss stone)    |
+|  [08]   | Haze color, share and roughness    | RGB, `0–1`, `0–1`           | Share of each band a second, wider lobe takes (polish, lacquer)    |
 |  [09]   | Anisotropy                         | Slope moment, 2 components  | `e (cos 2φ, sin 2φ)` along brushing, turning, fibers and grain     |
 |  [10]   | Retroreflection                    | `0–1`                       | Share returned to its source (road beads, reflective sheeting)     |
 |  [11]   | Transmission weight, color, depth  | `0–1`, RGB, meters          | Clear body reaching its color at the depth, so thickness tints     |

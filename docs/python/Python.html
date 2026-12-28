@@ -258,7 +258,11 @@ h2, h3 { break-after: avoid; }
 <ul>
 <li><a href="#071-exceptions" id="toc-071-exceptions">Exceptions</a></li>
 </ul></li>
-<li><a href="#08-concurrency" id="toc-08-concurrency"><span class="num">08</span> Concurrency</a></li>
+<li><a href="#08-concurrency" id="toc-08-concurrency"><span class="num">08</span> Concurrency</a>
+<ul>
+<li><a href="#081-results_as_they_finish" id="toc-081-results_as_they_finish">Results as they finish</a></li>
+<li><a href="#082-threads_without_a_loop" id="toc-082-threads_without_a_loop">Threads without a loop</a></li>
+</ul></li>
 <li><a href="#09-imports" id="toc-09-imports"><span class="num">09</span> Imports</a></li>
 <li><a href="#10-text" id="toc-10-text"><span class="num">10</span> Text</a></li>
 <li><a href="#11-buffers" id="toc-11-buffers"><span class="num">11</span> Buffers</a>
@@ -366,12 +370,24 @@ h2, h3 { break-after: avoid; }
 <td><code>buffer.take_bytes(count)</code></td>
 <td><code>bytes(buffer[:count])</code>, then <code>del buffer[:count]</code></td>
 </tr>
+<tr>
+<td>One coroutine per item</td>
+<td><code>await amap(f, items)</code>, <code>gather</code></td>
+<td><code>create_task</code> per item, <code>return_value</code> after the group</td>
+</tr>
+<tr>
+<td>Annotations of one class</td>
+<td><code>annotationlib.get_annotations</code></td>
+<td><code>inspect.get_annotations(&lt;class&gt;, eval_str=True)</code></td>
+</tr>
 </tbody>
 </table>
 </div>
 <ul>
 <li><code>__lazy_modules__ = (&quot;&lt;module&gt;&quot;,)</code> above the imports defers those modules on 3.15 and does nothing on 3.13, for packages both interpreters load</li>
-<li><code>MappingProxyType</code> is a view over a mapping nothing else should hold. Over a <code>dict</code> it has no hash, and it refuses to pickle</li>
+<li><code>MappingProxyType</code> is a view over a mapping nothing else should hold. Over a <code>dict</code> it has no hash, and pickle and msgspec refuse it</li>
+<li>Blender&#39;s lock holds a package to what the releases Blender bundles allow. AnyIO stays there without <code>amap</code>, <code>gather</code>, <code>as_completed</code> and <code>Future</code></li>
+<li>Look a member up in the release the member&#39;s own lock names, <code>libs/python/blender/uv.lock</code> for code Blender loads</li>
 <li><code>copy.replace</code>, type parameter defaults, <code>TypeIs</code>, <code>ReadOnly</code>, <code>ExceptionGroup</code> and <code>itertools.batched</code> are the same on both</li>
 <li>Blender&#39;s stubs declare <code>bpy.stub_internal</code>, which no running Blender holds, so <code>rna_enums</code> takes the <code>TYPE_CHECKING</code> form</li>
 <li>Release notes list the rest: <a href="https://docs.python.org/3.14/whatsnew/3.14.html">3.14</a>, <a href="https://docs.python.org/3.15/whatsnew/3.15.html">3.15</a></li>
@@ -445,6 +461,8 @@ h2, h3 { break-after: avoid; }
 <ul>
 <li>Special methods (<code>len</code>, <code>+</code>, <code>with</code>) look at the type and skip the instance</li>
 <li><code>cached_property</code> stores its value in the instance&#39;s <code>__dict__</code>, which a msgspec record has under <code>dict=True</code> alone</li>
+<li>Weak references to a msgspec record need <code>weakref=True</code> on its class, and to a slotted dataclass <code>weakref_slot=True</code></li>
+<li>Msgspec classes answer a field&#39;s name with its descriptor (<code>Stack.layers</code>). Name a field that way in place of a string, so a rename reaches it</li>
 <li><code>@cache</code> on a method keeps every instance it was called on alive. Cache a function of plain values instead</li>
 <li>Each read of a method builds a new bound object. Compare methods with <code>==</code>, and hold one weakly through <code>weakref.WeakMethod</code></li>
 <li>Defining <code>__eq__</code> sets <code>__hash__</code> to <code>None</code> unless the class defines both</li>
@@ -501,7 +519,8 @@ h2, h3 { break-after: avoid; }
 </table>
 </div>
 <ul>
-<li>Read them through <code>annotationlib.get_annotations(&lt;object&gt;, format=...)</code>. <code>typing.get_type_hints(&lt;class&gt;, include_extras=True)</code> adds inherited ones</li>
+<li>Read them through <code>annotationlib.get_annotations(&lt;object&gt;, format=...)</code> on 3.15, where the formats above exist</li>
+<li><code>typing.get_type_hints(&lt;class&gt;, include_extras=True)</code> adds inherited ones on both interpreters</li>
 <li><code>ForwardRef.evaluate(owner=&lt;class&gt;)</code> resolves a saved name once its class exists</li>
 <li><code>type</code> statements are lazy on both interpreters. <code>&lt;Alias&gt;.__value__</code> evaluates the right side, and <code>isinstance</code> refuses the alias</li>
 <li>Names in annotations must exist when msgspec, cyclopts or <code>bpy.utils.register_class</code> reads them</li>
@@ -546,6 +565,7 @@ h2, h3 { break-after: avoid; }
 <li><code>tee</code> keeps every value its slowest branch has yet to read</li>
 <li><code>StopIteration</code> raised inside a generator becomes <code>RuntimeError</code></li>
 <li>Closing a generator raises at its <code>yield</code>, so <code>finally</code> runs and later lines do not. Finish work before the last <code>yield</code></li>
+<li><code>with</code> blocks in a generator stay open while its caller runs, so <code>numpy.errstate</code> or <code>temp_override</code> in one changes the caller&#39;s code too</li>
 <li><code>@contextmanager</code> functions that catch at their <code>yield</code> and return swallow the exception</li>
 <li><code>ExitStack</code> unwinds in reverse. <code>pop_all()</code> moves its callbacks to a new stack, for a resource that outlives the function opening it</li>
 <li><code>math.fsum</code> rounds once over all terms. <code>sum</code> over floats compensates its error, and <code>reduce</code> with <code>+</code> does not</li>
@@ -562,7 +582,7 @@ h2, h3 { break-after: avoid; }
 </section>
 <section id="08-concurrency" class="level2">
 <h2><span class="num">08</span> <a href="#08-concurrency">Concurrency</a></h2>
-<p>AnyIO is the one concurrency interface here, and Ruff refuses <code>asyncio</code> and <code>concurrent.futures</code>. A task group owns its tasks: it waits for all of them, and one that raises cancels its siblings.</p>
+<p>AnyIO is the one concurrency interface of code in an event loop, and Ruff refuses <code>asyncio</code> and <code>concurrent.futures</code>. A task group owns its tasks: it waits for all of them, and one that raises cancels its siblings.</p>
 <p><code>deliver</code> fetches ahead and commits in source order. A credit covers one item from the moment it is pulled until it is committed, so at most <code>window</code> items are held whatever finishes first:</p>
 <div class="sourceCode" id="cb3"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="cf">async</span> <span class="kw">def</span> deliver[X, Y](</span>
 <span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    source: AsyncIterator[X], fetch: Callable[[X], Coroutine[<span class="bu">object</span>, <span class="bu">object</span>, Y]], commit: Callable[[Y], Awaitable[<span class="va">None</span>]], <span class="op">/</span>, <span class="op">*</span>, window: <span class="bu">int</span></span>
@@ -587,12 +607,40 @@ h2, h3 { break-after: avoid; }
 <li>AnyIO cancels a whole scope, and raises again at each <code>await</code> until the scope ends. Shield cleanup that has to await</li>
 <li><code>to_thread.run_sync</code> waits for its function even when cancelled. <code>abandon_on_cancel=True</code> returns at once and leaves the function running</li>
 <li>Tasks copy the context variables of their parent. Setting one in a child changes nothing outside it</li>
-<li><code>anyio.to_thread</code> copies context into the thread. <code>threading.Thread</code> starts with an empty one</li>
+<li><code>anyio.to_thread</code> copies context into the thread. <code>threading.Thread</code> and <code>ThreadPoolExecutor</code> start with an empty one</li>
 <li>Members run with the GIL on, so threads help while native code or I/O releases it. Python code gains from <code>to_interpreter</code> or <code>to_process</code></li>
 <li>Subinterpreters refuse msgspec and NumPy on import. Send that work to a process</li>
 <li><code>multiprocessing</code> starts by <code>fork</code> on Linux under 3.13 and by <code>forkserver</code> or <code>spawn</code> elsewhere. State the context in code Blender loads</li>
 <li>Call <code>bpy</code> from the main thread. Other threads hand their results to a timer</li>
 </ul>
+<section id="081-results_as_they_finish" class="level3">
+<h3><a href="#081-results_as_they_finish">Results as they finish</a></h3>
+<p>Async generators must not yield inside a task group or timeout of their own. A task that raises cancels the caller&#39;s code, and the program ends with a bare cancellation in place of the error. A caller that stops early leaves the group open. Open the group in an <code>@asynccontextmanager</code> that hands out its stream:</p>
+<div class="sourceCode" id="cb4"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="at">@asynccontextmanager</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="cf">async</span> <span class="kw">def</span> finished[T](steps: Iterable[Callable[[], Awaitable[T]]], <span class="op">/</span>) <span class="op">-&gt;</span> AsyncGenerator[MemoryObjectReceiveStream[T]]:</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    send, receive <span class="op">=</span> create_memory_object_stream[T]()</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">async</span> <span class="kw">def</span> run(step: Callable[[], Awaitable[T]], results: MemoryObjectSendStream[T], <span class="op">/</span>) <span class="op">-&gt;</span> <span class="va">None</span>:</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">async</span> <span class="cf">with</span> results:</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>            <span class="cf">await</span> results.send(<span class="cf">await</span> step())</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">async</span> <span class="cf">with</span> create_task_group() <span class="im">as</span> group, receive:</span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>        <span class="cf">async</span> <span class="cf">with</span> send:</span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> step <span class="kw">in</span> steps:</span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>                group.start_soon(run, step, send.clone())</span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">yield</span> receive</span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>        group.cancel()</span></code></pre></div>
+<p><code>async with finished(steps) as results</code> gives a stream <code>async for</code> reads in the order steps end. Leaving the block early cancels the rest. The generator a command returns can yield from inside that block, as <code>rasm.cli</code> closes the generator and awaits nothing between items.</p>
+</section>
+<section id="082-threads_without_a_loop" class="level3">
+<h3><a href="#082-threads_without_a_loop">Threads without a loop</a></h3>
+<p>Library functions Blender calls run in no event loop. A pure calculation there shares its rows among threads through a <code>ThreadPoolExecutor</code>, with a <code>banned-api</code> row for its file in the root <code>pyproject.toml</code>.</p>
+<ul>
+<li>Submit <code>copy_context().run</code> with the function, one copy per call. Without it the threads lose <code>numpy.errstate</code> and bound log fields</li>
+<li>Read <code>result()</code> of every future, as a failure no one reads stays silent</li>
+<li>Nothing stops a running thread. Long work checks an <code>Event</code> between its parts, or <code>anyio.from_thread.check_cancelled()</code> under a task</li>
+</ul>
+</section>
 </section>
 <section id="09-imports" class="level2">
 <h2><span class="num">09</span> <a href="#09-imports">Imports</a></h2>
@@ -621,8 +669,8 @@ h2, h3 { break-after: avoid; }
 <section id="11-buffers" class="level2">
 <h2><span class="num">11</span> <a href="#11-buffers">Buffers</a></h2>
 <p><code>bytes</code>, <code>bytearray</code>, NumPy arrays and <code>memoryview</code> share memory through the buffer protocol. A view keeps the whole of its source alive, and a <code>bytearray</code> with a view open refuses to change size.</p>
-<div class="sourceCode" id="cb4"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> weighted(encoded: Buffer, weights: NDArray[float64], <span class="op">/</span>) <span class="op">-&gt;</span> NDArray[float64]:</span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> frombuffer(encoded, dtype<span class="op">=</span>float32).reshape((<span class="op">-</span><span class="dv">1</span>, weights.size)) <span class="op">@</span> weights</span></code></pre></div>
+<div class="sourceCode" id="cb5"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> weighted(encoded: Buffer, weights: NDArray[float64], <span class="op">/</span>) <span class="op">-&gt;</span> NDArray[float64]:</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> frombuffer(encoded, dtype<span class="op">=</span>float32).reshape((<span class="op">-</span><span class="dv">1</span>, weights.size)) <span class="op">@</span> weights</span></code></pre></div>
 <p><code>frombuffer</code> and <code>reshape</code> read <code>encoded</code> in place. The matrix product adds in <code>float64</code>, the wider type, and skips the array of products that <code>(rows * weights).sum(axis=1)</code> builds.</p>
 <ul>
 <li>Slicing an array shares its memory. Indexing by a list or a mask copies, and <code>reshape</code> copies when the order in memory differs</li>
@@ -636,12 +684,39 @@ h2, h3 { break-after: avoid; }
 <section id="111-native_libraries" class="level3">
 <h3><a href="#111-native_libraries">Native libraries</a></h3>
 <p><code>ctypes</code> passes what a function&#39;s <code>argtypes</code> say, and assumes an <code>int</code> result until <code>restype</code> says otherwise.</p>
+<div class="sourceCode" id="cb6"><pre class="sourceCode python"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> Surface(Structure):</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">&quot;&quot;&quot;Object the library owns, its layout hidden.&quot;&quot;&quot;</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> library(path: Path, <span class="op">/</span>) <span class="op">-&gt;</span> CDLL:</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    image <span class="op">=</span> CDLL(path)</span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>    handle, plane <span class="op">=</span> POINTER(Surface), ndpointer(float32, ndim<span class="op">=</span><span class="dv">2</span>, flags<span class="op">=</span>(<span class="st">&quot;C_CONTIGUOUS&quot;</span>, <span class="st">&quot;WRITEABLE&quot;</span>))</span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>    image.surface_open.argtypes, image.surface_open.restype <span class="op">=</span> (c_char_p, POINTER(handle)), c_int</span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>    image.surface_read.argtypes, image.surface_read.restype <span class="op">=</span> (handle, plane, c_size_t, c_size_t), c_int</span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    image.surface_destroy.argtypes, image.surface_destroy.restype <span class="op">=</span> (handle,), <span class="va">None</span></span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> image</span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> opened(image: CDLL, path: Path, <span class="op">/</span>) <span class="op">-&gt;</span> <span class="st">&quot;Outcome[ctypes._Pointer[Surface]]&quot;</span>:</span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>    handle <span class="op">=</span> POINTER(Surface)()</span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">match</span> image.surface_open(<span class="bu">bytes</span>(path), byref(handle)):</span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">case</span> <span class="dv">0</span>:</span>
+<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a>            finalize(handle, image.surface_destroy, <span class="bu">type</span>(handle).from_buffer_copy(handle))</span>
+<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> Ok(handle)</span>
+<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a>        <span class="cf">case</span> status:</span>
+<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> Error(Fault.of(Reason.FAILED, path, status))</span></code></pre></div>
 <ul>
 <li>State <code>argtypes</code> and <code>restype</code> once, where the library is opened. A pointer returned as an <code>int</code> loses its upper half</li>
-<li>Pass <code>&lt;array&gt;.ctypes</code> for an array a call fills, C-contiguous and of the exact <code>dtype</code>. Keep a name bound to it until the call returns</li>
+<li>Give each opaque object an empty <code>Structure</code>. Its <code>POINTER</code> refuses a handle of another kind, and <code>c_void_p</code> accepts any</li>
+<li>Type a record from the layout the library&#39;s build measured, and refuse a library of another digest. Fields copied by hand go wrong silently</li>
+<li><code>ndpointer</code> refuses an array of another type, order or access. With <code>c_void_p</code> the library reads or writes past it</li>
+<li>Pass inputs through <code>numpy.require(&lt;array&gt;, float32, (&quot;C&quot;, &quot;A&quot;))</code>, which copies what does not fit, and allocate outputs with <code>numpy.empty</code></li>
+<li>Records and native objects keep no array alive whose address they hold. Keep a name bound to it until the last call that reads it</li>
 <li>Read a status code into a <code>Result</code> at the call. Release handles through a scope, or <code>weakref.finalize</code> on the object holding one</li>
-<li><code>finalize</code> keeps its arguments alive. Give it the handle, never the object it watches</li>
-<li><code>CDLL</code> releases the GIL during the call and <code>PyDLL</code> holds it</li>
+<li><code>finalize</code> keeps its arguments alive, so give it a copy of the pointer. Keep the pointer it watches while native code can reach the object</li>
+<li><code>c_char_p</code> results arrive as copied <code>bytes</code> and lose their address. Declare <code>c_void_p</code> for text the caller has to free</li>
+<li>Hold a <code>CFUNCTYPE</code> object while the library can call it, and catch everything inside. A raise is printed, and the library reads a random result</li>
+<li><code>CDLL</code> releases the GIL during the call, so threads can use one handle at once. <code>PyDLL</code> holds it</li>
 </ul>
 </section>
 </section>

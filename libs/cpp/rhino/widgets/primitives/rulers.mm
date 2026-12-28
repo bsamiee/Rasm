@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/shading/parameter.h"
 #include "primitives.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/widgets/drawing/passes.hpp"

@@ -3,12 +3,14 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <optional>
 #include <ranges>
 #include <vector>
 
-using graphics::scheduling::Timing;
+using graphics::scheduling::Kernel;
+using graphics::scheduling::Pipeline;
 
 namespace graphics::materials {
 
@@ -22,6 +24,27 @@ constexpr auto surface_share = 0.25;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto centered(const Domain& domain, Texels size) -> Window { return {.first = (domain.extent - size) / 2, .size = size}; }
+
+auto seconds_of(const Stages& stages, const Memory_plan& plan) -> double {
+    const auto& surveys = stages.surveys;
+    const auto& program = *stages.program;
+    const auto& domain = stages.recorder.domain;
+    auto& pipelines = program.library->machine->pipelines();
+    const auto count = parts_of(domain.all(), plan.part).size();
+    const auto estimate = [&](const Kernel& kernel, std::uint64_t workload, double texels) {
+        return pipelines.known(kernel).transform([&](const Pipeline& pipeline) { return pipeline.timing(workload)->read().estimate(texels); }).value_or(std::numeric_limits<double>::infinity());
+    };
+    const auto formed = [&](std::size_t surface, double texels) {
+        return std::ranges::fold_left(program.upstream[surface], estimate({.name = "material_placed"}, 0U, texels), [&](double held, std::size_t index) {
+            const auto& node = program.surfaces.nodes[index];
+            return held + estimate(stage_kernel(node.stage, !node.made.controls.empty()), stages.workloads[index], texels);
+        });
+    };
+    return std::ranges::fold_left(surveys.held, formed(program.surfaces.nodes.size(), domain.all().texels()), [&](double held, const Relief_survey& survey) {
+        const auto texels = surveys.whole(survey) ? domain.all().texels() : static_cast<double>(count) * surveys.window_over(survey, centered(domain, plan.part)).texels();
+        return held + formed(survey.source, texels);
+    });
+}
 
 }
 
@@ -69,22 +92,17 @@ auto plan_memory(const Stages& stages, double budget) -> Memory_plan {
 
 // --- [TIME]
 
-auto seconds_of(const Stages& stages, const Memory_plan& plan) -> double {
+auto cost_of(const Stages& stages, const Memory_plan& plan, Texels piece, float share) -> Plan_cost {
     const auto& surveys = stages.surveys;
-    const auto& program = *stages.program;
     const auto& domain = stages.recorder.domain;
-    auto& pipelines = program.library->machine->pipelines();
-    const auto count = parts_of(domain.all(), plan.part).size();
-    const auto estimate = [](const Timing& timing, double texels) static { return timing.read().estimate(texels); };
-    const auto formed = [&](std::size_t surface, double texels) {
-        const auto placed = pipelines.known({.name = "material_placed"}).transform([&](const auto& pipeline) { return estimate(*pipeline.timing(), texels); });
-        return std::ranges::fold_left(
-            program.upstream[surface], placed.value_or(std::numeric_limits<double>::infinity()), [&](double held, std::size_t index) { return held + estimate(*program.timings[index], texels); });
-    };
-    return std::ranges::fold_left(surveys.held, formed(program.surfaces.nodes.size(), domain.all().texels()), [&](double held, const Relief_survey& survey) {
-        const auto texels = surveys.whole(survey) ? domain.all().texels() : static_cast<double>(count) * surveys.window_over(survey, centered(domain, plan.part)).texels();
-        return held + formed(survey.source, texels);
+    const auto parts = static_cast<double>(parts_of(domain.all(), plan.part).size());
+    const auto texels = std::ranges::fold_left(surveys.held, domain.all().texels(), [&](double held, const Relief_survey& survey) {
+        return held + (surveys.whole(survey) ? domain.all().texels() : parts * surveys.window_over(survey, centered(domain, plan.part)).texels());
     });
+    const auto seconds = seconds_of(stages, plan) / static_cast<double>(share);
+    return {
+        .seconds = std::isfinite(seconds) ? seconds : std::numeric_limits<double>::quiet_NaN(), .parts = static_cast<std::uint32_t>(std::max(parts, std::ceil(texels / Window{.size = piece}.texels())))
+    };
 }
 
 }

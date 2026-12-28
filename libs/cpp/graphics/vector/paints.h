@@ -5,7 +5,6 @@
 #include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/bezier.h"
@@ -26,7 +25,7 @@ enum : uint32_t {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum vector_paint_kind : uint16_t {
+typedef enum __attribute__((enum_extensibility(closed))) vector_paint_kind : uint16_t {
     vector_paint_kind_solid,
     vector_paint_kind_linear,
     vector_paint_kind_radial,
@@ -35,7 +34,7 @@ typedef enum vector_paint_kind : uint16_t {
     vector_paint_kind_image
 } vector_paint_kind;
 
-typedef enum vector_interpolation : uint16_t { vector_interpolation_oklab, vector_interpolation_oklch, vector_interpolation_encoded } vector_interpolation;
+typedef enum __attribute__((enum_extensibility(closed))) vector_interpolation : uint16_t { vector_interpolation_oklab, vector_interpolation_oklch, vector_interpolation_encoded } vector_interpolation;
 
 typedef struct vector_paint {
     metal_table_texture image MEANING("Premultiplied colors in the encoding of the view");
@@ -98,7 +97,7 @@ static inline uint32_t vector_mesh_rounds(const uint32_t count, const uint32_t c
 #ifdef __METAL_VERSION__
 
 struct Paint_blend {
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
     vector_interpolation interpolation;
 
     auto perceptual() const -> bool { return interpolation != vector_interpolation_encoded; }
@@ -204,17 +203,6 @@ struct Patch_hit {
     float2 uv;
     uint2 cell;
     float squared;
-};
-
-struct Image_level {
-    metal_table_texture image;
-    uint level;
-
-    auto get_width() const -> uint { return image.get_width(level); }
-
-    auto get_height() const -> uint { return image.get_height(level); }
-
-    auto read(const uint2 at) const -> float4 { return image.read(at, level); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -423,27 +411,9 @@ template <uint Rows>
 
 template <typename Place>
 [[gnu::noinline]] static inline auto image_color(const thread vector_paint& paint, const float2 pixel, const thread Place& place) -> float4 {
-    constexpr uint most_taps = 8U;
-    constexpr float rounding = 1.0F - 8.0F * FLT_EPSILON;
     const float2 at = place(pixel);
-    const float2 along = place(pixel + float2(1.0F, 0.0F)) - at;
-    const float2 down = place(pixel + float2(0.0F, 1.0F)) - at;
-    const float2 spans(metal::length(along), metal::length(down));
-    const float scale_of_footprint = metal::max(spans.x, spans.y);
-    const float2 across = safe_div(along, float2(scale_of_footprint));
-    const float2 vertical = safe_div(down, float2(scale_of_footprint));
-    const float2 squared(metal::length_squared(across), metal::length_squared(vertical));
-    const float2 eigenvalues = 0.5F * float2(squared.x + squared.y, metal::length(float2(squared.x - squared.y, 2.0F * metal::dot(across, vertical))));
-    const float major = metal::sqrt(eigenvalues.x + eigenvalues.y);
-    const float minor = safe_div(metal::abs(wedge(across, vertical)), major);
-    const float finest = scale_of_footprint * metal::max(minor, major / float(most_taps));
-    const Image_level image{paint.image, uint(metal::clamp(metal::log2(finest), 0.0F, float(paint.image.get_num_mip_levels() - 1U)))};
-    const float2 scale = float2(texture_extent(image)) / float2(texture_extent(paint.image));
-    const uint2 taps = uint2(metal::clamp(metal::ceil(metal::ldexp(spans, -int2(int(image.level))) * rounding), 1.0F, float(most_taps)));
-    return fold(Steps<most_taps * most_taps>(taps.x * taps.y), float4(0.0F), [&](const uint index, const float4 sum) {
-        const float2 offset = (float2(index % taps.x, index / taps.x) + 0.5F) / float2(taps) - 0.5F;
-        return sum + bilinear(image, (at + offset.x * along + offset.y * down) * scale, paint.across, paint.down);
-    }) / float(taps.x * taps.y);
+    const metal::float2x2 steps(place(pixel + float2(1.0F, 0.0F)) - at, place(pixel + float2(0.0F, 1.0F)) - at);
+    return anisotropic(paint.image, at, steps, paint.across, paint.down);
 }
 
 // --- [PAINTS]
@@ -463,7 +433,7 @@ static inline auto paint_color(const device vector_paint& description,
     const device vector_ramp_stop* const stops,
     const vector_mesh_point* const points,
     const packed_float4* const hulls,
-    const metal_display_encoding encoding,
+    const shading_color_encoding encoding,
     const float dither,
     const float2 pixel,
     const thread metal::float3x3& scene,

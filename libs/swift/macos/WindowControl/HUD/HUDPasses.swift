@@ -261,19 +261,18 @@ struct WindowProxyInstanceInput: Equatable {
     var flags = overlay_flags.continuous_corners
 
     func abi(mode: WindowProxyMode, style: WindowProxyStyle) -> overlay_window_proxy_instance {
-        var camera = shader_camera_transition_pixelate
-        (camera.mosaic, camera.dissolve) = (max(0, pixelBlockSize) * (1 + clampedHUDMetric(style.pixelBlockGrowth ?? 8)), 0)
-        return overlay_window_proxy_instance(
+        overlay_window_proxy_instance(
             bounds: bounds.overlayBounds.covering(SIMD2(1, 1)), target_bounds: targetBounds.overlayBounds.covering(SIMD2(1, 1)), uv_bounds: uvBounds.overlayBounds,
             corner_radii: cornerRadii.overlayRadii, progress: progress, opacity: opacity, edge_peek_extent: edgePeekExtent, shadow_pad: shadowPad, edge: edge, flags: flags,
-            order: order(leaving: mode, style: style), camera: camera)
+            change: change(leaving: mode, style: style))
     }
 
-    private func order(leaving mode: WindowProxyMode, style: WindowProxyStyle) -> shader_order_transition {
+    private func change(leaving mode: WindowProxyMode, style: WindowProxyStyle) -> effect_transition_scene {
         let pattern = style.revealPattern ?? .init()
         let feather = clampedHUDMetric(self.feather)
         let softened = 2 * feather / (1 + 2 * feather)
-        let grain = pattern.grainSize > 0 ? Float(max(1, min(bounds.width, bounds.height))) / pattern.grainSize : nil
+        let side = Float(max(1, min(bounds.width, bounds.height)))
+        let grain = pattern.grainSize > 0 ? pattern.grainSize / side : nil
         let heading: Float =
             switch edge {
             case .bottom: .pi / 2
@@ -282,28 +281,32 @@ struct WindowProxyInstanceInput: Equatable {
             case .right: 0
             }
         switch mode {
-        case .card, .genie, .pixelate, .edgePeek: return shader_order_transition_crossfade
+        case .card, .genie, .edgePeek: return effect_transition_crossfade.scene
+        case .pixelate:
+            var scene = effect_transition_pixelate.scene
+            (scene.camera.mosaic, scene.camera.dissolve) = (max(0, pixelBlockSize) * (1 + clampedHUDMetric(style.pixelBlockGrowth ?? 8)) / side, .init())
+            return scene
         case .dissolve:
-            var record = shader_order_transition_crossfade
-            (record.order.roughness, record.order.grain, record.trailing.duration) = (1, grain ?? 24, softened)
-            return record
+            var scene = effect_transition_linear_wipe.scene
+            (scene.wipe.roughness, scene.wipe.grain, scene.fronts.0.duration) = (1, grain ?? 1 / 24, softened)
+            return scene
         case .wipe:
-            var record = shader_order_transition_wipe
-            (record.order.angle, record.trailing.duration) = (heading, softened)
-            return record
+            var scene = effect_transition_linear_wipe.scene
+            (scene.wipe.angle, scene.fronts.0.duration) = (heading, softened)
+            return scene
         case .circle:
-            var record = shader_order_transition_iris
-            (record.order.inverted, record.trailing.duration) = (1, softened)
-            return record
+            var scene = effect_transition_iris_wipe.scene
+            (scene.wipe.inverted, scene.fronts.0.duration) = (1, softened)
+            return scene
         case .burn:
-            var record = shader_order_transition_burn
-            let (width, ember, burn) = (clampedHUDMetric(style.burnEmberWidth), record.trailing.emission, style.burnColor.linearRGBA(.displayP3))
-            let light = burn * (burn.w * (1 + style.hdrBoost) * ember.max())
-            (record.order.angle, record.order.roughness, record.order.grain) = (heading + .pi, 1 - min(1, clampedHUDMetric(pattern.burnDirectionalShare)), grain ?? record.order.grain)
-            record.leading.ahead = feather
-            record.trailing.emission = width > 0 ? SIMD4(light.x, light.y, light.z, ember.w) : .zero
-            (record.trailing.ahead, record.trailing.behind, record.trailing.relief) = (record.trailing.ahead * width, record.trailing.behind * width, width > 0 ? record.trailing.relief : 0)
-            return record
+            var scene = effect_transition_burn.scene
+            let (width, ember, burn) = (clampedHUDMetric(style.burnEmberWidth), scene.fronts.1, style.burnColor.linearRGBA(.displayP3))
+            let light = burn * (burn.w * (1 + style.hdrBoost) * ember.emission.max())
+            (scene.wipe.angle, scene.wipe.roughness, scene.wipe.grain) = (heading + .pi, 1 - min(1, clampedHUDMetric(pattern.burnDirectionalShare)), grain.map { $0 * scene.frame.side } ?? scene.wipe.grain)
+            scene.fronts.0.ahead = feather
+            scene.fronts.1.emission = width > 0 ? SIMD4(light.x, light.y, light.z, ember.emission.w) : .zero
+            (scene.fronts.1.ahead, scene.fronts.1.behind, scene.fronts.1.relief) = (ember.ahead * width, ember.behind * width, width > 0 ? ember.relief : 0)
+            return scene
         }
     }
 }

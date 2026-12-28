@@ -116,6 +116,10 @@ struct Nucleation {
 
     auto named(const int3 site) const -> int3 { return int3(lattice.wrapped(site.xy, site.z), site.z); }
 
+    auto rank(const int3 site) const -> float { return unit_draws(int4(named(site), 2), seed).w; }
+
+    auto standing(const Colony colony) const -> float2 { return rotation(axis) * colony.origin; }
+
     auto colony(const int3 site) const -> Colony {
         const int3 name = named(site);
         const float4 draws = unit_draws(int4(name, 0), seed);
@@ -197,7 +201,7 @@ inline auto Nucleation::front(const Dual<2> dose, const Dual<2> rate, const Colo
     const auto spread = [&]() -> Front {
         const Steps<nucleation_generations> sizes(metal::max(sites.generations, 1U));
         const Dual<2> pixel = footprint();
-        const auto resolved = [&](const int generation) { return noise_visibility(pixel * metal::ldexp(1.0F, generation)); };
+        const auto resolved = [&](const int generation) { return frequency_clamp(pixel * metal::ldexp(1.0F, generation)); };
 
         const auto runner = [&](const int3 site, const Dual<2> outline) -> Front_arrival {
             const float2 support = site.z == 0 ? float2(1.0F, 1.5F) : float2(0.5F, 1.0F);

@@ -44,6 +44,8 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
     const Dual<2> solid = held_by(first.surface.opacity, second.surface.opacity);
     const Dual<2> open = held_by(first.pores.value, second.pores.value);
     const thread Surface_state& seen = first.dominated_by(second.surface, share.value) ? second : first;
+    const auto borne = [](const thread Surface_state& held) { return held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value; };
+    const auto alloyed = [&] { return mix(first.metal_bands(), second.metal_bands(), weighed(first.surface.conductor.a, second.surface.conductor.a).weights.y); };
     const float density = mean(first.glint_density, second.glint_density);
     const float width = safe_div(mean(first.glint_density * first.glint_roughness * first.glint_roughness, second.glint_density * second.glint_roughness * second.glint_roughness), density);
     const auto& a = first.surroundings;
@@ -78,15 +80,20 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
         &Surface_state::height,
         &Surface_state::coat,
         &Surface_state::displacement,
+        &Surface_state::recess,
+        &Surface_state::conductor,
         &Surface_state::pores,
         &Surface_state::pore_depth,
         &Surface_state::moisture,
+        &Surface_state::moisture_ior,
         &Surface_state::hardness,
+        &Surface_state::body_hardness,
         &Surface_state::heat,
         &Surface_state::oxide,
         &Surface_state::deposit,
         &Surface_state::wear,
         &Surface_state::taken,
+        &Surface_state::leveled,
         &Surface_state::local_visibility,
         &Surface_state::glint_density,
         &Surface_state::glint_roughness>(phase_mixed(first.surface, second.surface, share.value),
@@ -94,15 +101,20 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
         mix(first.height, second.height, share),
         mix(first.coat, second.coat, share, carried),
         mean(first.displacement, second.displacement),
+        mix(first.recess, second.recess, share),
+        first.surface.conductor.a + second.surface.conductor.a > 0.0F ? alloyed() : seen.conductor,
         mix(first.pores, second.pores, share),
         mix(first.pore_depth, second.pore_depth, open),
         blended_field(first.moisture, second.moisture, open),
+        Mixture::of(share.value, {first.pores.value * first.moisture.value, second.pores.value * second.moisture.value}).mean(first.moisture_ior, second.moisture_ior),
         mix(first.hardness, second.hardness, solid),
+        first.body_hardness + second.body_hardness > 0.0F ? metal::mix(borne(first), borne(second), solid.value) : 0.0F,
         weighed(float(first.heat > 0.0F), float(second.heat > 0.0F)).mean(first.heat, second.heat),
         mean(first.oxide, second.oxide),
         mean(first.deposit, second.deposit),
         mean(first.wear, second.wear),
         mean(first.taken, second.taken),
+        blended_field(first.leveled, second.leveled, share),
         mean(first.local_visibility, second.local_visibility),
         density,
         metal::sqrt(width));
@@ -123,7 +135,7 @@ inline auto material_mixture::operator()(const Surface_state held, const Surface
             shifted, metal::fdim(shifted.variance, shared * offset.variance), shifted.slope_covariance + shared * (crossing + metal::transpose(crossing) - offset.slope_covariance));
     };
     const Dual<2> centered = relief > 0.0F ? raised() : offset;
-    const float width = metal::max(metal::length(float2(1.0F - contrast, metal::length(centered.slope))), metal::sqrt(FLT_MIN));
+    const float width = metal::max(metal::length(float3(1.0F - contrast, metal::length(centered.slope), metal::sqrt(12.0F * area.variance))), metal::sqrt(FLT_MIN));
     const Dual<2> taken = saturate(centered * (1.0F / width) + 0.5F);
     const float occupancy = taken.value * (1.0F - taken.value);
     return blended(held, second, with<&Dual<2>::variance>(taken, metal::mix(taken.variance, occupancy, contrast)));
@@ -131,8 +143,9 @@ inline auto material_mixture::operator()(const Surface_state held, const Surface
 
 inline auto material_layer::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     const float carried = 1.0F - leveling;
-    const Dual<2> distance = held.coat * leveling - second.coat - thickness;
-    const Surface_state laid = second.raised(held.coat * carried + thickness);
+    const Dual<2> left = thickness - held.surroundings.worn;
+    const Dual<2> distance = held.coat * leveling - second.coat - left;
+    const Surface_state laid = second.raised(held.coat * carried + left);
     const auto closed = with<&metal_surface_properties::opacity>(laid.surface, 1.0F);
     return covered(held, laid.with<&Surface_state::surface>(closed), area * coverage(distance, blend) * laid.surface.opacity, carried);
 }

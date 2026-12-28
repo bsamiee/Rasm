@@ -6,6 +6,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -56,6 +57,17 @@ TEST_CASE("Inverse compression leaves a channel outside its asymptote alone whil
     const auto red = GENERATE(-1.0F, 0.0F);
     const auto actual = transform_row("gamut_compression", settings, std::views::single(std::array{red, 1.0F, 0.25F, 1.0F}));
     CHECK_THAT(actual.front(), Catch::Matchers::RangeEquals(std::array{red, 1.0F, 0.0F, 1.0F}, test::Tolerance{2e-6}));
+}
+
+TEST_CASE("Distinct Display P3 reds stay apart inside the sRGB edge, and the inverse returns them", "[gpu][color]") {
+    constexpr auto reds = std::to_array<std::array<float, 4>>({{0.6F, 0.02F, 0.02F, 1}, {0.6F, 0.05F, 0.05F, 1}, {0.6F, 0.1F, 0.1F, 1}, {0.5F, 0.5F, 0.5F, 1}});
+    Imaging_gamut_fit fit{.source = display_p3_gamut, .target = rec709_gamut, .onset = 0.8F, .peak = 1, .inverted = 0};
+    const auto fitted = transform_row("imaging_gamut_fit", fit, reds);
+    std::ranges::for_each(fitted | std::views::join, [](float channel) static { CHECK((channel >= -1e-4F && channel <= 1.0F)); });
+    CHECK(fitted[0][1] < fitted[1][1]);
+    CHECK(fitted[1][1] < fitted[2][1]);
+    fit.inverted = 1;
+    CHECK_THAT(transform_row("imaging_gamut_fit", fit, fitted) | std::views::join, Catch::Matchers::RangeEquals(reds | std::views::join, test::Tolerance{1e-3, 1e-2}));
 }
 
 }

@@ -1,13 +1,6 @@
 #include "windows.h"
 
-#include <simd/common.h>
-#include <simd/conversion.h>
-#include <simd/matrix.h>
-#include <simd/vector_make.h>
-#include <simd/vector_types.h>
-
 #include <algorithm>
-#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -18,6 +11,7 @@
 #include <tuple>
 
 #include "drawings.h"
+#include "graphics/shading/vectors.h"
 #include "paints.h"
 #include "paths.h"
 #include "tiles.h"
@@ -56,24 +50,6 @@ struct Mask_ancestors {
     }
 };
 
-}
-
-uint32_t vector_distance_rounds(const vector_view view, const vector_totals totals, const simd_uint2 extent, const float reach) noexcept {
-    const uint32_t longest = simd_reduce_max(extent);
-    const simd_float2 limits = simd_float(simd_make_uint2(view.tile_size, vector_grid_limit));
-    const float radius = __builtin_ceilf(reach / limits.x);
-    const uint32_t span = radius < limits.y ? 2U * simd_uint(simd_make_float2(radius, 0.0F)).x + 2U : vector_grid_limit;
-    const simd_uint2 nearby = simd_min(extent, simd_make_uint2(span, span));
-    const uint32_t leaves = nearby.x * nearby.y;
-    const uint32_t segments = leaves > 0U && totals.most > totals.segments / leaves ? totals.segments : leaves * totals.most;
-    const auto levels = static_cast<uint32_t>(std::bit_width(std::clamp(longest, 1U, uint32_t{vector_grid_limit}) - 1U));
-    const auto children = std::ranges::fold_left(std::views::indices(levels), 0U, [&](uint32_t before, uint32_t level) {
-        const auto side = 2U << level;
-        const auto across = span / side + 2U;
-        const simd_uint2 cells = simd_min((extent + side - 1U) / side, simd_make_uint2(across, across));
-        return before + 4U * std::min(cells.x * cells.y, totals.segments);
-    });
-    return 1U + segments / vector_distance_window + (children + segments % vector_distance_window) / vector_distance_window;
 }
 
 uint32_t vector_placed_measure(const vector_view view,

@@ -1,8 +1,13 @@
 #include "delivery.hpp"
 
+#include <array>
 #include <bit>
-#include <ranges>
+#include <limits>
 #include <string>
+
+#include "graphics/imaging/filters/distance_transform.h"
+#include "graphics/imaging/pixel_format.h"
+#include "graphics/imaging/relief/outlines.h"
 
 using graphics::scheduling::Argument;
 using graphics::scheduling::bytes;
@@ -21,35 +26,77 @@ auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string {
     return type == MTLDataTypeUInt ? name + "_counts" : type == MTLDataTypeInt ? name + "_integer" : name;
 }
 
-auto colored(const material_plane& plane) -> bool { return plane.property != material_property_coverage; }
+auto blank(const Plane& plane, id<MTLTexture> texture) -> Plane {
+    auto made = plane;
+    made.texture = texture;
+    return made;
+}
 
 }
 
 // --- [OUTPUTS]
 
-auto Output::retained(std::span<const material_plane> planes, id<MTLTexture> _Nullable rows) -> std::vector<id<MTLTexture>> {
-    return std::views::concat(planes | std::views::transform(&material_plane::texture) | std::views::transform(borrowed), std::views::single(rows))
-           | std::views::filter([](id<MTLTexture> _Nullable texture) static { return texture != nil; })
-           | std::ranges::to<std::vector<id<MTLTexture>>>();
+Plane::Plane(const Library& library, const material_plane& stated)
+    : texture{borrowed(stated.texture)} {
+    const std::span given{stated.lanes};
+    const auto& first = given.front();
+    const bool joined = material_property_is_split(first.property) && pixel_type(texture.pixelFormat) != MTLDataTypeFloat;
+    lanes.count = std::min<std::uint32_t>(material_plane_lanes, stated.lane_count > 0U ? stated.lane_count : joined ? 1U : library.catalog->lanes(first.property));
+    std::ranges::for_each(std::views::indices(lanes.count), [&](std::uint32_t channel) {
+        const auto lane = stated.lane_count > 0U ? given[channel] : material_lane{.property = first.property, .lane = channel, .least = first.least, .most = first.most};
+        const bool ranged = std::is_neq(lane.least <=> lane.most);
+        const float scale = ranged ? 1.0F / (lane.most - lane.least) : 1.0F;
+        std::span{lanes.each}[channel] = {.property = lane.property, .lane = lane.lane, .scale = scale, .bias = ranged ? -lane.least * scale : 0.0F};
+    });
+}
+
+auto Plane::rows() const -> std::uint64_t {
+    return std::ranges::fold_left(
+        channels(), std::uint64_t{0U}, [](std::uint64_t held, const Delivery_lane& lane) static { return held | material_property_rows(static_cast<material_property>(lane.property)); });
+}
+
+auto Plane::kept() const -> std::uint32_t {
+    return std::ranges::fold_left(std::views::enumerate(channels()), 0U, [](std::uint32_t held, const auto& entry) static {
+        const auto& [channel, lane] = entry;
+        return held | static_cast<std::uint32_t>(lane.property == material_property_coverage) << static_cast<std::uint32_t>(channel);
+    });
+}
+
+auto Output::over(const Library& library, const material_window& stated) -> Output {
+    Output made{
+        .planes = scheduling::viewed(stated.planes, stated.plane_count) | std::views::transform([&](const material_plane& plane) { return Plane{library, plane}; }) | std::ranges::to<std::vector>(),
+        .base = {.x = stated.first.x, .y = stated.first.y},
+        .rows = borrowed(stated.rows),
+        .row_mask = stated.row_mask,
+        .reduction = std::max(1U, stated.reduction)
+    };
+    const auto extent = made.size();
+    made.window = {.first = made.base, .size = Texels{.x = static_cast<std::int64_t>(extent.width), .y = static_cast<std::int64_t>(extent.height)} * made.reduction};
+    return made;
 }
 
 auto Output::size() const -> MTLSize {
-    const auto target = rows != nil || planes.empty() ? rows : borrowed(planes.front().texture);
+    const auto target = rows != nil || planes.empty() ? rows : planes.front().texture;
     return MTLSizeMake(target.width, target.height, 1U);
 }
 
-auto Output::source() const -> Window {
-    const auto extent = size();
-    const Texels target{.x = static_cast<std::int64_t>(extent.width), .y = static_cast<std::int64_t>(extent.height)};
-    return {.first = {.x = first.x, .y = first.y}, .size = target * reduction};
+auto Output::read() const -> std::uint64_t {
+    return std::ranges::fold_left(planes, row_mask, [](std::uint64_t held, const Plane& plane) static { return held | plane.rows(); });
+}
+
+auto Output::measures() const -> Wanted_measures {
+    constexpr auto sky = material_property_rows(material_property_sky) | material_property_rows(material_property_visibility);
+    constexpr auto shape = material_property_rows(material_property_convexity);
+    return {.sky = (read() & sky) != 0U, .shape = (read() & shape) != 0U};
 }
 
 // --- [ROWS]
 
-auto Delivery::write_rows(const Tile& tile, id<MTLBuffer> state, const Row_target& target, metal_grid_origin source, std::uint32_t reduction) -> void {
+auto Delivery::write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> texture, std::uint64_t mask, bool whole, metal_grid_origin source, std::uint32_t reduction) -> void {
+    const auto& bounds = recorder.domain.bounds;
     auto settings = recorder.domain.region(tile, stages.side, source);
-    settings.rows = target.mask;
-    settings.whole = target.whole ? 1U : 0U;
+    settings.rows = mask;
+    settings.whole = whole ? 1U : 0U;
     settings.words = reduction;
     const auto samples = reduction * reduction;
     const auto step = stages.side / reduction;
@@ -58,7 +105,7 @@ auto Delivery::write_rows(const Tile& tile, id<MTLBuffer> state, const Row_targe
         auto window = settings;
         window.word = index * material_reduction_texels;
         auto writing =
-            Recorder::pass({.name = reduction > 1U ? "material_reduce" : "material_rows"}, tile, {target.texture, borrowed(recorder.domain.bounds.positions)}, {{3U, state}, {4U, partials}}, window);
+            Recorder::pass({.name = reduction > 1U ? "material_reduce" : "material_rows"}, tile, {texture, borrowed(bounds.positions), borrowed(bounds.slots)}, {{3U, state}, {4U, partials}}, window);
         writing.weight = static_cast<double>(std::min<std::uint32_t>(material_reduction_texels, samples - window.word));
         recorder.enqueue(writing);
     });
@@ -71,85 +118,145 @@ auto Delivery::row_tile(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture
     return found != tiles_.end() ? found->second : tiles_.emplace(key, made()).first->second;
 }
 
-// --- [PLANES]
-
-auto Delivery::export_plane(const Tile& tile, const material_plane& plane, id<MTLTexture> _Nullable rows, std::uint64_t mask) -> void {
-    const id<MTLTexture> output = borrowed(plane.texture);
-    const float span = std::is_neq(plane.least <=> plane.most) ? plane.most - plane.least : 1.0F;
-    auto settings = recorder.domain.region(tile, stages.side);
-    settings.rows = mask;
-    settings.property = plane.property;
-    settings.lanes = stages.program->library->lanes(plane.property);
-    settings.scale = 1.0F / span;
-    settings.bias = std::is_neq(plane.least <=> plane.most) ? -plane.least / span : 0.0F;
-    recorder.enqueue(Recorder::pass({.name = plane_kernel("material_export", output.pixelFormat)}, tile, {output, rows}, {}, settings));
+auto Delivery::measure(const Window& part, id<MTLBuffer> range) -> void {
+    const auto& bounds = recorder.domain.bounds;
+    const auto count = stages.program->surfaces.nodes.size();
+    std::ranges::for_each(tiles_in(part, recorder.domain.extent, stages.side), [&](const Tile& tile) {
+        const id<MTLBuffer> state = seams.form(tile, count);
+        recorder.enqueue(
+            Recorder::pass({.name = "material_rows_measured"}, tile, {borrowed(bounds.positions), borrowed(bounds.slots)}, {{0U, range}, {3U, state}}, recorder.domain.region(tile, stages.side)));
+    });
 }
 
-auto Delivery::form(const Output& output, Texels base, const Window& part, std::size_t count) -> void {
-    const auto mask = std::ranges::fold_left(output.planes, std::uint64_t{0U}, [](std::uint64_t held, const material_plane& plane) static { return held | material_property_rows(plane.property); });
+// --- [PLANES]
+
+auto Delivery::export_plane(const Tile& tile, const Plane& plane, id<MTLTexture> rows, std::uint64_t mask) -> void {
+    auto settings = recorder.domain.region(tile, stages.side);
+    settings.rows = mask;
+    auto writing = Recorder::pass({.name = plane_kernel("material_export", plane.texture.pixelFormat)}, tile, {plane.texture, rows}, {}, settings);
+    writing.arguments.push_back({.slot = 0U, .value = bytes(plane.lanes)});
+    recorder.enqueue(writing);
+}
+
+auto Delivery::form(const Output& output, const Window& part, std::size_t count) -> void {
     const auto reduction = output.reduction;
     const auto step = stages.side / reduction;
+    const auto mask = std::ranges::fold_left(output.planes, std::uint64_t{0U}, [](std::uint64_t held, const Plane& plane) static { return held | plane.rows(); });
     const id<MTLTexture> rows = mask != 0U ? row_tile(mask, step) : nil;
     std::ranges::for_each(tiles_in(part, recorder.domain.extent, std::int64_t{step} * reduction), [&](const Tile& source) {
-        const auto place = (source.lattice - base) / reduction;
-        const Tile tile{.first = {.x = static_cast<std::uint32_t>(place.x), .y = static_cast<std::uint32_t>(place.y)}, .width = source.width / reduction, .height = source.height / reduction};
+        const auto placed = [&](Texels base) {
+            const auto place = (source.lattice - base) / reduction;
+            return Tile{.first = {.x = static_cast<std::uint32_t>(place.x), .y = static_cast<std::uint32_t>(place.y)}, .width = source.width / reduction, .height = source.height / reduction};
+        };
         const id<MTLBuffer> state = seams.form(source, count);
-        std::ranges::for_each(filled(output.rows), [&](id<MTLTexture> held) { write_rows(tile, state, {.texture = held, .mask = output.row_mask, .whole = true}, source.first, reduction); });
-        std::ranges::for_each(filled(rows), [&](id<MTLTexture> held) { write_rows(tile, state, {.texture = held, .mask = mask}, source.first, reduction); });
-        std::ranges::for_each(output.planes, [&](const material_plane& plane) { export_plane(tile, plane, rows, mask); });
+        std::ranges::for_each(filled(output.rows), [&](id<MTLTexture> held) { write_rows(placed(output.window.first), state, held, output.row_mask, true, source.first, reduction); });
+        std::ranges::for_each(filled(rows), [&](id<MTLTexture> held) {
+            const auto tile = placed(output.base);
+            write_rows(tile, state, held, mask, false, source.first, reduction);
+            std::ranges::for_each(output.planes, [&](const Plane& plane) { export_plane(tile, plane, held, mask); });
+        });
     });
 }
 
 // --- [PADDING]
 
-auto Delivery::padded(const Output& output) -> Padded_output {
-    const auto& domain = recorder.domain;
-    const auto target = output.size();
-    const bool pads = domain.bounds.padding > 0U && domain.bounds.positions != nullptr && std::ranges::any_of(output.planes, colored);
-    const bool window = target.width != domain.raster.width || target.height != domain.raster.height;
-    const auto made = [&] {
-        Padded_output padded{.formed = output, .coverage = window ? recorder.image(MTLPixelFormatR32Float, target) : nil, .exports = {}, .pads = true};
-        std::ranges::for_each(padded.formed.planes, [&](material_plane& plane) {
-            const id<MTLTexture> own = borrowed(plane.texture);
-            const id<MTLTexture> export_to = colored(plane) ? recorder.image(own.pixelFormat, target) : own;
-            padded.exports.push_back(export_to);
-            plane.texture = (__bridge void*)export_to;
-        });
-        std::ranges::for_each(filled(padded.coverage), [&](id<MTLTexture> mask) { padded.formed.planes.push_back({.texture = (__bridge void*)mask, .property = material_property_coverage}); });
-        return padded;
-    };
-    return pads ? made() : Padded_output{.formed = output};
+auto Delivery::pads(const Output& output) const -> bool {
+    const auto extends = [](const Plane& plane) static { return static_cast<std::uint32_t>(std::popcount(plane.kept())) < plane.lanes.count; };
+    return recorder.domain.bounds.padding > 0U && !recorder.domain.covers_all() && std::ranges::any_of(output.planes, extends);
 }
 
-auto Delivery::pad_charts(id<MTLTexture> donors, std::span<const material_plane> planes, std::span<const id<MTLTexture>> exports) -> void {
-    auto& storing = recorder.storing;
-    const auto padding = recorder.domain.bounds.padding;
-    const auto target = MTLSizeMake(donors.width, donors.height, 1U);
-    const auto texels = target.width * target.height;
-    const std::vector<Argument> arguments{
-        {.slot = 0U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}},
-        {.slot = 1U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}},
-        {.slot = 2U, .value = Range{.buffer = storing.room<std::uint32_t>(texels)}},
-        {.slot = 3U, .value = bytes(padding * padding)}
+auto Delivery::widened(const Output& output) const -> Window {
+    const auto& [first, size] = output.window;
+    const auto end = output.window.end();
+    const std::int64_t reduction = output.reduction;
+    const std::int64_t padding = recorder.domain.bounds.padding;
+    const auto room = [&](std::int64_t texels) { return std::min(padding, texels / reduction) * reduction; };
+    const Texels before{.x = room(first.x), .y = room(first.y)};
+    const Texels after{.x = room(recorder.domain.extent.x - end.x), .y = room(recorder.domain.extent.y - end.y)};
+    return {.first = first - before, .size = size + before + after};
+}
+
+auto Delivery::padding_bytes(const Output& output) const -> double {
+    constexpr auto searching = sizeof(float) + 3U * sizeof(std::uint16_t);
+    const auto held = std::ranges::fold_left(
+        output.planes, searching, [](std::size_t sum, const Plane& plane) static { return sum + pixel_format_layout(plane.texture.pixelFormat, MTLBlitOptionNone).block.bytes; });
+    return pads(output) ? static_cast<double>(held) * widened(output).texels() / static_cast<double>(output.reduction * output.reduction) : 0.0;
+}
+
+auto Delivery::padded(const Output& output) -> std::optional<Padded_output> {
+    const auto made = [&] {
+        const auto whole = widened(output);
+        const auto inner = output.window;
+        const auto size = whole.size / output.reduction;
+        const auto target = [&](MTLPixelFormat format) { return recorder.image(format, size); };
+        Output formed = output;
+        formed.base = whole.first;
+        formed.planes = output.planes | std::views::transform([&](const Plane& plane) { return blank(plane, target(plane.texture.pixelFormat)); }) | std::ranges::to<std::vector>();
+        const Plane coverage{*stages.program->library, {.texture = (__bridge void*)target(MTLPixelFormatR32Float), .lanes = {{.property = material_property_coverage}}}};
+        formed.planes.push_back(coverage);
+        const auto below = inner.end().y;
+        const std::array borders{
+            Window{.first = whole.first, .size = {.x = whole.size.x, .y = inner.first.y - whole.first.y}},
+            Window{.first = {.x = whole.first.x, .y = inner.first.y}, .size = {.x = inner.first.x - whole.first.x, .y = inner.size.y}},
+            Window{.first = {.x = inner.end().x, .y = inner.first.y}, .size = {.x = whole.end().x - inner.end().x, .y = inner.size.y}},
+            Window{.first = {.x = whole.first.x, .y = below}, .size = {.x = whole.size.x, .y = whole.end().y - below}}
+        };
+        return Padded_output{.formed = std::move(formed), .coverage = coverage, .borders = borders | std::views::filter([](const Window& border) static {
+                                 return border.size.x > 0 && border.size.y > 0;
+                             }) | std::ranges::to<std::vector>()};
     };
-    recorder.dispatch("atlas_rows", MTLSizeMake(target.height, 2U, 1U), {donors}, arguments, static_cast<double>(target.width));
-    recorder.dispatch("atlas_nearest", MTLSizeMake(target.width, 1U, 1U), {donors}, arguments, static_cast<double>(target.height));
-    std::ranges::for_each(std::views::zip(planes, exports) | std::views::filter([](const auto& pair) static { return colored(std::get<0>(pair)); }), [&](const auto& pair) {
-        const auto& [plane, made] = pair;
-        std::vector<id<MTLTexture> _Nullable> textures(relief_planes + 1U, nil);
-        textures.front() = borrowed(plane.texture);
-        textures.back() = made;
-        recorder.dispatch(plane_kernel("chart_padding", made.pixelFormat), target, std::move(textures), arguments);
-    });
+    return pads(output) ? std::optional{made()} : std::nullopt;
 }
 
 auto Delivery::pad(const Output& output, const Padded_output& padded) -> void {
     const auto covered = [&] {
         constexpr MTLTextureSwizzleChannels channels{.alpha = MTLTextureSwizzleRed};
-        return required(levels_of(padded.coverage, 0U, 1U, channels), nil, "the output window has no view of its chart coverage");
+        return required(levels_of(padded.coverage.texture, 0U, 1U, channels), nil, "the output window has no view of its chart coverage");
     };
-    const auto donors = [&] { return padded.coverage != nil ? recorder.storing.kept(covered) : borrowed(recorder.domain.bounds.positions); };
-    std::ranges::for_each(padded.pads ? filled(donors()) : std::nullopt, [&](id<MTLTexture> positions) { pad_charts(positions, output.planes, padded.exports); });
+    const id<MTLTexture> donors = recorder.storing.kept(covered);
+    const auto padding = recorder.domain.bounds.padding;
+    const auto size = MTLSizeMake(donors.width, donors.height, 1U);
+    const auto inset = (output.window.first - padded.formed.base) / output.reduction;
+    const imaging_distance_transform transform{
+        .threshold = 0.0F, .first = 1U << 3U, .second = 0U, .complement = 0U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
+    };
+    const Range nearest{.buffer = recorder.storing.room<std::byte>(imaging_distance_bytes(transform, static_cast<std::uint32_t>(size.width), static_cast<std::uint32_t>(size.height)))};
+    const std::vector<Argument> searched{{.slot = 0U, .value = nearest}, {.slot = 1U, .value = bytes(transform)}};
+    recorder.dispatch("imaging_distance_rows", MTLSizeMake(size.height, 1U, 1U), {donors}, searched, static_cast<double>(size.width));
+    recorder.dispatch("imaging_distance_columns", MTLSizeMake(size.width, 1U, 1U), {donors}, searched, static_cast<double>(size.height));
+    std::ranges::for_each(std::views::zip(output.planes, padded.formed.planes), [&](const auto& pair) {
+        const auto& [plane, made] = pair;
+        std::vector<id<MTLTexture> _Nullable> textures(relief_planes + 1U, nil);
+        textures.front() = plane.texture;
+        textures.back() = made.texture;
+        const Chart_padding settings{.first = {.x = static_cast<std::uint32_t>(inset.x), .y = static_cast<std::uint32_t>(inset.y)}, .squared_radius = padding * padding, .kept = plane.kept()};
+        recorder.dispatch(plane_kernel("chart_padding", plane.texture.pixelFormat), output.size(), std::move(textures), {{.slot = 0U, .value = nearest}, {.slot = 1U, .value = bytes(settings)}});
+    });
+}
+
+// --- [MEASURES]
+
+auto unmeasured() -> Texel_range {
+    Texel_range range{};
+    std::ranges::fill(range.least, std::numeric_limits<std::uint32_t>::max());
+    return range;
+}
+
+auto measured(const Texel_range& range) -> material_measure {
+    constexpr auto sign = 1U << 31U;
+    constexpr std::size_t row = sizeof(simd_float4) / sizeof(float);
+    const auto valued = [](std::span<const std::uint32_t, material_texel_lanes> ranks) static {
+        std::array<float, material_texel_lanes> values{};
+        std::ranges::transform(ranks, values.begin(), [](std::uint32_t rank) static { return std::bit_cast<float>((rank & sign) != 0U ? rank ^ sign : ~rank); });
+        return std::bit_cast<material_texel>(values);
+    };
+    const std::span least{range.least};
+    const std::span most{range.most};
+    const auto varies = [&](std::size_t lane) { return least[lane] < most[lane]; };
+    const auto varying = std::ranges::fold_left(std::views::indices(std::size_t{material_texel_lanes}) | std::views::filter(varies),
+        std::uint64_t{0U},
+        [](std::uint64_t held, std::size_t lane) static { return held | std::uint64_t{1U} << (lane / row); });
+    return least.front() > most.front() ? material_measure{} : material_measure{.least = valued(least), .most = valued(most), .varying = varying};
 }
 
 }

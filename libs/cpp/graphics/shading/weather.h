@@ -38,7 +38,7 @@ typedef struct shading_weather_level {
 
 // --- [PRECIPITATION]
 
-typedef enum shading_weather_form : uint32_t { shading_weather_form_rain, shading_weather_form_snow } shading_weather_form;
+typedef enum __attribute__((enum_extensibility(closed))) shading_weather_form : uint32_t { shading_weather_form_rain, shading_weather_form_snow } shading_weather_form;
 
 typedef struct shading_weather_precipitation {
     float rate PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 500.0F, "Depth of water level ground receives in an hour") USUAL(0.5F, 50.0F);
@@ -204,7 +204,7 @@ inline auto shading_weather_wind::operator()(const float3 point, const float tim
     };
 
     const Eddies stirred = fold(Steps<2U>(), Eddies{float3(0.0F), 1.0F, 1.0F}, [&](const uint octave, const Eddies held) {
-        const float seen = held.weight * noise_visibility(narrower.y * held.scale * footprint / gust_length);
+        const float seen = held.weight * frequency_clamp(narrower.y * held.scale * footprint / gust_length);
         const float4 at(place * held.scale, age * held.scale);
         const auto drawn = [&](const uint axis) { return gradient_noise(at, branch(seed, 3U * octave + axis)); };
         return Eddies{held.swing + (seen > 0.0F ? seen * float3(drawn(0U), drawn(1U), drawn(2U)) : float3(0.0F)), finer * held.scale, falloff * held.weight};
@@ -224,7 +224,7 @@ struct Rain_rings {
     static constexpr constant uint landings = 8U;
     static constexpr constant float life = 1.0F - 1.0F / float(landings);
     static constexpr constant float reach = half_width + spreading * life + 3.0F * half_width;
-    static constexpr constant float widest = 0.006F;
+    static constexpr constant float widest = 0.008F;
 
     float least;
     float mean_excess;
@@ -234,32 +234,39 @@ struct Rain_rings {
     float hidden;
     uint seed;
 
+    static auto pushed(const float width) -> float { return width * width * width * shading_weather_fall_speed(shading_weather_form_rain, width); }
+
     static auto of(const shading_weather_precipitation fall) -> Rain_rings {
         constexpr float finest = 0.0005F;
         constexpr float expected = 0.5F * float(landings);
         constexpr float2 speeds(9.65F, -10.3F);
         constexpr float faded = 45.5625F / 105.0F;
         constexpr float packet = M_PI_F * wavelength * half_width * 0.5F * M_2_SQRTPI_F * M_PI_F * life * faded;
+        constexpr Steps<16U> widths;
+        constexpr float span = widest / float(widths.count);
         const shading_weather_drops drops = shading_weather_drops_of(fall, shading_weather_form_rain);
         const float2 slopes = drops.slope + float2(0.0F, 600.0F);
         const auto landed = [&](const float width) { return drops.crowding * metal::dot(speeds, metal::exp(-slopes * width) / slopes) * reach * reach; };
         const float smallest =
             fold(Steps<4U>(), finest, [&](const uint, const float width) { return metal::max(finest, width + metal::log(metal::max(landed(width), FLT_MIN) / expected) / drops.slope); });
         const float arrivals = landed(smallest);
-        const float s = 1.0F / drops.slope;
-        const float drawn = smallest * smallest * smallest * smallest + s * (4.0F * smallest * smallest * smallest + s * (12.0F * smallest * smallest + s * (24.0F * smallest + s * 24.0F)));
-        const float2 squared = slopes * slopes;
-        const float struck = 24.0F * drops.crowding * metal::dot(speeds, 1.0F / (squared * squared * slopes));
-        const float measured = 9.24e-8F * metal::powr(fall.rate * (1.0F - fall.frozen), 0.53F);
-        const float resolved = metal::saturate(safe_div(arrivals / (reach * reach) * drawn, struck));
-        return {smallest, s, metal::min(arrivals / float(landings), 1.0F), metal::sqrt(safe_div(measured, struck * packet)), metal::sqrt(measured * (1.0F - resolved)), measured, fall.seed};
+        const float pace = safe_div(arrivals * drops.slope, reach * reach * drops.crowding * metal::exp(-drops.slope * smallest));
+        const float2 struck = fold(widths, float2(0.0F), [&](const uint at, const float2 held) {
+            const float width = (float(at) + 0.5F) * span;
+            const float push = pushed(width);
+            const float met = push * push * drops.crowding * metal::exp(-drops.slope * width) * span;
+            return held + met * float2(shading_weather_fall_speed(shading_weather_form_rain, width), pace * metal::saturate((width - smallest) / span + 0.5F));
+        });
+        const float raised = 7.26e4F / (1.0F + fall.rate * (1.0F - fall.frozen) / 48.7F);
+        const float2 heights = raised * struck;
+        return {smallest, 1.0F / drops.slope, metal::min(arrivals / float(landings), 1.0F), metal::sqrt(raised / packet), metal::sqrt(metal::max(heights.x - heights.y, 0.0F)), heights.x, fall.seed};
     }
 
     auto operator()(const float2 point, const float time, const float footprint = 0.0F) const -> Dual<2> {
         constexpr uint3 around(3U, 3U, landings);
         constexpr float wave = math_tau / wavelength;
         constexpr float steepness = wave * wave + 0.5F / (half_width * half_width);
-        const float visible = noise_visibility(footprint / wavelength);
+        const float visible = frequency_clamp(footprint / wavelength);
         const auto rippled = [&] {
             const int2 home = int2(metal::floor(point / reach));
             const auto ring = [&](const uint index) {
@@ -274,10 +281,11 @@ struct Rain_rings {
                 const auto spread = [&] {
                     const Dual<2> distance = length(offset);
                     const Dual<2> beyond = distance - radius;
-                    const float width = metal::min(least - mean_excess * metal::log(draw.z / chance), widest);
+                    const float width = least - mean_excess * metal::log(draw.z / chance);
+                    const float push = width < widest ? pushed(width) : 0.0F;
                     const float fading = 6.75F * age * (1.0F - age) * (1.0F - age);
                     return exp(squared(beyond) * (-0.5F / (half_width * half_width))) * cospi(distance * (2.0F / wavelength) - 2.0F * crests * life * age)
-                           * (gain * width * width * fading * metal::sqrt(wavelength / radius));
+                           * (gain * push * fading * metal::sqrt(wavelength / radius));
                 };
                 const bool near = metal::abs(metal::length(offset.value()) - radius) < 3.0F * half_width;
                 return draw.z < chance && age > 0.0F && age < 1.0F && near ? spread() : Dual<2>();

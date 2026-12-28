@@ -25,7 +25,7 @@ extension PassGraph {
             }
         }
         try computePass(label: "MPSNDArray", usages: usages) { scope in encode(scope.encoder) }
-        residency.retainReference(kernel)
-        arrays.forEach { array, _ in residency.retainReference(array) }
+        residency.retain(object: kernel)
+        arrays.forEach { array, _ in residency.retain(object: array) }
     }
 }

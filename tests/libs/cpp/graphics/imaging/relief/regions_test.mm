@@ -16,10 +16,11 @@
 #include <utility>
 #include <vector>
 
+#include "metal/operation.hpp"
 #include "passes.hpp"
 
 extern "C" {
-#include "graphics/imaging/relief/regions.h"
+#include "graphics/imaging/relief/measurement.h"
 }
 
 namespace imaging {
@@ -159,6 +160,8 @@ struct Flooding {
 struct Labeling {
     std::vector<std::uint32_t> numbers;
     std::vector<std::array<std::int32_t, 2>> turns;
+    std::vector<std::uint32_t> keys;
+    std::vector<std::array<float, 4>> places;
     std::vector<Region> regions;
     std::uint32_t entries;
 };
@@ -167,45 +170,29 @@ constexpr std::uint32_t soiled = 0xDEAD'BEEFU;
 
 auto labeled(const Image& image, const Field& field, const Ruled& ruled) -> Labeling {
     const auto& [domain, rule] = ruled;
+    const auto& [across, down, _] = image.extent;
     const Relief_passes passes{image};
+    const test::metal::Operation_stage stage{static_cast<std::uint32_t>(across), static_cast<std::uint32_t>(down)};
     const auto storage = [&](std::size_t bytes) { return checked(image.gpu.upload(std::vector(bytes / sizeof(std::uint32_t), soiled))); };
-    const auto lines = std::max(image.extent.width, image.extent.height);
-    const auto values = image.plane(image.extent.width, image.extent.height, [&](std::size_t x, std::size_t y) { return std::array{7.0F, field.values[(y * image.extent.width) + x], 7.0F, 1.0F}; });
+    const auto values = image.plane(across, down, [&](std::size_t x, std::size_t y) { return std::array{7.0F, field.values[(y * across) + x], 7.0F, 1.0F}; });
     const auto elements = checked(image.gpu.texture(image.extent, MTLPixelFormatR32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{field.elements})));
-    const auto labels = checked(image.gpu.texture(image.extent, MTLPixelFormatR32Uint, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageShaderAtomic));
-    const auto texels = passes.target(MTLPixelFormatRGBA32Uint);
-    const auto counts = storage((image.extent.height + 1U) * sizeof(std::uint32_t));
-    const auto regions = storage((rule.capacity + 1U) * sizeof(Region));
-    const std::vector<test::metal::Buffer_binding> buffers{
-        {.index = 0U, .buffer = image.uniform(rule)},
-        {.index = 1U, .buffer = image.uniform(domain)},
-        {.index = 2U, .buffer = counts},
-        {.index = 3U, .buffer = storage(rule.capacity * sizeof(Region_piece))},
-        {.index = 4U, .buffer = storage(lines * region_seam_lines * sizeof(Region_link))},
-        {.index = 5U, .buffer = regions}
+    const auto found = [&](imaging_region_role role, auto object) {
+        stage.run(imaging_regions_plan,
+            imaging_region_search{.domain = domain, .rule = rule},
+            {.role = role, .object = object},
+            {{.role = imaging_region_role_values, .object = values}, {.role = imaging_region_role_elements, .object = elements}});
+        return object;
     };
-    const std::vector<test::metal::Texture_binding> textures{{.index = 0U, .texture = values}, {.index = 1U, .texture = elements}, {.index = 2U, .texture = labels}};
-    const auto rows = MTLSizeMake(image.extent.height, 1U, 1U);
-    const auto entries = MTLSizeMake(rule.capacity, 1U, 1U);
-    const std::array steps{
-        step("region_runs", rows, textures, buffers),
-        step("region_joins", image.extent, textures, buffers),
-        step("region_roots", image.extent, textures, buffers),
-        step("region_offsets", MTLSizeMake(1U, 1U, 1U), textures, buffers),
-        step("region_numbers", rows, textures, buffers),
-        step("region_seams", MTLSizeMake(lines, rule.diagonal != 0U ? region_seam_lines : 2U, 1U), textures, buffers),
-        step("region_places", entries, {}, buffers),
-        step("region_measures", rows, textures, buffers),
-        step("region_shapes", entries, {}, buffers),
-        step("region_texels", image.extent, {{.index = 0U, .texture = texels}, {.index = 1U, .texture = nil}, {.index = 2U, .texture = labels}}, buffers)
-    };
-    const auto placed = image.read<std::array<std::uint32_t, 4>>(texels, steps);
+    const auto numbers = checked(image.gpu.read_texture<std::array<std::uint32_t, 4>>(found(imaging_region_role_numbers, passes.target(MTLPixelFormatRGBA32Uint))));
+    const auto lane = [&](std::size_t index) { return numbers | std::views::transform([=](const auto& at) { return at[index]; }) | std::ranges::to<std::vector>(); };
     return {
-        .numbers = placed | std::views::transform([](const auto& at) static { return at[0]; }) | std::ranges::to<std::vector>(),
+        .numbers = lane(0U),
         .turns =
-            placed | std::views::transform([](const auto& at) static { return std::array{std::bit_cast<std::int32_t>(at[1]), std::bit_cast<std::int32_t>(at[2])}; }) | std::ranges::to<std::vector>(),
-        .regions = checked(image.gpu.read<Region>(regions)),
-        .entries = checked(image.gpu.read<std::uint32_t>(counts)).front()
+            numbers | std::views::transform([](const auto& at) static { return std::array{std::bit_cast<std::int32_t>(at[1]), std::bit_cast<std::int32_t>(at[2])}; }) | std::ranges::to<std::vector>(),
+        .keys = lane(3U),
+        .places = checked(image.gpu.read_texture<std::array<float, 4>>(found(imaging_region_role_places, passes.target()))),
+        .regions = checked(image.gpu.read<Region>(found(imaging_region_role_regions, storage((rule.capacity + 1U) * sizeof(Region))))),
+        .entries = checked(image.gpu.read<std::uint32_t>(found(imaging_region_role_counts, storage((down + 1U) * sizeof(std::uint32_t))))).front()
     };
 }
 
@@ -246,13 +233,13 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
             const std::array texel{double{given.domain.texel_size.x}, double{given.domain.texel_size.y}};
             const auto count = static_cast<double>(flooded.places.size());
             const auto mean = [&](auto term) { return std::ranges::fold_left(flooded.places | std::views::transform(term), 0.0, std::plus{}) / count; };
-            const auto own = std::views::indices(found.numbers.size()) | std::views::filter([&](std::size_t at) {
-                return found.numbers[at] == pair.second;
-            }) | std::views::transform([&](std::size_t at) {
+            const auto members = std::views::indices(found.numbers.size()) | std::views::filter([&](std::size_t at) { return found.numbers[at] == pair.second; }) | std::ranges::to<std::vector>();
+            const auto own = members | std::views::transform([&](std::size_t at) {
                 const auto column = static_cast<int>(at) % field.width;
                 const auto row = static_cast<int>(at) / field.width;
                 return offset_from(region, {(column + (found.turns[at][0] * field.width) + 0.5) * texel[0], (row + (found.turns[at][1] * field.height) + 0.5) * texel[1]});
             }) | std::ranges::to<std::vector>();
+            const auto strayed = [&](std::size_t at, const std::array<double, 2>& place) { return std::hypot(double{found.places[at][0]} - place[0], double{found.places[at][1]} - place[1]); };
             const auto framed = [&](auto term) { return std::ranges::fold_left(own | std::views::transform(term), 0.0, std::plus{}) / count; };
             const double x = mean([](const auto& at) static { return at[0]; });
             const double y = mean([](const auto& at) static { return at[1]; });
@@ -265,6 +252,8 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
             const auto off = [](double from, double to, int size) static { return std::abs(std::remainder(from - to, size)); };
             CAPTURE(wrap, diagonal, pair.first, pair.second, count);
             CHECK(region.key == flooded.key);
+            CHECK(std::ranges::all_of(members, [&](std::size_t at) { return found.keys[at] == flooded.key + 1U; }));
+            CHECK(std::ranges::max(std::views::zip_transform(strayed, members, own)) < 1e-3 * length);
             CHECK(region.endless == flooded.endless);
             CHECK(std::abs(double{region.area} - (count * texel[0] * texel[1])) < 1e-3);
             CHECK(off(double{region.centroid.x} / texel[0], x, field.width) < 1e-3);

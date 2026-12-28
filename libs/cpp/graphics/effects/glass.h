@@ -38,7 +38,7 @@ typedef struct shader_glass {
     float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the glass over the content");
 } shader_glass;
 
-typedef enum shader_glass_ink : uint32_t { shader_glass_ink_tint, shader_glass_ink_rim, shader_glass_ink_recess, shader_glass_ink_shadow } shader_glass_ink;
+typedef enum __attribute__((enum_extensibility(closed))) shader_glass_ink : uint32_t { shader_glass_ink_tint, shader_glass_ink_rim, shader_glass_ink_recess, shader_glass_ink_shadow } shader_glass_ink;
 
 // --- [PANELS]
 

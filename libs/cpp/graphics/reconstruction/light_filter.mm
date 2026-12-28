@@ -19,23 +19,27 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
-#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "frames.h"
 #include "graphics/scheduling/outcome.hpp"
+#include "requests.hpp"
 
 namespace {
 
-using data::outcomes::borrowed;
+using data::outcomes::each;
+using graphics::reconstruction::accepted;
+using graphics::reconstruction::check_texture;
+using graphics::reconstruction::Extent;
 using graphics::scheduling::Cause;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
 using graphics::scheduling::reported;
-using graphics::scheduling::valid;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -184,23 +188,34 @@ auto begin_accumulation(id<MTLCommandBuffer> commands, id<MTLTexture> count) -> 
 // --- [REQUEST_DECODING]
 
 auto check_request(const reconstruction_light& request, id<MTLCommandBuffer> _Nullable commands, id<MTLDevice> device) -> std::expected<void, Failure> {
-    const auto described = [&] {
-        const id<MTLTexture> output = request.output;
-        const auto fits = [&](id<MTLTexture> _Nullable image) { return image == nil || (image.device == device && image.width == output.width && image.height == output.height); };
-        const std::array images{request.output, request.depth, request.normal, request.motion, request.diffuse.light, request.diffuse.albedo, request.specular.light, request.specular.albedo};
-        const std::array weights{request.input_scale, request.depth_tolerance, request.normal_exponent, request.luminance_tolerance};
-        const auto positive = [](float weight) static { return std::isfinite(weight) && weight > 0.0F && std::isfinite(1.0F / weight); };
-        return valid(
-            {{.holds = commands.device == device, .reason = "the commands and the light filter must share a device"},
-                {.holds = commands.status <= MTLCommandBufferStatusEnqueued, .reason = "light is filtered in a command buffer still open for encoding"},
-                {.holds = std::ranges::all_of(images, fits), .reason = "light, guides and output must share one device and size"},
-                {.holds = request.specular.light != nil || request.specular.albedo == nil, .reason = "a specular albedo needs specular light"},
-                {.holds = std::ranges::all_of(weights, positive), .reason = "the input scale, tolerances and normal exponent must be finite and positive"},
-                {.holds = request.renewal >= 0.0F && request.renewal <= 1.0F, .reason = "renewal lies outside 0 to 1"},
-                {.holds = request.rounds >= 2U && request.rounds <= 16U, .reason = "the filter takes 2 to 16 rounds"}});
+    struct Plane {
+        id<MTLTexture> _Nullable image;
+        std::string_view field;
+        bool needed;
     };
-    const bool complete = commands != nil && request.diffuse.light != nil && request.depth != nil && request.normal != nil && request.output != nil;
-    return complete ? described() : failure(Cause::missing, "the light filter needs commands, light, depth, normals and an output");
+
+    const auto size = Extent::of(request.output);
+    const std::array planes{
+        Plane{.image = request.output, .field = "output", .needed = true},
+        Plane{.image = request.diffuse.light, .field = "diffuse.light", .needed = true},
+        Plane{.image = request.diffuse.albedo, .field = "diffuse.albedo", .needed = false},
+        Plane{.image = request.specular.light, .field = "specular.light", .needed = request.specular.albedo != nil},
+        Plane{.image = request.specular.albedo, .field = "specular.albedo", .needed = false},
+        Plane{.image = request.depth, .field = "depth", .needed = true},
+        Plane{.image = request.normal, .field = "normal", .needed = true},
+        Plane{.image = request.motion, .field = "motion", .needed = false}
+    };
+    const auto positive = [](float weight) static { return std::isfinite(weight) && weight > 0.0F && std::isfinite(1.0F / weight); };
+    return accepted({{.holds = commands != nil && commands.device == device && commands.status <= MTLCommandBufferStatusEnqueued,
+                         .field = "commands",
+                         .reason = "must be a Metal 3 command buffer of the filter's device, still open for encoding"},
+                        {.holds = positive(request.input_scale), .field = "input_scale", .reason = "must be finite and positive"},
+                        {.holds = positive(request.depth_tolerance), .field = "depth_tolerance", .reason = "must be finite and positive"},
+                        {.holds = positive(request.normal_exponent), .field = "normal_exponent", .reason = "must be finite and positive"},
+                        {.holds = positive(request.luminance_tolerance), .field = "luminance_tolerance", .reason = "must be finite and positive"},
+                        {.holds = request.renewal >= 0.0F && request.renewal <= 1.0F, .field = "renewal", .reason = "lies outside 0 to 1"},
+                        {.holds = request.rounds >= 2U && request.rounds <= 16U, .field = "rounds", .reason = "lies outside 2 to 16"}})
+        .and_then([&] { return each(planes, [&](const Plane& plane) { return check_texture(plane.image, device, size, plane.field, plane.needed); }); });
 }
 
 // --- [COMMAND_BUFFER_RESOURCES]
@@ -272,13 +287,15 @@ auto reconstruction_light_filter::encode(const reconstruction_light& request, id
     };
     const auto rescale = [&](float ratio) {
         const auto brighten = [&](id<MTLTexture> _Nullable from, id<MTLTexture> into) {
-            std::ranges::for_each(filled(from), [&](id<MTLTexture> image) { combine(sum, image, image, into, {.left = ratio, .right = 0.0F}); });
+            std::ranges::for_each(filled(from), [&](id<MTLTexture> image) { combine(sum, image, image, into, {.left = ratio, .right = 0.0F, .most = max_irradiance}); });
         };
         const auto spread = [&](id<MTLTexture> _Nullable from, id<MTLTexture> into) {
             std::ranges::for_each(filled(from), [&](id<MTLTexture> image) {
                 const auto first = swizzle_texture(image, first_moment);
                 const auto second = swizzle_texture(image, second_moment);
-                combine(sum, first, second, into, {.left = ratio, .right = ratio * ratio});
+                const auto bounded = history.scratch[0].diffuse;
+                combine(sum, first, first, bounded, {.left = ratio, .right = 0.0F, .most = max_irradiance});
+                combine(sum, bounded, second, into, {.right = ratio * ratio, .most = max_irradiance * max_irradiance});
                 keep(first);
                 keep(second);
             });
@@ -399,7 +416,7 @@ auto reconstruction_light_filter_encode(
     return reported(error, [&] {
         return check_request(*light, commands, filter->device)
             .and_then([&] { return graphics::scheduling::exclusive(filter->encoding, [&] { return filter->encode(*light, commands); }); })
-            .transform([&](NSArray* held) { std::ranges::for_each(borrowed(resources), [&](void* _Nullable& into) { into = (__bridge_retained void*)held; }); });
+            .transform([&](NSArray* held) { graphics::reconstruction::hand_over(held, commands, resources); });
     });
 }
 

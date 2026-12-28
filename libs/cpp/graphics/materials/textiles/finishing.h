@@ -1,7 +1,6 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,17 +17,10 @@ typedef struct ROLE(wear, 0.05F) material_pilling {
     STAGE
 } material_pilling;
 
-typedef struct ROLE(finish, 0.5F) material_folds {
-    material_strands lines MEANING("Folds pressed into the cloth");
-    float wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye lost along a fold") USUAL(0.0F, 0.4F);
-    STAGE
-} material_folds;
-
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
@@ -64,12 +56,6 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
             return {over.rise + drawn.rise * sieve.seen + sieve.bowls(2.0F * height), metal::mix(share, drawn.cover, sieve.seen), drawn.tone * sieve.seen};
         });
     return redyed(held, [&](const float3 own) { return own * metal::mix(1.0F, (1.0F - pale) * metal::exp(pills.tone), pills.cover); }).raised(pills.rise);
-}
-
-inline auto material_folds::operator()(const Surface_state held) const -> Surface_state {
-    const Tooled_relief sample = lines.drawn<material_strand_candidates, Tooled_relief>(straight_guide(held.stock, 0.0F));
-    const Surface_state worn = redyed(held, [&](const float3 own) { return own * (1.0F - wear * metal::saturate(sample.height.value / metal::max(metal::abs(lines.depth), FLT_MIN))); });
-    return worn.raised(sample.height).with<&Surface_state::surface>(roughened(worn.surface, sample.spread, held.stock));
 }
 
 #endif

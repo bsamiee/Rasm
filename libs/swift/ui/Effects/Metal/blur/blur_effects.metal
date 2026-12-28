@@ -3,10 +3,10 @@
 #include "coverage.h"
 #include "graphics/effects/blur.h"
 #include "graphics/imaging/filters/downsampling.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
@@ -25,13 +25,8 @@ enum class Blur_pass { filtered, downsample, upsample };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto blur_linear_source(const float4 color, const metal_display_encoding encoding) -> float4 {
-    return transferred(encoding) ? map_unpremultiplied(color, [](const float3 rgb) { return srgb_decoded(rgb); }) : color;
-}
-
-static inline auto blur_store_color(const float4 color, const metal_display_encoding source, const metal_display_encoding target) -> float4 {
-    const float4 associated(gamut_converted(color.rgb, source, target), color.a);
-    return transferred(target) ? map_unpremultiplied(associated, [](const float3 rgb) { return srgb_encoded(rgb); }) : associated;
+static inline auto blur_store_color(const float4 color, const shading_color_encoding source, const shading_color_encoding target) -> float4 {
+    return transfer_encoded(float4(gamut_converted(color.rgb, source, target), color.a), target);
 }
 
 [[gnu::always_inline]] static inline auto blur_sample(const metal::texture2d<float> image, const float2 uv, const float lod = 0.0F) -> float4 {
@@ -61,11 +56,11 @@ struct Blur_surface {
 
     auto gamut() const -> metal_working_gamut { return gamut_of(frame.source_encoding); }
 
-    auto srgb(const float4 color) const -> float4 { return float4(gamut_decoded(color.rgb, frame.source_encoding), color.a); }
+    auto srgb(const float4 color) const -> float4 { return float4(gamut_converted(color.rgb, frame.source_encoding, {}), color.a); }
 
     auto raw() const -> float4 { return source.read(place + frame.origin); }
 
-    auto original() const -> float4 { return frame.aligned != 0U ? blur_linear_source(raw(), frame.source_encoding) : blur_sample(source, uv); }
+    auto original() const -> float4 { return frame.aligned != 0U ? transfer_decoded(raw(), frame.source_encoding) : blur_sample(source, uv); }
 
     auto copied() const -> float4 {
         return frame.aligned != 0U && frame.source_encoding == frame.destination_encoding ? raw() : blur_store_color(original(), frame.source_encoding, frame.destination_encoding);
@@ -112,14 +107,14 @@ struct Blur_surface {
     }
 
     auto measured(const shader_varying radius) const -> float {
-        const Site at{bounds(), position(), frame.pixel_length, linear_encoding(frame.source_encoding), {}};
+        const Site at{bounds(), position(), frame.pixel_length, shading_color_encoding{frame.source_encoding.primaries, shading_color_transfer_linear}, {}};
         const auto rastered = [&] { return varied(radius.value, radius.least, coverage_value(radius.coverage, blur_raster_coverage(radius_field, uv, frame.extent, frame.radius_field))); };
         return frame.radius_field.extent.z > 0.0F ? rastered() : varied(radius, at, [&] { return half4(original()); });
     }
 
     auto tinted(const float4 color, const shader_backdrop_blur record) const -> float4 {
         const float4 toned = blur_tint(srgb(color), record, frame.tint);
-        return float4(gamut_encoded(toned.rgb, frame.source_encoding), toned.a);
+        return float4(gamut_converted(toned.rgb, {}, frame.source_encoding), toned.a);
     }
 
     auto drawn(const uint, const Blur_pass) const -> float4 { return copied(); }
@@ -145,13 +140,13 @@ struct Blur_surface {
     const metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant shader_blur_import& source [[buffer(0)]],
     const uint2 gid [[thread_position_in_grid]]) {
-    output.write(blur_linear_source(input.read(gid + source.origin), source.encoding), gid);
+    output.write(transfer_decoded(input.read(gid + source.origin), source.encoding), gid);
 }
 
 [[kernel]] void blur_resolve(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> input [[texture(1)]],
-    constant metal_display_encoding& source [[buffer(0)]],
-    constant metal_display_encoding& target [[buffer(1)]],
+    constant shading_color_encoding& source [[buffer(0)]],
+    constant shading_color_encoding& target [[buffer(1)]],
     const uint2 gid [[thread_position_in_grid]]) {
     output.write(blur_store_color(input.read(gid), source, target), gid);
 }

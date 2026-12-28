@@ -1,0 +1,52 @@
+{
+    "material_tension": {
+        "wound_film": { "source": "Film of 11.7 um pre-stretched by 200 %, udpackaging.com. Yield, gathering and banding assumed", "thickness": 1.17e-5, "strain": 2.0, "span": 0.8, "gathering": 0.003, "banding": 0.03, "yielding": 1.6, "whitening": 9000.0, "seed": 71 },
+        "shrunk_box": {
+            "source": "Film of 19 um over a box of 0.25 by 0.18 m. Pull and radius of a sealed corner assumed",
+            "ties": [
+                { "place": [0.02, 0.02], "radius": 0.003, "pull": 0.3 },
+                { "place": [0.27, 0.02], "radius": 0.003, "pull": 0.3 },
+                { "place": [0.27, 0.2], "radius": 0.003, "pull": 0.24 },
+                { "place": [0.02, 0.2], "radius": 0.003, "pull": 0.27 }
+            ],
+            "count": 4,
+            "thickness": 1.9e-5,
+            "span": 0.25,
+            "gathering": 1.0,
+            "seed": 72
+        },
+        "eyelets": {
+            "source": "Eyelets 1 m apart, mipaindustries.com and hptarp.com. Size of a ring, pull and sag assumed",
+            "ties": [
+                { "place": [0.05, 0.05], "radius": 0.011, "pull": 0.02 },
+                { "place": [1.05, 0.05], "radius": 0.011, "pull": 0.016 },
+                { "place": [1.05, 1.05], "radius": 0.011, "pull": 0.02 },
+                { "place": [0.05, 1.05], "radius": 0.011, "pull": 0.012 }
+            ],
+            "count": 4,
+            "thickness": 0.00022,
+            "opening": 0.55,
+            "ring": [0.91, 0.92, 0.92],
+            "ring_roughness": 0.22,
+            "span": 1.0,
+            "gathering": 1.0,
+            "sag": 0.02,
+            "seed": 73
+        },
+        "hooks": {
+            "source": "Cloth of 0.4 mm on hooks 0.12 m apart. Pull and sag assumed",
+            "ties": [
+                { "place": [0.03, 0.02], "radius": 0.004, "pull": 0.05 },
+                { "place": [0.15, 0.02], "radius": 0.004, "pull": 0.05 },
+                { "place": [0.27, 0.02], "radius": 0.004, "pull": 0.05 },
+                { "place": [0.39, 0.02], "radius": 0.004, "pull": 0.05 }
+            ],
+            "count": 4,
+            "thickness": 0.0004,
+            "span": 0.12,
+            "gathering": 1.0,
+            "sag": 0.006,
+            "seed": 74
+        }
+    }
+}

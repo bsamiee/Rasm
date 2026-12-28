@@ -1,18 +1,22 @@
+#include "delivery.h"
 #include "graphics/materials/program.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/texel.h"
-#include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
+#include "region.h"
 
 namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto coverage_at(metal::texture2d<float, metal::access::read> positions, const constant Material_region& region, const uint2 local) -> float {
-    return metal::is_null_texture(positions) ? 1.0F : positions.read(uint2(region.continued.x, region.continued.y) + local).a;
+auto coverage_at(metal::texture2d<float, metal::access::read> positions, metal::texture2d<uint, metal::access::read> slots, const constant Material_region& region, const uint2 pixel) -> float {
+    return read_or(slots, pixel, uint4(region.slot)).x == region.slot ? read_or(positions, pixel, float4(1.0F)).a : 0.0F;
 }
+
+auto source_pixel(const constant Material_region& region, const uint2 local) -> uint2 { return uint2(region.continued.x, region.continued.y) + local; }
 
 auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const constant Material_region& region, const Bake_pixel texel, const thread material_texel& held) -> void {
     each_row(held, [&](const uint row, const float4 value) {
@@ -21,56 +25,45 @@ auto write_rows(metal::texture2d_array<float, metal::access::write> rows, const 
     });
 }
 
-auto encode_channels(const float4 value, const constant Material_region& region, const float4) -> float4 {
-    return metal::select(float4(0.0F, 0.0F, 0.0F, 1.0F), value * region.scale + region.bias, uint4(0U, 1U, 2U, 3U) < region.lanes);
-}
-
-auto encode_channels(const float4 value, const constant Material_region& region, const uint4) -> uint4 {
-    const uint4 counts = uint4(metal::clamp(encode_channels(value, region, float4(0.0F)), 0.0F, 0x1.FFFFFEp+31F));
-    return material_property_is_split(region.property) ? uint4(counts.x | (counts.y << 16U), 0U, 0U, 1U) : counts;
-}
-
-auto encode_channels(const float4 value, const constant Material_region& region, const int4) -> int4 {
-    const int4 counts = int4(metal::clamp(encode_channels(value, region, float4(0.0F)), -0x1p+31F, 0x1.FFFFFEp+30F));
-    return material_property_is_split(region.property) ? as_type<int4>(encode_channels(value, region, uint4(0U))) : counts;
-}
-
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void material_rows_compared(device material_survey& survey [[buffer(0)]], constant Material_region& region [[buffer(2)]], const device Surface_state* state [[buffer(3)]]) {
+[[kernel]] void material_rows_measured(metal::texture2d<float, metal::access::read> positions [[texture(0)]],
+    metal::texture2d<uint, metal::access::read> slots [[texture(1)]],
+    device Texel_range& range [[buffer(0)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Surface_state* state [[buffer(3)]]) {
     const Bake_pixel texel{region};
-    const material_texel held = texel_of(state[texel.index], 1.0F);
-    const material_texel reference = region.first.x == 0U && region.first.y == 0U ? texel_of(state[0], 1.0F) : survey.texel;
-    const auto differing = [&](const uint first) {
-        return each_row(held, [&](const uint row, const float4 value) {
-            const bool within = row >= first && row - first < 32U;
-            return within ? uint(metal::any(value != reinterpret_cast<const thread float4*>(&reference)[row])) << (row - first) : 0U;
-        });
-    };
-    const uint2 varying = metal::simd_or(uint2(differing(0U), differing(32U)) & uint2(uint(region.rows), uint(region.rows >> 32U)));
-    metal::all(texel.pixel == 0U) ? void(survey.texel = held) : void();
-    const auto noted = [&](const uint half) {
-        const auto address = reinterpret_cast<device metal::atomic_uint*>(&survey.varying[half]);
-        varying[half] != 0U && metal::simd_is_first() ? void(metal::atomic_fetch_or_explicit(address, varying[half], metal::memory_order_relaxed)) : void();
-    };
-    noted(0U);
-    noted(1U);
+    const float coverage = coverage_at(positions, slots, region, texel.pixel);
+    const bool covered = coverage > 0.0F;
+    const material_texel held = covered ? texel_of(state[texel.index], coverage) : material_texel{};
+    const bool noting = metal::simd_is_first();
+    each(Steps<material_texel_lanes>(), [&](const uint lane) {
+        const uint rank = ranked(reinterpret_cast<const thread uint*>(&held)[lane]);
+        const uint least = metal::simd_min(covered ? rank : ~0U);
+        const uint most = metal::simd_max(covered ? rank : 0U);
+        const auto lowest = reinterpret_cast<device metal::atomic_uint*>(&range.least[lane]);
+        const auto highest = reinterpret_cast<device metal::atomic_uint*>(&range.most[lane]);
+        noting&& least < metal::atomic_load_explicit(lowest, metal::memory_order_relaxed) ? void(metal::atomic_fetch_min_explicit(lowest, least, metal::memory_order_relaxed)) : void();
+        noting&& most > metal::atomic_load_explicit(highest, metal::memory_order_relaxed) ? void(metal::atomic_fetch_max_explicit(highest, most, metal::memory_order_relaxed)) : void();
+    });
 }
 
 [[kernel]] void material_rows(metal::texture2d_array<float, metal::access::write> rows [[texture(0)]],
     metal::texture2d<float, metal::access::read> positions [[texture(1)]],
+    metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]]) {
     const Bake_pixel texel{region};
-    const float coverage = coverage_at(positions, region, texel.pixel - uint2(region.first.x, region.first.y));
+    const float coverage = coverage_at(positions, slots, region, source_pixel(region, texel.pixel - uint2(region.first.x, region.first.y)));
     const material_texel held = coverage > 0.0F ? texel_of(state[texel.index], coverage) : material_texel{};
     write_rows(rows, region, texel, held);
 }
 
 [[kernel]] void material_reduce(metal::texture2d_array<float, metal::access::write> rows [[texture(0)]],
     metal::texture2d<float, metal::access::read> positions [[texture(1)]],
+    metal::texture2d<uint, metal::access::read> slots [[texture(2)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* state [[buffer(3)]],
     device Material_area* partials [[buffer(4)]]) {
@@ -84,18 +77,19 @@ auto encode_channels(const float4 value, const constant Material_region& region,
     const auto area = fold(Steps<material_reduction_texels>(remaining), previous, [&](const uint offset, const Material_area& held) __attribute__((always_inline)) {
         const uint child = region.word + offset;
         const uint2 local = output * factor + uint2(child % factor, child / factor);
-        const float coverage = coverage_at(positions, region, local);
+        const float coverage = coverage_at(positions, slots, region, source_pixel(region, local));
         return coverage > 0.0F ? held.joined(texel_of(state[local.y * region.stride + local.x], coverage)) : held;
     });
     remaining > material_reduction_texels ? void(partials[slot] = area) : write_rows(rows, region, texel, with<&material_texel::coverage>(area.mean, area.mean.coverage / float(samples)));
 }
 
 template <typename Channel>
-[[kernel]] void material_export(
-    metal::texture2d<Channel, metal::access::write> output [[texture(0)]], metal::texture2d_array<float, metal::access::read> rows [[texture(1)]], constant Material_region& region [[buffer(2)]]) {
+[[kernel]] void material_export(metal::texture2d<Channel, metal::access::write> output [[texture(0)]],
+    metal::texture2d_array<float, metal::access::read> rows [[texture(1)]],
+    constant Delivery_lanes& lanes [[buffer(0)]],
+    constant Material_region& region [[buffer(2)]]) {
     const Bake_pixel texel{region};
-    const float4 value = property_value([&](const uint row) { return rows.read(texel.stored, material_row_slice(region.rows, row)); }, region.property);
-    output.write(encode_channels(value, region, metal::vec<Channel, 4>(0)), texel.pixel);
+    output.write(delivered<Channel>(lanes, [&](const uint row) { return rows.read(texel.stored, material_row_slice(region.rows, row)); }), texel.pixel);
 }
 
 INSTANTIATE_KERNEL("material_export", material_export, float);

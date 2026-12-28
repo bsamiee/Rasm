@@ -39,7 +39,7 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_weave", "base": "linen", "warp": { "yarn": { "color": [0.8, 0.78, 0.75], "diameter": 0.00026 }, "pitch": 0.00036 }, "weft": { "yarn": { "color": [0.8, 0.78, 0.75], "diameter": 0.00026 }, "pitch": 0.00036 } },
-            { "stage": "material_folds", "base": "crumpled", "lines": { "length": 0.09, "width": 0.006, "depth": 0.0009 }, "wear": 0.0 }
+            { "stage": "material_folding", "base": "crumpled", "crushing": { "size": 0.09, "wear": 0.0 } }
         ]
     },
     { "name": "polyhaven-rough-linen", "title": "Rough Linen_Poly Haven", "formed": [{ "stage": "material_weave", "base": "linen" }] },
@@ -119,11 +119,20 @@
         "title": "Cotton Eyelet Lace Fabric, White_13072_Poliigon",
         "width": 0.4,
         "formed": [
+            { "stage": "material_drawn_cloth", "stitching": "eyelet" },
             { "stage": "material_weave", "base": "poplin", "warp": { "yarn": { "color": [0.78, 0.77, 0.78], "diameter": 0.00019 }, "pitch": 0.00034 }, "weft": { "yarn": { "color": [0.78, 0.77, 0.78], "diameter": 0.00019 }, "pitch": 0.00034 } },
-            { "stage": "material_embroidery", "base": "eyelet" }
+            { "stage": "material_cutwork", "base": "eyelet" },
+            { "stage": "material_stitching", "base": "eyelet" }
         ]
     },
-    { "name": "ambientcg-fabric-004", "title": "Fabric 004_ambientCG", "formed": [{ "stage": "material_composite", "base": "twill_carbon", "cloth": { "warp": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } }, "weft": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } } } }] },
+    {
+        "name": "ambientcg-fabric-004",
+        "title": "Fabric 004_ambientCG",
+        "formed": [
+            { "stage": "material_composite", "base": "twill_carbon", "cloth": { "warp": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } }, "weft": { "pitch": 0.01, "yarn": { "diameter": 0.0022 } } } },
+            { "stage": "material_coating", "base": "lacquer" }
+        ]
+    },
     {
         "name": "substance-stretch-polyamide-fabric",
         "title": "Stretch Polyamide Fabric_Substance",
@@ -206,7 +215,7 @@
                 },
                 "distortion": 0.000046,
                 "distortion_reach": 0.043,
-                "hairs": { "strands": { "length": 0.00235, "width": 0.000048, "orientation": 0.7854, "crossing": 1.5708, "orientation_spread": 0.48, "curvature_spread": 380.0, "density": 0.026 }, "paling": 0.48, "curl": 180.0 },
+                "hairs": { "strands": { "length": 0.00235, "width": 0.000048, "orientation": 0.7854, "crossing": 1.5708, "orientation_spread": 0.48, "curvature_spread": 420.5, "density": 0.026 }, "paling": 0.48 },
                 "backing": 1.0,
                 "lining": [0.165, 0.09, 0.04],
                 "lining_roughness": 0.63

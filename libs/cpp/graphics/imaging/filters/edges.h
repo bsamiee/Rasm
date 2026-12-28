@@ -3,7 +3,7 @@
 #include "graphics/imaging/masks/keying.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/varying.h"
+#include "graphics/shading/textures.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
@@ -73,7 +73,7 @@ static inline auto edge_resolved(const float3 folded, const Edge_response_parame
 template <typename Read>
 [[gnu::always_inline]] inline auto edge_matted(const Read read, const float2 at, const Edge_matte edge) -> float4 {
     const auto slope = [&]() __attribute__((always_inline)) {
-        const auto level = [&](const float2 point) __attribute__((always_inline)) { return metal::dot(unpremultiply_translucent(read(point)).rgb, float3(edge.matte.luminance)); };
+        const auto level = [&](const float2 point) __attribute__((always_inline)) { return luminance(read(point), float3(edge.matte.luminance)); };
         const auto across = [&](const float2 axis) __attribute__((always_inline)) { return level(at + edge.reach * axis) - level(at - edge.reach * axis); };
         const float down = across(float2(1.0F, 1.0F));
         const float up = across(float2(1.0F, -1.0F));
@@ -85,7 +85,7 @@ template <typename Read>
 static inline auto stroke_coverage(const float2 across, const float distance, const float width) -> float {
     const float length = metal::length(across);
     const float2 pixel = length > 0.0F ? metal::abs(across / length) : float2(1.0F, 0.0F);
-    const auto passed = [&](const float bound) { return uniform_cdf(bound - distance + 0.5F * (pixel.x + pixel.y), pixel); };
+    const auto passed = [&](const float bound) { return trapezoid_cdf(bound - distance + 0.5F * (pixel.x + pixel.y), pixel); };
     return metal::saturate(passed(0.5F * width) - passed(-0.5F * width));
 }
 

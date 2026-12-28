@@ -6,7 +6,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Layer_limit : uint32_t { layer_limit_layers = 64U } Layer_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Layer_limit : uint32_t { layer_limit_layers = 64U } Layer_limit;
 
 typedef struct Layer_parameters {
     metal_table_texture ground MEANING("Picture beneath, where the target does not hold it yet");

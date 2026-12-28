@@ -4,7 +4,6 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 #include "maps.h"
 
 #ifdef __METAL_VERSION__
@@ -20,14 +19,14 @@ enum { warp_constant_content, warp_constant_placed, warp_constant_delayed };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Warp_content : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Warp_content : uint32_t {
     warp_content_averaged MEANING("Premultiplied color, mattes and heights"),
     warp_content_exact MEANING("Depth and identities, taken from the nearest texel"),
     warp_content_normal MEANING("Unit vectors right, up and toward the viewer"),
     warp_content_motion MEANING("Ways the picture moves. The result holds them in its own pixels, right and down")
 } Warp_content;
 
-typedef enum Warp_sides : uint32_t { warp_sides_both, warp_sides_front, warp_sides_back } Warp_sides;
+typedef enum __attribute__((enum_extensibility(closed))) Warp_sides : uint32_t { warp_sides_both, warp_sides_front, warp_sides_back } Warp_sides;
 
 typedef struct Warp_sampling {
     metal_varying_parameters share MEANING("Strength of the whole chain, 1 for the whole move and below 0 the other way");
@@ -49,6 +48,9 @@ typedef struct Warp_sampling {
     uint32_t frames PARAMETER(parameter_unit_one, 0, warp_most_frames, "Pictures bound, the newest first");
     float interval PARAMETER(parameter_unit_second, 0.0F, 1000.0F, "Time from one of them to the next");
     float absent MEANING("Number written where exact content has no source");
+#ifdef __METAL_VERSION__
+    auto filter() const -> Texture_filter;
+#endif
 } Warp_sampling;
 
 typedef struct Warp_moment {
@@ -118,6 +120,8 @@ struct Warp_exposure {
     float4 light;
     float covered;
 };
+
+inline auto Warp_sampling::filter() const -> Texture_filter { return {sampling, reach, across, down, true}; }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

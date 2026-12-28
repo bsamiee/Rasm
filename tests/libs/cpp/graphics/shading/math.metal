@@ -1,3 +1,4 @@
+#include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
@@ -5,7 +6,7 @@
 #include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/distortion.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/light/optics.h"
@@ -35,7 +36,7 @@ typedef enum shading_projection_case : uint32_t { shading_projection_case_traced
 
 typedef enum shading_sample_case : uint32_t { shading_sample_case_straight, shading_sample_case_associated } shading_sample_case;
 
-typedef enum shading_association_case : uint32_t { shading_association_case_unpremultiplied, shading_association_case_repremultiplied, shading_association_case_translucent } shading_association_case;
+typedef enum shading_association_case : uint32_t { shading_association_case_unpremultiplied, shading_association_case_premultiplied, shading_association_case_associated } shading_association_case;
 
 typedef enum shading_hash_case : uint32_t {
     shading_hash_case_three_words,
@@ -45,7 +46,9 @@ typedef enum shading_hash_case : uint32_t {
     shading_hash_case_four_axes
 } shading_hash_case;
 
-typedef enum shading_spectral_case : uint32_t { shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral, shading_spectral_case_frost } shading_spectral_case;
+typedef enum shading_spectral_case : uint32_t { shading_spectral_case_indices, shading_spectral_case_colored, shading_spectral_case_neutral } shading_spectral_case;
+
+typedef enum shading_film_case : uint32_t { shading_film_case_drawn, shading_film_case_opaque } shading_film_case;
 
 typedef struct shading_sample_input {
     packed_float2 point;
@@ -86,11 +89,24 @@ typedef struct shading_lens_input {
     uint32_t continuous;
 } shading_lens_input;
 
+typedef struct shading_film_input {
+    metal_colorant colorants[2];
+    float binder;
+    float thickness;
+} shading_film_input;
+
+typedef struct shading_lamp_input {
+    lamp_emitter lamp;
+    fluorescence body;
+    packed_float3 radiance;
+} shading_lamp_input;
+
 static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input) == 4);
 static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
 static_assert(sizeof(shading_noise_input) == 152 && alignof(shading_noise_input) == 4);
 static_assert(sizeof(shading_segment_input) == 16 && sizeof(shading_slab_input) == 12);
 static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) == 4);
+static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) == 116);
 
 #ifdef __METAL_VERSION__
 
@@ -141,6 +157,15 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     const Rounded_rectangle shape{held.xy, float4(held.z), held.w};
     const Outline_place place = shape.place(point, Shape_contour::of(shape, point));
     output[index] = packed_float4(float4(place.along, place.slope, place.length));
+}
+
+[[kernel]] void figure_probe(
+    device float* output [[buffer(0)]], constant packed_float2& figure [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const float2 point(points[index]);
+    const float extent = figure.x;
+    const bool round = figure.y > 0.0F;
+    const Shape_contour contour = round ? Shape_contour::around(point, extent) : Shape_contour::of(rounded_box(float2(extent), 0.0F), point);
+    output[index] = shape_coverage(contour, point, round ? Shape_bounds::disc(extent) : Shape_bounds::box(float2(extent)));
 }
 
 [[kernel]] void join_probe(device packed_float2* output [[buffer(0)]], const device packed_float4* discs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
@@ -234,8 +259,8 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     metal::texture2d<float, metal::access::read> image [[texture(0)]],
     uint index [[thread_position_in_grid]]) {
     const auto item = descriptors[index];
-    const Texture_filter filter{item.sampling, item.reach, item.wrap, item.wrap};
-    output[index] = packed_float4(shading_sample_case(probe_case) == shading_sample_case_straight ? sampled(image, float2(item.point), filter) : sampled_associated(image, float2(item.point), filter));
+    const Texture_filter filter{item.sampling, item.reach, item.wrap, item.wrap, shading_sample_case(probe_case) == shading_sample_case_associated};
+    output[index] = packed_float4(sampled(image, float2(item.point), filter));
 }
 
 [[kernel]] void association_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
@@ -245,17 +270,17 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
         switch (shading_association_case(probe_case)) {
         case shading_association_case_unpremultiplied:
             return float4(unpremultiply(color));
-        case shading_association_case_repremultiplied:
+        case shading_association_case_premultiplied:
             return float4(premultiply(unpremultiply(color)));
-        case shading_association_case_translucent:
-            return unpremultiply_translucent(stored);
+        case shading_association_case_associated:
+            return associated(unpremultiply(stored));
         }
     }());
 }
 
 [[kernel]] void perceptual_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const auto item = inputs[index];
-    output[index] = packed_float4(perceptual_mix(float4(item.from), float4(item.to), item.amount));
+    output[index] = packed_float4(oklch_mix(float4(item.from), float4(item.to), item.amount));
 }
 
 [[kernel]] void window_probe(device packed_float4* output [[buffer(0)]],
@@ -311,6 +336,8 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
     output[index] = packed_float2(sample_sequence(item.xy, fields.x, fields.y, item.w)(item.z).square);
 }
 
+[[kernel]] void golden_probe(device float* output [[buffer(0)]], const device uint* indices [[buffer(1)]], uint index [[thread_position_in_grid]]) { output[index] = golden_sequence(indices[index]); }
+
 [[kernel]] void quantized_probe(device packed_float2* output [[buffer(0)]], const device packed_float2* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     constexpr uint draws = 1U << 12U;
     const float3 code(inputs[index][0]);
@@ -323,7 +350,7 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
 
 [[kernel]] void noise_probe(device float* output [[buffer(0)]], const device shading_noise_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const auto item = inputs[index];
-    output[index] = noise_sample(item.source, float4(item.point), item.field, item.footprint).value;
+    output[index] = noise_sample<float>(item.source, float4(item.point), item.field, item.footprint);
 }
 
 // --- [MEDIA]
@@ -416,10 +443,50 @@ static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) ==
             return bent(colored);
         case shading_spectral_case_neutral:
             return bent(neutral);
-        case shading_spectral_case_frost:
-            return optical_frost([](const float2 p) { return float4(p, metal::dot(p, p), 1.0F); }, float2(0.0F), 1.0F);
         }
     }());
+}
+
+[[kernel]] void two_flux_probe(device packed_float2* output [[buffer(0)]], const device packed_float3* films [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const float3 film = films[index];
+    output[index] = packed_float2(kubelka_munk_reflectance(film.x, film.y, film.z), kubelka_munk_transmittance(film.x, film.y));
+}
+
+[[kernel]] void color_spectrum_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* colors [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    output[index] = packed_float4(observed(visible_light, illuminant_d65, reflecting(float4(colors[index]).xyz)).reflectance(), 1.0F);
+}
+
+[[kernel]] void pigment_mix_probe(device packed_float4* output [[buffer(0)]], const device shading_mix_input* mixes [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const shading_mix_input held = mixes[index];
+    output[index] = packed_float4(pigment_mix(float4(held.from).xyz, float4(held.to).xyz, held.amount), 1.0F);
+}
+
+[[kernel]] void rain_probe(device packed_float4* output [[buffer(0)]], const device packed_float4* coats [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    constexpr float porosity = 0.3F;
+    constexpr float water = 1.333F;
+    const metal_surface_properties lacquered = with<&metal_surface_properties::coat>(dielectric_surface(float3(0.2F), 0.5F), float4(coats[index]));
+    output[index] = packed_float4(wetted(lacquered, porosity, 1.0F, water).coat);
+}
+
+[[kernel]] void film_probe(device packed_float4* output [[buffer(0)]], const device shading_film_input* films [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const device shading_film_input& film = films[index];
+    const float solids = film.colorants[0].share + film.colorants[1].share;
+    const Pigment body = Pigment::from(film.colorants[0], film.binder, solids) + Pigment::from(film.colorants[1], film.binder, solids);
+    output[index] = packed_float4([&]() -> float4 {
+        switch (shading_film_case(probe_case)) {
+        case shading_film_case_drawn: {
+            const Pigment laid = body * film.thickness;
+            return float4(laid.over(1.0F).color(), laid.hiding());
+        }
+        case shading_film_case_opaque:
+            return float4(body.opaque().mapped([&](const float4 within) { return saunderson_external(within, film.binder); }).color(), 1.0F);
+        }
+    }());
+}
+
+[[kernel]] void fluorescence_probe(device packed_float4* output [[buffer(0)]], const device shading_lamp_input* inputs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
+    const shading_lamp_input input = inputs[index];
+    output[index] = packed_float4(input.lamp.fluoresced(input.body, float3(input.radiance)), 1.0F);
 }
 
 [[kernel]] void iris_probe(device float* output [[buffer(0)]],

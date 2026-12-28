@@ -1,0 +1,222 @@
+#pragma once
+
+#include <stddef.h>
+
+#include "graphics/shading/fields/control.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "stage.h"
+#include "texel.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct material_library material_library;
+
+typedef struct material_node material_node;
+
+// --- [ERRORS]
+
+typedef enum __attribute__((enum_extensibility(closed))) material_status : uint32_t {
+    material_status_done,
+    material_status_failed,
+    material_status_invalid,
+    material_status_unsupported,
+    material_status_missing,
+    material_status_out_of_memory,
+    material_status_stalled MEANING("GPU work may still be using the supplied resources. Reuse must wait for completion. A queue that refuses new submissions remains unavailable"),
+    material_status_cancelled MEANING("The caller stopped the work. Nothing it supplied is in use any longer"),
+    material_status_interrupted MEANING("Other work held the GPU past the wait, or stopped it with this work on it. Nothing the caller supplied is in use any longer, and the work can run again")
+} material_status;
+
+typedef enum __attribute__((enum_extensibility(closed))) material_refusal : uint32_t {
+    material_refusal_none,
+    material_refusal_malformed MEANING("The text or the graph cannot be read"),
+    material_refusal_absent MEANING("Nothing stands at the place"),
+    material_refusal_unknown MEANING("A name nothing has, as a stage, preset, choice, field, chain, entry or surface"),
+    material_refusal_unfit MEANING("Something of another kind stands or was written there"),
+    material_refusal_outside MEANING("A number outside the limits the error states"),
+    material_refusal_repeated MEANING("A name already taken"),
+    material_refusal_circular MEANING("Fields or chains that wait for one another"),
+    material_refusal_approved MEANING("A variant no edit changes while it is approved")
+} material_refusal;
+
+typedef struct material_error {
+    material_status status;
+    material_refusal refusal MEANING("What an edit or a design got wrong, none for any other failure");
+    const char* message MEANING("What stands there and what fits");
+    const char* place MEANING("Place in the design, empty where the error speaks of none");
+    double least MEANING("Least value that fits, for a number outside its limits");
+    double most;
+} material_error;
+
+// --- [LISTING]
+
+typedef enum __attribute__((enum_extensibility(closed))) material_parameter_kind : uint32_t {
+    material_parameter_kind_number,
+    material_parameter_kind_color MEANING("First 3 lanes in linear Rec.709"),
+    material_parameter_kind_choice MEANING("One of its cases"),
+    material_parameter_kind_entry MEANING("Number of an entry of the list that part names, counted from 1, 0 for none"),
+    material_parameter_kind_surface MEANING("Number of the node whose surface is read, counted from 1, 0 for the surface of the stage that follows"),
+    material_parameter_kind_word MEANING("Word by its hash, one called name being the name of its entry"),
+    material_parameter_kind_part MEANING("Record of its own"),
+    material_parameter_kind_picture MEANING("field_picture_slot"),
+    material_parameter_kind_guide MEANING("material_guide"),
+    material_parameter_kind_response MEANING("field_response"),
+    material_parameter_kind_rows MEANING("List of any length of one record")
+} material_parameter_kind;
+
+typedef enum __attribute__((flag_enum)) material_parameter_flags : uint32_t {
+    material_parameter_flags_share MEANING("Weight among the entries of the list that holds the record") = 1U << 0U,
+    material_parameter_flags_seed MEANING("Draw of a population, any number as good as another") = 1U << 1U,
+    material_parameter_flags_piece MEANING("Read once for a whole piece") = 1U << 2U,
+    material_parameter_flags_supplied MEANING("Filled by the operation, no control") = 1U << 3U
+} material_parameter_flags;
+
+typedef struct material_case {
+    const char* name;
+    int64_t value;
+} material_case;
+
+typedef struct material_parameter {
+    const char* name;
+    const char* title MEANING("What a person reads");
+    const char* meaning;
+    const char* subject MEANING("What it is about, as variation, joints, pattern, color, relief, light or age, empty to take the subject of what holds it");
+    const char* code MEANING("Unit in the Unified Code for Units of Measure");
+    const char* _Nullable part MEANING("Record of a part, of each row or of a response, or the list an entry comes from, by its place in the record or one around it");
+    const material_case* _Nullable cases;
+    size_t case_count;
+    double least;
+    double most;
+    double usual_least;
+    double usual_most;
+    material_parameter_kind kind;
+    parameter_unit unit;
+    parameter_scalar scalar;
+    uint32_t offset;
+    uint32_t lanes;
+    uint32_t count MEANING("Entries of an array, each after the one before, 0 for a single value");
+    uint32_t flags MEANING("material_parameter_flags");
+    uint32_t reserved;
+} material_parameter;
+
+typedef struct material_entry {
+    const char* place MEANING("Record inside the stage, as veins[0], empty for the stage itself");
+    const char* _Nullable name MEANING("What a design or preset calls it");
+    const char* _Nullable base MEANING("Preset it stands on");
+    const char* _Nullable source MEANING("Where its values come from");
+} material_entry;
+
+typedef struct material_preset {
+    const char* name;
+    const char* title MEANING("What a person reads");
+    const char* family MEANING("Group it is shown with, empty to take that of its stage");
+    const char* _Nonnull const* _Nullable synonyms MEANING("Other words the trade has for it");
+    size_t synonym_count;
+    const char* _Nullable source MEANING("Evidence or context supplied with the preset");
+    const material_node* node MEANING("The record as the preset gives it, with the controls that follow a field");
+    const material_node* _Nullable fields MEANING("Fields its controls and guides follow, counted from 1");
+    size_t field_count;
+} material_preset;
+
+typedef struct material_stage {
+    const char* name;
+    const char* title MEANING("What a person reads");
+    const char* meaning;
+    const char* family MEANING("Folder of the materials it belongs with");
+    const char* subject MEANING("What its controls are about where they state no subject of their own");
+    const char* _Nonnull const* _Nullable synonyms MEANING("Other words the trade has for it");
+    size_t synonym_count;
+    size_t size;
+    const material_parameter* parameters MEANING("Members of the record in their order, parts among them");
+    size_t parameter_count;
+    const material_preset* presets MEANING("The first is the usual one");
+    size_t preset_count;
+    material_role role;
+    uint32_t surfaces MEANING("Surfaces or fields it takes, 0 for a part or a field that takes none");
+    uint32_t lanes MEANING("Lanes a field gives, 0 for a stage or part");
+    float width MEANING("Meters a picture spans to show it, 0 for a part");
+} material_stage;
+
+typedef struct material_chain {
+    const char* name;
+    const char* title MEANING("What a person reads");
+    const char* text MEANING("Design of the chain, as design_read takes it");
+    const char* family MEANING("Folder of the materials it belongs with");
+    const char* subject;
+    const char* _Nullable source MEANING("Where its values come from");
+    const char* _Nonnull const* _Nullable synonyms MEANING("Other words the trade has for it");
+    size_t synonym_count;
+    material_role role MEANING("Substance where one of its stages forms one, else that of its last stage");
+    float width MEANING("Meters a picture spans to show it");
+} material_chain;
+
+typedef struct material_channel {
+    const char* name;
+    const char* exchange MEANING("Name of the property in files, the term of OpenPBR where it has one");
+    const char* meaning;
+    const char* code MEANING("Unit in the Unified Code for Units of Measure");
+    material_property property;
+    parameter_unit unit;
+    uint32_t lanes;
+    uint32_t color MEANING("1 where the first 3 lanes are a color in linear Rec.709");
+    float least;
+    float most;
+    packed_float4 unformed MEANING("Value where no stage touched the surface");
+} material_channel;
+
+typedef struct material_shaders {
+    const char* _Nullable path;
+    const void* _Nullable bytes;
+    size_t size;
+    const char* _Nullable listing;
+    size_t listing_size;
+} material_shaders;
+
+typedef struct material_usage {
+    double longest MEANING("Seconds of the longest command since the library opened");
+    double seconds MEANING("Seconds of all commands");
+    uint64_t peak MEANING("Bytes the largest command kept resident");
+} material_usage;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] uint64_t material_interface_digest();
+
+#define MATERIAL_LIBRARY_OPERATIONS(OPERATION) \
+    OPERATION(error_destroy, void, (const material_error* _Nullable error)) \
+    OPERATION(library_open, \
+        material_status, \
+        (uint64_t interface_digest, \
+            void* _Nullable device MEANING("MTLDevice, null to read and edit designs without compiling them"), \
+            const material_shaders* shaders, \
+            size_t count, \
+            const char* _Nullable archives MEANING("Folder of compiled pipelines, null to compile each time"), \
+            material_library* _Nullable* _Nonnull library, \
+            const material_error* _Nullable* _Nullable error), \
+        MEANING("Opens shader libraries built from this package with their listings")) \
+    OPERATION(library_stages_read, \
+        size_t, \
+        (const material_library* library, const material_stage* _Nullable* _Nonnull stages), \
+        MEANING("Every listed record: stages, fields and joins, and the parts they are made of")) \
+    OPERATION( \
+        library_chains_read, size_t, (const material_library* library, const material_chain* _Nullable* _Nonnull chains), MEANING("Materials and histories of several stages the listings ship")) \
+    OPERATION(library_channels_read, size_t, (const material_library* library, const material_channel* _Nullable* _Nonnull channels)) \
+    OPERATION(library_usage_read, material_usage, (const material_library* library)) \
+    OPERATION(library_destroy, void, (material_library* _Nullable library))
+
+#define MATERIAL_DECLARATION(name, result, parameters, ...) [[gnu::nothrow]] __VA_ARGS__ result material_##name parameters;
+
+MATERIAL_LIBRARY_OPERATIONS(MATERIAL_DECLARATION)
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif

@@ -39,12 +39,9 @@
 
 namespace graphics::scheduling {
 
-using data::outcomes::each;
-using data::outcomes::Overloaded;
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Cause : std::uint32_t {
+enum class Cause : std::uint8_t {
     failed = scheduling_status_failed,
     invalid = scheduling_status_invalid,
     missing = scheduling_status_missing,
@@ -52,7 +49,8 @@ enum class Cause : std::uint32_t {
     out_of_memory = scheduling_status_out_of_memory,
     timed_out = scheduling_status_timed_out,
     diverged = scheduling_status_diverged,
-    cancelled = scheduling_status_cancelled
+    cancelled = scheduling_status_cancelled,
+    interrupted = scheduling_status_interrupted
 };
 
 #ifdef __OBJC__
@@ -86,24 +84,31 @@ constexpr auto aligned(std::size_t length, std::size_t alignment) -> std::size_t
 // --- [BOUNDARY_CONVERSIONS]
 
 template <typename Item>
-constexpr auto target_of(Item* _Nullable place [[clang::lifetimebound]]) -> std::optional<Item&> {
-    return place != nullptr ? std::optional<Item&>{*place} : std::nullopt;
-}
-
-template <typename Item>
 auto viewed(Item* _Nullable first [[clang::lifetimebound]], std::size_t length) -> std::span<Item> {
 #pragma clang unsafe_buffer_usage begin
     return {first, first != nullptr ? length : 0U};
 #pragma clang unsafe_buffer_usage end
 }
 
+template <typename Object>
+auto filled(Object _Nullable object) -> std::optional<Object> {
+    return object != nullptr ? std::optional<Object>{object} : std::nullopt;
+}
+
 // --- [CANCELLATION]
 
-inline auto stopped(const std::uint32_t* _Nullable cancelled) -> bool { return cancelled != nullptr && __atomic_load_n(cancelled, __ATOMIC_RELAXED) != 0U; }
+inline auto stopped(std::optional<const std::uint32_t&> cancelled) -> bool {
+    return cancelled.transform([](const std::uint32_t& flag) static { return __atomic_load_n(&flag, __ATOMIC_RELAXED) != 0U; }).value_or(false);
+}
 
 // --- [FAILURES]
 
 inline auto failure(Cause cause, std::string message) -> std::unexpected<Failure> { return std::unexpected{Failure{.cause = cause, .message = std::move(message)}}; }
+
+template <typename Object>
+auto required(Object _Nullable made, std::string_view subject, Cause cause = Cause::failed) -> std::expected<Object, Failure> {
+    return made != nullptr ? std::expected<Object, Failure>{made} : failure(cause, std::string{subject});
+}
 
 inline auto drained(const std::expected<void, Failure>& submitted, const std::expected<void, Failure>& completed) -> std::expected<void, Failure> {
     const auto both = [&] {
@@ -154,11 +159,6 @@ auto answered(std::optional<const Error* _Nullable&> error, std::expected<void, 
 inline auto text(NSString* _Nullable held) -> std::string_view {
     const char* const found = held.UTF8String;
     return found != nullptr ? std::string_view{found} : std::string_view{};
-}
-
-template <std::convertible_to<id> Object>
-auto filled(Object _Nullable object) -> std::optional<Object> {
-    return object != nil ? std::optional{object} : std::nullopt;
 }
 
 inline auto fault_of(NSError* _Nullable error) -> Fault {
@@ -226,7 +226,8 @@ inline auto error_of(const Failure& refusal) -> NSError* {
     details[NSLocalizedFailureReasonErrorKey] = refusal.place.empty() ? nil : @(refusal.place.c_str());
     details[NSUnderlyingErrorKey] = (__bridge NSError*)refusal.underlying.get();
     std::ranges::for_each(refusal.details, [&](const Detail& detail) {
-        details[@(detail.key)] = detail.value.visit<id>(Overloaded{[](double number) static { return @(number); }, [](const std::string& words) static { return @(words.c_str()); }});
+        NSString* const key = @(detail.key);
+        details[key] = detail.value.visit<id>(data::outcomes::Overloaded{[](double number) static { return @(number); }, [](const std::string& words) static { return @(words.c_str()); }});
     });
     return [NSError errorWithDomain:@SCHEDULING_ERROR_DOMAIN code:std::to_underlying(refusal.cause) userInfo:details];
 }

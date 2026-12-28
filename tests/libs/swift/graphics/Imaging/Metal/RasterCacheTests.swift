@@ -44,25 +44,28 @@ private func revision() throws -> RasterRevision { try RasterRevision(CIImage(co
 
     // --- [PREPARATIONS]
 
-    @Test func aPictureChangedWhileItIsPreparedReachesItsWaitersAndNotTheCache() async throws {
+    @Test func aPictureChangedWhileItIsPreparedReachesTheCallersBeforeTheChangeAlone() async throws {
         let device = try GPU.current.device
-        let texture = try device.output(.rgba8, 8, 8, storage: .private)
+        let (old, new) = (try device.output(.rgba8, 8, 8, storage: .private), try device.output(.rgba8, 8, 8, storage: .private))
         let cache = RasterCache()
         let changed = try revision()
         let key = RasterCacheKey(tier: .viewportLayer, revision: changed, on: device)
         let (held, hold) = AsyncStream<Void>.makeStream()
         let first = Task.immediate {
-            try await cache.prepare(key) { () async throws(RenderingError) in
-                _ = await held.first { _ in true }
-                return texture
-            }.width
+            ObjectIdentifier(
+                try await cache.prepare(key) { () async throws(RenderingError) in
+                    _ = await held.first { _ in true }
+                    return old
+                })
         }
-        let second = Task.immediate { try await cache.prepare(key) { () async throws(RenderingError) in throw RenderingError.renderFailed(nil) }.width }
+        let second = Task.immediate { ObjectIdentifier(try await cache.prepare(key) { () async throws(RenderingError) in throw RenderingError.renderFailed(nil) }) }
         cache.invalidate(changed)
+        let later = ObjectIdentifier(try await cache.prepare(key) { () async throws(RenderingError) in new })
         hold.finish()
-        let widths = try await [first.value, second.value]
-        expectNoDifference(widths, [8, 8])
-        expectNoDifference(cache.count, 0)
+        let before = try await [first.value, second.value]
+        #expect(before == [ObjectIdentifier(old), ObjectIdentifier(old)])
+        #expect(later == ObjectIdentifier(new))
+        #expect(cache.texture(for: key) === new)
     }
 
     @Test func lettingGoOfAPreparationEndsItsRender() async throws {
@@ -98,7 +101,9 @@ private func revision() throws -> RasterRevision { try RasterRevision(CIImage(co
         }
         _ = try await RasterCache().buildLanczosPyramid(from: revisions[0], levels: 1, using: queue)
         _ = try await RasterCache().buildLanczosPyramid(from: revisions[1], levels: 3, using: queue)
-        expectNoDifference(pictures[1].reads.load(ordering: .relaxed), pictures[0].reads.load(ordering: .relaxed))
+        let reads = pictures.map { picture in picture.reads.load(ordering: .relaxed) }
+        #expect(reads[0] > 0)
+        expectNoDifference(reads[1], reads[0])
     }
 
     @Test func aPyramidKeepsItsTopAtTheTop() async throws {

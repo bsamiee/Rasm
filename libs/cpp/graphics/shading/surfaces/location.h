@@ -3,6 +3,7 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/textures.h"
 
@@ -12,8 +13,35 @@ struct Surface_location {
     float3 point;
     float3 dx;
     float3 dy;
+    metal::float3x3 curvature MEANING("Change of dx to the right, of dx down and of dy down, 0 where the place is flat") = metal::float3x3(0.0F);
 
-    auto operator*(const float3 scale) const -> Surface_location { return {point * scale, dx * scale, dy * scale}; }
+    static auto of(const Dual_vector<3, 2> at) -> Surface_location {
+        const auto lanes = [&](const auto lane) { return float3(lane(at[0]), lane(at[1]), lane(at[2])); };
+        return {
+            at.value(),
+            lanes([](const Dual<2> axis) { return axis.slope.x; }),
+            lanes([](const Dual<2> axis) { return axis.slope.y; }),
+            metal::float3x3(lanes([](const Dual<2> axis) { return axis.curvature[0].x; }), lanes([](const Dual<2> axis) { return axis.curvature[0].y; }), lanes([](const Dual<2> axis) {
+                return axis.curvature[1].y;
+            }))
+        };
+    }
+
+    auto operator*(const float3 scale) const -> Surface_location { return {point * scale, dx * scale, dy * scale, metal::float3x3(curvature[0] * scale, curvature[1] * scale, curvature[2] * scale)}; }
+
+    auto bent(const float3 direction) const -> metal::float2x2 {
+        const float3 change = direction * curvature;
+        return metal::float2x2(float2(change.x, change.y), float2(change.y, change.z));
+    }
+
+    auto along(const float3 direction) const -> Dual<2> { return {metal::dot(point, direction), differential(direction), bent(direction)}; }
+
+    auto coordinates() const -> Dual_vector<3, 2> { return {{{along(float3(1.0F, 0.0F, 0.0F)), along(float3(0.0F, 1.0F, 0.0F)), along(float3(0.0F, 0.0F, 1.0F))}}}; }
+
+    auto moved(const float3 direction, const Dual<2> distance) const -> Surface_location {
+        const metal::float3x3 change(direction * distance.curvature[0].x, direction * distance.curvature[0].y, direction * distance.curvature[1].y);
+        return {point + direction * distance.value, dx + direction * distance.slope.x, dy + direction * distance.slope.y, curvature + change};
+    }
 
     auto differential(const float3 direction) const -> float2 { return float2(metal::dot(dx, direction), metal::dot(dy, direction)); }
 
@@ -39,7 +67,8 @@ struct Surface_location {
         const float2 axis = safe_normalize(float2(metal::length_squared(x) - metal::length_squared(y), 2.0F * metal::dot(x, y)));
         const float3 across = (1.0F + axis.x) * x + axis.y * y;
         const float3 down = (1.0F - axis.x) * y + axis.y * x;
-        const auto rate = [&](const int i) { return metal::dot(across, bend[i]) + metal::dot(down, bend[i + 1]); };
+        const metal::float3x3 change = curvature + bend;
+        const auto rate = [&](const int i) { return metal::dot(across, change[i]) + metal::dot(down, change[i + 1]); };
         return {width, 0.5F * float2(rate(0), rate(1))};
     }
 
@@ -55,13 +84,14 @@ static inline auto hidden(const Dual<2> across, const float power, const float s
     return {0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, (across.slope_covariance + Dual<2>::outer(across.slope, across.slope)) * (power * (1.0F - seen * seen))};
 }
 
-static inline auto along(const Dual<3> field, const Surface_location at) -> Dual<2> { return along(field, at.dx, at.dy); }
-
-static inline auto plane_axis(const Surface_location at, const float2 heading) -> Dual<2> {
-    return {metal::dot(at.point.xy, heading), float2(metal::dot(at.dx.xy, heading), metal::dot(at.dy.xy, heading))};
+static inline auto along(const Dual<3> field, const Surface_location at) -> Dual<2> {
+    const Dual<2> flat = along(field, at.dx, at.dy);
+    return with<&Dual<2>::curvature>(flat, flat.curvature + at.bent(field.slope));
 }
 
-static inline auto operator*(const metal::float3x3 frame, const Surface_location at) -> Surface_location { return {frame * at.point, frame * at.dx, frame * at.dy}; }
+static inline auto plane_axis(const Surface_location at, const float2 heading) -> Dual<2> { return at.along(float3(heading, 0.0F)); }
+
+static inline auto operator*(const metal::float3x3 frame, const Surface_location at) -> Surface_location { return {frame * at.point, frame * at.dx, frame * at.dy, frame * at.curvature}; }
 
 static inline auto surface_axes(const Surface_location at) -> metal::float3x3 {
     const float3 along = safe_normalize(at.dx);
@@ -88,6 +118,31 @@ static inline auto surface_steps(const metal::texture2d<float, metal::access::re
         return {point.xyz, step(uint2(1U, 0U)).xyz, step(uint2(0U, 1U)).xyz};
     };
     return point.w > 0.0F && present(point) ? sampled() : Surface_location{};
+}
+
+namespace shading {
+
+static inline auto placed(const metal::texture2d<float, metal::access::read> positions, const int2 at) -> float4 {
+    return metal::all(at >= 0 && at < int2(texture_extent(positions))) ? positions.read(uint2(at)) : float4(0.0F);
+}
+
+template <typename Place>
+[[gnu::always_inline]] static inline auto surface_delta(const Place place, const uint2 position, const float3 center, const int2 offset) -> float3 {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+    const float4 next = place(int2(position) + offset);
+    const float4 previous = place(int2(position) - offset);
+    const float3 forward = next.xyz - center;
+    const float3 backward = center - previous.xyz;
+    const float2 squared(metal::length_squared(forward), metal::length_squared(backward));
+    const float2 span = metal::select(float2(INFINITY), squared, float2(next.w, previous.w) > 0.0F && squared > 0.0F);
+    return metal::isfinite(metal::min(span.x, span.y)) ? (span.x <= span.y ? forward : backward) : float3(0.0F);
+}
+
+static inline auto surface_delta(const metal::texture2d<float, metal::access::read> positions, const uint2 position, const float3 center, const int2 offset) -> float3 {
+    return surface_delta([&](const int2 at) { return placed(positions, at); }, position, center, offset);
+}
+
 }
 
 #endif

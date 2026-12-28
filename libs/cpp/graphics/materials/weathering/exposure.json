@@ -1,11 +1,29 @@
 {
     "material_weathering": {
-        "wall_rain": { "sky": { "radius": 0.045, "slices": 8, "steps": 8 }, "weather": { "drift": [0.0, 1.0], "scale": 0.0027, "rain": 0.0008, "evaporation": 4.0, "strength": 3.2, "mobility": 0.7, "capacity": 3.0, "abrasion": 6.0, "settling": 12.0 }, "finest": 0.001, "burnish": 0.00008, "run": 0.15, "reach": 0.05 },
+        "wall_rain": {
+            "sky": { "radius": 0.045, "slices": 8, "steps": 8 },
+            "weather": {
+                "storm": { "drift": [0.0, 1.0], "slant": [0.15, 1.2], "scatter": 0.3, "rain": 0.012, "film": 0.05, "storms": 10.0 },
+                "ground": { "scale": 0.0027, "travel": 0.5, "gathering": 1.0, "soaking": 6.0, "drying": 0.002, "shedding": 1.0, "repose": 1.4, "strength": 3.2, "capacity": 0.01, "abrasion": 6.0, "settling": 12.0 }
+            },
+            "finest": 0.001,
+            "burnish": 8e-5,
+            "run": 0.15,
+            "reach": 0.05
+        },
         "exposed_ground": {
             "sky": { "radius": 0.12, "slices": 8, "steps": 8 },
-            "weather": { "slant": [0.2, 0.1], "wind": [0.08, 0.03], "scale": 0.0027, "wake": 0.1, "rain": 0.0012, "evaporation": 7.0, "fall": 0.0001, "repose": 0.55, "strength": 1.1, "mobility": 0.7, "capacity": 4.0, "abrasion": 12.0, "settling": 28.0 },
+            "weather": {
+                "storm": { "slant": [0.2, 0.1], "push": [0.08, 0.03], "scatter": 0.3, "wake": 0.1, "rain": 0.02, "film": 1.0, "fall": 0.0001, "dust": [0.3, 0.25, 0.19], "storms": 5.0 },
+                "ground": { "scale": 0.0027, "travel": 0.5, "gathering": 0.5, "soaking": 4.0, "drying": 0.001, "repose": 0.55, "strength": 1.1, "capacity": 0.05, "abrasion": 12.0, "settling": 28.0 }
+            },
             "finest": 0.003,
             "burnish": 0.0001
+        },
+        "dust_storm": {
+            "sky": { "radius": 0.045, "slices": 8, "steps": 8 },
+            "weather": { "storm": { "drift": [0.0, 1.0], "slant": [1.5, 0.3], "push": [0.4, 0.0], "scatter": 0.5, "wake": 0.1, "film": 0.05, "fall": 0.0002, "dust": [0.36, 0.28, 0.19], "storms": 3.0 }, "ground": { "scale": 0.0027, "travel": 0.3, "repose": 1.3, "strength": 3.2 } },
+            "finest": 0.001
         }
     }
 }

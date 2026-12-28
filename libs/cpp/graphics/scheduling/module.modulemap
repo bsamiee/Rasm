@@ -1,5 +1,6 @@
 module SchedulingLayout {
     use ShadingLayout
+    header "commands.h"
     header "ordering.h"
     header "pace.h"
     header "plan.h"

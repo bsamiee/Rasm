@@ -2,8 +2,10 @@
 Name: EffectsLayout
 Tags:
     - { Name: effect_layer_content, EnumKind: CFClosedEnum }
+    - { Name: effect_layer_face, SwiftConformsTo: Swift.Equatable }
     - { Name: effect_layer_outline_source, EnumKind: CFClosedEnum }
     - { Name: effect_layer_relief_source, EnumKind: CFClosedEnum }
+    - { Name: effect_layer_section, SwiftConformsTo: Swift.Equatable }
     - { Name: shader_texture_channel, EnumKind: CFClosedEnum }
     - { Name: Volume_source, EnumKind: CFClosedEnum }
     - { Name: shader_coverage_kind, EnumKind: CFClosedEnum }
@@ -13,12 +15,8 @@ Tags:
     - { Name: effect_layer_line, SwiftConformsTo: Swift.Equatable }
     - { Name: shader_glass_ink, EnumKind: CFClosedEnum }
     - { Name: shader_blur_edge, EnumKind: CFClosedEnum }
-    - { Name: shader_sort_metric, EnumKind: CFClosedEnum }
-    - { Name: shader_threshold, EnumKind: CFClosedEnum }
+    - { Name: effect_plane_source, EnumKind: CFClosedEnum }
     - { Name: shader_working_space, EnumKind: CFClosedEnum }
-    - { Name: shader_picture_fit, EnumKind: CFClosedEnum }
-    - { Name: shader_picture_edge, EnumKind: CFClosedEnum }
-    - { Name: shader_transition_limit, EnumKind: CFEnum }
     - { Name: shader_image_pairing, EnumKind: CFClosedEnum }
     - { Name: shader_particle_emitter, EnumKind: CFClosedEnum }
     - { Name: shader_particle_occasion, EnumKind: CFClosedEnum }

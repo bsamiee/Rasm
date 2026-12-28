@@ -43,7 +43,11 @@ struct Projection {
 
     auto curve(const Cubic_curve held) const -> Cubic_curve {
         return Cubic_curve{
-            point(held.start), point(held.start_control), point(held.end_control), point(held.end), float4(depth(held.start), depth(held.start_control), depth(held.end_control), depth(held.end))
+            point(held.start),
+            point(held.start_control),
+            point(held.end_control),
+            point(held.end),
+            held.weights * float4(depth(held.start), depth(held.start_control), depth(held.end_control), depth(held.end))
         }
             .evened();
     }
@@ -154,7 +158,9 @@ struct Dyadic_interval {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto cubic_curve(const vector_curve curve) -> Cubic_curve { return {float2(curve.start), float2(curve.start_control), float2(curve.end_control), float2(curve.end), float4(1.0F)}; }
+static inline auto cubic_curve(const vector_curve curve) -> Cubic_curve {
+    return {float2(curve.start), float2(curve.start_control), float2(curve.end_control), float2(curve.end), float4(1.0F, curve.weight, curve.weight, 1.0F)};
+}
 
 // --- [APPROXIMATION]
 
@@ -258,7 +264,7 @@ template <typename Emit>
         const float2 tuft = stroke.bristle_length * safe_normalize(outward);
         const auto edge = [&](const uint index) { return index == bristles ? to : metal::mix(from, to, float(index) / float(bristles)); };
         const auto tip = [&](const uint index) {
-            const float draw = unit_draws(pcg(uint3(seed, index, 0U))).x;
+            const float draw = unit_draws(seed, index).x;
             return brushed ? draw * draw * tuft : cap == vector_cap_square ? outward : float2(0.0F);
         };
         const float2 reached = fold(Steps<most_bristles>(bristles), from, [&](const uint index, const float2 held) {
@@ -525,12 +531,13 @@ struct Dash_pattern {
     }
 
     template <typename Emit>
-    auto dashes(const float2 range, const float whole, const bool closed, const Emit emit) const -> void {
+    auto dashes(const float2 range, const float whole, const bool closed, const Emit emit) const -> bool {
         const bool wraps =
             closed && covered(0.0F, [](const float2 held) { return held.x <= 0.0F && held.y > 0.0F; }) && covered(whole, [&](const float2 held) { return held.x < whole && held.y >= whole; });
         const float first = cycle(range.x) - 1.0F;
         const float count = float(pairs) * metal::max(cycle(range.y) - first + 1.0F, 0.0F);
-        fold(Steps<vector_none>(count), Walk{first, 0U, 0.0F}, [&](const uint, const Walk at) {
+        const bool held_whole = count <= float(vector_curve_pieces);
+        fold(Steps<vector_curve_pieces>(held_whole ? count : 0.0F), Walk{first, 0U, 0.0F}, [&](const uint, const Walk at) {
             const float2 held = span(at);
             const float2 kept(wraps && held.x <= 0.0F ? -INFINITY : metal::max(held.x, 0.0F), wraps && held.y >= whole ? INFINITY : metal::min(held.y, whole));
             const uint number = as_type<uint>(int(at.cycle)) * pairs + at.pair;
@@ -538,6 +545,7 @@ struct Dash_pattern {
             kept.x < kept.y || (kept.x == kept.y && !lasting) ? emit(kept, number) : void();
             return next(at);
         });
+        return held_whole;
     }
 };
 
@@ -594,7 +602,7 @@ template <typename Emit>
     const uint index,
     const Projection projection,
     const Region region,
-    const Emit emit) -> void {
+    const Emit emit) -> bool {
     const Curve_place place = source.place(index);
     const Pen_frame frame = Pen_frame::of(stroke, projection);
     const Cubic_curve path = cubic_curve(source.curves[index]);
@@ -609,11 +617,15 @@ template <typename Emit>
         const auto dashed = [&] {
             const Curve_lengths lengths{place, Cubic_lengths::of(curve)};
             const float2 range = region.visible(curve, reach, frame.shown);
-            pattern.dashes(float2(lengths.traveled(range.x), lengths.traveled(range.y)) + reach * float2(-1.0F, 1.0F), place.whole, closed, kept);
+            return pattern.dashes(float2(lengths.traveled(range.x), lengths.traveled(range.y)) + reach * float2(-1.0F, 1.0F), place.whole, closed, kept);
         };
-        pattern.period > 0.0F ? dashed() : emit(closed ? float2(-INFINITY, INFINITY) : float2(0.0F, place.whole), 0U);
+        const auto solid = [&] {
+            emit(closed ? float2(-INFINITY, INFINITY) : float2(0.0F, place.whole), 0U);
+            return true;
+        };
+        return pattern.period > 0.0F ? dashed() : solid();
     };
-    (extended || dot) && region.meets(curve, reach, frame.shown) ? drawn() : void();
+    return (extended || dot) && region.meets(curve, reach, frame.shown) ? drawn() : true;
 }
 
 template <typename Emit>
@@ -658,7 +670,7 @@ template <typename Emit>
         joined.x,
         joined.y
     };
-    run_outline(stroke, curve, body, banding, branch(pcg(uint3(piece.shape, index, 0U)).x, piece.dash), shown, tolerance, emit);
+    run_outline(stroke, curve, body, banding, branch(branch(piece.shape, index), piece.dash), shown, tolerance, emit);
     const auto join = [&] {
         const Cubic_curve following = moved(place.next);
         join_outline(stroke, Corner{curve.end, curve.direction(1.0F), following.start, following.direction(0.0F)}, banding(1.0F), continuous, shown, tolerance, emit);

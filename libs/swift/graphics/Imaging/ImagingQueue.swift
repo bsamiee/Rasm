@@ -334,7 +334,7 @@ public final class ImagingQueue: Sendable {
         await resources.applyMemoryPressure(level)
         switch level {
         case .normal, .warning: ()
-        case .critical: ring.residency.flushPendingTransientReleases()
+        case .critical: ring.releaseIdleMemory()
         }
     }
 

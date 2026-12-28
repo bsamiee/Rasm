@@ -21,7 +21,7 @@ public enum EffectLibrary: Sendable {
 
     private static let families: [any EffectFunction.Type] = [
         CoverageFunction.self, MediaFunction.self, ColorDrawing.Function.self, ColorFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
-        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
+        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InterfaceMark.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
     ]
 
     // --- [PIPELINES]
@@ -47,13 +47,17 @@ public enum EffectLibrary: Sendable {
         let charts: [any InlineSurfaceEffect] = [
             IsolineBands(interval: 0.1, indexEvery: 5, lineWidth: 1, bandFill: 0.5, low: .blue, high: .red, ink: .black),
             GlyphRevealEffect(glyphs: [.init(span: 0..<12, index: 0)], elapsed: 0.15, stagger: 0.04, duration: 0.25),
-            ImageComparisonEffect(candidate: image, mode: .perceptual(tolerance: 0.02, gain: 1, alignmentRadius: 3), ramp: [.blue, .red]), ImageTransition.LinearCrossfade().frame(at: 0.5),
-            ImageTransition.CrossZoom().frame(at: 0.5), ImageTransition.ContainerMorph(from: bounds, to: bounds).frame(at: 0.5), ImageTransition.Genie().frame(at: 0.5),
-            ImageTransition.TileFlip().frame(at: 0.5), ImageTransition.PanelFold().frame(at: 0.5), ImageTransition.PageCurl().frame(at: 0.5)
+            ImageComparisonEffect(candidate: image, mode: .perceptual(tolerance: 0.02, gain: 1, alignmentRadius: 3), ramp: [.blue, .red])
+        ]
+        let crossings: [any PairedTransition] = [
+            PictureTransition<FlatGeometry>.crossfade, PictureTransition<effect_transition_prisms>.cards, PictureTransition<effect_transition_panels>.doors,
+            PictureTransition<effect_transition_page>.pagePeel, PictureTransition<effect_transition_curtain>.stageCurtain, PictureTransition<effect_transition_melt>.meltingPaint,
+            PictureTransition<effect_transition_genie>.dock, ContainerTransition(from: bounds, to: bounds)
         ]
         let glyphs = GlyphRevealEffect.groupShader(phase: 0.5, radius: 2, grain: 0, vertical: false)
         let drawn = [EffectDraw.unchanged] + families.flatMap { family in draws(of: family) }
-        return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.map(\.inline) + charts.map { effect in effect.inlinePass(in: EffectFrame(size: bounds.size)) }
+        return [InlinePass.layer(glyphs, maxSampleOffset: .zero)] + drawn.map { draw in draw.inline() } + charts.map { effect in effect.inlinePass(in: EffectFrame(size: bounds.size)) }
+            + crossings.map { transition in transition.layer(in: TransitionStage(progress: 0.5, frame: EffectFrame(size: bounds.size))) }
     }
 
     @concurrent internal static func prepare(_ pipelines: Set<Pipeline>, device: any MTLDevice, format: MTLPixelFormat) async throws(RenderingError) -> Renderer {

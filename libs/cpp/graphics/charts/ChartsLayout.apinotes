@@ -1,0 +1,10 @@
+---
+Name: ChartsLayout
+Functions:
+    - { Name: chart_frame_point, SwiftName: 'chart_frame.point(self:across:up:)' }
+    - { Name: chart_frame_shares, SwiftName: 'chart_frame.shares(self:right:down:)' }
+    - { Name: chart_frame_place, SwiftName: 'chart_frame.place(self:across:up:)' }
+    - { Name: chart_frame_values, SwiftName: 'chart_frame.values(self:right:down:)' }
+    - { Name: chart_scaled_over, SwiftName: 'chart_scaled.init(_:columns:rows:width:height:)' }
+    - { Name: chart_run_over, SwiftPrivate: true }
+    - { Name: chart_lattice_over, SwiftName: 'chart_lattice.init(over:size:cell:)' }

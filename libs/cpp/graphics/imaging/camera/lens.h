@@ -2,13 +2,15 @@
 
 #include "aperture.h"
 #include "graphics/shading/camera.h"
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { lens_face_limit = 24 };
+enum { lens_face_limit = 24, lens_opening_side = 64, lens_opening_group = 32 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float caustic_aberration = -0.3F;
@@ -45,6 +47,16 @@ typedef struct Lens_pupil {
 #endif
 } Lens_pupil;
 
+typedef struct Lens_glass {
+    float rings PARAMETER(parameter_unit_one, 0.0F, 64.0F, "Rings a molded face leaves across the radius of a highlight") USUAL(0.0F, 12.0F);
+    float ring_depth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which light swings from ring to ring") USUAL(0.0F, 0.3F);
+    float density PARAMETER(parameter_unit_one, 0.0F, 6.0F, "Density at the rim of a filter that is clear in the middle, which softens the edge of a blur") USUAL(0.0F, 2.0F);
+    float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Size of the opening at the end of the exposure over that at its start, 1 for blades that stay");
+    float dust PARAMETER(parameter_unit_one, 0.0F, 0.75F, "Share of the opening that dust covers") USUAL(0.0F, 0.2F);
+    float speck PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Radius of a grain of dust over that of the opening") USUAL(0.03F, 0.2F);
+    metal_seed_parameters seed;
+} Lens_glass;
+
 typedef struct Lens_exposure {
     float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e+6F, "Time the shutter lets light through") USUAL(1.25e-4F, 30.0F);
     float sensitivity PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "ISO speed of the sensor or the film") USUAL(50.0F, 25600.0F);
@@ -79,6 +91,7 @@ typedef struct Lens_prescription {
 
 static_assert(sizeof(Lens_focus) == 28U && alignof(Lens_focus) == 4U);
 static_assert(sizeof(Lens_pupil) == 48U && alignof(Lens_pupil) == 4U);
+static_assert(sizeof(Lens_glass) == 36U && alignof(Lens_glass) == 4U);
 static_assert(sizeof(Lens_exposure) == 12U && alignof(Lens_exposure) == 4U);
 static_assert(sizeof(Lens) == 176U && alignof(Lens) == 4U);
 static_assert(sizeof(Lens_face) == 40U && alignof(Lens_face) == 4U && sizeof(Lens_prescription) == 964U);
@@ -147,6 +160,8 @@ static inline float lens_exposed(const Lens_focus focus, const Lens_exposure exp
     return 0.0141371669F * opening * opening * exposure.transmission * exposure.seconds * exposure.sensitivity;
 }
 
+static inline bool lens_glass_clear(const Lens_glass glass) { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closing >= 1.0F && glass.dust == 0.0F; }
+
 static inline float lens_reach(const Lens_pupil pupil) {
     const float bent = 1.0F + 3.0F * __builtin_fabsf(pupil.coma) + __builtin_fabsf(pupil.astigmatism);
     return bent * pupil.iris.circumradius / (pupil.iris.squeeze < 1.0F ? pupil.iris.squeeze : 1.0F);
@@ -154,6 +169,7 @@ static inline float lens_reach(const Lens_pupil pupil) {
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/special_functions.h"
 
 // --- [FOCUS]
 
@@ -222,6 +238,25 @@ static inline auto pupil_point(const float2 landed, const float2 field, const fl
 static inline auto barrel_opening(const float shift) -> float {
     const float inside = metal::saturate(shift);
     return inside > 0.0F ? M_2_PI_F * (metal::acos(inside) - inside * metal::sqrt(1.0F - inside * inside)) : 1.0F;
+}
+
+static inline auto dust_cover(const Lens_glass glass, const float2 point, const float width) -> float {
+    const float2 at = point / (2.0F * glass.speck);
+    const float likely = metal::min(4.0F * M_1_PI_F * glass.dust, 1.0F);
+    const uint field = seeded(glass.seed);
+    return fold(Steps<9U>(), 0.0F, [&](const uint index, const float held) {
+        const float2 cell = metal::floor(at) + float2(uint2(index % 3U, index / 3U)) - 1.0F;
+        const float4 draw = unit_draws(int4(int2(cell), 0, 0), field);
+        const float edge = 0.5F - metal::distance(at, cell + draw.xy);
+        return draw.z < likely ? metal::max(held, metal::saturate(2.0F * glass.speck * edge / width + 0.5F)) : held;
+    });
+}
+
+static inline auto glass_passed(const Lens_glass glass, const float2 point, const float rim, const float width) -> float {
+    const float height = metal::length(point);
+    const float ringed = 1.0F + glass.ring_depth * sinc(glass.rings * width) * metal::cospi(2.0F * glass.rings * height);
+    const float held = glass.closing < 1.0F ? metal::saturate((1.0F - rim) / (1.0F - glass.closing)) : 1.0F;
+    return ringed * metal::exp10(-glass.density * height * height) * held * (glass.dust > 0.0F ? 1.0F - dust_cover(glass, point, width) : 1.0F);
 }
 
 struct Clear_glass {

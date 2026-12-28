@@ -1,0 +1,39 @@
+project(rasm-graphics VERSION 0.1.0 DESCRIPTION "Give a picture film, print, light, drawings or a clean moving view on a Metal 4 queue you own, from C, C# or Python")
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+include(metallib)
+set(packages
+    rasm-effects
+    rasm-imaging
+    rasm-reconstruction
+    rasm-reconstruction-frames
+    rasm-scheduling-abi
+    rasm-shading
+    rasm-vector
+    rasm-viewport
+)
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+add_library(${PROJECT_NAME} SHARED session.mm)
+target_interface(${PROJECT_NAME})
+target_components(${PROJECT_NAME} ${packages})
+target_exports(
+    ${PROJECT_NAME}
+    effect_
+    field_
+    graphics_
+    imaging_
+    reconstruction_
+    scheduling_
+    vector_
+    viewport_
+)
+target_link_libraries(${PROJECT_NAME} PRIVATE rasm-outcomes rasm-scheduling)
+target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
+
+# --- [SHADERS]
+
+target_metallib(${PROJECT_NAME} INCLUDE_TARGETS ${packages} EMBEDDED_IN session.mm)
+set_property(SOURCE session.mm APPEND PROPERTY COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")

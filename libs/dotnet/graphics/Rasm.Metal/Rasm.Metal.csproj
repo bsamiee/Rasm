@@ -39,15 +39,15 @@
     </ItemGroup>
 
     <ItemGroup Label="Metal">
-        <MetalSource Include="$(NativeSources)effects/**/*.metal;$(NativeSources)imaging/**/*.metal;$(NativeSources)reconstruction/*.metal;$(NativeSources)viewport/*.metal" />
-        <MetalHeader Include="$(NativeSources)effects/**/*.h;$(NativeSources)imaging/**/*.h;$(NativeSources)shading/**/*.h;$(NativeSources)reconstruction/*.h;$(NativeSources)viewport/*.h" />
+        <MetalSource Include="$(NativeSources)effects/**/*.metal;$(NativeSources)imaging/**/*.metal;$(NativeSources)reconstruction/*.metal;$(NativeSources)viewport/*.metal;$(NativeSources)charts/*.metal" />
+        <MetalHeader Include="$(NativeSources)effects/**/*.h;$(NativeSources)imaging/**/*.h;$(NativeSources)shading/**/*.h;$(NativeSources)reconstruction/*.h;$(NativeSources)viewport/*.h;$(NativeSources)charts/*.h" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
         <BindingHeader Include="$(NativeSources)effects/particles/populations.h" MethodClassName="PopulationTypes" Access="Public" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Patterns;Rasm.Imaging.Shading" />
-        <BindingHeader Include="$(NativeSources)effects/coverage.h;$(NativeSources)effects/transitions.h" MethodClassName="TransitionTypes" Access="Public" Layout="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Shading" />
+        <BindingHeader Include="$(NativeSources)effects/coverage.h;$(NativeSources)effects/transitions/scene.h" MethodClassName="TransitionTypes" Access="Public" Layout="true" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Shading" />
         <BindingHeader Include="$(NativeSources)imaging/filters/distance_transform.h" MethodClassName="DistanceTypes" Layout="true" Bodies="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Shading" />
-        <BindingHeader Include="$(NativeSources)imaging/**/*.h;$(NativeSources)reconstruction/*.h;$(NativeSources)viewport/*.h;$(NativeSources)effects/environment/stars.h" Exclude="@(ImageRecord);$(NativeSources)reconstruction/frames.h;$(NativeSources)imaging/filters/distance_plan.h;$(NativeSources)imaging/print/proof.h;$(NativeSources)imaging/filters/distance_transform.h;$(NativeSources)imaging/relighting.h;$(NativeSources)imaging/relief/measurement.h"
+        <BindingHeader Include="$(NativeSources)imaging/**/*.h;$(NativeSources)reconstruction/*.h;$(NativeSources)viewport/*.h;$(NativeSources)charts/columns.h;$(NativeSources)charts/frame.h;$(NativeSources)charts/scaled.h;$(NativeSources)effects/environment/stars.h" Exclude="@(ImageRecord);@(ImagePlan);$(NativeSources)imaging/print/proof.h;$(NativeSources)imaging/filters/distance_transform.h"
             MethodClassName="InternalMetalTypes" Layout="true" Namespace="$(RootNamespace).Pipelines" Using="Rasm.Imaging.Skies;Rasm.Imaging.Media;Rasm.Imaging.Patterns;Rasm.Imaging.Relief;Rasm.Imaging.Shading" Presets="false" />
         <BindingHeader Include="$(NativeSources)scheduling/pace.h" MethodClassName="PaceTypes" Access="Public" Namespace="$(RootNamespace).Commands" />
     </ItemGroup>
