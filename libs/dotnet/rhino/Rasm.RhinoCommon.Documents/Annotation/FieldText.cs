@@ -56,7 +56,7 @@ public sealed partial record FieldText {
 
     // --- [WRITING]
 
-    [Description("Text with its fields as Rhino reads them. A field that finds nothing shows #### on the page, or a text of your own")]
+    [Description("Text with its fields as Rhino reads them. A field that finds nothing shows #### on the page, or a text of your own, where an empty one leaves it blank")]
     public static Fin<FieldText> Of(Expression<Func<FormattableString>> text, Option<string> missing = default)
         => from written in text.Body is MethodCallExpression { Arguments: [ConstantExpression { Value: string format }, var values] } && !Padding.IsMatch(format)
                ? Fin.Succ((Format: format, Holes: values is NewArrayExpression array ? toSeq(array.Expressions) : Seq<Expression>()))
@@ -80,7 +80,8 @@ public sealed partial record FieldText {
     private static Fin<Hole> Held(Expression node, Option<string> missing) {
         Expression hole = node is UnaryExpression { NodeType: ExpressionType.Convert, Operand: var operand } && node.Type == typeof(object) ? operand : node;
         return FieldCalls.In(hole)
-            ? Formulated(hole).Map(formula => missing.Map(shown => $"""([found for found in [{formula}] if found not in (u"####",u"#####")]+[{Quoted(shown)}])[0]""").IfNone(formula)).Map(formula => new Hole(format =>
+            ? Formulated(hole).Map(formula => missing.Map(static shown => Quoted(shown is "" ? " " : shown)).Map(shown =>
+                $"""([found for found in [{formula}] if found not in (u"####",u"#####")]+[{shown}])[0]""").IfNone(formula)).Map(formula => new Hole(format =>
                 $"{Mark}%<{(format is null || hole.Type == typeof(string) ? formula : $"({formula}).ToString({Quoted(format)})")}>%{Mark}"))
             : Value(hole).Map(value => new Hole(format => Conversions.Unset(value.Map(held => held switch {
                 FieldText field => $"{Mark}{field.Formula}{Mark}",
