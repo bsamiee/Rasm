@@ -162,8 +162,9 @@ auto checked(const vector_paint& paint, const Drawing_rows& rows) -> std::expect
     };
     switch (paint.kind) {
     case vector_paint_kind_solid:
-    case vector_paint_kind_image:
         return {};
+    case vector_paint_kind_image:
+        return within("paints.image", paint.image.handle != 0U ? 1.0 : 0.0, 1.0, 1.0);
     case vector_paint_kind_linear:
     case vector_paint_kind_radial:
     case vector_paint_kind_conic:
