@@ -72,6 +72,7 @@
         "panel": { "base": "plank_floor", "tolerance": { "reach": 1.0, "span": 10.0 }, "edge": "square", "size": [2.4, 0.12], "joint": [0.0, 0.0], "depth": 0.0002, "scatter": [0.0, 0.0], "turns": 1, "seed": 52 },
         "cladding_matched": { "base": "cladding", "turns": 1, "seed": 53 },
         "slabs": { "base": "panel", "size": [2.6, 0.62], "joint": [0.006, 0.006], "seed": 54 },
-        "logs": { "base": "culms", "size": [4.8, 0.22], "tolerance": { "size": [0.0, 0.01] }, "angle": 0.0, "seed": 59 }
+        "logs": { "base": "culms", "size": [4.8, 0.22], "tolerance": { "size": [0.0, 0.01] }, "angle": 0.0, "seed": 59 },
+        "sheathing": { "base": "slabs", "source": "Strand board of 1.25 by 2.5 m, sold with 3 mm to spare for a gap", "size": [2.497, 1.247], "joint": [0.003, 0.003], "depth": 0.018, "angle": 1.5708, "seed": 60 }
     }
 }
