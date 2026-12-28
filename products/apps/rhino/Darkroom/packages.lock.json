@@ -106,9 +106,9 @@
       },
       "RhinoCommon": {
         "type": "Direct",
-        "requested": "[9.4.26357.22001-daily, 9.5.0)",
-        "resolved": "9.4.26357.22001-daily",
-        "contentHash": "0WHCZRNLOVA4sccXB4ZChEmUc5SretKZtC9xUlzdSTjSX/9z0Rovi3yNtiudE4hSemvU8dvhNOcosiyhqyaQ3g==",
+        "requested": "[9.4.26361.15291-daily, 9.5.0)",
+        "resolved": "9.4.26361.15291-daily",
+        "contentHash": "gtwe7NfL+lRW4SSAuYbJ/pJI4TcVTY7y/jdvYlUlvCoxYMn/e63d2BpgwVNPAWliy72YZ07NdyTo5bIxLM3Kgw==",
         "dependencies": {
           "System.Drawing.Common": "8.0.0"
         }
@@ -457,7 +457,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26357.22001-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
           "System.Drawing.Common": "[10.0.16, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
@@ -486,7 +486,7 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26357.22001-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.5.0, )",
           "System.Drawing.Common": "[10.0.16, )",
@@ -519,7 +519,7 @@
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26357.22001-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
           "SuperLinq": "[6.5.0, )",
           "System.Drawing.Common": "[10.0.16, )",
           "System.IO.Hashing": "[11.0.1, )",
@@ -553,7 +553,7 @@
           "Rasm.RhinoCommon.Widgets": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26357.22001-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
           "System.Drawing.Common": "[10.0.16, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
@@ -580,7 +580,7 @@
           "Rasm.Skia.AppKit": "[0.1.0, )",
           "Rasm.Skia.Eto": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26357.22001-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
           "SkiaSharp": "[4.159.0, )",
           "System.Drawing.Common": "[10.0.16, )"
         }
@@ -600,7 +600,7 @@
           "Rasm.RhinoCommon.Documents": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26357.22001-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
           "SuperLinq": "[6.5.0, )",
           "System.Drawing.Common": "[10.0.16, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
@@ -631,7 +631,7 @@
           "Rasm.RhinoCommon.PlugIns": "[0.1.0, )",
           "Rasm.Storage": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26357.22001-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
           "Riok.Mapperly": "[5.0.0-next.15, )",
           "SuperLinq": "[6.5.0, )",
           "System.Drawing.Common": "[10.0.16, )",
@@ -661,7 +661,7 @@
           "Rasm.RhinoCommon.Documents": "[0.1.0, )",
           "Rasm.RhinoCommon.PlugIns": "[0.1.0, )",
           "Rasm.Telemetry": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26357.22001-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
           "System.Drawing.Common": "[10.0.16, )"
         }
       },
@@ -686,7 +686,7 @@
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.Typography": "[0.1.0, )",
           "Rasm.Unicode": "[0.1.0, )",
-          "RhinoCommon": "[9.4.26357.22001-daily, 9.5.0)",
+          "RhinoCommon": "[9.4.26361.15291-daily, 9.5.0)",
           "Riok.Mapperly": "[5.0.0-next.15, )",
           "SkiaSharp": "[4.159.0, )",
           "SuperLinq": "[6.5.0, )",
