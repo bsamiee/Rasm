@@ -13,6 +13,7 @@ Paths read `libs/cpp/<category>/<package>/<domain>/<file>`. A category with one 
 Each package has a `CMakeLists.txt` calling `project()`. Nx builds the project. Consumers of an installed package find its exported targets through one `find_package` call. A folder holding a `CMakeLists.txt` never holds another:
 - Parts with the same readers are one package, with a second target where they build under different conditions
 - Parts with different readers or dependencies are packages side by side in the category
+- Processes load one copy of a library holding a host's state, so a host's native code is one package at `libs/cpp/<host>` with a folder per subject
 - Includes between packages run one way, so the package that draws a solved field links the solver or the reverse, never both
 
 Library kind follows what a package compiles on the building platform, so a package compiling units on one platform alone changes kind there:
@@ -21,13 +22,15 @@ Library kind follows what a package compiles on the building platform, so a pack
 | :-----: | :----------------------------------------------------------- | :---------- |
 |  [01]   | No unit: templates, inline functions, C layouts, MSL headers | `INTERFACE` |
 |  [02]   | Units C++ packages and executables link                      | `STATIC`    |
-|  [03]   | Units a foreign runtime loads (.NET, Swift, plug-in host)    | `SHARED`    |
+|  [03]   | Units a shared library and its suites both link              | `OBJECT`    |
+|  [04]   | Units a foreign runtime loads (.NET, Swift, plug-in host)    | `SHARED`    |
 
 - Shared libraries export C alone, as each one in the `llvm` family links its own hidden libc++ and a C++ type crossing it meets a second copy
 - Foreign runtimes load one shared library for the packages they use together, built by a composing package that links them
 - Packages it links keep their version, library kind and install, as C++ and Swift read them directly
 - Composing packages hold the library's lifecycle and its session, and domain code stays in the package owning it
 - C entries taking that session sit in the composing package, and every other C entry sits in the unit of the concept it reaches
+- Host packages compile every unit in one `OBJECT` target, export C from a `SHARED` one, and link suites to the first for private headers
 
 Packages declare one primary target named for the package, and a second target only where part of the same concern reaches its readers apart:
 - Second targets enter for another library kind, or for declarations that build where their code cannot
@@ -35,16 +38,17 @@ Packages declare one primary target named for the package, and a second target o
 - Link dependencies used by the target alone as `PRIVATE`, by consumers alone as `INTERFACE` and by both as `PUBLIC`
 - For CMake config exports, include packages supplying link-only dependencies of static libraries in `package_dependencies`
 
-| [INDEX] | [SMELL]                                                         | [REBUILD]                                                        |
-| :-----: | :-------------------------------------------------------------- | :--------------------------------------------------------------- |
-|  [01]   | C++ class, exception, or `std::` type in shared library exports | C entries over fixed-width scalars, opaque handles, and a status |
-|  [02]   | Composing package holding domain code                           | Code in the package owning its concern                           |
-|  [03]   | Manifest globbing sibling folders (`file(GLOB ../*/*.h)`)       | Composer reads `HEADER_SET` of the targets it links              |
-|  [04]   | Package split by file kind (headers in one, units in another)   | One package per concern, file sets separating roles              |
-|  [05]   | Second target per file role no reader links apart (`-headers`)  | One target, file sets separating roles                           |
-|  [06]   | Package in a folder of another package                          | One package with a second target, or packages side by side       |
-|  [07]   | `PUBLIC` link only the implementation needs                     | `PRIVATE`                                                        |
-|  [08]   | Hand-written `<Package>Config.cmake` or `Find` module           | Config `install(EXPORT)` or `install(PACKAGE_INFO)` writes       |
+| [INDEX] | [SMELL]                                                             | [REBUILD]                                                        |
+| :-----: | :------------------------------------------------------------------ | :--------------------------------------------------------------- |
+|  [01]   | C++ class, exception, or `std::` type in shared library exports     | C entries over fixed-width scalars, opaque handles, and a status |
+|  [02]   | Composing package holding domain code                               | Code in the package owning its concern                           |
+|  [03]   | Manifest globbing sibling folders (`file(GLOB ../*/*.h)`)           | Composer reads `HEADER_SET` of the targets it links              |
+|  [04]   | Package split by file kind (headers in one, units in another)       | One package per concern, file sets separating roles              |
+|  [05]   | Second target per file role no reader links apart (`-headers`)      | One target, file sets separating roles                           |
+|  [06]   | Package in a folder of another package                              | One package with a second target, or packages side by side       |
+|  [07]   | Projects of one shared library reading each other's private headers | One package with a folder per subject                            |
+|  [08]   | `PUBLIC` link only the implementation needs                         | `PRIVATE`                                                        |
+|  [09]   | Hand-written `<Package>Config.cmake` or `Find` module               | Config `install(EXPORT)` or `install(PACKAGE_INFO)` writes       |
 
 ## [03]-[ENTRY_FILES]
 
@@ -117,16 +121,17 @@ Each declaration takes the narrowest scope its readers need, stated once by the 
 |  [08]   | Metal compilers of consumers | `kernels` file set                                  |
 |  [09]   | Foreign runtimes             | Public C declarations and matching exported symbols |
 
-- Installation follows the target's interface file sets. Module maps exclude what an importer cannot read, and linker prefixes filter exported symbols
+- Module maps exclude what an importer cannot read, and `target_exports(<target> <prefix>)` hides every symbol without the prefix
 - Helpers a header's templates share go to `private` static members of their type, as an unnamed namespace in a header copies into every unit
-- C++ declarations sit in namespace `<category>::<package>`, and domain folders add no segment, so a folder move renames no symbol
+- C++ namespaces are `<category>::<package>`, or `<package>::<subject>` where a category is one package (`rhino::widgets`)
+- Subjects are the folders directly under such a package. Folders inside them, and inside any other package, add no segment
 - Names no other file reads move into the file that uses them, and the operation above them offers what they did
 
 | [INDEX] | [SMELL]                                                                     | [REBUILD]                                 |
 | :-----: | :-------------------------------------------------------------------------- | :---------------------------------------- |
 |  [01]   | `detail` namespace, `_` prefixed name, or `internal/` folder                | Narrowest mechanism in the table above    |
 |  [02]   | `static` function or variable at C++ namespace scope                        | Unnamed namespace                         |
-|  [03]   | Namespace naming the repository (`<prefix>::`, `<prefix>::<category>`)      | `<category>::<package>`                   |
+|  [03]   | Namespace naming the repository, or a segment per folder                    | `<category>::<package>`                   |
 |  [04]   | Nested namespace collecting unrelated free functions (`helpers::`, `ops::`) | Each function in its concept's header     |
 |  [05]   | Package including `private_headers` from outside its shared library         | Interface header set on the linked target |
 |  [06]   | `using` declaration in a header                                             | Name spelled where it is read             |
@@ -211,7 +216,7 @@ Names derive from the path, `<library>` being the package folder's name, or the 
 |  [05]   | Composing project, shared library      | `<prefix>-<category>`                                                                 |
 |  [06]   | Second target                          | `<primary target>-<part>` (`-abi`), never a kind of file                              |
 |  [07]   | Imported target                        | `<project>::<target>`                                                                 |
-|  [08]   | Namespace                              | `<category>::<package>`                                                               |
+|  [08]   | Namespace                              | `<category>::<package>`, `<package>::<subject>` for a category of one package         |
 |  [09]   | Clang module, API notes                | `<Library>Layout` for shader layouts, `<Library>` otherwise, `<Module>.apinotes`      |
 |  [10]   | Package-wide error type                | `<Library>_error` in `errors.hpp`, a case per cause a caller handles apart            |
 |  [11]   | C record, enum, entry, MSL entry point | `<package word>_<name>`, never a mechanism (`metal_`, `shader_`)                      |
