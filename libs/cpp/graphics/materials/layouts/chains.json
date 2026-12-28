@@ -165,8 +165,8 @@
                             "breadth": 0.1,
                             "origin": ["axis", "ground"],
                             "zones": [
-                                { "place": ["left_middle", "side_springing"], "span": "side_span", "haunch": "haunch", "far_center": "far_center", "jamb": "side_springing", "rings": [{ "kind": "voussoir" }] },
-                                { "place": ["bay_middle", "side_springing"], "span": "side_span", "haunch": "haunch", "far_center": "far_center", "jamb": "side_springing", "rings": [{ "kind": "voussoir" }] }
+                                { "name": "left_bay", "place": ["left_middle", "side_springing"], "span": "side_span", "haunch": "haunch", "far_center": "far_center", "jamb": "side_springing", "rings": [{ "kind": "voussoir" }] },
+                                { "name": "right_bay", "place": ["bay_middle", "side_springing"], "span": "side_span", "haunch": "haunch", "far_center": "far_center", "jamb": "side_springing", "rings": [{ "kind": "voussoir" }] }
                             ],
                             "lots": ["red", "salmon", "brown", { "name": "mend", "share": 0.08, "gathered": 1.0 }]
                         },
@@ -219,7 +219,7 @@
                             "name": "field",
                             "base": "large_tile",
                             "origin": ["field_edge", "dado_line"],
-                            "zones": [{ "place": [0.0, "springing_over_dado"], "span": "span", "haunch": "haunch", "far_center": "far_center", "jamb": "springing", "rings": [{ "kind": "voussoir", "crown": 0.21, "unit": 0.061 }] }],
+                            "zones": [{ "name": "portal", "place": [0.0, "springing_over_dado"], "span": "span", "haunch": "haunch", "far_center": "far_center", "jamb": "springing", "rings": [{ "kind": "voussoir", "crown": 0.21, "unit": 0.061 }] }],
                             "lots": [
                                 { "name": "old", "share": 0.93 },
                                 { "name": "later", "share": 0.07 }
@@ -569,8 +569,8 @@
                                 ]
                             },
                             "zones": [
-                                { "base": "flat", "place": ["first_middle", "arch"], "step": ["bay_length", 0.0], "columns": "bays", "span": "clear", "jamb": 0.05, "rings": [{ "kind": "voussoir", "joint": "putty", "unit": 0.066, "courses": 4, "headers": 3 }] },
-                                { "base": "flat", "place": ["first_middle", "upper_arch"], "step": ["bay_length", "upper_height"], "columns": "bays", "rows": "floors", "span": "upper_span", "jamb": 0.05, "rings": [{ "kind": "voussoir", "joint": "putty", "unit": 0.066, "courses": 4, "headers": 3 }] }
+                                { "name": "ground_windows", "base": "flat", "place": ["first_middle", "arch"], "step": ["bay_length", 0.0], "columns": "bays", "span": "clear", "jamb": 0.05, "rings": [{ "kind": "voussoir", "joint": "putty", "unit": 0.066, "courses": 4, "headers": 3 }] },
+                                { "name": "upper_windows", "base": "flat", "place": ["first_middle", "upper_arch"], "step": ["bay_length", "upper_height"], "columns": "bays", "rows": "floors", "span": "upper_span", "jamb": 0.05, "rings": [{ "kind": "voussoir", "joint": "putty", "unit": 0.066, "courses": 4, "headers": 3 }] }
                             ]
                         },
                         { "stage": "material_mixture", "share": { "field": "renewed", "reach": "piece" }, "contrast": 1.0, "with": [{ "stage": "material_units", "on": "wall", "size": [0.0, 0.0], "lots": [{ "name": "mend", "share": 1.0 }] }] },
