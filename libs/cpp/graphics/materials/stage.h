@@ -151,10 +151,10 @@ struct Marked_wear {
         return evenly + metal::min(struck * (1.0F - evenly), safe_div(marked, thickness));
     }
 
-    MEANING("Share of the area where it went through a layer") auto pierced(const Dual<2> thickness) const -> Dual<2> {
+    MEANING("Share of the area where it went through a layer") auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> {
         const Dual<2> left = thickness - even();
-        const Dual<2> open = shape_coverage(left);
-        return struck > 0.0F ? open + (shape_coverage(left - deep()) - open) * struck : open;
+        const Dual<2> open = shape_coverage(left, blend);
+        return struck > 0.0F ? open + (shape_coverage(left - deep(), blend) - open) * struck : open;
     }
 };
 
@@ -176,7 +176,7 @@ struct Surface_surroundings {
 
     auto bared(const float thickness) const -> float { return wear().bared(thickness); }
 
-    auto pierced(const Dual<2> thickness) const -> Dual<2> { return wear().pierced(thickness); }
+    auto pierced(const Dual<2> thickness, const float blend = 0.0F) const -> Dual<2> { return wear().pierced(thickness, blend); }
 
     [[gnu::always_inline]] auto worn_by(const Marked_wear later) const -> Surface_surroundings {
         return with<&Surface_surroundings::worn, &Surface_surroundings::marked, &Surface_surroundings::struck>(*this, later.depth, later.marked, later.struck);

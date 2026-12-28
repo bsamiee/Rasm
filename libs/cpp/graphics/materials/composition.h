@@ -367,9 +367,8 @@ inline auto material_mixture::operator()(const Surface_state held, const Surface
 
 inline auto material_layer::operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const -> Surface_state {
     const float carried = 1.0F - leveling;
-    const Dual<2> left = thickness - held.surroundings.worn;
-    const Dual<2> lift = held.coat * carried + left;
-    const Dual<2> covering = area * shape_coverage(held.coat * leveling - second.coat - left, blend) * second.surface.opacity;
+    const Dual<2> lift = held.coat * carried + thickness - held.surroundings.wear().even();
+    const Dual<2> covering = area * (1.0F - held.surroundings.pierced(second.coat + thickness - held.coat * leveling, blend)) * second.surface.opacity;
     const auto solid = with<&metal_surface_properties::opacity>(second.surface, 1.0F);
     const Surface_state over = second.with<&Surface_state::surface>(solid);
     return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift) : covered(held, over.raised(lift), covering, carried);
