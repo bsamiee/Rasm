@@ -46,7 +46,7 @@ public sealed record DesignPicture(UnitsNet.Length Width, PixelExtent Extent) {
 }
 
 [Description("What forms designs on this machine. It is the processor, as every system can, and one that forms on a graphics processor derives from it")]
-public class DesignForming {
+public sealed class DesignForming {
     [Description("The library that forms this design here")]
     public virtual IO<MaterialLibrary> Library(MaterialDesign design) => MaterialLibrary.For(design);
 
