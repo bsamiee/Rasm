@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/imaging/analysis/stripes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -21,7 +22,7 @@ typedef enum Diffusion_tile {
     diffusion_tile_span = diffusion_tile_width + 2U * diffusion_tile_apron
 } Diffusion_tile;
 
-typedef enum Screen_tile { screen_tile_side = 256U } Screen_tile;
+typedef enum Screen_tile { screen_tile_side = 256U, screen_tile_fields = 8U } Screen_tile;
 
 #ifdef __METAL_VERSION__
 constexpr constant float meters_per_inch = 0.0254F;
@@ -70,7 +71,12 @@ typedef struct Screen_grain {
 
 // --- [ROWS]
 
-typedef enum Screen_layout : uint32_t { screen_layout_rows, screen_layout_rings, screen_layout_rays } Screen_layout;
+typedef enum Screen_layout : uint32_t {
+    screen_layout_rows,
+    screen_layout_rings,
+    screen_layout_rays,
+    screen_layout_form MEANING("Rows solved along the form of the picture, straight where no solved field is bound")
+} Screen_layout;
 
 typedef struct Screen_wave {
     float amplitude PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Height of the waves the rows run in");
@@ -85,9 +91,9 @@ typedef struct Screen_wander {
 
 typedef struct Print_screen {
     float ruling PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand") USUAL(30.0F, 200.0F);
-    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows of marks");
+    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows of marks, from the form where they follow it");
     packed_float2 phase MEANING("Shift of the screen in marks");
-    Screen_layout layout MEANING("Straight rows, rings around the center, or rays from it");
+    Screen_layout layout MEANING("Straight rows, rings around the center, rays from it, or rows along the form");
     packed_float2 center MEANING("Place on the sheet rings and rays start from, meters");
     uint32_t arms PARAMETER(parameter_unit_one, 0.0F, 720.0F, "Rays around the center, or arms of the spiral rings wind into, 0 for closed rings");
     float least_dot PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Smallest dot and hole the plate holds as a share of a cell. Lighter tones keep the size and drop whole dots");
@@ -100,6 +106,10 @@ typedef struct Print_screen {
     Screen_mark mark;
     Screen_sequence sequence;
     Screen_grain grain;
+    uint32_t field PARAMETER(parameter_unit_one, 0.0F, 7.0F, "Solved field the rows follow. Plates with one number share its rows, their beginnings and their ends");
+    int32_t run MEANING("Whole marks and rows of that field one mark of this plate runs over, an exact rational angle. 0 and 0 for the field's own marks");
+    int32_t rise;
+    packed_float2 crowding MEANING("Share of the tone rows and marks along the form take by moving closer, 0 for an even ruling and 1 along a row for dots of one size that slide");
 } Print_screen;
 
 typedef struct Plate_diffusion {
@@ -128,7 +138,7 @@ typedef struct Print_raster {
 } Print_raster;
 
 static_assert(sizeof(Screen_mark) == 48U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 20U);
-static_assert(sizeof(Print_screen) == 164U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 144U);
+static_assert(sizeof(Print_screen) == 184U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 144U);
 static_assert(sizeof(Plate_diffusion) == 24U && alignof(Plate_diffusion) == 4U);
 static_assert(sizeof(Print_raster) == 60U && alignof(Print_raster) == 4U);
 static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 40U);
@@ -171,6 +181,35 @@ PRESET Print_raster print_raster_dot_matrix = {
     .resolution = {120.0F, 72.0F}, .dot = 3.2e-4F, .roundness = 1.0F, .coalescence = 2.0e-5F, .wander = 1.2e-5F, .band = 8U, .banding = 5.0e-5F, .texel_size = 5.0e-5F, .seed = 6U
 };
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
+
+static inline Stripes screen_stripes(const Print_screen screen, const float texel_size, const uint32_t lane) {
+    const float turned = (float)(screen.run * screen.run + screen.rise * screen.rise);
+    const float marks = screen.ruling * texel_size / 0.0254F;
+    const Stripes rows = {
+        .spacing = screen.lattice.aspect * __builtin_sqrtf(turned > 0.0F ? turned : 1.0F) / marks,
+        .pitch = 1.0F / screen.lattice.aspect,
+        .stagger = screen.lattice.stagger,
+        .angle = screen.angle,
+        .hand = 0.0F,
+        .following = 1.0F,
+        .crowding = screen.crowding,
+        .middle = 0.5F,
+        .reach = 4.0F,
+        .tone = {lane == 0U ? 1.0F : 0.0F, lane == 1U ? 1.0F : 0.0F, lane == 2U ? 1.0F : 0.0F, lane == 3U ? 1.0F : 0.0F},
+        .ground = 0.0F,
+        .level = 0U
+    };
+    return rows;
+}
+
+#pragma clang diagnostic pop
+#endif
+
 #ifdef __METAL_VERSION__
 
 struct Plate_tone {
@@ -190,6 +229,7 @@ struct Sheet_window {
 struct Screen_bend {
     float2 shift;
     metal::float2x2 rates;
+    Solved_rows rows;
 };
 
 struct Screen_place {
@@ -198,47 +238,68 @@ struct Screen_place {
     float2 across;
 };
 
+struct Screen_axes {
+    float2 local;
+    float2 right;
+    float2 up;
+    float2 rates;
+    float2 middle;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [ROWS]
 
+static inline auto screen_heading(const Print_screen screen) -> int2 { return screen.run == 0 && screen.rise == 0 ? int2(1, 0) : int2(screen.run, screen.rise); }
+
 static inline auto screen_place(const Print_screen screen, const float2 point, const Plate_tone tone, const uint field, const Screen_bend bend) -> Screen_place {
-    const float2 turn = bearing(screen.angle);
-    const float2 side(-turn.y, turn.x);
-    const float2 offset = point - float2(screen.center) - bend.shift;
-    const float2 local(metal::dot(offset, turn), metal::dot(offset, side));
+    const float frequency = screen.ruling / meters_per_inch;
+    const bool followed = screen.layout == screen_layout_form && metal::any(bend.rows.place.across != 0.0F);
+    const auto straight = [&] {
+        const float2 turn = bearing(screen.angle);
+        const float2 side(-turn.y, turn.x);
+        const float2 offset = point - float2(screen.center) - bend.shift;
+        return Screen_axes{
+            float2(metal::dot(offset, turn), metal::dot(offset, side)), turn - bend.rates * turn, side - bend.rates * side, frequency / float2(1.0F, screen.lattice.aspect), float2(0.0F)
+        };
+    };
+    const auto solved = [&] {
+        const Ruled_place place = bend.rows.place.turned(screen_heading(screen));
+        const float2 along = place.along + screen.lattice.stagger * place.across;
+        const float2 rates(metal::length(along), metal::length(place.across));
+        return Screen_axes{float2(place.cell.x + screen.lattice.stagger * place.cell.y, place.cell.y) / rates, along / rates.x, place.across / rates.y, rates, float2(0.5F)};
+    };
+    const Screen_axes axes = followed ? solved() : straight();
     const auto waved = [&] {
-        const float phase = local.x / screen.wave.length;
+        const float phase = axes.local.x / screen.wave.length;
         const float folded = metal::fract(phase) - 0.5F;
         const float2 round(metal::cospi(2.0F * phase), -math_tau * metal::sinpi(2.0F * phase));
         const float2 sharp(4.0F * metal::abs(folded) - 1.0F, metal::copysign(4.0F, folded));
         return screen.wave.amplitude * metal::mix(round, sharp, screen.wave.sharpness) / float2(1.0F, screen.wave.length);
     };
     const auto wandered = [&] {
-        const float4 noise = gradient_noise<float4>(float2(local / screen.wander.size), field) * screen.wander.amplitude / noise_deviation;
-        return float3(noise.w, noise.xy / screen.wander.size);
+        const float4 noise = gradient_noise<float4>(float2((followed ? point : axes.local) / screen.wander.size), field) * screen.wander.amplitude / noise_deviation;
+        const float2 slope = noise.xy / screen.wander.size;
+        return float3(noise.w, followed ? slope : slope.x * axes.right + slope.y * axes.up);
     };
     const float2 wave = screen.wave.amplitude > 0.0F ? waved() : float2(0.0F);
     const float3 wander = screen.wander.amplitude > 0.0F ? wandered() : float3(0.0F);
-    const float2 right = turn - bend.rates * turn;
-    const float2 up = side - bend.rates * side;
-    const float2 swung = up * (1.0F + wander.z) + right * (wave.y + wander.y) - screen.relief * tone.slope;
-    const float2 plane(local.x, local.y + wave.x + wander.x + screen.relief * (0.5F - tone.level));
-    const float frequency = screen.ruling / meters_per_inch;
+    const float2 swung = axes.up + axes.right * wave.y + wander.yz - screen.relief * tone.slope;
+    const float2 plane(axes.local.x, axes.local.y + wave.x + wander.x + screen.relief * (0.5F - tone.level));
     const auto wound = [&] {
         const float radius = metal::length(plane);
         const float turns = metal::precise::atan2(plane.y, plane.x) / math_tau;
-        const float2 outward = safe_div(plane.x * right + plane.y * swung, float2(radius));
-        const float2 around = safe_div(plane.x * swung - plane.y * right, float2(math_tau * radius * radius));
+        const float2 outward = safe_div(plane.x * axes.right + plane.y * swung, float2(radius));
+        const float2 around = safe_div(plane.x * swung - plane.y * axes.right, float2(math_tau * radius * radius));
         const float arms = float(screen.arms);
         const float ring = radius * frequency / screen.lattice.aspect - arms * turns;
         const float count = metal::max(1.0F, metal::rint(math_tau * (metal::floor(ring) + 0.5F) * screen.lattice.aspect));
         return screen.layout == screen_layout_rays ? Screen_place{{radius * frequency, turns * arms}, outward * frequency, around * arms}
                                                    : Screen_place{{turns * count, ring}, around * count, outward * frequency / screen.lattice.aspect - around * arms};
     };
-    const Screen_place laid =
-        screen.layout == screen_layout_rows ? Screen_place{plane * frequency / float2(1.0F, screen.lattice.aspect), right * frequency, swung * frequency / screen.lattice.aspect} : wound();
-    return {float2(laid.cell.x - screen.lattice.stagger * laid.cell.y, laid.cell.y) + float2(screen.phase), laid.along - screen.lattice.stagger * laid.across, laid.across};
+    const bool centered = screen.layout == screen_layout_rings || screen.layout == screen_layout_rays;
+    const Screen_place laid = centered ? wound() : Screen_place{plane * axes.rates, axes.right * axes.rates.x, swung * axes.rates.y};
+    return {float2(laid.cell.x - screen.lattice.stagger * laid.cell.y, laid.cell.y) + float2(screen.phase) + axes.middle, laid.along - screen.lattice.stagger * laid.across, laid.across};
 }
 
 // --- [THRESHOLD_TILES]
@@ -355,13 +416,14 @@ template <typename Threshold>
 static inline auto screened_edge(const Print_screen screen, const Threshold threshold, const float2 point, const Plate_tone tone, const float texel, const uint field, const Screen_bend bend)
     -> float {
     const float mean = 0.5F - tone.level;
+    const bool ruled = screen.mark.growth.x == 0.0F && screen.mark.crossing == 0.0F && metal::all(screen_heading(screen) == int2(1, 0));
     const auto screened = [&] {
         const Screen_place place = screen_place(screen, point, tone, field, bend);
         const float cells = metal::max(metal::length(place.along), metal::length(place.across)) * texel;
         const float resolved = screen_resolved(cells);
         const auto edge = [&] {
             const float pitch = 1.0F / cells;
-            const float held = held_tone(screen, place.cell, tone.level, field);
+            const float held = held_tone(screen, place.cell, ruled ? bend.rows.evened(tone.level) : tone.level, field);
             const float3 order = threshold(place);
             const float slope = metal::length(order.y * place.along + order.z * place.across) * texel;
             return held <= 0.0F ? pitch : held >= 1.0F ? -pitch : mark_edge(screen, order.x, held, slope, pitch);

@@ -8,9 +8,9 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
+#include "halftones.h"
 #include "plates.h"
 #include "processes.h"
-#include "screens.h"
 
 namespace {
 
@@ -69,7 +69,7 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
 
 // --- [THRESHOLD_SCREENS]
 
-[[kernel]] void screen_order(
+[[kernel]] void imaging_screen_order(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 cell = shading::sample_position(position) * float(screen.lattice.columns) / float2(texture_extent(output));
@@ -83,7 +83,7 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
     output.write(float4(order), position);
 }
 
-[[kernel]] void grain_rows(
+[[kernel]] void imaging_grain_rows(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> thresholds [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Grain_filter_axes passes = grain_filter_axes(screen.grain);
@@ -92,7 +92,7 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
     output.write(float4(spread, 0.0F, 1.0F), position);
 }
 
-[[kernel]] void grain_order(
+[[kernel]] void imaging_grain_order(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> rows [[texture(1)]], constant Print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Grain_filter_axes passes = grain_filter_axes(screen.grain);
@@ -100,20 +100,20 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
     output.write(float4(spread.x - spread.y), position);
 }
 
-[[kernel]] void order_rows(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> orders [[texture(1)]]) {
+[[kernel]] void imaging_order_rows(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> orders [[texture(1)]]) {
     const uint2 position = grid_position();
     const float level = orders.read(position).x;
     output.write(float4(level), uint2(rank_in_row(orders, position, level), position.y));
 }
 
-[[kernel]] void screen_thresholds(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_screen_thresholds(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> orders [[texture(1)]],
     metal::texture2d<float, metal::access::read> sorted [[texture(2)]]) {
     constexpr uint halvings = 8U;
     static_assert(1U << halvings == uint(screen_tile_side));
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(orders);
-    const float level = orders.read(position).x;
+    const float level = orders.read(position % extent).x;
     const auto below = [&](const uint row, const bool with_equals) {
         return fold(Steps<halvings + 1U>(), 0U, [&](const uint halving, const uint found) {
             const uint next = found + (uint(screen_tile_side) >> halving);
@@ -127,10 +127,12 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
 
 // --- [PLATES]
 
-[[kernel]] void plate_screens(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_plate_screens(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::sample> separations [[texture(1)]],
     metal::texture2d<float, metal::access::read> thresholds [[texture(2)]],
     metal::texture2d<float, metal::access::sample> bends [[texture(3)]],
+    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> stripes [[texture(4)]],
+    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> waves [[texture(12)]],
     const device Print_process& process [[buffer(0)]]) {
     constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
     const uint3 position = grid_index();
@@ -140,14 +142,17 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
     const auto exposed = [&](const uint lane) {
         const uint index = 4U * position.z + lane;
         const auto toned = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), position.z)[lane]; };
-        return index < metal::min(process.count, uint(plate_limit_count))
-                   ? exposed_edge(print_plates(process)[index], thresholds, index, toned, point, texel, branch(seeded(process.screen), index), bend)
-                   : 0.5F;
+        const auto printed = [&] {
+            const device Print_plate& plate = print_plates(process)[index];
+            const Screen_bend followed{bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, float2(process.size), point)};
+            return exposed_edge(plate, thresholds, index, toned, point, texel, branch(seeded(process.screen), index), followed);
+        };
+        return index < metal::min(process.count, uint(plate_limit_count)) ? printed() : 0.5F;
     };
     output.write(float4(exposed(0U), exposed(1U), exposed(2U), exposed(3U)), position.xy, position.z);
 }
 
-[[kernel, required_threads_per_threadgroup(diffusion_tile_rows, 1, 1)]] void plate_diffusion(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, required_threads_per_threadgroup(diffusion_tile_rows, 1, 1)]] void imaging_plate_diffusion(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> separation [[texture(1)]],
     constant Plate_diffusion& settings [[buffer(0)]],
     const uint2 tile [[threadgroup_position_in_grid]],
@@ -188,7 +193,7 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
     });
 }
 
-[[kernel]] void raster_marks(
+[[kernel]] void imaging_raster_marks(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> raster [[texture(1)]], constant Print_raster& settings [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 point = shading::sample_position(position) * settings.texel_size + float2(settings.corner);

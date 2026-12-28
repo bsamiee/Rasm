@@ -5,11 +5,11 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/substances.h"
+#include "halftones.h"
 #include "inks.h"
 #include "paper.h"
 #include "plates.h"
 #include "press.h"
-#include "screens.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

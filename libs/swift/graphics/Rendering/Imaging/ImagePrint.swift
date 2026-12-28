@@ -18,11 +18,17 @@ public struct ImagePrint: Sendable {
         public var diffusion: Plate_diffusion = Plate_diffusion()
     }
 
+    @MemberwiseInit(.public) public struct Form: Sendable {
+        public var guides: [(kind: Structure_source, picture: any MTLTexture)] = []
+        public var smoothing: Double = 1.5
+    }
+
     @MemberwiseInit(.public) public struct Sheet: Sendable {
         public var paper: Paper_sheet = .flat
         public var artwork: (any MTLTexture)? = nil
         public var relief: (any MTLTexture)? = nil
         public var bends: (any MTLTexture)? = nil
+        public var form: Form = Form()
         public var copies: [Photocopier] = []
         public var raster: Raster? = nil
         public var scan: Scanned_sheet? = nil
@@ -35,6 +41,7 @@ public struct ImagePrint: Sendable {
         public let impressions: any MTLTexture
         public let relief: any MTLTexture
         public let separating: [Pass]
+        fileprivate let rows: [(any MTLTexture)?]
         fileprivate let screening: [Pass]
         fileprivate let inking: [Pass]
         public var passes: [Pass] { separating + screening + inking }
@@ -84,15 +91,15 @@ public struct ImagePrint: Sendable {
         let tile = try surface(.r32Float)
         let record = Pass.Argument.value(screen)
         func ranked(_ order: any MTLTexture, into ranks: any MTLTexture) -> [Pass] {
-            [ImageGPU.kernel("order_rows", into: tiles[3], reading: [order]), ImageGPU.kernel("screen_thresholds", into: ranks, reading: [order, tiles[3]])]
+            [ImageGPU.kernel("imaging_order_rows", into: tiles[3], reading: [order]), ImageGPU.kernel("imaging_screen_thresholds", into: ranks, reading: [order, tiles[3]])]
         }
         func spread(from ranks: (any MTLTexture)?) -> [Pass] {
-            [ImageGPU.kernel("grain_rows", into: tiles[0], reading: [ranks], buffers: [record]), ImageGPU.kernel("grain_order", into: tiles[1], reading: [tiles[0]], buffers: [record])]
+            [ImageGPU.kernel("imaging_grain_rows", into: tiles[0], reading: [ranks], buffers: [record]), ImageGPU.kernel("imaging_grain_order", into: tiles[1], reading: [tiles[0]], buffers: [record])]
         }
         let ordered =
             screen.grain.dot > 0
             ? spread(from: nil) + (1..<rounds).flatMap { _ in ranked(tiles[1], into: tiles[2]) + spread(from: tiles[2]) }
-            : [ImageGPU.kernel("screen_order", into: tiles[1], reading: [mark], buffers: [record])]
+            : [ImageGPU.kernel("imaging_screen_order", into: tiles[1], reading: [mark], buffers: [record])]
         return ordered + ranked(tiles[1], into: tile) + [
             .encode(label: "Print screen", reads: [tile], writes: [thresholds]) { scope in scope.copy(from: tile, to: thresholds, at: MTLOrigin(x: 0, y: row, z: 0)) }
         ]
@@ -140,7 +147,7 @@ public struct ImagePrint: Sendable {
         let height = rows ?? Int(plate.rows) - Int(setter.first_row)
         let image = try Self.planes(made.separations, width: (Int(plate.columns) - Int(setter.first_column) + 7) / 8, height: height, count: plates.count, format: .r8Unorm)
         let exposed = ImageGPU.kernel(
-            "imaging_plate_bits", into: image, reading: [made.separations, thresholds, nil, bends, labels], buffers: [Self.record(placed(on: made.separations), plates), nil, .value(setter)],
+            "imaging_plate_bits", into: image, reading: [made.separations, thresholds, nil, bends, labels] + made.rows, buffers: [Self.record(placed(on: made.separations), plates), nil, .value(setter)],
             grid: Self.grid(image, depth: plates.count))
         return (image, made.separating + [exposed])
     }
@@ -187,12 +194,36 @@ public struct ImagePrint: Sendable {
         let separated = [
             kernel("imaging_plate_separations", into: solved, reading: [originals.last, films, sheet.artwork]), kernel("imaging_plate_traps", into: tones, reading: [solved, inks])
         ]
-        let exposed = try sheet.raster.map { raster throws(RenderingError) in try struck(tones, by: raster, into: edges) } ?? [kernel("plate_screens", into: edges, reading: [tones, thresholds, sheet.bends])]
+        let isFollowing = plates.contains { $0.record.screen.layout == .screen_layout_form }
+        let followed = try isFollowing ? followed(sheet.form, of: originals.last ?? source, toned: tones) : (rows: [], passes: [])
+        let exposed = try sheet.raster.map { raster throws(RenderingError) in try struck(tones, by: raster, into: edges) } ?? [kernel("imaging_plate_screens", into: edges, reading: [tones, thresholds, sheet.bends] + followed.rows)]
         let relief = try ImageGPU.surface(target, format: .r32Float)
         let inked = [
             kernel("imaging_impressions", into: impressions, reading: [edges, tones, sheet.relief]), ImageGPU.kernel("imaging_print_relief", into: relief, reading: [impressions], buffers: [record])
         ]
-        return Plates(separations: tones, screenEdges: edges, impressions: impressions, relief: relief, separating: copied + separated, screening: exposed, inking: inked)
+        return Plates(separations: tones, screenEdges: edges, impressions: impressions, relief: relief, separating: copied + separated + followed.passes, rows: followed.rows, screening: exposed, inking: inked)
+    }
+
+    private func followed(_ form: Form, of picture: any MTLTexture, toned tones: any MTLTexture) throws(RenderingError) -> (rows: [(any MTLTexture)?], passes: [Pass]) {
+        let limit = Int(Screen_tile.screen_tile_fields.rawValue)
+        let fields = (0..<limit).map { field in plates.firstIndex { plate in plate.record.screen.layout == .screen_layout_form && Int(plate.record.screen.field) == field } }
+        let guides = form.guides.isEmpty ? [(kind: Structure_source.structure_source_picture, picture: picture)] : form.guides
+        let tensors = try guides.map { _ throws(RenderingError) in try ImageGPU.surface(picture) }
+        let measured = guides.enumerated().map { index, guide in
+            Pass(
+                "imaging_structure_tensor", bindings: Pass.bindings([tensors[index], guide.picture, index > 0 ? tensors[index - 1] : nil]), library: .rendering,
+                constants: [Int(structure_constant_source): .uint32(guide.kind.rawValue)])
+        }
+        let directions = tensors[tensors.endIndex - 1]
+        let solved = try fields.map { plate throws(RenderingError) in
+            try plate.map { plate throws(RenderingError) in
+                let screen = plates[plate].record.screen
+                let rows = ImageRows(screen_stripes(screen, process.texel_size, UInt32(plate % 4)), over: SIMD2(picture.width, picture.height))
+                let textures = try rows.sizes.map { size throws(RenderingError) in try ImageGPU.surface(picture, width: size.x, height: size.y) }
+                return try rows.passes(into: textures, following: directions, tone: screen.crowding == .zero ? nil : Self.plane(plate / 4, of: tones))
+            }
+        }
+        return (solved.map { $0?.stripes } + solved.map { $0?.waves }, measured + (try ImageConvolution.smooth(form.smoothing, in: directions)) + solved.flatMap { $0?.passes ?? [] })
     }
 
     public static func relief(of paper: Paper_sheet, process: Print_process, into target: any MTLTexture, loss: (any MTLTexture)? = nil) throws(RenderingError) -> [Pass] {
@@ -213,12 +244,6 @@ public struct ImagePrint: Sendable {
             default: throw .unmet(.parameters)
             }
         }
-        func plane(_ index: Int, of planes: any MTLTexture) throws(RenderingError) -> any MTLTexture {
-            switch planes.makeTextureView(pixelFormat: planes.pixelFormat, textureType: .type2D, levels: 0..<1, slices: index..<index + 1) {
-            case let view?: view
-            case nil: throw .unmet(.textureType(.type2D))
-            }
-        }
         let (rows, width, height) = (Int(Diffusion_tile.diffusion_tile_rows.rawValue), Int(Diffusion_tile.diffusion_tile_width.rawValue), Int(Diffusion_tile.diffusion_tile_height.rawValue))
         return try (0..<groups).map { group throws(RenderingError) in
             let raised = try ImageGPU.surface(edges, width: dots(edges.width, raster.marks.resolution.x), height: dots(edges.height, raster.marks.resolution.y), format: .rgba16Float)
@@ -228,14 +253,21 @@ public struct ImagePrint: Sendable {
             let tiles = MTLSize(width: 1 + (raised.width - 1) / width, height: 1 + (raised.height - 1) / height, depth: 1)
             return [
                 ImageGPU.kernel(
-                    "plate_diffusion", into: raised, reading: [try plane(group, of: tones)], buffers: [.value(diffusion)],
+                    "imaging_plate_diffusion", into: raised, reading: [try Self.plane(group, of: tones)], buffers: [.value(diffusion)],
                     grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: rows, height: 1, depth: 1))),
-                ImageGPU.kernel("raster_marks", into: try plane(group, of: edges), reading: [raised], buffers: [.value(marks)])
+                ImageGPU.kernel("imaging_raster_marks", into: try Self.plane(group, of: edges), reading: [raised], buffers: [.value(marks)])
             ]
         }.flatMap(\.self)
     }
 
     // --- [BINDINGS]
+
+    private static func plane(_ index: Int, of planes: any MTLTexture) throws(RenderingError) -> any MTLTexture {
+        switch planes.makeTextureView(pixelFormat: planes.pixelFormat, textureType: .type2D, levels: 0..<1, slices: index..<index + 1) {
+        case let view?: view
+        case nil: throw .unmet(.textureType(.type2D))
+        }
+    }
 
     private static func record(_ process: Print_process, _ plates: [Plate]) -> Pass.Argument {
         .bytes(withUnsafeBytes(of: process) { bytes in unsafe Array(bytes) } + plates.map(\.record).withUnsafeBytes { bytes in unsafe Array(bytes) })

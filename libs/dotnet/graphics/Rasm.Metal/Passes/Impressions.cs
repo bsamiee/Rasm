@@ -92,7 +92,7 @@ internal static class Impressions {
         long side = state.Extent.Width;
         return (state.Tile.Screen.grain.dot > 0f
                 ? Spread(None).Bind(first => toSeq(Range(1, state.Tile.Rounds - 1)).FoldM(first, (order, _) => Ranked(order).Bind(ranked => Spread(Some(ranked)))))
-                : state.Tile.Picture.Traverse(scope.Image).As().Bind(picture => Drawn(screen.Called("screen_order", 50L), [picture])))
+                : state.Tile.Picture.Traverse(scope.Image).As().Bind(picture => Drawn(screen.Called("imaging_screen_order", 50L), [picture])))
             .Bind(order => Placed(order, destination)).Bracket();
 
         IO<MPSImage> Drawn(KernelDispatch dispatch, Seq<Option<MPSImage>> read)
@@ -101,11 +101,11 @@ internal static class Impressions {
                select (MPSImage)image;
 
         IO<MPSImage> Spread(Option<MPSImage> thresholds)
-            => Drawn(screen.Called("grain_rows", 2L * side), [thresholds]).Bind(rows => Drawn(screen.Called("grain_order", 2L * side), [Some(rows)]));
+            => Drawn(screen.Called("imaging_grain_rows", 2L * side), [thresholds]).Bind(rows => Drawn(screen.Called("imaging_grain_order", 2L * side), [Some(rows)]));
 
         IO<Unit> Placed(MPSImage order, MPSImage output)
-            => Drawn(Parameters.NoArguments.Called("order_rows", side), [Some(order)])
-                .Bind(sorted => scope.Dispatch(Parameters.NoArguments.Called("screen_thresholds", 9L * side), output, [order, sorted]));
+            => Drawn(Parameters.NoArguments.Called("imaging_order_rows", side), [Some(order)])
+                .Bind(sorted => scope.Dispatch(Parameters.NoArguments.Called("imaging_screen_thresholds", 9L * side), output, [order, sorted]));
 
         IO<MPSImage> Ranked(MPSImage order)
             => from ranked in scope.Scratch(state.Extent)
@@ -130,7 +130,7 @@ internal static class Impressions {
                        Collective = Some(new ThreadgroupShape(new MTLSize((nint)Diffusion_tile.rows, 1, 1))),
                        Block = ((int)Diffusion_tile.width, (int)Diffusion_tile.height),
                    }, half.Dots, [half.Tones])
-                   .Bind(_ => scope.Dispatch(Parameters.Of(raster.Marks with { texel_size = texel }).Called("raster_marks", 25L), half.Plate, [half.Dots]));
+                   .Bind(_ => scope.Dispatch(Parameters.Of(raster.Marks with { texel_size = texel }).Called("imaging_raster_marks", 25L), half.Plate, [half.Dots]));
     }
 
     // --- [SHEETS]
@@ -160,7 +160,7 @@ internal static class Impressions {
                 from exposed in sheet.Raster.Match(
                     Some: raster => Struck(scope, state, raster, tones, plates),
                     None: () => state.Thresholds.Traverse(scope.Image).As().Bind(thresholds => scope.DispatchSlots(
-                        state.Process.Called("plate_screens", 9L + 33L * count), plates[0], [plates.At(1), Some(tones[0]), tones.At(1), thresholds, Some(inks), bends])))
+                        state.Process.Called("imaging_plate_screens", 9L + 33L * count), plates[0], [plates.At(1), Some(tones[0]), tones.At(1), thresholds, Some(inks), bends])))
                 from spent in IO.lift(separations.Free)
                 from impressions in scope.Scratch(extent, channels, Coverage)
                 from films in Fourier.Slices(scope, impressions)

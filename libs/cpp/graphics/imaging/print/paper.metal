@@ -13,12 +13,12 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/textures.h"
+#include "halftones.h"
 #include "impressions.h"
 #include "inks.h"
 #include "paper.h"
 #include "press.h"
 #include "processes.h"
-#include "screens.h"
 
 namespace {
 
