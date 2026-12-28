@@ -74,9 +74,11 @@ internal static class Statistics {
 
     private static Imaging_measured Pixels(Measured_quantity quantity, Rectangle region, Option<Gamut> working, bool stored)
         => new() {
-            quantity = quantity, alpha = stored ? metal_pixel_alpha.premultiplied : metal_pixel_alpha.straight, region = Region(region), floor = FrameStatistic.Floor,
-            light = new Light_weights { rgb = working.Map(static gamut => gamut.Luminance).IfNone(Vector3.Zero) }, greatest = working.IsNone.Flag,
+            quantity = quantity, alpha = Held(stored), region = Region(region), floor = FrameStatistic.Floor,
+            light = working.Map(Weights).IfNone(default(Light_weights)), greatest = working.IsNone.Flag,
         };
+
+    private static Light_weights Weights(Gamut working) => new() { rgb = working.Luminance };
 
     private static Rectangle Whole(PixelExtent extent) => new(0, 0, extent.Width, extent.Height);
 
@@ -94,9 +96,9 @@ internal static class Statistics {
             Measurement.Percentiles percentiles => At(Bounds,
                 target => Rank(target, Pixels(Measured_quantity.light, Whole(target.Extent), percentiles.Working, stored), [percentiles.Low, percentiles.High])),
             Measurement.Metering metering => At(Texel, target => Meter(target, metering.Meter, metering.Working, stored)),
-            Measurement.Scope plot => (target => target.Destination.Colored.Bind(written => Scoped(target, plot.Kind, written, input.Content)),
+            Measurement.Scope plot => (target => target.Destination.Colored.Bind(written => Scoped(target, plot.Kind, written, input.Content.Code(), stored)),
                 source => Plot(plot.Kind, source)),
-            Measurement.ScopeCells cells => (target => ScopeCells(target, cells.Kind, Plot(cells.Kind, target.Extent), target.Destination), Fin.Succ),
+            Measurement.ScopeCells cells => (target => ScopeCells(target, Placed(cells.Kind, Plot(cells.Kind, target.Extent), Held(stored))), Fin.Succ),
             Measurement.Clipping clipping => At(Table(2), target => {
                 Imaging_measured pixels = Pixels(Measured_quantity.clipping, Whole(target.Extent), None, stored);
                 return Tabulate(target, [
@@ -162,11 +164,11 @@ internal static class Statistics {
                 (Straight(new PixelPass.Point(input, color.Signal.Decode)), new Measurement.Scope(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
             (var input, Measurement.ScopeCells { Kind: Scope.Chromaticity { Signal.Transfer: not Transfer.Linear } color }) =>
                 (Straight(new PixelPass.Point(input, color.Signal.Decode)), new Measurement.ScopeCells(color with { Signal = color.Signal with { Transfer = new Transfer.Linear() } })),
-            (var input, (Measurement.Palette or Measurement.Patches or Measurement.ScopeCells
-                or Measurement.Scope { Kind: not Scope.Histogram }) and var measurement)
-                => (Straight(input), measurement),
+            (var input, (Measurement.Palette or Measurement.Patches) and var measurement) => (Straight(input), measurement),
             var original => original,
         };
+
+    private static metal_pixel_alpha Held(bool stored) => stored ? metal_pixel_alpha.premultiplied : metal_pixel_alpha.straight;
 
     private static bool Stored(PixelPass input) => input.Content.Code() is metal_pixel_alpha.premultiplied;
 
@@ -281,48 +283,52 @@ internal static class Statistics {
 
     // --- [SCOPES]
 
-    private static IO<Unit> Scoped(Target target, Scope kind, PixelExtent plot, PixelContent content)
-        => kind switch {
-            Scope.Histogram histogram => Binned(target, histogram, content),
-            Scope.Grid grid => (from cells in target.Scratch
-                                from placed in ScopeCells(target, grid, plot, cells)
-                                from counted in target.Scope.Execute(new CellCounts(target.Extent, plot, grid.Planes), [cells], [target.Destination])
-                                select counted).Bracket(),
-        };
-
-    private static IO<Unit> ScopeCells(Target target, Scope.Grid grid, PixelExtent plot, MPSImage cells) {
-        KernelDispatch placement = grid switch {
-            Scope.Waveform waveform => Parameters.Of(new Waveform_parameters { width = plot.Width, height = plot.Height, luminance = waveform.Working.Luminance }).Called(waveform),
-            Scope.Vectorscope vectorscope => Plane(vectorscope.ToYpbpr * new Matrix4x4(
-                0f, 0f, 0f, 0f, vectorscope.Magnification, 0f, 0f, 0f, 0f, vectorscope.Magnification, 0f, 0f, 0.5f, 0.5f, 0f, 1f)),
-            Scope.Chromaticity chromaticity => Plane(chromaticity.Signal.Gamut.ToXyz * new Matrix4x4(1f, 0f, 0f, 1f, 0f, 1f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f)),
-        };
-        return IO.lift(Fault.Unless((long)plot.Width * plot.Height < 1 << 24, MetalReason.Oversize, (plot.Width, plot.Height)))
-            .Bind(_ => target.Scope.Dispatch(placement, cells, [target.Source]));
-
-        KernelDispatch Plane(Matrix4x4 place) => KernelPrograms.Kernel(new Plane_scope { width = plot.Width, height = plot.Height, to_plane = place });
-    }
-
-    private static IO<Unit> Binned(Target target, Scope.Histogram histogram, PixelContent content) {
-        Histogram_accumulate scale = histogram switch {
-            Scope.Histogram.Highlights highlights => new() { bins_per_stop = highlights.BinsPerStop, floor = 1f, reference = 1f, linear_span = 1f },
-            Scope.Histogram.Exposure exposure => new() {
-                bins_per_stop = exposure.Bins / (exposure.Stops.High - exposure.Stops.Low), floor = exposure.LowerBound(0),
-                reference = Metering.MiddleGray, origin = exposure.Stops.Low,
+    private static imaging_scope Placed(Scope kind, PixelExtent plot, metal_pixel_alpha alpha) {
+        imaging_scope scope = new() { alpha = alpha, columns = (uint)plot.Width, rows = (uint)plot.Height };
+        return kind switch {
+            Scope.Histogram.Highlights highlights => scope with {
+                kind = imaging_scope_kind.histogram,
+                light = Weights(highlights.Working),
+                levels = new imaging_scope_levels { stops = true.Flag, start = 1f, bins = highlights.BinsPerStop, toe = 1f },
+            },
+            Scope.Histogram.Exposure exposure => scope with {
+                kind = imaging_scope_kind.histogram,
+                light = Weights(exposure.Working),
+                levels = new imaging_scope_levels { stops = true.Flag, start = exposure.LowerBound(0), bins = exposure.Bins / (exposure.Stops.High - exposure.Stops.Low) },
+            },
+            Scope.Waveform waveform => scope with {
+                kind = imaging_scope_kind.waveform,
+                light = Weights(waveform.Working),
+                levels = new imaging_scope_levels { bins = plot.Height },
+            },
+            Scope.Vectorscope vectorscope => scope with {
+                kind = imaging_scope_kind.plane,
+                to_plane = vectorscope.ToYpbpr * new Matrix4x4(
+                    0f, 0f, 0f, 0f, vectorscope.Magnification, 0f, 0f, 0f, 0f, vectorscope.Magnification, 0f, 0f, 0.5f, 0.5f, 0f, 1f),
+            },
+            Scope.Chromaticity chromaticity => scope with {
+                kind = imaging_scope_kind.plane,
+                to_plane = chromaticity.Signal.Gamut.ToXyz * new Matrix4x4(1f, 0f, 0f, 1f, 0f, 1f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f),
             },
         };
-        return (
-            from counts in target.Scope.Stream.Histogram(target.Destination, histogram)
-            from cleared in target.Scope.Stream.Blit(blit => blit.FillBuffer(counts, new NSRange(0, (nint)counts.Length), 0))
-            let parameters = scale with {
-                luminance = histogram.Working.Luminance,
-                bins = (uint)histogram.Bins,
-                alpha = content.Code(),
-            }
-            from accumulated in target.Scope.Dispatch(KernelPrograms.Kernel(parameters), target.Source, [], inputBuffer: Some(counts))
-            from written in target.Scope.Dispatch(Parameters.NoArguments.Called("histogram_counts"), target.Destination, [], inputBuffer: Some(counts))
-            select written).Bracket();
     }
+
+    private static IO<Unit> Scoped(Target target, Scope kind, PixelExtent plot, metal_pixel_alpha content, bool stored)
+        => kind switch {
+            Scope.Histogram histogram => target.Scope.Stream.Histogram(target.Destination, histogram).Bind(counts => Tallied(target, Placed(histogram, plot, content), counts)).Bracket(),
+            Scope.Grid grid => target.Scope.Rented((nuint)plot.Width * (nuint)plot.Height * (nuint)InternalMetalTypes.imaging_scope_planes * sizeof(uint))
+                .Bind(counts => Tallied(target, Placed(grid, plot, Held(stored)), counts)).Bracket(),
+        };
+
+    private static IO<Unit> Tallied(Target target, imaging_scope scope, IMTLBuffer counts)
+        => from cleared in target.Scope.Stream.Blit(blit => blit.FillBuffer(counts, new NSRange(0, (nint)counts.Length), 0))
+           from tallied in target.Scope.Dispatch(Parameters.Of(scope).Called("imaging_scope_tally"), target.Source, [], inputBuffer: Some(counts))
+           from written in target.Scope.Dispatch(Parameters.Of(scope).Called("imaging_scope_tallies"), target.Destination, [], inputBuffer: Some(counts))
+           select written;
+
+    private static IO<Unit> ScopeCells(Target target, imaging_scope scope)
+        => IO.lift(Fault.Unless((long)scope.columns * scope.rows < 1 << 24, MetalReason.Oversize, (scope.columns, scope.rows)))
+            .Bind(_ => target.Dispatch(Parameters.Of(scope).Called("imaging_scope_cells"), [target.Source]));
 
     // --- [LIGHTING]
 
