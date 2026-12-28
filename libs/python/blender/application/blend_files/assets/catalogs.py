@@ -84,8 +84,6 @@ def _parsed(text: str, path: Path, /) -> Outcome[tuple[Catalog, ...]]:
         match line.split(":", 2):
             case (uuid, place, *rest) if place := place.strip().strip("/"):
                 return catch(UUID, exception=ValueError)(uuid.strip()).map_error(refused).map(lambda held: Catalog(uuid=held, path=place, simple_name=rest[0].strip() if rest else _simple_name(place)))
-            case (_, _, *_):
-                return Error(refused(f"empty catalog path in {line!r}"))
             case _:
                 return Error(refused(f"malformed catalog line {line!r}"))
 
@@ -94,10 +92,8 @@ def _parsed(text: str, path: Path, /) -> Outcome[tuple[Catalog, ...]]:
             return Ok(())
         case (header, *rows) if header == _HEADER:
             return accumulated(map(row, rows))
-        case (header, *_) if header.startswith("VERSION "):
-            return Error(refused(f"unsupported catalog header {header!r}"))
-        case _:
-            return Error(refused(f"missing {_HEADER} header"))
+        case (header, *_):
+            return Error(refused(f"it opens with {header!r}, not {_HEADER}"))
 
 
 def _appended(text: str, held: tuple[Catalog, ...], paths: list[str], namespace: str, /) -> str:

@@ -66,15 +66,9 @@ def resync_overrides(
     do_hierarchy_enforce: bool = False,
     do_whole_hierarchy: bool = False,
 ) -> Outcome[OverrideResync]:
-    """Rebuilds override hierarchies from their libraries, keeping the changes made to them.
+    """Rebuilds the hierarchies below the given overrides from their libraries, keeping the changes made to them, by default every one in the file.
 
-    Args:
-        scene: Scene new objects are placed in, beside the data-block they belong to.
-        blocks: Overrides to rebuild with what hangs below them, by default each hierarchy of the file from its root. Rebuilding replaces them, so hold them by `IdReference`.
-        view_layer: As in `bpy.types.IDOverrideLibrary.resync`, and so are the rest.
-        residual_storage: Collection taking what no hierarchy places any more.
-        do_hierarchy_enforce: Whether the library's own hierarchy wins over one an artist changed.
-        do_whole_hierarchy: Whether a data-block stands for its whole hierarchy.
+    Options are those of `bpy.types.IDOverrideLibrary.resync`. Rebuilding replaces the data-blocks, so hold them by `IdReference`.
 
     Returns:
         What a person still has to settle, or a fault for each hierarchy that was not rebuilt, the others done.
