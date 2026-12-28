@@ -70,8 +70,9 @@ template <typename Inside>
     const auto extended = [&](const uint index, const Edge_run held) {
         const bool ahead = (index & 1U) != 0U;
         const int way = ahead ? 1 : -1;
-        const int step = way * int(index / 2U + 1U);
-        const int height = (ahead ? held.open.y : held.open.x) ? last_height(step, heights[uint(Edge_run::longest + step - way)]) : Edge_run::absent;
+        const int tip = ahead ? held.last : held.first;
+        const int step = tip + way;
+        const int height = (ahead ? held.open.y : held.open.x) ? last_height(step, heights[uint(Edge_run::longest + tip)]) : Edge_run::absent;
         const bool traced = height != Edge_run::absent;
         const auto bounded = [&](const Edge_bound own, const Edge_bound other, const int sense) {
             const auto against = [&](const int beside) { return int2(sense * way * (height - heights[uint(Edge_run::longest + beside)]) - 1, way * (step - beside)); };
