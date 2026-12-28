@@ -53,7 +53,7 @@ public sealed class PlacedGraph {
     internal PlacedGraph(Graph graph, GraphLayout layout, Vector2 facing, CancellationToken token) {
         Graph = graph;
         HashMap<Key, Vector2> sizes = graph.Nodes.Fold(HashMap<Key, Vector2>(), (map, node) => map.TryAdd(node.Key, node.Measured(layout, graph.Collapsed.Contains(node.Key))));
-        Positions = NodePlacement.Positions(graph, layout, facing, sizes, token);
+        Positions = new NodePlacement(graph, layout, sizes, token).Positions(facing);
         HashMap<Key, SKRect> boxes = sizes.Map((key, size) => SKRect.Create(Positions.Find(key).IfNone(Vector2.Zero), new SKSize(size)));
         Overlaps = GraphBounds.Overlaps(boxes.Filter((key, _) => graph.Placed.ContainsKey(key)));
 

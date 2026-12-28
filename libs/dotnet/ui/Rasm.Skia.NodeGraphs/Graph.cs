@@ -269,9 +269,7 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
         return this with {
             Nodes = Nodes.Filter(node => !gone.Contains(node.Key)).Strict(),
             Wires = Wires.Filter(wire => !gone.Contains(wire.Identity) && !gone.Contains(wire.From.Node) && !gone.Contains(wire.To.Node)).Strict(),
-            Frames = Frames.Filter(frame => !gone.Contains(frame.Key))
-                .Map(frame => frame.Nodes.Exists(gone.Contains) ? frame with { Nodes = frame.Nodes.Filter(node => !gone.Contains(node)).Strict() } : frame)
-                .Filter(static frame => !frame.Nodes.IsEmpty || frame.Bounds.IsSome).Strict(),
+            Frames = Unframed(gone).Filter(frame => !gone.Contains(frame.Key)).Strict(),
             Placed = Placed.RemoveRange(keys),
             Collapsed = Collapsed.Except(gone),
         };
@@ -280,13 +278,11 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
     // --- [ARRANGING]
 
     [Description("Puts a frame around nodes, taking them out of the frames they were in")]
-    public Graph Framed(NodeFrame frame) {
-        HashSet<Key> taken = toHashSet(frame.Nodes);
-        return this with {
-            Frames = Frames.Filter(held => held.Key != frame.Key).Map(held => held with { Nodes = held.Nodes.Filter(node => !taken.Contains(node)).Strict() })
-                .Filter(static held => !held.Nodes.IsEmpty || held.Bounds.IsSome).Strict().Add(frame),
-        };
-    }
+    public Graph Framed(NodeFrame frame) => this with { Frames = Unframed(toHashSet(frame.Nodes)).Filter(held => held.Key != frame.Key).Strict().Add(frame) };
+
+    private Seq<NodeFrame> Unframed(HashSet<Key> nodes)
+        => Frames.Map(frame => frame with { Nodes = frame.Nodes.Filter(node => !nodes.Contains(node)).Strict() })
+            .Filter(static frame => !frame.Nodes.IsEmpty || frame.Bounds.IsSome);
 
     [Description("Collapses nodes and frames, or shows them whole")]
     public Graph Folded(bool collapsed, params Seq<Key> keys) => this with { Collapsed = collapsed ? Collapsed.Union(keys) : Collapsed.Except(keys) };
