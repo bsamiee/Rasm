@@ -249,14 +249,18 @@ internal static unsafe class AccumulatedPicture {
 
     // --- [SETTINGS]
 
+    [Description("How the mean of a stream goes on from the frame drawn so many seconds before")]
+    internal static metal_accumulation Averaged(Accumulation settings, double seconds)
+        => new() {
+            interval = (float)seconds, half_life = settings.HalfLife.Map(static time => (float)time.TotalSeconds).IfNone(float.PositiveInfinity),
+            response = (float)settings.Response.TotalSeconds, clip = settings.Clip, certainty = settings.Certainty, separation = settings.Separation,
+            turn = (float)settings.Turn.Radians, exposure = 1f,
+        };
+
     private static Frame_history Record(ViewReconstruction.Accumulated layer) {
         Accumulation settings = layer.Settings;
         return new Frame_history {
-            accumulation = new metal_accumulation {
-                interval = (float)layer.Interval.TotalSeconds, half_life = settings.HalfLife.Map(static time => (float)time.TotalSeconds).IfNone(float.PositiveInfinity),
-                response = (float)settings.Response.TotalSeconds, clip = settings.Clip, certainty = settings.Certainty, separation = settings.Separation,
-                turn = (float)settings.Turn.Radians, exposure = layer.Exposure,
-            },
+            accumulation = Averaged(settings, layer.Interval.TotalSeconds) with { exposure = layer.Exposure },
             view = layer.Motion switch {
                 Picture => new Frame_motion { current = new shading_camera_view { depth = ShaderTypes.Metered } },
                 CameraMotion cameras => new Frame_motion {

@@ -3,12 +3,19 @@ using System.Numerics;
 using Rasm.ClangSharp;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Patterns;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Imaging.Volumes;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Reconstruction;
 
 namespace Rasm.Metal.Passes;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("What the slices of one frame leave for the next: the camera and the cut they were drawn with, the seconds of their time and their number")]
+internal sealed record DrawnSlices(Froxel_grid Grid, double Time, uint Frame);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -16,11 +23,12 @@ internal static class LitVolumes {
     [Description("Turn from the axes of the world, z up, to those of a plan, y up")]
     private static readonly Quaternion s_upright = Quaternion.CreateFromAxisAngle(Vector3.UnitX, -float.Pi / 2f);
 
-    internal static PlannedOperation Stated(ProceduralField.Volumes volumes)
-        => PlannedOperation.Of(nameof(NativeMethods.effect_volume_plan), pins => Stated(volumes, pins), effect_volume_role.picture, [
+    [Description("Volumes as they are drawn. The slices of a stream gather over its frames, each from the one before")]
+    internal static PlannedOperation Stated(ProceduralField.Volumes volumes, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default)
+        => PlannedOperation.Of(nameof(NativeMethods.effect_volume_plan), pins => Stated(volumes, pins, stream), effect_volume_role.picture, [
             (effect_volume_role.scene, volumes.Scene), (effect_volume_role.depth, volumes.Depth),
             .. volumes.Grids.Map(static (grid, number) => (effect_volume_role.grid + (uint)number, new PlannedSource(grid.Cells))),
-        ]);
+        ]).Following(stream.IsSome);
 
     internal static Fin<Work> Encode(ProceduralField.PaintedFlame painted) {
         effect_volume placed = Placed(painted.Burning, painted.Time, painted.Stream, []);
@@ -33,16 +41,18 @@ internal static class LitVolumes {
 
     // --- [RECORDS]
 
-    internal static unsafe effect_volume_scene Stated(ProceduralField.Volumes held, PinnedMemory pins) {
+    internal static unsafe effect_volume_scene Stated(ProceduralField.Volumes held, PinnedMemory pins, Option<(Accumulation Settings, Option<DrawnSlices> Before)> stream = default) {
         VolumeScene scene = held.Settings;
+        Option<DrawnSlices> before = stream.Bind(static frames => frames.Before);
         return new() {
-            view = scene.View.Parameters(camera: Atmospheres.Upright(held.Camera), seed: new HashSeed(0, 0u, held.Stream).Parameters(), frame: 0u),
+            view = scene.View.Parameters(camera: Atmospheres.Upright(held.Camera), seed: new HashSeed(0, 0u, held.Stream).Parameters(), frame: before.Map(static drawn => drawn.Frame + 1u).IfNone(0u)),
             volumes = pins.Of<effect_volume>(scene.Volumes.Map(volume => {
                 effect_volume placed = Placed(volume, held.Time, held.Stream, held.Grids);
                 return placed with { fire = placed.fire with { brightness = placed.fire.brightness / (float)scene.White.CandelasPerSquareMeter } };
             }).ToArray()), volume_count = (uint)scene.Volumes.Count,
             lamps = pins.Of<metal_light>(scene.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)scene.Lamps.Count,
-            accumulation = new metal_accumulation { exposure = 1f },
+            accumulation = stream.Map(frames => AccumulatedPicture.Averaged(frames.Settings, before.Map(drawn => double.Abs(held.Time - drawn.Time)).IfNone(0d))).IfNone(new metal_accumulation { exposure = 1f }),
+            previous = before.Map(static drawn => drawn.Grid).IfNone(default(Froxel_grid)),
         };
     }
 
