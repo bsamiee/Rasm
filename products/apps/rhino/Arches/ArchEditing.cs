@@ -57,8 +57,8 @@ internal static class ArchEditing {
 
     private static readonly HashSet<Key> s_ofRow = HashSet(ArchParameters.Bays.Key, ArchParameters.Piers.Key, ArchParameters.Heading.Key, ArchParameters.Tilt.Key, ArchParameters.Thrust.Key);
 
-    private static readonly Seq<Handle<ArchState>> s_values = ArchParts.All.Filter(static handle => handle.Value.Key != ArchParameters.Pier.Key).Map(static handle =>
-        handle is Handle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => s_profiles } } : handle).Strict();
+    private static readonly Seq<PropertyHandle<ArchState>> s_values = ArchParts.All.Filter(static handle => handle.Value.Key != ArchParameters.Pier.Key).Map(static handle =>
+        handle is PropertyHandle<ArchState, ArchType> profile ? profile with { Member = profile.Member with { Domain = static _ => s_profiles } } : handle).Strict();
 
     internal static Seq<Property<ArchState>> Values { get; } = s_values.Map(static handle => handle.Value).Strict();
 

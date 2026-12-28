@@ -7,17 +7,17 @@ using Rhino.Geometry.Intersect;
 using SkiaSharp;
 using SuperLinq;
 
-namespace Rasm.RhinoCommon.Widgets.Details;
+namespace Rasm.RhinoCommon.Widgets.Callouts;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed class DetailProjection {
+public sealed class CalloutProjection {
     private readonly Plane _frame;
-    private readonly Option<(DetailViewport View, Point2d Origin)> _live;
+    private readonly Option<(CalloutViewport View, Point2d Origin)> _live;
     private readonly Option<Curve> _clip;
 
-    private DetailProjection(Plane frame, double pointsPerUnit, Option<Curve> clip, Point3d calibration, double zoom = 1d,
-        Option<(DetailViewport View, Point2d Origin)> live = default)
+    private CalloutProjection(Plane frame, double pointsPerUnit, Option<Curve> clip, Point3d calibration, double zoom = 1d,
+        Option<(CalloutViewport View, Point2d Origin)> live = default)
         => (_frame, PointsPerUnit, _clip, Calibration, Zoom, _live) = (frame, pointsPerUnit, clip, calibration, zoom, live);
 
     public Point3d Focus => _frame.Origin;
@@ -25,7 +25,7 @@ public sealed class DetailProjection {
     public bool IsPerspective => _live.Exists(static source => source.View.IsPerspective);
     public double Zoom { get; }
     public double PointsPerUnit { get; }
-    public DetailScale Scale => new(PointsPerUnit);
+    public CalloutScale Scale => new(PointsPerUnit);
 
     public Primitive.Inset.Model Model(double radius)
         => _live.Match(
@@ -60,7 +60,7 @@ public sealed class DetailProjection {
     public Seq<Seq<Point2d>> Paths(Curve curve, Tolerances tolerances) {
         double pixels = PointsPerUnit * _live.Map(static source => source.View.Dpi).IfNone(1d);
         using PolylineCurve? sampled = curve.TryGetPolyline(out Polyline exact) ? null
-            : curve.ToPolyline(double.Min(tolerances.Absolute, DetailMark.PixelTolerance / pixels), tolerances.Angle, 0d, 0d);
+            : curve.ToPolyline(double.Min(tolerances.Absolute, CalloutMark.PixelTolerance / pixels), tolerances.Angle, 0d, 0d);
         return sampled is not null && sampled.TryGetPolyline(out Polyline polyline) ? Paths(toSeq(polyline))
             : exact is not null ? Paths(toSeq(exact)) : [];
     }
@@ -76,15 +76,15 @@ public sealed class DetailProjection {
                                              ? Paths(curve, tolerances).Map(path => (Kind: trace.SilhouetteType, Component: trace.GeometryComponentIndex, Through: path))
                                              : []).Strict()).Bracket());
 
-    public static Option<DetailProjection> At(Plane plane, Point3d focus, double pointsPerUnit)
+    public static Option<CalloutProjection> At(Plane plane, Point3d focus, double pointsPerUnit)
         => plane.IsValid && focus.IsValid && pointsPerUnit is > 0d and < double.PositiveInfinity
-            ? Some(new DetailProjection(plane with { Origin = focus }, pointsPerUnit, None, focus)) : None;
+            ? Some(new CalloutProjection(plane with { Origin = focus }, pointsPerUnit, None, focus)) : None;
 
-    public static Option<DetailProjection> Fit(Plane plane, Point3d focus, Seq<Point3d> subject, double radius, Option<Curve> clip = default)
+    public static Option<CalloutProjection> Fit(Plane plane, Point3d focus, Seq<Point3d> subject, double radius, Option<Curve> clip = default)
         => from local in Conversions.Present(plane.IsValid && focus.IsValid, plane with { Origin = focus })
            from offsets in subject.Traverse(point => PlanarOffset(local, point)).As()
            from scale in Fitted(offsets, radius, clip)
-           select new DetailProjection(local, scale, clip, focus);
+           select new CalloutProjection(local, scale, clip, focus);
 
     public static Option<(Func<Point2d, Point2d> Project, double Scale)> Fit(Seq<Point2d> subject, double radius, Option<Point2d> focus = default, Option<Curve> clip = default) {
         Seq<Point2d> points = subject.Strict();
@@ -102,25 +102,25 @@ public sealed class DetailProjection {
     private static Option<Vector2d> PlanarOffset(Plane plane, Point3d point)
         => point.IsValid && plane.ClosestParameter(point, out double x, out double y) ? Some(new Vector2d(x, y)) : None;
 
-    public static Option<DetailProjection> At(RhinoViewport viewport, Point3d focus, double zoom, Option<Point3d> calibration = default)
-        => zoom is > 0d and < double.PositiveInfinity ? DetailViewport.Of(viewport)
+    public static Option<CalloutProjection> At(RhinoViewport viewport, Point3d focus, double zoom, Option<Point3d> calibration = default)
+        => zoom is > 0d and < double.PositiveInfinity ? CalloutViewport.Of(viewport)
             .Bind(screen => Live(viewport, screen, focus, calibration, _ => Some(zoom), None)) : None;
 
-    public static Option<DetailProjection> Fit(RhinoViewport viewport, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom,
+    public static Option<CalloutProjection> Fit(RhinoViewport viewport, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom,
         Option<Point3d> calibration = default, Option<Curve> clip = default)
-        => DetailViewport.Of(viewport).Bind(screen => Fit(viewport, screen, focus, subject, radius, zoom, calibration, clip));
+        => CalloutViewport.Of(viewport).Bind(screen => Fit(viewport, screen, focus, subject, radius, zoom, calibration, clip));
 
-    public static Option<DetailProjection> Fit(RhinoViewport viewport, DetailViewport screen, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom,
+    public static Option<CalloutProjection> Fit(RhinoViewport viewport, CalloutViewport screen, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom,
         Option<Point3d> calibration = default, Option<Curve> clip = default)
         => Live(viewport, screen, focus, calibration, origin => subject.Traverse(point => screen.ProjectVisible(point)).As()
             .Bind(points => Fitted(points.Map(at => screen.Local(origin, at)), radius, clip, screen.Dpi, zoom)), clip);
 
-    public static Option<DetailProjection> FitEdges(RhinoViewport viewport, DetailViewport screen, Point3d focus, Seq<Line> edges, double radius, Interval zoom,
+    public static Option<CalloutProjection> FitEdges(RhinoViewport viewport, CalloutViewport screen, Point3d focus, Seq<Line> edges, double radius, Interval zoom,
         Option<Point3d> calibration = default, Option<Curve> clip = default)
         => Live(viewport, screen, focus, calibration, origin => Fitted(edges.Choose(screen.Segment)
             .Bind(span => Seq(screen.Local(origin, span.From), screen.Local(origin, span.To))), radius, clip, screen.Dpi, zoom), clip);
 
-    private static Option<DetailProjection> Live(RhinoViewport viewport, DetailViewport screen, Point3d focus, Option<Point3d> calibration,
+    private static Option<CalloutProjection> Live(RhinoViewport viewport, CalloutViewport screen, Point3d focus, Option<Point3d> calibration,
         Func<Point2d, Option<double>> fit, Option<Curve> clip)
         => from origin in screen.ProjectVisible(focus).Filter(_ => screen.Current(viewport))
            let sample = calibration.IfNone(focus)
@@ -130,7 +130,7 @@ public sealed class DetailProjection {
                ? Some(pixelsPerUnit) : None
            let units = pixels * scale / screen.Dpi
            where units is > 0d and < double.PositiveInfinity
-           select new DetailProjection(screen.Camera with { Origin = focus }, units, clip, sample, scale, Some((View: screen, Origin: origin)));
+           select new CalloutProjection(screen.Camera with { Origin = focus }, units, clip, sample, scale, Some((View: screen, Origin: origin)));
 
     private static Option<double> Fitted(Seq<Vector2d> points, double radius, Option<Curve> clip, double dpi = 1d, Option<Interval> zoom = default)
         => zoom.ForAll(static range => range is { T0: > 0d, T1: < double.PositiveInfinity } && range.T0 <= range.T1)
@@ -143,8 +143,8 @@ public sealed class DetailProjection {
             : None;
 }
 
-public readonly record struct DetailViewport {
-    private DetailViewport(RhinoViewport view, ViewportScreen screen, Plane camera, Interval depth, double dpi)
+public readonly record struct CalloutViewport {
+    private CalloutViewport(RhinoViewport view, ViewportScreen screen, Plane camera, Interval depth, double dpi)
         => (Id, Revision, Screen, Camera, IsPerspective, Depth, Dpi) = (view.Id, view.ChangeCounter, screen, camera, view.IsPerspectiveProjection, depth, dpi);
 
     public Guid Id { get; }
@@ -157,7 +157,7 @@ public readonly record struct DetailViewport {
     private ViewportScreen Screen { get; }
     private Interval Depth { get; }
 
-    public static Option<DetailViewport> Of(RhinoViewport? viewport, double? dpi = null)
+    public static Option<CalloutViewport> Of(RhinoViewport? viewport, double? dpi = null)
         => from view in Optional(viewport)
            let density = dpi ?? view.ParentView?.DisplayPipeline?.DpiScale ?? 1d
            where density is > 0d and < double.PositiveInfinity && view.Id != Guid.Empty
@@ -165,11 +165,11 @@ public readonly record struct DetailViewport {
            from camera in view.GetCameraFrame(out Plane frame) ? Some(frame) : None
            from depth in view.GetFrustum(out _, out _, out _, out _, out double near, out double far)
                ? Some(new Interval(near, far)) : None
-           select new DetailViewport(view, screen, camera, depth, density);
+           select new CalloutViewport(view, screen, camera, depth, density);
 
     internal bool Current(RhinoViewport viewport) => viewport.Id == Id && viewport.ChangeCounter == Revision && viewport.Bounds == Port;
 
-    public DetailViewport Scaled(double scale) => this with { Dpi = Dpi * scale };
+    public CalloutViewport Scaled(double scale) => this with { Dpi = Dpi * scale };
 
     internal Vector2d Local(Point2d origin, Point2d client) => new((client.X - origin.X) / Dpi, (origin.Y - client.Y) / Dpi);
 
@@ -179,7 +179,7 @@ public readonly record struct DetailViewport {
         => point.IsValid && Depth.IncludesParameter(-Camera.DistanceTo(point)) ? Project(point) : None;
 
     public Option<(double Length, double Facing)> Measure(Line edge, Plane face) {
-        DetailViewport view = this;
+        CalloutViewport view = this;
         return from span in Segment(edge)
                where face.IsValid && edge.IsValid
                let sight = view.IsPerspective ? new Line(view.Camera.Origin, face.Origin).UnitTangent : view.Forward
@@ -188,7 +188,7 @@ public readonly record struct DetailViewport {
     }
 
     public Option<SKRect> ProjectBounds(Seq<Point3d> outline) {
-        DetailViewport view = this;
+        CalloutViewport view = this;
         return from first in outline.Head
                let bounds = Box2d.Spanning(view.Contour(outline.Add(first)).Bind(static span => Seq(
                    new Vector2d(span.From.X, span.From.Y), new Vector2d(span.To.X, span.To.Y))))
@@ -201,12 +201,12 @@ public readonly record struct DetailViewport {
         => Current(viewport) ? ViewportProjection.Lift(viewport, Port, client, plane) : None;
 
     internal Seq<(Point2d From, Point2d To)> Contour(Seq<Point3d> outline) {
-        DetailViewport view = this;
+        CalloutViewport view = this;
         return outline.Zip(outline.Count is 1 ? outline : outline.Skip(1)).Choose(span => view.Segment(new Line(span.First, span.Second)));
     }
 
     internal Option<(Point2d From, Point2d To)> Segment(Line edge) {
-        DetailViewport view = this;
+        CalloutViewport view = this;
         return edge.From.IsValid && edge.To.IsValid
             ? from span in Box2d.Slab(-Camera.DistanceTo(edge.From), edge.Direction * Forward, Depth)
               from first in view.Project(edge.PointAt(span.T0))
@@ -260,6 +260,6 @@ public static class ViewportProjection {
             => Lift(viewport, viewport.Bounds, client, plane);
 
         public Option<SKRect> ProjectBounds(Seq<Point3d> outline)
-            => DetailViewport.Of(viewport, 1d).Bind(screen => screen.ProjectBounds(outline));
+            => CalloutViewport.Of(viewport, 1d).Bind(screen => screen.ProjectBounds(outline));
     }
 }

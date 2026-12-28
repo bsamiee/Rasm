@@ -248,7 +248,7 @@ internal sealed class DisplayStyles(DisplayRows rows, DisplayPrograms programs) 
 
     private rhino_transition Transition(Option<TimingCurve> timing, bool lessMotion, bool fadesOnly)
         => timing.Filter(_ => !lessMotion || fadesOnly)
-            .Map(curve => rows.Settled(Motion.Timed(lessMotion && curve is TimingCurve.Eased { Easing: { Y1: < 0d or > 1d } or { Y2: < 0d or > 1d } } eased
+            .Map(curve => rows.Settled(PartMotion.Timed(lessMotion && curve is TimingCurve.Eased { Easing: { Y1: < 0d or > 1d } or { Y2: < 0d or > 1d } } eased
                 ? eased with { Easing = Easing.EaseOut } : curve, lessMotion)))
             .IfNone(default(rhino_transition));
 

@@ -19,7 +19,7 @@ namespace Rasm.RhinoCommon.Widgets.Interaction;
 
 public sealed record DragReading(Bound Binding, Seq<double> Initial, Seq<double> Requested, Seq<double> Resolved);
 
-public sealed record Drag(params Seq<Motion> Motions) {
+public sealed record Drag(params Seq<PartMotion> Motions) {
     private static readonly Guide s_guide = new();
 
     public Guide Guide { get; init; } = s_guide;
@@ -53,7 +53,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
            from reading in row.Scale.Scrubbed(motion.X, motion.Y, motion.Z, pitch, pitch, lanes.Steps)
            select reading.Requested;
 
-    public static implicit operator Drag(Motion motion) => new(motion);
+    public static implicit operator Drag(PartMotion motion) => new(motion);
 
     public Drag Under(Drag shared)
         => this with {
@@ -78,7 +78,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
     private IO<Option<GuideConstraint>> Path(ScalarScope scope, Point3d at)
         => Motions is [var motion] ? motion.Path(scope, at)
             : Motions.MapM(step => step.Path(scope, at).Map(static guide => guide.Map(Directions).IfNone([])))
-                .Map(spans => spans.ForAll(static span => !span.IsEmpty) ? Motion.Spanned(at, spans.Bind(identity)) : None);
+                .Map(spans => spans.ForAll(static span => !span.IsEmpty) ? PartMotion.Spanned(at, spans.Bind(identity)) : None);
 
     private static Seq<Vector3d> Directions(GuideConstraint constraint)
         => constraint switch {
@@ -106,10 +106,10 @@ public sealed record Drag(params Seq<Motion> Motions) {
     internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(
         Rhino.RhinoDoc doc, ScalarScope scope, Point3d anchor, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme,
         Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default,
-        Option<(Guid Viewport, Point2d Client, double Dpi, Option<Point3d> Surface)> contact = default, Seq<Motion> carriers = default)
+        Option<(Guid Viewport, Point2d Client, double Dpi, Option<Point3d> Surface)> contact = default, Seq<PartMotion> carriers = default)
         => (from supported in IO.lift(() => Fault.Unless(Pressure.IsNone, RhinoReason.Unsupported, Pressure))
             from pressed in IO.lift(() => AtPress(scope, carriers))
-            from placement in IO.lift(() => Motion.Placement(pressed.Scope, Carriers(carriers)))
+            from placement in IO.lift(() => PartMotion.Placement(pressed.Scope, Carriers(carriers)))
             from inverse in IO.lift(Returned(placement))
             from start in IO.lift(() => (contact.Bind(static held => held.Surface).Filter(static at => at.IsValid) | Conversions.Present(anchor))
                 .ToFin(Fault.Of(RhinoReason.Invalid, anchor)))
@@ -127,7 +127,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
                 placement, inverse, direction, contact.Filter(_ => !AcrossViewports || Scrub.IsSome)
                     .Map(static held => (ViewportTarget)new ViewportTarget.Id(held.Viewport)), scrub)).OnMainThread;
 
-    internal Seq<Motion> Carriers(Seq<Motion> motions)
+    internal Seq<PartMotion> Carriers(Seq<PartMotion> motions)
         => motions.Filter(held => !Motions.Exists(motion => ReferenceEquals(motion, held))).Strict();
 
     private static IO<GuideConstraint> WorldGuide(GuideConstraint constraint, Transform placement) {
@@ -155,7 +155,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
     private Seq<(Scalar When, Bound Of)> ActiveJoins(ScalarScope scope)
         => Joins.Filter(joined => joined.Of.Settable && Scalar.Equal(joined.When.Value(scope), 1d)).Strict();
 
-    internal Fin<(Drag Drag, ScalarScope Scope)> AtPress(ScalarScope scope, Seq<Motion> carriers = default) {
+    internal Fin<(Drag Drag, ScalarScope Scope)> AtPress(ScalarScope scope, Seq<PartMotion> carriers = default) {
         Drag drag = this with { Joins = ActiveJoins(scope).Map(static joined => (When: (Scalar)1d, joined.Of)).Strict() };
         return drag.Bindings(carriers).TraverseM(BoundComponents.For).As().Map(codecs => {
             HashMap<Key, Seq<double>> values = toHashMap(codecs.Map(codec => (codec.Bound.Key, Initial(scope, codec))));
@@ -267,12 +267,12 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
     private Option<Func<Point3d, Point3d>> Grid(DraftingAids aids, GuideConstraint path, Option<Vector3d> direction)
         => path switch {
-            GuideConstraint.OnPlane { Plane: var plane } when Motions.Count > 1 || Motions is [Motion.Translate { Axes.Single: false }]
+            GuideConstraint.OnPlane { Plane: var plane } when Motions.Count > 1 || Motions is [PartMotion.Translate { Axes.Single: false }]
                 => aids.Lattice(plane).Map<Func<Point3d, Point3d>>(static lattice => point =>
                     lattice.Plane.RemapToPlaneSpace(point, out Point3d local)
                         ? lattice.Plane.PointAt(Rounded(local.X, lattice.Spacing), Rounded(local.Y, lattice.Spacing), local.Z) : point),
             GuideConstraint.OnLine or GuideConstraint.OnGeometry { Geometry: Curve }
-                when Motions is [Motion.Translate { Axes.Single: true } or Motion.Along]
+                when Motions is [PartMotion.Translate { Axes.Single: true } or PartMotion.Along]
                     && (path is not GuideConstraint.OnGeometry { Geometry: Curve curve } || curve.IsLinear())
                 => direction.Bind(aids.Lattice).Map<Func<Point3d, Point3d>>(static line => point => {
                     double at = line.ClosestParameter(point);
@@ -295,7 +295,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
                 || Perturb(step.motion, scope, placement, screen, step.Local, step.origin, step.value, step.Delta, sign: -1d))
             .IfNone(new Vector2d(1d, 0d));
 
-    private static Option<Vector2d> Perturb(Motion motion, ScalarScope scope, Transform placement, ViewportScreen screen,
+    private static Option<Vector2d> Perturb(PartMotion motion, ScalarScope scope, Transform placement, ViewportScreen screen,
         Point3d local, Point2d origin, double value, double delta, double sign)
         => from moved in motion.Placed(Holding(scope, motion.By, [value + sign * delta])).ToOption()
            from next in screen.Project(placement * moved * local)
@@ -330,21 +330,21 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
     internal IO<Unit> Moved(ScalarScope scope, Point3d start, Point3d end, EditPhase phase, bool snapped = false,
         Option<(RhinoViewport Viewport, HeldKey Keys)> ruling = default, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default,
-        Seq<Motion> carriers = default)
+        Seq<PartMotion> carriers = default)
         => phase == EditPhase.Begin || phase == EditPhase.Cancel
             ? (this with { Joins = ActiveJoins(scope) }).Bindings().Filter(static binding => binding.Settable)
                 .IterM(binding => binding.Read(new PhaseEdit(binding, phase)))
             : IO.lift(() => Solve(scope, start, end, snapped, carriers: carriers, ruling: ruling)).Bind(rows => Applied(rows, phase, feedback));
 
-    internal Fin<Seq<StagedEdit>> Prepared(ScalarScope scope, Point3d start, Point3d end, Seq<Motion> carriers)
+    internal Fin<Seq<StagedEdit>> Prepared(ScalarScope scope, Point3d start, Point3d end, Seq<PartMotion> carriers)
         => Solve(scope, start, end, carriers: carriers)
             .Bind(static readings => Encoded(readings, static (codec, values) => codec.Prepared(values)));
 
     public Fin<Seq<DragReading>> Solve(ScalarScope scope, Point3d start, Point3d end, bool snapped = false, Seq<DragReading> previous = default,
-        Seq<Motion> carriers = default, Option<(RhinoViewport Viewport, HeldKey Keys)> ruling = default)
+        Seq<PartMotion> carriers = default, Option<(RhinoViewport Viewport, HeldKey Keys)> ruling = default)
         => (from supported in Fault.Unless(Pressure.IsNone, RhinoReason.Unsupported, Pressure)
             from captured in AtPress(scope, carriers)
-            from outer in Motion.Placement(captured.Scope, Carriers(carriers))
+            from outer in PartMotion.Placement(captured.Scope, Carriers(carriers))
             from inverse in Returned(outer)
             select (captured.Drag, captured.Scope, outer, inverse))
             .Bind(state => state.Drag.Solved(state.Scope, state.inverse * start, state.inverse * end, snapped,
@@ -368,10 +368,10 @@ public sealed record Drag(params Seq<Motion> Motions) {
         => IO.lift(() => Solve(scope, binding, value)).Bind(readings => Applied(readings, EditPhase.Commit, feedback));
 
     public Fin<Transform> Displacement(ScalarScope scope, Seq<DragReading> readings)
-        => from initial in Motion.Placement(readings.Fold(scope, static (held, reading) => Holding(held, reading.Binding, reading.Initial)), Motions)
+        => from initial in PartMotion.Placement(readings.Fold(scope, static (held, reading) => Holding(held, reading.Binding, reading.Initial)), Motions)
            from inverse in Returned(initial)
            let resolved = readings.Fold(scope, static (held, reading) => Holding(held, reading.Binding, reading.Resolved))
-           from posed in Motion.Placement(resolved, Motions)
+           from posed in PartMotion.Placement(resolved, Motions)
            select posed * inverse;
 
     private Fin<Seq<DragReading>> Solved(ScalarScope scope, Point3d start, Point3d end, bool snapped,
@@ -380,7 +380,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
             .FoldM(new Draft(scope, start, end, [], Transform.Identity, basis), (position, step) => Carried(position, step, snapped, ruling, previous)).As()
             .Bind(resolved => Joined(scope, toSeq(resolved.Readings.GroupBy(static row => row.Binding.Key).Select(static rows => rows.Last())).Strict()));
 
-    private Seq<Bound> Bindings(Seq<Motion> carriers = default)
+    private Seq<Bound> Bindings(Seq<PartMotion> carriers = default)
         => toSeq((Carriers(carriers).Map(static motion => motion.By) + Joins.Map(static joined => joined.Of) + Motions.Map(static motion => motion.By)).Rev()
             .DistinctBy(static binding => binding.Key)).Rev();
 
@@ -402,7 +402,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
         public IO<Unit> Read<T>() where T : notnull => ((Bound<T>)Bound).Edited(new Edit<T>(Phase, static value => value));
     }
 
-    private Fin<Draft> Carried(Draft outer, (Motion Motion, bool Last) step, bool snapped,
+    private Fin<Draft> Carried(Draft outer, (PartMotion Motion, bool Last) step, bool snapped,
         Option<(RhinoViewport Viewport, HeldKey Keys, Transform Placement)> ruling, Seq<DragReading> previous)
         => (from codec in BoundComponents.For(step.Motion.By)
             let rows = codec.Rows
@@ -498,7 +498,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
             (ScaleCurve.Linear or ScaleCurve.Log or ScaleCurve.SymmetricLog or ScaleCurve.Power, false) => ((scale.Low.At - start, scale.High.At - start), None),
         };
 
-    private double Ruled(Motion motion, ScalarScope scope, Point3d start, ComponentRow row,
+    private double Ruled(PartMotion motion, ScalarScope scope, Point3d start, ComponentRow row,
         double asked, (RhinoViewport Viewport, HeldKey Keys, Transform Placement) active, bool primary) {
         Scale scale = row.Scale;
         Limit held = scale.Nearest(asked);
@@ -508,8 +508,8 @@ public sealed record Drag(params Seq<Motion> Motions) {
         double Graduated() {
             bool coarse = active.Keys.HasFlag(HeldKey.Shift);
             Option<Primitive.Ruler> ruler = Ruler.Filter(held => held.SnapTo.Match(Some: bound => bound.Key == motion.By.Key, None: () => primary));
-            bool uncalibrated = ruler.Exists(held => motion is Motion.Along { Rail: var track } && !motion.Spans.IsEmpty && held.Rail == track);
-            Option<RailMapping> mapping = uncalibrated ? motion.Spans.Head.Map(span => new RailMapping(scale.Curve, row.Finite, span.From, span.To)) : None;
+            bool uncalibrated = ruler.Exists(held => motion is PartMotion.Along { Track: var track } && !motion.Spans.IsEmpty && held.Track == track);
+            Option<TrackMapping> mapping = uncalibrated ? motion.Spans.Head.Map(span => new TrackMapping(scale.Curve, row.Finite, span.From, span.To)) : None;
             Option<Point3d> startLocal = Returned(motion, scope).ToOption().Map(inverse => inverse * start);
             Option<ViewportScreen> projection = Viewports.Screen(active.Viewport);
             Option<Point2d> Project(double value)
@@ -536,7 +536,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
             Option<double> Increment()
                 => ruler.Match(
-                    Some: held => (uncalibrated ? motion.Calibration(held.Rail, row) : Some(held.Rail)).Bind(track => {
+                    Some: held => (uncalibrated ? motion.Calibration(held.Track, row) : Some(held.Track)).Bind(track => {
                         (Scalar from, Scalar to) = held.Drawn.Map(drawn => mapping.Match(
                             Some: map => (map.Reverse(drawn.From), map.Reverse(drawn.To)),
                             None: () => drawn)).IfNone(() => track.Domain);
@@ -549,7 +549,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
             Option<Point2d> Fits(double value, Func<double, Option<Point2d>> footprint)
                 => scale.Nearest(value).Refusal.IsNone ? footprint(value) : None;
 
-            Option<Point2d> At(Rail track, Curve curve, Interval domain, double value)
+            Option<Point2d> At(Track track, Curve curve, Interval domain, double value)
                 => curve.IsClosed || (domain.IsValid && value >= domain.Min && value <= domain.Max)
                     ? projection.Bind(screen => track.Located(scope, curve, value).ToOption().Bind(frame => screen.Project(active.Placement * frame.Origin))) : None;
 
@@ -563,7 +563,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
         }
     }
 
-    private static Fin<Transform> Returned(Motion motion, ScalarScope scope)
+    private static Fin<Transform> Returned(PartMotion motion, ScalarScope scope)
         => motion.Placed(scope).Bind(Returned);
 
     private static Fin<Transform> Returned(Transform placed)

@@ -118,7 +118,7 @@ internal sealed unsafe class DisplayList {
                 | (widget.ParticipatesInOutput ? rhino_presence_flags.output : rhino_presence_flags.none),
             alternate = alternate,
         };
-        _transition = _rows.Settled(Motion.Timed(WidgetStyleSheet.ValueTransition, environment.Choices.Contains(DisplayChoice.LessMotion), fades: false));
+        _transition = _rows.Settled(PartMotion.Timed(WidgetStyleSheet.ValueTransition, environment.Choices.Contains(DisplayChoice.LessMotion), fades: false));
         return _rows.Outcome;
     }
 

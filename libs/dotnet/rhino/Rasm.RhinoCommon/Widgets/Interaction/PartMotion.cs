@@ -31,10 +31,10 @@ public sealed partial class Axes {
     internal Seq<Vector3d> Along(Plane plane) => Of(plane.XAxis, plane.YAxis, plane.ZAxis);
 }
 
-public closed record Motion {
-    public sealed record Translate(Bound By, Plane Plane, Axes Axes) : Motion;
+public closed record PartMotion {
+    public sealed record Translate(Bound By, Plane Plane, Axes Axes) : PartMotion;
 
-    public sealed record Rotate(Bound By, Plane Plane) : Motion {
+    public sealed record Rotate(Bound By, Plane Plane) : PartMotion {
         public Axes Axes { get; init; } = Axes.Z;
 
         internal Option<Circle> Turning(ScalarScope scope, Point3d at)
@@ -42,17 +42,17 @@ public closed record Motion {
                 is GuideConstraint.OnCircle circle ? circle.Circle : None);
     }
 
-    public sealed record Scale(Bound By, Plane Plane, Axes Axes) : Motion;
+    public sealed record Scale(Bound By, Plane Plane, Axes Axes) : PartMotion;
 
-    public sealed record Along(Bound By, Rail Rail) : Motion {
+    public sealed record Along(Bound By, Track Track) : PartMotion {
         public bool FollowsTangent { get; init; }
     }
 
-    public sealed record Outward(Bound By, Rail Rail, Plane Plane) : Motion {
+    public sealed record Outward(Bound By, Track Track, Plane Plane) : PartMotion {
         public bool FollowsTangent { get; init; }
 
         internal Fin<Plane> Station(ScalarScope scope, Option<Point3d> touched)
-            => Rail.OnCurve(scope, curve => {
+            => Track.OnCurve(scope, curve => {
                 Point3d anchor = (touched || Origin.Map(at => at.Value(scope))).IfNone(Plane.Origin);
                 return from parameter in curve.ClosestPoint(anchor, out double at) ? Fin.Succ(at) : Fault.Of(RhinoReason.Declined, anchor)
                        let tangent = curve.TangentAt(parameter)
@@ -76,20 +76,20 @@ public closed record Motion {
     public bool GripFrame { get; init; }
     public bool Ruled { get; init; } = true;
 
-    public Motion Times(Scalar factor)
+    public PartMotion Times(Scalar factor)
         => factor is Scalar.Constant { Amount: 1d } ? this : this with {
             Spans = (Spans + By.Rows.Map(rows => rows.Skip(Spans.Count).Map(static row => (From: (Scalar)row.Finite.T0, To: (Scalar)row.Finite.T1))).IfFail([]))
                 .Map(span => (From: factor * span.From, To: factor * span.To)).Strict(),
         };
 
-    internal IO<Motion> Captured(ScalarScope scope) {
-        Motion stable = this with {
+    internal IO<PartMotion> Captured(ScalarScope scope) {
+        PartMotion stable = this with {
             Origin = Origin.Map(place => (ScalarPoint)place.Value(scope)),
             Spans = Spans.Map(span => (From: (Scalar)span.From.Value(scope), To: (Scalar)span.To.Value(scope))).Strict(),
         };
         return stable switch {
-            Along along => along.Rail.Captured(scope).Map<Motion>(rail => along with { Rail = rail }),
-            Outward outward => outward.Rail.Captured(scope).Map<Motion>(rail => outward with { Rail = rail }),
+            Along along => along.Track.Captured(scope).Map<PartMotion>(track => along with { Track = track }),
+            Outward outward => outward.Track.Captured(scope).Map<PartMotion>(track => outward with { Track = track }),
             Translate or Rotate or Scale => IO.pure(stable),
         };
     }
@@ -111,14 +111,14 @@ public closed record Motion {
 
     // --- [TRACKS]
 
-    private Option<RailMapping> Map(ComponentRow row, int index)
-        => Spans.At(index).Map(span => new RailMapping(row.Scale.Curve, row.Finite, span.From, span.To));
+    private Option<TrackMapping> Map(ComponentRow row, int index)
+        => Spans.At(index).Map(span => new TrackMapping(row.Scale.Curve, row.Finite, span.From, span.To));
 
     internal Scalar Mapped(ComponentRow row, Scalar value, int index = 0)
         => Map(row, index).Map(mapping => mapping.Forward(value)).IfNone(value);
 
-    internal Option<Rail> Calibration(Rail rail, ComponentRow row)
-        => Map(row, 0).Match(Some: map => Conversions.Present(map.Variable, rail.Calibrated(map)), None: () => Some(rail));
+    internal Option<Track> Calibration(Track track, ComponentRow row)
+        => Map(row, 0).Match(Some: map => Conversions.Present(map.Variable, track.Calibrated(map)), None: () => Some(track));
 
     internal Scalar Pace
         => (from span in Spans.Head
@@ -130,11 +130,11 @@ public closed record Motion {
 
     // --- [PLACEMENT]
 
-    private Fin<Seq<(int Index, Option<RailMapping> Mapping, double Value, double Amount)>> Held(ScalarScope scope)
+    private Fin<Seq<(int Index, Option<TrackMapping> Mapping, double Value, double Amount)>> Held(ScalarScope scope)
         => By.Rows.Map(rows => rows.Map((row, index) => {
             double value = scope.Component(By, index);
-            Option<RailMapping> mapping = Map(row, index);
-            return (Index: index, Mapping: mapping, Value: value, Amount: mapping.Map(track => track.Forward(scope, value)).IfNone(value));
+            Option<TrackMapping> mapping = Map(row, index);
+            return (Index: index, Mapping: mapping, Value: value, Amount: mapping.Map(map => map.Forward(scope, value)).IfNone(value));
         }).Strict());
 
     private Plane Stated(ScalarScope scope) => Origin.Map(origin => Frame with { Origin = origin.Value(scope) }).IfNone(() => Frame);
@@ -162,7 +162,7 @@ public closed record Motion {
             Translate => Transform.Translation(Transform.PlaneToPlane(Plane.WorldXY, frame) * amounts),
             Rotate => Transform.PlaneToPlane(Plane.WorldXY, frame) * InverseRotation(amounts).Transpose() * Transform.PlaneToPlane(frame, Plane.WorldXY),
             Scale => Transform.Scale(frame, amounts.X, amounts.Y, amounts.Z),
-            Along { Rail: var rail, FollowsTangent: var follows } => rail.At(amounts.X, scope).Map(station =>
+            Along { Track: var track, FollowsTangent: var follows } => track.At(amounts.X, scope).Map(station =>
                 Transform.Translation(station.Origin - frame.Origin) * (follows ? Transform.Rotation(frame.XAxis, station.XAxis, frame.Origin) : Transform.Identity)),
             Outward { FollowsTangent: var follows } outward => outward.Station(scope, None).Map(station =>
                 Transform.Translation(amounts.Z * station.ZAxis) * (follows ? Transform.PlaneToPlane(Plane.WorldXY, station) : Transform.Identity)),
@@ -172,7 +172,7 @@ public closed record Motion {
         => MovesPlane ? Posed(scope).Map(pose => Transform.PlaneToPlane(Frame, pose))
             : Held(scope).Bind(held => Composed(scope, Stated(scope), Spread(held.Map(static row => row.Amount))));
 
-    internal static Fin<Transform> Placement(ScalarScope scope, Seq<Motion> motions)
+    internal static Fin<Transform> Placement(ScalarScope scope, Seq<PartMotion> motions)
         => motions.FoldM(Transform.Identity, (outer, motion) => motion.Placed(scope).Map(inner => outer * inner)).As();
 
     // --- [SOLVING]
@@ -197,7 +197,7 @@ public closed record Motion {
                 _ => Fault.Of(RhinoReason.Declined, (start, frame)),
             },
             Scale => Components(new Vector3d(Stretched(held.X, pressed.X, reached.X), Stretched(held.Y, pressed.Y, reached.Y), Stretched(held.Z, pressed.Z, reached.Z))),
-            Along { Rail: var rail } => rail.Moved(scope, held.X, start, end, snapped, near.Head).Map(static at => Seq(at)),
+            Along { Track: var track } => track.Moved(scope, held.X, start, end, snapped, near.Head).Map(static at => Seq(at)),
             Outward outward => outward.Station(scope, Some(start)).Map(station => Seq(
                 basis.Map(point => (end - point) * station.ZAxis).IfNone(held.Z + (end - start) * station.ZAxis))),
         };
@@ -233,10 +233,10 @@ public closed record Motion {
               from values in BoundComponents.Of(moved)
               select values
             : from held in Held(scope)
-              let seeds = held.Zip(near).Map(pair => pair.First.Mapping.Map(track => track.Forward(scope, pair.Second)).IfNone(pair.Second))
+              let seeds = held.Zip(near).Map(pair => pair.First.Mapping.Map(map => map.Forward(scope, pair.Second)).IfNone(pair.Second))
               from amounts in Solved(scope, Stated(scope), held.Map(static row => row.Amount), start, end, snapped, seeds, basis)
               from values in held.TraverseM(row => amounts.At(row.Index).Match(
-                  Some: amount => Conversions.Present(row.Mapping.Map(track => track.Reverse(scope, amount)).IfNone(amount))
+                  Some: amount => Conversions.Present(row.Mapping.Map(map => map.Reverse(scope, amount)).IfNone(amount))
                       .ToFin(Fault.Of(RhinoReason.OutOfRange, (By.Key, row.Index, amount))),
                   None: () => row.Value)).As()
               select values;
@@ -246,9 +246,9 @@ public closed record Motion {
     // --- [CONSTRAINTS]
 
     public IO<Option<GuideConstraint>> Path(ScalarScope scope, Point3d at)
-        => this is Along { Rail: var rail }
+        => this is Along { Track: var track }
             ? IO.lift(() => Held(scope).Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))))
-                .Bind(row => rail.Constraint(scope, row.Amount, at))
+                .Bind(row => track.Constraint(scope, row.Amount, at))
             : IO.lift(() => Framed(scope).ToOption().Bind(frame => Constrained(scope, frame, at)));
 
     private Option<GuideConstraint> Constrained(ScalarScope scope, Plane frame, Point3d at)

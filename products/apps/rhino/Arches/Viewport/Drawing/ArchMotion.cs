@@ -9,7 +9,7 @@ using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Motion;
@@ -171,7 +171,7 @@ internal static class ArchMotion {
                         Some: turn => Sweep(before, moved, turn.Axis, turn.Angle, viewport, Graduation.Angular(widget.Document))
                             + Travel(here - shift * turn.Axis * turn.Axis, here, Graduation.Linear(widget.Units)),
                         None: () => Travel(origin, here, Graduation.Linear(widget.Units)) + Clearance(state, moved, widget.Units.Tolerances));
-                return ground + motion + DetailViewport.Of(viewport)
+                return ground + motion + CalloutViewport.Of(viewport)
                     .Bind(screen => new ArchDetail(state.With(moved), viewport, screen, []).Moved(before, widget)).Map(static pose => pose.Widget).IfNone(Widget.Empty);
             }).IfNone(Widget.Empty);
     }
@@ -187,7 +187,7 @@ internal static class ArchMotion {
     }
 
     private static WidgetPart Ruler(Point3d from, Point3d to, double length, Seq<Graduation> graduation)
-        => GuideDrawing.Trace(new Primitive.Ruler(new Rail(new Primitive.Path(from, to), 0d, length), graduation) {
+        => GuideDrawing.Trace(new Primitive.Ruler(new Track(new Primitive.Path(from, to), 0d, length), graduation) {
             TickSpacing = 12d, Spacing = 56d, Ends = false,
         }, s_ink);
 
@@ -216,7 +216,7 @@ internal static class ArchMotion {
         double margin = double.Min(double.DegreesToRadians(28d), before.Length / (2d * radius));
         Point3d At(double radians) => plane.PointAt(radius * double.Cos(radians), radius * double.Sin(radians));
         Interval extent = new(low - margin, high + margin);
-        Rail sweep = Rail.Along(new Arc(new Circle(plane, radius), extent)) with { From = extent.T0, To = extent.T1 };
+        Track sweep = Track.Along(new Arc(new Circle(plane, radius), extent)) with { From = extent.T0, To = extent.T1 };
         (string kind, double repeat) = (axis.IsParallelTo(originalFrame.XAxis), axis.IsParallelTo(Vector3d.ZAxis)) switch {
             (not 0, _) => ("Tilt", moved.Span.Tilt.IfNone(0d) - before.Span.Tilt.IfNone(0d)),
             (_, not 0) => ("Turn", double.Ieee754Remainder(moved.Span.Heading - before.Span.Heading, double.Tau)),

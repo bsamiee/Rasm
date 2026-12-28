@@ -33,7 +33,7 @@ public sealed partial class WidgetRole {
             (WidgetStyleState.Pressed, new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), WidthFactor = 1d }),
             (WidgetStyleState.Focused, new WidgetStyle { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Width = Some<Scalar>(2.2d) })),
     }));
-    public static readonly WidgetRole Rail = new(Along(1.4d, 0.95d) with { Cover = 2.5d });
+    public static readonly WidgetRole Track = new(Along(1.4d, 0.95d) with { Cover = 2.5d });
     public static readonly WidgetRole Stop = new(Along(2d, 0.95d));
     public static readonly WidgetRole Travel = new(Along(3.2d, 1d));
     public static readonly WidgetRole Detent = new(Along(1.7d, 1d) with { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Reveal = WidgetReveal.Engaged });

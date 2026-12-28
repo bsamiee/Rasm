@@ -28,18 +28,18 @@ public sealed partial class CurveExtent {
     internal rhino_snap_curve_extent Lowered { get; }
 }
 
-public closed record RailShape {
-    public sealed record Geometry(Curve Curve) : RailShape;
-    public sealed record Path(Primitive.Path Value) : RailShape;
-    public sealed record Circular(Arc Arc) : RailShape;
-    public sealed record Stationed : RailShape {
+public closed record TrackShape {
+    public sealed record Geometry(Curve Curve) : TrackShape;
+    public sealed record Path(Primitive.Path Value) : TrackShape;
+    public sealed record Circular(Arc Arc) : TrackShape;
+    public sealed record Stationed : TrackShape {
         public Seq<(double Share, Point3d Point)> Stations { get; }
 
         internal Stationed(Seq<(double Share, Point3d Point)> stations) => Stations = stations;
     }
 }
 
-public sealed record RailMapping(ScaleCurve Curve, Interval Domain, Scalar From, Scalar To) {
+public sealed record TrackMapping(ScaleCurve Curve, Interval Domain, Scalar From, Scalar To) {
     private Interval Span => new(Curve.Warped(Domain.T0), Curve.Warped(Domain.T1));
 
     internal bool Variable => Span.IsValid && double.IsNormal(Span.Length) && (From, To) switch {
@@ -82,34 +82,34 @@ public sealed record RailMapping(ScaleCurve Curve, Interval Domain, Scalar From,
         };
 }
 
-public sealed record Rail {
-    public RailShape Shape { get; private init; }
+public sealed record Track {
+    public TrackShape Shape { get; private init; }
     public Scalar From { get; init; }
     public Scalar To { get; init; }
     public ScaleCurve Scaling { get; init; } = new ScaleCurve.Linear();
     public bool ByLength { get; init; } = true;
-    public Seq<RailMapping> Mappings { get; private init; }
+    public Seq<TrackMapping> Mappings { get; private init; }
     private Option<double> CapturedLength { get; init; }
 
-    private static readonly ConditionalWeakTable<RailShape, Lazy<Curve>> s_curves = [];
+    private static readonly ConditionalWeakTable<TrackShape, Lazy<Curve>> s_curves = [];
 
-    public Rail(Curve curve, Scalar from, Scalar to) : this(new RailShape.Geometry(curve), from, to) { }
+    public Track(Curve curve, Scalar from, Scalar to) : this(new TrackShape.Geometry(curve), from, to) { }
 
-    public Rail(Primitive.Path path, Scalar from, Scalar to) : this(new RailShape.Path(path), from, to) { }
+    public Track(Primitive.Path path, Scalar from, Scalar to) : this(new TrackShape.Path(path), from, to) { }
 
-    private Rail(RailShape shape, Scalar from, Scalar to) => (Shape, From, To) = (shape, from, to);
+    private Track(TrackShape shape, Scalar from, Scalar to) => (Shape, From, To) = (shape, from, to);
 
-    public static Rail Around(Circle circle) => Along(new Arc(circle, double.Tau));
+    public static Track Around(Circle circle) => Along(new Arc(circle, double.Tau));
 
-    public static Rail Along(Arc arc) => new(new RailShape.Circular(arc), 0d, arc.Angle);
+    public static Track Along(Arc arc) => new(new TrackShape.Circular(arc), 0d, arc.Angle);
 
-    public Rail Calibrated(params Seq<RailMapping> mappings) => mappings.IsEmpty ? this : this with { Mappings = (mappings + Mappings).Strict() };
+    public Track Calibrated(params Seq<TrackMapping> mappings) => mappings.IsEmpty ? this : this with { Mappings = (mappings + Mappings).Strict() };
 
     internal (Scalar From, Scalar To) Domain => (Source(From), Source(To));
 
     private Scalar Source(Scalar station) => Mappings.Rev().Fold(station, static (value, mapping) => mapping.Reverse(value));
 
-    public static Option<Rail> Through(Seq<(double At, Point3d Point)> stations)
+    public static Option<Track> Through(Seq<(double At, Point3d Point)> stations)
         => from first in stations.Head
            from last in stations.Last
            let range = new Interval(first.At, last.At)
@@ -117,7 +117,7 @@ public sealed record Rail {
                && stations.ForAll(static station => Rhino.RhinoMath.IsValidDouble(station.At) && station.Point.IsValid)
            let samples = stations.Map(station => (Share: range.NormalizedParameterAt(station.At), station.Point)).Strict()
            where samples.Zip(samples.Tail).ForAll(static pair => pair.First.Point != pair.Second.Point && pair.Second.Share > pair.First.Share)
-           select new Rail(new RailShape.Stationed(samples), first.At, last.At) { ByLength = false };
+           select new Track(new TrackShape.Stationed(samples), first.At, last.At) { ByLength = false };
 
     private static PolylineCurve Stationed(Seq<(double Share, Point3d Point)> stations) {
         PolylineCurve curve = new(stations.Map(static station => station.Point));
@@ -129,48 +129,48 @@ public sealed record Rail {
 
     private Fin<Curve> Shaped()
         => Shape switch {
-            RailShape.Geometry { Curve: { Disposed: false } curve } => curve,
-            RailShape.Circular or RailShape.Stationed => s_curves.GetValue(Shape, static shape => new Lazy<Curve>(() => Built(shape))).Value,
-            RailShape.Geometry or RailShape.Path => Fault.Of(RhinoReason.Unavailable, Shape),
+            TrackShape.Geometry { Curve: { Disposed: false } curve } => curve,
+            TrackShape.Circular or TrackShape.Stationed => s_curves.GetValue(Shape, static shape => new Lazy<Curve>(() => Built(shape))).Value,
+            TrackShape.Geometry or TrackShape.Path => Fault.Of(RhinoReason.Unavailable, Shape),
         };
 
     internal Curve Built() => Built(Shape);
 
-    private static Curve Built(RailShape shape) => shape switch {
-        RailShape.Circular { Arc: var arc } => new ArcCurve(arc),
-        RailShape.Stationed { Stations: var stations } => Stationed(stations),
-        RailShape.Geometry or RailShape.Path => throw new InvalidOperationException(),
+    private static Curve Built(TrackShape shape) => shape switch {
+        TrackShape.Circular { Arc: var arc } => new ArcCurve(arc),
+        TrackShape.Stationed { Stations: var stations } => Stationed(stations),
+        TrackShape.Geometry or TrackShape.Path => throw new InvalidOperationException(),
     };
 
     internal Fin<T> OnCurve<T>(ScalarScope scope, Func<Curve, Fin<T>> read) {
-        using Curve? curve = Shape is RailShape.Path { Value: var path } ? Traced(path, scope) : null;
-        return Shape is RailShape.Path drawn
+        using Curve? curve = Shape is TrackShape.Path { Value: var path } ? Traced(path, scope) : null;
+        return Shape is TrackShape.Path drawn
             ? Optional(curve).ToFin(Fault.Of(RhinoReason.Missing, drawn.Value)).Bind(read)
             : Shaped().Bind(read);
     }
 
     private static Curve? Traced(Primitive.Path path, ScalarScope scope) => path.CurveThrough(path.Through.Map(place => place.Value(scope)).Strict());
 
-    internal IO<Rail> Captured(ScalarScope scope)
+    internal IO<Track> Captured(ScalarScope scope)
         => from shape in Shape switch {
-            RailShape.Geometry => Owned(IO.lift(() => Shaped().Map(static curve => curve.DuplicateCurve()))),
-            RailShape.Path { Value: var path } => Owned(IO.lift(() => Conversions.Required(Traced(path, scope), subject: path))),
-            RailShape.Circular or RailShape.Stationed => IO.pure(Shape),
+            TrackShape.Geometry => Owned(IO.lift(() => Shaped().Map(static curve => curve.DuplicateCurve()))),
+            TrackShape.Path { Value: var path } => Owned(IO.lift(() => Conversions.Required(Traced(path, scope), subject: path))),
+            TrackShape.Circular or TrackShape.Stationed => IO.pure(Shape),
         }
-           let rail = this with {
+           let track = this with {
                Shape = shape,
                From = From.Value(scope),
                To = To.Value(scope),
                Mappings = Mappings.Map(mapping => mapping with { From = mapping.From.Value(scope), To = mapping.To.Value(scope) }).Strict(),
            }
-           select ByLength ? rail with { CapturedLength = rail.Shaped().ToOption().Bind(Length) } : rail;
+           select ByLength ? track with { CapturedLength = track.Shaped().ToOption().Bind(Length) } : track;
 
-    private static IO<RailShape> Owned(IO<Curve> curve) => Scopes.Acquired(curve).Map<RailShape>(static held => new RailShape.Geometry(held));
+    private static IO<TrackShape> Owned(IO<Curve> curve) => Scopes.Acquired(curve).Map<TrackShape>(static held => new TrackShape.Geometry(held));
 
     internal IO<Option<GuideConstraint>> Constraint(ScalarScope scope, double value, Point3d grabbed)
-        => from rail in Shape is RailShape.Path ? Captured(scope) : IO.pure(this)
-           from curve in IO.lift(rail.Shaped)
-           from station in IO.lift(() => rail.Located(scope, curve, value))
+        => from track in Shape is TrackShape.Path ? Captured(scope) : IO.pure(this)
+           from curve in IO.lift(track.Shaped)
+           from station in IO.lift(() => track.Located(scope, curve, value))
            let offset = grabbed - station.Origin
            from trace in offset.IsZero ? IO.pure(curve) :
                Scopes.Acquired(IO.lift(curve.DuplicateCurve)).Bind(held =>
@@ -241,24 +241,24 @@ public sealed record Rail {
 
     internal Option<Func<Scalar, ScalarPoint>> Place
         => Shape switch {
-            RailShape.Circular { Arc: var arc } => Polar(arc),
-            RailShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.TryGetArc(out Arc arc) => Polar(arc),
-            RailShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.IsLinear()
+            TrackShape.Circular { Arc: var arc } => Polar(arc),
+            TrackShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.TryGetArc(out Arc arc) => Polar(arc),
+            TrackShape.Geometry { Curve: { Disposed: false } curve } when ByLength && curve.IsLinear()
                 => Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)curve.PointAtStart).Toward(curve.PointAtEnd, Shared(at, closed: false))),
-            RailShape.Path { Value: { Closed: false, Through: [var from, var to] } }
+            TrackShape.Path { Value: { Closed: false, Through: [var from, var to] } }
                 => Some<Func<Scalar, ScalarPoint>>(at => from.Toward(to, Shared(at, closed: false))),
-            RailShape.Stationed { Stations: [var from, var to] }
+            TrackShape.Stationed { Stations: [var from, var to] }
                 => Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)from.Point).Toward(to.Point, Shared(at, closed: false))),
-            RailShape.Geometry or RailShape.Path or RailShape.Stationed => None,
+            TrackShape.Geometry or TrackShape.Path or TrackShape.Stationed => None,
         };
 
     internal (ScalarPoint Start, ScalarPoint End) Ends
         => Shape switch {
-            RailShape.Geometry { Curve: { Disposed: false } curve } => (curve.PointAtStart, curve.PointAtEnd),
-            RailShape.Geometry => (ScalarPoint.Origin, ScalarPoint.Origin),
-            RailShape.Path { Value: var path } => (path.Through.Head.IfNone(ScalarPoint.Origin), (path.Closed ? path.Through.Head : path.Through.Last).IfNone(ScalarPoint.Origin)),
-            RailShape.Circular { Arc: var arc } => (arc.StartPoint, arc.EndPoint),
-            RailShape.Stationed { Stations: var stations } => (stations[0].Point, stations[^1].Point),
+            TrackShape.Geometry { Curve: { Disposed: false } curve } => (curve.PointAtStart, curve.PointAtEnd),
+            TrackShape.Geometry => (ScalarPoint.Origin, ScalarPoint.Origin),
+            TrackShape.Path { Value: var path } => (path.Through.Head.IfNone(ScalarPoint.Origin), (path.Closed ? path.Through.Head : path.Through.Last).IfNone(ScalarPoint.Origin)),
+            TrackShape.Circular { Arc: var arc } => (arc.StartPoint, arc.EndPoint),
+            TrackShape.Stationed { Stations: var stations } => (stations[0].Point, stations[^1].Point),
         };
 
     private Func<Scalar, ScalarPoint> Polar(Arc arc) => at => ScalarPoint.Polar(arc.Plane, arc.Radius, arc.StartAngle + arc.Angle * Shared(at, arc.IsCircle));
@@ -339,13 +339,13 @@ public sealed record Rail {
         });
 }
 
-public sealed record SnapCurve(Rail Rail) {
+public sealed record SnapCurve(Track Track) {
     public CurveExtent Extent { get; init; } = CurveExtent.Segment;
     public CurveSnaps Snaps { get; init; } = CurveSnaps.Near;
     public InferenceKinds Inference { get; init; }
 
     internal Seq<Point3d> Candidates(ScalarScope scope, Point3d origin, Point3d near, Plane plane)
-        => Rail.OnCurve<Seq<Point3d>>(scope, curve => curve.ClosestPoint(near, out double seed)
+        => Track.OnCurve<Seq<Point3d>>(scope, curve => curve.ClosestPoint(near, out double seed)
             ? Candidates(curve, origin, near, plane, seed).Strict()
             : Seq<Point3d>()).IfFail([]);
 

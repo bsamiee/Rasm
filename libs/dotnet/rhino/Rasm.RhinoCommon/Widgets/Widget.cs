@@ -170,7 +170,7 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
         Menus = widget.Menus.Filter(menu => menu.View == viewport).Strict(),
     });
 
-    public Widget Under(params Seq<Motion> motions) => MapParts(part => part with { Motions = motions + part.Motions });
+    public Widget Under(params Seq<PartMotion> motions) => MapParts(part => part with { Motions = motions + part.Motions });
 
     public Seq<SKRect> OccupiedIn(Guid viewport) => Menus.Filter(menu => menu.View == viewport).Map(static menu => menu.Bounds).Strict();
 

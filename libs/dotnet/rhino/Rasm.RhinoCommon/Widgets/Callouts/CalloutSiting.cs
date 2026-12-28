@@ -14,11 +14,11 @@ using Rhino;
 using Rhino.Display;
 using SkiaSharp;
 
-namespace Rasm.RhinoCommon.Widgets.Details;
+namespace Rasm.RhinoCommon.Widgets.Callouts;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record DetailSiting {
+public sealed record CalloutSiting {
     public Seq<Point3d> Avoid { get; init; }
     public Seq<Seq<Point3d>> Outlines { get; init; }
     public Seq<Point2d> KeepClear { get; init; }
@@ -33,29 +33,29 @@ public sealed record DetailSiting {
     public TimingCurve Glide { get; init; } = WidgetStyleSheet.ValueTransition;
 
     internal Option<Vector2d> Axis => from direction in Toward.Filter(static direction => direction.IsValid)
-                                      let length = DetailSite.Length(direction)
+                                      let length = CalloutSite.Length(direction)
                                       where length is > 0d and < double.PositiveInfinity
                                       select direction / length;
 
     internal Seq<Vector2d> Seats => Sites.Filter(static site => site.IsValid).Strict();
 
-    public Fin<Option<DetailPlacement>> Place<TState>(WidgetState<TState> widget, RhinoViewport viewport, DetailViewport screen, Key slot, Point3d source,
+    public Fin<Option<CalloutPlacement>> Place<TState>(WidgetState<TState> widget, RhinoViewport viewport, CalloutViewport screen, Key slot, Point3d source,
         SKRect ink, Seq<SKRect> occupied = default) where TState : notnull
-        => !widget.Presence.Visible || ink.IsEmpty ? Option<DetailPlacement>.None
+        => !widget.Presence.Visible || ink.IsEmpty ? Option<CalloutPlacement>.None
             : from theme in widget.Theme.ToFin(Fault.Of(RhinoReason.Missing, typeof(SolvedTheme)))
               let view = screen.Scaled(widget.Presence.EffectiveScale)
               let box = new Box2d(new Interval(ink.Left, ink.Right), new Interval(-ink.Bottom, -ink.Top))
               let key = MotionKey(view.Id, slot)
               from placed in (from origin in view.ProjectVisible(source).Filter(_ => view.Id == viewport.Id)
-                              let field = Field(view, theme, origin, new DetailFootprint(0d, None, box), occupied, [])
-                              from target in field.Sited(Seats, widget.Destination<DetailSite>(key).Map(static at => at.Offset), theme.Points(Hold))
-                              let site = widget.Sample(key, new DetailSite(target), Glide, accepts: at => field.Admits(at.Offset)).Value.Offset
+                              let field = Field(view, theme, origin, new CalloutFootprint(0d, None, box), occupied, [])
+                              from target in field.Sited(Seats, widget.Destination<CalloutSite>(key).Map(static at => at.Offset), theme.Points(Hold))
+                              let site = widget.Sample(key, new CalloutSite(target), Glide, accepts: at => field.Admits(at.Offset)).Value.Offset
                               select Placed(viewport, view, slot, source, origin, field, site, target, [])).Traverse(identity).As()
               select placed;
 
     internal static Key MotionKey(Guid viewport, Key slot) => new Key.Named(viewport.ToString()).Under(slot);
 
-    internal DetailField Field(DetailViewport screen, SolvedTheme theme, Point2d origin, DetailFootprint footprint, Seq<SKRect> occupied,
+    internal CalloutField Field(CalloutViewport screen, SolvedTheme theme, Point2d origin, CalloutFootprint footprint, Seq<SKRect> occupied,
         Seq<(Point2d From, Point2d To)> leaders, double leaderRadius = 0d) {
         Vector2d Local(Point2d at) => screen.Local(origin, at);
         Option<Vector2d> axis = Axis;
@@ -66,7 +66,7 @@ public sealed record DetailSiting {
                 Vector2d along = Local(segment.To) - from;
                 return room.Clip(from, along).Map(span => (From: from + along * span.T0, To: from + along * span.T1));
             }).Strict();
-        return new DetailField(footprint, room, theme.Points(Clearance), visible) {
+        return new CalloutField(footprint, room, theme.Points(Clearance), visible) {
             Protected = (KeepClear.Filter(static point => point.IsValid).Map(Local) + axis.Map(static _ => Vector2d.Zero).ToSeq()).Distinct().Strict(),
             LeaderRadius = double.Max(leaderRadius, 0.5d / screen.Dpi),
             ProtectedLines = (KeepClearLines + leaders).Filter(static line => line.From.IsValid && line.To.IsValid)
@@ -78,30 +78,30 @@ public sealed record DetailSiting {
         };
     }
 
-    internal static Fin<DetailPlacement> Placed(RhinoViewport viewport, DetailViewport screen, Key slot, Point3d source, Point2d origin,
-        DetailField field, Vector2d site, Vector2d target, Seq<Vector2d> leader) {
+    internal static Fin<CalloutPlacement> Placed(RhinoViewport viewport, CalloutViewport screen, Key slot, Point3d source, Point2d origin,
+        CalloutField field, Vector2d site, Vector2d target, Seq<Vector2d> leader) {
         Seq<SKRect> BoundsAt(Vector2d at) => field.Footprint.Boxes.Map(box => screen.ClientBounds(origin, box.Shifted(at))).Strict();
         Point2d client = screen.Client(origin, site);
         Seq<SKRect> occupied = BoundsAt(site);
         return screen.Unproject(viewport, client, new Plane(source, screen.Forward)).ToFin(Fault.Of(RhinoReason.Unavailable, (viewport.Id, source)))
-            .Map(at => new DetailPlacement(screen.Id, slot, at, client, screen.Dpi, occupied, site == target ? occupied : BoundsAt(target)) {
+            .Map(at => new CalloutPlacement(screen.Id, slot, at, client, screen.Dpi, occupied, site == target ? occupied : BoundsAt(target)) {
                 Leader = leader.Zip(leader.Skip(1)).Map(pair => (screen.Client(origin, pair.First), screen.Client(origin, pair.Second))).Strict(),
             });
     }
 }
 
-public sealed record DetailPlacement(Guid Viewport, Key Slot, Point3d Anchor, Point2d Client, double PixelsPerPoint, Seq<SKRect> Occupied, Seq<SKRect> Destination) {
+public sealed record CalloutPlacement(Guid Viewport, Key Slot, Point3d Anchor, Point2d Client, double PixelsPerPoint, Seq<SKRect> Occupied, Seq<SKRect> Destination) {
     public Widget Widget { get; init; } = Widget.Empty;
     public Seq<(Point2d From, Point2d To)> Leader { get; init; }
 
     public Widget Place(Widget local) => local.In(new PartFrame.Facing(Anchor)).In(Slot).In(Viewport);
 }
 
-internal readonly record struct DetailSite(Vector2d Offset) : IInterpolated<DetailSite> {
-    public Option<DetailSite> Toward(DetailSite to, float progress)
-        => float.IsFinite(progress) ? Some(new DetailSite(Offset + (to.Offset - Offset) * progress)) : None;
+internal readonly record struct CalloutSite(Vector2d Offset) : IInterpolated<CalloutSite> {
+    public Option<CalloutSite> Toward(CalloutSite to, float progress)
+        => float.IsFinite(progress) ? Some(new CalloutSite(Offset + (to.Offset - Offset) * progress)) : None;
 
-    public float Distance(DetailSite to) => (float)Length(to.Offset - Offset);
+    public float Distance(CalloutSite to) => (float)Length(to.Offset - Offset);
 
     internal static double Length(Vector2d offset) => double.Hypot(offset.X, offset.Y);
 }
@@ -196,7 +196,7 @@ internal sealed class LensOutline {
         ICache<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>> cache = s_traced.GetOrAdd(clip, static _ =>
             new ConcurrentLruBuilder<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>>().WithCapacity(8).Build());
         return cache.GetOrAdd((clip.DataCRC(0u), clip.DataCRC(1u), double.Ceiling(pixels)),
-            static (key, curve) => Traced(curve, DetailMark.PixelTolerance / (2d * key.Pixels))
+            static (key, curve) => Traced(curve, CalloutMark.PixelTolerance / (2d * key.Pixels))
                 .Bind(static polyline => Of(toSeq(polyline).Map(static at => new Vector2d(2d * at.X - 1d, 1d - 2d * at.Y)))),
             clip);
     }
@@ -247,7 +247,7 @@ internal sealed class LensOutline {
     internal double BoxScale(Vector2d origin, Vector2d across, Vector2d up, double clearance) {
         Vector2d x = across / across.SquareLength;
         Vector2d y = up / up.SquareLength;
-        Vector2d margin = new(clearance * DetailSite.Length(x), clearance * DetailSite.Length(y));
+        Vector2d margin = new(clearance * CalloutSite.Length(x), clearance * CalloutSite.Length(y));
         return _edges.Map(edge => Contact(Coordinates(edge.From - origin), Coordinates(edge.Along), margin)).Min(1d);
 
         Vector2d Coordinates(Vector2d point) => new(point * x, point * y);
@@ -280,7 +280,7 @@ internal sealed class LensOutline {
 
     private static double Distance((Vector2d From, Vector2d Along) edge, Vector2d at) {
         double nearest = Nearest(edge.From - at, edge.Along);
-        return DetailSite.Length(at - (edge.From + edge.Along * nearest));
+        return CalloutSite.Length(at - (edge.From + edge.Along * nearest));
     }
 
     private static bool Straddles((Vector2d From, Vector2d Along) edge, Vector2d at)
@@ -293,7 +293,7 @@ internal sealed class LensOutline {
     private static double Cross(Vector2d first, Vector2d second) => first.X * second.Y - first.Y * second.X;
 }
 
-internal sealed record DetailFootprint(double Radius, Option<LensOutline> Outline, Box2d Caption) {
+internal sealed record CalloutFootprint(double Radius, Option<LensOutline> Outline, Box2d Caption) {
     internal Box2d Body => Outline.Map(outline => outline.Bounds.Scaled(Radius)).IfNone(() => Box2d.Around(Radius));
 
     internal Box2d Extent => Body.Union(Caption);
@@ -301,13 +301,13 @@ internal sealed record DetailFootprint(double Radius, Option<LensOutline> Outlin
     internal Seq<Box2d> Boxes => Radius <= 0d ? [Caption] : Caption.IsEmpty ? [Body] : [Body, Caption];
 
     internal double Support(Vector2d axis)
-        => double.Max(Radius > 0d ? Outline.Map(outline => Radius * outline.Support(axis)).IfNone(Radius * DetailSite.Length(axis)) : double.NegativeInfinity,
+        => double.Max(Radius > 0d ? Outline.Map(outline => Radius * outline.Support(axis)).IfNone(Radius * CalloutSite.Length(axis)) : double.NegativeInfinity,
             Caption.IsEmpty ? double.NegativeInfinity : Caption.Support(axis));
 
     internal double Reach(Vector2d direction) => Outline.Map(outline => Radius * outline.Reach(direction, outermost: true)).IfNone(Radius);
 
     internal double Depth(Vector2d at)
-        => double.Max(Radius > 0d ? Outline.Map(outline => Radius * outline.Signed(at / Radius)).IfNone(Radius - DetailSite.Length(at)) : double.NegativeInfinity,
+        => double.Max(Radius > 0d ? Outline.Map(outline => Radius * outline.Signed(at / Radius)).IfNone(Radius - CalloutSite.Length(at)) : double.NegativeInfinity,
             Caption.IsEmpty ? double.NegativeInfinity : Caption.Depth(at));
 
     internal double Crossing(Vector2d from, Vector2d to, double margin = 0d) {
@@ -315,7 +315,7 @@ internal sealed record DetailFootprint(double Radius, Option<LensOutline> Outlin
         double nearest = LensOutline.Nearest(from, along);
         double body = Radius <= 0d ? 0d : Outline.Match(
             Some: outline => Radius * outline.Crossing(from / Radius, to / Radius, margin / Radius),
-            None: () => double.Max(0d, Radius + margin - DetailSite.Length(from + along * nearest)));
+            None: () => double.Max(0d, Radius + margin - CalloutSite.Length(from + along * nearest)));
         return double.Max(body, Caption.IsEmpty ? 0d : Caption.Inflated(margin).Crossing(from, along));
     }
 
@@ -325,7 +325,7 @@ internal sealed record DetailFootprint(double Radius, Option<LensOutline> Outlin
             None: () => area.Clamp(Vector2d.Zero).SquareLength < Radius * Radius));
 }
 
-internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double Margin, Seq<(Vector2d From, Vector2d To)> Obstacles = default) {
+internal sealed record CalloutField(CalloutFootprint Footprint, Box2d Room, double Margin, Seq<(Vector2d From, Vector2d To)> Obstacles = default) {
     internal readonly record struct Fit(Vector2d At, Seq<Vector2d> Route,
         (bool Encroaches, bool Overlaps, bool Crosses, bool Unlinked, bool Crowded, double Direction) Tier, double Cost, double Travel);
 
@@ -370,11 +370,11 @@ internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double
     private Option<Seq<Vector2d>> Available(Vector2d site, Option<Vector2d> bend) {
         Vector2d first = bend.IfNone(site);
         Vector2d end = site - bend.IfNone(Vector2d.Zero);
-        double opening = DetailSite.Length(first);
-        double ending = DetailSite.Length(end);
+        double opening = CalloutSite.Length(first);
+        double ending = CalloutSite.Length(end);
         double border = Margin + LeaderRadius;
         return from departure in Conversions.Present(opening > border && ending > 0d, first).Map(vector => vector / opening)
-               let start = border + Protected.Filter(point => DetailSite.Length(point) <= border).Map(point => point * departure).Max(0d)
+               let start = border + Protected.Filter(point => CalloutSite.Length(point) <= border).Map(point => point * departure).Max(0d)
                where opening > start
                let clear = departure * start
                let axis = end / ending
@@ -390,7 +390,7 @@ internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double
         Vector2d step = to - from;
         return (Footprint.Caption.IsEmpty || Footprint.Caption.Inflated(LeaderRadius).Clip(from - site, step).IsNone)
             && !(Occupied + Reserved).Exists(box => box.Inflated(LeaderRadius).Clip(from, step).IsSome)
-            && !Protected.Exists(point => point != Vector2d.Zero && DetailSite.Length(point - from - step * LensOutline.Nearest(from - point, step)) < Margin + LeaderRadius)
+            && !Protected.Exists(point => point != Vector2d.Zero && CalloutSite.Length(point - from - step * LensOutline.Nearest(from - point, step)) < Margin + LeaderRadius)
             && !ProtectedLines.Exists(line => Distance(line) <= 2d * LeaderRadius)
             && !_obstacles.Query(Box2d.Spanning([from, to]).Inflated(LeaderRadius).Enclosure).Exists(line => Distance(line) <= LeaderRadius);
 
@@ -468,12 +468,12 @@ internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double
         double close = crossed > 0d || Margin <= 0d ? 0d : nearby.Map(segment => Footprint.Crossing(segment.From - site, segment.To - site, Margin)).Max(0d);
         double crowded = close + double.Sqrt(double.Max(0d, bordered - overlapped)) + ProtectedLines
             .Map(line => Footprint.Crossing(line.From - site, line.To - site, Margin + LeaderRadius)).Max(0d);
-        double length = DetailSite.Length(site);
+        double length = CalloutSite.Length(site);
         double angle = Toward.Map(axis => length > 0d ? double.AcosPi(double.Clamp(site * axis / length, -1d, 1d)) : 1d).IfNone(0d);
         Seq<Vector2d> route = lead ? Lead(site) : [];
         double distance = route.Count > 2 ? double.Abs(site.X) + double.Abs(site.Y) : length;
         return new Fit(site, route, (encroached > 0d, overlapped > 0d, crossed > 0d, lead && route.IsEmpty, crowded > 0d, double.Round(angle * Directions / 2d, MidpointRounding.ToEven)),
-            encroached + double.Sqrt(overlapped) + crowded + crossed + distance + angle * length, prior.Map(at => DetailSite.Length(at - site)).IfNone(double.PositiveInfinity));
+            encroached + double.Sqrt(overlapped) + crowded + crossed + distance + angle * length, prior.Map(at => CalloutSite.Length(at - site)).IfNone(double.PositiveInfinity));
     }
 }
 

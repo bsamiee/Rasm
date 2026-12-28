@@ -9,7 +9,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Styling;
@@ -113,7 +113,7 @@ public static class PictureHandles {
             Guide guide = sheet.Planar;
             return (Widget)sheet.Point(center, snaps) + Monoid.combine(Seq(
                 (Value: size.Width, Axis: Axes.X, Extent: sheet.Width), (Value: size.Height, Axis: Axes.Y, Extent: sheet.Height))
-                .Bind(row => Seq(-0.5d, 0.5d).Map(side => (Widget)Handles.Of(new Drag(new Motion.Translate(row.Value, sheet.Plane, row.Axis).Times(side * row.Extent)) {
+                .Bind(row => Seq(-0.5d, 0.5d).Map(side => (Widget)Handles.Of(new Drag(new PartMotion.Translate(row.Value, sheet.Plane, row.Axis).Times(side * row.Extent)) {
                     Guide = guide,
                 }).Gripped(grip => grip with { Frame = origin, Primitives = [new Primitive.Grip(ScalarPoint.Origin)] })))
                 .Map(static (handle, index) => handle.In(new Key.Ordinal((uint)index))));
@@ -177,7 +177,7 @@ public static class PictureHandles {
             Scalar unit = 1d;
             PartInput moved = new PartInput.Hold(sheet.Dragged(through, [sheet.Center]) with {
                 SnapCurves = Seq(sheet.Plane.XAxis, sheet.Plane.YAxis)
-                    .Map(axis => new SnapCurve(new Rail(new Primitive.Path(sheet.Center, sheet.Center + axis), 0d, 1d)) { Extent = CurveExtent.Infinite }).Strict(),
+                    .Map(axis => new SnapCurve(new Track(new Primitive.Path(sheet.Center, sheet.Center + axis), 0d, 1d)) { Extent = CurveExtent.Infinite }).Strict(),
             });
             return sheet.HasArea && line.Value.IsSome
                 ? sheet.Seam(state, (through.Number(), through.Number(1)), (unit.Sine(turn.Number()), -unit.Cosine(turn.Number())), moved, turn, names, ink, shade)
@@ -199,7 +199,7 @@ public static class PictureHandles {
             (Scalar behind, Scalar ahead) = (Leaves(-1d), Leaves(1d));
             return new WidgetPart(new Primitive.Path(Place(-behind, 0d), Place(ahead, 0d))) { Input = moved, Style = strokes with { PickboxRadius = control / 4d } }
                 + grip + new WidgetPart(Arrow(inset * point), Arrow(-inset * point)) { Style = strokes with { HaloWidth = 0d } }
-                + turn.Map(angle => (Widget)(Gripped(Place(ahead - clear, 0d), new PartInput.Hold(new Motion.Rotate(angle, sheet.Plane) { Origin = Place(0d, 0d), Ruled = false }), control / 2d) with {
+                + turn.Map(angle => (Widget)(Gripped(Place(ahead - clear, 0d), new PartInput.Hold(new PartMotion.Rotate(angle, sheet.Plane) { Origin = Place(0d, 0d), Ruled = false }), control / 2d) with {
                     Readout = Some<Readout>(angle),
                 })).IfNone(Widget.Empty)
                 + Named(names.First, 1d) + Named(names.Second, -1d);
@@ -262,7 +262,7 @@ public static class PictureHandles {
             => grid.Map(static points => points.Distinct()).IfNone(s_grid).Map(at => sheet.PointAt(at)).Strict();
 
         private Drag Dragged(Bound at, Seq<Point3d> snaps)
-            => new(new Motion.Translate(at, sheet.Plane, Axes.XY) {
+            => new(new PartMotion.Translate(at, sheet.Plane, Axes.XY) {
                 Spans = at.Rows.Map(rows => rows.Map((row, index) => Span(index is 0 ? sheet.X : sheet.Down, row.Finite))).IfFail([]),
             }) { Guide = sheet.Planar, SnapPoints = snaps };
     }

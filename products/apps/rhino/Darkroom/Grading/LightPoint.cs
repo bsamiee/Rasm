@@ -178,7 +178,7 @@ internal static class LightPoint {
         Scalar pressed = hands.Fold((Scalar)0d, static (seen, hand) => seen.Max(hand.Pressed));
         Widget instruments = Monoid.combine(hands.Map(hand => Faded(hand.Widget,
             1d - 0.65d * (pressed - hand.Pressed) - 0.55d * (1d - pressed) * (hovered - hand.Hover)))).Styled(new WidgetStyleSheet(HashMap(
-            ((WidgetRole.Rail, Option<uint>.None), new WidgetStyle {
+            ((WidgetRole.Track, Option<uint>.None), new WidgetStyle {
                 Width = Some<Scalar>(3.4d), Halo = Some<WidgetPaint>(s_casing), HaloWidth = 2.4d, Transition = s_motion,
                 States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Width = Some<Scalar>(5d) })),
             }))));
@@ -209,7 +209,7 @@ internal static class LightPoint {
         Bound<T> bound = workspace.Of(property with { Domain = _ => new Domain<T>.Measured(linear) });
         Scalar At(double number) => (length + (number - bound.Initial()) * pace) * pixels;
         Plane axis = new(plane.Origin, along);
-        Handle hand = Handles.Of(new Drag(new Rasm.RhinoCommon.Widgets.Interaction.Motion.Translate(bound, axis, Axes.Z) {
+        Handle hand = Handles.Of(new Drag(new PartMotion.Translate(bound, axis, Axes.Z) {
             Spans = [(At(linear.Low.At), At(linear.High.At))],
         }) {
             Guide = new Guide { Constraint = Some<GuideConstraint>(new GuideConstraint.OnLine(new Line(plane.Origin, along))) },

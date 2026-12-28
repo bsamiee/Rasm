@@ -1,21 +1,21 @@
-using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Callouts;
 using Rhino.Geometry;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Pure.Tests.Widgets.Details;
+namespace Rasm.RhinoCommon.Pure.Tests.Widgets.Callouts;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class DetailSitingTests {
+public sealed class CalloutSitingTests {
     private const double Radius = 10d;
     private const double Margin = 2d;
 
-    private static readonly DetailFootprint s_disc = new(Radius, None, default);
+    private static readonly CalloutFootprint s_disc = new(Radius, None, default);
     private static readonly Box2d s_room = Box2d.Around(200d);
 
     [Fact]
     public void PriorSiteHoldsWithinTheMarginAndYieldsBeyondIt() {
-        DetailField field = new(s_disc, s_room, Margin);
+        CalloutField field = new(s_disc, s_room, Margin);
         Seq<Vector2d> sites = [new(0d, 30d), new(0d, 35d)];
         Option<Vector2d> prior = Some(new Vector2d(0d, 35d));
 
@@ -27,7 +27,7 @@ public sealed class DetailSitingTests {
     [Fact]
     public void PriorSiteYieldsToAStrictlyBetterTierWhateverTheMargin() {
         Box2d other = new(new Interval(-15d, 15d), new Interval(25d, 50d));
-        DetailField field = new(s_disc, s_room, Margin) { Reserved = [other] };
+        CalloutField field = new(s_disc, s_room, Margin) { Reserved = [other] };
 
         Assert.Equal(Some(new Vector2d(0d, -60d)), field.Sited([new(0d, 30d), new(0d, -60d)], Some(new Vector2d(0d, 30d)), double.MaxValue));
     }
@@ -35,7 +35,7 @@ public sealed class DetailSitingTests {
     [Fact]
     public void AProtectedPointDisqualifiesAnOtherwiseValidPriorSite() {
         Vector2d clear = new(24d, 0d);
-        DetailField field = new(s_disc, s_room, Margin) { Protected = [Vector2d.Zero], Clear = [Vector2d.Zero] };
+        CalloutField field = new(s_disc, s_room, Margin) { Protected = [Vector2d.Zero], Clear = [Vector2d.Zero] };
 
         Assert.Equal(Some(clear), field.Sited([Vector2d.Zero, clear], Some(Vector2d.Zero), double.MaxValue));
     }
@@ -44,15 +44,15 @@ public sealed class DetailSitingTests {
     public void SitesClampInsideTheRoomLessFootprintAndMargin() {
         Box2d caption = new(new Interval(-30d, 30d), new Interval(14d, 24d));
 
-        Assert.Equal(Some(new Vector2d(38d, 0d)), new DetailField(s_disc, Box2d.Around(50d), Margin).Sited([new(100d, 0d)], None, 0d));
-        Assert.Equal(Some(new Vector2d(0d, 26d)), new DetailField(s_disc with { Caption = caption }, Box2d.Around(50d), 0d).Sited([new(0d, 100d)], None, 0d));
-        Assert.Equal(Option<Vector2d>.None, new DetailField(s_disc, Box2d.Around(Radius + 1d), Margin).Sited([Vector2d.Zero], None, 0d));
+        Assert.Equal(Some(new Vector2d(38d, 0d)), new CalloutField(s_disc, Box2d.Around(50d), Margin).Sited([new(100d, 0d)], None, 0d));
+        Assert.Equal(Some(new Vector2d(0d, 26d)), new CalloutField(s_disc with { Caption = caption }, Box2d.Around(50d), 0d).Sited([new(0d, 100d)], None, 0d));
+        Assert.Equal(Option<Vector2d>.None, new CalloutField(s_disc, Box2d.Around(Radius + 1d), Margin).Sited([Vector2d.Zero], None, 0d));
     }
 
     [Fact]
     public void PreferredDirectionClearsObstaclesInItsBand() {
         (Vector2d From, Vector2d To) wall = (new Vector2d(-100d, 20d), new Vector2d(100d, 20d));
-        DetailField field = new(s_disc, s_room, Margin) { Obstacles = [wall], Clear = [Vector2d.Zero], Toward = Some(new Vector2d(0d, 1d)) };
+        CalloutField field = new(s_disc, s_room, Margin) { Obstacles = [wall], Clear = [Vector2d.Zero], Toward = Some(new Vector2d(0d, 1d)) };
 
         Assert.Equal(Some(new Vector2d(0d, wall.From.Y + Radius + Margin)), field.Sited([], None, 0d));
     }
@@ -60,7 +60,7 @@ public sealed class DetailSitingTests {
     [Fact]
     public void ASquareLensReachesFartherAlongItsCornerThanADiscAndSignsItsInterior() {
         LensOutline outline = Assert.Single(LensOutline.Of([new(-1d, -1d), new(1d, -1d), new(1d, 1d), new(-1d, 1d)]).ToSeq());
-        DetailFootprint square = s_disc with { Outline = outline };
+        CalloutFootprint square = s_disc with { Outline = outline };
         Vector2d diagonal = new Vector2d(1d, 1d) / double.Sqrt(2d);
 
         Assert.Equal(Radius, square.Reach(new Vector2d(1d, 0d)), 9);

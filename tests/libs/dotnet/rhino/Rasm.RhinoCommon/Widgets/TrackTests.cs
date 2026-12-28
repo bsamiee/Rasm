@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Tests.Widgets;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class RailTests {
+public sealed class TrackTests {
     private static readonly double s_close = ModelGrid.Model.Absolute;
 
     // --- [SHAPES]
@@ -19,22 +19,22 @@ public sealed class RailTests {
     [Fact]
     public void EqualCirclesKeepTheirGeometryIdentityAcrossRedraws()
         => ModelGrid.Frame.Select(ModelGrid.Size).Sample(static (frame, radius) => {
-            Rail first = Rail.Around(new Circle(frame, radius));
+            Track first = Track.Around(new Circle(frame, radius));
 
-            Assert.Equal(first.Shape, Rail.Around(new Circle(frame, radius)).Shape);
-            Assert.NotEqual(first.Shape, Rail.Around(new Circle(frame, 2d * radius)).Shape);
+            Assert.Equal(first.Shape, Track.Around(new Circle(frame, radius)).Shape);
+            Assert.NotEqual(first.Shape, Track.Around(new Circle(frame, 2d * radius)).Shape);
         });
 
     [Fact]
     public void APathRailReleasesItsTemporaryCurveAndCanBeEvaluatedAgain()
         => ModelGrid.Point.Select(ModelGrid.Offset, ModelGrid.Offset).Sample(static (start, first, second) => {
             Primitive.Path path = new(start, start + first, start + first + second);
-            Rail rail = new(path, 0d, 1d);
-            Curve shaped = rail.OnCurve(ScalarScope.Still, static curve => Fin.Succ(curve)).ThrowIfFail();
+            Track track = new(path, 0d, 1d);
+            Curve shaped = track.OnCurve(ScalarScope.Still, static curve => Fin.Succ(curve)).ThrowIfFail();
 
             Assert.True(shaped.Disposed);
-            RhinoHost.PointsClose(start, rail.At(0d).ThrowIfFail().Origin, s_close);
-            RhinoHost.PointsClose(start + first + second, rail.At(1d).ThrowIfFail().Origin, s_close);
+            RhinoHost.PointsClose(start, track.At(0d).ThrowIfFail().Origin, s_close);
+            RhinoHost.PointsClose(start + first + second, track.At(1d).ThrowIfFail().Origin, s_close);
         });
 
     [Fact]
@@ -56,18 +56,18 @@ public sealed class RailTests {
         => ModelGrid.Frame.Select(ModelGrid.Size, Gen.Bool).Sample(static (frame, size, descending) => {
             Seq<(double At, Point3d Point)> stations = Seq(0d, 1d, 7d, 8d)
                 .Map((at, index) => (At: descending ? -at : at, Point: frame.PointAt(size * index, size * index * index))).Strict();
-            Rail rail = Assert.Single(Rail.Through(stations).ToSeq());
+            Track track = Assert.Single(Track.Through(stations).ToSeq());
 
-            Assert.All(stations, station => RhinoHost.PointsClose(station.Point, rail.At(station.At).ThrowIfFail().Origin, s_close));
+            Assert.All(stations, station => RhinoHost.PointsClose(station.Point, track.At(station.At).ThrowIfFail().Origin, s_close));
             Assert.All(stations, station => Assert.Equal(station.At,
-                rail.Moved(ScalarScope.Still, stations[0].At, stations[0].Point, station.Point, snapped: true).ThrowIfFail(), s_close));
+                track.Moved(ScalarScope.Still, stations[0].At, stations[0].Point, station.Point, snapped: true).ThrowIfFail(), s_close));
         });
 
     [Fact]
     public void ThroughRefusesStationsThatRepeatAPointOrTurnBack()
         => ModelGrid.Point.Select(ModelGrid.Offset).Where(static pair => pair.Item2.Length > s_close).Sample(static (start, step) => {
-            Assert.True(Rail.Through(Seq((0d, start), (1d, start), (2d, start + step))).IsNone);
-            Assert.True(Rail.Through(Seq((0d, start), (2d, start + step), (1d, start + 2d * step))).IsNone);
+            Assert.True(Track.Through(Seq((0d, start), (1d, start), (2d, start + step))).IsNone);
+            Assert.True(Track.Through(Seq((0d, start), (2d, start + step), (1d, start + 2d * step))).IsNone);
         });
 
     // --- [GRID_LATTICE]

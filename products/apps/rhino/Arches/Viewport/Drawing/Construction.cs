@@ -151,14 +151,14 @@ internal static class Construction {
         Primitive.Ruler Lines(Primitive.Path path, Point3d start, Point3d zero, Vector3d dir, double pace, double length, Interval across, Bound snap) {
             Option<Line> lattice = aids.Bind(visible => visible.Lattice(dir));
             double offset = lattice.Match(line => line.ClosestParameter(start) * line.Length * pace, () => (start - zero) * dir * pace);
-            Rail rail = new(path, offset, offset + pace * length);
+            Track track = new(path, offset, offset + pace * length);
             Seq<Graduation> ticks = lattice.Map(line => {
                 double step = line.Length * double.Abs(pace);
                 double reach = 2d * (extent + top);
                 return step > 0d && step <= reach ? ArchSnap.Dyadic(step, 0, double.ILogB(reach) - double.ILogB(step))
                     .Filter(tick => tick.Step <= reach) : [];
             }).IfNone(divisions);
-            return new(rail, ticks) {
+            return new(track, ticks) {
                 Facing = new RulerFacing.In(plane) { Grid = Some((across, 0.75d, 320d, 252d)) },
                 Spacing = 56d, TickSpacing = 12d, Labeled = false, Ends = false, SnapTo = lattice.IsNone ? Some(snap) : None,
             };
@@ -306,8 +306,8 @@ internal static class Construction {
         Seq<Point3d> points = samples.Map(sample => arch.At(Reflect(sample.Center, side))).Strict();
         Vector3d tangent = points[int.Min(current.Index + 1, points.Count - 1)] - points[int.Max(current.Index - 1, 0)];
         Scalar separate = side > 0d ? 1d : double.Abs(current.Sample.Center.Real) * arch.Length >= 8d * unit;
-        return Rail.Through(samples.Zip(points).Map(row => (row.First.Rise * signed, row.Second)).Strict()).Map(rail => Marked(
-            Handles.Of(new Motion.Along(rise, rail)).Gripped(grip => grip with {
+        return Track.Through(samples.Zip(points).Map(row => (row.First.Rise * signed, row.Second)).Strict()).Map(track => Marked(
+            Handles.Of(new PartMotion.Along(rise, track)).Gripped(grip => grip with {
                 Rank = 1,
                 Style = s_pull,
                 Shown = Some(separate * (arch.At(current.Sample.Center).DistanceTo(arch.Top) > 18d * unit)),

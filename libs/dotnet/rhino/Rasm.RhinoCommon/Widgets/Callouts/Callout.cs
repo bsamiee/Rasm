@@ -25,11 +25,11 @@ using Rhino.DocObjects;
 using SkiaSharp;
 using Wacton.Unicolour;
 
-namespace Rasm.RhinoCommon.Widgets.Details;
+namespace Rasm.RhinoCommon.Widgets.Callouts;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record DetailScale(double PointsPerUnit) {
+public sealed record CalloutScale(double PointsPerUnit) {
     public Option<Graduation> Division { get; init; }
     public Option<StyleLength> MinimumSpacing { get; init; }
 
@@ -39,41 +39,41 @@ public sealed record DetailScale(double PointsPerUnit) {
             .Map(division => (division, division.Step * PointsPerUnit));
 }
 
-public enum DetailCaption {
+public enum CalloutCaption {
     Below,
     Above,
 }
 
-public sealed record Detail(Point3d Source, double Radius, Readout Title, params Seq<DetailMark> Marks) {
+public sealed record Callout(Point3d Source, double Radius, Readout Title, params Seq<CalloutMark> Marks) {
     private sealed record Recall(Func<Key, Option<Vector2d>> Prior, Func<Key, Vector2d, TimingCurve, Func<Vector2d, bool>, Vector2d> Glide) {
         internal static Recall Still { get; } = new(static _ => None, static (_, site, _, _) => site);
     }
 
-    private sealed record Arrangement(RhinoViewport Viewport, DetailViewport Screen, SolvedTheme Theme, WidgetPresence Presence, ScalarScope Scope,
+    private sealed record Arrangement(RhinoViewport Viewport, CalloutViewport Screen, SolvedTheme Theme, WidgetPresence Presence, ScalarScope Scope,
         QuantityFormat Format, Lazy<Fin<DocumentUnits>> Units, Lazy<Fin<Func<ColorBinding, Fin<Unicolour>>>> Palette);
 
     private static readonly WidgetStyle s_frame = new() { Reveal = WidgetReveal.Always, HaloWidth = 1d, OccludedOpacity = 1d };
-    private static readonly DetailSiting s_siting = new() { Toward = Some(new Vector2d(0d, 1d)) };
+    private static readonly CalloutSiting s_siting = new() { Toward = Some(new Vector2d(0d, 1d)) };
     private static readonly ICache<(View Drawing, SolvedTheme Theme, float Side, float Dpi), DisplayImage.Pixels> s_pictures =
         new ConcurrentLruBuilder<(View, SolvedTheme, float, float), DisplayImage.Pixels>().WithCapacity(32).Build();
 
-    public Option<DetailScale> Scale { get; init; }
-    public Option<DetailDimensionStyle> Dimensions { get; init; }
-    public DetailSiting Siting { get; init; } = s_siting;
+    public Option<CalloutScale> Scale { get; init; }
+    public Option<CalloutDimensionStyle> Dimensions { get; init; }
+    public CalloutSiting Siting { get; init; } = s_siting;
     public ColorBinding Paper { get; init; } = ColorBinding.Ground;
     public TextFace Face { get; init; } = TextFace.Empty;
     public TextPaint TextPaint { get; init; } = TextPaint.Empty;
     public StyleLength CaptionGap { get; init; } = Gap.Float;
-    public DetailCaption CaptionPlacement { get; init; } = DetailCaption.Above;
-    public Seq<DetailCaption> CaptionPlacements { get; init; }
+    public CalloutCaption CaptionPlacement { get; init; } = CalloutCaption.Above;
+    public Seq<CalloutCaption> CaptionPlacements { get; init; }
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;
     public WidgetStyle CaptionStyle { get; init; } = WidgetStyle.Empty;
     public WidgetStyleSheet StyleSheet { get; init; } = WidgetStyleSheet.Empty;
     public Option<WidgetStyle> Leader { get; init; }
-    public Key Slot { get; init; } = new Key.Named(nameof(Detail));
+    public Key Slot { get; init; } = new Key.Named(nameof(Callout));
     public Option<Curve> Clip { get; init; }
     public Option<Primitive.Inset.Model> Model { get; init; }
-    public Func<DetailPlacement, Widget> Controls { get; init; } = static _ => Widget.Empty;
+    public Func<CalloutPlacement, Widget> Controls { get; init; } = static _ => Widget.Empty;
 
     private Option<Curve> Mask => Clip || Model.Bind(static model => model.Clip);
 
@@ -83,61 +83,61 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public Fin<Widget> In<TState>(WidgetState<TState> widget, RhinoViewport? viewport, ScalarScope? scope = null) where TState : notnull
         => Place(widget, viewport, scope).Map(static placed => placed.Map(static held => held.Widget).IfNone(Widget.Empty));
 
-    public Fin<Option<DetailPlacement>> Place(RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
+    public Fin<Option<CalloutPlacement>> Place(RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
         => Place([this], viewport, theme, scope).Map(static placed => placed.Head.Flatten());
 
-    public Fin<Option<DetailPlacement>> Place<TState>(WidgetState<TState> widget, RhinoViewport? viewport, ScalarScope? scope = null) where TState : notnull
+    public Fin<Option<CalloutPlacement>> Place<TState>(WidgetState<TState> widget, RhinoViewport? viewport, ScalarScope? scope = null) where TState : notnull
         => Place([this], widget, viewport, scope).Map(static placed => placed.Head.Flatten());
 
-    public static Fin<Seq<Option<DetailPlacement>>> Place(Seq<Detail> details, RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
-        => Arrange(details, viewport, theme, scope).Bind(static rows => rows.TraverseM(static row => row).As());
+    public static Fin<Seq<Option<CalloutPlacement>>> Place(Seq<Callout> callouts, RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
+        => Arrange(callouts, viewport, theme, scope).Bind(static rows => rows.TraverseM(static row => row).As());
 
-    public static Fin<Seq<Option<DetailPlacement>>> Place<TState>(Seq<Detail> details, WidgetState<TState> widget, RhinoViewport? viewport,
+    public static Fin<Seq<Option<CalloutPlacement>>> Place<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport? viewport,
         ScalarScope? scope = null) where TState : notnull
-        => Arrange(details, widget, viewport, scope).Bind(static rows => rows.TraverseM(static row => row).As());
+        => Arrange(callouts, widget, viewport, scope).Bind(static rows => rows.TraverseM(static row => row).As());
 
-    public static Fin<Seq<Fin<Option<DetailPlacement>>>> Arrange(Seq<Detail> details, RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
-        => viewport is { } view ? Arrange(details, view, DetailViewport.Of(view), None, theme, WidgetPresence.Shown, scope ?? ScalarScope.Still, Recall.Still, [])
-            : Absent(details);
+    public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange(Seq<Callout> callouts, RhinoViewport? viewport, SolvedTheme theme, ScalarScope? scope = null)
+        => viewport is { } view ? Arrange(callouts, view, CalloutViewport.Of(view), None, theme, WidgetPresence.Shown, scope ?? ScalarScope.Still, Recall.Still, [])
+            : Absent(callouts);
 
-    public static Fin<Seq<Fin<Option<DetailPlacement>>>> Arrange<TState>(Seq<Detail> details, WidgetState<TState> widget, RhinoViewport? viewport,
+    public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport? viewport,
         ScalarScope? scope = null) where TState : notnull
-        => viewport is { } view ? Arrange(details, widget, view, DetailViewport.Of(view), [], scope) : Absent(details);
+        => viewport is { } view ? Arrange(callouts, widget, view, CalloutViewport.Of(view), [], scope) : Absent(callouts);
 
-    public static Fin<Seq<Fin<Option<DetailPlacement>>>> Arrange<TState>(Seq<Detail> details, WidgetState<TState> widget, RhinoViewport viewport,
-        DetailViewport screen, Seq<SKRect> occupied = default, ScalarScope? scope = null) where TState : notnull
-        => Arrange(details, widget, viewport, Some(screen), occupied, scope);
+    public static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport viewport,
+        CalloutViewport screen, Seq<SKRect> occupied = default, ScalarScope? scope = null) where TState : notnull
+        => Arrange(callouts, widget, viewport, Some(screen), occupied, scope);
 
-    private static Fin<Seq<Fin<Option<DetailPlacement>>>> Arrange<TState>(Seq<Detail> details, WidgetState<TState> widget, RhinoViewport viewport,
-        Option<DetailViewport> screen, Seq<SKRect> occupied, ScalarScope? scope) where TState : notnull
-        => details.IsEmpty || !widget.Presence.Visible ? Absent(details)
+    private static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange<TState>(Seq<Callout> callouts, WidgetState<TState> widget, RhinoViewport viewport,
+        Option<CalloutViewport> screen, Seq<SKRect> occupied, ScalarScope? scope) where TState : notnull
+        => callouts.IsEmpty || !widget.Presence.Visible ? Absent(callouts)
             : widget.Theme.ToFin(Fault.Of(RhinoReason.Missing, typeof(SolvedTheme)))
-            .Bind(theme => Arrange(details, viewport, screen, Some(widget.Document), theme, widget.Presence, scope ?? ScalarScope.Still,
-                new Recall(key => widget.Destination<DetailSite>(key).Map(static site => site.Offset),
-                    (key, site, timing, admits) => widget.Sample(key, new DetailSite(site), timing, accepts: sample => admits(sample.Offset)).Value.Offset), occupied));
+            .Bind(theme => Arrange(callouts, viewport, screen, Some(widget.Document), theme, widget.Presence, scope ?? ScalarScope.Still,
+                new Recall(key => widget.Destination<CalloutSite>(key).Map(static site => site.Offset),
+                    (key, site, timing, admits) => widget.Sample(key, new CalloutSite(site), timing, accepts: sample => admits(sample.Offset)).Value.Offset), occupied));
 
-    private static Fin<Seq<Fin<Option<DetailPlacement>>>> Absent(Seq<Detail> details)
-        => details.Map(static _ => Fin.Succ(Option<DetailPlacement>.None));
+    private static Fin<Seq<Fin<Option<CalloutPlacement>>>> Absent(Seq<Callout> callouts)
+        => callouts.Map(static _ => Fin.Succ(Option<CalloutPlacement>.None));
 
-    private static Fin<Seq<Fin<Option<DetailPlacement>>>> Arrange(Seq<Detail> details, RhinoViewport viewport, Option<DetailViewport> observed,
+    private static Fin<Seq<Fin<Option<CalloutPlacement>>>> Arrange(Seq<Callout> callouts, RhinoViewport viewport, Option<CalloutViewport> observed,
         Option<Rhino.RhinoDoc> document, SolvedTheme theme, WidgetPresence presence, ScalarScope scope, Recall recall, Seq<SKRect> occupied)
-        => details.IsEmpty ? Seq<Fin<Option<DetailPlacement>>>() :
+        => callouts.IsEmpty ? Seq<Fin<Option<CalloutPlacement>>>() :
            from doc in (document || Optional(viewport.ParentView?.Document)).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
            from screen in observed.Filter(screen => screen.Id == viewport.Id).Map(screen => screen.Scaled(presence.EffectiveScale))
                .ToFin(Fault.Of(RhinoReason.Unavailable, viewport.Id))
            let space = Viewports.SpaceIn(viewport)
            let layout = new Arrangement(viewport, screen, theme, presence, scope, RhinoQuantities.Of(doc, space, coordinates: true),
                new Lazy<Fin<DocumentUnits>>(() => DocumentUnits.Read(doc, space).RunSafe()), new Lazy<Fin<Func<ColorBinding, Fin<Unicolour>>>>(Colors))
-           let repeated = toHashSet(details.CountBy(static detail => detail.Slot).Where(static row => row.Value > 1).Select(static row => row.Key))
-           select details.Fold((Details: Seq<Fin<Option<DetailPlacement>>>(), Reserved: occupied, Leaders: Seq<(Point2d From, Point2d To)>()), (held, detail) => {
-               Fin<Option<DetailPlacement>> result = Try.lift(Fin<Option<DetailPlacement>> () =>
-                   detail.Placed(layout, repeated.Contains(detail.Slot) ? Recall.Still : recall, held.Reserved, held.Leaders)).Run();
-               return result.ToOption().Flatten().Map(accepted => (held.Details.Add(result),
+           let repeated = toHashSet(callouts.CountBy(static callout => callout.Slot).Where(static row => row.Value > 1).Select(static row => row.Key))
+           select callouts.Fold((Callouts: Seq<Fin<Option<CalloutPlacement>>>(), Reserved: occupied, Leaders: Seq<(Point2d From, Point2d To)>()), (held, callout) => {
+               Fin<Option<CalloutPlacement>> result = Try.lift(Fin<Option<CalloutPlacement>> () =>
+                   callout.Placed(layout, repeated.Contains(callout.Slot) ? Recall.Still : recall, held.Reserved, held.Leaders)).Run();
+               return result.ToOption().Flatten().Map(accepted => (held.Callouts.Add(result),
                    held.Reserved + (accepted.Occupied + accepted.Destination).Distinct(), held.Leaders + accepted.Leader))
-                   .IfNone((held.Details.Add(result), held.Reserved, held.Leaders));
-           }).Details;
+                   .IfNone((held.Callouts.Add(result), held.Reserved, held.Leaders));
+           }).Callouts;
 
-    private Fin<Option<DetailPlacement>> Placed(Arrangement layout, Recall recall, Seq<SKRect> accepted, Seq<(Point2d From, Point2d To)> leaders)
+    private Fin<Option<CalloutPlacement>> Placed(Arrangement layout, Recall recall, Seq<SKRect> accepted, Seq<(Point2d From, Point2d To)> leaders)
         => from valid in Fault.Unless(Source.IsValid && Radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (Source, Radius))
            let physical = Radius * layout.Screen.Dpi
            let screen = layout.Screen.Port
@@ -145,40 +145,40 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
                .Traverse(origin => At(layout, recall, accepted, leaders, physical, origin)).As()
            select placed.Flatten();
 
-    private Fin<Option<DetailPlacement>> At(Arrangement layout, Recall recall, Seq<SKRect> accepted, Seq<(Point2d From, Point2d To)> leaders,
+    private Fin<Option<CalloutPlacement>> At(Arrangement layout, Recall recall, Seq<SKRect> accepted, Seq<(Point2d From, Point2d To)> leaders,
         double physical, Point2d origin)
         => from outline in Mask.Traverse(curve => LensOutline.Of(curve, physical).ToFin(Fault.Of(RhinoReason.OutOfRange, curve))).As()
            from division in Scale.Filter(static scale => scale.PointsPerUnit is > 0d and < double.PositiveInfinity)
                .Traverse(scale => scale.Graduated(() => layout.Units.Value, Radius, layout.Theme)).As()
            from paint in layout.Palette.Value
-           let footprint = new DetailFootprint(Radius, outline, default)
+           let footprint = new CalloutFootprint(Radius, outline, default)
            let captioned = Captioned(layout, footprint.Body, division, paint)
-           let key = DetailSiting.MotionKey(layout.Viewport.Id, Slot)
+           let key = CalloutSiting.MotionKey(layout.Viewport.Id, Slot)
            let prior = recall.Prior(key)
            let field = Siting.Field(layout.Screen, layout.Theme, origin, footprint, accepted, leaders, LeaderRadius(layout, paint))
            let sites = (CaptionPlacements.IsEmpty ? Seq(CaptionPlacement) : CaptionPlacements).Distinct().Map(static (side, index) => (Side: side, Order: index))
                .Bind(choice => {
                    (Box2d box, Widget caption) = captioned(choice.Side);
-                   DetailField measured = field with { Footprint = field.Footprint with { Caption = box } };
+                   CalloutField measured = field with { Footprint = field.Footprint with { Caption = box } };
                    return measured.Fits(Siting.Seats, prior, Leader.IsSome).Map(seat => (Field: measured, Seat: seat, Caption: caption, choice.Order));
                })
-           let site = DetailField.Best(sites, static row => row.Seat, layout.Theme.Points(Siting.Hold), static row => row.Order)
+           let site = CalloutField.Best(sites, static row => row.Seat, layout.Theme.Points(Siting.Hold), static row => row.Order)
            from placed in site.Traverse(row => Present(layout, recall, key, row.Field, origin, row.Seat, row.Caption, paint)).As()
            select placed;
 
-    private Fin<DetailPlacement> Present(Arrangement layout, Recall recall, Key key, DetailField field, Point2d origin, DetailField.Fit target, Widget caption,
+    private Fin<CalloutPlacement> Present(Arrangement layout, Recall recall, Key key, CalloutField field, Point2d origin, CalloutField.Fit target, Widget caption,
         Func<ColorBinding, Fin<Unicolour>> paint)
         => from pixels in Pictures(layout, field.Footprint, paint)
            let site = recall.Glide(key, target.At, Siting.Glide, sample => Glides(field, sample, target.At, Radius, !target.Route.IsEmpty))
            let leader = site == target.At || target.Route.IsEmpty ? target.Route : field.Lead(site)
-           from pose in DetailSiting.Placed(layout.Viewport, layout.Screen, Slot, Source, origin, field, site, target.At, leader)
+           from pose in CalloutSiting.Placed(layout.Viewport, layout.Screen, Slot, Source, origin, field, site, target.At, leader)
            let controls = Controls(pose)
            select pose with {
                Widget = (Led(leader) + Framed(pixels, pose.Anchor, layout.Presence.EffectiveScale) + pose.Place(caption) + controls)
                .Styled(StyleSheet).In(layout.Viewport)
            };
 
-    private static bool Glides(DetailField field, Vector2d sample, Vector2d target, double radius, bool linked) {
+    private static bool Glides(CalloutField field, Vector2d sample, Vector2d target, double radius, bool linked) {
         Vector2d delta = target - sample;
         int steps = delta.Length is > 0d and < double.PositiveInfinity and var distance
             ? (int)double.Clamp(double.Ceiling(distance / double.Max(1d, radius / 2d)), 1d, 8d) : 1;
@@ -191,8 +191,8 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     private static Fin<Func<ColorBinding, Fin<Unicolour>>> Colors()
         => RhinoTheme.HostPalette.RunSafe().Map(static palette => new Func<ColorBinding, Fin<Unicolour>>(binding => binding.Resolved(palette)));
 
-    private Fin<DisplayImage.Pixels> Pictures(Arrangement layout, DetailFootprint footprint, Func<ColorBinding, Fin<Unicolour>> paint)
-        => new DetailSheet(Radius, footprint.Outline, layout.Theme, Face, TextPaint, paint, layout.Format, layout.Scope)
+    private Fin<DisplayImage.Pixels> Pictures(Arrangement layout, CalloutFootprint footprint, Func<ColorBinding, Fin<Unicolour>> paint)
+        => new CalloutSheet(Radius, footprint.Outline, layout.Theme, Face, TextPaint, paint, layout.Format, layout.Scope)
             .Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius, layout.Screen.Dpi, Dimensions)), Model.IsNone)
             .Bind(drawing => {
                 (View Drawing, SolvedTheme Theme, float Side, float Dpi) key = (drawing, layout.Theme, (float)(2d * Radius), (float)layout.Screen.Dpi);
@@ -239,7 +239,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
             HoverInstance = Some(Slot), Style = s_frame.Combine(Style),
         };
 
-    private Func<DetailCaption, (Box2d Box, Widget Widget)> Captioned(Arrangement layout, Box2d body, Option<(Graduation Division, double Length)> division,
+    private Func<CalloutCaption, (Box2d Box, Widget Widget)> Captioned(Arrangement layout, Box2d body, Option<(Graduation Division, double Length)> division,
         Func<ColorBinding, Fin<Unicolour>> paint) {
         SolvedTheme theme = layout.Theme;
         SolvedType type = theme.Typed(TypeRole.Note);
@@ -280,8 +280,8 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
         double height = stack ? title.Y.Length + separation + rulerHeight : double.Max(title.Y.Length, rulerHeight);
         return Placed;
 
-        (Box2d Box, Widget Widget) Placed(DetailCaption side) {
-            double sign = side switch { DetailCaption.Above => 1d, DetailCaption.Below => -1d };
+        (Box2d Box, Widget Widget) Placed(CalloutCaption side) {
+            double sign = side switch { CalloutCaption.Above => 1d, CalloutCaption.Below => -1d };
             double near = (sign > 0d ? body.Y.T1 : -body.Y.T0) + theme.Points(CaptionGap);
             double center = near + height / 2d;
             double titleY = sign * (stack ? near + title.Y.Length / 2d : center);
@@ -312,7 +312,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     }
 }
 
-internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextFace Face, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
+internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, SolvedTheme Theme, TextFace Face, TextPaint TextPaint, Func<ColorBinding, Fin<Unicolour>> Color,
     QuantityFormat Format, ScalarScope Scope) {
     private readonly record struct OrientedBox(Point2d Center, Vector2d Along, Vector2d Normal, double HalfWidth, double HalfHeight) {
         internal double Overlap(OrientedBox other) {
@@ -341,13 +341,13 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
 
     // --- [DRAWING]
 
-    internal Fin<View> Drawn(ColorBinding paper, Seq<DetailMark> marks, bool groundShown)
+    internal Fin<View> Drawn(ColorBinding paper, Seq<CalloutMark> marks, bool groundShown)
         => from ground in Color(paper)
            from range in AxisRange.Validated(-(float)Radius, (float)Radius)
            from side in StyleLength.Validated((float)(2d * Radius))
            let drafted = marks.Strict()
-           from pins in drafted.Filter(static mark => mark is not DetailMark.Label).Traverse(Pin).As()
-           from labels in toSeq(drafted.Choose(static mark => mark is DetailMark.Label label ? Some(label) : None)
+           from pins in drafted.Filter(static mark => mark is not CalloutMark.Label).Traverse(Pin).As()
+           from labels in toSeq(drafted.Choose(static mark => mark is CalloutMark.Label label ? Some(label) : None)
                    .OrderByDescending(static label => label.Priority))
                .FoldM(Seq<(Positioned Pin, OrientedBox Bounds)>(),
                    (held, label) => Color(label.Ink).Map(ink => Lettered(label, ink, ground, held).Fold(held, static (all, placed) => all.Add(placed)))).As()
@@ -356,9 +356,9 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                Style = Styled(s_paper, groundShown ? ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ground))) } : ViewStyle.Unpainted),
            };
 
-    private Fin<Option<Positioned>> Pin(DetailMark mark)
+    private Fin<Option<Positioned>> Pin(CalloutMark mark)
         => mark switch {
-            DetailMark.Path path when !path.Through.IsEmpty && path.Through.ForAll(static point => point.IsValid)
+            CalloutMark.Path path when !path.Through.IsEmpty && path.Through.ForAll(static point => point.IsValid)
                 && path.Width is >= 0d and < double.PositiveInfinity
                 => from stroke in path.Width > 0d ? Color(path.Stroke).Map(Some) : Option<Unicolour>.None
                    from fill in path.Fill.Traverse(Color).As()
@@ -387,19 +387,19 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                            Lengths = [(LengthProperty.Stroke, width)],
                        }))
                        : None,
-            DetailMark.Dot dot when dot.Center.IsValid && dot.Radius is > 0d and < double.PositiveInfinity
+            CalloutMark.Dot dot when dot.Center.IsValid && dot.Radius is > 0d and < double.PositiveInfinity
                 => from color in Color(dot.Color)
                    from diameter in StyleLength.Validated((float)(2d * dot.Radius))
                    select Some(Traced(new Rasm.Skia.Figures.Figure.Points([At(dot.Center)]), ViewStyle.Unpainted with {
                        Strokes = Seq(new Stroke(new ColorValue.Fixed(color))),
                        Lengths = [(LengthProperty.Stroke, diameter)],
                    })),
-            DetailMark.Path or DetailMark.Dot or DetailMark.Label or DetailMark.Dimension or DetailMark.Angular or DetailMark.Graduated or DetailMark.Grid => Option<Positioned>.None,
+            CalloutMark.Path or CalloutMark.Dot or CalloutMark.Label or CalloutMark.Dimension or CalloutMark.Angular or CalloutMark.Graduated or CalloutMark.Grid => Option<Positioned>.None,
         };
 
     // --- [LETTERING]
 
-    private Option<(Positioned Pin, OrientedBox Bounds)> Lettered(DetailMark.Label mark, Unicolour ink, Unicolour paper, Seq<(Positioned Pin, OrientedBox Bounds)> occupied) {
+    private Option<(Positioned Pin, OrientedBox Bounds)> Lettered(CalloutMark.Label mark, Unicolour ink, Unicolour paper, Seq<(Positioned Pin, OrientedBox Bounds)> occupied) {
         string text = mark.Text.Written(Format, Scope);
         SolvedType type = Theme.Typed(TypeRole.Note);
         TextFace authored = TextFace.Tabular.Combine(Face).Combine(mark.Face);

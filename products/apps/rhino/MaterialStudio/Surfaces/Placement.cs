@@ -233,7 +233,7 @@ internal static class Placement {
         StudioState studio = state.Value;
         Plane at = held.Starting.Frame with { Origin = held.Point(held.Up) };
         Ray3d rise = new(held.Point(0d), at.YAxis);
-        Handle along = Handles.Of(new Motion.Along(state.Of(s_along.Member), new Rail(held.Course(held.Up), 0d, held.Reach)) { FollowsTangent = true })
+        Handle along = Handles.Of(new PartMotion.Along(state.Of(s_along.Member), new Track(held.Course(held.Up), 0d, held.Reach)) { FollowsTangent = true })
             .Arrowed(new Plane(Point3d.Origin, Vector3d.XAxis), 20d);
         Handle up = Handles.Along(state.Of(s_up.Member), rise).Arrowed(new Plane(rise.Position, rise.Direction), 20d);
         Seq<Widget> parts = [

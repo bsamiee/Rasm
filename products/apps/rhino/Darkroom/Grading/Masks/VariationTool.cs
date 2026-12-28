@@ -127,7 +127,7 @@ internal static class VariationTool {
                 Frame = new PartFrame.Sized(plane),
                 Readout = Some(field),
                 Step = value,
-                Input = new PartInput.Hold(new Drag(new Rasm.RhinoCommon.Widgets.Interaction.Motion.Translate(value, new Plane(at, sheet.Plane.XAxis), Axes.Z))),
+                Input = new PartInput.Hold(new Drag(new PartMotion.Translate(value, new Plane(at, sheet.Plane.XAxis), Axes.Z))),
             };
         }));
 

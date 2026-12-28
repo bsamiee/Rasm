@@ -258,14 +258,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private Option<GripUserInterfaceObject> Gripped(WidgetPart part)
         => (part.Input switch {
-            PartInput.Hold { Drag.Motions: [Motion.Translate { Axes: { Single: true } axes } translate] }
+            PartInput.Hold { Drag.Motions: [PartMotion.Translate { Axes: { Single: true } axes } translate] }
                 => translate.Framed(Scope).ToOption().Map<GripUserInterfaceObject>(frame => new AxisGrip(this, part, axes.Along(frame)[0])),
-            PartInput.Hold { Drag.Motions: [Motion.Rotate { Axes.Single: true } rotate] }
+            PartInput.Hold { Drag.Motions: [PartMotion.Rotate { Axes.Single: true } rotate] }
                 => from circle in rotate.Turning(Scope, part.Anchor(Scope))
                    from view in Optional(_document.Views.ActiveView)
                    select (GripUserInterfaceObject)new TurnGrip(this, part, circle.Plane,
                        view.ActiveViewport.WorldToClient(circle.Center).DistanceTo(view.ActiveViewport.WorldToClient(circle.PointAt(0d))) / view.DisplayPipeline.DpiScale),
-            PartInput.Hold { Drag: { Motions: [Motion.Along or Motion.Translate or Motion.Rotate] } drag } => Some<GripUserInterfaceObject>(new PointGrip(this, part, drag)),
+            PartInput.Hold { Drag: { Motions: [PartMotion.Along or PartMotion.Translate or PartMotion.Rotate] } drag } => Some<GripUserInterfaceObject>(new PointGrip(this, part, drag)),
             PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Hold or PartInput.Enclose or PartInput.Carry => None,
         }).Map(grip => part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Grip)).Head.Fold(grip, Dressed));
 
@@ -595,8 +595,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             (_host, _part) = (host, part);
             ObjectSnapPermitted = drag.Guide.Permits.HasFlag(GuidePermits.ObjectSnap);
             SetSnapPoints(drag.SnapPoints);
-            drag.Motions.Choose(static motion => Optional(motion as Motion.Along)).Head
-                .Iter(along => ignore(along.Rail.OnCurve(host.Scope, curve => Fin.Succ(fun(() => Constrain(curve))()))));
+            drag.Motions.Choose(static motion => Optional(motion as PartMotion.Along)).Head
+                .Iter(along => ignore(along.Track.OnCurve(host.Scope, curve => Fin.Succ(fun(() => Constrain(curve))()))));
         }
 
         protected override void OnMouseDown(MouseState mouse)

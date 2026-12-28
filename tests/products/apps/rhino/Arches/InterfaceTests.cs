@@ -167,9 +167,9 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         Expect.FailedReason(ArchParameters.StoneCount.Written(state, 1), MasonryReason.KeystoneAlone);
         RingSection section = state.Arch.Section.ToFin().ThrowIfFail();
         Scale scale = Assert.IsType<Domain<int>.Measured>(ArchParameters.StoneCount.Domain(state)).Scale;
-        Seq<(int Index, Rail Rail, Line Bed)> guides = ArchGuides.JointGuides(state.Arch, section, scale);
+        Seq<(int Index, Track Track, Line Bed)> guides = ArchGuides.JointGuides(state.Arch, section, scale);
         Assert.Equal(2, guides.Count);
-        Assert.All(guides, guide => RhinoHost.PointsClose(guide.Bed.PointAt(0.5), guide.Rail.At(section.Ring.Count).ThrowIfFail().Origin, 1e-8));
+        Assert.All(guides, guide => RhinoHost.PointsClose(guide.Bed.PointAt(0.5), guide.Track.At(section.Ring.Count).ThrowIfFail().Origin, 1e-8));
     }
 
     [Fact]
@@ -242,7 +242,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
     public void AHandleStopsAtThePhysicalLimitThatTypingPastItNames(Key key, double limit, double beyond, IFaultReason reason) {
         ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 10d) { Count = 9, Keystone = true }, Row = new Arcade(2) }, [], 1d);
-        Property<ArchState, double> part = Assert.Single(ArchParts.All.OfType<Handle<ArchState, double>>(),
+        Property<ArchState, double> part = Assert.Single(ArchParts.All.OfType<PropertyHandle<ArchState, double>>(),
             handle => handle.Offered(state) && handle.Value.Key == key).Member;
         Assert.Equal(reason, Assert.Single(part.Written(state, beyond).RequireFailure().Reasons<IFaultReason>()));
         (double stopped, Option<Error> why) = part.Domain(state).Nearest(beyond);
@@ -263,7 +263,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState millimetres = new(new Arch(shape, Springings.Span.Reaching(10000d).ThrowIfFail()) {
             Ring = new ArchRing(750d, 1000d) { Taper = 1.5, Keystone = true }, Row = new Arcade(2),
         }, [], 0.001);
-        Property<ArchState, double>[] offered = [.. ArchParts.All.OfType<Handle<ArchState, double>>()
+        Property<ArchState, double>[] offered = [.. ArchParts.All.OfType<PropertyHandle<ArchState, double>>()
             .Where(handle => handle.Offered(metres)).Select(static handle => handle.Member)];
         Assert.Contains(offered, static part => part.Key == ArchParameters.Rise.Key);
         Assert.Contains(offered, static part => part.Key == ArchParameters.Ring.Key);
@@ -292,7 +292,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     public void APointedRingOffersEachExtradosCornerAsAnEditableChoice() {
         Arch arch = new(ArchShape.First(ArchType.Lancet), Springings.Span) { Ring = new ArchRing(1d, 2d) };
         ArchState pointed = new(arch, [], 1d);
-        Handle<ArchState, ArcCorner> handle = Assert.Single(ArchParts.All.OfType<Handle<ArchState, ArcCorner>>());
+        PropertyHandle<ArchState, ArcCorner> handle = Assert.Single(ArchParts.All.OfType<PropertyHandle<ArchState, ArcCorner>>());
         Assert.True(handle.Offered(pointed));
         Assert.False(handle.Offered(pointed with { Arch = arch with { Ring = None } }));
         Assert.False(handle.Offered(pointed with { Arch = arch with { Shape = ArchShape.First(ArchType.Semicircular) } }));
@@ -307,7 +307,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [Fact]
     public void AJackOffersItsSkewbackInsteadOfAFootAndCannotSlidePastEitherEnd() {
         ArchState jack = new(new Arch(ArchShape.First(ArchType.Flat), Springings.Span) { Ring = new ArchRing(1d, 2d) }, [], 1d);
-        Seq<Handle<ArchState>> offered = ArchParts.All.Filter(handle => handle.Offered(jack));
+        Seq<PropertyHandle<ArchState>> offered = ArchParts.All.Filter(handle => handle.Offered(jack));
         Assert.DoesNotContain(offered, static handle => handle.Value.Key == ArchParameters.Foot.Key);
         Assert.Contains(offered, static handle => handle.Value.Key == ArchParameters.Slope.Key);
         Expect.FailedReason(ArchParameters.Slope.Written(jack, double.DegreesToRadians(44d)), MasonryReason.AbutmentFlat);

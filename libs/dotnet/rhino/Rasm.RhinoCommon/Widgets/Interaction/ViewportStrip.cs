@@ -4,7 +4,7 @@ using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.Widgets.Details;
+using Rasm.RhinoCommon.Widgets.Callouts;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
@@ -89,7 +89,7 @@ public sealed record StripArtwork(PhysicalAxis Axis, Vector2d Size, Vector2d Ins
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ViewportStrip {
-    public static Fin<Widget> Draw(DetailViewport viewport, SolvedTheme theme, (Point3d Anchor, Point2d Client, Seq<Point3d> Avoid) placement,
+    public static Fin<Widget> Draw(CalloutViewport viewport, SolvedTheme theme, (Point3d Anchor, Point2d Client, Seq<Point3d> Avoid) placement,
         (Readout Text, WidgetStyle Style) resting, Vector2d extent, Vector2d padding, Vector2d clearance,
         WidgetStyle style, StateEdit dismiss, Bound<int> scroll, SKRect trigger = default, params Seq<StripRow> rows) {
         Point3d at = placement.Anchor;
@@ -117,8 +117,8 @@ public static class ViewportStrip {
             double desired = double.Min(full + frame, room.Y.Length);
             Seq<double> heights = [desired, above, below, room.Y.T1 - clearance.Y, -room.Y.T0 - clearance.Y, minimum];
             Box2d reserved = new(new Interval(-clearance.X, clearance.X), new Interval(-clearance.Y, clearance.Y));
-            DetailSiting siting = new() { Avoid = placement.Avoid, Toward = Some(new Vector2d(0d, 1d)), Directions = 4, Gaps = [Gap.Row] };
-            DetailField field = siting.Field(viewport, theme, origin, new DetailFootprint(0d, None, default), [trigger], []) with {
+            CalloutSiting siting = new() { Avoid = placement.Avoid, Toward = Some(new Vector2d(0d, 1d)), Directions = 4, Gaps = [Gap.Row] };
+            CalloutField field = siting.Field(viewport, theme, origin, new CalloutFootprint(0d, None, default), [trigger], []) with {
                 Room = room,
                 Margin = 0d,
                 Reserved = reserved.IsEmpty ? [] : [reserved],
@@ -127,9 +127,9 @@ public static class ViewportStrip {
                     static row => (row.Fit.Tier.Crosses, row.Fit.Tier.Overlaps, -row.Box.Y.Length, row.Fit.Tier.Direction, row.Fit.Cost))
                 .Map(row => Drawn(row.Box, row.Fit.At, lines, offsets, full).In(viewport.Id)).IfNone(Widget.Empty);
 
-            Seq<(Box2d Box, DetailField.Fit Fit)> Fits(double height) {
+            Seq<(Box2d Box, CalloutField.Fit Fit)> Fits(double height) {
                 Box2d box = new(new Interval(-width / 2d, width / 2d), new Interval(-height / 2d, height / 2d));
-                DetailField measured = field with { Footprint = field.Footprint with { Caption = box } };
+                CalloutField measured = field with { Footprint = field.Footprint with { Caption = box } };
                 return measured.Fits([new Vector2d(0d, clearance.Y + height / 2d)], None, lead: false).Map(fit => (box, fit));
             }
         }
