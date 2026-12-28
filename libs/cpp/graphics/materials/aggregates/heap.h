@@ -85,7 +85,20 @@ struct Heap_reach {
     float stray;
     float beyond;
 
-    auto grain(const float least) const -> float { return metal::sqrt(area * Boolean_model{.least = least}.moments().x); }
+    struct Grain {
+        float count;
+        Dual<2> stray;
+    };
+
+    MEANING("Scatter at the breadth of a piece, counting only the length of a blade that crosses one pixel") auto grain(
+        const Surface_location& at, const material_heap heap, const float resolved) const -> Grain {
+        const float scale = metal::sqrt(Boolean_model{.least = heap.least}.moments().x);
+        const float breadth = scale * safe_div(area, metal::max(length, metal::sqrt(area)));
+        const float within = metal::min(area * scale * scale, breadth * metal::max(breadth, at.footprint()));
+        const float count = grain_population(at, metal::sqrt(within));
+        const Dual<2> stray = grain_deviation(at, breadth, resolved, 0.0F, branch(heap.seed, 2U));
+        return {count, stray * metal::sqrt(grain_population(at, breadth) / count)};
+    }
 
     auto seen(const Surface_location at) const -> float { return width > 0.0F ? frequency_clamp(at.footprint() / width) : 0.0F; }
 };
@@ -247,11 +260,9 @@ inline auto material_heap::area(const Surface_location& at) const -> float {
         const float left = 1.0F - seen * kept;
         const float lying = share * retained * area(at) * left;
         const float variance = one.y / wanted.share * safe_div(1.0F - seen * seen * kept, left * left);
-        const float diameter = reach.grain(least);
-        const float count = grain_population(at, diameter);
-        const float power = metal::min(variance / count, 4.0F);
-        const float stray = grain_deviation(at, diameter, 0.0F, 0.0F, branch(seed, 2U)).value;
-        const float number = lognormal(lognormal_deviation(metal::sqrt(power)), stray * metal::sqrt(count));
+        const auto grain = reach.grain(at, *this, 0.0F);
+        const float power = metal::min(variance / grain.count, 4.0F);
+        const float number = lognormal(lognormal_deviation(metal::sqrt(power)), grain.stray.value * metal::sqrt(grain.count));
         return around.missed(lying * number * (1.0F + 0.5F * lying * around.content.value * power)).none;
     };
     return share * retained > 0.0F && reach.area > 0.0F ? -metal::log(metal::max(bare(), FLT_MIN)) : 0.0F;

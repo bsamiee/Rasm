@@ -297,8 +297,14 @@ inline auto material_fallen_leaf::reach(const float beyond) const -> Heap_reach 
         const float portion = spread ? hidden_area * left(index, blown) / load : 0.0F;
         const Heap_reach reach = reach_of(piece.kind);
         const float seen = reach.seen(ground.stock);
-        const auto scattered = [&] { return grain_deviation(ground.stock, reach.grain(heap_of(piece.kind).least), seen, 0.0F, branch(heap_of(piece.kind).seed, 2U)); };
-        const Fallen fallen{moisture, age, seen, portion / metal::max(1.0F - hidden_area + held.covered + portion, FLT_MIN), ground.coat, spread ? scattered() : Dual<2>()};
+        const Fallen fallen{
+            moisture,
+            age,
+            seen,
+            portion / metal::max(1.0F - hidden_area + held.covered + portion, FLT_MIN),
+            ground.coat,
+            spread ? reach.grain(ground.stock, heap_of(piece.kind), seen).stray : Dual<2>()
+        };
         const auto laid = [&]() __attribute__((always_inline)) {
             return chosen(piece.kind, [&](const device auto& matter) __attribute__((always_inline)) { return matter.over(held.state, piece, fallen); });
         };
