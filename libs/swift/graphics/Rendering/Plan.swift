@@ -62,6 +62,13 @@ extension Pass {
             public subscript(role: some RawRepresentable<UInt32>) -> Resource? { resources[role.rawValue] }
         }
 
+        public struct Past: Equatable, Sendable {
+            public let pictures: Int?
+            public let carried: UInt64
+
+            public init(pictures: Int?, carried: UInt64 = 0) { (self.pictures, self.carried) = (pictures, carried) }
+        }
+
         public final class Stream: Sendable {
             struct Pair: Sendable {
                 struct Place: Sendable {
@@ -179,9 +186,11 @@ extension Pass {
             scheduling_request(width: UInt32(clamping: size.x), height: UInt32(clamping: size.y), kept: pairs, held: reading.keys.bits, wanted: making.union(writing.keys).bits)
         }
 
-        public var decidingPictures: Int? {
+        public var past: Past {
             get throws(RenderingError) {
-                try unsafe PlanStorage().answered(requested(keeping: .max), by: ask).read { stated in unsafe stated.earlier == 0 ? nil : Int(stated.earlier) }
+                try unsafe PlanStorage().answered(requested(keeping: .max), by: ask).read { stated in
+                    unsafe Past(pictures: stated.earlier == 0 ? nil : Int(stated.earlier), carried: stated.carried)
+                }
             }
         }
 

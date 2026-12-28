@@ -1,5 +1,6 @@
 internal import Algorithms
 internal import MemberwiseInit
+internal import Rendering
 internal import SchedulingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -17,18 +18,22 @@ public struct SimulationStep: Hashable, Sendable {
 }
 
 internal struct SimulationMemory: Sendable {
-    let pictures: (@Sendable (SimulationStep) -> Int?)?
+    let past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)?
 
     func first(for target: Double, after held: Double = 0, by clock: SimulationClock) -> Double {
-        switch pictures {
+        switch past {
         case nil: return 0
-        case let pictures?:
-            let counted: (UInt64) -> UInt32 = { tick in UInt32(clamping: pictures(clock.step(at: Double(tick))) ?? 0) }
+        case let past?:
+            let asked: (UInt64) -> Pass.Plan.Past? = { tick in past(clock.step(at: Double(tick))) }
             return Double(
-                withUnsafePointer(to: counted) { counted in
+                withUnsafePointer(to: asked) { asked in
                     unsafe scheduling_first_frame(
-                        UInt64(target), UInt64(held), { counted, tick, _ in unsafe counted?.assumingMemoryBound(to: ((UInt64) -> UInt32).self).pointee(tick) ?? 0 },
-                        UnsafeMutableRawPointer(mutating: counted))
+                        UInt64(target), UInt64(held),
+                        { asked, tick, carried in
+                            let past = unsafe asked?.assumingMemoryBound(to: ((UInt64) -> Pass.Plan.Past?).self).pointee(tick)
+                            unsafe carried.pointee = past?.carried ?? 0
+                            return UInt32(clamping: past?.pictures ?? 0)
+                        }, UnsafeMutableRawPointer(mutating: asked))
                 })
         }
     }
@@ -67,15 +72,20 @@ internal struct SimulationMemory: Sendable {
             let step: SimulationStep
             let run: Int
             let longest: Int?
-            let isWhole: Bool
+            private let unseen: UInt64
 
-            init(_ step: SimulationStep, after earlier: Self?, remembering memory: SimulationMemory) {
+            var isWhole: Bool { unseen == 0 }
+
+            init(_ step: SimulationStep, after earlier: Self?, isFirst: Bool, remembering memory: SimulationMemory) {
                 let isKnown = earlier?.isWhole ?? step.leavesNoneOut
-                let counted = isKnown ? 1 : memory.pictures?(step)
+                let past = isKnown ? Pass.Plan.Past(pictures: 1) : memory.past?(step)
+                let (counted, carried) = (past?.pictures, past?.carried ?? 0)
                 let run = earlier.map { earlier in earlier.run + 1 } ?? 0
                 let longest = earlier.map { earlier in earlier.longest.flatMap { longest in counted.map { counted in max(longest, counted) } } } ?? counted
+                let decidesRest = counted == 1 || longest.map { longest in run + 1 >= longest } ?? false
+                let earlierUnseen = earlier?.unseen ?? (isFirst ? ~carried : .max)
                 (self.step, self.run, self.longest) = (step, run, longest)
-                isWhole = isKnown || counted == 1 || longest.map { longest in run + 1 >= longest } ?? false
+                unseen = isKnown ? 0 : decidesRest ? earlierUnseen & carried : earlierUnseen
             }
 
             func serves(from first: Double?, missing missed: ClosedRange<Double>? = nil, by clock: SimulationClock) -> Bool {
@@ -88,6 +98,7 @@ internal struct SimulationMemory: Sendable {
             let timeline: Timeline
             var slot: Int? = nil
             var start: Double? = nil
+            var isFirst = false
             var limit: Int
         }
 
@@ -98,8 +109,8 @@ internal struct SimulationMemory: Sendable {
 
         var last: SimulationStep? { reached?.step }
 
-        func reaching(_ step: SimulationStep, remembering memory: SimulationMemory = SimulationMemory(pictures: nil)) -> Self {
-            standing(on: Reached(step, after: reached.flatMap { earlier in step.follows(earlier.step) ? earlier : nil }, remembering: memory))
+        func reaching(_ step: SimulationStep, isFirst: Bool = false, remembering memory: SimulationMemory = SimulationMemory(past: nil)) -> Self {
+            standing(on: Reached(step, after: reached.flatMap { earlier in step.follows(earlier.step) ? earlier : nil }, isFirst: isFirst, remembering: memory))
         }
 
         private func standing(on state: Reached?) -> Self {
@@ -126,7 +137,7 @@ internal struct SimulationMemory: Sendable {
         // --- [MOVES]
 
         func moves(
-            to time: Double, by clock: SimulationClock, back frame: Double? = nil, owing owed: Double = 0, taken: Int = 0, remembering memory: SimulationMemory = SimulationMemory(pictures: nil),
+            to time: Double, by clock: SimulationClock, back frame: Double? = nil, owing owed: Double = 0, taken: Int = 0, remembering memory: SimulationMemory = SimulationMemory(past: nil),
             seeking first: Double? = nil
         ) -> [(move: Move, timeline: Self)] {
             let target = clock.tick(reaching: time)
@@ -138,7 +149,7 @@ internal struct SimulationMemory: Sendable {
             case let beginning?:
                 let steps = beginning.timeline.steps(to: target, by: clock, owing: stands ? owed : 0, limit: beginning.limit, startingAt: beginning.start)
                 let restored = beginning.slot.map { slot in [(move: Move.restore(slot: slot), timeline: beginning.timeline)] } ?? []
-                let turns = steps.reductions((moves: [(move: Move, timeline: Self)](), timeline: beginning.timeline)) { prior, step in prior.timeline.taking(step, remembering: memory) }
+                let turns = steps.reductions((moves: [(move: Move, timeline: Self)](), timeline: beginning.timeline)) { prior, step in prior.timeline.taking(step, isFirst: beginning.isFirst, remembering: memory) }
                 return restored + turns.flatMap { turn in turn.moves }
             }
         }
@@ -150,8 +161,8 @@ internal struct SimulationMemory: Sendable {
             let origin = nearest.map { _, state in standing(on: state) } ?? (stands ? self : standing(on: nil))
             let reached = origin.last.map(clock.tick(of:))
             let least = max(reached.map { tick in tick + 1 } ?? 0, target - clock.reach, 0)
-            let first = memory.pictures == nil || !isFar(from: reached) ? nil : memory.first(for: target, after: max(least, 1) - 1, by: clock)
-            return first.flatMap { first in first >= least ? Beginning(timeline: standing(on: nil), start: first, limit: clock.mostSteps) : nil }
+            let first = memory.past == nil || !isFar(from: reached) ? nil : memory.first(for: target, after: max(least, 1) - 1, by: clock)
+            return first.flatMap { first in first >= least ? Beginning(timeline: standing(on: nil), start: first, isFirst: true, limit: clock.mostSteps) : nil }
                 ?? Beginning(timeline: origin, slot: nearest?.slot, limit: stands && nearest == nil ? limit : clock.mostSteps)
         }
 
@@ -160,7 +171,7 @@ internal struct SimulationMemory: Sendable {
             let isNear = held.map { held in held + 1 >= first && target - held <= max(clock.reach, Double(clock.mostSteps)) } ?? false
             let slot = kept.firstIndex { state in state.map { state in clock.tick(of: state.step) == target && state.serves(from: first, by: clock) } ?? false }
             return switch (isNear, slot) {
-            case _ where last == nil || target == first && slot == nil && !isNear: Beginning(timeline: standing(on: nil), start: target, limit: 0)
+            case _ where last == nil || target == first && slot == nil && !isNear: Beginning(timeline: standing(on: nil), start: target, isFirst: target == first, limit: 0)
             case _ where target < first: nil
             case (true, _): Beginning(timeline: self, limit: limit)
             case (false, let slot?): Beginning(timeline: standing(on: kept[slot]), slot: slot, limit: 0)
@@ -200,8 +211,8 @@ internal struct SimulationMemory: Sendable {
             return starting + taken
         }
 
-        private func taking(_ step: SimulationStep, remembering memory: SimulationMemory) -> (moves: [(move: Move, timeline: Self)], timeline: Self) {
-            let taken = reaching(step, remembering: memory)
+        private func taking(_ step: SimulationStep, isFirst: Bool, remembering memory: SimulationMemory) -> (moves: [(move: Move, timeline: Self)], timeline: Self) {
+            let taken = reaching(step, isFirst: isFirst, remembering: memory)
             let slot = step.index == 0 ? nil : slot(for: step)
             let kept = slot.map { slot in (move: Move.keep(slot: slot), timeline: taken.keeping(in: slot)) }
             return ([(move: Move.take(step), timeline: taken)] + [kept].compactMap(\.self), kept?.timeline ?? taken)

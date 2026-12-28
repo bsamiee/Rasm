@@ -136,7 +136,7 @@ public final class ComputeEffectSession: Sendable {
             case .some, nil:
                 let found = memory.first(for: target, after: held, by: clock)
                 let first = found > held || found == 0 ? landing(found) : found
-                reached.withLock { state in (state.sought, state.forgets) = (Sought(target: target, held: held, first: first), memory.pictures != nil) }
+                reached.withLock { state in (state.sought, state.forgets) = (Sought(target: target, held: held, first: first), memory.past != nil) }
                 return first
             }
         }
@@ -414,7 +414,7 @@ public final class ComputeEffectSession: Sendable {
 
     public func evolve<each Key: Hashable & Sendable, State: Sendable>(
         _ owner: Any.Type, for key: (repeat each Key), over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double, retakes: Bool = false,
-        decidedBy pictures: (@Sendable (SimulationStep) -> Int?)? = nil, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State, step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void,
+        decidedBy past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State, step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void,
         waiting: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void = { _, _, _ in }
     ) throws(RenderingError) -> (state: State, last: SimulationStep, share: Double) {
         try RenderingError.require(clock.isValid && time.isFinite, .parameters)
@@ -424,7 +424,7 @@ public final class ComputeEffectSession: Sendable {
         let (prior, history, frame, sought) = storage.held.withLock { state in
             (state.revision == revision ? state.resources[slot]?.value as? Evolution<State> : nil, state.history, state.frame, state.sought)
         }
-        let memory = SimulationMemory(pictures: pictures)
+        let memory = SimulationMemory(past: past)
         let earlier = prior.flatMap { prior in prior.identity == identity && !prior.memory.isEmpty ? prior.progress.origin(in: prior.memory, over: prior.extent) : nil }
         let evolution = try resources(of: owner, for: (identity, extent, parts, history), in: graph) { allocator throws(RenderingError) -> Evolution<State> in
             allocator.earlier = earlier.flatMap { earlier in earlier.extent == extent ? earlier.memory : nil } ?? []

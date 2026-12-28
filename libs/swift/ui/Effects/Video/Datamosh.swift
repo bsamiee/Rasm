@@ -42,7 +42,7 @@ internal import ShadingLayout
         }
         let shown = try textures.streamed(
             Self.self, for: picture.pixelFormat, like: picture, by: clock, showing: imaging_codec_role_shown, reading: roles.compactMap { role in fields[role] },
-            decidedBy: { step in try? stated([], step, Pass.Plan.Stream()) { _ throws(RenderingError) in picture }.decidingPictures }, in: frame, into: &graph
+            decidedBy: { step in try? stated([], step, Pass.Plan.Stream()) { _ throws(RenderingError) in picture }.past }, in: frame, into: &graph
         ) { step, _, stream, read, made throws(RenderingError) in try stated(read, step, stream, made) }
         try textures.present(shown.picture, as: encoding, in: frame, into: &graph)
     }
