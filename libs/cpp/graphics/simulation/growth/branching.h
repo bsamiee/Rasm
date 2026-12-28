@@ -58,6 +58,8 @@ typedef struct SUBJECT(pattern) simulation_branch_parameters {
     uint32_t most PARAMETER(parameter_unit_one, 1U, 1U << 22U, "Stations growth stops at");
     shading_random_seed seed;
     field_branch_girth girth;
+    float leader PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Length of the main stem along the heading of the tip, or along the pull when the heading is zero. The crown grows from it");
+    packed_float2 angles PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Least and greatest angles of a side branch to its parent. Two zeros let the open ground decide");
 } simulation_branch_parameters;
 
 // --- [DISCHARGE]
@@ -76,7 +78,7 @@ typedef struct SUBJECT(pattern) simulation_discharge_parameters {
 } simulation_discharge_parameters;
 
 static_assert(sizeof(simulation_growth_tip) == 28U && alignof(simulation_growth_tip) == 4U);
-static_assert(sizeof(simulation_branch_parameters) == 84U && alignof(simulation_branch_parameters) == 4U && __builtin_offsetof(simulation_branch_parameters, seed) == 56U);
+static_assert(sizeof(simulation_branch_parameters) == 96U && alignof(simulation_branch_parameters) == 4U && __builtin_offsetof(simulation_branch_parameters, seed) == 56U);
 static_assert(sizeof(simulation_discharge_parameters) == 56U && alignof(simulation_discharge_parameters) == 4U && __builtin_offsetof(simulation_discharge_parameters, seed) == 28U);
 
 // --- [PRESETS]
@@ -96,6 +98,24 @@ PRESET(simulation_branch_parameters, fibrous_root) = {
     .most = 1U << 16U,
     .seed = {.seed = 1},
     .girth = {.tip = 0.00015F, .widest = 0.004F, .power = 2.0F, .thickening = 0.001F}
+};
+PRESET(simulation_branch_parameters, tree) = {
+    .spacing = 0.18F,
+    .reach = 1.2F,
+    .clearance = 0.12F,
+    .step = 0.08F,
+    .speed = 3.2e-8F,
+    .persistence = 0.38F,
+    .wander = 0.22F,
+    .forking = 0.42F,
+    .pull = {0.0F, -0.18F, 0.0F},
+    .meeting = simulation_branch_meeting_apart,
+    .generations = 3U,
+    .most = 1U << 16U,
+    .seed = {.seed = 1},
+    .girth = {.tip = 0.004F, .widest = 0.24F, .power = 2.2F, .thickening = 0.1F},
+    .leader = 4.0F,
+    .angles = {0.52F, 1.22F}
 };
 PRESET(simulation_branch_parameters, tree_root) = {
     .spacing = 0.012F,

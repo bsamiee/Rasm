@@ -205,6 +205,7 @@ struct Grown {
     float arrival;
     std::uint32_t parent{field_none};
     bool struck{};
+    bool leader{};
 };
 
 struct Stations {
@@ -322,22 +323,51 @@ private:
         });
     }
 
+    auto lead(simd_float3 heading, std::uint32_t name) -> void {
+        const auto room = asked_.most - (tips_.size() - started_);
+        const auto clear = [&](std::uint32_t piece) {
+            const auto length = std::min(asked_.step, asked_.leader - static_cast<float>(piece) * asked_.step);
+            return grown_.size() < room && length > 0.0F && simd_length_squared(heading) > 0.0F && ground_.clear(grown_.back().place, length * heading)
+                   && (!ground_.flat() || !crossed(static_cast<std::uint32_t>(grown_.size() - 1U), length * heading));
+        };
+        std::ranges::for_each(std::views::indices(asked_.most) | std::views::take_while(clear), [&](std::uint32_t piece) {
+            const auto parent = static_cast<std::uint32_t>(grown_.size() - 1U);
+            const auto& from = grown_[parent];
+            const auto distance = std::min(asked_.leader, static_cast<float>(piece + 1U) * asked_.step);
+            const auto length = distance - from.distance;
+            const auto end = from.place + length * heading;
+            const auto arrival = std::max(from.arrival, ground_.opening(end)) + length / asked_.speed;
+            ++shoots_[parent].children;
+            add({.place = end, .distance = distance, .arrival = arrival, .parent = parent, .leader = true}, {.heading = heading, .name = keyed(name, piece)});
+        });
+    }
+
     auto sprout(float now) -> void {
         const auto due = std::ranges::subrange(tips_.begin() + static_cast<std::ptrdiff_t>(started_), std::ranges::upper_bound(tips_, now, {}, &simulation_growth_tip::time));
         std::ranges::for_each(due, [&](const simulation_growth_tip& tip) {
             const auto [across, down, inward] = std::bit_cast<std::array<std::uint32_t, 3>>(tip.position);
-            add({.place = ground_.within(tip.position), .distance = 0.0F, .arrival = tip.time}, {.heading = unit(ground_.laid(placed(tip.heading))), .name = keyed(field_, across, down, inward)});
+            const auto aimed = ground_.laid(placed(tip.heading));
+            const auto heading = unit(asked_.leader > 0.0F && simd_length_squared(aimed) <= 0.0F ? ground_.laid(placed(asked_.pull)) : aimed);
+            const auto name = keyed(field_, across, down, inward);
+            add({.place = ground_.within(tip.position), .distance = 0.0F, .arrival = tip.time}, {.heading = heading, .name = name});
             ++started_;
+            lead(heading, name);
         });
     }
 
     // --- [STEPS]
 
-    auto turned(simd_float3 heading, std::uint32_t name) const -> simd_float3 {
-        const auto angle = asked_.wander * std::sqrt(std::min(asked_.step / std::max(asked_.persistence, asked_.step), 1.0F)) * ((2.0F * drawn(name, turn_draw)) - 1.0F);
+    auto turned(simd_float3 heading, std::uint32_t name, float angle) const -> simd_float3 {
         const auto around = 2.0F * std::numbers::pi_v<float> * drawn(name, side_draw);
         const field_branch_bends bends{.facing = {.x = 0.0F, .y = 0.0F, .z = ground_.flat() ? 1.0F : 0.0F}};
         return placed(field_branch_turned(&bends, {.x = heading.x, .y = heading.y, .z = heading.z}, angle, around));
+    }
+
+    auto lateral(simd_float3 heading, simd_float3 toward, std::uint32_t name) const -> simd_float3 {
+        const auto angle = std::lerp(asked_.angles.x, asked_.angles.y, drawn(name, turn_draw));
+        const auto across = toward - simd_dot(heading, toward) * heading;
+        const auto bend = [&] { return turned(heading, name, ground_.flat() && drawn(name, side_draw) < 0.5F ? -angle : angle); };
+        return simd_length_squared(across) > std::numeric_limits<float>::epsilon() ? std::cos(angle) * heading + std::sin(angle) * unit(across) : bend();
     }
 
     auto crossed(std::uint32_t number, simd_float3 way) const -> std::optional<float> {
@@ -390,11 +420,15 @@ private:
             const auto closest = toward(*std::ranges::min_element(felt, {}, [&](const auto& source) { return simd_length(toward(source)); }));
             const auto sought = unit(std::ranges::fold_left(felt, simd_float3{}, [&](simd_float3 held, const auto& source) -> simd_float3 { return held + unit(toward(source)); }));
             const bool starts = grown_[number].parent == field_none;
-            const bool free = !shoot.ended && (starts || shoot.children == 0U || drawn(shoot.name, fork_draw) < asked_.forking);
+            const bool free = grown_.size() + (tips_.size() - started_) < asked_.most && !shoot.ended && (starts || shoot.children == 0U || drawn(shoot.name, fork_draw) < asked_.forking);
             const bool turns = starts || shoot.children > 0U || simd_dot(unit(closest), shoot.heading) >= kept_;
-            const auto steered = turned(unit(((1.0F - kept_) * (sought + ground_.laid(placed(asked_.pull)))) + (kept_ * shoot.heading)), name);
+            const bool side = shoot.children > 0U && asked_.angles.y > 0.0F && simd_length_squared(shoot.heading) > 0.0F;
+            const auto angle = asked_.wander * std::sqrt(std::min(asked_.step / std::max(asked_.persistence, asked_.step), 1.0F)) * ((2.0F * drawn(name, turn_draw)) - 1.0F);
+            const auto steered = side ? lateral(shoot.heading, sought, name) : turned(unit(((1.0F - kept_) * (sought + ground_.laid(placed(asked_.pull)))) + (kept_ * shoot.heading)), name, angle);
             const auto fitting = [&] {
-                return fitted(number, asked_.step * steered, felt).or_else([&] { return turns ? fitted(number, std::min(asked_.step, simd_length(closest)) * unit(closest), felt) : std::nullopt; });
+                return fitted(number, asked_.step * steered, felt).or_else([&] {
+                    return turns ? fitted(number, std::min(asked_.step, simd_length(closest)) * (side ? lateral(shoot.heading, closest, name) : unit(closest)), felt) : std::nullopt;
+                });
             };
             const auto piece = free ? fitting() : std::nullopt;
             std::ranges::for_each(std::views::repeat(piece.value_or(Piece{}), piece ? 1 : 0), [&](const Piece& found) {
@@ -707,7 +741,7 @@ auto rowed(std::span<const Grown> grown, const simulation_growth_scene& scene, c
     std::vector<float> reach(std::from_range, grown | std::views::transform(&Grown::distance));
     std::vector<bool> struck(std::from_range, grown | std::views::transform(&Grown::struck));
     std::vector<std::uint32_t> next(grown.size(), field_none);
-    const auto leading = [&](std::uint32_t node) { return std::tuple{bool{struck[node]}, reach[node]}; };
+    const auto leading = [&](std::uint32_t node) { return std::tuple{bool{struck[node]}, grown[node].leader, reach[node]}; };
     std::ranges::for_each(nodes | std::views::reverse | std::views::filter(std::not_fn(starts)), [&](std::uint32_t node) {
         const auto parent = grown[node].parent;
         next[parent] = next[parent] == field_none || leading(node) >= leading(next[parent]) ? node : next[parent];
@@ -778,6 +812,9 @@ auto grown(const simulation_growth_scene& scene, const simulation_branch_paramet
                 within("parameters.clearance", asked.clearance, asked.step / 2.0F, greatest_finite),
                 within("parameters.reach", asked.reach, asked.clearance, greatest_finite),
                 within("parameters.persistence", asked.persistence, 0.0, greatest_finite),
+                within("parameters.leader", asked.leader, 0.0, greatest_finite),
+                within("parameters.angles", asked.angles.x, 0.0, std::numbers::pi_v<float>, 1U),
+                within("parameters.angles", asked.angles.y, asked.angles.x, std::numbers::pi_v<float>, 2U),
                 within("parameters.generations", asked.generations, 1.0, 8.0),
                 within("parameters.forking", asked.forking, 0.0, 1.0));
         })
