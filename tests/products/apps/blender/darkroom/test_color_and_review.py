@@ -86,15 +86,15 @@ def test_looks_film_views_produce_monotonic_bounded_ocio_transforms_with_stock_c
 
 def test_film_stock_operator_and_exposure_proof_follow_the_active_effect(extension: Extension, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Film selection reaches the active stack and a proof strip brackets the active exposure inside its domain."""
-    inputs = extension.module(entered.__module__)
     comparison = extension.module("review.image_editor").comparison
 
     assert settled(call_operator(identity.name(bpy.types.Operator, extension.module("color.looks").apply_film_stock.key), {"stock": "Film Silver"})) == {"FINISHED"}
-    film = extension.module("effects.formation.tone").film
+    film_mod = extension.module("effects.formation.film")
+    film = film_mod.film_stock
     film_entries = tuple(film.entries(identity, camera_scene))
     assert len(film_entries) == 1
-    values = inputs.valued(settled(inputs.captured(identity, film_entries[0])))
-    assert values["stock"] == "Film Silver"
+    developed = settled(film.read(identity, film_entries[0])).record
+    assert developed.negative.density == pytest.approx(film_mod.STOCKS["Film Silver"].negative.density)
 
     exposure = extension.module("effects.grade.exposure")
     entry = place_effect(camera_scene, exposure.exposure, values={exposure.STOPS.key: 0.5})
@@ -136,11 +136,11 @@ def test_luts_selected_filters_pointwise_plain_blend_and_closing_respects_format
     assert tone_only == (neutral_entry,)
     assert tone_faults == ()
 
-    without_formation = luts.closing(offered, identity, camera_scene, (exp_entry, neutral_entry), formation_kind=display_mod.formation.kind)
+    without_formation = luts.closing(offered, identity, camera_scene, (exp_entry, neutral_entry), formation_kind=display_mod.view_transform.kind)
     assert without_formation == Some(extension.vendored(viewed)(camera_scene))
 
-    formation_entry = place_effect(camera_scene, display_mod.formation)
-    with_formation = luts.closing(offered, identity, camera_scene, (exp_entry, formation_entry), formation_kind=display_mod.formation.kind)
+    formation_entry = place_effect(camera_scene, display_mod.view_transform)
+    with_formation = luts.closing(offered, identity, camera_scene, (exp_entry, formation_entry), formation_kind=display_mod.view_transform.kind)
     assert with_formation == NOTHING
 
 
