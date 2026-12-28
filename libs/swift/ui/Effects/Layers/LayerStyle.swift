@@ -148,7 +148,7 @@ struct StyleRows: Sendable {
 
 extension [LayerStyle] {
     public static func ants(_ first: EffectColor = .white, _ second: EffectColor = .black, dash: CGFloat = 5, thickness: CGFloat = 1, pointsPerSecond: Double = 18) -> Self {
-        let waves = 1 / (2 * Double(max(dash, .ulpOfOne)))
+        let waves = 1 / (2 * Double(Swift.max(dash, .ulpOfOne)))
         let ants = effect_layer_line.ants.with { line in line.wave.turns.z = Float(waves) }
         return [.stroke(RegionLine(thickness: thickness), color: first), .stroke(RegionLine(ants, thickness: thickness, cyclesPerSecond: pointsPerSecond * waves), color: second)]
     }

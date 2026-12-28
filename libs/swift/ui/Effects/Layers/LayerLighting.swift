@@ -75,7 +75,7 @@ internal import simd
 
     @TaggedCodable(tag: "kind") public enum Placement: Hashable, Sendable {
         case distant(toward: SIMD3<Float>, radius: Angle)
-        case near(_ shape: Shape, at: LayerPosition, height: EffectLength, facing: SIMD3<Float> = SIMD3(0, 0, -1), turn: Angle = .zero)
+        case near(_ shape: LayerLamp.Shape, at: LayerPosition, height: EffectLength, facing: SIMD3<Float> = SIMD3(0, 0, -1), turn: Angle = .zero)
 
         public static func sun(toward direction: SIMD3<Float>) -> Self { .distant(toward: direction, radius: .radians(0.00465)) }
     }
@@ -255,7 +255,7 @@ private struct SurfaceLighting: ViewModifier {
         ).simultaneousGesture(
             DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged { value in
                 let start = value.startLocation
-                let held = grab.flatMap { grab in grab.start == start ? grab : nil } ?? (start, lighting.lamp(nearest: start, within: reach ?? 0, in: size))
+                let held = grab.flatMap { grab in grab.start == start ? grab : nil } ?? (start: start, lamp: lighting.lamp(nearest: start, within: reach ?? 0, in: size))
                 grab = held
                 let place = LayerPosition.fixed(UnitPoint(x: value.location.x / max(size.width, 1), y: value.location.y / max(size.height, 1)))
                 switch held.lamp {

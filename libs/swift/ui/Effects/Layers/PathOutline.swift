@@ -18,7 +18,8 @@ public struct PathOutline: Equatable, Sendable {
     public init(_ path: Path, drawnIn size: CGSize? = nil, growth: EffectLength = 0) {
         let outline = path.cgPath.normalized(using: .winding)
         let extent = Float(max(path.boundingRect.width, path.boundingRect.height))
-        let drawings = sequence(first: extent / 2048) { held in 2 * held }.prefix(8).lazy.map { tolerance in Self.edge(of: outline, within: tolerance) }
+        let tolerances = sequence(first: extent / 2048) { (held: Float) in held * 2 }
+        let drawings = tolerances.prefix(8).lazy.map { tolerance in Self.edge(of: outline, within: tolerance) }
         let fitting = extent.isFinite && extent > 0 ? drawings.first { edge in edge.sides.count <= Int(effect_layer_most_sides) } : nil
         (self.path, self.size, self.growth, drawn) = (path, size, growth, fitting ?? LayerEdge(source: .regions))
     }
@@ -28,7 +29,11 @@ public struct PathOutline: Equatable, Sendable {
     func edge(in frame: EffectFrame) -> LayerEdge {
         let layer = frame.bounds.size
         let scale = size.map { drawn in min(layer.width / drawn.width, layer.height / drawn.height) } ?? 1
-        let shift = size.map { drawn in SIMD2(Float(layer.width - scale * drawn.width), Float(layer.height - scale * drawn.height)) / 2 } ?? .zero
+        let shift = size.map { drawn -> SIMD2<Float> in
+            let x = layer.width - scale * drawn.width
+            let y = layer.height - scale * drawn.height
+            return SIMD2(Float(x), Float(y)) / 2
+        } ?? .zero
         var edge = scale.isFinite && scale > 0 ? drawn.placed(scaledBy: Float(scale), movedBy: shift) : LayerEdge(source: .regions)
         edge.regions = edge.regions.map { region in region.with { region in region.growth = Float(frame.points(growth)) } }
         return edge

@@ -1,11 +1,12 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
+internal import Interface
 internal import MemberwiseInit
 internal import ParametersLayout
 internal import Rendering
 public import ShadingLayout
-internal import SwiftUI
+public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -80,7 +81,7 @@ internal import SwiftUI
     public var content: effect_layer_content = .beneath
     public var lighting: LayerLighting? = nil
 
-    var drivers: EffectDriver { EffectDriver([profile.center.drivers, tilt.drivers, front.drivers, back.drivers, lighting?.drivers ?? []]) }
+    var drivers: EffectDriver { [profile.center.drivers, tilt.drivers, front.drivers, back.drivers, lighting?.drivers ?? []] }
 
     var colors: [EffectColor] { [material.color].compactMap(\.self) + (lighting?.colors ?? []) }
 

@@ -1,6 +1,5 @@
 internal import Algorithms
 internal import CoreGraphics
-internal import MemberwiseInit
 @unsafe @preconcurrency internal import Metal
 @unsafe @preconcurrency internal import QuartzCore
 internal import Rendering
@@ -8,20 +7,27 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct RegionSurface: View {
+public struct RegionSurface: View {
     private struct Drawing: Equatable, Sendable {
         let groups: [RegionGroup]
         let size: CGSize
         let part: CGRect?
     }
 
-    @Init(.ignore) @Environment(\.surfaceEffectContext) private var context
-    @Init(.ignore) @Environment(\.layoutDirection) private var direction
+    @Environment(\.surfaceEffectContext) private var context
+    @Environment(\.layoutDirection) private var direction
 
-    @Init(.public, label: "_") private let groups: [RegionGroup]
-    @Init(.public, default: nil) private let effects: ImageEffectChain?
-    @Init(.public, default: MetalSurfaceConfiguration()) private let configuration: MetalSurfaceConfiguration
-    @Init(.public, default: nil) private let onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)?
+    private let groups: [RegionGroup]
+    private let effects: ImageEffectChain?
+    private let configuration: MetalSurfaceConfiguration
+    private let onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)?
+
+    public init(
+        _ groups: [RegionGroup], effects: ImageEffectChain? = nil, configuration: MetalSurfaceConfiguration = MetalSurfaceConfiguration(),
+        onPresentation: (@MainActor @Sendable (SurfacePresentation<[RegionGroup]>?) -> Void)? = nil
+    ) {
+        (self.groups, self.effects, self.configuration, self.onPresentation) = (groups, effects, configuration, onPresentation)
+    }
 
     public var body: some View {
         GeometryReader { proxy in
@@ -59,8 +65,12 @@ public import SwiftUI
                 try effects.encode(EffectTextures(source: page, destination: target, session: drawing.session), in: frame, into: &graph)
             }
         }
-        let reported: (@MainActor @Sendable (SurfacePresentation<Drawing>?) -> Void)? = onPresentation.map { report in
-            { shown in report(shown.map { shown in SurfacePresentation(state: shown.state.groups, time: shown.time, target: shown.target, presented: shown.presented, gpu: shown.gpu) }) }
+        let reported: (@MainActor @Sendable (SurfacePresentation<Drawing>?) -> Void)? = switch onPresentation {
+        case nil: nil
+        case let report?:
+            { @MainActor @Sendable (shown: SurfacePresentation<Drawing>?) in
+                report(shown.map { drawn in SurfacePresentation(state: drawn.state.groups, time: drawn.time, target: drawn.target, presented: drawn.presented, gpu: drawn.gpu) })
+            }
         }
         return MetalSurface(
             MetalSurfaceContent(state: Drawing(groups: groups, size: size, part: part), program: program, cadence: drivers.contains(.clock) ? .display : .demand), configuration: configuration,

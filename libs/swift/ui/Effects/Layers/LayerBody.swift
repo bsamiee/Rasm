@@ -87,7 +87,7 @@ internal import ShadingLayout
             size: SIMD2(target.width, target.height), reading: [effect_layer_role.layer: source.map { source in .texture(source) }, .beside: picture.map { picture in .texture(picture) }],
             writing: [effect_layer_role.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)
         ) { request, storage, bytes, refusal in
-            withExtendedLifetime(arena) { withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) } }
+            unsafe withExtendedLifetime(arena) { unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) } }
         }
     }
 
