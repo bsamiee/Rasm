@@ -110,8 +110,8 @@ public sealed record Starfield : IEffect<Starfield> {
             Density = 0.6f,
             Brightness = -4f,
             Levels = 16,
-            Lights = Distribution.PerLevel(2f, 16),
-            Sizes = Distribution.PerLevel(0.15f, 16),
+            Lights = Patterns.Distribution.PerLevel(2f, 16),
+            Sizes = Patterns.Distribution.PerLevel(0.15f, 16),
         },
         Flight = 6f,
         SkyExposure = -8f,
@@ -146,7 +146,7 @@ public sealed record Starfield : IEffect<Starfield> {
         return new(ShortSideLength.Create(1f), ShortSideLength.Create(0.0007f)) {
             ExpectedCount = count,
             Levels = 7,
-            Lights = new Distribution.Power(slope / Decades) { Least = float.Exp10(Decades * (reference - faintest)), Most = float.Exp10(Decades * (reference - brightest)) },
+            Lights = new Patterns.Distribution.Power(slope / Decades) { Least = float.Exp10(Decades * (reference - faintest)), Most = float.Exp10(Decades * (reference - brightest)) },
         };
     }
 
@@ -154,8 +154,8 @@ public sealed record Starfield : IEffect<Starfield> {
     public Scatter Stars { get; init; } = new(ShortSideLength.Create(1f / 130f), ShortSideLength.Create(0.0009f)) {
         Brightness = -5.8f,
         Levels = 8,
-        Lights = Distribution.PerLevel(4f / 3f, 8),
-        Sizes = Distribution.PerLevel(0.12f, 8),
+        Lights = Patterns.Distribution.PerLevel(4f / 3f, 8),
+        Sizes = Patterns.Distribution.PerLevel(0.12f, 8),
     };
 
     [Description("Clusters of stars beside those spread over the sky")]

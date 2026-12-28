@@ -97,7 +97,7 @@ public sealed partial record LensFocus {
 
     [Description("Picture value of a surface of 1 cd/m2, where the metered gray is 0.18")]
     public double Exposed(Exposure exposure, double squeeze = 1d)
-        => CameraTypes.lens_exposed(new Lens {
+        => CameraTypes.lens_exposed(new Shading.Lens {
             focus = Optics, pupil = new Lens_pupil { iris = new metal_iris_parameters { squeeze = (float)squeeze } },
             exposure = new imaging_exposure {
                 shutter = new imaging_shutter { seconds = (float)exposure.Shutter.Seconds.TotalSeconds, opening = exposure.Shutter.Opening, closing = exposure.Shutter.Closing },

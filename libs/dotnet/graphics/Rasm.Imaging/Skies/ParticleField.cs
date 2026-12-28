@@ -37,7 +37,7 @@ public sealed record ParticleField(
 
     public static ParticleField Rain { get; } = Default with {
         Elements = new Scatter(ShortSideLength.Create(0.048f), ShortSideLength.Create((float)(s_diameter / (2d * s_framing.Millimeters.ToDouble())))) {
-            Density = 0.3f, Brightness = 1.5f, Levels = 4, Sizes = Distribution.PerLevel(0.5f, 4),
+            Density = 0.3f, Brightness = 1.5f, Levels = 4, Sizes = Patterns.Distribution.PerLevel(0.5f, 4),
         },
         Depth = 3.2f,
         Focus = 0.72f,
@@ -58,7 +58,7 @@ public sealed record ParticleField(
     };
 
     public static ParticleField Snow { get; } = Rain with {
-        Elements = new Scatter(ShortSideLength.Create(0.075f), ShortSideLength.Create(0.0024f)) { Density = 0.28f, Levels = 4, Sizes = Distribution.PerLevel(1.15f, 4) },
+        Elements = new Scatter(ShortSideLength.Create(0.075f), ShortSideLength.Create(0.0024f)) { Density = 0.28f, Levels = 4, Sizes = Patterns.Distribution.PerLevel(1.15f, 4) },
         Depth = 4.2f,
         Focus = 0.65f,
         Fade = 0f,
@@ -84,8 +84,8 @@ public sealed record ParticleField(
             Density = 0.74f,
             Brightness = 0.85f,
             Levels = 3,
-            Sizes = Distribution.PerLevel(0.85f, 3),
-            Lights = Distribution.PerLevel(1.2f, 3),
+            Sizes = Patterns.Distribution.PerLevel(0.85f, 3),
+            Lights = Patterns.Distribution.PerLevel(1.2f, 3),
             Life = NodaTime.Duration.FromSeconds(1.8d),
             Onset = 0.05f,
         },
@@ -119,8 +119,8 @@ public sealed record ParticleField(
             Density = 0.2f,
             Brightness = 0.5f,
             Levels = 4,
-            Sizes = Distribution.PerLevel(0.72f, 4),
-            Lights = Distribution.PerLevel(0.9f, 4),
+            Sizes = Patterns.Distribution.PerLevel(0.72f, 4),
+            Lights = Patterns.Distribution.PerLevel(0.9f, 4),
             Life = NodaTime.Duration.FromSeconds(2.4d),
             Onset = 0.12f,
         },
@@ -156,7 +156,7 @@ public sealed record ParticleField(
     }) { Exposure = 2f, Blend = BlendingMode.Add };
 
     public static ParticleField Starfield { get; } = Default with {
-        Elements = new Scatter(ShortSideLength.Create(0.028f), ShortSideLength.Create(0.0007f)) { Density = 0.22f, Brightness = -3.4f, Levels = 5, Sizes = Distribution.PerLevel(0.38f, 5), Lights = Distribution.PerLevel(2.4f, 5) },
+        Elements = new Scatter(ShortSideLength.Create(0.028f), ShortSideLength.Create(0.0007f)) { Density = 0.22f, Brightness = -3.4f, Levels = 5, Sizes = Patterns.Distribution.PerLevel(0.38f, 5), Lights = Patterns.Distribution.PerLevel(2.4f, 5) },
         Depth = 1f,
         Covering = false,
         Colors = Ramps.White,
@@ -174,7 +174,7 @@ public sealed record ParticleField(
 
     public static ParticleField BokehLights { get; } = Default with {
         Elements = new Scatter(ShortSideLength.Create(0.21f), ShortSideLength.Create(0.033f)) {
-            Evenness = 0.4f, Density = 0.32f, Brightness = -0.8f, Levels = 3, Sizes = Distribution.PerLevel(1.15f, 3), Lights = Distribution.PerLevel(0.25f, 3),
+            Evenness = 0.4f, Density = 0.32f, Brightness = -0.8f, Levels = 3, Sizes = Patterns.Distribution.PerLevel(1.15f, 3), Lights = Patterns.Distribution.PerLevel(0.25f, 3),
         },
         Depth = 2.6f,
         DepthVariation = 0.85f,
@@ -214,7 +214,7 @@ public sealed record ParticleField(
 
     [Description("Places, sizes, and light of the particles, each level farther away than the one before it")]
     public Scatter Elements { get; init; } =
-        new(ShortSideLength.Create(0.093f), ShortSideLength.Create(0.0024f)) { Density = 0.38f, Brightness = -0.5f, Levels = 3, Sizes = Distribution.PerLevel(1.15f, 3), Lights = Distribution.PerLevel(-0.25f, 3), LightByRank = -1f };
+        new(ShortSideLength.Create(0.093f), ShortSideLength.Create(0.0024f)) { Density = 0.38f, Brightness = -0.5f, Levels = 3, Sizes = Patterns.Distribution.PerLevel(1.15f, 3), Lights = Patterns.Distribution.PerLevel(-0.25f, 3), LightByRank = -1f };
 
     [Description("Width of a particle's soft edge as a share of its radius")] public float Softness { get; init; } = 0.9f;
     public Angle Heading { get; init; } = Angle.FromDegrees(40);

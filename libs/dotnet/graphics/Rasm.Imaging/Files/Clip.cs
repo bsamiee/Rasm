@@ -4,6 +4,7 @@ using System.IO.Hashing;
 using System.Runtime.Versioning;
 using System.Text.RegularExpressions;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Depth;
 using Rasm.Imaging.Effects;
