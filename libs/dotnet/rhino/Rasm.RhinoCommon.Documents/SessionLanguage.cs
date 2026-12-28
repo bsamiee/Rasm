@@ -18,8 +18,10 @@ public static class SessionLanguage {
 
     extension(Session) {
         [Description("The language a plug-in speaks with a person. It is Rhino's, or the one their machine is set to where Rhino lacks that language and the plug-in brings it")]
-        public static CultureInfo Language => Session.Assembly.Map(static plugIn => s_spoken.GetValue(plugIn, Spoken)).IfFail(static _ => OfRhino);
+        public static CultureInfo Language => Session.Assembly.Map(LanguageOf).IfFail(static _ => OfRhino);
     }
+
+    internal static CultureInfo LanguageOf(Assembly plugIn) => s_spoken.GetValue(plugIn, Spoken);
 
     private static CultureInfo OfRhino => Try.lift(static () => CultureInfo.GetCultureInfo(Localization.CurrentLanguageId)).Run().IfFail(static _ => CultureInfo.CurrentUICulture);
 

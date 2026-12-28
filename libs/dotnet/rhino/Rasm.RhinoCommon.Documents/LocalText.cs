@@ -13,21 +13,23 @@ namespace Rasm.RhinoCommon.Documents;
 public static class LocalText {
     private const int Context = 0;
 
-    private sealed record Speech(Assembly PlugIn, CultureInfo Culture) {
+    internal sealed record Speech(Assembly PlugIn, CultureInfo Culture) {
         private Messages Words { get; } = Messages.Of(PlugIn) | Messages.Of(typeof(LocalText).Assembly);
 
         internal string Pattern(string english) => Words.Resolve(Culture, english).IfNone(() => Tabled(english));
 
         internal string Said(string english) => Words.Localized(Culture, english, Tabled(english));
 
-        internal string Written(string english, Seq<(string Name, MessageValue Value)> arguments) => Words.Write(Culture, english, arguments);
+        internal string Written(string english, params Seq<(string Name, MessageValue Value)> arguments) => Words.Write(Culture, english, arguments);
 
         private string Tabled(string english) => Localization.LocalizeString(english, PlugIn, Context);
     }
 
     private static readonly ConditionalWeakTable<Assembly, Speech> s_speech = [];
 
-    private static Option<Speech> Spoken => Session.Assembly.ToOption().Map(static plugIn => s_speech.GetValue(plugIn, static held => new Speech(held, Session.Language)));
+    private static Option<Speech> Spoken => Session.Assembly.ToOption().Map(For);
+
+    internal static Speech For(Assembly plugIn) => s_speech.GetValue(plugIn, static held => new Speech(held, SessionLanguage.LanguageOf(held)));
 
     public static CultureInfo Culture => Session.Language;
 

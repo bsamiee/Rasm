@@ -66,6 +66,8 @@ public sealed class CustomObjectDefinition<T>(
     private readonly object _copies = new();
     private readonly Atom<(uint Document, Seq<Guid> Roots)> _copiedGroups = Atom((0u, Seq<Guid>()));
 
+    private LocalText.Speech Words => field ??= LocalText.For(Shell.Method.Module.Assembly);
+
     public DictionaryCodec<T> Codec { get; } = codec;
 
     public Func<T, Transform, Fin<T>> Transformed { get; } = transformed;
@@ -336,7 +338,7 @@ public sealed class CustomObjectDefinition<T>(
     // --- [DOCUMENTS]
 
     public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default)
-        => Commits.Commit(doc, Description.Singular,
+        => Commits.Commit(doc, Named(plural: false),
             (from made in Scopes.Captured(Constructed(doc, state), static rows => rows.Map(static row => row.Made))
              from owner in Place(doc, made[0], attributes, history)
              from parts in Grouped(doc, owner, made.Tail)
@@ -381,7 +383,7 @@ public sealed class CustomObjectDefinition<T>(
             select intact;
 
     public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)
-        => Commits.Commit(doc, Description.Singular,
+        => Commits.Commit(doc, Named(plural: false),
             (from held in IO.lift(() => State(owner))
              from write in Staged(doc, owner, held, change)
              from written in write.IfNone(unitIO)
@@ -482,9 +484,11 @@ public sealed class CustomObjectDefinition<T>(
             from index in Index.In(doc)
             from standing in ObjectTarget.All.InSpace(ActiveSpace.None).In(doc)
             let unread = standing.Count(owner => HasState(owner) && State(owner).IsFail)
-            from told in when(unread > 0, Said($"{unread} {Named(unread > 1)} can no longer be edited by {(unread is 1 ? "its" : "their")} values. The shape stays as it is")).As()
+            from told in when(unread > 0, Said(
+                "{count, plural, one {You can no longer edit {count, number} {name} by its values.} other {You can no longer edit {count, number} {names} by their values.}} The geometry stays in the model.", unread)).As()
             from reshaped in index.Changed.Within(change => when(toSeq(change.Before.Keys).Exists(id => !change.After.ContainsKey(id)
-                && CurrentOwner(doc, id).Exists(owner => !IsDetached(owner))), Said($"The {Description.Singular} was reshaped by hand and keeps that shape. Undo to edit it by its values again")).As())
+                && CurrentOwner(doc, id).Exists(owner => !IsDetached(owner))),
+                Said("You reshaped the {name} by hand. Undo to edit it by its values again.")).As())
             let pending = Pending(doc)
             let document = doc.RuntimeSerialNumber
             from before in DocumentEvents.ObjectsTransforming.In(doc).Choose(args => Conversions.Present(args.ObjectsWillBeCopied, args))
@@ -500,7 +504,8 @@ public sealed class CustomObjectDefinition<T>(
                 Optional(args.TheObject).Filter(member => Copied(member).IsSome).Iter(member => QueueCopy(doc, member.RuntimeSerialNumber)))
             select unit);
 
-    private static IO<Unit> Said(string text) => IO.lift(() => RhinoApp.WriteLine(text)).OnMainThread;
+    private IO<Unit> Said(string text, int count = 1)
+        => IO.lift(() => RhinoApp.WriteLine(Words.Written(text, ("name", Named(plural: false)), ("names", Named(plural: true)), ("count", count)))).OnMainThread;
 
     [Description("Groups what an edit copied and puts back parts it deleted alone. In a document under Observe, the undo step of the edit does it as it closes")]
     public IO<Unit> Settled(RhinoDoc doc) => Settled(Pending(doc), doc.RuntimeSerialNumber);
@@ -565,7 +570,7 @@ public sealed class CustomObjectDefinition<T>(
             from returned in toSeq(toSeq(deleted).Choose(Gone).OrderByDescending(static row => Count(row.Stored)))
                 .MapM(row => IO.lift(() => Missed(row.Part, row.Stored)).Bind(missed => when(missed,
                     Calls.Accepted(() => doc.Objects.Undelete(row.Part.RuntimeSerialNumber))).As().Map(_ => missed)))
-            from told in when(returned.Exists(identity), Said($"Parts of the {Description.Singular} were put back, as it is one object")).As()
+            from told in when(returned.Exists(identity), Said("Rhino restored the missing parts of the {name} because they belong to one object.")).As()
             select unit);
 
         Option<(RhinoObject Part, ArchivableDictionary Stored)> Gone(uint serial)
@@ -643,13 +648,13 @@ public sealed class CustomObjectDefinition<T>(
                         ignore(Fault.Unless(detached.Set(TransformRefusal, error.Message) && geometry.UserDictionary.Set(Codec.Name, detached),
                             RhinoReason.Unwritable, owner.Id).IfFail(static failure => Session.Failed(failure)));
                         return (Count(stored) > 0
-                            ? ignore(Said($"The transform changed the {Description.Singular} beyond its editable definition. Undo the transform to restore parametric editing.").RunSafe())
+                            ? ignore(Said("The transform changed the {name} beyond what its values can describe. Undo the transform to edit those values again.").RunSafe())
                             : unit).Return(Session.Failed(error));
                     }));
                 });
     }
 
-    internal string Named(bool plural) => plural ? Description.Plural : Description.Singular;
+    internal string Named(bool plural) => Words.Said(plural ? Description.Plural : Description.Singular);
 
     internal void Draw(RhinoObject owner, DrawEventArgs args, Action drawn) {
         drawn();

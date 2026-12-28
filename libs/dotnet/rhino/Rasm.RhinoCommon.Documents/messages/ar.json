@@ -1,4 +1,8 @@
 {
+    "{count, plural, one {You can no longer edit {count, number} {name} by its values.} other {You can no longer edit {count, number} {names} by their values.}} The geometry stays in the model.": "لم يعد بإمكانك تعديل العناصر من نوع \u2068{name}\u2069 وعددها \u2068{count, number}\u2069 بتغيير القيم. تبقى الأشكال في النموذج.",
+    "You reshaped the {name} by hand. Undo to edit it by its values again.": "غيّرت شكل العنصر \u2068{name}\u2069 يدويًا. تراجع عن التغيير لتعديله بالقيم من جديد.",
+    "Rhino restored the missing parts of the {name} because they belong to one object.": "أعاد راينو الأجزاء المحذوفة من \u2068{name}\u2069 لأنها تنتمي إلى عنصر واحد.",
+    "The transform changed the {name} beyond what its values can describe. Undo the transform to edit those values again.": "غيّر التحويل شكل \u2068{name}\u2069 بحيث لم تعد القيم تصفه. تراجع عن التحويل لتعديل القيم من جديد.",
     "Press Enter when done": "اضغط على مفتاح \u2066Enter\u2069 عند الانتهاء",
     "Do not show again": "عدم الإظهار مرة أخرى",
     "Undo": "تراجع",

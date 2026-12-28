@@ -1,4 +1,8 @@
 {
+    "{count, plural, one {You can no longer edit {count, number} {name} by its values.} other {You can no longer edit {count, number} {names} by their values.}} The geometry stays in the model.": "دیگر نمی‌توانید \u2068{count, number}\u2069 \u2068{name}\u2069 را با تغییر اندازه‌ها ویرایش کنید. شکل آن‌ها در مدل می‌ماند.",
+    "You reshaped the {name} by hand. Undo to edit it by its values again.": "شکل \u2068{name}\u2069 را دستی تغییر دادید. برای ویرایش دوباره با اندازه‌ها، تغییر را واگردانید.",
+    "Rhino restored the missing parts of the {name} because they belong to one object.": "راینو بخش‌های حذف‌شدهٔ \u2068{name}\u2069 را برگرداند، چون همگی یک شیء را می‌سازند.",
+    "The transform changed the {name} beyond what its values can describe. Undo the transform to edit those values again.": "پس از این تبدیل، اندازه‌ها دیگر شکل \u2068{name}\u2069 را توصیف نمی‌کنند. برای ویرایش دوبارهٔ اندازه‌ها، تبدیل را واگردانید.",
     "Press Enter when done": "پس از پایان، کلید \u2066Enter\u2069 را فشار دهید",
     "Do not show again": "دیگر نشان داده نشود",
     "Undo": "واگرد",
