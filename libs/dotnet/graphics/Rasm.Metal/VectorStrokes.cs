@@ -111,9 +111,57 @@ public sealed record VectorPattern(float Width, float Spacing) {
     }
 }
 
+[Description("Stems grown in an even-odd boundary or along a guide, with leaf drawings repeated by rank")]
+public sealed record VectorScrollPlan(VectorScroll Design) {
+    public Seq<VectorPath> Region { get; init; }
+    public Seq<VectorPath> Guide { get; init; }
+    [Description("Each drawing is based at the origin in a unit disk centered at (1, 0)")]
+    public Seq<Seq<VectorPath>> Leaves { get; init; }
+    [Description("Pressure by fraction of stem length, interpolated smoothly between knots")]
+    public Seq<Knot<float>> Widths { get; init; }
+    public UnitsNet.Length Unit { get; init; } = UnitsNet.Length.FromMillimeters(1d);
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class VectorStrokes {
+    extension(VectorScrollPlan plan) {
+        public unsafe Fin<VectorDrawing> Drawn(VectorPaint paint) => plan.Grown<VectorDrawing>(paths => {
+            int[] offsets = [.. toSeq(new ReadOnlySpan<vector_path>(paths.paths, (int)paths.path_count).ToArray())
+                .Scan(0, static (start, path) => start + (int)path.sample_count)];
+            VectorStroke stroke = new(paint, plan.Unit * (double)plan.Design.Width) { Unit = VectorUnit.User };
+            return new VectorDrawing.Group(Read(paths).Map((path, index) => {
+                ReadOnlySpan<vector_pen_sample> samples = new(paths.samples + offsets[index], offsets[index + 1] - offsets[index]);
+                float length = samples.IsEmpty ? 0f : samples[^1].distance;
+                Seq<VectorStation> stations = toSeq(samples.ToArray()).Map(sample => new VectorStation(
+                    Fraction.Clamped(length > 0f ? sample.distance / length : 0f), sample.pressure, sample.pressure)).Strict();
+                return (VectorDrawing)new VectorDrawing.Shape(path, stroke with { Stations = stations });
+            }).Strict()) { Unit = plan.Unit };
+        });
+
+        public unsafe Fin<Seq<field_waypoint>> Waypoints() => plan.Grown(paths => {
+            field_waypoint[] rows = new field_waypoint[(int)paths.sample_count];
+            fixed (field_waypoint* first = rows) {
+                if (first is not null)
+                    NativeMethods.vector_scroll_waypoints(&paths, (float)plan.Unit.Meters, first);
+            }
+            return toSeq(rows);
+        });
+
+        private unsafe Fin<T> Grown<T>(Func<vector_paths, T> read) where T : notnull {
+            using PinnedMemory pins = new();
+            vector_paths boundary = Outlines(plan.Region, pins);
+            vector_paths stem = Outlines(plan.Guide, pins);
+            vector_paths* leaves = pins.Of<vector_paths>(plan.Leaves.Map(leaf => Outlines(leaf, pins)).ToArray());
+            field_knot* widths = pins.Of<field_knot>(plan.Widths.Map(static knot => new field_knot { at = (float)knot.At, value = new Vector4(knot.Value) }).ToArray());
+            return Made((storage, size, refusal) => {
+                vector_scroll scroll = plan.Design.Parameters();
+                (vector_paths region, vector_paths guide) = (boundary, stem);
+                return NativeMethods.vector_paths_scroll(&scroll, &region, &guide, leaves, (nuint)plan.Leaves.Count, widths, (nuint)plan.Widths.Count, storage, size, refusal);
+            }, read);
+        }
+    }
+
     extension(VectorPath path) {
         [Description("Stop and resume at a clearance in pixels from a signed distance image, negative inside and stored in red")]
         public unsafe Fin<Seq<VectorPath>> Clearing(ReadOnlyMemory<Vector4> distances, uint width, float gap, Matrix3x2 frame) {
@@ -196,20 +244,23 @@ public static class VectorStrokes {
 
     private unsafe delegate nuint Write(void* storage, nuint size, scheduling_refusal* refusal);
 
-    private static unsafe Fin<Seq<VectorPath>> Made(Write write) {
+    private static unsafe Fin<Seq<VectorPath>> Made(Write write) => Made(write, Read);
+
+    private static unsafe Fin<T> Made<T>(Write write, Func<vector_paths, T> read) where T : notnull {
         scheduling_refusal refusal = default;
         nuint size = write(null, 0, &refusal);
         void* storage = NativeMemory.AlignedAlloc(size, alignment: 16);
         try {
-            return size is not 0 && write(storage, size, &refusal) is not 0 ? Read(*(vector_paths*)storage) : refusal.Refused(nameof(vector_paths));
+            return size is not 0 && write(storage, size, &refusal) is not 0 ? read(*(vector_paths*)storage) : refusal.Refused(nameof(vector_paths));
         } finally {
             NativeMemory.AlignedFree(storage);
         }
 
-        static Seq<VectorPath> Read(vector_paths result)
-            => Joined(new ReadOnlySpan<vector_path>(result.paths, (int)result.path_count).ToArray(), new ReadOnlySpan<VectorVerb>(result.verbs, (int)result.verb_count).ToArray(),
-                new ReadOnlySpan<Vector2>(result.points, (int)result.point_count).ToArray(), new ReadOnlySpan<float>(result.weights, (int)result.weight_count).ToArray());
     }
+
+    private static unsafe Seq<VectorPath> Read(vector_paths result)
+        => Joined(new ReadOnlySpan<vector_path>(result.paths, (int)result.path_count).ToArray(), new ReadOnlySpan<VectorVerb>(result.verbs, (int)result.verb_count).ToArray(),
+            new ReadOnlySpan<Vector2>(result.points, (int)result.point_count).ToArray(), new ReadOnlySpan<float>(result.weights, (int)result.weight_count).ToArray());
 
     private static unsafe vector_paths Outlines(Seq<VectorPath> figures, PinnedMemory pins) {
         (vector_path[] paths, VectorVerb[] verbs, Vector2[] points, float[] weights) = VectorDrawing.Outlines(figures);
