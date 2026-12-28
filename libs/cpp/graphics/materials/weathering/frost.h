@@ -15,7 +15,7 @@ enum { material_frost_orders = 4 };
 typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost {
     material_fronts growth MEANING("Nuclei and the reach of their crystals, the dose being hours of frost");
     float hours PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Hours of frost, 0 for none");
-    float stems PARAMETER(parameter_unit_one, 1.0F, 12.0F, "Stems leaving a nucleus");
+    float stems PARAMETER(parameter_unit_one, 1.0F, 12.0F, "Stems leaving a nucleus or one grain of a line");
     float curl PARAMETER(parameter_unit_per_meter, 0.0F, 200.0F, "Largest curvature of a stem");
     float pitch PARAMETER(parameter_unit_meter, 0.00005F, 0.1F, "Distance between the side branches of a stem");
     float angle PARAMETER(parameter_unit_radian, 0.2F, 1.5708F, "Angle a branch leaves its stem at, 1.0472 along the axes of ice");
@@ -94,15 +94,49 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
     const auto crystallized = [&]() __attribute__((always_inline)) {
         const Front front = growth(held, hours);
         const float pixel = held.site.footprint();
-        const Dual<2> distance = length(front.offset);
-        const Dual<2> turn = math_tau * front.draws.y - curl * distance * (2.0F * front.draws.x - 1.0F);
-        const float stem = distance.value > 0.0F ? metal::rint((metal::precise::atan2(front.offset[1].value, front.offset[0].value) - turn.value) * stems / math_tau) : 0.0F;
-        const float2 heading = bearing(stem * math_tau / stems + turn.value);
-        const Dual<2> cosine = turn.mapped(heading.x, -heading.y, -heading.x);
-        const Dual<2> sine = turn.mapped(heading.y, heading.x, -heading.y);
-        const Dual<2> along = front.offset[0] * cosine + front.offset[1] * sine;
-        const Dual<2> across = front.offset[1] * cosine - front.offset[0] * sine;
-        const Dual<2> extent = max(front.depth + distance, pixel);
+        struct Stem {
+            Dual<2> along;
+            Dual<2> across;
+            Dual<2> extent;
+            uint name;
+        };
+
+        const auto radial = [&]() __attribute__((always_inline)) -> Stem {
+            const Dual<2> distance = length(front.offset);
+            const Dual<2> turn = math_tau * front.draws.y - curl * distance * (2.0F * front.draws.x - 1.0F);
+            const float stem = distance.value > 0.0F ? metal::rint((metal::precise::atan2(front.offset[1].value, front.offset[0].value) - turn.value) * stems / math_tau) : 0.0F;
+            const float2 heading = bearing(stem * math_tau / stems + turn.value);
+            const Dual<2> cosine = turn.mapped(heading.x, -heading.y, -heading.x);
+            const Dual<2> sine = turn.mapped(heading.y, heading.x, -heading.y);
+            const Dual<2> along = front.offset[0] * cosine + front.offset[1] * sine;
+            const Dual<2> across = front.offset[1] * cosine - front.offset[0] * sine;
+            return {along, across, max(front.depth + distance, pixel), branch(front.parent, as_type<uint>(int(stem)))};
+        };
+        const auto comb = [&]() __attribute__((always_inline)) -> Stem {
+            const bool measured = growth.line.distance.stated();
+            const Dual<2> path = measured ? growth.line.distance(held.site).without_unresolved_variance() : hours - front.age;
+            const float2 slope = metric_relief(held.site, path).slope;
+            const float rate = metal::length(slope);
+            const float2 outward = safe_div(slope, float2(rate), float2(1.0F, 0.0F));
+            const metal::float3x3 frame = surface_axes(held.site);
+            const float3 normal = frame * float3(outward, 0.0F);
+            const float3 tangent = frame * float3(-outward.y, outward.x, 0.0F);
+            const float speed = safe_div(1.0F, rate, growth.sites.speed);
+            const Dual<2> distance = max(path, 0.0F) * (measured ? 1.0F : speed);
+            const int axis = highest_lane(metal::abs(tangent));
+            const float foot = held.site.point[axis] - distance.value * normal[axis];
+            const float gap = metal::max(2.0F * pitch, growth.grain / stems);
+            const float row = metal::rint(foot / gap);
+            const uint name = branch(growth.seed, as_type<uint>(int(row)));
+            const float2 draw = unit_draws(name, uint(axis)).xy - 0.5F;
+            const Dual<2> bend = distance * distance * (curl * draw.x);
+            const float start = gap * disorder * draw.y;
+            const float space = gap * (0.5F - disorder * metal::abs(draw.y));
+            const Dual<2> across = held.site.along(tangent).mapped(foot - row * gap, tangent[axis]) - start - bend * space / (space + abs(bend));
+            const Dual<2> left = measured ? front.depth : front.age * speed;
+            return {distance, across, max(distance + left, pixel), name};
+        };
+        const auto [along, across, extent, name] = growth.line.stated() && metal::length_squared(front.offset.value()) <= 0.0F ? comb() : radial();
         const Dual<2> taper = extent.value > 0.0F ? saturate(along / extent) : Dual<2>(1.0F);
         const float2 lean = bearing(angle);
         const auto ridged = [&](const Dual<2> offset, const float spacing, const Dual<2> left) __attribute__((always_inline)) {
@@ -112,7 +146,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         const auto unresolved = [&](const Dual<2> offset, const float spacing, const float gap, const float level) {
             return unresolved_slopes(offset, (16.0F / 3.0F) * level * level / (breadth * spacing * gap), frequency_clamp(pixel / spacing));
         };
-        const Branch trunk{along, across, ridged(across, pitch, 1.0F - taper), unresolved(across, pitch, pitch, 1.0F), extent, pitch, branch(front.parent, as_type<uint>(int(stem)))};
+        const Branch trunk{along, across, ridged(across, pitch, 1.0F - taper), unresolved(across, pitch, pitch, 1.0F), extent, pitch, name};
         const Branch grown = fold(Steps<material_frost_orders - 1>(metal::max(orders, 1U) - 1U), trunk, [&](const uint step, const Branch parent) __attribute__((always_inline)) {
             const float2 lesser = metal::powr(float2(slimming, lowering), float(step + 1U));
             const float hand = metal::copysign(1.0F, parent.across.value);
@@ -150,7 +184,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         const Dual<2> cover = front.covered * ((1.0F - (1.0F - dusted) * (1.0F - feathered)) * (1.0F - held.surroundings.bared(rise.value)));
         return held.strewn(max(rise - held.surroundings.worn, 0.0F), crystal, cover, matter.porosity);
     };
-    return metal::min3(hours, growth.sites.spacing, growth.sites.speed) > 0.0F ? crystallized() : held;
+    return hours > 0.0F && growth.active() ? crystallized() : held;
 }
 
 // --- [DAMAGE]
