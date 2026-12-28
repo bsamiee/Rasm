@@ -180,12 +180,12 @@ auto spread_of(std::span<const Quadratic> edges) -> vector_area {
         const auto first = integrated(0, 1, [&](double t) {
             const auto at = place(t);
             const auto rate = edge.velocity(t);
-            return shading::Vector3{0.5 * (at.x * rate.y - at.y * rate.x), 0.5 * at.x * at.x * rate.y, -0.5 * at.y * at.y * rate.x};
+            return shading::Vector3{.x = 0.5 * (at.x * rate.y - at.y * rate.x), .y = 0.5 * at.x * at.x * rate.y, .z = -0.5 * at.y * at.y * rate.x};
         });
         const auto second = integrated(0, 1, [&](double t) {
             const auto at = place(t);
             const auto rate = edge.velocity(t);
-            return shading::Vector3{at.x * at.x * at.x * rate.y / 3, -at.y * at.y * at.y * rate.x / 3, 0.5 * at.x * at.x * at.y * rate.y};
+            return shading::Vector3{.x = at.x * at.x * at.x * rate.y / 3, .y = -at.y * at.y * at.y * rate.x / 3, .z = 0.5 * at.x * at.x * at.y * rate.y};
         });
         return std::pair{sum.first + first, sum.second + second};
     });

@@ -540,7 +540,7 @@ struct Block {
     std::span<const std::byte> bytes;
 
     explicit Block(const vector_block& header [[clang::lifetimebound]])
-        : bytes{data::outcomes::borrowed(static_cast<const std::byte*>(static_cast<const void*>(&header)), std::size_t{header.length} * vector_block_alignment)} {}
+        : bytes{data::outcomes::borrowed(std::as_bytes(std::span{&header, 1UZ}).data(), std::size_t{header.length} * vector_block_alignment)} {}
 
     auto header() const -> const vector_block& { return *static_cast<const vector_block*>(__builtin_assume_aligned(bytes.data(), alignof(vector_block))); }
 

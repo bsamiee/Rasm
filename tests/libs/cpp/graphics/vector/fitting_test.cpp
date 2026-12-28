@@ -9,6 +9,7 @@
 #include <span>
 #include <vector>
 
+#include "graphics/shading/vectors.h"
 #include "graphics/vector/paths.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -37,6 +38,6 @@ TEST_CASE("A circle drawn by hand takes the time people take for it", "[vector]"
     REQUIRE(size > 0U);
     std::vector<std::max_align_t> storage(size / sizeof(std::max_align_t) + 1U);
     REQUIRE(vector_paths_draw_by_hand(&circle, &hand, storage.data(), size, nullptr) == size);
-    const auto& drawn = *reinterpret_cast<const vector_paths*>(storage.data());
+    const auto& drawn = *static_cast<const vector_paths*>(__builtin_assume_aligned(storage.data(), alignof(vector_paths)));
     CHECK_THAT(std::span{drawn.samples, drawn.sample_count}.back().time, Catch::Matchers::WithinRel(seconds, 0.2));
 }

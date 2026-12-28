@@ -147,9 +147,9 @@ struct Box {
 };
 
 struct Projective {
-    shading::Vector3 across{1, 0, 0};
-    shading::Vector3 down{0, 1, 0};
-    shading::Vector3 origin{0, 0, 1};
+    shading::Vector3 across{.x = 1, .y = 0, .z = 0};
+    shading::Vector3 down{.x = 0, .y = 1, .z = 0};
+    shading::Vector3 origin{.x = 0, .y = 0, .z = 1};
 
     static auto of(const metal_packed_float3x2& matrix) -> Projective {
         return {.across = shading::Vector3::of(wide(matrix.rows[0]), 0), .down = shading::Vector3::of(wide(matrix.rows[1]), 0), .origin = shading::Vector3::of(wide(matrix.rows[2]), 1)};
@@ -171,7 +171,7 @@ struct Projective {
     auto determinant() const -> double { return across.dot(down.cross(origin)); }
 
     MEANING("Box around the places of a box, without end where some of it lies behind the eye") auto around(const Box& box) const -> Box {
-        const auto placed = [&](double x, double y) { return *this * shading::Vector3{x, y, 1}; };
+        const auto placed = [&](double x, double y) { return *this * shading::Vector3{.x = x, .y = y, .z = 1}; };
         const std::array corners{placed(box.low.x, box.low.y), placed(box.high.x, box.low.y), placed(box.low.x, box.high.y), placed(box.high.x, box.high.y)};
         const auto [nearest, farthest] = std::ranges::minmax(corners, {}, &shading::Vector3::z);
         const auto joined = [](const Box& held, const shading::Vector3& corner) static { return held.with(corner.xy() / corner.z); };
@@ -180,7 +180,7 @@ struct Projective {
 
     MEANING("Box around all that is placed in a box") auto before(const Box& placed) const -> Box {
         const std::array rows{down.cross(origin), origin.cross(across), across.cross(down)};
-        const auto column = [&](auto lane) { return shading::Vector3{rows[0].*lane, rows[1].*lane, rows[2].*lane}; };
+        const auto column = [&](auto lane) { return shading::Vector3{.x = rows[0].*lane, .y = rows[1].*lane, .z = rows[2].*lane}; };
         const Projective inverse{.across = column(&shading::Vector3::x), .down = column(&shading::Vector3::y), .origin = column(&shading::Vector3::z)};
         return inverse.around(placed);
     }
@@ -192,7 +192,7 @@ struct Projective {
     }
 
     MEANING("Place with its depth. One behind the eye moves to the nearest place before it") auto seen(simd_double2 at) const -> shading::Vector3 {
-        const shading::Vector3 depths{across.z, down.z, origin.z};
+        const shading::Vector3 depths{.x = across.z, .y = down.z, .z = origin.z};
         const auto steepness = simd_length_squared(depths.xy());
         const auto missing = 0x1p-12 * depths.length() - depths.dot(shading::Vector3::of(at, 1));
         return *this * shading::Vector3::of(missing > 0 && steepness > 0 ? at + depths.xy() * (missing / steepness) : at, 1);
