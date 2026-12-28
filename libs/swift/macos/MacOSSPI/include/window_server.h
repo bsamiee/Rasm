@@ -39,7 +39,9 @@ typedef enum [[clang::flag_enum, clang::enum_extensibility(open)]] sls_applicati
 
 typedef CF_CLOSED_ENUM(uint8_t, skylight_space_backend) { skylight_space_backend_native, skylight_space_backend_fallback, skylight_space_backend_preferred };
 typedef CF_CLOSED_ENUM(uint32_t, skylight_space_membership) { skylight_space_membership_adding = 0, skylight_space_membership_replacing = 0x7 };
+
 enum : uint32_t { skylight_space_desktop = 0, skylight_space_unmanaged = 3 };
+
 enum : uint32_t {
     skylight_space_scope_current = 1U << 0U,
     skylight_space_scope_other = 1U << 1U,
@@ -171,6 +173,7 @@ SPI_WEAK_SYMBOL(CGError,
 // --- [WINDOWS]
 
 CF_RETURNS_RETAINED static inline CFArrayRef _Nullable cg_window_list_create(CGWindowListOption option, CGWindowID relative_to) { return CGWindowListCreate(option, relative_to); }
+
 SPI_WEAK_SYMBOL(CGError, cgs_new_region_with_rect, CGSNewRegionWithRect, const CGRect* rect, cgs_region_ref _Nullable CF_RETURNS_RETAINED* region);
 SPI_WEAK_SYMBOL(CGError, sls_new_window, SLSNewWindow, int32_t connection, int32_t backing, float origin_x, float origin_y, cgs_region_ref region, CGWindowID* window);
 SPI_WEAK_SYMBOL(void, sls_release_window, SLSReleaseWindow, int32_t connection, CGWindowID window);

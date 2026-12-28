@@ -216,9 +216,7 @@ auto snapshot(NSObject* const _Nullable reply) -> Kind* _Nullable {
     return [reply isKindOfClass:[Kind class]] ? [static_cast<Kind*>(reply) copy] : nil;
 }
 
-auto bridge_numbers(const id<SLSWindowManagementResult> result) -> NSArray<NSNumber*>* _Nullable {
-    return [result respondsToSelector:@selector(numbers)] ? [result numbers] : nil;
-}
+auto bridge_numbers(const id<SLSWindowManagementResult> result) -> NSArray<NSNumber*>* _Nullable { return [result respondsToSelector:@selector(numbers)] ? [result numbers] : nil; }
 
 auto identifiers(NSObject* const _Nullable reply) -> NSArray<NSNumber*>* _Nullable {
     NSArray<NSNumber*>* const values = snapshot<NSArray<NSNumber*>>(reply);
@@ -240,7 +238,9 @@ struct Spaces {
 
     static auto status(std::invocable auto operation) -> CGError { return operation(); }
 
-    static auto status(std::invocable auto operation) -> CGError requires std::is_void_v<std::invoke_result_t<decltype(operation)>> {
+    static auto status(std::invocable auto operation) -> CGError
+        requires std::is_void_v<std::invoke_result_t<decltype(operation)>>
+    {
         operation();
         return kCGErrorSuccess;
     }
@@ -321,7 +321,8 @@ struct Spaces {
         return Spaces{.connection = connection, .backend = backend == skylight_space_backend_preferred ? available : backend}.submit(&SLSSpaceDestroy, operation, space);
     }
 
-    auto create(const std::uint32_t type, const pid_t dock, const CFDictionaryRef supplied, NSString* const _Nullable marker = nil, NSNumber* const _Nullable reuse = nil) const -> skylight_owned_space {
+    auto create(const std::uint32_t type, const pid_t dock, const CFDictionaryRef supplied, NSString* const _Nullable marker = nil, NSNumber* const _Nullable reuse = nil) const
+        -> skylight_owned_space {
         const bool unmanaged = type == skylight_space_unmanaged;
         const auto options = static_cast<std::uint32_t>(unmanaged);
         NSMutableDictionary* const values = [NSMutableDictionary dictionary];
@@ -360,7 +361,9 @@ enum class Space_use : std::uint8_t { managed, unmanaged, native, binding, parki
 
 auto creator(const std::int32_t connection, const Space_use use) -> std::optional<Spaces> {
     const auto [reads, writes] = with_bridge(connection, [](SLSWindowManagementFallbackBridge* bridge) {
-        return std::pair{[bridge respondsToSelector:@selector(performSynchronousBridgedWindowManagementOperation:)], [bridge respondsToSelector:@selector(performAsynchronousBridgedWindowManagementOperation:)]};
+        return std::pair {
+            [bridge respondsToSelector:@selector(performSynchronousBridgedWindowManagementOperation:)], [bridge respondsToSelector:@selector(performAsynchronousBridgedWindowManagementOperation:)]
+        };
     });
     const bool can_observe = &SLSCopySpaces != nullptr || (reads && SLS_SUPPORTS(CopySpaces, initWithOptions:));
     const bool can_configure = use == Space_use::managed || use == Space_use::native
@@ -387,8 +390,12 @@ extern "C" bool skylight_unmanaged_space_is_available(const std::int32_t connect
     return connection > 0 && contain(false, [&] { return creator(connection, Space_use::binding).has_value(); });
 }
 
-extern "C" CGError skylight_unmanaged_space_create(const std::int32_t connection, const std::int32_t level, const CFDictionaryRef values, const CFStringRef _Nullable recovery_name,
-    const bool requires_binding, skylight_owned_space* const out_space) noexcept {
+extern "C" CGError skylight_unmanaged_space_create(const std::int32_t connection,
+    const std::int32_t level,
+    const CFDictionaryRef values,
+    const CFStringRef _Nullable recovery_name,
+    const bool requires_binding,
+    skylight_owned_space* const out_space) noexcept {
     return contain(kCGErrorCannotComplete, [&] {
         const auto create = [&](const Spaces spaces) {
             NSString* const marker = [(__bridge NSString*)recovery_name copy];
@@ -418,7 +425,8 @@ extern "C" CGError skylight_managed_space_create(const std::int32_t connection, 
     });
 }
 
-extern "C" CGError skylight_native_space_create(const std::int32_t connection, const std::uint32_t type, const pid_t dock_pid, const CFDictionaryRef values, skylight_owned_space* const out_space) noexcept {
+extern "C" CGError skylight_native_space_create(
+    const std::int32_t connection, const std::uint32_t type, const pid_t dock_pid, const CFDictionaryRef values, skylight_owned_space* const out_space) noexcept {
     return contain(kCGErrorCannotComplete, [&] {
         const auto create = [&](const Spaces spaces) {
             *out_space = spaces.create(type, dock_pid, values, nil, @YES);

@@ -62,7 +62,7 @@ __attribute__((objc_runtime_visible))
 @end
 
 __attribute__((external_source_symbol(language = "Objective-C", defined_in = "QuartzCore")))
-@protocol CABackdropLayerDelegate <CALayerDelegate>
+@protocol CABackdropLayerDelegate<CALayerDelegate>
 @optional
 - (void)backdropLayer:(CABackdropLayer*)layer didChangeLuma:(double)luma;
 @end

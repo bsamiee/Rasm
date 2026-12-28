@@ -90,7 +90,7 @@ AX_HIERARCHY_KEYS(AX_HIERARCHY_DECLARE)
 CF_IMPLICIT_BRIDGING_DISABLED
 
 [[gnu::nothrow]] static inline bool ax_ui_element_hierarchy_is_available(void) {
-#define AX_HIERARCHY_PRESENT(name) && (&kAXUIElementCopyHierarchy##name##Key != nullptr && kAXUIElementCopyHierarchy##name##Key != nullptr)
+#define AX_HIERARCHY_PRESENT(name) &&(&kAXUIElementCopyHierarchy##name##Key != nullptr && kAXUIElementCopyHierarchy##name##Key != nullptr)
     return &ax_ui_element_copy_hierarchy != nullptr AX_HIERARCHY_KEYS(AX_HIERARCHY_PRESENT);
 #undef AX_HIERARCHY_PRESENT
 }
