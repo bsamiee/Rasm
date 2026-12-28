@@ -19,12 +19,14 @@ public sealed record Search(Seq<string> Terms) {
 
     public bool Matches(Seq<string> texts, CultureInfo culture) => Unanswered(texts, culture).Terms.IsEmpty;
 
-    public bool Matches<T>(Item<T> item, CultureInfo culture) where T : notnull
-        => Matches(item.Name.Cons(item.Note.ToSeq()) + item.Terms + item.Section.ToSeq(), culture);
+    public bool Matches<T>(Item<T> item, CultureInfo culture) where T : notnull => Matches(item.Index.Texts, culture);
 
     [Description("Words none of these texts holds, left for what stands inside them to answer")]
     public Search Unanswered(Seq<string> texts, CultureInfo culture)
         => new(Terms.Filter(term => !texts.Exists(text => Located(term, text, culture).IsSome)).Strict());
+
+    [Description("Words neither the name, the help nor the terms of a row holds, left for what stands inside it to answer")]
+    public Search Unanswered(Row row, CultureInfo culture) => Unanswered(row.Name.ToSeq() + row.Help.ToSeq() + row.Terms, culture);
 
     [Description("Every place a word stands in the text, from its start")]
     public Seq<System.Range> Ranges(string text, CultureInfo culture)

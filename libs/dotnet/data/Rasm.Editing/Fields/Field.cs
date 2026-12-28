@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing.Properties;
 
 namespace Rasm.Editing.Fields;
@@ -57,6 +58,16 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
     public Func<TState, T, bool> Holds { get; init; } = static (_, _) => true;
     public Func<TState, T, Item<T>> Face { get; init; } = Item.Named;
     public Option<Func<T, Key>> Identity { get; init; } = Item<T>.Identifier;
+
+    [Description("States what a list reads of every item, in place of making each face to read it there")]
+    public Option<Func<TState, T, IndexEntry>> Indexed { get; init; }
+
+    [Description("How well each item answers a search made elsewhere. Matched items come first, best first, whatever words were typed")]
+    public Option<Func<TState, T, Option<SearchMatch>>> Matched { get; init; }
+
+    [Description("Opens what a fact speaks of, once a person presses it")]
+    public Option<Func<TState, T, SearchFact, IO<Unit>>> Followed { get; init; }
+
     public Option<Field<TState>> Selected { get; init; }
     public Option<Command<TState>> Added { get; init; }
     public Option<Func<TState, T, float>> Weight { get; init; }
@@ -81,6 +92,12 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
             Holds = (outer, item) => scope.Read(outer).Exists(state => Holds(state, item)),
             Face = Faced(Face, scope),
             Identity = Identity,
+            Indexed = Indexed.Map<Func<TOuter, T, IndexEntry>>(read => (outer, item) => scope.Read(outer).Map(state => read(state, item)).Map(entry => entry with {
+                Texts = entry.Texts.Map(scope.Worded),
+                Section = entry.Section.Map(scope.Worded),
+            }).IfNone(static () => new IndexEntry([]))),
+            Matched = Matched.Map<Func<TOuter, T, Option<SearchMatch>>>(read => (outer, item) => scope.Read(outer).Bind(state => read(state, item))),
+            Followed = Followed.Map<Func<TOuter, T, SearchFact, IO<Unit>>>(follow => (outer, item, fact) => Owner(outer).Bind(state => follow(state, item, fact))),
             Weight = Weight.Map<Func<TOuter, T, float>>(weight => (outer, item) => scope.Read(outer).Map(state => weight(state, item)).IfNone(0f)),
             Hovered = Lift(Hovered),
             Activated = Lift(Activated),
