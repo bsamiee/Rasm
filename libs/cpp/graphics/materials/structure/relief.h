@@ -52,9 +52,12 @@ struct Ranking {
     auto met(const float order, const uint visit) const -> Ranking {
         const auto before = [&](const uint group) { return float4(group > 0U ? orders[group - 1U].w : -INFINITY, orders[group].xyz); };
         const auto earlier = [&](const uint group) { return uint4(group > 0U ? visits[group - 1U].w : 0U, visits[group].xyz); };
-        return {collected<groups>([&](const uint group) { return metal::select(metal::max(before(group), order), orders[group], orders[group] <= order); }), collected<groups>([&](const uint group) {
-                    return metal::select(metal::select(uint4(visit), earlier(group), before(group) > order), visits[group], orders[group] <= order);
-                })};
+        const auto ordered = collected<groups>([&](const uint group) { return metal::select(metal::max(before(group), order), orders[group], orders[group] <= order); });
+        const auto visited = collected<groups>([&](const uint group) {
+            const uint4 moved = metal::select(uint4(visit), earlier(group), before(group) > order);
+            return metal::select(moved, visits[group], orders[group] <= order);
+        });
+        return {ordered, visited};
     }
 };
 
