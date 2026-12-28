@@ -52,18 +52,18 @@ typedef struct Print_ink {
 // --- [LAMPS]
 
 typedef struct Viewing_lamp {
-    metal_sampled_spectrum power MEANING("Relative spectral power of the lamp the sheet hangs under, with its ultraviolet where measured. Left out for daylight of 6504 K");
+    lamp_emitter emitter MEANING("Lamp the sheet hangs under, with its ultraviolet where measured. Daylight of 6504 K where left out");
     float adaptation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the lamp's own color that eyes take for white") USUAL(0.6F, 1.0F);
 } Viewing_lamp;
 
-static_assert(sizeof(Ink_fluorescence) == 148U && sizeof(Ink_metal) == 36U && sizeof(Viewing_lamp) == 76U);
+static_assert(sizeof(Ink_fluorescence) == 148U && sizeof(Ink_metal) == 36U && sizeof(Viewing_lamp) == 84U);
 static_assert(sizeof(Print_ink) == 356U && alignof(Print_ink) == 4U && __builtin_offsetof(Print_ink, density) == 144U && __builtin_offsetof(Print_ink, fluorescence) == 164U);
 
 // --- [TABLES]
 
-typedef enum Plate_limit { plate_limit_count MEANING("Most plates of one job, as many colorants as one DeviceN separation holds") = 32U } Plate_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Plate_limit { plate_limit_count MEANING("Most plates of one job, as many colorants as one DeviceN separation holds") = 32U } Plate_limit;
 
-typedef enum Ink_table {
+typedef enum __attribute__((enum_extensibility(closed))) Ink_table {
     ink_table_passed MEANING("Light one crossing of a full film passes, two columns of four bands"),
     ink_table_reflected MEANING("Light a full film turns back, two columns of four bands") = 2U,
     ink_table_facing MEANING("Color of flakes and foil seen head on, then the darkness of a solid") = 4U,
@@ -399,7 +399,7 @@ struct Lamp_response {
             return laid.x > 0.0F ? glowing() : held;
         };
         const auto seen = [&] { return fold(Steps<plate_limit_count>(count), Emitted{1.0F, lit(0U, reflected).rgb}, over).color; };
-        return metal::max(metal::is_null_texture(table) ? reflected.color() : seen(), 0.0F);
+        return metal::is_null_texture(table) ? reflected.color() : seen();
     }
 };
 
