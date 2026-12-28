@@ -36,7 +36,7 @@ struct Diffraction_aperture {
         const uint blades = metal::min(uint(metal::max(star.iris.blades, 3)), uint(iris_most_blades));
         const auto curved_segments_per_blade = [&] {
             const float2 corner = 0.5F * float2(horizontal_scale, 1.0F) * extent;
-            const float phase = airy_zero * star.iris.circumradius * metal::length(corner) / imaging_diffraction_narrowest(star.radius, star.dispersion);
+            const float phase = airy_zero * star.iris.circumradius * metal::length(corner) / imaging_diffraction_narrowest(star);
             return uint(metal::clamp(metal::ceil(M_PI_F * metal::sqrt(phase) / float(blades)), 1.0F, float(uint(iris_most_blades) / blades)));
         };
         const uint count = boundary.sector == 0.0F ? 0U : blades * (star.iris.roundness != 0.0F ? curved_segments_per_blade() : 1U);
@@ -67,23 +67,28 @@ struct Diffraction_aperture {
 
 template <typename Power>
 [[gnu::always_inline]] inline auto diffracted_energy(const imaging_diffraction star, const float2 offset, const Power power) -> float3 {
-    const metal_spectral_quadrature range = visible_light;
-    const float scale = airy_zero / star.radius;
-    const auto monochrome = [&] {
-        const float4 steps = (0.5F * metal::rsqrt(3.0F)) * float4(-1.0F, 1.0F, -1.0F, 1.0F);
-        return float3(metal::dot(power(float4(scale), metal::float2x4(offset.x + steps, offset.y + steps.xxyy)), float4(0.25F)));
+    const Steps<uint(imaging_diffraction_sample_limit)> rounds(metal::max(star.samples, 1U));
+    const uint wavelengths = metal::clamp(4U * rounds.count, uint(metal_spectral_visible_wavelengths), uint(metal_spectral_most_wavelengths));
+    const Sample_sequence places = sample_sequence(uint2(0U), 0U, 0U, metal::max(4U * rounds.count, wavelengths));
+    const auto landed = [&](const uint4 index, const float4 length) {
+        const auto subpixel_position = [&](const int lane) { return offset + places(index[lane]).square - 0.5F; };
+        return power(airy_zero / (star.radius * metal::mix(float4(1.0F), length / airy_wavelength, star.dispersion)),
+            metal::transpose(metal::float4x2(subpixel_position(0), subpixel_position(1), subpixel_position(2), subpixel_position(3))));
     };
-    const auto spectral = [&] {
-        const Sample_sequence places = sample_sequence(uint2(0U), 0U, 0U, range.count);
-        const auto light = [&](const Wavelengths at) {
-            const uint4 index = uint4(metal::max((at.length - range.shortest) / at.spacing, 0.0F));
-            const auto subpixel_position = [&](const int lane) { return offset + places(index[lane]).square - 0.5F; };
-            const float4 frequency = scale / metal::mix(float4(1.0F), at.length / airy_wavelength, star.dispersion);
-            return power(frequency, metal::transpose(metal::float4x2(subpixel_position(0), subpixel_position(1), subpixel_position(2), subpixel_position(3))));
-        };
+    const auto banded = [&](const float middle) {
+        return fold(rounds, 0.0F, [&](const uint round, const float held) {
+            const uint4 index = 4U * round + uint4(0U, 1U, 2U, 3U);
+            const float4 spread = lanes_of<4, float>([&](const int lane) { return places(index[lane], 1U).square.x; });
+            return held + metal::dot(landed(index, middle * (1.0F + star.bandwidth * (spread - 0.5F))), float4(0.25F));
+        }) / float(rounds.count);
+    };
+    const auto daylight = [&] {
+        const metal_spectral_quadrature range = with<&metal_spectral_quadrature::count>(metal_spectral_quadrature(visible_light), wavelengths);
+        const auto light = [&](const Wavelengths at) { return landed(uint4(metal::max((at.length - range.shortest) / at.spacing, 0.0F)), at.length); };
         return observed(range, illuminant_d65, light).reflectance(star.gamut);
     };
-    return star.dispersion == 0.0F ? monochrome() : spectral();
+    const float3 bands(star.bands);
+    return bands.x > 0.0F ? float3(banded(bands.x), banded(bands.y), banded(bands.z)) : star.dispersion == 0.0F ? float3(banded(airy_wavelength)) : daylight();
 }
 
 [[gnu::always_inline]] inline auto star_of_blades(const imaging_diffraction star, const float2 offset, const Diffraction_aperture pupil, const threadgroup Aperture_edge* edges) -> float3 {
@@ -116,8 +121,20 @@ template <typename Power>
         };
         return pupil.count == 0U ? disk() : (pupil.symmetry_order == 2U ? symmetric_contour() : asymmetric_contour()) * safe_div(float4(1.0F), across * across + down * down);
     };
-    const float area = iris_area(star.iris);
     const float obstruction = metal::saturate(star.iris.obstruction);
+    const auto vaned = [&](const float4 across, const float4 down) {
+        return fold(Steps<uint(lens_vane_limit)>(star.glass.vanes), Phasor(), [&](const uint index, const Phasor held) {
+            const float angle = math_tau * float(index) / float(star.glass.vanes) - star.glass.vane_turn;
+            const float2 axis = bearing(angle);
+            const float rim = pupil.boundary(angle);
+            const float half_length = 0.5F * (1.0F - obstruction) * rim;
+            const float4 along = axis.x * across + axis.y * down;
+            const float4 beside = axis.x * down - axis.y * across;
+            const float4 blocked = 4.0F * half_length * star.glass.vane_width * sinc(M_1_PI_F * half_length * along) * sinc(M_1_PI_F * star.glass.vane_width * beside);
+            return held + Phasor::turned(along * (-0.5F * (1.0F + obstruction) * rim / math_tau)) * blocked;
+        });
+    };
+    const float area = iris_area(star.iris) - pupil.horizontal_scale * vaned(float4(0.0F), float4(0.0F)).real.x;
     const bool center = metal::all(offset == 0.0F);
     const auto airy_pixel_energy = [&](const float frequency) {
         const float2 sides = 0.5F * frequency * pupil.boundary.scale * float2(pupil.horizontal_scale, 1.0F);
@@ -133,11 +150,12 @@ template <typename Power>
         const float4 across = frequency * axes[0];
         const float4 down = frequency * axes[1];
         const Phasor whole = amplitude(across, down);
-        const Phasor open = obstruction > 0.0F ? whole - amplitude(obstruction * across, obstruction * down) * (obstruction * obstruction) : whole;
+        const Phasor ring = obstruction > 0.0F ? whole - amplitude(obstruction * across, obstruction * down) * (obstruction * obstruction) : whole;
+        const Phasor open = star.glass.vanes > 0U ? ring - vaned(pupil.horizontal_scale * across, down) * pupil.horizontal_scale : ring;
         const float4 energy = metal::select(open.power(), float4(area * area), across * across + down * down < metal::sqrt(FLT_EPSILON));
         return energy * frequency * frequency / (math_tau * math_tau * area);
     };
-    const bool whole_pixel = center && pupil.count == 0U && obstruction == 0.0F && airy_zero / star.radius * pupil.boundary.scale > 1.0F;
+    const bool whole_pixel = center && pupil.count == 0U && obstruction == 0.0F && star.glass.vanes == 0U && airy_zero / star.radius * pupil.boundary.scale > 1.0F;
     const auto power = [&](const float4 frequency, const metal::float2x4 axes) {
         return whole_pixel ? float4(airy_pixel_energy(frequency.x), airy_pixel_energy(frequency.y), airy_pixel_energy(frequency.z), airy_pixel_energy(frequency.w)) : wave_power(frequency, axes);
     };
@@ -146,7 +164,7 @@ template <typename Power>
 
 [[gnu::always_inline]] inline auto star_of_waves(const imaging_diffraction star, const float2 offset, const metal::texture2d<float, metal::access::sample> waves, const uint2 extent) -> float3 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
-    const float narrowest = airy_zero / imaging_diffraction_narrowest(star.radius, star.dispersion);
+    const float narrowest = airy_zero / imaging_diffraction_narrowest(star);
     const float side = 2.0F * star.iris.circumradius / math_tau;
     const float2 middle = float2(extent / 2U) + 0.5F;
     const auto power = [&](const float4 frequency, const metal::float2x4 axes) {
@@ -185,7 +203,7 @@ template <typename Power>
     const uint2 at = grid_position();
     const uint count = waves.get_width();
     const float texel = 2.0F * record.iris.circumradius / (axis.squeeze * float(count));
-    const float turns = airy_zero / (math_tau * imaging_diffraction_narrowest(record.radius, record.dispersion)) * texel * axis.spacing * (float(at.x) - axis.middle);
+    const float turns = airy_zero / (math_tau * imaging_diffraction_narrowest(record)) * texel * axis.spacing * (float(at.x) - axis.middle);
     const float3 sum = fold(Steps<uint(imaging_diffraction_pupil_limit)>(count), float3(0.0F), [&](const uint index, const float3 held) {
         const float4 wave = waves.read(uint2(index, at.y));
         const float turn = turns * (float(index) + 0.5F - 0.5F * float(count));

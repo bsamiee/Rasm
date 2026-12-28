@@ -46,7 +46,7 @@ auto sampled(const imaging_diffraction& diffraction, const scheduling_request& r
     constexpr float least = 256.0F;
     constexpr float samples_per_wave = 12.0F;
     constexpr float finest = 8.0F;
-    const auto narrowest = imaging_diffraction_narrowest(diffraction.radius, diffraction.dispersion);
+    const auto narrowest = imaging_diffraction_narrowest(diffraction);
     const auto turns = airy_zero * diffraction.iris.circumradius / (std::numbers::pi_v<float> * narrowest);
     const auto width = static_cast<float>(request.width) / diffraction.iris.squeeze;
     const auto height = static_cast<float>(request.height);
@@ -83,15 +83,19 @@ auto transformed(Plan& plan, const imaging_diffraction& diffraction, Resource wa
 
 auto planned(imaging_diffraction diffraction, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     diffraction.iris = opened(diffraction.iris);
+    const auto& bands = diffraction.bands;
+    auto beside = diffraction.glass;
+    beside.vanes = 0U;
     return every(within("width", request.width, 1.0, widest_texture),
         within("height", request.height, 1.0, widest_texture),
         within("radius", diffraction.radius, least_normal, greatest_finite),
         within("dispersion", diffraction.dispersion, 0.0, 1.0),
+        within("bands", std::min({bands.x, bands.y, bands.z}), std::max({bands.x, bands.y, bands.z}) > 0.0F ? least_normal : 0.0, greatest_finite),
         within("iris.squeeze", diffraction.iris.squeeze, least_normal, greatest_finite))
         .transform([&] {
             Plan plan{request, imaging_diffraction_role_picture};
             const auto picture = plan.supplied(imaging_diffraction_role_aperture, plane(scheduling_format_any, 0U, 0U));
-            const bool drawn = picture != Resource::none || plan.holds(imaging_diffraction_role_pupil) || plan.wants(imaging_diffraction_role_pupil) || !lens_glass_clear(diffraction.glass);
+            const bool drawn = picture != Resource::none || plan.holds(imaging_diffraction_role_pupil) || plan.wants(imaging_diffraction_role_pupil) || !lens_glass_clear(beside);
             const auto sampling = sampled(diffraction, request);
             const auto pupil = drawn ? prepared_pupil(plan, diffraction, sampling, picture) : Resource::none;
             const auto waves = [&] {

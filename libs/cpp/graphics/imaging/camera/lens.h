@@ -11,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { lens_face_limit = 24, lens_opening_side = 64, lens_opening_group = 32 };
+enum { lens_face_limit = 24, lens_vane_limit = 12, lens_opening_side = 64, lens_opening_group = 32 };
 
 #ifdef __METAL_VERSION__
 constexpr constant float caustic_aberration = -0.3F;
@@ -56,6 +56,9 @@ typedef struct Lens_glass {
     float closed PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its size the opening loses during the exposure, 0 for blades that stay");
     float dust PARAMETER(parameter_unit_one, 0.0F, 0.75F, "Share of the opening that dust covers") USUAL(0.0F, 0.2F);
     float speck PARAMETER(parameter_unit_one, 0.02F, 1.0F, "Radius of a grain of dust over that of the opening") USUAL(0.03F, 0.2F);
+    uint32_t vanes PARAMETER(parameter_unit_one, 0, lens_vane_limit, "Vanes that hold a mirror in the middle, evenly turned. Each draws two spikes at a right angle to it");
+    float vane_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Width of a vane over that of the opening") USUAL(0.0F, 0.03F);
+    float vane_turn PARAMETER(parameter_unit_radian, -6.2831853F, 6.2831853F, "Turn of the first vane from the right, the way the opening turns");
     metal_seed_parameters seed;
 } Lens_glass;
 
@@ -90,10 +93,10 @@ typedef struct Lens_prescription {
 
 static_assert(sizeof(Lens_focus) == 28U && alignof(Lens_focus) == 4U);
 static_assert(sizeof(Lens_pupil) == 60U && alignof(Lens_pupil) == 4U);
-static_assert(sizeof(Lens_glass) == 36U && alignof(Lens_glass) == 4U);
-static_assert(sizeof(Lens) == 228U && alignof(Lens) == 4U);
+static_assert(sizeof(Lens_glass) == 48U && alignof(Lens_glass) == 4U);
+static_assert(sizeof(Lens) == 240U && alignof(Lens) == 4U);
 static_assert(sizeof(Lens_face) == 40U && alignof(Lens_face) == 4U && sizeof(Lens_prescription) == 964U);
-static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, glass) == 160U && __builtin_offsetof(Lens, exposure) == 196U
+static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, glass) == 160U && __builtin_offsetof(Lens, exposure) == 208U
               && __builtin_offsetof(Lens_face, blades) == 36U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -145,7 +148,7 @@ static inline float lens_exposed(const Lens lens) {
     return received / imaging_white_exposure(lens.exposure.sensitivity);
 }
 
-static inline bool lens_glass_clear(const Lens_glass glass) { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closed == 0.0F && glass.dust == 0.0F; }
+static inline bool lens_glass_clear(const Lens_glass glass) { return glass.ring_depth == 0.0F && glass.density == 0.0F && glass.closed == 0.0F && glass.dust == 0.0F && glass.vanes == 0U; }
 
 static inline float lens_reach(const Lens_pupil pupil) {
     const float bent = 1.0F + 3.0F * __builtin_fabsf(pupil.coma) + __builtin_fabsf(pupil.astigmatism);
@@ -248,11 +251,20 @@ static inline auto dust_cover(const Lens_glass glass, const float2 point, const 
     });
 }
 
+static inline auto vane_cover(const Lens_glass glass, const float2 point, const float width) -> float {
+    const float sector = math_tau / float(glass.vanes);
+    const float angle = metal::precise::atan2(point.y, point.x) + glass.vane_turn;
+    const float2 apart = metal::length(point) * bearing(angle - sector * metal::rint(angle / sector));
+    const float beside = apart.x > 0.0F ? metal::abs(apart.y) : metal::length(apart);
+    return metal::min(metal::saturate((glass.vane_width - beside) / width + 0.5F), 2.0F * glass.vane_width / width);
+}
+
 static inline auto glass_passed(const Lens_glass glass, const float2 point, const float rim, const float width) -> float {
     const float height = metal::length(point);
     const float ringed = 1.0F + glass.ring_depth * sinc(glass.rings * width) * metal::cospi(2.0F * glass.rings * height);
     const float held = glass.closed > 0.0F ? metal::saturate((1.0F - rim) / glass.closed) : 1.0F;
-    return ringed * metal::exp10(-glass.density * height * height) * held * (glass.dust > 0.0F ? 1.0F - dust_cover(glass, point, width) : 1.0F);
+    const float beside = (glass.dust > 0.0F ? 1.0F - dust_cover(glass, point, width) : 1.0F) * (glass.vanes > 0U ? 1.0F - vane_cover(glass, point, width) : 1.0F);
+    return ringed * metal::exp10(-glass.density * height * height) * held * beside;
 }
 
 static inline auto opening_light(const metal::texture2d<float, metal::access::read> hung, const Lens_glass glass, const float circumradius, const float2 point, const float rim, const float width)

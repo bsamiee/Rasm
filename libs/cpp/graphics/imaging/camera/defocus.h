@@ -71,7 +71,7 @@ typedef struct imaging_defocus_shapes {
     uint32_t rows;
 } imaging_defocus_shapes;
 
-static_assert(sizeof(imaging_defocus) == 288U && alignof(imaging_defocus) == 4U && __builtin_offsetof(imaging_defocus, zone) == 228U && __builtin_offsetof(imaging_defocus, radius) == 260U);
+static_assert(sizeof(imaging_defocus) == 300U && alignof(imaging_defocus) == 4U && __builtin_offsetof(imaging_defocus, zone) == 240U && __builtin_offsetof(imaging_defocus, radius) == 272U);
 static_assert(sizeof(imaging_defocus_level) == 36U && alignof(imaging_defocus_level) == 4U);
 static_assert(sizeof(imaging_defocus_shapes) == 32U && alignof(imaging_defocus_shapes) == 4U && __builtin_offsetof(imaging_defocus_shapes, columns) == 24U);
 

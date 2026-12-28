@@ -164,9 +164,9 @@ typedef struct SUBJECT(light) imaging_shafts {
 static_assert(sizeof(Anchor_parameters) == 164U && alignof(Anchor_parameters) == 4U && sizeof(imaging_lamp) == 184U && alignof(imaging_lamp) == 4U);
 static_assert(
     sizeof(imaging_flare_answer) == 40U && sizeof(imaging_flare_ramp) == 12U && sizeof(imaging_flare_color) == 16U && sizeof(imaging_flare_element) == 172U && alignof(imaging_flare_element) == 4U);
-static_assert(sizeof(imaging_flare) == 364U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
+static_assert(sizeof(imaging_flare) == 376U && alignof(imaging_flare) == 4U && sizeof(imaging_ghost_copies) == 28U && sizeof(imaging_shafts) == 220U && alignof(imaging_shafts) == 4U);
 static_assert(__builtin_offsetof(Anchor_parameters, target) == 136U && __builtin_offsetof(Anchor_parameters, projected) == 160U);
-static_assert(__builtin_offsetof(imaging_flare, dust) == 228U && __builtin_offsetof(imaging_flare, reflected) == 356U);
+static_assert(__builtin_offsetof(imaging_flare, dust) == 240U && __builtin_offsetof(imaging_flare, reflected) == 368U);
 static_assert(__builtin_offsetof(imaging_flare_element, first) == 32U && __builtin_offsetof(imaging_flare_element, answer) == 132U);
 static_assert(__builtin_offsetof(imaging_shafts, reach) == 184U && __builtin_offsetof(imaging_shafts, seed) == 208U);
 
