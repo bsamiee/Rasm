@@ -29,7 +29,7 @@ finished() {
     exit
 }
 
-within() { find "${packages[@]}" -type d -exec test -e '{}/CMakeCache.txt' ';' -prune -o -type f -name "$1" -print; }
+within() { find "${packages[@]}" -type d \( -name host -o -exec test -e '{}/CMakeCache.txt' ';' \) -prune -o -type f -name "$1" -print; }
 
 # --- [DECLARATIONS] ---------------------------------------------------------------------
 
