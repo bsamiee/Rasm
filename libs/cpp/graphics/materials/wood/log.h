@@ -83,6 +83,8 @@ typedef struct material_log_anatomy {
     float plugged PARAMETER(parameter_unit_one, 0.0F, 0.6F, "Share of its length those plugs close");
     material_rays broad_rays;
     material_rays fine_rays;
+    float chatoyance PARAMETER(parameter_unit_one, 0.0F, 4.0F, "How far the highlight of its fibers follows their tilt over how far it does in the mean wood, less in the denser wood of a year")
+        USUAL(0.5F, 1.8F);
     float ray_tone PARAMETER(parameter_unit_one, -0.9F, 4.0F, "Change of the light ray tissue absorbs from the wood around it, paler below 0") USUAL(-0.5F, 1.0F);
     float radial_shrinkage PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Width lost across the rings from green to ovendry") USUAL(0.02F, 0.06F);
     float tangential_shrinkage PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Width lost along the rings from green to ovendry") USUAL(0.04F, 0.12F);
@@ -1052,7 +1054,8 @@ inline auto material_log_stain::reached(const Grain_point at, const float radius
             solid,
             pore)
             .raised((year.late - year.share) * fibers.swelling - hollow + mix(fibers.spread(at, axis, 1.0F - solid.value), Dual<2>(), pore.share));
-    const Surface_state turned = planed.with<&Surface_state::height>(planed.height + fibers.tilted(at, axis, normal.value()) * (1.0F - pore.share.value));
+    const float flash = wood.chatoyance * (1.0F - fibrous.value) / (1.0F - usual / wall_density) * (1.0F - core.value) * (1.0F - pore.share.value);
+    const Surface_state turned = planed.with<&Surface_state::height>(planed.height + fibers.tilted(at, axis, normal.value()) * flash);
     return {dried(bark_thickness > 0.0F ? barked(turned) : turned, cut), straight, pore, solid};
 }
 
