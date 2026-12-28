@@ -78,9 +78,6 @@ static_assert(sizeof(Stripes) == 120U && alignof(Stripes) == 4U && __builtin_off
 #ifndef __METAL_VERSION__
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wold-style-cast"
-
 MEANING("Texels of the solved pictures from row to row, where rows crowd at most so many times closer than their spacing") static inline float imaging_stripes_texels(const float closest) {
     return closest > 1.6F ? 2.5F * closest : 4.0F;
 }
@@ -88,17 +85,15 @@ MEANING("Texels of the solved pictures from row to row, where rows crowd at most
 MEANING("Texels a side of the solved pictures takes for a spacing in pixels, more than the picture has where its rows lie closer than those texels, and no more than a picture can "
         "have") static inline uint32_t
 imaging_stripes_side(const uint32_t side, const float spacing, const float closest) {
-    const float scaled = __builtin_ceilf(imaging_stripes_texels(closest) / spacing * (float)side);
+    const float scaled = __builtin_ceilf(imaging_stripes_texels(closest) / spacing * STATIC_CAST(float, side));
     const uint32_t most = side > stripes_most_texels ? side : stripes_most_texels;
-    return scaled < 1.0F ? 1U : scaled < (float)most ? (uint32_t)scaled : most;
+    return scaled < 1.0F ? 1U : scaled < STATIC_CAST(float, most) ? STATIC_CAST(uint32_t, scaled) : most;
 }
 
 MEANING("Times closer than their spacing the rows crowd in the darkest places") static inline float imaging_stripes_crowded(const Stripes rows) {
     const float closer = __builtin_powf(rows.middle, -rows.crowding.x);
     return closer < 1.0F ? 1.0F : closer > rows.reach ? rows.reach : closer;
 }
-
-#pragma clang diagnostic pop
 
 [[gnu::nothrow]] size_t imaging_stripes_plan(const Stripes* _Nonnull rows, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
