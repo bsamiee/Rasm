@@ -243,7 +243,7 @@ internal sealed record KeyChoice(Interaction.Choose Choose, HitTarget Aim) {
                 select new Reply([removing.Write(EditPhase.Commit, removing.Value.IfNone(held.This.Choose.Keys).Filter(item => !deleting.Contains(item)))], None),
             copy: static held =>
                 from lift in held.This.Lift
-                let selected = held.This.Choose.Keys.Filter(held.This.Choose.Current.Holds).Strict()
+                let selected = held.This.Choose.Keys.Filter(toHashSet(held.This.Choose.Current.Ordered).Contains).Strict()
                 let keys = selected.IsEmpty ? held.This.Hit.Map(static hit => hit.Key).ToSeq() : selected
                 where !keys.IsEmpty
                 select Interaction.Carried(lift(keys)),
@@ -311,7 +311,7 @@ internal sealed record KeyChoice(Interaction.Choose Choose, HitTarget Aim) {
             ? clicked ? start.Changed(SelectionChange.Toggle, hit) : start
             : start.Pressed(Choose.Keys, hit, modifiers, clicked);
 
-    private Seq<Key> Moving(Selection chosen, Key key) => !Choose.Toggles && chosen.Holds(key) ? Choose.Keys.Filter(chosen.Holds) : [key];
+    private Seq<Key> Moving(Selection chosen, Key key) => !Choose.Toggles && chosen.Holds(key) ? Choose.Keys.Filter(toHashSet(chosen.Ordered).Contains) : [key];
 
     private Option<Seq<Key>> Placed(Seq<Key> order, Seq<Key> moving, Key target)
         => from place in Choose.Keys.Position(target)

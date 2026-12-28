@@ -73,7 +73,7 @@ internal sealed record GripDrag<T>(Interaction.Drag<T> Drag, T Current, HitTarge
     }
 
     private Seq<Key> Removable
-        => Drag.Grips.Read(Current).Map(static grip => grip.Key).Filter(Drag.Selected.Holds) switch {
+        => Drag.Grips.Read(Current).Map(static grip => grip.Key).Filter(toHashSet(Drag.Selected.Ordered).Contains) switch {
             { IsEmpty: true } => Aimed.Map(static grip => grip.Key).ToSeq(),
             var chosen => chosen,
         };

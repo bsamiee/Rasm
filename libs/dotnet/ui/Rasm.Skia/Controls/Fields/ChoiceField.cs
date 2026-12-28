@@ -107,10 +107,17 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
     public Option<Key> Hover { get; init; }
 
     public override View Build(BuildContext context) {
-        Bound held = Value switch { Bound<T> one => one, Bound<HashSet<T>> set => set, Bound<Seq<T>> list => list };
+        bool typed = Kind == Some(ControlKind.Text) || Kind == Some(ControlKind.Tokens);
+        return Value switch {
+            Bound<T> one => Presented(context, one, typed),
+            Bound<HashSet<T>> set => typed ? Tokens(set.Focused(static held => Some(toSeq(held)), static (_, listed) => toHashSet(listed)), context) : Presented(context, set),
+            Bound<Seq<T>> list => typed || (Kind.IsNone && Arrangement.IsNone) ? Tokens(list, context) : Presented(context, list),
+        };
+    }
+
+    private View Presented(BuildContext context, Bound held, bool typed = false) {
         CultureInfo culture = held.Formatted(context.Format).Culture;
         bool multiple = Value is not Bound<T>;
-        bool typed = Kind == Some(ControlKind.Text) || Kind == Some(ControlKind.Tokens) || (Value is Bound<Seq<T>> && Kind.IsNone && Arrangement.IsNone);
         Choices<T> stated = Choices<T>.Of(held, Offered.IfNone(() => Value is Bound<T> single ? Choices<T>.Offered(single) : Choices<T>.Stated),
             Face, culture, Identity);
         Seq<Key> keys = stated.Keys;
@@ -119,8 +126,10 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             Bound<HashSet<T>> set => set.Focused(values => Some<Selection>(new Selection.Many(toSeq(values).Choose(stated.KeyOf).Distinct())),
                 (values, chosen) => values.Filter(value => stated.KeyOf(value).IsNone).Union(chosen.Ordered.Choose(stated.Find))),
             Bound<Seq<T>> list => list.Focused(values => Some<Selection>(new Selection.Many(values.Choose(stated.KeyOf).Distinct())), (values, chosen) => {
-                HashSet<Key> before = toHashSet(values.Choose(stated.KeyOf));
-                return values.Filter(value => stated.KeyOf(value).ForAll(chosen.Holds)) + chosen.Ordered.Filter(key => !before.Contains(key)).Choose(stated.Find);
+                Seq<(T Value, Option<Key> Key)> keyed = values.Map(value => (value, stated.KeyOf(value))).Strict();
+                HashSet<Key> before = toHashSet(keyed.Choose(static item => item.Key));
+                HashSet<Key> kept = toHashSet(chosen.Ordered);
+                return keyed.Filter(item => item.Key.ForAll(kept.Contains)).Map(static item => item.Value) + chosen.Ordered.Filter(key => !before.Contains(key)).Choose(stated.Find);
             }),
         };
         Interaction.Choose choose = new(keys, selection) {
@@ -136,8 +145,11 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
             Hover = Hover,
             Hovered = choose.Hovered.Map<Func<Option<T>, IO<Unit>>>(hover => value => hover(value.Bind(stated.KeyOf))),
         };
-        HashSet<Key> selected = toHashSet(Selection.Of(selection).Ordered);
-        return typed ? Typed()
+        return typed && Value is Bound<T> field ? TextField.Projected(field, value => choices.Face(value).Name, (_, input) => choices.Resolved(input), previews: false) with {
+            Icon = field.Value.Bind(value => choices.Face(value).Icon),
+            Placeholder = Placeholder,
+            Opens = choices.Listing(field.Value, value => field.Write(EditPhase.Commit, value)),
+        }
             : Kind.Match(
                 Some: kind => kind.SwitchPartially(
                     (Collapsed: (Func<View>)Collapsed, Menu: (Func<View>)Menu, Radial: (Func<View>)Radial, Linear: (Func<PhysicalAxis, View>)Linear),
@@ -170,6 +182,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         View Collapsed() => new Fitted(Linear(PhysicalAxis.Horizontal), Menu()) { Along = PhysicalAxis.Horizontal };
 
         View Menu() {
+            HashSet<Key> selected = toHashSet(Selection.Of(selection).Ordered);
             Seq<Item<T>> picked = held.Mixed ? [] : choices.Rows.Filter(row => selected.Contains(row.Key)).Map(row => choices.Face(row.Item)).Strict();
             Option<string> summary = picked.IsEmpty ? None : Some(context.Format.Listed(picked.Map(static item => item.Name)));
             View face = picked is [var only] ? Choices<T>.Drawn(only)
@@ -189,43 +202,31 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                 ? choices.Picking(find, one.Value, value => one.Write(EditPhase.Commit, value) >> query.Map(static asked => asked.Write(EditPhase.Commit, "")).IfNone(unitIO))
                 : Changing(new Arrangement.List(), find)) with { Query = query };
         }
-
-        View Typed()
-            => Value switch {
-                Bound<T> one => TextField.Projected(one, value => choices.Face(value).Name, (_, typed) => choices.Resolved(typed), previews: false) with {
-                    Icon = one.Value.Bind(value => choices.Face(value).Icon),
-                    Placeholder = Placeholder,
-                    Opens = choices.Listing(one.Value, value => one.Write(EditPhase.Commit, value)),
-                },
-                Bound<HashSet<T>> set => Tokens(set.Focused(static held => Some(toSeq(held)), static (_, listed) => toHashSet(listed)), culture),
-                Bound<Seq<T>> list => Tokens(list, culture),
-            };
     }
 
     // --- [TOKENS]
 
-    private View Tokens(Bound<Seq<T>> value, CultureInfo culture) {
+    private View Tokens(Bound<Seq<T>> value, BuildContext context) {
+        CultureInfo culture = value.Formatted(context.Format).Culture;
         Func<T, Key> identify = (Identity || Item.Identifier<T>()).IfNone(static () => static item => Item.KeyOf(item));
-        Seq<(Key Key, T Item)> Counted(Seq<T> held) => held.Fold((Counts: HashMap<Key, uint>(), Tokens: Seq<(Key, T)>()), (state, item) => {
+        (HashMap<Key, uint> Counts, Seq<(Key Key, T Item)> Tokens) Counted(Seq<T> held) => held.Fold((Counts: HashMap<Key, uint>(), Tokens: Seq<(Key, T)>()), (state, item) => {
             Key identity = identify(item);
             uint count = state.Counts.Find(identity).IfNone(0u);
             return (state.Counts.AddOrUpdate(identity, count + 1u), state.Tokens.Add((new Key.Ordinal(count).Under(identity), item)));
-        }).Tokens;
-        Seq<T> items = value.Value.IfNone([]);
-        Seq<(Key Key, T Item)> tokens = Counted(items).Strict();
+        });
+        (HashMap<Key, uint> counts, Seq<(Key Key, T Item)> tokens) = Counted(value.Value.IfNone([]));
         Seq<Key> keys = tokens.Map(static token => token.Key).Strict();
         HashSet<Key> window = toHashSet(keys);
-        HashSet<Key> taken = toHashSet(items.Map(identify));
         Choices<T> choices = Choices<T>.Of(value,
             (Offered.IfNone(static () => Choices<T>.Stated) + (value.Domain is Domain<Seq<T>>.Text { Rules.Suggestions: var suggestions }
-                ? suggestions.Choose(static text => text is T held ? Some(held) : None) : [])).Filter(item => !taken.Contains(identify(item))),
+                ? suggestions.Choose(static text => text is T held ? Some(held) : None) : [])).Filter(item => !counts.ContainsKey(identify(item))),
             Face, culture, Identity);
         IO<Unit> Added(T item) => value.Edited(new Edit<Seq<T>>(EditPhase.Commit, current => current.Add(item)));
         IO<Unit> Removed(Key token) => value.Edited(new Edit<Seq<T>>(EditPhase.Commit,
-            current => Counted(current).Filter(held => held.Key != token).Map(static held => held.Item)));
+            current => Counted(current).Tokens.Filter(held => held.Key != token).Map(static held => held.Item)));
         Interaction.Choose choose = new(keys) {
-            Order = value.Settable ? Some(value.Focused(current => Some(Counted(current).Map(static token => token.Key)),
-                (current, order) => Keyed.Reordered(Counted(current), static token => token.Key, window, order).Map(static token => token.Item))) : None,
+            Order = value.Settable ? Some(value.Focused(current => Some(Counted(current).Tokens.Map(static token => token.Key)),
+                (current, order) => Keyed.Reordered(Counted(current).Tokens, static token => token.Key, window, order).Map(static token => token.Item))) : None,
             Ordered = value.Settable,
             Removable = value.Settable,
         };
@@ -241,7 +242,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         })) { Wraps = true, Gap = Gap.Row });
         View entry = (TextField.Projected(value with { Key = new Key.Named(nameof(TextField)).Under(value.Key) }, static _ => "",
             (held, typed) => Read(typed).Map(item => held.IfNone([]).Add(item)), previews: false) with {
-            Placeholder = items.IsEmpty ? Placeholder : None,
+            Placeholder = tokens.IsEmpty ? Placeholder : None,
         }).WithState(StyleState.Borderless);
         return new FieldFrame(value, [chips, .. value.Settable ? Seq(entry) : []]) {
             Wraps = true,
