@@ -24,8 +24,8 @@ public static class VolumeSceneSimulation {
             };
             return from camera in context.Camera.ToFin(Fault.Of(MetalReason.Missing, nameof(EffectContext.Camera)))
                    from pictures in scene.Masks.Choose(static mask => mask.Picture).Distinct().Traverse(file => context.Image(file).Map(frame => (file, Picture.Of(frame, s_light)))).As()
-                   from lit in around.Around(camera, time, depth, pictures: toHashMap(pictures), sights: context.Sights, embers: Some(Seen(camera, None)), grids: grids)
-                   select (Seen(camera, Some(lit)) with { Scene = Some(over), Depth = depth }).Picture;
+                   from lit in around.Around(camera, time, depth, Some(over), pictures: toHashMap(pictures), sights: context.Sights, embers: Some(Seen(camera, None)), grids: grids)
+                   select (Seen(camera, Some(lit)) with { Scene = lit.Behind, Depth = depth }).Picture;
 
             SpriteScene Seen(Camera camera, Option<SurroundingVolumes> lit) => embers(held, camera with { ViewToWorld = camera.ViewToWorld * fire.Inside }, lit) with { Camera = camera };
         }

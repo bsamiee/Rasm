@@ -31,6 +31,7 @@ public sealed record VolumeSlices(KernelVolume Light, KernelVolume Transmission,
 [Description("Smoke, fog and fire around a scene, as they are seen in front of it")]
 public sealed record SurroundingVolumes(Picture Light, Picture Transmission) {
     [Description("Without the slices they lie behind every sprite")] public Option<VolumeSlices> Slices { get; init; }
+    [Description("What stands behind them, as their hot air bends it, for the Scene of the sprites among them")] public Option<Picture> Behind { get; init; }
     internal Option<DrawnSlices> Drawn { get; init; }
 }
 
