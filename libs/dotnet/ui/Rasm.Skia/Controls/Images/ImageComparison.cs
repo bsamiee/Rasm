@@ -50,8 +50,7 @@ public closed record ComparisonMode {
 
         internal ElementStyle Reading
             => ElementStyle.Styled(s_measured, ImageRegistration.IsolatedGroup with {
-                Filters = (Gain == Factor.Unit ? [] : Seq<FilterEffect>(FilterEffect.Css.Validated(FilterFunction.Brightness, (float)Gain).ThrowIfFail()))
-                    + Scale.Map(s_scaled).ToSeq(),
+                Filters = FilterEffect.Css.Chain((FilterFunction.Brightness, (float)Gain)) + Scale.Map(s_scaled).ToSeq(),
             });
     }
 
