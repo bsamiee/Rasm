@@ -22,7 +22,7 @@ from rasm.render_jobs.queues.jobs import RenderQueue, Task
 
 
 class Status(StrEnum):
-    """Where a run or one of its jobs stands. A job is `WAITING` or `RENDERING` until it has `SUCCEEDED` or `FAILED`, and a run ends as those two or `CANCELLED`."""
+    """Where a run or one of its jobs stands. Both are `WAITING` until a machine renders them and then `RENDERING`. A job ends as `SUCCEEDED` or `FAILED`, a run as either or `CANCELLED`."""
 
     WAITING = auto()
     RENDERING = auto()
@@ -139,7 +139,7 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
         return sum((mark.elapsed for mark in chain.from_iterable(self.finished.values())), datetime.timedelta())
 
     def forecast(self, queue: RenderQueue, now: datetime.datetime) -> Option[datetime.datetime]:
-        """Forecasts when the run is finished if every machine in it goes on at the mean pace so far.
+        """Forecasts when the run is finished if every machine that renders goes on at the mean pace so far.
 
         Jobs are measured apart, each without the first task of a machine, which loads the scene. A job nothing measured takes the mean of the others.
 
@@ -159,7 +159,7 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, di
         if not paces:
             return NOTHING
         mean = fmean(paces.values())
-        seconds = math.fsum(queue.weight(task) * paces.get(task.job, mean) for task in self.remaining(queue)) / max(len(self.machines), 1)
+        seconds = math.fsum(queue.weight(task) * paces.get(task.job, mean) for task in self.remaining(queue)) / max(sum(map(bool, self.machines.values())), 1)
         return catch(lambda: now + datetime.timedelta(seconds=seconds), exception=OverflowError)().to_option()
 
     def awaited(self, queue: RenderQueue, task: Task, /) -> tuple[Rendered, ...]:
