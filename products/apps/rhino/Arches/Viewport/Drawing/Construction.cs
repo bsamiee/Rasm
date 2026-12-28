@@ -334,6 +334,6 @@ internal static class Construction {
             Style = s_pull.Stroked(ink, 1.3d).Faded((1d - distance / (bar ? 100d : 120d)).Max(0.53d)) with { HaloWidth = 0.9d },
             Shown = Some((1d - grip.In(WidgetStyleState.Pressed)) * (bar ? distance < 40d : 1d)),
         };
-        return handle.Adorned(arrows) with { Appearance = new HandlePaint.Paint(ink) };
+        return handle.Adorned(arrows) with { Paint = Some<WidgetPaint>(ink) };
     }
 }
