@@ -36,6 +36,7 @@ from rasm.compositing.effects.graphs import FRAME_READS
 from rasm.compositing.operations.blending import Blend
 from rasm.compositing.stacks.layers import OWNERSHIP
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
+from rasm.compositing.strips import StripEffects
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -47,6 +48,7 @@ from rasm.nodes.trees.traversal import dependent_trees
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.names import words
+from rasm.render.compositor_effects import group_users, strip_users
 from rasm.render.view_layers.passes import PassRequest
 
 if TYPE_CHECKING:
@@ -121,6 +123,16 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def called[F: bpy.types.PropertyGroup](self, call: Call[F], /) -> Outcome[SceneEffects]:
         """Returns the effects of the scene a command runs in."""
         return context_member(call.context, bpy.types.Scene).map(partial(self.on, call.addon))
+
+    def sequences(self, addon: Addon, scene: bpy.types.Scene, edited: frozenset[int] | None = frozenset(), /) -> tuple[SceneEffects | StripEffects, ...]:
+        """Returns the effects of a scene, and those of each strip that is shown now or runs one of the `edited` groups, of every strip while `None`."""
+
+        def due(strip: bpy.types.Strip) -> bool:
+            groups = {user.node_group.session_uid for user in strip_users(strip) if user.node_group is not None}
+            return bool(groups) and (edited is None or strip.left_handle <= scene.frame_current < strip.right_handle or not groups.isdisjoint(edited))
+
+        strips = () if scene.sequence_editor is None else scene.sequence_editor.strips_all
+        return self.on(addon, scene), *(StripEffects(strip, self.catalog, addon.manifest.id) for strip in strips if due(strip))
 
     # --- [COMMANDS]
 
@@ -259,7 +271,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def brought(scene: bpy.types.Scene, edited: frozenset[int] | None) -> Outcome[bool]:
             if is_staged(scene):
                 return Ok(False)
-            effects = self.on(addon, scene)
+            sequences, stacks = self.sequences(addon, scene, edited), SceneStacks(self.on(addon, scene))
 
             def stale(tree: bpy.types.NodeTree, requested: PassRequest | None = None) -> bool:
                 return edited is None or tree.session_uid in edited or (requested is not None and bool(requested.passes))
@@ -271,20 +283,21 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def stacked(held: PlacedStack) -> Outcome[bool]:
                 return held.group.bind(lambda tree: held.rebuild() if stale(tree) else Ok(False)).bind(lambda changed: held.refresh().map(lambda wrote: changed or wrote))
 
-            return effects.repair().bind(
-                lambda repaired: accumulated((*map(placed, effects.entries()), *map(stacked, SceneStacks(effects).entries()))).bind(
-                    lambda found: effects.settle().map(lambda settled: repaired or settled or any(found))
-                )
-            )
+            def refreshed(repaired: tuple[bool, ...]) -> Outcome[bool]:
+                wrote = accumulated((*(placed(held) for effects in sequences for held in effects.entries()), *map(stacked, stacks.entries())))
+                return wrote.bind(lambda found: stacks.effects.settle().map(lambda settled: settled or any((*repaired, *found))))
+
+            return accumulated((*(effects.repair() for effects in sequences), stacks.repair())).bind(refreshed)
 
         def loaded() -> Outcome[None]:
             return accumulated(brought(scene, None) for scene in bpy.data.scenes if scene.is_editable).map(lambda _: None)
 
         def framed(scene: bpy.types.Scene, graph: bpy.types.Depsgraph) -> Outcome[None]:
-            effects, evaluated = self.on(addon, scene), graph.scene_eval
+            evaluated = graph.scene_eval
             if evaluated is None or is_staged(scene):
                 return Ok(None)
-            return combined(effects.refresh(evaluated), accumulated(stack.refresh(evaluated) for stack in SceneStacks(effects).entries())).map(lambda *_: None)
+            running = (*self.sequences(addon, scene), *SceneStacks(self.on(addon, scene)).entries())
+            return accumulated(held.refresh(evaluated) for held in running).map(lambda _: None)
 
         def resolve(handle: IdReference[bpy.types.Scene], edited: frozenset[int] | None) -> Outcome[Option[str]]:
             return handle.resolve().bind(lambda scene: brought(scene, edited)).map(lambda changed: Some("Refresh Effects") if changed else NOTHING)
@@ -301,7 +314,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             def updated(scene: bpy.types.Scene, updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
                 changed = tuple(original for update in updates if (source := update.id) is not None and isinstance(original := source.original, bpy.types.Image | bpy.types.CompositorNodeTree))
                 groups = groups_using(changed)
-                peers = (target for target in bpy.data.scenes if target != scene and any(entry.node_group and entry.node_group.session_uid in groups for entry in target.compositor_effects))
+                peers = (target for target in bpy.data.scenes if target != scene and any(tree.session_uid in groups for _, tree in group_users(target)))
                 return schedule((scene, *peers), groups)
 
             yield (
