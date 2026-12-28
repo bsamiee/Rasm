@@ -66,7 +66,7 @@ internal sealed record ArchState(Arch Arch, Seq<(Key Id, Arch Bay)> Beside, doub
 
     public ArchRing Walled(ArchRing ring) => ring with { Depth = Arch.Wall.Map(static wall => wall.Depth).IfNone(ring.Depth) };
 
-    public Option<Arch> Other(Landmark mark) => mark.Of.Bind(key => Beside.Find(row => row.Id == key)).Map(static row => row.Bay);
+    public Option<Arch> Other(Detent mark) => mark.Of.Bind(key => Beside.Find(row => row.Id == key)).Map(static row => row.Bay);
 
     // --- [CHANGES]
 

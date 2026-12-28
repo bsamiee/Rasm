@@ -528,7 +528,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
                 double station = mark.Value(scope);
                 return Conversions.Present(mapping.Map(map => map.Reverse(scope, station)).IfNone(station));
             })) : [];
-            Seq<double> marks = scale.Landmarks.Bind(mark => scale.Signed && mark.At is not 0d ? Seq(mark.At, -mark.At) : Seq(mark.At))
+            Seq<double> marks = scale.Detents.Bind(mark => scale.Signed && mark.At is not 0d ? Seq(mark.At, -mark.At) : Seq(mark.At))
                 + row.Resting.ToSeq() + ticks;
             Option<double> fallback = !free && !adaptive && scale.Step is > 0d and < double.PositiveInfinity ? Some(scale.Step) : None;
             return (coarse ? None : Closest(marks.Filter(value => scale.Nearest(value).Refusal.IsNone), ModelAidSettings.MousePickboxRadius, Distance))

@@ -31,9 +31,9 @@ internal sealed class GraduatedRail(WidgetPart grip, Motion motion, ComponentRow
 
     public Scalar Side => row.Scale.Signed ? (Value < 0d).Choose(-1d, 1d) : 1d;
 
-    public Seq<Landmark> Landmarks { get; } = row.Scale.Landmarks.Strict();
+    public Seq<Detent> Detents { get; } = row.Scale.Detents.Strict();
 
-    private Seq<Landmark> Labeled { get; } = toSeq(row.Scale.Landmarks.Filter(static mark => mark.Name.Length > 0).DistinctBy(static mark => mark.At)).Strict();
+    private Seq<Detent> Labeled { get; } = toSeq(row.Scale.Detents.Filter(static mark => mark.Name.Length > 0).DistinctBy(static mark => mark.At)).Strict();
 
     private Scalar Size => row.Scale.Signed ? Magnitude(Value) : Value;
 
@@ -53,7 +53,7 @@ internal sealed class GraduatedRail(WidgetPart grip, Motion motion, ComponentRow
 
     public Scalar To => whole.Map(static range => range.To).IfNone(() => Side * (double.IsFinite(row.Scale.High) ? Reach.Min(row.Scale.High.At) : Reach));
 
-    private Scalar Reach => Landmarks.Fold(Size, (held, mark) => held.Max((mark.At < Size + 230d * Point).Choose(mark.At, Size))) + 84d * Point;
+    private Scalar Reach => Detents.Fold(Size, (held, mark) => held.Max((mark.At < Size + 230d * Point).Choose(mark.At, Size))) + 84d * Point;
 
     public Option<Primitive> Outside
         => whole.IsNone && row.Scale.Curve is not ScaleCurve.Periodic && row.Scale.Low is { At: > 0d and < double.PositiveInfinity and var low }
@@ -73,14 +73,14 @@ internal sealed class GraduatedRail(WidgetPart grip, Motion motion, ComponentRow
 
     public Scalar Travelled => Magnitude(Delta(Value - Initial)) > 1.5d * Point;
 
-    public Scalar Caught => Landmarks.Fold((Scalar)0d, (held, mark) => held.Max(Stands(mark)));
+    public Scalar Caught => Detents.Fold((Scalar)0d, (held, mark) => held.Max(Stands(mark)));
 
     public Scalar Refused => Passed.Fold((Scalar)0d, static (held, end) => held.Max(end.When));
 
     public Readout Reading(Readout value, Readout follows) {
         Scalar refused = Refused;
         Scalar caughtValue = Caught * (1d - refused);
-        Seq<(Landmark Mark, Scalar When)> named = Labeled.Map(mark => (mark, Stands(mark))).Strict();
+        Seq<(Detent Mark, Scalar When)> named = Labeled.Map(mark => (mark, Stands(mark))).Strict();
         Readout heading = new(value.Runs.Map(run => run switch {
             ReadoutRun.Value { Of: Scalar.Read { Of.Key: var key } } => key == motion.By.Key,
             ReadoutRun.Field { Of.Key: var key } => key == motion.By.Key,
@@ -95,7 +95,7 @@ internal sealed class GraduatedRail(WidgetPart grip, Motion motion, ComponentRow
         return heading + limits + (caught + follows.Shown(1d - named.Fold((Scalar)0d, static (any, mark) => any.Max(mark.When)))).Shown(1d - refused);
     }
 
-    public Scalar Stands(Landmark mark) => Delta(Size - mark.At).Is(0d);
+    public Scalar Stands(Detent mark) => Delta(Size - mark.At).Is(0d);
 
     private Scalar Delta(Scalar change)
         => row.Scale.Curve is ScaleCurve.Periodic { Period: > 0d and < double.PositiveInfinity and var turn }
@@ -113,7 +113,7 @@ internal sealed class GraduatedRail(WidgetPart grip, Motion motion, ComponentRow
 
     // --- [NAMES]
 
-    public Seq<Landmark> Nearest(int count) {
+    public Seq<Detent> Nearest(int count) {
         Option<double> held = BoundComponents.For(motion.By).ToOption().Bind(static codec => codec.Values.Head);
         return toSeq(Labeled.OrderBy(mark => held.Map(value => Distance(value, mark.At)).IfNone(mark.At))
             .Take(count)).Strict();
@@ -125,7 +125,7 @@ internal sealed class GraduatedRail(WidgetPart grip, Motion motion, ComponentRow
         }
     }
 
-    public Option<Seq<Primitive>> Named(IEnumerable<Landmark> marks, Func<Landmark, Scalar> when, int priority, double most)
+    public Option<Seq<Primitive>> Named(IEnumerable<Detent> marks, Func<Detent, Scalar> when, int priority, double most)
         => place.Map(at => toSeq(marks).Filter(static mark => mark.Name.Length > 0)
             .Map(mark => (Primitive)new Primitive.Label(((Readout)mark.Title).Shown(when(mark)), at(mark.At * Side)) {
                 Places = LabelPlace.Beside, Priority = priority, Most = most, Leads = true,

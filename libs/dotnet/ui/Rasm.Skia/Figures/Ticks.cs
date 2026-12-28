@@ -115,7 +115,7 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
         }, least);
 
     private Seq<Tick> Marked(Seq<Tick> ticks, float least) {
-        Seq<float> marks = scale.Landmarks.Bind(mark => scale.Signed ? Seq(mark.At, -mark.At) : Seq(mark.At))
+        Seq<float> marks = scale.Detents.Bind(mark => scale.Signed ? Seq(mark.At, -mark.At) : Seq(mark.At))
             .Map(static at => Samples.Canonical((float)at)).Filter(axis.Domain.Contains).Distinct().Strict();
         return marks.IsEmpty ? ticks : toSeq((marks.Map(static at => new Tick(at, Major: true)) + ticks.Filter(Clears))
             .DistinctBy(static tick => tick.Value).OrderBy(static tick => tick.Value).ToArray());
@@ -189,7 +189,7 @@ internal sealed class ScaleTicks(Axis axis, Scale scale) {
         bool stated = least.IsNone && (Pitch > 0d || (scale.Notation is Notation.Number && !plain));
         Notation even = stated ? scale.Notation : Interval(least.IfNone(Axis.Resolution)).Map(nice => scale.Stepped(nice.Step / Unit).Notation).IfNone(scale.Notation);
         bool leads = !stated && (scale.Curve is ScaleCurve.Log or ScaleCurve.SymmetricLog);
-        return value => (scale.LandmarkAt(value).Map(static mark => mark.Title) || Exponent(value))
+        return value => (scale.DetentAt(value).Map(static mark => mark.Title) || Exponent(value))
             .IfNone(() => grouped.Write(leads ? Leading(Math.Abs((double)value) / Unit) : even, Samples.Canonical(value)));
 
         Notation Leading(double size)

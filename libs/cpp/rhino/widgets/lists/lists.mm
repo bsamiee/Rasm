@@ -401,7 +401,7 @@ auto keeps(const List& live, const Rows& next) -> bool {
             const rhino_format& current = next.formats[after.format];
             return to == held && same_component(before, after) && previous.kind == current.kind && previous.dimension == current.dimension && previous.angle == current.angle
                    && identical(previous.factor, current.factor) && same_scalars(shown, before.rest, next, after.rest)
-                   && std::ranges::equal(slice(shown.landmarks, before.landmarks), slice(next.landmarks, after.landmarks), identical<double>, &rhino_landmark::at, &rhino_landmark::at);
+                   && std::ranges::equal(slice(shown.detents, before.detents), slice(next.detents, after.detents), identical<double>, &rhino_detent::at, &rhino_detent::at);
         };
         return next.component_index(before.id).transform(compatible).value_or(false);
     };

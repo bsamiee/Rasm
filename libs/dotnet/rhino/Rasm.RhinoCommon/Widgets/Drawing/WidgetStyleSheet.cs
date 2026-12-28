@@ -36,7 +36,7 @@ public sealed partial class WidgetRole {
     public static readonly WidgetRole Rail = new(Along(1.4d, 0.95d) with { Cover = 2.5d });
     public static readonly WidgetRole Stop = new(Along(2d, 0.95d));
     public static readonly WidgetRole Travel = new(Along(3.2d, 1d));
-    public static readonly WidgetRole Landmark = new(Along(1.7d, 1d) with { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Reveal = WidgetReveal.Engaged });
+    public static readonly WidgetRole Detent = new(Along(1.7d, 1d) with { Stroke = Some<WidgetPaint>(WidgetStyleSheet.Ink), Reveal = WidgetReveal.Engaged });
     public static readonly WidgetRole Caught = new(Lettered(11.5d).Combine(Along(2.6d, 1d)) with {
         Stroke = Some<WidgetPaint>(Captured),
         Ink = Some<WidgetPaint>(Captured),

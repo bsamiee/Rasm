@@ -27,7 +27,7 @@ public abstract record Handle<TState> where TState : notnull {
     public Func<TState, bool> Offered { get; init; } = static _ => true;
     public Func<TState, Widget> Explanation { get; init; } = static _ => Widget.Empty;
     public Func<TState, Widget> Alongside { get; init; } = static _ => Widget.Empty;
-    public Func<TState, Landmark, Widget> Matched { get; init; } = static (_, _) => Widget.Empty;
+    public Func<TState, Detent, Widget> Matched { get; init; } = static (_, _) => Widget.Empty;
     public Func<TState, Readout> Follows { get; init; } = static _ => new Readout();
 
     internal abstract Widget In(WidgetState<TState> state);
@@ -82,7 +82,7 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
             + (state.Holds(Member)
                 ? (Samples(state.Value) + Explanation(state.Value)
                     + (from held in value.Value
-                       from mark in value.Domain.LandmarkAt(held)
+                       from mark in value.Domain.DetentAt(held)
                        select Matched(state.Value, mark)).IfNone(Widget.Empty)
                     + Monoid.combine(state.Targets.Tail.Filter(Offered).Map(Alongside))).Styled(s_explained)
                 : Widget.Empty);
@@ -235,7 +235,7 @@ public sealed record Handle(WidgetPart Grip) {
             Guide(WidgetRole.Travel, loud, track.Travelled, Colored(track.Span(track.Initial, track.Value))),
             Guide(WidgetRole.Modified, held, track.Travelled, track.Start),
             Guide(WidgetRole.Travel, loud, None, track.Bar(track.Value, ticks.TickSpacing)),
-            .. track.Landmarks.IsEmpty ? [] : Named(),
+            .. track.Detents.IsEmpty ? [] : Named(),
         ];
 
         WidgetPart Guide(WidgetRole role, WidgetStyle style, Option<Scalar> shown, params Seq<Primitive> primitives)
@@ -246,11 +246,11 @@ public sealed record Handle(WidgetPart Grip) {
             Scalar caught = track.Caught * accepted;
             WidgetStyle accent = Pressed(Appearance.Feedback.Captured) with { Ink = Some<WidgetPaint>(Appearance.Feedback.Captured) };
             return [
-                Guide(WidgetRole.Landmark, Handles.Engaged, None, track.Landmarks.Map(mark => track.Bar(mark.At * track.Side, 4.5d))),
+                Guide(WidgetRole.Detent, Handles.Engaged, None, track.Detents.Map(mark => track.Bar(mark.At * track.Side, 4.5d))),
                 Guide(WidgetRole.Caught, accent with { Reveal = WidgetReveal.Engaged }, caught, track.Bar(track.Value, 4.5d)),
                 .. track.Named(track.Nearest(4), mark => 1d - track.Stands(mark), priority: 20, most: 31d)
                     .Map(names => Guide(WidgetRole.Label, Handles.Held, accepted, names)).ToSeq(),
-                .. track.Named(track.Landmarks, track.Stands, priority: 30, most: double.PositiveInfinity)
+                .. track.Named(track.Detents, track.Stands, priority: 30, most: double.PositiveInfinity)
                     .Map(names => Guide(WidgetRole.Caught, accent with { Reveal = WidgetReveal.Held }, caught, names)).ToSeq(),
             ];
         }

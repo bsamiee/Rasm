@@ -115,10 +115,10 @@ typedef struct rhino_scale_curve {
     uint32_t reserved;
 } rhino_scale_curve;
 
-typedef struct rhino_landmark {
+typedef struct rhino_detent {
     double at;
     rhino_range name;
-} rhino_landmark;
+} rhino_detent;
 
 typedef enum __attribute__((flag_enum)) rhino_component_flags : uint32_t {
     rhino_component_flags_none = 0U,
@@ -135,7 +135,7 @@ typedef struct rhino_component {
     double origin;
     double whole;
     rhino_range rest;
-    rhino_range landmarks;
+    rhino_range detents;
     rhino_range low_refusal;
     rhino_range high_refusal;
     uint32_t format;
@@ -763,7 +763,7 @@ typedef enum __attribute__((flag_enum)) rhino_presence_flags : uint32_t {
 
 typedef enum rhino_display_pool : uint32_t {
     rhino_display_pool_components,
-    rhino_display_pool_landmarks,
+    rhino_display_pool_detents,
     rhino_display_pool_values,
     rhino_display_pool_operations,
     rhino_display_pool_scalars,

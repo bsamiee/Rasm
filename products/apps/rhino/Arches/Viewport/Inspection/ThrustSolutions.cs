@@ -109,8 +109,8 @@ internal static class ThrustSolutions {
 
     private static readonly ParameterSpan s_crowns = ParameterSpan.Validated(0.004d, 0.5d).ThrowIfFail();
 
-    private static readonly Computations<Seq<Section>, Seq<Landmark>> s_thinnest = new(new SemaphoreSlim(1),
-        static (section, token) => Try.lift(() => Thinnest(section, token)).Run().IfFail(Seq<Landmark>()), static () => { });
+    private static readonly Computations<Seq<Section>, Seq<Detent>> s_thinnest = new(new SemaphoreSlim(1),
+        static (section, token) => Try.lift(() => Thinnest(section, token)).Run().IfFail(Seq<Detent>()), static () => { });
 
     // --- [SECTIONS]
 
@@ -170,18 +170,18 @@ internal static class ThrustSolutions {
             BedPressure.Departure => "Cannot stand alone",
         };
 
-    // --- [LANDMARKS]
+    // --- [DETENTS]
 
-    public static IO<Seq<Landmark>> Places(ArchState state)
-        => Family(state).Map(s_thinnest.Load).IfNone(() => IO.pure(Seq<Landmark>())).Map(marks => Sized(state, marks));
+    public static IO<Seq<Detent>> Places(ArchState state)
+        => Family(state).Map(s_thinnest.Load).IfNone(() => IO.pure(Seq<Detent>())).Map(marks => Sized(state, marks));
 
-    public static Seq<Landmark> KnownPlaces(ArchState state)
+    public static Seq<Detent> KnownPlaces(ArchState state)
         => Family(state).Bind(s_thinnest.Known).Map(marks => Sized(state, marks)).IfNone([]);
 
     public static Widget PreparePlaces(ArchState state)
         => Family(state).Map(static section => s_thinnest.Draw(section, static _ => Widget.Empty)).IfNone(Widget.Empty);
 
-    private static Seq<Landmark> Sized(ArchState state, Seq<Landmark> marks) => marks.Map(mark => mark with { At = mark.At * state.Span }).Strict();
+    private static Seq<Detent> Sized(ArchState state, Seq<Detent> marks) => marks.Map(mark => mark with { At = mark.At * state.Span }).Strict();
 
     private static Option<Seq<Section>> Family(ArchState state)
         => from current in Families(state.Arch, state.Stone)
@@ -196,10 +196,10 @@ internal static class ThrustSolutions {
                 return Input(bay, ring.Facing() with { Crown = 1d, Joint = ring.Joint / bay.Length });
             }).Distinct()).Strict());
 
-    private static Seq<Landmark> Thinnest(Seq<Section> bays, CancellationToken token) {
+    private static Seq<Detent> Thinnest(Seq<Section> bays, CancellationToken token) {
         Seq<(Option<double> Standing, Option<double> Central)> limits = bays.Map(bay => RingStability.LeastCrowns(bay.Shape, bay.Ring, bay.Wall, bay.Gravity, s_crowns, token)).Strict();
-        return (Shared(static bay => bay.Standing).Map(static crown => new Landmark(crown, "Thinnest that stands")).ToSeq()
-            + Shared(static bay => bay.Central).Map(static crown => new Landmark(crown, "Middle third")).ToSeq()).Strict();
+        return (Shared(static bay => bay.Standing).Map(static crown => new Detent(crown, "Thinnest that stands")).ToSeq()
+            + Shared(static bay => bay.Central).Map(static crown => new Detent(crown, "Middle third")).ToSeq()).Strict();
 
         Option<double> Shared(Func<(Option<double> Standing, Option<double> Central), Option<double>> read)
             => limits.Traverse(bay => read(bay)).As().Bind(static values => values.Head.Map(first => values.Tail.Fold(first, double.Max)));

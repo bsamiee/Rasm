@@ -109,7 +109,7 @@ internal static class ArchParts {
     private static ReadoutRun.Field Mortar(Bound<double> joint)
         => new(joint, Scale.Length.Notation) { Accelerator = Some('J') };
 
-    private static Func<ArchState, Landmark, Widget> Matches(Func<Arch, Arch, Widget> drawn) => (state, mark) => state.Other(mark).Map(other => drawn(state.Arch, other)).IfNone(Widget.Empty);
+    private static Func<ArchState, Detent, Widget> Matches(Func<Arch, Arch, Widget> drawn) => (state, mark) => state.Other(mark).Map(other => drawn(state.Arch, other)).IfNone(Widget.Empty);
 
     private static WidgetPart Caught(Point3d from, Point3d to, double width, Option<DashPattern> dash = default)
         => new(new Primitive.Path(from, to)) { Role = WidgetRole.Caught, Style = new WidgetStyle { Width = Some<Scalar>(width), Dash = dash, Reveal = WidgetReveal.Always } };

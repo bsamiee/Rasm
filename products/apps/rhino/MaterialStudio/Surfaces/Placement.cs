@@ -39,19 +39,19 @@ internal static class Placement {
 
     private static readonly Field<StudioState, double> s_along = Start("First brick along", static held => held.Along, static (held, at) => held with { Along = at },
         static (state, held) => Within(held, 0d, held.Reach) with {
-            Landmarks = held.Uprights(Numbers(state, held)).Map(line => new Landmark(Meters(held, line.At), line.Name)).Strict(),
+            Detents = held.Uprights(Numbers(state, held)).Map(line => new Detent(Meters(held, line.At), line.Name)).Strict(),
         });
 
     private static readonly Field<StudioState, double> s_up = Start("First course up", static held => held.Up, static (held, at) => held with { Up = at },
         static (state, held) => Within(held, 0d, held.Height) with {
-            Landmarks = held.Ledges.Map(ledge => ledge.Below
-                ? new Landmark(Meters(held, ledge.At - Numbers(state, held).Map(static bond => bond.Brick.Height).IfNone(0d)), $"Course ends at {state.Units.Format(ledge.At)}")
-                : new Landmark(Meters(held, ledge.At), $"Course starts at {state.Units.Format(ledge.At)}")).Strict(),
+            Detents = held.Ledges.Map(ledge => ledge.Below
+                ? new Detent(Meters(held, ledge.At - Numbers(state, held).Map(static bond => bond.Brick.Height).IfNone(0d)), $"Course ends at {state.Units.Format(ledge.At)}")
+                : new Detent(Meters(held, ledge.At), $"Course starts at {state.Units.Format(ledge.At)}")).Strict(),
         });
 
     private static readonly Field<StudioState, double> s_return = Start("Shift at a corner", static held => held.Return, static (held, at) => held with { Return = at },
         static (state, held) => Numbers(state, held).Map(bond => Within(held, -bond.Joint.Beside, double.Max(bond.Brick.Length, held.Return)) with {
-            Landmarks = [new Landmark(Meters(held, -bond.Joint.Beside), "Bricks meet at the corner"), new Landmark(0d, "Straight on"), new Landmark(Meters(held, bond.Half), "Half a brick")],
+            Detents = [new Detent(Meters(held, -bond.Joint.Beside), "Bricks meet at the corner"), new Detent(0d, "Straight on"), new Detent(Meters(held, bond.Half), "Half a brick")],
         }).IfNone(Scale.Length)) with {
         Shown = static state => state.Bench.SettingOut.Exists(static held => held.Faces.Count > 1),
         Help = "Half a brick lets the end of each corner brick show as a header on the next wall.",
@@ -67,7 +67,7 @@ internal static class Placement {
             });
         })),
         static state => new Domain<double>.Measured(Beds(state).Map(bed => bed.Joint.Measure(bed.Finish.Design).IfNone(Scale.Length) with {
-            Landmarks = bed.Held.Ledges.Choose(ledge => bed.Held.Fitted(bed.Bond, ledge).Map(fit => new Landmark(Meters(bed.Held, fit.Joint) / bed.Finish.Scale,
+            Detents = bed.Held.Ledges.Choose(ledge => bed.Held.Fitted(bed.Bond, ledge).Map(fit => new Detent(Meters(bed.Held, fit.Joint) / bed.Finish.Scale,
                 $"{fit.Count} courses {(ledge.Below ? "to" : "under")} {state.Units.Format(ledge.At)}"))).Strict(),
         }).IfNone(Scale.Length))) with {
         Shown = static state => Beds(state).IsSome,

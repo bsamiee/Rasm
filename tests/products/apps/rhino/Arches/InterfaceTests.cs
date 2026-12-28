@@ -217,7 +217,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         Arch arch = new(ArchShape.First(ArchType.Parabolic), ArchSpan.Validated(new(0d, 0d, 1d), new(7d, 0d, 1d), -Vector3d.YAxis).ThrowIfFail()) { Stilt = 1.5 };
         ArchState state = new(arch, ArchState.Nearest(arch, [(Guid.Empty, neighbor)]), 1d);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParameters.Rise.Domain(state)).Scale;
-        Landmark place = Assert.Single(scale.Landmarks, static mark => mark.Of.IsSome);
+        Detent place = Assert.Single(scale.Detents, static mark => mark.Of.IsSome);
         RhinoHost.PointsClose(new(3.5, 0d, 5.75), ArchParameters.Rise.Written(state, place.At).ThrowIfFail().Arch.Top, 1e-9);
     }
 
@@ -255,7 +255,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
 
     [Theory]
     [MemberData(nameof(Profiles))]
-    public void AReachableLandmarkHasTheSameGeometryInBothUnitSystems(string type) {
+    public void AReachableDetentHasTheSameGeometryInBothUnitSystems(string type) {
         ArchShape shape = ArchShape.First(ArchType.Get(type));
         ArchState metres = new(new Arch(shape, Springings.Span) {
             Ring = new ArchRing(0.75, 1d) { Taper = 1.5, Keystone = true }, Row = new Arcade(2),
@@ -272,9 +272,9 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             double current = part.Read(metres).ToFin().ThrowIfFail();
             Assert.InRange(scale.Signed ? double.Abs(current) : current, scale.Low.At, scale.High.At);
             Assert.Equal(current, part.Read(millimetres).ToFin().ThrowIfFail(), 1e-9);
-            Seq<Landmark> marks = Assert.IsType<Domain<double>.Measured>(part.Domain(millimetres)).Scale.Landmarks;
-            Assert.Equal(scale.Landmarks.Count, marks.Count);
-            Assert.All(scale.Landmarks, (place, index) => {
+            Seq<Detent> marks = Assert.IsType<Domain<double>.Measured>(part.Domain(millimetres)).Scale.Detents;
+            Assert.Equal(scale.Detents.Count, marks.Count);
+            Assert.All(scale.Detents, (place, index) => {
                 Assert.Equal(place.At, marks[index].At, 1e-9);
                 ArchState expected = part.Written(metres, place.At).ThrowIfFail();
                 ArchState changed = part.Written(millimetres, place.At).ThrowIfFail();

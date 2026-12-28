@@ -78,7 +78,7 @@ public sealed class PlottingTests(RasterFixture ui) {
             { Scale.Count, (0f, 3f), 0.1f, ["0", "1", "2", "3"] },
             { Scale.Of(LengthUnit.Millimeter) with { Curve = new ScaleCurve.Log() }, (1e-5f, 1e-3f), 0.3f, ["0.01 mm", "0.1 mm", "1 mm"] },
             { Scale.Free with { Curve = new ScaleCurve.Log(2d), Origin = 0.18d }, (0.045f, 0.72f), 0.2f, ["-2", "-1", "0", "+1", "+2"] },
-            { Scale.Free with { Landmarks = [new Landmark(0.18d, "middle gray")] }, (0f, 1f), 0.25f, ["Middle gray", "0.5", "1.0"] },
+            { Scale.Free with { Detents = [new Detent(0.18d, "middle gray")] }, (0f, 1f), 0.25f, ["Middle gray", "0.5", "1.0"] },
         };
 
     [Theory(DisableDiscoveryEnumeration = true)]

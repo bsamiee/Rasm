@@ -32,7 +32,7 @@ namespace {
 struct Attract_probe {
     std::array<double, 2> trial;
     ON_3dPoint pointer;
-    std::uint32_t landmark;
+    std::uint32_t detent;
 };
 
 }
@@ -53,13 +53,13 @@ struct Attract_probe {
     const double radius = fixture.styles[fixture.parts[part].style].pickbox_radius / pixels_per_unit;
     const double pitch = 4.0 * radius;
     const double gap = pitch - radius;
-    fixture.landmarks = generate_rows(count, [pitch, radius](std::uint32_t index) {
+    fixture.detents = generate_rows(count, [pitch, radius](std::uint32_t index) {
         const auto [pair, side] = std::div(static_cast<long long>(index), 2LL);
-        return rhino_landmark{.at = pitch * static_cast<double>(pair) + radius * static_cast<double>(side), .name = {}};
+        return rhino_detent{.at = pitch * static_cast<double>(pair) + radius * static_cast<double>(side), .name = {}};
     });
-    const ON_Interval limit{fixture.landmarks.front().at - gap, fixture.landmarks.back().at + gap};
+    const ON_Interval limit{fixture.detents.front().at - gap, fixture.detents.back().at + gap};
     std::ranges::for_each(fixture.components, [range = std::bit_cast<rhino_interval>(limit)](rhino_component& row) { row.range = range; });
-    fixture.components[component].landmarks = {.first = 0U, .count = count};
+    fixture.components[component].detents = {.first = 0U, .count = count};
     fixture.motions = {rhino_motion{
         .plane = rhino::values::plane_record(ON_Plane::World_xy),
         .origin = {},
@@ -93,16 +93,16 @@ struct Attract_probe {
             const double away = target % 2U == 0U ? -1.0 : 1.0;
             const double offset = away * (snaps ? -radius / 4.0 : gap / 2.0);
             const double cross = coupled ? radius * (1.0 + static_cast<double>(index) / static_cast<double>(samples)) * (index % 2U == 0U ? -1.0 : 1.0) : 0.0;
-            const std::array trial{fixture.landmarks[target].at + offset, cross};
-            probes[index] = {.trial = trial, .pointer = anchor + ON_3dVector{trial[0], trial[1], 0.0}, .landmark = snaps ? target : count};
+            const std::array trial{fixture.detents[target].at + offset, cross};
+            probes[index] = {.trial = trial, .pointer = anchor + ON_3dVector{trial[0], trial[1], 0.0}, .detent = snaps ? target : count};
         });
         const auto snap = [&](const Attract_probe& probe) {
             auto trial = probe.trial;
             drag.sampled = probe.pointer;
-            return rhino::widgets::attract(reader, base, drag, component, std::span{trial}.first(component_count), limit).and_then(&rhino::widgets::Magnet::landmark).value_or(count);
+            return rhino::widgets::attract(reader, base, drag, component, std::span{trial}.first(component_count), limit).and_then(&rhino::widgets::Magnet::detent).value_or(count);
         };
         const auto& warm = probes.back();
-        verify(state, warm.landmark, snap(warm));
+        verify(state, warm.detent, snap(warm));
 
         std::array<std::uint32_t, samples> captured{};
         const auto measured = measure_batch(state, static_cast<benchmark::IterationCount>(probes.size()), [&] {
@@ -110,10 +110,10 @@ struct Attract_probe {
             return std::span<const std::uint32_t>{captured};
         });
         std::array<std::uint32_t, samples> expected{};
-        std::ranges::transform(probes, expected.begin(), &Attract_probe::landmark);
+        std::ranges::transform(probes, expected.begin(), &Attract_probe::detent);
         record_digest(state, digest(expected));
-        verify(state, std::ranges::equal(expected, measured), "magnet attraction disagreed with landmark snap radius");
-        processed(state, count, count * sizeof(rhino_landmark));
+        verify(state, std::ranges::equal(expected, measured), "magnet attraction disagreed with detent snap radius");
+        processed(state, count, count * sizeof(rhino_detent));
     });
 }
 

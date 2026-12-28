@@ -71,7 +71,7 @@ internal static class Construction {
         Scalar unit = new Scalar.PointAt(center);
         Scalar near = new Scalar.Proximity(center) < 31d + width * 0.34d + upright * 0.18d;
         Scalar value = rise.Number().Max(-rise.Number());
-        Scalar caught = scale.Landmarks.Fold((Scalar)0d, (any, mark) => any.Max(value.Is(mark.At)));
+        Scalar caught = scale.Detents.Fold((Scalar)0d, (any, mark) => any.Max(value.Is(mark.At)));
         (double edge, double top) = s_extents.GetValue(arch, static geometry => new(() => Extent(geometry))).Value;
         double margin = 0.18d * span;
         double extent = edge + margin;
@@ -196,7 +196,7 @@ internal static class Construction {
     private static Widget Levels(ArchState held, Scale scale, Bound<double> rise) {
         double current = double.Abs(held.Rise);
         double factor = ArchGuides.CrownRay(held.Arch).Factor;
-        Seq<(Landmark Mark, int Index)> marks = toSeq(scale.Landmarks
+        Seq<(Detent Mark, int Index)> marks = toSeq(scale.Detents
             .Map(static (mark, index) => (Mark: mark, Index: index))
             .Where(row => row.Mark.Name.Length > 0 && double.Abs(row.Mark.At - current) * factor < 0.55d * held.Span)
             .OrderBy(row => double.Abs(row.Mark.At - current)).ThenBy(static row => row.Mark.Of.IsSome).DistinctBy(static row => row.Mark.At)).Strict();
@@ -205,7 +205,7 @@ internal static class Construction {
             .Map(row => Level(held, rise, row.Mark, row.Index, row.Rank)));
     }
 
-    private static Widget Level(ArchState held, Bound<double> rise, Landmark mark, int index, int rank) {
+    private static Widget Level(ArchState held, Bound<double> rise, Detent mark, int index, int rank) {
         Arch arch = held.Arch;
         double span = arch.Length;
         double current = double.Abs(held.Rise);
@@ -289,7 +289,7 @@ internal static class Construction {
     private static Seq<Handle> Centers(Arch arch, Bound<double> rise, Scale scale, Scalar unit, Func<Complex, ColorBinding> paint) {
         Seq<(double Rise, Complex Center)> samples = s_centers.GetOrAdd((arch.Shape, scale.Rescaled(1d / arch.Length)),
             static key => key.Shape.Centers(new RiseRange(key.Rise.Low.At, key.Rise.High.At) {
-                Proportions = key.Rise.Landmarks.Map(static mark => new ArchName(mark.Name, mark.At)).Strict(),
+                Proportions = key.Rise.Detents.Map(static mark => new ArchName(mark.Name, mark.At)).Strict(),
             }));
         return samples.Map(static (sample, index) => (Sample: sample, Index: index))
             .Find(row => row.Sample.Rise == double.Abs(arch.Shape.Rise))

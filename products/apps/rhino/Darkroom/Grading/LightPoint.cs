@@ -199,12 +199,12 @@ internal static class LightPoint {
 
     private static Handle Arrow<T>(
         WidgetState<Workspace> workspace, Property<Workspace, T> property, Plane plane, Vector3d along, Scalar pixels,
-        double length, double pace, Seq<Landmark> marks, ColorBinding low, ColorBinding high) where T : notnull {
+        double length, double pace, Seq<Detent> marks, ColorBinding low, ColorBinding high) where T : notnull {
         Scale scale = property.Domain(workspace.Value) is Domain<T>.Measured measured ? measured.Scale : Scale.Free;
         Interval normal = scale.Usual.Map(static usual => new Interval(usual.Low, usual.High)).IfNone(() => new Interval(scale.Low.At, scale.High.At));
         Scale linear = scale with {
             Curve = new ScaleCurve.Linear(),
-            Landmarks = toSeq(marks.Filter(mark => normal.IncludesParameter(mark.At)).DistinctBy(static mark => mark.At)).Strict(),
+            Detents = toSeq(marks.Filter(mark => normal.IncludesParameter(mark.At)).DistinctBy(static mark => mark.At)).Strict(),
         };
         Bound<T> bound = workspace.Of(property with { Domain = _ => new Domain<T>.Measured(linear) });
         Scalar At(double number) => (length + (number - bound.Initial()) * pace) * pixels;
@@ -218,7 +218,7 @@ internal static class LightPoint {
             Primitives = [new Primitive.Grip(ScalarPoint.Origin)],
             Readout = Some(Entry(bound, linear.Notation)),
             Style = GripStyle(high, GripRadius, Some<WidgetPaint>(new WidgetPaint.Ramp(
-                linear.Landmarks.Fold((Scalar)0d, (caught, mark) => caught.Max(bound.Number().Is(mark.At))),
+                linear.Detents.Fold((Scalar)0d, (caught, mark) => caught.Max(bound.Number().Is(mark.At))),
                 [new GradientStop(0d, high), new GradientStop(1d, s_caught)]))),
         };
         ScalarPoint start = ScalarPoint.On(axis, 0d, 0d, 2d * GripRadius * pixels);
@@ -291,16 +291,16 @@ internal static class LightPoint {
             && (Light.Domain(workspace) is not Domain<float>.Measured measured || (stops >= measured.Scale.Low.At && stops <= measured.Scale.High.At)));
     }
 
-    private static Seq<Landmark> ExposureMarks(Workspace workspace, Option<FrameSample> sample)
+    private static Seq<Detent> ExposureMarks(Workspace workspace, Option<FrameSample> sample)
         => [Mark(SceneExposure.Default.Stops, "Light.AsRendered"),
             .. sample.Filter(static read => read.SceneRgb.IsSome).Bind(read => ExposureAt(workspace, -read.Stops)).Map(static at => Mark(at, "Light.MiddleGray")).ToSeq(),
             .. workspace.Picture.HighlightStops.Bind(at => ExposureAt(workspace, ScopeKind.BurnStops - at)).Map(static at => Mark(at, "Light.NoBurn")).ToSeq()];
 
-    private static Seq<Landmark> BalanceMarks(Option<WhiteBalance> neutral)
+    private static Seq<Detent> BalanceMarks(Option<WhiteBalance> neutral)
         => [Mark(WhiteBalance.Default.White.Cct, "Light.AsRendered"), Mark(3200d, "Light.Tungsten"),
             .. neutral.Map(static balance => Mark(balance.White.Cct, "Light.Neutral")).ToSeq()];
 
-    private static Landmark Mark(double at, string key) => new(at, Wording.Write(LocalText.Culture, key));
+    private static Detent Mark(double at, string key) => new(at, Wording.Write(LocalText.Culture, key));
 
     private static Vector3d HazeDirection(CameraView camera, Point3d origin, Option<UnitsNet.Length> distance) {
         Vector3d forward = -camera.Pose.Frame.ZAxis;

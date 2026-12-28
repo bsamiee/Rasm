@@ -234,8 +234,8 @@ public static class Manipulators {
         Scale scale = key.Domain is Domain<double>.Measured { Scale: var authored } ? authored : Scale.Free;
         return key with {
             Domain = new Domain<double>.Measured(scale with {
-                Landmarks = toSeq((scale.Landmarks + keys.Filter(held => held.Key.Key != key.Key && !held.Chosen.Value.Exists(static chosen => chosen))
-                    .Choose(static held => held.Key.Value.Map(at => new Landmark(at, held.Key.Name)))).DistinctBy(static mark => mark.At)).Strict(),
+                Detents = toSeq((scale.Detents + keys.Filter(held => held.Key.Key != key.Key && !held.Chosen.Value.Exists(static chosen => chosen))
+                    .Choose(static held => held.Key.Value.Map(at => new Detent(at, held.Key.Name)))).DistinctBy(static mark => mark.At)).Strict(),
             }),
         };
     }

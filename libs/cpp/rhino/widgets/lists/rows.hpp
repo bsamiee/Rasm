@@ -129,7 +129,7 @@ struct Style_spans {
 
 struct Rows {
     std::vector<rhino_component> components;
-    std::vector<rhino_landmark> landmarks;
+    std::vector<rhino_detent> detents;
     std::vector<double> values;
     std::vector<rhino_operation> operations;
     std::vector<rhino_scalar> scalars;

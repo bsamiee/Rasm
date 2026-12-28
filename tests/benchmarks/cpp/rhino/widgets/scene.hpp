@@ -54,7 +54,7 @@ struct Display_list {
     std::vector<rhino_primitive> primitives;
     std::vector<rhino_operation> operations;
     std::vector<rhino_component> components;
-    std::vector<rhino_landmark> landmarks{};
+    std::vector<rhino_detent> detents{};
     std::vector<double> values;
     std::array<rhino_drag, 1> drags;
     std::vector<rhino_motion> motions{};
@@ -71,7 +71,7 @@ struct Display_list {
         bind(rhino_display_pool_parts, parts);
         bind(rhino_display_pool_primitives, primitives);
         bind(rhino_display_pool_components, components);
-        bind(rhino_display_pool_landmarks, landmarks);
+        bind(rhino_display_pool_detents, detents);
         bind(rhino_display_pool_values, values);
         bind(rhino_display_pool_operations, operations);
         bind(rhino_display_pool_formats, formats);
@@ -151,7 +151,7 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, std::
         .primitives = generate_rows(count, std::move(primitive_of)),
         .operations = {},
         .components = std::vector<rhino_component>(components),
-        .landmarks = {},
+        .detents = {},
         .values = generate_rows(components, [&engine](std::uint32_t) { return std::uniform_real_distribution<>{1.5, 7.5}(engine); }),
         .drags = {},
         .motions = {},

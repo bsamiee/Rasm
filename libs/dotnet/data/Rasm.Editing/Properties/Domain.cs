@@ -209,10 +209,10 @@ public closed record Domain<T> where T : notnull {
             : value is IDriven driven ? driven.Multiplied(times).Bind(Typed)
             : Crossed.ToFin(Fault.Of(EditingReason.Unfit, value)).Bind(crossing => crossing.Written(Some(value), crossing.Read(value) * times));
 
-    public Seq<(Landmark Mark, T Value)> Marked(Option<T> current)
-        => Measure.Map(scale => scale.Landmarks.Choose(mark => Numbered(current, mark.At).Bind(static made => made.ToOption()).Map(value => (mark, value)))).IfNone([]);
+    public Seq<(Detent Mark, T Value)> Marked(Option<T> current)
+        => Measure.Map(scale => scale.Detents.Choose(mark => Numbered(current, mark.At).Bind(static made => made.ToOption()).Map(value => (mark, value)))).IfNone([]);
 
-    public Option<Landmark> LandmarkAt(T value) => Measure.Bind(scale => Number(value).Bind(scale.LandmarkAt));
+    public Option<Detent> DetentAt(T value) => Measure.Bind(scale => Number(value).Bind(scale.DetentAt));
 
     internal Option<Fin<T>> Nudged(T value, int steps, StepSize size)
         => Measure.Bind(scale => Number(value).Bind(number => Numbered(Some(value), scale.Nudged(number, steps, size))));

@@ -292,7 +292,7 @@ internal sealed unsafe class DisplayList {
                 || Holding(refused.row, part => Dragged(part).count is 0u ? default : _primitives.DragMotions(part.input.drag)),
             rhino_display_pool.drags => Holding(refused.row, Dragged),
             rhino_display_pool.styles => Holding(refused.row, static part => new() { first = part.style, count = 1u }),
-            rhino_display_pool.landmarks or rhino_display_pool.operations or rhino_display_pool.scalars or rhino_display_pool.pieces or
+            rhino_display_pool.detents or rhino_display_pool.operations or rhino_display_pool.scalars or rhino_display_pool.pieces or
                 rhino_display_pool.formats or rhino_display_pool.graduations or rhino_display_pool.stops or rhino_display_pool.gradients or
                 rhino_display_pool.fonts or rhino_display_pool.label_places or rhino_display_pool.rails or rhino_display_pool.joins or
                 rhino_display_pool.snap_curves or rhino_display_pool.objects or rhino_display_pool.texts or rhino_display_pool.characters or

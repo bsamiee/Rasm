@@ -99,14 +99,14 @@ internal static class Comparison {
         static (state, line) => state with { Bench = state.Bench with { Split = Some(line) } }).Member;
 
     private static readonly Field<StudioState, double> s_across = Lined("Line across the view", static line => line.Through.X, static (line, share) => line with { Through = new Point2d(share, line.Through.Y) },
-        Scale.Percent with { Landmarks = [new Landmark(0.5, "Middle")] }, static line => double.Abs(double.Cos(line.Turn.Radians.ToDouble())) > Level);
+        Scale.Percent with { Detents = [new Detent(0.5, "Middle")] }, static line => double.Abs(double.Cos(line.Turn.Radians.ToDouble())) > Level);
 
     private static readonly Field<StudioState, double> s_up = Lined("Line up the view", static line => line.Through.Y, static (line, share) => line with { Through = new Point2d(line.Through.X, share) },
-        Scale.Percent with { Landmarks = [new Landmark(0.5, "Middle")] }, static line => double.Abs(double.Sin(line.Turn.Radians.ToDouble())) > Level);
+        Scale.Percent with { Detents = [new Detent(0.5, "Middle")] }, static line => double.Abs(double.Sin(line.Turn.Radians.ToDouble())) > Level);
 
     private static readonly Field<StudioState, double> s_turn = Lined("Turn of the line", static line => line.Turn.Radians.ToDouble(),
         static (line, radians) => line with { Turn = UnitsNet.Angle.FromRadians(Quantities.Exact(radians)) },
-        Scale.Angle.Above(-double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau), Landmarks = [new Landmark(0d, "Upright"), new Landmark(double.Pi / 2d, "Level")] }, static _ => true);
+        Scale.Angle.Above(-double.Pi) with { Curve = new ScaleCurve.Periodic(double.Tau), Detents = [new Detent(0d, "Upright"), new Detent(double.Pi / 2d, "Level")] }, static _ => true);
 
     private static Field<StudioState, double> Lined(string name, Func<ViewLine, double> read, Func<ViewLine, double, ViewLine> write, Scale scale, Func<ViewLine, bool> moves)
         => Row.Of<StudioState, double>(name, state => state.Bench.Split.Map(read), (state, value) => state.Bench.Split.Map(line => s_line.Written(state, write(line, value))).IfNone(state),

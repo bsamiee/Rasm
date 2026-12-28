@@ -151,7 +151,7 @@ auto check(const rhino_scale_curve& curve) -> std::expected<void, values::Rhino_
 
 auto check(const Rows& rows, const rhino_component& component) -> std::expected<void, values::Rhino_error> {
     return values::all(either(rows.scalars.size(), component.rest, 1U),
-        within(rows.landmarks.size(), component.landmarks),
+        within(rows.detents.size(), component.detents),
         within(rows.formats.size(), component.format),
         values::flag_set_of(component.flags),
         check(component.curve),
@@ -159,7 +159,7 @@ auto check(const Rows& rows, const rhino_component& component) -> std::expected<
         values::require(!scale_of(component).mirrored || (component.range.t0 >= 0.0 && component.range.t1 >= component.range.t0), values::Rhino_error::invalid));
 }
 
-auto check(const Rows&, const rhino_landmark& landmark) -> std::expected<void, values::Rhino_error> { return values::require(std::isfinite(landmark.at), values::Rhino_error::invalid); }
+auto check(const Rows&, const rhino_detent& detent) -> std::expected<void, values::Rhino_error> { return values::require(std::isfinite(detent.at), values::Rhino_error::invalid); }
 
 auto check(const Rows&, const rhino_piece& piece) -> std::expected<void, values::Rhino_error> {
     return values::all(values::positive(piece.radix), values::require(piece.padding >= 0, values::Rhino_error::invalid));
@@ -568,7 +568,7 @@ constexpr Pool_column column{
 
 constexpr std::array columns{
     column<rhino_display_pool_components, &Rows::components>,
-    column<rhino_display_pool_landmarks, &Rows::landmarks>,
+    column<rhino_display_pool_detents, &Rows::detents>,
     column<rhino_display_pool_values, &Rows::values>,
     column<rhino_display_pool_operations, &Rows::operations>,
     column<rhino_display_pool_scalars, &Rows::scalars>,
@@ -599,7 +599,7 @@ auto ranges_of(const Rows& rows, std::span<const rhino_font> fonts) -> std::vect
     std::vector<rhino_range> ranges{rhino_range{}, rows.singular, rows.plural};
     const auto append = [&ranges](const auto& pool, auto... fields) { (ranges.append_range(pool | std::views::transform(fields)), ...); };
     append(rows.texts, std::identity{});
-    append(rows.landmarks, &rhino_landmark::name);
+    append(rows.detents, &rhino_detent::name);
     append(rows.components, &rhino_component::low_refusal, &rhino_component::high_refusal);
     append(rows.pieces, &rhino_piece::separator);
     append(rows.formats, &rhino_format::suffix, &rhino_format::unset);
