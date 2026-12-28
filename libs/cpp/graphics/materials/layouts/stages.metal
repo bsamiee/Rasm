@@ -131,8 +131,8 @@ struct Search_frame {
     float2 low;
     int2 square;
 
-    static auto of(const constant material_unit_search& search, const uint2 square) -> Search_frame {
-        return {int2(int(search.across), int(search.up)), float2(search.cell), float2(search.low[search.across], search.low[search.up]), int2(square)};
+    static auto of(const constant material_unit_search& search, const uint2 number) -> Search_frame {
+        return {int2(int(search.across), int(search.up)), float2(search.cell), float2(search.low[search.across], search.low[search.up]), int2(number)};
     }
 
     auto holds(const float2 middle) const -> bool { return metal::all(int2(metal::floor((middle - low) / cell)) == square); }
@@ -193,7 +193,8 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                 uint4(unit.low_joints[frame.lanes.x], unit.low_joints[frame.lanes.y], unit.high_joints[frame.lanes.x], unit.high_joints[frame.lanes.y]),
                 placed);
         };
-        return (solid && frame.holds(placed(stands_in(whole, piece))) ? listed() : void(), held + 1U);
+        solid&& frame.holds(placed(stands_in(whole, piece))) ? listed() : void();
+        return held + 1U;
     };
     const auto aslant = [&](const float side) {
         const float2 middle = grid.tile.stated * (frame.low + (float2(frame.square) + 0.5F) * frame.cell - start.xy);
@@ -283,7 +284,8 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
             });
         };
         const bool solid = kind.vacancy == material_vacancy_none;
-        return (!solid ? void() : unit.outline.row.ring > 0.0F ? ringed() : listed(unit.unit(0U), framed, count, count, edge), held + 1U);
+        !solid ? void() : unit.outline.row.ring > 0.0F ? ringed() : listed(unit.unit(0U), framed, count, count, edge);
+        return held + 1U;
     };
     layout.outlines(middle, metal::length(frame.cell), 0U, visited);
 }
