@@ -1,11 +1,11 @@
-import { existsSync, globSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, matchesGlob, resolve } from 'node:path';
 import process from 'node:process';
 import type { Page } from '@playwright/test';
 import { playwright } from '@vitest/browser-playwright';
 import { Duration, Effect, Predicate, Record, Schema } from 'effect';
-import { searchForWorkspaceRoot } from 'vite';
+import { normalizePath, type Plugin, searchForWorkspaceRoot } from 'vite';
 import { defaultExclude, mergeConfig, type TestProjectInlineConfiguration, type ViteUserConfig } from 'vitest/config';
 import type { BrowserCommand } from 'vitest/node';
 import manifest from '#/package.json' with { type: 'json' };
@@ -20,6 +20,14 @@ const EXCLUDE = [...defaultExclude, '**/*.spec.ts'];
 const DISCOVERY_EXCLUDE = [...defaultExclude, '**/.*/**', '**/fixtures/**'];
 const ENGINES = ['chromium', 'firefox', 'webkit'] as const;
 const RENDERS = /\bTestHost\b[^;]+\bfrom 'effect\/ui\/testing'/v;
+
+const linkedFiles: Plugin = {
+    name: 'linked-files',
+    configureServer({ config }) {
+        const { fs } = config.server;
+        fs.allow = [...new Set([...fs.allow, ...fs.allow.filter(existsSync).map((path) => normalizePath(realpathSync(path)))])];
+    },
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -49,6 +57,7 @@ const withBrowserDefaults = (artifacts: string, project: TestProjectInlineConfig
         ? project
         : mergeConfig(
               {
+                  plugins: [linkedFiles],
                   test: {
                       browser: {
                           provider: playwright(),

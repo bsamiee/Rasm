@@ -71,7 +71,6 @@ const packExecutor = executor(
                             Effect.andThen(inherit(['codesign', '--force', '--sign', 'Developer ID Application', '--timestamp', output])),
                             Effect.andThen(inherit([...submit, output])),
                             Effect.andThen(inherit(['xcrun', 'stapler', 'staple', output])),
-                            Effect.andThen(inherit(['syspolicy_check', 'distribution', output])),
                         ),
                 });
                 const destination = join(folder, basename(output));

@@ -501,7 +501,7 @@ const plugin = Plugin({
                       ]
                     : [];
                 const { builds = [], cacheKeys = [], pure = false, compiles = false } = manifests[member.id] ?? {};
-                const packs = builds.flatMap(Struct.get('projects'));
+                const packs = Array.dedupe(builds.flatMap(Struct.get('projects')));
                 const wheels = builds.flatMap(Struct.get('platforms'));
                 const { systems, here } = UvWorkspace.delivery(wheels, [...wheels, SHARED]);
                 const isNative = wheels.some((wheel) => here.includes(wheel));

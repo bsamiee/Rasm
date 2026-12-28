@@ -15,8 +15,7 @@ GitHub Actions applies cloud changes and publishes releases. Run checks and suit
 - Use `nx dry-run <project>` for a local preview
 - Runner labels come from repository variable `CI_RUNNERS`, which the infrastructure stack writes from the pinned Forge plan
 - When GitHub retires a label the variable holds, run `nx deploy @rasm/infra` locally
-- Infrastructure applies before the apps, which read its outputs
-- Apps still deploy after a failed infrastructure step, and read the outputs of its last success
+- Infrastructure deploys first. If that step fails, apps still deploy using the outputs of the last successful run
 - Tailscale repeats a webhook event for 24 hours, so a path that moves loses none while its app deploys
 - `NX_ENABLED_PLUGINS` limits the graph to the plugins whose tools shell `deploy` holds
 - Google workload identity uses environment `deploy`
@@ -35,7 +34,7 @@ Run `gh workflow run release.yml` to start [Release](../.github/workflows/releas
 5. `attach` uploads archives to GitHub. Projects without archives keep their release notes
 6. `nx-release-publish` sends the selected packages to their registries and store listings. Each channel can finish independently
 
-Rerun a failed delivery job to keep its commit and versions. Matching GitHub assets and published files are skipped. A different digest under an existing asset name stops attachment, so NuGet, CPack and Blender archives hold fixed dates. Signatures of Mac apps carry a timestamp, so delete an app’s asset before the rerun. If `main` moves before Nx pushes, dispatch again from the new tip.
+Rerun a failed delivery job to keep its commit and versions. Before uploading any signed packages, the job saves them as an artifact of that run. A retry restores the original signatures and timestamps. GitHub and Sparkle receive the same disk images. Matching GitHub assets and published files are skipped. A different digest under an existing asset name stops attachment, so NuGet, CPack and Blender archives hold fixed dates. If `main` moves before Nx pushes, dispatch again from the new tip.
 
 Projects release independently, except packages that hold parts of one interface. Only `feat`, `fix` and breaking commits raise a version, so members released apart could meet with different headers. A fixed group of `.config/nx.json` therefore releases them together:
 - C++ packages install the headers they take from others, so two of them in one prefix write the same files. `@rasm/nx-cpp` tags release projects that link each other with the name of the package they all build on, and group `rasm-shading` selects that tag

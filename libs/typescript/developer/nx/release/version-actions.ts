@@ -35,7 +35,7 @@ type Release<O, A> = {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isNxError = Schema.is(NxError);
-const decodePacks = Schema.decodeUnknownSync(Schema.Struct({ packs: NxWorkspace.listOf(Schema.String) }));
+const decodePacks = Schema.decodeUnknownSync(Schema.Struct({ packs: NxWorkspace.listOf(Schema.NonEmptyString) }));
 const settle = <A>(answer: Answer<A>) => (Effect.isEffect(answer) ? answer : Effect.succeed(answer));
 const parsesTo = (version: string | null, holds: (parsed: SemVer.SemVer) => boolean) => SemVer.parse(version ?? '').pipe(Result.getSuccess, Option.exists(holds));
 const commit = (tree: Tree, edits: readonly Edit[]) =>
@@ -88,7 +88,7 @@ const versionActions = <O, E, A>({
     }): new (...args: ConstructorParameters<typeof VersionActions>) => VersionActions =>
         class extends VersionActions {
             readonly #options = decodeOptions(this.finalConfigForProject.versionActionsOptions ?? {});
-            readonly #packs = decodePacks(this.finalConfigForProject.versionActionsOptions ?? {}).packs;
+            readonly #packs = new Set(decodePacks(this.finalConfigForProject.versionActionsOptions ?? {}).packs);
             override readonly excludeManifestsFromFormatting = true;
             override readonly validManifestFilenames: string[] = [...(Predicate.isFunction(manifests) ? manifests(this.#options, this) : manifests)];
 
@@ -184,9 +184,8 @@ const versionActions = <O, E, A>({
             override readDependencies(tree: Tree, graph: ProjectGraph) {
                 const release = this.#release(tree);
                 const edges = graph.dependencies[this.projectGraphNode.name] ?? [];
-                const packed = edges.filter(({ target }) => this.#packs.includes(target));
-                const listed = readDependency === undefined ? Effect.promise(() => super.readDependencies(tree, graph)) : Effect.filter(edges, ({ target }) => Effect.match(settle(readDependency(release, graph, target)), { onFailure: Function.constTrue, onSuccess: Option.isSome }), { concurrency: 'unbounded' });
-                return NxRuntime(Effect.map(listed, (dependencies) => Array.dedupe([...packed, ...dependencies])));
+                const listed = readDependency === undefined ? super.readDependencies(tree, graph) : NxRuntime(Effect.filter(edges, ({ target }) => Effect.match(settle(readDependency(release, graph, target)), { onFailure: Function.constTrue, onSuccess: Option.isSome }), { concurrency: 'unbounded' }));
+                return this.#packs.size === 0 ? listed : listed.then((dependencies) => Array.dedupeWith([...dependencies, ...edges.filter(({ target }) => this.#packs.has(target))], (left, right) => left.target === right.target));
             }
             override readCurrentVersionOfDependency(tree: Tree, graph: ProjectGraph, name: string) {
                 return NxRuntime(

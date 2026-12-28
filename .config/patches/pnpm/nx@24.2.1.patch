@@ -11,6 +11,19 @@ index 737361c2b9b7249ab64b3a7f39ad9c33622e783e..4e6d3f0452bcaf4a71644a6b105f7cdc
      }
      catch (e) {
          return isConformanceNotInstalled(e)
+diff --git a/dist/src/command-line/release/command-object.js b/dist/src/command-line/release/command-object.js
+index 37c6dbd66967c0e6aa8ff3ddff5e4f5a368a9ea4..5ec43aafa36e1339ac5f88f548174c0d9fb72f6b 100644
+--- a/dist/src/command-line/release/command-object.js
++++ b/dist/src/command-line/release/command-object.js
+@@ -201,7 +201,7 @@ const publishCommand = {
+     command: 'publish',
+     aliases: ['p'],
+     describe: 'Publish a versioned project to a registry.',
+-    builder: (yargs) => withFirstReleaseOptions((0, shared_options_1.withRunManyOptions)((0, shared_options_1.withOutputStyleOption)(yargs))
++    builder: (yargs) => withFirstReleaseOptions((0, shared_options_1.withRunManyOptions)((0, shared_options_1.withOutputStyleOption)((0, shared_options_1.withConfiguration)(yargs)))
+         .option('registry', {
+         type: 'string',
+         description: 'The registry to publish to.',
 diff --git a/dist/src/command-line/release/publish.js b/dist/src/command-line/release/publish.js
 index c31959d9ffc4843820e62cc95a5cc8a88db2542c..515b6f0c0ccc6342d37466a0c70f7fa9d8b5501d 100644
 --- a/dist/src/command-line/release/publish.js

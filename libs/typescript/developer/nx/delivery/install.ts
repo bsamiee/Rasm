@@ -1,6 +1,7 @@
 import { constants, type Dirent } from 'node:fs';
 import { readdir } from 'node:fs/promises';
-import process, { pid, platform } from 'node:process';
+import os from 'node:os';
+import process, { pid } from 'node:process';
 import { systemError } from '@rasm/errors/system-error';
 import { cloneFile } from '@rasm/files/clone-file';
 import { runProcess } from '@rasm/process/run';
@@ -71,7 +72,7 @@ const replace = Effect.fnUntraced(function* <E = never, R = never>(pairs: readon
             const copied = Option.map(
                 from,
                 Effect.fnUntraced(function* (origin) {
-                    yield* platform === 'darwin' ? Effect.uninterruptible(runProcess(['/bin/cp', '-cpR', origin, artifact])) : cloneFile(origin, artifact, { recursive: true, preserveTimestamps: true });
+                    yield* os.type() === 'Darwin' ? Effect.uninterruptible(runProcess(['/bin/cp', '-cpR', origin, artifact])) : cloneFile(origin, artifact, { recursive: true, preserveTimestamps: true });
                     yield* makeFoldersWritable(folder);
                     yield* prepare?.(artifact, destination) ?? Effect.void;
                     return yield* fs.lstat(artifact);
