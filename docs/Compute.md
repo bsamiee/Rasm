@@ -131,6 +131,8 @@ The default account file is `~/.config/navgan/account.toml`. State lives under `
 
 Forge writes the account file from the host's `sandboxes` row and derives the harness wait from `acquire_wait_seconds` plus `startSeconds`. Edit that row on managed hosts.
 
+Set `sandboxes.account.defaults.max_sandboxes` in the host row to size each project pool. Count occupied workers, workers starting and idle spares against the same ceiling. Navgan starts workers only for outstanding requests that ready and incoming workers cannot cover. Adaptive shards share that capacity with other checkouts. Boat applies its running and start limits across the account.
+
 ## [04]-[SANDBOXES]
 
 - The checkout prefers its assigned sandbox. Workers must fit the request’s machine size and environment. The pool ranks free spares by machine speed, CPU steal, previous checkout use and matching preparation steps.
