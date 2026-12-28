@@ -500,7 +500,7 @@ static inline auto uneven_base(const device Cloud_row& row, const float2 place, 
     const float3 size(body.size[0], here.depth, body.size[1]);
     const float3 local(across.x, point.y - here.base - 0.5F * here.depth, across.y);
     const metal_table_texture_3d grid = row.grid;
-    const float held = grid.sample(bounded, local / size + 0.5F, metal::level(0.0F)).r;
+    const float held = (body.scale > 0.0F ? body.scale : 1.0F) * grid.sample(bounded, local / size + 0.5F, metal::level(0.0F))[body.lane];
     const float inside = body.kind == effect_cloud_grid_distance ? held : body.softness * (1.0F - held / body.threshold);
     const float outside = metal::length(metal::max(metal::abs(local) - 0.5F * size, 0.0F));
     const Cloud_traits traits = Cloud_traits::of(with<&Cloud_place::water>(here, here.coverage * here.share * here.water), age, here.base, point);

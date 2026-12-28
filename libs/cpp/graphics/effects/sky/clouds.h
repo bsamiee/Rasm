@@ -114,6 +114,8 @@ typedef struct SUBJECT(form) effect_cloud_volume {
     float threshold PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Density at the surface, for a grid of densities");
     float softness PARAMETER(parameter_unit_meter, 0.0F, 10000.0F, "Distance over which density rises from nothing to the threshold") USUAL(10.0F, 500.0F);
     effect_cloud_grid kind;
+    uint32_t lane PARAMETER(parameter_unit_one, 0, 3, "Lane of a cell that holds the distance or the density") SUPPLIED("Lane of the volume handed over, as solved cells hold several quantities");
+    float scale PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "The meters or the density for one stored, 0 for the numbers as they are stored") SUPPLIED("Scale of that volume");
 } effect_cloud_volume;
 
 typedef struct SUBJECT(pattern) effect_cloud_noise {
@@ -218,7 +220,7 @@ typedef struct __attribute__((swift_attr("BitwiseCopyable"))) SUBJECT(form) effe
 
 static_assert(
     sizeof(effect_cloud_station) == 16U && sizeof(effect_cloud_ink) == 16U && sizeof(effect_cloud_updrafts) == 56U && sizeof(effect_cloud_sheet) == 52U && sizeof(effect_cloud_streaks) == 64U);
-static_assert(sizeof(effect_cloud_volume) == 28U && sizeof(effect_cloud_noise) == sizeof(imaging_noise_density) + 12U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U
+static_assert(sizeof(effect_cloud_volume) == 36U && sizeof(effect_cloud_noise) == sizeof(imaging_noise_density) + 12U && sizeof(effect_cloud_edge) == 52U && sizeof(effect_cloud_matter) == 80U
               && sizeof(effect_cloud_life) == 20U);
 static_assert(
     sizeof(effect_cloud_paint) == 120U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, inks) == 72U && __builtin_offsetof(effect_cloud_paint, blended) == 104U);
