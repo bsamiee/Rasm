@@ -1,4 +1,5 @@
 using Rasm.Drafting;
+using Rasm.Drafting.Sheets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -17,6 +18,94 @@ using UnitsNet;
 namespace Rasm.RhinoCommon.Viewport.Pages;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class FrameAlignment {
+    public static readonly FrameAlignment Start = new(0d);
+    public static readonly FrameAlignment Center = new(0.5d);
+    public static readonly FrameAlignment End = new(1d);
+
+    private readonly double _fraction;
+
+    internal Vector3d Shift(BoundingBox frame, BoundingBox target, FrameAlignment? down = null) {
+        double y = (down ?? this)._fraction;
+        return (target.PointAt(_fraction, y, 0d) - frame.PointAt(_fraction, y, 0d)) with { Z = 0d };
+    }
+}
+
+[SmartEnum]
+public sealed partial class PaperAxis {
+    public static readonly PaperAxis Horizontal = new(Vector3d.XAxis);
+    public static readonly PaperAxis Vertical = new(Vector3d.YAxis);
+
+    private readonly Vector3d _direction;
+
+    internal Vector3d Along(Vector3d offset) => _direction * (offset * _direction);
+}
+
+public closed record FrameArrangement {
+    public sealed record Grid(Seq<Seq<Guid>> Rows, FrameAlignment Across, FrameAlignment Down) : FrameArrangement {
+        public Vector2d Gutter { get; init; }
+    }
+
+    public sealed record Align(Seq<Guid> Ids, PaperAxis Axis, FrameAlignment Alignment) : FrameArrangement;
+
+    public sealed record Distribute(Seq<Guid> Ids, PaperAxis Axis) : FrameArrangement;
+
+    public Seq<Guid> Members
+        => this switch {
+            Grid { Rows: var rows } => rows.Flatten(),
+            Align { Ids: var ids } => ids,
+            Distribute { Ids: var ids } => ids,
+        };
+
+    public Seq<(Guid Id, Vector3d Offset)> Offsets(BoundingBox region, HashMap<Guid, BoundingBox> frames)
+        => this switch {
+            Grid { Rows: var rows, Across: var across, Down: var down, Gutter: var gutter } => Cells(region, rows, gutter)
+                .Choose(cell => frames.Find(cell.Item).Map(frame => (Id: cell.Item, Offset: across.Shift(frame, cell.Cell, down)))),
+            Align { Ids: var ids, Axis: var axis, Alignment: var alignment } =>
+                ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Offset: axis.Along(alignment.Shift(frame, region))))),
+            Distribute { Ids: var ids, Axis: var axis } => Spaced(axis.Along(region.Diagonal), ids.Choose(id => frames.Find(id)
+                .Map(frame => (Id: id, Origin: axis.Along(region.Min - frame.Min), Width: axis.Along(frame.Diagonal)))).Strict()),
+        };
+
+    public static BoundingBox Field(SheetBounds field, LengthUnit page)
+        => new(Quantities.As(field.Left, page), Quantities.As(field.Bottom, page), 0d, Quantities.As(field.Right, page), Quantities.As(field.Top, page), 0d);
+
+    public static BoundingBox Clear(BoundingBox field, BoundingBox keepOut)
+        => BoundingBox.Intersection(field, new BoundingBox(keepOut.Min.X, keepOut.Min.Y, field.Min.Z, keepOut.Max.X, keepOut.Max.Y, field.Max.Z)) switch {
+            { IsValid: true } overlap => toSeq(PaperAxis.Items)
+                .Bind(axis => Seq(
+                    new BoundingBox(field.Min, field.Max - axis.Along(field.Max - overlap.Min)),
+                    new BoundingBox(field.Min + axis.Along(overlap.Max - field.Min), field.Max)))
+                .MaxBy(static box => box.Diagonal.X * box.Diagonal.Y),
+            _ => field,
+        };
+
+    public static Seq<(TItem Item, BoundingBox Cell)> Cells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows, Vector2d gutter = default)
+        => rows.Map((row, y) => row.Map((item, x) => {
+            double dx = (region.Diagonal.X + gutter.X) / row.Count;
+            double dy = (region.Diagonal.Y + gutter.Y) / rows.Count;
+            double left = region.Min.X + x * dx;
+            double top = region.Max.Y - y * dy;
+            return (Item: item, Cell: new BoundingBox(left, top - dy + gutter.Y, region.Min.Z, left + dx - gutter.X, top, region.Max.Z));
+        })).Flatten();
+
+    internal Fin<Unit> Validate(BoundingBox region)
+        => Fault.Unless(region.IsValid && region.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, region)
+            .Bind(_ => this switch {
+                Grid { Rows: var rows, Gutter: var gutter } => Fault.Unless(
+                    gutter.IsValid && gutter.X >= 0d && gutter.Y >= 0d
+                    && (rows.Count - 1d) * gutter.Y < region.Diagonal.Y
+                    && rows.ForAll(row => (row.Count - 1d) * gutter.X < region.Diagonal.X), RhinoReason.OutOfRange, gutter),
+                Align or Distribute => unit,
+            });
+
+    private static Seq<(Guid Id, Vector3d Offset)> Spaced(Vector3d extent, Seq<(Guid Id, Vector3d Origin, Vector3d Width)> rows) {
+        Vector3d gap = rows.Fold(extent, static (free, row) => free - row.Width) / (rows.Count + 1d);
+        return rows.Zip(rows.Scan(gap, (start, row) => start + row.Width + gap), static (row, start) => (row.Id, Offset: row.Origin + start));
+    }
+}
 
 public sealed record DetailState(
     Option<string> Name = default, Option<DrawingScale> Scale = default, Option<bool> ProjectionLocked = default, Option<bool> Active = default,
