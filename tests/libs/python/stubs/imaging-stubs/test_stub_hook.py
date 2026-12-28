@@ -1,6 +1,7 @@
-"""Native signature translation and Hatch staging lifetime."""
+"""Native signature translation, lookups that can miss, element types, and the staging lifetime under Hatch."""
 
 import ast
+from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 import importlib.util
 from pathlib import Path
@@ -9,9 +10,12 @@ from types import ModuleType
 
 from hatchling.builders.hooks.custom import CustomBuildHook
 from hatchling.builders.wheel import WheelBuilder
+import numpy
+import OpenEXR
 from pybind11_stubgen import arg_parser, CLIArgs
 from pybind11_stubgen.parser.mixins.error_handlers import LocalErrors, LoggerData
 from pybind11_stubgen.structs import Function, Identifier, Import, InvalidExpression, QualifiedName
+import PyOpenColorIO
 import pytest
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -32,6 +36,30 @@ def hook_module(stub_project: Path) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+@pytest.fixture
+def hook(stub_project: Path, tmp_path: Path) -> CustomBuildHook:
+    """The build hook as Hatch creates it for a wheel."""
+    builder = WheelBuilder(str(stub_project))
+    return CustomBuildHook(builder.root, {}, builder.config, builder.metadata, str(tmp_path), builder.PLUGIN_NAME)
+
+
+@pytest.fixture(scope="module")
+def annotations(hook_module: ModuleType, tmp_path_factory: pytest.TempPathFactory) -> Callable[[ModuleType], Mapping[str, str]]:
+    """Reads the return annotation of each `Class.member` from the stub generated for a module."""
+    folder = tmp_path_factory.mktemp("stubs")
+    hook_module.color_stubs(folder, PyOpenColorIO)
+    hook_module.exr_stubs(folder, OpenEXR)
+
+    def returns(module: ModuleType, /) -> Mapping[str, str]:
+        package, *inner = module.__name__.split(".")
+        tree = ast.parse(folder.joinpath(f"{package}-stubs", *inner, "__init__.pyi").read_text(encoding="utf-8"))
+        owners = (node for node in ast.walk(tree) if isinstance(node, ast.ClassDef))
+        members = ((owner.name, member) for owner in owners for member in owner.body if isinstance(member, ast.FunctionDef) and member.returns is not None)
+        return {f"{owner}.{member.name}": ast.unparse(member.returns) for owner, member in members if member.returns is not None and ast.unparse(member.returns) != "None"}
+
+    return returns
 
 
 @pytest.fixture
@@ -120,11 +148,9 @@ def test_printer_repairs_positional_defaults(hook_module: ModuleType, parser: Lo
     assert ast.unparse(printed.args) == expected
 
 
-def test_stubs_hook_stages_standard_and_editable_wheels(stub_project: Path, tmp_path: Path) -> None:
-    """Share one staging directory across wheel modes and remove it on `finalize`."""
-    builder = WheelBuilder(str(stub_project))
-    hook = CustomBuildHook(builder.root, {}, builder.config, builder.metadata, str(tmp_path), builder.PLUGIN_NAME)
-    build_data = builder.get_default_build_data()
+def test_stubs_hook_stages_one_folder_for_both_wheel_forms_and_removes_it(hook: CustomBuildHook) -> None:
+    """Standard and editable wheels take the same staged packages, which `finalize` removes."""
+    build_data = hook.build_config.builder.get_default_build_data()
     hook.initialize("standard", build_data)
     with ExitStack() as cleanup:
         cleanup.callback(hook.finalize, "standard", build_data, "")
@@ -134,3 +160,31 @@ def test_stubs_hook_stages_standard_and_editable_wheels(stub_project: Path, tmp_
         assert roots
         assert all(root.is_dir() for root in roots)
     assert not any(root.exists() for root in roots)
+
+
+def test_color_lookups_answer_none_where_the_native_ones_do(annotations: Callable[[ModuleType], Mapping[str, str]]) -> None:
+    """Each lookup an empty config, look or color space answers with None is annotated as an option, and iteration is not."""
+    config, color_space, look = PyOpenColorIO.Config.CreateRaw(), PyOpenColorIO.ColorSpace(), PyOpenColorIO.Look()
+    direction = PyOpenColorIO.COLORSPACE_DIR_TO_REFERENCE
+    lookups = (
+        *((getattr(PyOpenColorIO.Config, name), config, ("absent",)) for name in ("getColorSpace", "getLook", "getNamedTransform", "getViewTransform")),
+        (PyOpenColorIO.Config.getConfigIOProxy, config, ()),
+        (PyOpenColorIO.ColorSpace.getTransform, color_space, (direction,)),
+        (PyOpenColorIO.Look.getTransform, look, ()),
+    )
+    returned = annotations(PyOpenColorIO.PyOpenColorIO)
+    assert [lookup(owner, *arguments) for lookup, owner, arguments in lookups] == [None] * len(lookups)
+    assert all(returned[f"{type(owner).__name__}.{lookup.__name__}"].endswith(" | None") for lookup, owner, _ in lookups)
+    assert returned["ColorSpaceIterator.__next__"] == "ColorSpace"
+
+
+def test_exr_containers_name_their_elements(annotations: Callable[[ModuleType], Mapping[str, str]], tmp_path: Path) -> None:
+    """A file opened by `with` keeps its type, and the parts and channels it holds are the classes the annotations name."""
+    path = tmp_path / "plate.exr"
+    OpenEXR.File({"type": OpenEXR.scanlineimage}, {"Z": numpy.zeros((2, 2), numpy.float32)}).write(str(path))
+    with OpenEXR.File(str(path)) as file:
+        (part,), (name, channel) = file.parts, next(iter(file.channels().items()))
+        returned = annotations(OpenEXR)
+        assert returned["File.__enter__"] == type(file).__name__
+        assert returned["File.parts"] == f"list[{type(part).__name__}]"
+        assert returned["File.channels"] == returned["Part.channels"] == f"dict[{type(name).__name__}, {type(channel).__name__}]"

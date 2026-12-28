@@ -1,4 +1,4 @@
-"""Generate stubs for the native imaging libraries installed for this interpreter."""
+"""Generate stubs for each native imaging library the build environment holds."""
 
 from abc import ABCMeta
 from collections.abc import Iterator, Mapping
@@ -11,9 +11,8 @@ from importlib.util import find_spec
 from itertools import accumulate, takewhile
 from pathlib import Path
 import re
-import sys
 from tempfile import TemporaryDirectory
-from types import ModuleType
+from types import MappingProxyType, ModuleType
 from typing import override
 
 from hatchling.builders.config import BuilderConfig
@@ -57,6 +56,7 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
     _bindings: tuple[ModuleType, ...] = ()
     _namespace: str | None = None
     _nullable: tuple[type, ...] = ()
+    _returns: Mapping[str, str] = MappingProxyType({})
 
     @override
     def handle_module(self, path: QualifiedName, module: ModuleType) -> Module | None:
@@ -84,15 +84,15 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
 
         def annotated(signature: Function, /) -> Function:
             match signature:
-                case Function(returns=None) if path[-2:] == ("ValueElement", "getValue"):
-                    return replace(signature, returns=ResolvedType(name=self.handle_type(object)))
+                case Function(returns=returned) if stated is not None and str(returned or stated) != "None":
+                    return replace(signature, returns=self.parse_annotation_str(stated))
                 case Function(returns=ResolvedType(name=name, parameters=None) as result) if _NULLABLE_RETURN.match(path[-1]) and is_nullable(name[-1]):
                     return replace(signature, returns=ResolvedType(name=QualifiedName.from_str("typing.Optional"), parameters=[result]))
                 case _:
                     return signature
 
-        signatures = super().handle_function(path, func)
-        return signatures if self._namespace is None else list(map(annotated, signatures))
+        stated = self._returns.get(".".join(tuple(filter(None, path))[-2:]))
+        return list(map(annotated, super().handle_function(path, func)))
 
     @override
     def parse_type_str(self, annotation_str: str) -> ResolvedType | InvalidExpression | Value:
@@ -157,11 +157,20 @@ def scrub_opaque_defaults(enum: re.Pattern[str], args: str, /) -> str:
     return "".join(chunks())
 
 
-def bound_parser(args: CLIArgs, bindings: tuple[ModuleType, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = ()) -> IParser:
-    """Compose native signature handling with the generator's standard parser."""
+def bound_parser(args: CLIArgs, bindings: tuple[ModuleType, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = (), returns: Mapping[str, str] = MappingProxyType({})) -> IParser:
+    """Compose native signature handling with the generator's parser, lookups of `nullable` classes answering None too and `returns` typing members by `Class.member`."""
     parser = stub_parser_from_args(args)
-    parser.__class__ = ABCMeta(BindingSignatures.__name__, (BindingSignatures, type(parser)), {"_bindings": bindings, "_namespace": namespace, "_nullable": nullable})
+    parser.__class__ = ABCMeta(BindingSignatures.__name__, (BindingSignatures, type(parser)), {"_bindings": bindings, "_namespace": namespace, "_nullable": nullable, "_returns": returns})
     return parser
+
+
+def generate(
+    destination: Path, *bindings: ModuleType, options: tuple[str, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = (), returns: Mapping[str, str] = MappingProxyType({})
+) -> None:
+    """Write a stub package for native modules."""
+    args = arg_parser().parse_args(("--root-suffix=-stubs", *options, *(module.__name__ for module in bindings)), namespace=CLIArgs())
+    parser = bound_parser(args, bindings, namespace, nullable, returns)
+    run(parser, StubPrinter(invalid_expr_as_ellipses=True), args.module_names, str(destination), args.root_suffix, args.dry_run, Writer(stub_ext=args.stub_extension))
 
 
 def write_partial(destination: Path, package: str, modules: Mapping[str, str], /) -> None:
@@ -172,83 +181,103 @@ def write_partial(destination: Path, package: str, modules: Mapping[str, str], /
         (target / name).write_text(body, encoding="utf-8")
 
 
-def denoising_modules(package: str, /) -> dict[str, str]:
+# --- [LIBRARIES]
+
+
+def exr_stubs(destination: Path, module: ModuleType, /) -> None:
+    """Type OpenEXR, whose binding names its containers without their elements."""
+    channels, header = f"dict[str, {module.__name__}.Channel]", "dict[str, typing.Any]"
+    returns = {
+        "File.__enter__": f"{module.__name__}.File",
+        "File.parts": f"list[{module.__name__}.Part]",
+        "File.channels": channels,
+        "File.header": header,
+        "Part.channels": channels,
+        "Part.header": header,
+    }
+    generate(destination, module, returns=returns)
+
+
+def color_stubs(destination: Path, module: ModuleType, /) -> None:
+    """Type OpenColorIO, whose lookups answer None for a name the config lacks and for a direction left unset."""
+    generate(
+        destination,
+        module,
+        options=(f"--enum-class-locations=.*:{module.GradingStyle.__module__}",),
+        nullable=(module.ColorSpace, module.Look, module.NamedTransform, module.PyConfigIOProxy, module.Transform, module.ViewTransform),
+    )
+
+
+def material_stubs(destination: Path, package: ModuleType, /) -> None:
+    """Type MaterialX's native modules beside the Python ones it ships."""
+    renderer = f"{package.__name__}.PyMaterialXRenderMsl"
+    bindings = (
+        *(import_module(f".{member}", package.__name__) for member in ("PyMaterialXCore", "PyMaterialXFormat", "PyMaterialXGenShader", "PyMaterialXGenMsl", "PyMaterialXRender")),
+        *((import_module(renderer),) if find_spec(renderer) is not None else ()),
+    )
+    core, _, shading, _, render, *_ = bindings
+    enums = tuple(
+        f"--enum-class-locations=^{re.escape(member.__qualname__)}$:{module.__name__}"
+        for module in bindings
+        for member in vars(module).values()
+        if isinstance(member, type) and member.__module__ == module.__name__ and hasattr(member, "__members__")
+    )
+    generate(
+        destination,
+        *bindings,
+        options=enums,
+        namespace=f"{package.__name__}_v{metadata.version(package.__name__).replace('.', '_')}",
+        nullable=(
+            core.Element,
+            core.StringResolver,
+            core.UnitConverter,
+            core.UnitConverterRegistry,
+            core.Value,
+            shading.ColorManagementSystem,
+            shading.Shader,
+            shading.ShaderPort,
+            shading.UnitSystem,
+            render.Image,
+            render.Mesh,
+            render.MeshStream,
+        ),
+        returns={"ValueElement.getValue": "builtins.object"},
+    )
+    write_partial(destination, package.__name__, {})
+
+
+def denoising_stubs(destination: Path, package: ModuleType, /) -> None:
     """Split the native buffer view's optional dtype before required shape into both legal call forms."""
     source = next(path for path in files(package).iterdir() if path.name.endswith(".pyi"))
     signature = re.compile(r"^( +)(def view\(self, dtype: str)( = [^,]+), (shape: .+?:)$", re.MULTILINE)
     body = signature.sub(r"\1@overload\n\1\2, \4 ...\n\n\1@overload\n\1\2\3, *, \4", source.read_text(encoding="utf-8"))
-    return {source.name: "from typing import overload\n" + body}
+    write_partial(destination, package.__name__, {source.name: "from typing import overload\n" + body})
 
 
-def dtype_modules(package: str, /) -> dict[str, str]:
-    """Qualify the builtin `type` in the dtype classes, whose own `type` property shadows it."""
+def dtype_stubs(destination: Path, package: ModuleType, /) -> None:
+    """Qualify the builtin `type` in NumPy's dtype classes, whose own `type` property shadows it in releases that leave it bare."""
     source = files(package).joinpath("__init__.pyi")
+    given = source.read_text(encoding="utf-8")
     owners = re.compile(r"^class (?:_DTypeMeta|dtype)\b.*?(?=^\S)", re.DOTALL | re.MULTILINE)
-    return {source.name: owners.sub(lambda owner: re.sub(r"(?<![\w.])type\[", "builtins.type[", owner[0]), source.read_text(encoding="utf-8"))}
+    bare = re.compile(r"#.*|(?<![\w.])type(?=\[)")
+    qualified = owners.sub(lambda owner: bare.sub(lambda found: "builtins.type" if found[0] == "type" else found[0], owner[0]), given)
+    if qualified != given:
+        write_partial(destination, package.__name__, {source.name: qualified})
 
 
 # --- [ENTRY_POINTS] ---------------------------------------------------------------------
 
 
 class StubsHook(BuildHookInterface[BuilderConfig]):
-    """Include the generated stub package in standard and editable wheels."""
+    """Include the generated stub packages in standard and editable wheels."""
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
+        writers = {"OpenEXR": exr_stubs, "PyOpenColorIO": color_stubs, "MaterialX": material_stubs, "mitsuba_oidn": denoising_stubs, "numpy": dtype_stubs}
         with ExitStack() as scope:
             generated = Path(scope.enter_context(TemporaryDirectory()))
-
-            def generate(*bindings: ModuleType, options: tuple[str, ...] = (), namespace: str | None = None, nullable: tuple[type, ...] = ()) -> None:
-                args = arg_parser().parse_args(("--root-suffix=-stubs", *options, *(module.__name__ for module in bindings)), namespace=CLIArgs())
-                run(
-                    bound_parser(args, bindings, namespace, nullable),
-                    StubPrinter(invalid_expr_as_ellipses=True),
-                    args.module_names,
-                    str(generated),
-                    args.root_suffix,
-                    args.dry_run,
-                    Writer(stub_ext=args.stub_extension),
-                )
-
-            generate(import_module("OpenEXR"))
-            if sys.version_info[:2] == (3, 13):
-                module = import_module("PyOpenColorIO")
-                generate(module, options=(f"--enum-class-locations=.*:{module.GradingStyle.__module__}",))
-                package = import_module("MaterialX")
-                renderer = f"{package.__name__}.PyMaterialXRenderMsl"
-                bindings = (
-                    *(import_module(f".{member}", package.__name__) for member in ("PyMaterialXCore", "PyMaterialXFormat", "PyMaterialXGenShader", "PyMaterialXGenMsl", "PyMaterialXRender")),
-                    *((import_module(renderer),) if find_spec(renderer) is not None else ()),
-                )
-                core, _, shading, _, render, *_ = bindings
-                enums = tuple(
-                    f"--enum-class-locations=^{re.escape(member.__qualname__)}$:{module.__name__}"
-                    for module in bindings
-                    for member in vars(module).values()
-                    if isinstance(member, type) and member.__module__ == module.__name__ and hasattr(member, "__members__")
-                )
-                generate(
-                    *bindings,
-                    options=enums,
-                    namespace=f"{package.__name__}_v{metadata.version(package.__name__).replace('.', '_')}",
-                    nullable=(
-                        core.Element,
-                        core.StringResolver,
-                        core.UnitConverter,
-                        core.UnitConverterRegistry,
-                        core.Value,
-                        shading.ColorManagementSystem,
-                        shading.Shader,
-                        shading.ShaderPort,
-                        shading.UnitSystem,
-                        render.Image,
-                        render.Mesh,
-                        render.MeshStream,
-                    ),
-                )
-                write_partial(generated, package.__name__, {})
-                write_partial(generated, "mitsuba_oidn", denoising_modules("mitsuba_oidn"))
-                write_partial(generated, "numpy", dtype_modules("numpy"))
+            for name in filter(find_spec, writers):
+                writers[name](generated, import_module(name))
             build_data["tag"] = str(Tag(f"{interpreter_name()}{interpreter_version()}", "none", "any"))
             placed = {str(root): root.name for root in generated.iterdir()}
             build_data.update(force_include=placed, force_include_editable=placed)
