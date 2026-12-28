@@ -31,6 +31,7 @@
 #include "graphics/emulation/formats.hpp"
 #include "graphics/emulation/kernel.hpp"
 #include "graphics/emulation/raster.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 
@@ -78,6 +79,11 @@ auto grid_of(const Pass& pass, const std::array<std::uint32_t, 3U>& group) -> st
         return grid;
     };
     return pass.counted.transform(counted).value_or(counts_of(pass.grid));
+}
+
+auto work_of(const Pass& pass) -> double {
+    const auto grid = pass.counted ? grid_of(pass, pass.group.transform(counts_of).value_or(std::array{1U, 1U, 1U})) : counts_of(pass.grid);
+    return std::ranges::fold_left(grid, pass.weight, std::multiplies<double>{});
 }
 
 auto bound(const Pass& pass, std::vector<Argument>& arguments) -> emulation::Bindings {
@@ -150,7 +156,8 @@ auto copied(const Copy& copy) -> void {
 // --- [KERNELS]
 
 auto Kernel::operator<(const Kernel& other) const -> bool {
-    return std::tie(name, constants, reachable, chain, omitted) < std::tie(other.name, other.constants, other.reachable, other.chain, other.omitted);
+    const auto key = [](const Kernel& kernel) static { return std::tie(kernel.name, kernel.constants, kernel.reachable, kernel.chain, kernel.raster); };
+    return key(*this) < key(other);
 }
 
 struct Pipelines::Compilation {
@@ -158,20 +165,24 @@ struct Pipelines::Compilation {
     std::map<Kernel, Pipeline> made{};
 };
 
-Pipeline::Pipeline(id<MTLComputePipelineState> compiled, std::optional<std::chrono::duration<double>> built)
+Pipeline::Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<double>> built)
     : state_{std::move(compiled)}, built_{built} {}
 
 Pipelines::Pipelines(
     id<MTL4Compiler> compiler, std::filesystem::path folder, std::vector<Archive> archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now)
     : compiler_{std::move(compiler)}, folder_{std::move(folder)}, archives_{std::move(archives)}, layout_{layout}, now_{std::move(now)}, compilation_{std::make_shared<Compilation>()} {}
 
-auto Pipelines::open(id<MTLDevice> device, std::filesystem::path archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now)
+auto Pipelines::open(id<MTLDevice>, std::filesystem::path archives, std::optional<std::uint64_t> layout, std::function<std::chrono::steady_clock::time_point()> now)
     -> std::expected<std::unique_ptr<Pipelines>, Failure> {
-    return device == shared_device() ? std::expected<std::unique_ptr<Pipelines>, Failure>{std::unique_ptr<Pipelines>{new Pipelines{nil, std::move(archives), {}, layout, std::move(now)}}}
-                                     : failure(Cause::unsupported, "kernels compiled for a processor run on no other device");
+    return std::unique_ptr<Pipelines>{new Pipelines{nil, std::move(archives), {}, layout, std::move(now)}};
 }
 
 auto Pipelines::device() const -> id<MTLDevice> { return shared_device(); }
+
+auto Pipelines::library(const std::string& name) const -> id<MTLLibrary> _Nullable {
+    static const id<MTLLibrary> own{std::make_shared<MTLLibrary>()};
+    return emulation::kernel_named(name) != nullptr ? own : id<MTLLibrary>{};
+}
 
 auto Pipelines::known(const Kernel& kernel) const -> std::optional<const Pipeline&> {
     const std::unique_lock held{compilation_->lock};
@@ -183,11 +194,12 @@ auto Pipelines::find(const Kernel& kernel) -> std::expected<std::reference_wrapp
     const auto* const named = emulation::kernel_named(kernel.name);
     const auto held = [&] {
         const std::unique_lock guard{compilation_->lock};
-        return std::cref(compilation_->made.try_emplace(kernel, std::make_shared<MTLComputePipelineState>(*named)).first->second);
+        return std::cref(compilation_->made.try_emplace(kernel, id<MTLComputePipelineState>{std::make_shared<MTLComputePipelineState>(*named)}).first->second);
     };
-    return kernel.chain || !kernel.reachable.empty() ? failure(Cause::unsupported, kernel.name + " is linked from parts, which needs a Metal compiler")
-           : named == nullptr                        ? failure(Cause::missing, kernel.name + " is no kernel this library was built with")
-                                                     : std::expected<std::reference_wrapper<const Pipeline>, Failure>{held()};
+    return kernel.raster                               ? failure(Cause::unsupported, kernel.name + " draws, which needs a GPU")
+           : kernel.chain || !kernel.reachable.empty() ? failure(Cause::unsupported, kernel.name + " is linked from parts, which needs a Metal compiler")
+           : named == nullptr                          ? failure(Cause::missing, kernel.name + " is no kernel this library was built with")
+                                                       : std::expected<std::reference_wrapper<const Pipeline>, Failure>{held()};
 }
 
 auto Pipelines::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) -> std::expected<void, Failure> {
@@ -196,16 +208,65 @@ auto Pipelines::prepare(std::span<const Kernel> kernels, std::optional<const std
     });
 }
 
-// --- [MACHINE]
+// --- [QUEUE]
 
 Machine::Machine(std::unique_ptr<Pipelines> pipelines)
     : pipelines_{std::move(pipelines)} {}
 
-auto Machine::open(std::unique_ptr<Pipelines> pipelines) -> std::expected<std::unique_ptr<Machine>, Failure> { return std::unique_ptr<Machine>{new Machine{std::move(pipelines)}}; }
-
 auto Machine::usage() const -> scheduling_usage {
     const std::unique_lock held{state_mutex_};
     return usage_;
+}
+
+struct Queue::Lending {};
+
+auto Queue::open(id<MTL4CommandQueue> queue, const Opening& opening) -> std::expected<std::shared_ptr<Queue>, Failure> {
+    return Pipelines::open(shared_device(), opening.archives, opening.layout).transform([&](std::unique_ptr<Pipelines> pipelines) {
+        return std::shared_ptr<Queue>{new Queue{std::move(queue), std::unique_ptr<Machine>{new Machine{std::move(pipelines)}}, opening.memory, nullptr}};
+    });
+}
+
+auto Queue::add(const scheduling_shaders&) const -> std::expected<id<MTLLibrary>, Failure> {
+    return failure(Cause::unsupported, "a processor runs the shaders its library was built with, and takes no others");
+}
+
+auto Queue::begin(std::span<const Kernel> kernels) const -> void { static_cast<void>(prepare(kernels)); }
+
+auto Queue::built(const Kernel& kernel) const -> std::optional<Built> {
+    return machine_->pipelines().known(kernel).transform([](const Pipeline& pipeline) static { return Built{.state = pipeline.state(), .took = pipeline.built()}; });
+}
+
+auto Queue::prepare(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled) const -> std::expected<void, Failure> { return machine_->pipelines().prepare(kernels, cancelled); }
+
+auto Queue::pipeline(const Kernel& kernel) const -> std::expected<id<MTLComputePipelineState>, Failure> {
+    return machine_->pipelines().find(kernel).transform([](const Pipeline& pipeline) static { return pipeline.state(); });
+}
+
+auto Queue::demand(std::span<const Step> steps) const -> std::expected<Demand, Failure> {
+    const auto add = [&](Demand held, const Pass& pass) {
+        const auto cost = machine_->pipelines().known(pass.kernel).transform([&](const Pipeline& pipeline) { return pipeline.cost(pass.workload); }).value_or(Cost{});
+        const auto seconds = cost.known() ? cost.estimate(work_of(pass)) : 0.0;
+        held.seconds += seconds;
+        held.indivisible = std::max(held.indivisible, seconds);
+        held.unmeasured += cost.known() ? 0U : 1U;
+        return held;
+    };
+    const auto passes = steps
+                        | std::views::filter([](const Step& step) static { return std::holds_alternative<Pass>(step); })
+                        | std::views::transform([](const Step& step) static -> const Pass& { return std::get<Pass>(step); });
+    return std::ranges::fold_left(passes, Demand{}, add);
+}
+
+auto Queue::prepare(std::span<const Step> steps, const Submission& submission) const -> std::expected<Demand, Failure> {
+    const auto compile = [&](const Step& step) {
+        const auto* const pass = std::get_if<Pass>(&step);
+        return pass != nullptr ? prepare(std::span{&pass->kernel, 1UZ}, data::outcomes::borrowed(submission.cancelled)) : std::expected<void, Failure>{};
+    };
+    return data::outcomes::each(steps, compile).and_then([&] { return demand(steps); });
+}
+
+auto Queue::encode(std::span<const Step>, id<NSObject>, scheduling_pace) const -> std::expected<id<NSObject> _Nullable, Failure> {
+    return failure(Cause::unsupported, "work written into a command buffer needs a GPU");
 }
 
 // --- [SCHEDULE]
@@ -236,7 +297,7 @@ auto Schedule::encode(const Pass& pass) -> std::expected<void, Failure> {
         const auto workers = workers_of(pace_);
         auto arguments = pass.arguments;
         const auto bindings = bound(pass, arguments);
-        const auto work = std::ranges::fold_left(bindings.grid, pass.weight, std::multiplies<double>{});
+        const auto work = work_of(pass);
         const auto start = std::chrono::steady_clock::now();
         const bool ended = work > 0.0 ? emulation::dispatch(pipeline.state().object()->kernel, bindings, workers) : true;
         const auto elapsed = std::chrono::duration<double>{std::chrono::steady_clock::now() - start}.count();
@@ -252,8 +313,8 @@ auto Schedule::encode(const Pass& pass) -> std::expected<void, Failure> {
 }
 
 auto Schedule::encode(const Step& step) -> std::expected<void, Failure> {
-    const auto refused = [](const data::outcomes::One_of<Command, Framework, Mapping> auto&) static -> std::expected<void, Failure> {
-        return failure(Cause::unsupported, "a step that encodes commands itself needs a GPU");
+    const auto refused = [](const data::outcomes::One_of<Command, Framework, Mapping, Drawing> auto&) static -> std::expected<void, Failure> {
+        return failure(Cause::unsupported, "a step that draws or encodes commands itself needs a GPU");
     };
     return step.visit<std::expected<void, Failure>>(data::outcomes::Overloaded{
         [&](const Pass& pass) { return encode(pass); },

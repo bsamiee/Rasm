@@ -282,6 +282,10 @@ class MTLHeap final : public MTLAllocation {};
 
 class MTLAccelerationStructure final : public MTLResource {};
 
+class MTLRenderPipelineState final : public NSObject {};
+
+class MTLDepthStencilState final : public NSObject {};
+
 class MTLLibrary final : public NSObject {};
 
 class MTLFence final : public NSObject {};
@@ -303,7 +307,8 @@ class MTL4Compiler final : public NSObject {};
 class MTL4Archive final : public NSObject {};
 
 class MTL4FunctionDescriptor;
-class MTL4ComputePipelineDescriptor;
+class MTL4PipelineDescriptor;
+class MTL4StaticLinkingDescriptor;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
