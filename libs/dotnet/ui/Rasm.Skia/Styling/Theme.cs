@@ -338,8 +338,7 @@ public sealed record GlassSheet {
     public Fraction Room { get; init; } = Fraction.MaxValue;
     public Fraction Surroundings { get; init; }
 
-    internal Seq<FilterEffect> Effects
-        => FilterEffect.Css.Chain((FilterFunction.Blur, float.Max(Radius, BackRadius)), (FilterFunction.Saturate, Saturation), (FilterFunction.Brightness, Brightness));
+    internal Seq<FilterEffect> Effects => FilterEffect.Css.Chain((FilterFunction.Blur, float.Max(Radius, BackRadius)), (FilterFunction.Saturate, Saturation), (FilterFunction.Brightness, Brightness));
 
     internal bool Mirrors => Room > Fraction.MinValue;
 
@@ -347,8 +346,7 @@ public sealed record GlassSheet {
 
     internal float Slope(float corner) => float.Min(Rise, Thickness) / Rim(corner);
 
-    internal float Bend(float corner)
-        => Slope(corner) * (Thickness * (1f - 1f / Index) + Distance * (Index - 1f)) * (1f - (float)Legibility);
+    internal float Bend(float corner) => Slope(corner) * (Thickness * (1f - 1f / Index) + Distance * (Index - 1f)) * (1f - (float)Legibility);
 }
 
 public closed record Lamp(UnitPoint At) {

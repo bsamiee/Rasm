@@ -142,8 +142,7 @@ internal static class SkiaColors {
     extension(SKColorF color) {
         internal Unicolour ToUnicolour() => new(ColourSpace.Rgb, color.Red, color.Green, color.Blue, color.Alpha);
 
-        internal Unicolour ToUnicolour(Configuration gamut)
-            => gamut == Configuration.Default ? color.ToUnicolour() : color.ToUnicolour().ConvertToConfiguration(gamut);
+        internal Unicolour ToUnicolour(Configuration gamut) => gamut == Configuration.Default ? color.ToUnicolour() : color.ToUnicolour().ConvertToConfiguration(gamut);
 
         internal double Contrast(SKColorF ground) => color.ToUnicolour().ContrastOver(ground.ToUnicolour());
 
@@ -171,8 +170,7 @@ internal static class SkiaColors {
                 (false, false) => converted.MapToRgbGamut(),
             };
 
-            Unicolour Scaled(RgbLinear light, double factor)
-                => new(gamut, ColourSpace.RgbLinear, light.R * factor, light.G * factor, light.B * factor, colour.Alpha.A);
+            Unicolour Scaled(RgbLinear light, double factor) => new(gamut, ColourSpace.RgbLinear, light.R * factor, light.G * factor, light.B * factor, colour.Alpha.A);
         }
 
         internal double ContrastOver(Unicolour ground) {

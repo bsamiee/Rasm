@@ -47,13 +47,11 @@ public sealed record Stroke(Paint Paint) {
 
     internal PaintInputs Inputs => Paint.Inputs with { Timed = Paint.Inputs.Timed || PathEffect.AnyTimed(Patterns) };
 
-    internal StrokeLine Line(float width, uint ordinal, float clock)
-        => Line(width, Patterns.Count is var count and > 0 ? Patterns[(int)(ordinal % (uint)count)] : [], clock);
+    internal StrokeLine Line(float width, uint ordinal, float clock) => Line(width, Patterns.Count is var count and > 0 ? Patterns[(int)(ordinal % (uint)count)] : [], clock);
 
     internal float Reach(float width) => Patterns.Add([]).Map(pattern => Line(width, pattern, clock: 0f).Reach).Max(0f);
 
-    private StrokeLine Line(float width, Seq<PathEffect> pattern, float clock)
-        => new(width, Cap, Join, MiterLimit, pattern, pattern.Exists(static effect => effect.Timed) ? clock : 0f);
+    private StrokeLine Line(float width, Seq<PathEffect> pattern, float clock) => new(width, Cap, Join, MiterLimit, pattern, pattern.Exists(static effect => effect.Timed) ? clock : 0f);
 }
 
 internal sealed record StrokeLine(float Width, SKStrokeCap Cap, SKStrokeJoin Join, float Miter, Seq<PathEffect> Pattern, float Clock) {
@@ -126,8 +124,7 @@ public closed record PathEffect {
                 && beats.ForAll(static beat => beat >= 0f), SkiaReason.Range, rhythm).Map(_ => new Dash(beats, period));
         }
 
-        internal static Dash Of(StrokeStyle style)
-            => Validated(toSeq(style.Pattern).Map(beat => float.Abs((float)(beat / style.Width.Width).ToDouble()))).ThrowIfFail() with { Fits = true };
+        internal static Dash Of(StrokeStyle style) => Validated(toSeq(style.Pattern).Map(beat => float.Abs((float)(beat / style.Width.Width).ToDouble()))).ThrowIfFail() with { Fits = true };
     }
 
     public sealed record Trim(Fraction From, Fraction To) : PathEffect;
@@ -200,8 +197,7 @@ public closed record PathEffect {
         SKPathEffect? Dashed(Dash dash, double unit)
             => SKPathEffect.CreateDash([.. dash.Rhythm.Map(beat => (float)(beat * unit))], (float)(PhaseAt(dash.Phase, dash.Drift, clock, dash.Period) * unit));
 
-        SKPathEffect? Stamped(Stamp stamp, double advance)
-            => SKPathEffect.Create1DPath(stamp.Mark.Path, (float)advance, (float)PhaseAt(stamp.Phase, stamp.Drift, clock, advance), stamp.Style);
+        SKPathEffect? Stamped(Stamp stamp, double advance) => SKPathEffect.Create1DPath(stamp.Mark.Path, (float)advance, (float)PhaseAt(stamp.Phase, stamp.Drift, clock, advance), stamp.Style);
     }
 
     private static SKPathEffect? Combined<T>(Seq<T> parts, Func<T, SKPathEffect?> make, Func<SKPathEffect, SKPathEffect, SKPathEffect?> combine)

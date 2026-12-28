@@ -343,8 +343,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
     private HashMap<Type, ControlStyle> Controls { get; init; }
     private bool IsEmpty => Styles.IsEmpty && Controls.IsEmpty;
 
-    public ViewStyle Resolve(StyleRole role)
-        => s_prepared.GetOrCreateValue(this).GetValue(role, key => Monoid.combine(key.Lineage.Rev().Choose(Styles.Find)));
+    public ViewStyle Resolve(StyleRole role) => s_prepared.GetOrCreateValue(this).GetValue(role, key => Monoid.combine(key.Lineage.Rev().Choose(Styles.Find)));
 
     public StyleSheet With(StyleRole role, ViewStyle style)
         => ReferenceEquals(style, ViewStyle.Empty) ? this : this with { Styles = Styles.AddOrUpdate(role, under => under.Combine(style), () => style) };

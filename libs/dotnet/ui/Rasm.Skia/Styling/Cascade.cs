@@ -45,7 +45,6 @@ internal sealed record RoleStyle {
     internal Option<ColorValue> Lead { get; }
     internal PaintInputs Inputs { get; }
     internal PaintInputs FilterInputs { get; }
-    internal PaintInputs BackdropInputs { get; }
 
     internal RoleStyle(SolvedTheme theme, PaneColors colors, PaneColors beneath, StyleSheet sheet, StyleRole role, HashSet<StyleState> stated, Option<RoleStyle> enclosing,
         Option<Angle> tint, Option<MotionLevel> motion, Option<TypeRole> type, SKColorF background, bool ownsRole = true) {
@@ -78,8 +77,8 @@ internal sealed record RoleStyle {
         Lead = ContextColor.Stroke.Colors(Cascaded).Head || Solid;
         HalfStroke = Strokes.Map(Weight).Max(0f) / 2f;
         FilterInputs = PaintInputs.Of(Filters.Map(static filter => filter.Inputs));
-        BackdropInputs = PaintInputs.Of(Backdrop.Map(static held => held.Effects).IfNone([]).Map(static filter => filter.Inputs));
-        PaintInputs inputs = PaintInputs.Of(Fills.Map(static fill => fill.Inputs) + Strokes.Map(static stroke => stroke.Inputs) + [FilterInputs, BackdropInputs]);
+        PaintInputs inputs = PaintInputs.Of(Fills.Map(static fill => fill.Inputs) + Strokes.Map(static stroke => stroke.Inputs)
+            + (Filters + Backdrop.Map(static held => held.Effects).IfNone([])).Map(static filter => filter.Inputs));
         Inputs = inputs with { Timed = inputs.Timed && Motion == MotionLevel.Full };
         Overhang = float.Max(Shadow.Outset(Shadows + TextPaint.Shadows.IfNone([])),
             Strokes.Map(stroke => stroke.Reach(Weight(stroke)) + float.Max(0f, Rim(stroke))).Max(0f));
@@ -145,11 +144,9 @@ internal sealed record RoleStyle {
 
     internal Seq<(Shadow Shadow, SKColorF Color)> Cast(Seq<Shadow> shadows) => shadows.Choose(shadow => Color(shadow.Color).Map(color => (Shadow: shadow, Color: color))).Strict();
 
-    internal Option<SKColorF> Color(ColorValue value, Option<ColorValue> data)
-        => Resolved(value, data).Map(static held => held.Color.Value);
+    internal Option<SKColorF> Color(ColorValue value, Option<ColorValue> data) => Resolved(value, data).Map(static held => held.Color.Value);
 
-    internal Option<Unicolour> Pigment(ColorValue value, Option<ColorValue> data = default)
-        => Resolved(value, data).Map(static held => held.Pigment);
+    internal Option<Unicolour> Pigment(ColorValue value, Option<ColorValue> data = default) => Resolved(value, data).Map(static held => held.Pigment);
 
     private Option<(Unicolour Pigment, Lazy<SKColorF> Color)> Resolved(ColorValue value, Option<ColorValue> data)
         => s_inks.GetOrAdd(this, (value, data), static (input, style) =>
@@ -199,8 +196,7 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
 
     public override int GetHashCode() => HashCode.Combine(Background, Enclosing, Colors.Ground, Sheet.Styles.Count);
 
-    internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states)
-        => Entered(Some(role).Filter(named => named != Enclosing.Role), states, None, None, None, None).Enclosing;
+    internal RoleStyle Resolve(StyleRole role, HashSet<StyleState> states) => Entered(Some(role).Filter(named => named != Enclosing.Role), states, None, None, None, None).Enclosing;
 
     internal Cascade Entered(View node) {
         ElementStyle style = node.Style;

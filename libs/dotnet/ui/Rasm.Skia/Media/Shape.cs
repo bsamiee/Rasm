@@ -62,8 +62,7 @@ public closed record Shape {
         internal SKPath Path { get; }
         internal SKRect Bounds { get; }
 
-        private Outlined(SKPath path, SKRect bounds, string data)
-            => (Path, Bounds, PathData, _hash) = (path, bounds, data, StringComparer.Ordinal.GetHashCode(data));
+        private Outlined(SKPath path, SKRect bounds, string data) => (Path, Bounds, PathData, _hash) = (path, bounds, data, StringComparer.Ordinal.GetHashCode(data));
 
         [MethodShape]
         public static Fin<Outlined> Validated(string pathData)
