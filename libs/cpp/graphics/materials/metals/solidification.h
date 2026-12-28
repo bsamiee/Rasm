@@ -210,7 +210,7 @@ static inline auto grooved(const Crystallite crystal, const float size, const fl
 
 // --- [POOL]
 
-static inline auto rippled(const Dual<2> turns, const float height) -> Dual<2> { return (Profile<Sine_shape>{}(turns)-0.5F) * (2.0F * height); }
+static inline auto rippled(const Dual<2> turns, const float height) -> Dual<2> { return Profile<Sine_shape>{}(turns) * (2.0F * height) - height; }
 
 inline auto material_pool::waved(const Dual_vector<2, 2> place) const -> Dual<2> {
     constexpr float gravity = 9.80665F;
