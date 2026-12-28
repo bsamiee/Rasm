@@ -133,8 +133,8 @@ shading_climate_drying_on(const shading_climate_year year, const packed_float3 n
     return year.drying + (warmed > 0.0F ? warmed : 0.0F);
 }
 
-MEANING("Driving rain on a face, whose normal is stated to the north, up and to the east, from winds spread around their bearing as a cosine. Where they keep to it by more than half, as no cosine "
-        "can, the rest of them blow straight from it") MEMBER(shading_climate, driven(self:toward:at:)) static inline shading_climate_rain
+MEANING("Driving rain on a face, whose normal is stated to the north, up and to the east, from winds spread around their bearing as a cosine, but for a share that "
+        "blows straight from it, the square of how far they keep to it") MEMBER(shading_climate, driven(self:toward:at:)) static inline shading_climate_rain
 shading_climate_rain_on(const shading_climate climate, const packed_float3 normal, const float height) {
     const float least = 0.000001F;
     const shading_weather_wind wind = {.velocity = {climate.rain_wind, 0.0F, 0.0F}, .roughness = climate.roughness};
@@ -148,8 +148,8 @@ shading_climate_rain_on(const shading_climate climate, const packed_float3 norma
     const float sine = __builtin_sinf(turned);
     const float sine_cosine = sine * __builtin_cosf(turned);
     const float cube = 0.6666667F * sine * sine * sine;
-    const float straight = climate.rain_constancy > 0.5F ? 2.0F * climate.rain_constancy - 1.0F : 0.0F;
-    const float swing = climate.rain_constancy > 0.5F ? 1.0F : 2.0F * climate.rain_constancy;
+    const float straight = climate.rain_constancy * climate.rain_constancy;
+    const float swing = 2.0F * climate.rain_constancy / (1.0F + climate.rain_constancy);
     const float facing = north * __builtin_cosf(climate.rain_bearing) + east * __builtin_sinf(climate.rain_bearing);
     const float across = north * __builtin_sinf(climate.rain_bearing) - east * __builtin_cosf(climate.rain_bearing);
     const float ahead = swing * facing;

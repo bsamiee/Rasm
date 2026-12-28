@@ -49,18 +49,26 @@ auto sum_of(const packed_float4& one, const packed_float4& other, float share) -
     return {one.x + share * other.x, one.y + share * other.y, one.z + share * other.z, one.w + share * other.w};
 }
 
+auto weighed(const packed_float4& answer, const packed_float4& weights) -> packed_float4 { return {answer.x * weights.x, answer.y * weights.y, answer.z * weights.z, answer.w * weights.w}; }
+
+auto shared(const packed_float4& mean, const packed_float4& weights) -> packed_float4 {
+    const auto over = [](float part, float whole) static { return whole > 0.0F ? part / whole : 0.0F; };
+    return {over(mean.x, weights.x), over(mean.y, weights.y), over(mean.z, weights.z), over(mean.w, weights.w)};
+}
+
 auto stands(const material_place& place) -> bool { return place.north.x != 0.0F || place.north.y != 0.0F || place.north.z != 0.0F; }
 
+auto opened(const packed_float4& storm) -> packed_float4 {
+    constexpr auto coming = 4.0F * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
+    const auto each = storm.w > 0.0F ? 1.0F / storm.w : 0.0F;
+    return {each * storm.x, each * storm.y, storm.z, storm.y / coming};
+}
+
 auto brought(const material_standing& stood, material_setting_quantity quantity, float season) -> packed_float4 {
-    constexpr auto around = 4U;
+    constexpr auto around = 16U;
     const auto& [place, year] = stood;
     const auto& climate = place.climate;
-    const auto on = [&](const packed_float4& sum, std::uint32_t side) { return sum_of(sum, storm_on(stood, static_cast<float>(side) * 0.5F * std::numbers::pi_v<float>), 1.0F / around); };
-    const auto opened = [](const packed_float4& storm) static -> packed_float4 {
-        constexpr auto coming = 4.0F * std::numbers::inv_pi_v<float> * std::numbers::inv_pi_v<float>;
-        const auto each = storm.w > 0.0F ? 1.0F / storm.w : 0.0F;
-        return {each * storm.x, each * storm.y, storm.z, storm.y / coming};
-    };
+    const auto on = [&](const packed_float4& sum, std::uint32_t side) { return sum_of(sum, storm_on(stood, static_cast<float>(side) * 2.0F * std::numbers::pi_v<float> / around), 1.0F / around); };
     switch (quantity) {
     case material_setting_quantity_years:
         return {1.0F, 0.0F, climate.rain_days, 0.0F};
@@ -71,7 +79,7 @@ auto brought(const material_standing& stood, material_setting_quantity quantity,
     case material_setting_quantity_rain:
         return material_standing_rain(climate, place.shelter, upright(place.bearing));
     case material_setting_quantity_storm:
-        return opened(stands(place) ? std::ranges::fold_left(std::views::indices(around), packed_float4{}, on) : storm_on(stood, place.bearing));
+        return stands(place) ? std::ranges::fold_left(std::views::indices(around), packed_float4{}, on) : storm_on(stood, place.bearing);
     case material_setting_quantity_frost:
         return {year.frosts_wet, year.frosts, 0.0F, 0.0F};
     case material_setting_quantity_air:
@@ -100,14 +108,19 @@ auto material_setting_made(const void* const setting, void* _Nullable const byte
 auto material_setting_constant(const void* const setting, const packed_float4* _Nullable, const std::size_t, packed_float4* const value) noexcept -> std::uint32_t {
     const auto held = stated(borrowed(static_cast<const std::byte*>(setting), sizeof(material_setting)));
     const auto places = places_of(held);
-    const auto years = std::ranges::fold_left(places, 0.0F, [&](float sum, const material_place& place) { return sum + material_place_years(place.since, place.until, held.span); });
+    const bool pours = held.quantity == material_setting_quantity_storm;
+    const auto weight = [&](const material_place& place) { return material_place_years(place.since, place.until, held.span) * (pours ? place.climate.rain_days : 1.0F); };
+    const auto whole = std::ranges::fold_left(places, 0.0F, [&](float sum, const material_place& place) { return sum + weight(place); });
     const bool counts = held.quantity == material_setting_quantity_years;
-    const auto share = counts ? 1.0F : years > 0.0F ? 1.0F / years : 0.0F;
+    const auto share = counts ? 1.0F : whole > 0.0F ? 1.0F / whole : 0.0F;
     const packed_float4 ended{0.0F, counts && !places.empty() && held.span.y != 0.0F ? std::max(places.back().until - held.span.y, 0.0F) : 0.0F, 0.0F, 0.0F};
     const bool faces = held.quantity == material_setting_quantity_drying || held.quantity == material_setting_quantity_rain;
     const bool even = held.quantity != material_setting_quantity_light && !(faces && std::ranges::any_of(places, stands));
-    *value = !even ? packed_float4{} : std::ranges::fold_left(places, ended, [&](const packed_float4& sum, const material_place& place) {
-        return sum_of(sum, brought(standing(place), held.quantity, held.season), share * material_place_years(place.since, place.until, held.span));
-    });
+    const auto summed = [&](const packed_float4& sum, const material_place& place) {
+        const auto answer = brought(standing(place), held.quantity, held.season);
+        return sum_of(sum, weighed(answer, material_setting_weights(held.quantity, answer)), share * weight(place));
+    };
+    const auto answered = [&](const packed_float4& mean) { return pours ? opened(mean) : shared(mean, material_setting_weights(held.quantity, mean)); };
+    *value = even ? answered(std::ranges::fold_left(places, ended, summed)) : packed_float4{};
     return even ? 1U : 0U;
 }

@@ -104,6 +104,15 @@ static inline packed_float4 material_standing_rain(const shading_climate climate
     return rain;
 }
 
+MEANING("What each lane of an answer is a share of, 1 for an amount. Years at several places add up amounts, and shares times these") static inline packed_float4 material_setting_weights(
+    const material_setting_quantity quantity, const packed_float4 answer) {
+    const float lit = quantity == material_setting_quantity_light ? answer.x : 1.0F;
+    const float dried = quantity == material_setting_quantity_drying ? answer.x : lit;
+    const float rained = quantity == material_setting_quantity_rain ? answer.x : 1.0F;
+    const packed_float4 weights = {1.0F, lit, quantity == material_setting_quantity_rain ? answer.y : dried, quantity == material_setting_quantity_air ? answer.z : rained};
+    return weights;
+}
+
 #ifndef __METAL_VERSION__
 
 #ifdef __cplusplus
@@ -171,9 +180,14 @@ template <typename Read>
                 return float4(0.0F);
             }
         };
-        return years > 0.0F ? metal::float2x4(sum[0] + years * brought(), sum[1] + years) : sum;
+        const auto weighed = [&] {
+            const float4 answer = brought();
+            return answer * float4(material_setting_weights(quantity, packed_float4(answer)));
+        };
+        return years > 0.0F ? metal::float2x4(sum[0] + years * weighed(), sum[1] + years) : sum;
     });
-    return Field_sample(safe_div(counted[0], counted[1]));
+    const float4 mean = safe_div(counted[0], counted[1]);
+    return Field_sample(safe_div(mean, float4(material_setting_weights(quantity, packed_float4(mean)))));
 }
 
 #endif
