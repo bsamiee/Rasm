@@ -437,4 +437,4 @@ def nearest_folder(path: Path, /) -> Path:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RecordFile", "Update", "atomic_write", "copy_files", "make_folder", "mirror_path", "move", "nearest_folder", "read_bytes", "remove_file", "remove_folder"]
+__all__ = ["RecordFile", "Update", "atomic_write", "copy_files", "make_folder", "mirror_path", "move", "nearest_folder", "read_bytes", "read_with", "remove_file", "remove_folder"]
