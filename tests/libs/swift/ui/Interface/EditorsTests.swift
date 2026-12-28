@@ -1,3 +1,4 @@
+internal import Algorithms
 internal import AppKit
 internal import AsyncAlgorithms
 internal import CasePathsCore
@@ -8,6 +9,7 @@ internal import Observation
 internal import PropertyBased
 internal import SwiftUI
 internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 @testable internal import Interface
@@ -15,24 +17,24 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 struct EditorsTests {
-    @MainActor private func mounted(
-        _ text: String, mode: EditorHost.Mode = .code(nil), configuration: CodeEditorConfiguration = .init(), find: Binding<FindQuery>? = nil
-    ) -> (controller: EditorTextController, session: EditorSession) {
+    @MainActor private func withEditor(_ text: String, find: Binding<FindQuery>? = nil, _ body: (EditorTextController, EditorSession) -> Void) throws {
+        func viewport(in root: NSView) -> EditorViewport? { root as? EditorViewport ?? root.subviews.firstNonNil { viewport(in: $0) } }
+
         let session = EditorSession(document: EditorDocument(text))
-        let controller = EditorTextController()
-        controller.sync(EditorHost(title: "Source", session: session, presentation: session.presentation, mode: mode, configuration: configuration, findQuery: find))
-        return (controller, session)
+        let editor = EditorHost(title: "Source", session: session, presentation: session.presentation, mode: .code(nil), configuration: .init(), findQuery: find)
+        let host = Offscreen().host(editor, size: CGSize(width: 320, height: 160))
+        let controller = try #require(viewport(in: host)?.textView.delegate as? EditorTextController)
+        withExtendedLifetime(host) { body(controller, session) }
     }
 
-    @MainActor @Test func textTypedAfterAWritingToolsPanelThatReportsNoEndReachesTheDocument() {
-        let (controller, session) = mounted("one")
-        let view = controller.scrollView.textView
-        withExtendedLifetime(controller) {
+    @MainActor @Test func textTypedAfterAWritingToolsPanelThatReportsNoEndReachesTheDocument() throws {
+        try withEditor("one") { controller, session in
+            let view = controller.scrollView.textView
             controller.textViewWritingToolsWillBegin(view)
             view.insertText("two ", replacementRange: NSRange(0..<0))
+            expectNoDifference(session.document.text, "two one")
+            #expect(!session.document.hasActiveInput)
         }
-        expectNoDifference(session.document.text, "two one")
-        #expect(!session.document.hasActiveInput)
     }
 
     @Test(arguments: [
@@ -106,19 +108,17 @@ struct EditorsTests {
         expectNoDifference(edit.following(NSRange(2..<7), documentLength: 11), expected)
     }
 
-    @MainActor @Test func findNextInTheEditMenuStepsThroughMatches() {
+    @MainActor @Test func findNextInTheEditMenuStepsThroughMatches() throws {
         @Binding(storing: FindQuery(pattern: "a")) var query: FindQuery
         query.search("a b a")
         query.step(by: 1)
-        let controller = mounted("a b a", find: $query).controller
         let next = NSMenuItem(title: "", action: #selector(NSResponder.performTextFinderAction(_:)), keyEquivalent: "")
         next.tag = NSTextFinder.Action.nextMatch.rawValue
-        let isEnabled = withExtendedLifetime(controller) {
+        try withEditor("a b a", find: $query) { controller, _ in
             let view = controller.scrollView.textView
             view.performTextFinderAction(next)
-            return view.validateUserInterfaceItem(next)
+            #expect(view.validateUserInterfaceItem(next))
         }
-        #expect(isEnabled)
         expectNoDifference(query.activeIndex, 1)
     }
 
@@ -212,10 +212,9 @@ struct EditorsTests {
         expectNoDifference(session.takeReveal(), nil)
     }
 
-    @MainActor @Test func anEditOfAnotherPaneDuringACompositionLeavesBothWithOneText() {
-        let (controller, session) = mounted("one")
-        let (view, document) = (controller.scrollView.textView, session.document)
-        withExtendedLifetime(controller) {
+    @MainActor @Test func anEditOfAnotherPaneDuringACompositionLeavesBothWithOneText() throws {
+        try withEditor("one") { controller, session in
+            let (view, document) = (controller.scrollView.textView, session.document)
             view.setMarkedText("x", selectedRange: NSRange(1..<1), replacementRange: NSRange(3..<3))
             let edit = EditorSourceEdit([.init(range: NSRange(0..<0), text: "two ")])
             document.commit("two one", edit: edit, selection: .init(), in: EditorSession(document: document), at: document.version)
@@ -225,11 +224,13 @@ struct EditorsTests {
         }
     }
 
-    @MainActor @Test func completingAWordAfterATriggerReplacesTheTriggerToo() {
-        let view = mounted("to @ma").controller.scrollView.textView
-        view.completionTriggers = ["@"]
-        view.setSelectedRange(NSRange(6..<6))
-        expectNoDifference(view.rangeForUserCompletion, NSRange(3..<6))
+    @MainActor @Test func completingAWordAfterATriggerReplacesTheTriggerToo() throws {
+        try withEditor("to @ma") { controller, _ in
+            let view = controller.scrollView.textView
+            view.completionTriggers = ["@"]
+            view.setSelectedRange(NSRange(6..<6))
+            expectNoDifference(view.rangeForUserCompletion, NSRange(3..<6))
+        }
     }
 
     @MainActor @Test func spellingAPersonTurnsOffStaysOffWhenTheEditorUpdates() {

@@ -289,7 +289,7 @@ let exported: [(target: Target, suite: Suite?)] = [
             [
                 "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Metrics", "NIOCore", "NIOFoundationEssentialsCompat", "NIOPosix",
                 "OTelSemanticConventions", "ServiceLifecycle", "Subprocess", "Tracing"
-            ]), ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePathsCore", "Clocks", "NIOCore", "NIOPosix", "NIOTestUtils", "Subprocess"]
+            ]), ["Concurrency", "Encoding", "Files", "AsyncAlgorithms", "CasePathsCore", "NIOCore", "NIOPosix", "NIOTestUtils", "Subprocess"]
     ),
 
     // --- [SERIALIZATION]
@@ -304,7 +304,7 @@ let exported: [(target: Target, suite: Suite?)] = [
 
     // --- [SYSTEM]
 
-    (library("Concurrency", "libs/swift/system/Concurrency", ["MemberwiseInit", "OrderedCollections"]), ["AsyncAlgorithms", "Clocks", "MemberwiseInit"]),
+    (library("Concurrency", "libs/swift/system/Concurrency", ["MemberwiseInit", "OrderedCollections"]), ["AsyncAlgorithms", "MemberwiseInit"]),
     (
         library("Disks", "libs/swift/system/Disks", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "CasePaths", "IdentifiedCollections", "MemberwiseInit"]),
         ["Concurrency", "Files", "Processes"]
@@ -320,7 +320,7 @@ let exported: [(target: Target, suite: Suite?)] = [
     (
         library(
             "Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "Algorithms", "AsyncAlgorithms", "CasePaths", "CasePathsCore", "MemberwiseInit", "Subprocess"],
-            linker: [.linkedLibrary("bsm")]), ["Concurrency", "Encoding", "Files", "CasePathsCore", "Clocks", "Subprocess"]
+            linker: [.linkedLibrary("bsm")]), ["Concurrency", "Encoding", "Files", "CasePathsCore", "Subprocess"]
     ),
 
     // --- [TEST_SUPPORT]

@@ -659,8 +659,6 @@ extension ApplicationSession {
         return try scopedElement(reference)
     }
 
-    func resolve(_ reference: ElementReference, opening: Bool = true) async throws(AutomationError) -> AXUIElement { try await resolveTarget(reference, opening: opening).element }
-
     func resolve(_ ref: Int, opening: Bool = true) async throws(AutomationError) -> AXUIElement {
         let locator: Locator? = elementReferences.locator(ref)
         switch (bars.isEmpty, elementReferences.element(ref), locator?.steps.first?.role) {
