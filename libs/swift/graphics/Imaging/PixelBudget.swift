@@ -1,51 +1,63 @@
 internal import Algorithms
+internal import Concurrency
 internal import CoreGraphics
 public import Foundation
 public import Rendering
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct PixelBudget: Equatable, Sendable {
-    public static let memory = Self(bytes: Int(clamping: ProcessInfo.processInfo.physicalMemory / 4))
+public final class PixelBudget: Sendable {
+    public static let memory = PixelBudget(bytes: Int(clamping: ProcessInfo.processInfo.physicalMemory / 4))
 
-    public var bytes: Int
+    public let bytes: Int
+    private let queue = Mutex<[(share: Int, turn: Deferred<Void, Never>)]>([])
 
     public init(bytes: Int) { self.bytes = bytes }
 
-    public init(ofVolumeHolding url: URL, share: Double = 0.5) throws(RenderingError) {
+    public convenience init(ofVolumeHolding url: URL, share: Double = 0.5) throws(RenderingError) {
+        try RenderingError.require(!share.isNaN, .parameters)
         let free = try RenderingError.bridging(as: RenderingError.unwritten) { try url.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity ?? 0 }
-        let budget: Int? =
-            switch share {
-            case ...0: 0
-            case 1...: free
-            default: Int(exactly: (Double(free) * share).rounded(.towardZero))
-            }
-        switch budget {
-        case let bytes?: self.init(bytes: bytes)
-        case nil: throw .unmet(.parameters)
-        }
+        self.init(bytes: Int((Double(free) * min(max(share, 0), 1)).rounded(.towardZero)))
     }
 
-    public func admit(width: Int, height: Int, bytesPerPixel: Int) throws(RenderingError) { try admit(CollectionOfOne((width: width, height: height, bytesPerPixel: bytesPerPixel))) }
+    // --- [ADMISSION]
 
-    func admit(_ image: CGImage, as layout: StreamingPixelLayout? = nil) throws(RenderingError) {
+    @discardableResult public func admit(width: Int, height: Int, bytesPerPixel: Int) throws(RenderingError) -> Int {
+        try admit(CollectionOfOne((width: width, height: height, bytesPerPixel: bytesPerPixel)))
+    }
+
+    @discardableResult func admit(_ image: CGImage, as layout: BitmapLayout? = nil) throws(RenderingError) -> Int {
         let stored = 1 + (image.bitsPerPixel - 1) / UInt8.bitWidth
-        try admit(width: image.width, height: image.height, bytesPerPixel: max(stored, layout?.bytesPerPixel ?? 0))
+        return try admit(width: image.width, height: image.height, bytesPerPixel: max(stored, layout?.bytesPerPixel ?? 0))
     }
 
-    func admit(_ alternatives: some Sequence<(width: Int, height: Int, bytesPerPixel: Int)>) throws(RenderingError) {
-        let refusal = alternatives.firstNonNil { width, height, depth -> RenderingError.Requirement? in
-            let pixels = Int128(width) * Int128(height)
-            let limit = width > 0 && height > 0 && depth > 0 ? bytes / depth : nil
-            return switch limit {
-            case nil: .parameters
-            case let limit? where pixels > Int128(limit): .capacity(Int(clamping: pixels), limit: limit)
-            default: nil
-            }
-        }
-        switch refusal {
-        case let requirement?: throw .unmet(requirement)
-        case nil: break
-        }
+    @discardableResult func admit(_ alternatives: some Sequence<(width: Int, height: Int, bytesPerPixel: Int)>) throws(RenderingError) -> Int {
+        try alternatives.map { width, height, depth throws(RenderingError) -> Int in
+            try RenderingError.require(width > 0 && height > 0 && depth > 0, .parameters)
+            let (pixels, limit) = (Int128(width) * Int128(height), bytes / depth)
+            try RenderingError.require(pixels <= Int128(limit), .capacity(Int(clamping: pixels), limit: limit))
+            return Int(pixels) * depth
+        }.max() ?? 0
+    }
+
+    // --- [SHARING]
+
+    public func holding<Value>(_ share: Int, _ work: () async throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        try RenderingError.require(share <= bytes, .capacity(share, limit: bytes))
+        let turn = Deferred<Void, Never>()
+        advance { queue in queue.append((share, turn)) }
+        defer { advance { queue in queue.removeAll { entry in entry.turn === turn } } }
+        _ = await turn.outcome()
+        try RenderingError.checkCancellation()
+        return try await work()
+    }
+
+    private func advance(_ change: (inout [(share: Int, turn: Deferred<Void, Never>)]) -> Void) {
+        queue.withLock { [bytes] queue in
+            change(&queue)
+            let totals = queue.lazy.map { entry in Int128(entry.share) }.reductions { total, share in total + share }
+            return zip(queue, totals).prefix { _, total in total <= Int128(bytes) }.map { entry, _ in entry.turn }
+        }.forEach { turn in turn.resolve() }
     }
 }
