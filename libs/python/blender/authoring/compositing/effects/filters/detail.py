@@ -12,7 +12,7 @@ from rasm.compositing.effects.color.exposure import LATER, later
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, LightTermEffect, ResultOverBase
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.effects.scene_settings import Holds
-from rasm.compositing.operations.filters import denoised, filtered, ranked
+from rasm.compositing.operations.filters import blurred, denoised, gradient, ranked
 from rasm.compositing.operations.masks import LUMINANCE, luminance
 from rasm.compositing.stacks.recombination import LightGroups, Lobes, Recombined, TermFilter
 from rasm.datablocks.rna.enums import DescribedEnum
@@ -24,7 +24,7 @@ from rasm.nodes.groups.functions import node_group
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
 from rasm.records.faults import Outcome
-from rasm.records.fields import Identifier, Unit
+from rasm.records.fields import Identifier, NonNegative, Unit
 from rasm.render.compositor_effects import COLOR_INPUT
 from rasm.render.view_layers.passes import denoising_guides, Family, PassRequest
 
@@ -135,16 +135,18 @@ class Denoise(LightTermEffect, frozen=True, kw_only=True):
 class Sharpen(CompositorRecord, frozen=True, kw_only=True):
     """Raises fine contrast, easing off at hard edges so they gain no halo."""
 
-    sharpness: Annotated[Input[float], msgspec.Meta(ge=0.0, le=10.0, description="Gain of each pixel's difference from its eight neighbors", extra={"usual": (0.0, 1.5)})] = 0.3
+    sharpness: Annotated[Input[float], msgspec.Meta(ge=0.0, le=10.0, description="Gain of the detail finer than the radius", extra={"usual": (0.0, 1.5)})] = 0.3
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius that tells detail from shape, over greater frame side", extra={"usual": (0.0005, 0.005)})] = 0.0014
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Adds the difference, held back by the step in luminance under the exposure still to come."""
-        source = inputs.color
+        """Adds the difference from a blur, held back by the step in luminance under the exposure still to come."""
+        source, frame = inputs.color, inputs.space
 
         def sharpened(level: Expr) -> Expr:
-            held = math("SUBTRACT", 1.0, inputs.input(LATER) * filtered(level, "Sobel")["Red"] * 0.25, clamp=True)
-            return vector_math("MULTIPLY_ADD", filtered(source, "Laplace"), held * self.sharpness, source)
+            step = vector_math("LENGTH", gradient(level, frame, self.radius)) * self.radius
+            held = math("SUBTRACT", 1.0, inputs.input(LATER) * step * 0.5, clamp=True)
+            return vector_math("MULTIPLY_ADD", source - blurred(source, frame.pixel_size(self.radius)), held * self.sharpness, source)
 
         return luminance(inputs.config, source).map(sharpened)
 
