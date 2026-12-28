@@ -144,7 +144,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         medium, words, shown = self.comparison.medium, rubric(self.comparison.medium), _traces((frame.source for frame in self.comparison.frames), self.comparison.origins)
         apart = (old for old in self.history if old.medium is medium and old.study != self.comparison.study and shown.isdisjoint(_traces(old.samples, old.origins)))
         own = (old.calibrations for old in self.history if (old.study, old.digest, old.rubric) == (self.comparison.study, self.comparison.digest, words))
-        held = {(medium, judge, scale.model): scale for earlier in own for judge, scale in earlier.items()} | scales(apart) if self.alone else {}
+        held = {**{(medium, judge, scale.model): scale for earlier in own for judge, scale in earlier.items()}, **scales(apart)} if self.alone else {}
         return {judge: scale for judge, scores in self.scores.items() if (scale := held.get((medium, judge, scores.model))) is not None}
 
     @cached_property
@@ -324,6 +324,7 @@ class Decision(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             hidden=self.hidden,
             wanted=self.wanted,
             measures=comparison.measures,
+            readings=comparison.readings,
             statistics={**comparison.statistics, **comparison.motion},
             findings=tuple(findings(comparison, self.counted, grades)) if alone else (),
             keep=tuple(dict.fromkeys(strength for judgment in self.counted if judgment.diagnosis is not None for strength in judgment.diagnosis.strengths))[:3],

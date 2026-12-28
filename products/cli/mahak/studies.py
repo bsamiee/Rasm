@@ -21,7 +21,6 @@ import structlog
 
 from rasm.cli.folders import Folders
 from rasm.mahak.comparisons.comparison import Comparison, named
-from rasm.mahak.comparisons.measurements import Measurement
 from rasm.mahak.comparisons.preparation import opposed, Prepared, prepared
 from rasm.mahak.grades.calibration import Calibration
 from rasm.mahak.grades.decisions import Decision
@@ -173,11 +172,10 @@ class Plan(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
 
 class Round(msgspec.Struct, frozen=True, kw_only=True):
-    """One run of a study: its folder and how it is called again, its judges, the grades given so far, the records the next go to and the cache of drawn views."""
+    """One run of a study: its folder, its judges, the grades given so far, the records the next go to and the cache of drawn views."""
 
     study: Study
     home: Path
-    call: str
     judges: tuple[Judge, ...]
     history: tuple[Grade, ...]
     records: tuple[Path, ...]
@@ -264,8 +262,8 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         """Whether a machine has to draw for it: nobody has yet, or pictures somebody is still to be asked about are gone."""
         return bool(row.drawings) and (row.kept is None or (not row.whole and any(workload((row.kept,), judge).questions for judge in self.judges)))
 
-    async def graded(self, row: Prepared | None, shown: Comparison, machine: Outcome[Renderer | None], /) -> Outcome[Grade | Measurement]:
-        """Takes one comparison to its grade: drawn where it has to be, kept, judged and recorded, or measured alone where nobody judges."""
+    async def graded(self, row: Prepared | None, shown: Comparison, machine: Outcome[Renderer | None], /) -> Outcome[Grade]:
+        """Takes one comparison to its grade: drawn where it has to be, kept, judged and recorded, or given no number and kept nowhere where nobody judges."""
         if row is None or (row.kept is not None and not self.draws(row)):
             return await self.judged(shown)
         match machine:
@@ -277,10 +275,10 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
                 drawn = Ok(())
         return await (await to_thread.run_sync(drawn.bind, row.completed)).abind(self.judged)
 
-    async def judged(self, comparison: Comparison, /) -> Outcome[Grade | Measurement]:
+    async def judged(self, comparison: Comparison, /) -> Outcome[Grade]:
         """Asks the judges what they have not answered yet and records the grade, or says without a judge how far the numbers stand apart."""
         if not self.judges:
-            return Ok(Measurement.of(comparison, f"mahak --study {self.call} --judge NAME"))
+            return Ok(Decision(comparison=comparison, judgments=()).grade(datetime.now(UTC)))
         return await to_thread.run_sync(self.settled, comparison, await consulted(comparison, self.judges))
 
     def settled(self, comparison: Comparison, judgments: tuple[Judgment, ...], /) -> Outcome[Grade]:
@@ -300,7 +298,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
 
 async def compare(
     *candidates: str, settings: Settings = Settings(), study: str | None = None, plan: bool = False, record: Path | None = None, machines: Machines | None = None, folders: Folders
-) -> AsyncGenerator[Outcome[Grade | Calibration | Plan | Measurement]]:
+) -> AsyncGenerator[Outcome[Grade | Calibration | Plan]]:
     """Compare made things with real ones, have judges grade both without their names, and record each grade.
 
     Nobody is asked without `--judge`. A run then prints how far the numbers of both stand apart and what each judge would get.
@@ -338,7 +336,7 @@ async def compare(
     def seated(history: tuple[Grade, ...], opened: Study, /) -> Outcome[Round]:
         judges = panel(opened.settings.judge, home).map_error(partial(_followed, "`--judge` names others in their place"))
         saved = judges.bind(lambda held: Ok(held) if plan else Study.file(home).write(opened).map(lambda _: held))
-        return saved.map(lambda held: Round(study=opened, home=home, call=call, judges=held, history=history, records=(given, beside), cache=folders.cache))
+        return saved.map(lambda held: Round(study=opened, home=home, judges=held, history=history, records=(given, beside), cache=folders.cache))
 
     match combined(recorded(own, given, beside), Study.opened(home, candidates, settings, called=study is not None)).bind(seated):
         case Error(stopped):
@@ -359,16 +357,16 @@ async def compare(
 
     machine = await (machines or Machines()).opened(folders.cache) if any(row is not None and run.draws(row) for row, *_ in rows) else Ok(None)
 
-    async def reached(row: Prepared | None, shown: Comparison, /) -> tuple[str, Outcome[Grade | Measurement]]:
+    async def reached(row: Prepared | None, shown: Comparison, /) -> tuple[str, Outcome[Grade]]:
         return shown.subject, (await _apart(shown.subject, partial(run.graded, row, shown, machine))).map_error(halted)
 
     left: list[str] = []
     async with finished(partial(reached, row, shown) for row, _, shown in rows) as results:
         async for name, outcome in results:
-            waits = any(scores.lacking for scores in outcome.ok.judges.values()) if isinstance(outcome, Ok) and isinstance(outcome.ok, Grade) else isinstance(outcome, Error)
-            left.extend((name,) if waits else ())
+            left.extend((name,) if isinstance(outcome, Error) or any(scores.lacking for scores in outcome.ok.judges.values()) else ())
             yield outcome  # ruff: ignore[yield-in-context-manager-in-async-generator]
-    sys.stderr.writelines(f"`mahak --study {call}` goes on with {names}\n" for names in (", ".join(left),) if names)
+    ends = ((left, f"`mahak --study {call}` goes on with {', '.join(left)}"), (rows and not run.judges, f"`mahak --study {call} --judge NAME` has it judged"))
+    sys.stderr.writelines(f"{line}\n" for applies, line in ends if applies)
 
 
 # --- [ACCOUNTS]
@@ -383,7 +381,7 @@ def _resumed(row: Prepared, held: Comparison | None, /) -> Prepared:
     Returns:
         The row over the account the study holds, with nothing left to draw, or the row as it was planned anew.
     """
-    now, made = row.comparison, {side: drawing.provenance for (side, _), (drawing, _) in reversed(row.drawings.items())}
+    now, made = row.comparison, {side: drawing.provenance for (side, _), (drawing, _) in reversed(tuple(row.drawings.items()))}
 
     def stated(comparison: Comparison, /) -> tuple[object, ...]:
         return comparison.medium, comparison.seed, comparison.thickness, comparison.anchor, comparison.sources.keys()
@@ -416,7 +414,7 @@ def _load(usage: Usage, /) -> str:
 def _followed(advice: str, faults: Faults, /) -> Faults:
     """Ends some faults with what to do next."""
     *most, last = faults
-    first, *rest = *most, copy.replace(last, cause=advice if last.cause is None else f"{str(last.cause).rstrip('. ')}. {advice}")
+    first, *rest = [*most, copy.replace(last, cause=advice if last.cause is None else f"{str(last.cause).rstrip('. ')}. {advice}")]
     return first, *rest
 
 

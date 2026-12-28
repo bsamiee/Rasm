@@ -146,32 +146,6 @@ class Session[T: Response](msgspec.Struct, frozen=True, kw_only=True):
                 claims = ((f"$.differences[{at}].defect names no loss inside a picture of the {Side.CANDIDATE}", placed(held.defect, Side.CANDIDATE)) for at, held in enumerate(differences))
         return tuple(text for text, holds in claims if not holds)
 
-    def placed(self, comparison: Comparison, answer: T, /) -> T:
-        """Places what an answer points at in the pictures of the comparison, which those of its question were cut out of."""
-
-        def spot(frame: Frame, x: int, y: int, /) -> tuple[int, int, float]:
-            whole = comparison.pictures[frame.file]
-            (left, top, width, height), (across, down) = whole.native, frame.source_pixel(x, y)
-            column, row = (across + 0.5 - left) * whole.columns / width, (down + 0.5 - top) * whole.rows / height
-            return min(max(int(column), 0), whole.columns - 1), min(max(int(row), 0), whole.rows - 1), frame.native[2] / frame.columns * whole.columns / width
-
-        def traced(defect: Defect, /) -> Defect:
-            frame = self.pictures[defect.picture]
-            x, y, scale = spot(frame, defect.x, defect.y)
-            return copy.replace(defect, picture=frame.file, x=x, y=y, across=max(1, round(defect.across * scale)))
-
-        match answer:
-            case Recognition():
-                (frame,) = self.pictures.values()
-                x, y, _ = spot(frame, answer.x, answer.y)
-                return copy.replace(answer, x=x, y=y)
-            case Assessment():
-                return copy.replace(answer, ratings=tuple(copy.replace(rating, picture=self.pictures[rating.picture].file, defects=tuple(map(traced, rating.defects))) for rating in answer.ratings))
-            case Diagnosis():
-                return copy.replace(answer, differences=tuple(copy.replace(held, defect=traced(held.defect)) for held in answer.differences))
-            case _:
-                return answer
-
 
 class Questions(msgspec.Struct, frozen=True, kw_only=True):
     """Every blind question of a comparison: the substance of each side, each trial by its file, the ratings of each condition and one of those asked `again`, which the first of the pair is."""
@@ -260,6 +234,38 @@ def _numbered(comparison: Comparison, frames: Iterable[Frame], /) -> tuple[str, 
         return f"{nth}  {frame.description}{f', reduced {times:.2g} times' if times > 1.001 else ''}"
 
     return tuple(starmap(line, enumerate(frames, 1)))
+
+
+# --- [ANSWERS]
+
+
+def placed[T: Response](session: Session[T], comparison: Comparison, answer: T, /) -> T:
+    """Places what an answer points at in the pictures of the comparison, which those of its question were cut out of."""
+
+    def spot(frame: Frame, x: int, y: int, /) -> tuple[int, int, float]:
+        whole = comparison.pictures[frame.file]
+        (left, top, width, height), (across, down) = whole.native, frame.source_pixel(x, y)
+        column, row = (across + 0.5 - left) * whole.columns / width, (down + 0.5 - top) * whole.rows / height
+        return min(max(int(column), 0), whole.columns - 1), min(max(int(row), 0), whole.rows - 1), frame.native[2] / frame.columns * whole.columns / width
+
+    def traced(defect: Defect, /) -> Defect:
+        frame = session.pictures[defect.picture]
+        x, y, scale = spot(frame, defect.x, defect.y)
+        return copy.replace(defect, picture=frame.file, x=x, y=y, across=max(1, round(defect.across * scale)))
+
+    match answer:
+        case Recognition():
+            (frame,) = session.pictures.values()
+            x, y, _ = spot(frame, answer.x, answer.y)
+            return msgspec.structs.replace(answer, x=x, y=y)
+        case Assessment():
+            return msgspec.structs.replace(
+                answer, ratings=tuple(copy.replace(rating, picture=session.pictures[rating.picture].file, defects=tuple(map(traced, rating.defects))) for rating in answer.ratings)
+            )
+        case Diagnosis():
+            return msgspec.structs.replace(answer, differences=tuple(copy.replace(held, defect=traced(held.defect)) for held in answer.differences))
+        case _:
+            return answer
 
 
 # --- [RATINGS]
