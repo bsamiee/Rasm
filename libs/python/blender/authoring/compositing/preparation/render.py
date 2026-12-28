@@ -44,10 +44,11 @@ from rasm.rasters.sampling.integration import Estimate, Precision
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, present, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
+from rasm.records.progress import continued, each, within
 from rasm.records.transactions import unwrap
 from rasm.render.capture.stored_passes import StoredPasses
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT, Enabled
-from rasm.render.execution.render import FrameFinished, listening, render, render_scope, RenderCall
+from rasm.render.execution.render import driven, FrameFinished, held_call, listening, placed, render_steps, RenderCall, RenderSteps
 from rasm.render.execution.replay import PassSource, replaying, ScenePasses
 from rasm.render.files.written import Written
 from rasm.render.resolution.framing import render_rasters, stated_rasters
@@ -89,12 +90,13 @@ class _StagedJob:
             case _:
                 return Ok(None)
 
-    def frame(self, directory: Path, sample: SceneFrame, passes: PassSource, original: tuple[Authored, ...], /) -> Outcome[None]:
+    def frame(self, directory: Path, sample: SceneFrame, passes: PassSource | StoredPasses, original: tuple[Authored, ...], /) -> RenderSteps[None]:
         """Reads the passes of a frame under the authored groups and engines, then prepares each staged entry from the picture that enters it."""
         scene, namespace, path = self.staging.scene, self.staging.namespace, directory / f"{sample.frame}_entering.exr"
 
-        def read(source: bpy.types.Scene) -> Outcome[None]:
-            return passes(source, sample.frame).map(lambda found: self.passes.update({(sample.frame, source.session_uid): found}))
+        def read(source: bpy.types.Scene) -> RenderSteps[None]:
+            found = (yield from passes.steps(source, sample.frame)) if isinstance(passes, StoredPasses) else passes(source, sample.frame)
+            return found.map(lambda held: self.passes.update({(sample.frame, source.session_uid): held}))
 
         def selected(targets: tuple[Preparation, ...]) -> Outcome[None]:
             if not targets:
@@ -112,45 +114,42 @@ class _StagedJob:
 
             return combined(CameraFrame.of(scene, namespace), render_rasters(scene, namespace)).bind(prepare)
 
-        return (
-            self
-            .restored(original)
-            .map(lambda _: seq.iter(sample.apply)(self.staging.sources))
-            .bind(lambda _: completed(map(read, self.staging.sources)))
-            .bind(lambda _: self.targets(evaluated_scene(scene)))
-            .bind(selected)
-        )
+        ready = self.restored(original).map(lambda _: seq.iter(sample.apply)(self.staging.sources))
+        held = yield from continued(ready, lambda _: each(self.staging.sources, read))
+        return held.bind(lambda _: self.targets(evaluated_scene(scene))).bind(selected)
 
-    def rendered(self, call: RenderCall, staged: tuple[Preparation, ...], finished: FrameFinished | None, /) -> Outcome[tuple[Written, ...]]:
+    def rendered(self, call: RenderCall, staged: tuple[Preparation, ...], finished: FrameFinished | None, /) -> RenderSteps[tuple[Written, ...]]:
         """Prepares and renders one frame after another, or every frame of a movie before its render."""
         scene, namespace = self.staging.scene, self.staging.namespace
         replayed = msgspec.structs.replace(call, passes=self.held_passes)
 
-        def prepared(spans: tuple[range | None, ...], authored: tuple[Authored, ...]) -> Outcome[tuple[Written, ...]]:
+        def prepared(spans: tuple[range | None, ...], authored: tuple[Authored, ...]) -> RenderSteps[tuple[Written, ...]]:
             hooks = ((bpy.app.handlers.frame_change_pre, self.selected), (bpy.app.handlers.render_post, self.inputs.freed))
-            with self.staging.held(), ExitStack() as rollback, listening(*hooks) as faults:
+            with self.staging.held(), ExitStack() as rollback, listening(scene, *hooks) as faults:
                 rollback.callback(lambda: unwrap(self.restored(authored)))
 
-                def run(span: range | None) -> Outcome[tuple[Written, ...]]:
+                def run(span: range | None) -> RenderSteps[tuple[Written, ...]]:
                     samples = (SceneFrame.of(scene),) if span is None else tuple(map(SceneFrame, span))
                     self.passes.clear()
                     self.prepared.clear()
                     with TemporaryDirectory(dir=bpy.app.tempdir) as folder:
-                        passes = call.passes or StoredPasses(folder=Path(folder, "passes")).read
+                        passes = call.passes or StoredPasses(folder=Path(folder, "passes"))
 
-                        def stage(sample: SceneFrame) -> Outcome[None]:
-                            return self.frame(Path(folder), sample, passes, authored).bind(lambda _: self.inputs.freed(scene))
+                        def stage(sample: SceneFrame) -> RenderSteps[None]:
+                            made = yield from self.frame(Path(folder), sample, passes, authored)
+                            return made.bind(lambda _: self.inputs.freed(scene))
 
-                        def framed(_: object) -> Outcome[tuple[Written, ...]]:
+                        def framed(_: object) -> RenderSteps[tuple[Written, ...]]:
                             seq.iter(samples[0].apply)(self.staging.sources)
-                            return render(scene, msgspec.structs.replace(replayed, frames=span), namespace=namespace, finished=finished)
+                            return render_steps(scene, msgspec.structs.replace(replayed, frames=span), namespace=namespace, finished=finished)
 
-                        return completed(map(stage, samples)).bind(framed)
+                        return (yield from continued((yield from each(samples, stage)), framed))
 
-                files = completed(map(run, spans)).map(lambda groups: tuple(chain.from_iterable(groups)))
+                files = (yield from each(spans, run)).map(lambda groups: tuple(chain.from_iterable(groups)))
                 return files.bind(lambda wrote: Error((faults[0], *faults[1:])) if faults else Ok(wrote))
 
-        return combined(replayed.spans(scene), accumulated(Authored.of(entry) for entry in dict.fromkeys(target.entry for target in staged))).bind(prepared)
+        entries = accumulated(Authored.of(entry) for entry in dict.fromkeys(target.entry for target in staged))
+        return (yield from continued(combined(replayed.spans(scene), entries).outcome, lambda held: prepared(*held)))
 
 
 class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
@@ -198,16 +197,24 @@ class StagedRender(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             Every file the render wrote, or the faults of an effect, the render, a path or `finished`.
         """
+        return driven(self.steps(scene, call, namespace=namespace, finished=finished))
+
+    def steps(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
+        """Renders as `render` does, asking for each run of Blender's own."""
         part = call or RenderCall()
         held = msgspec.structs.replace(part, layers=None, camera=None, region=None, values=())
 
-        def prepared(staged: tuple[Preparation, ...], rasters: tuple[Raster, Raster] | None) -> Outcome[tuple[Written, ...]]:
+        def prepared(_: None, staged: tuple[Preparation, ...], rasters: tuple[Raster, Raster] | None) -> RenderSteps[tuple[Written, ...]]:
             job = _StagedJob(scene, namespace, self.precision, rasters, partial(self._targets, scene, namespace))
             ready = job.targets(evaluated_scene(scene)) if staged and part.frames is None else Ok(staged)
-            return ready.bind(lambda entries: job.rendered(held, entries, finished) if entries else render(scene, held, namespace=namespace, finished=finished))
+            return (yield from continued(ready, lambda entries: job.rendered(held, entries, finished) if entries else render_steps(scene, held, namespace=namespace, finished=finished)))
 
-        with render_scope(scene, part) as ready:
-            return combined(ready, self._targets(scene, namespace), stated_rasters(scene, namespace)).bind(lambda _, staged, rasters: prepared(staged, rasters))
+        def entered() -> RenderSteps[tuple[Written, ...]]:
+            with held_call(scene, part) as ready:
+                found = combined(ready, self._targets(scene, namespace), stated_rasters(scene, namespace)).outcome
+                return (yield from continued(found, lambda rows: within(partial(placed, scene), prepared(*rows))))
+
+        return within(lambda: bpy.context.temp_override(scene=scene), entered())
 
 
 class PreparedStages:

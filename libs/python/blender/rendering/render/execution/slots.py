@@ -1,6 +1,6 @@
 """Render slots, scene overrides, and commands for interactive renders."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from contextlib import ExitStack
 from enum import auto, Enum
 from functools import cached_property, partial
@@ -18,13 +18,12 @@ from rasm.addons.layout.presets import PresetList
 from rasm.addons.menus import Menu
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import Finished
+from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment, RetentionSettings
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.ids.scopes import Scenes
-from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
@@ -33,13 +32,13 @@ from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.faults import combined, completed, Outcome
 from rasm.records.history import Retention
+from rasm.records.progress import continued, within
 from rasm.records.transactions import commit
 from rasm.render.capture.results import RENDERS
 from rasm.render.capture.slots import added_slot
 from rasm.render.execution.preflight import preflight
-from rasm.render.execution.render import NATIVE_RENDERER, render_scope, RenderCall, Renderer
+from rasm.render.execution.render import awaited, driven, held_call, NATIVE_RENDERER, NativeRender, RenderCall, Renderer, RenderSteps
 from rasm.render.files.controls import FileOutputs
-from rasm.render.files.written import Written
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.view_layers.selection import layer_of
 
@@ -87,7 +86,7 @@ class RenderOverride(bpy.types.PropertyGroup):
 
 
 class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Render operators with temporary scene overrides, each render running through `render`."""
+    """Render operators with temporary scene overrides, each render running through `render`. From a button Blender draws its windows meanwhile and Escape stops the render, from a script it is over with the call."""
 
     render: Renderer = NATIVE_RENDERER
     override: ClassVar[Attachment[RenderOverride]] = Attachment(key="render_override", form=RenderOverride, owner=bpy.types.Scene)
@@ -108,29 +107,34 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         in_viewport = conditions.Equals(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))
         return Operator.of(Launch, invoke=Popup[Launch].dialog(), options=frozenset(), condition=in_viewport)(self.render_viewport)
 
-    def render_slot(self, call: Call[Launch]) -> Outcome[Finished]:
+    def render_slot(self, call: Call[Launch]) -> Generator[float, None, Outcome[OperatorResult]]:
         """Renders into the chosen slot under temporary scene overrides."""
 
-        def rendered(scene: bpy.types.Scene, part: RenderCall) -> Outcome[tuple[Written, ...]]:
-            return self.render.render(scene, part, namespace=call.addon.manifest.id, finished=RENDERS[call.addon].delivery(scene, layers=part.layers))
+        def rendered(scene: bpy.types.Scene, part: RenderCall) -> RenderSteps[object]:
+            return self.render.steps(scene, part, namespace=call.addon.manifest.id, finished=RENDERS[call.addon].delivery(scene, layers=part.layers))
 
-        return self._launched(call, rendered, call.properties.layer if call.properties.use_layer else None)
+        return (yield from self._launched(call, rendered, call.properties.layer if call.properties.use_layer else None))
 
-    def render_viewport(self, call: Call[Launch]) -> Outcome[Finished]:
+    def render_viewport(self, call: Call[Launch]) -> Generator[float, None, Outcome[OperatorResult]]:
         """Renders the 3D view under temporary scene overrides."""
 
-        def viewport(scene: bpy.types.Scene, part: RenderCall) -> Outcome[None]:
-            with render_scope(scene, part) as ready:
-                shown = ready.bind(lambda _: call_operator(bpy.ops.render.opengl, {"animation": part.frames is not None, "write_still": part.frames is None and bool(part.write)}))
-                return shown.bind(lambda _: RENDERS[call.addon].read_active(scene, viewport_effects(call.context, scene)))
+        def viewport(scene: bpy.types.Scene, part: RenderCall) -> RenderSteps[object]:
+            still = part.frames is None
 
-        return self._launched(call, viewport, None)
+            def drawn(effects: tuple[bpy.types.SceneCompositorEffect, ...]) -> RenderSteps[object]:
+                shown = yield NativeRender(scene=scene, operator=bpy.ops.render.opengl, properties={"animation": not still, "write_still": still and bool(part.write)}, instant=still)
+                return shown.bind(lambda _: RENDERS[call.addon].read_active(scene, effects))
 
-    def _launched(self, call: Call[Launch], render: Callable[[bpy.types.Scene, RenderCall], Outcome[object]], chosen: str | None, /) -> Outcome[Finished]:
+            with held_call(scene, part) as ready:
+                return (yield from continued(ready.map(lambda _: viewport_effects(call.context, scene)), drawn))
+
+        return (yield from self._launched(call, viewport, None))
+
+    def _launched(self, call: Call[Launch], render: Callable[[bpy.types.Scene, RenderCall], RenderSteps[object]], chosen: str | None, /) -> Generator[float, None, Outcome[OperatorResult]]:
         """Sets the scene up as its settings and overrides state, renders it, and gives everything back before it answers. A slot added for the render stays once it holds one."""
         addon, launch = call.addon, call.properties
 
-        def started(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Finished]:
+        def started(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> RenderSteps[OperatorResult]:
             member, animation = chosen or scene.name, range(scene.frame_start, scene.frame_end + 1, max(1, scene.frame_step))
             part = RenderCall(frames=animation if launch.animation else None, write=None if launch.animation else launch.write_still, layers=None if chosen is None else (chosen,))
 
@@ -141,24 +145,28 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 preset = self.presets.loaded(addon, override.preset).bind(lambda values: values.apply(scene, scope=held).outcome) if override.use_preset else Ok(None)
                 return preset.bind(lambda _: completed(write(owner, values, scope=held) for owner, values in isolated if values))
 
-            with call.context.temp_override(scene=scene, view_layer=layer), ExitStack() as held, ExitStack() as rollback:
+            def ready(held: ExitStack, rollback: ExitStack, override: RenderOverride, path: OutputPath) -> Outcome[None]:
+                snapshot = TargetSlot[launch.slot] is TargetSlot.SNAPSHOT
+                return (
+                    overridden(held, override)
+                    .bind(lambda _: FileOutputs.set_up(addon, scene, path, scope=held))
+                    .bind(lambda _: added_slot(rollback, scene, f"{member} v{path.version}") if snapshot else Ok(None))
+                    .bind(lambda _: preflight(scene))
+                )
 
-                def ready(override: RenderOverride, path: OutputPath) -> Outcome[None]:
-                    snapshot = TargetSlot[launch.slot] is TargetSlot.SNAPSHOT
-                    return (
-                        overridden(held, override)
-                        .bind(lambda _: FileOutputs.set_up(addon, scene, path, scope=held))
-                        .bind(lambda _: added_slot(rollback, scene, f"{member} v{path.version}") if snapshot else Ok(None))
-                        .bind(lambda _: preflight(scene))
-                    )
+            def rendered() -> RenderSteps[OperatorResult]:
+                with ExitStack() as held, ExitStack() as rollback:
+                    set_up = combined(self.override.read(addon, scene), ScenePaths.path(addon, scene)).bind(partial(ready, held, rollback))
+                    done = yield from continued(set_up, lambda _: render(scene, part))
+                    return commit(done.map(lambda _: Finished()), rollback)
 
-                done = combined(self.override.read(addon, scene), ScenePaths.path(addon, scene)).bind(ready).bind(lambda _: render(scene, part))
-                return commit(done.map(lambda _: Finished()), rollback)
+            return within(lambda: bpy.context.temp_override(scene=scene, view_layer=layer), rendered())
 
-        def within(scene: bpy.types.Scene) -> Outcome[Finished]:
-            return (context_member(call.context, bpy.types.ViewLayer) if chosen is None else layer_of(scene, chosen)).bind(partial(started, scene))
+        def placed(scene: bpy.types.Scene) -> Outcome[tuple[bpy.types.Scene, bpy.types.ViewLayer]]:
+            return (context_member(call.context, bpy.types.ViewLayer) if chosen is None else layer_of(scene, chosen)).map(lambda layer: (scene, layer))
 
-        return context_member(call.context, bpy.types.Scene).bind(within)
+        steps = continued(context_member(call.context, bpy.types.Scene).bind(placed), lambda place: started(*place))
+        return (yield from awaited(steps)) if call.options.is_invoke and not bpy.app.background else driven(steps)
 
     # --- [REGISTRATION]
 

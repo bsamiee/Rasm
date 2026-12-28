@@ -23,7 +23,7 @@ from rasm.records.files import remove_folder
 from rasm.render.capture.results import Queued, Renders
 from rasm.render.capture.slots import slots_of
 from rasm.render.capture.stored_passes import StoredPasses
-from rasm.render.execution.render import FrameFinished, NATIVE_RENDERER, RenderCall, rendered_scenes, Renderer
+from rasm.render.execution.render import driven, FrameFinished, NATIVE_RENDERER, RenderCall, rendered_scenes, Renderer
 from rasm.render.execution.replay import PassSource
 from rasm.render.files.nodes import file_output_nodes
 from rasm.render.files.written import native_files, node_files, Written
@@ -80,7 +80,7 @@ class FrameDelivery(msgspec.Struct, frozen=True, kw_only=True):
                 if self.renders is None
                 else self.renders.delivery(scene, layers=held.layers, queued=Queued.STILLS if frames == 1 else Queued.FRAMES, publish=None if movie else published)
             )
-            return self.renderer.render(scene, held, namespace=self.namespace, finished=finished)
+            return driven(self.renderer.steps(scene, held, namespace=self.namespace, finished=finished))
 
         def delivered(routed: tuple[Written, ...]) -> Outcome[tuple[Path, ...]]:
             with ExitStack() as scope:

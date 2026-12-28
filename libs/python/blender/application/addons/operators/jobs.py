@@ -12,7 +12,7 @@ from expression import Error, Ok
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
-from rasm.addons.lifecycle.scheduler import CapturedContext
+from rasm.addons.lifecycle.scheduler import blocked, CapturedContext
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.screens.areas import AreaQuery
@@ -125,13 +125,13 @@ class Jobs:
         return job if self.running is job else None
 
     def _advance(self) -> Outcome[float | None]:
-        """Takes the steps of a twentieth of a second, one at least, so that many short ones wait for few redraws."""
+        """Takes the steps of a twentieth of a second, one at least, so that many short ones wait for few redraws, and none more once one has started a render."""
         job, until = self.running, monotonic() + 0.05
         if job is None or self._ending is not None:
             return Ok(None)
         captured = job.captured
         with nullcontext() if captured is None else captured.override() or captured.override(editor=False) or nullcontext():
-            while job.going and monotonic() < until:
+            while job.going and monotonic() < until and not blocked():
                 job.advance()
             if not job.going:
                 called = call_operator(_ending_name(self.addon), {}, context="INVOKE_DEFAULT", accept=frozenset())

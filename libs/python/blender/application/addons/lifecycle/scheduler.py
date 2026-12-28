@@ -119,7 +119,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         """
 
         def tick() -> float | None:
-            return _PAUSE if not rendering and _blocked() else bpy_call(step, step).bind(identity).map_error(self._on_fault).default_value(None)
+            return _PAUSE if not rendering and blocked() else bpy_call(step, step).bind(identity).map_error(self._on_fault).default_value(None)
 
         self._timed(step, tick, after, persistent=persistent)
 
@@ -136,7 +136,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
     def _tick(self) -> float:
         queue = self._queue
-        if not queue or _blocked():
+        if not queue or blocked():
             return _PAUSE
         with self._lock:
             works = queue.copy()
@@ -189,7 +189,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             return Ok(True)
 
         work, queue = _Work(getattr(steps, "__qualname__", "Steps"), advance, steps.close), self._queue
-        if self._background or current_thread() is not main_thread() or queue is None or _blocked():
+        if self._background or current_thread() is not main_thread() or queue is None or blocked():
             return self._submit(steps, work, queue)
         return _advanced(work).bind(lambda going: self._submit(steps, work, queue) if going else Ok(None))
 
@@ -245,7 +245,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _blocked() -> bool:
+def blocked() -> bool:
     """Whether Blender renders, locks its interface or draws a stroke, as a brush holds the evaluated object from its first point to its last and a change evaluates it anew."""
     manager = bpy.context.window_manager
     drawing = any("stroke" in operator.properties.bl_rna.properties for window in open_windows() for operator in window.modal_operators)
@@ -266,4 +266,4 @@ def _refused(work: _Work, member: str, /) -> Error[Faults]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CapturedContext"]
+__all__ = ["CapturedContext", "blocked"]

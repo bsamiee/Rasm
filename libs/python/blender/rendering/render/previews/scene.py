@@ -42,7 +42,7 @@ from rasm.records.transactions import remove_on_exit
 from rasm.render.cameras import framed
 from rasm.render.compositor_effects import add_effect, COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.engines import ENGINE_SAMPLES
-from rasm.render.execution.render import NATIVE_RENDERER, private, RenderCall, Renderer
+from rasm.render.execution.render import driven, NATIVE_RENDERER, private, Renderer
 from rasm.render.files.nodes import FileItem, FileItems
 from rasm.render.formats import OutputFormat
 from rasm.render.previews.compositor import compose_preview, INPUT_GROUP, INPUT_IMAGE, RoutedEntry, Staging
@@ -197,7 +197,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
                     return combined(read("image", "R", "G", "B", "A"), samples).map(lambda plane, values: Readback(plane=plane, colorspace=colorspace, values=values))
 
                 added = remove_on_exit(release, aovs.remove, bpy_call(scene, aovs.add)).map(measured) if staging.value else Ok(dict[str, Expr]())
-                return added.bind(attached).bind(lambda _: self.render.render(scene, RenderCall(), namespace=addon.manifest.id)).bind(readback)
+                return added.bind(attached).bind(lambda _: driven(self.render.steps(scene, namespace=addon.manifest.id))).bind(readback)
         except OSError as cause:
             return Error(Fault.of(Reason.FAILED, scene, cause))
 

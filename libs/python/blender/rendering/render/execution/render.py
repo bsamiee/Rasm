@@ -1,12 +1,13 @@
 """Renders of any part of a scene, the files each one wrote, and what may take the place of Blender alone for them."""
 
-from collections.abc import Callable, Generator
-from contextlib import contextmanager, ExitStack
-from contextvars import ContextVar
+from collections.abc import Callable, Generator, Mapping
+from contextlib import closing, contextmanager, ExitStack
+from contextvars import Context, ContextVar, copy_context
 from functools import partial
+from inspect import GEN_CLOSED, getgeneratorstate
 from itertools import chain, pairwise
 import os
-from typing import Final, override, Protocol, TypeGuard
+from typing import Final, override, Protocol, TYPE_CHECKING, TypeGuard
 
 import bpy
 from expression import Error, Ok
@@ -14,20 +15,24 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.datablocks.errors import bpy_call
+from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
-from rasm.datablocks.operators import call_operator
+from rasm.datablocks.operators import call_operator, OperatorFunction, OperatorValue
 from rasm.datablocks.rna.structs import RnaOwner
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import reachable
+from rasm.records.progress import continued, each, within
 from rasm.render.compositor_effects import render_trees
 from rasm.render.execution.replay import hold_settings, LayerPasses, PassSource, replaying, ScenePasses
 from rasm.render.files.written import frame_files, movie_files, Written
 from rasm.render.resolution.framing import bordered, Framing
 from rasm.render.view_layers.selection import layer_of, rendered_layers
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -75,6 +80,53 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
                         return Ok(tuple(range(frame, frame + 1) for frame in frames))
 
 
+class NativeRender(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """One run of an operator of Blender's that renders a scene, which the steps of a render ask for.
+
+    Attributes:
+        scene: Scene it renders.
+        operator: `bpy.ops.render.render`, or `bpy.ops.render.opengl` for a 3D View.
+        properties: Values of the operator.
+        instant: Whether it is over too soon to give Blender's windows back meanwhile.
+    """
+
+    scene: bpy.types.Scene
+    operator: OperatorFunction
+    properties: Mapping[str, OperatorValue]
+    instant: bool = False
+
+    def run(self, context: "rna_enums.OperatorContextItems" = "EXEC_DEFAULT") -> Outcome[object]:
+        """Renders inside the call."""
+        return call_operator(self.operator, self.properties, context=context, override=placed(self.scene))
+
+    def awaited(self) -> Generator[float, None, Outcome[object]]:
+        """Renders as a job of Blender's, which draws its windows meanwhile and ends on Escape.
+
+        Returns:
+            What the operator answered, or a fault where the render was cancelled.
+
+        Yields:
+            Nothing done yet, for as long as the job runs.
+        """
+        if self.instant:
+            return self.run()
+        cancelled = list[bpy.types.Scene]()
+
+        def heard(scene: bpy.types.Scene) -> Outcome[None]:
+            cancelled.append(scene)
+            return Ok(None)
+
+        with listening(self.scene, (bpy.app.handlers.render_cancel, heard)):
+            started = self.run("INVOKE_DEFAULT")
+            while bpy.app.is_job_running("RENDER"):
+                yield 0.0
+        return Error(Fault.of(BlenderReason.CANCELLED, self.scene)) if cancelled else started
+
+
+type RenderSteps[T] = Generator[NativeRender, Outcome[object], Outcome[T]]
+"""A render that asks for each run of Blender's own and goes on with its answer. `driven` runs it inside a call, `awaited` over the main loop."""
+
+
 class Renderer(Protocol):
     """Runs render calls as `render` does, with work of its own beside Blender's."""
 
@@ -82,12 +134,25 @@ class Renderer(Protocol):
         """Whether the scene needs work Blender alone leaves out, so a worker rendering it needs this renderer."""
         ...
 
-    def render(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
-        """Renders part of a scene and returns every file it wrote."""
+    def steps(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
+        """Renders part of a scene, one run of Blender's own after another, and returns every file it wrote."""
         ...
 
 
-_RENDERING: Final = ContextVar[frozenset[int]](f"{__name__}_rendering", default=frozenset())
+class _Listener(msgspec.Struct, frozen=True, eq=False):
+    """Function of `listening`. Blender calls it on the thread that renders, which knows nothing of what this one holds, so it takes that along."""
+
+    scene: int
+    body: Callable[[bpy.types.Scene], Outcome[object]]
+    faults: list[Fault]
+    held: Context
+
+    def __call__(self, scene: bpy.types.Scene, *_: object) -> None:
+        """Keeps the faults of the function for an event of its scene."""
+        if scene.session_uid == self.scene:
+            self.faults.extend(self.held.copy().run(bpy_call, self.body, self.body, scene).bind(lambda answer: answer).swap().default_value(()))
+
+
 _PRIVATE: Final = ContextVar[frozenset[int]](f"{__name__}_private", default=frozenset())
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -107,16 +172,68 @@ def render(scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespa
     Returns:
         Every file the scene's output and its File Output nodes wrote, or the faults of a render, a path or `finished`.
     """
+    return driven(render_steps(scene, call, namespace=namespace, finished=finished))
+
+
+def render_steps(scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
+    """Renders as `render` does, asking for each run of Blender's own."""
     part = call or RenderCall()
-    with render_scope(scene, part) as ready:
-        spans = ready.bind(lambda _: part.spans(scene))
-        run = partial(_rendered, scene, part, namespace, finished)
-        return spans.bind(lambda held: completed(map(run, held)) if part.passes is None else _replayed(scene, part.passes, namespace, held, run)).map(lambda groups: tuple(chain.from_iterable(groups)))
+    run = partial(_rendered, scene, part, namespace, finished)
+
+    def entered() -> RenderSteps[tuple[Written, ...]]:
+        with held_call(scene, part) as ready:
+            spans = ready.bind(lambda _: part.spans(scene))
+            groups = yield from continued(spans, lambda held: within(partial(placed, scene), each(held, run if part.passes is None else partial(_replayed, scene, part.passes, namespace, run))))
+            return groups.map(lambda found: tuple(chain.from_iterable(found)))
+
+    return within(lambda: bpy.context.temp_override(scene=scene), entered())
 
 
-def _replayed(
-    scene: bpy.types.Scene, passes: PassSource, namespace: str, spans: tuple[range | None, ...], run: Callable[[range | None], Outcome[tuple[Written, ...]]], /
-) -> Outcome[tuple[tuple[Written, ...], ...]]:
+def driven[T](steps: RenderSteps[T], /) -> Outcome[T]:
+    """Runs a render to its end inside the call, as a script and a Blender without a window do."""
+    with closing(steps):
+        try:
+            asked = next(steps)
+            while True:
+                asked = steps.send(asked.run())
+        except StopIteration as ended:
+            returned: Outcome[T] = ended.value
+            return returned
+
+
+def awaited[T](steps: RenderSteps[T], /) -> Generator[float, None, Outcome[T]]:
+    """Runs a render over the main loop, each run of Blender's own as a job that Escape ends, for an operator that goes on in steps.
+
+    What the render holds of the scene goes back once it is done, when the generator is closed, and before an undo replaces the scene.
+
+    Returns:
+        What the render returns, or a fault where it was cancelled.
+
+    Yields:
+        Nothing done yet, for as long as Blender renders.
+    """
+    events, title = bpy.app.handlers, "Render"
+
+    def undone(*_: object) -> None:
+        steps.close()
+
+    with closing(steps), ExitStack() as scope:
+        for event in (events.undo_pre, events.redo_pre):
+            event.append(undone)
+            scope.callback(event.remove, undone)
+        try:
+            asked = next(steps)
+            while True:
+                answer = yield from asked.awaited()
+                if getgeneratorstate(steps) == GEN_CLOSED:
+                    return Error(Fault.of(BlenderReason.CANCELLED, title))
+                asked = steps.send(answer)
+        except StopIteration as ended:
+            returned: Outcome[T] = ended.value
+            return returned
+
+
+def _replayed(scene: bpy.types.Scene, passes: PassSource, namespace: str, run: Callable[[range | None], RenderSteps[tuple[Written, ...]]], span: range | None, /) -> RenderSteps[tuple[Written, ...]]:
     sources, held = rendered_scenes(scene), dict[tuple[int, int], ScenePasses]()
 
     def layer_passes(source: bpy.types.Scene, layer: str) -> Outcome[LayerPasses | None]:
@@ -126,16 +243,12 @@ def _replayed(
     def supplied(frame: int, source: bpy.types.Scene) -> Outcome[None]:
         return passes(source, frame).map(lambda found: held.update({(frame, source.session_uid): found}))
 
-    def replay(span: range | None) -> Outcome[tuple[Written, ...]]:
-        held.clear()
-        ready = completed(supplied(frame, source) for frame in ((scene.frame_current,) if span is None else span) for source in sources)
-        with replaying(namespace, sources, layer_passes) as entered:
-            return combined(ready, entered).bind(lambda *_: run(span))
-
-    return completed(map(replay, spans))
+    ready = completed(supplied(frame, source) for frame in ((scene.frame_current,) if span is None else span) for source in sources)
+    with replaying(namespace, sources, layer_passes) as entered:
+        return (yield from continued(combined(ready, entered).outcome, lambda _: run(span)))
 
 
-def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished: FrameFinished | None, span: range | None, /) -> Outcome[tuple[Written, ...]]:
+def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished: FrameFinished | None, span: range | None, /) -> RenderSteps[tuple[Written, ...]]:
     settings, handlers = scene.render, bpy.app.handlers
     files: list[Written] = []
     before: dict[str, tuple[int, ...] | None] = {}
@@ -144,10 +257,10 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
         found = frame_files(scene, namespace, animation=span is not None, own=call.write is True if span is None else None)
         return found.map(lambda files: tuple({file.path: file for file in files}.values()))
 
-    def begun() -> Outcome[None]:
+    def begun(_: bpy.types.Scene) -> Outcome[None]:
         return expected().map(lambda wanted: before.update((file.path, _stamp(file.path)) for file in wanted))
 
-    def ended() -> Outcome[object]:
+    def ended(_: bpy.types.Scene) -> Outcome[object]:
         def delivered(wanted: tuple[Written, ...]) -> Outcome[object]:
             written = tuple(file for file in wanted if (stamp := _stamp(file.path)) is not None and stamp != before.get(file.path))
             files.extend(written)
@@ -155,24 +268,19 @@ def _rendered(scene: bpy.types.Scene, call: RenderCall, namespace: str, finished
 
         return expected().bind(delivered)
 
-    def heard(body: Callable[[], Outcome[object]]) -> Callable[[bpy.types.Scene], Outcome[object]]:
-        return lambda rendered: body() if rendered == scene else Ok(None)
-
-    def operated(faults: list[Fault]) -> Outcome[tuple[Written, ...]]:
+    def operated(faults: list[Fault]) -> RenderSteps[tuple[Written, ...]]:
         ranged = {} if span is None else {"animation": True, "frame_start": span[0], "frame_end": span[-1]}
-        done = call_operator(bpy.ops.render.render, {**ranged, "write_still": span is None and call.write is True})
+        done = yield NativeRender(scene=scene, operator=bpy.ops.render.render, properties={**ranged, "write_still": span is None and call.write is True})
         movies = movie_files(scene) if span is not None and settings.save_output and settings.is_movie_format else Ok(())
         return combined(done, movies).bind(lambda _, movie: Error((faults[0], *faults[1:])) if faults else Ok((*files, *movie)))
 
     with ExitStack() as scope:
-        token = _RENDERING.set(_RENDERING.get() | {scene.session_uid})
-        scope.callback(_RENDERING.reset, token)
         done = handlers.render_complete if span is None else handlers.render_post
-        faults = scope.enter_context(listening((handlers.render_pre, heard(begun)), (done, heard(ended))))
+        faults = scope.enter_context(listening(scene, (handlers.render_pre, begun), (done, ended)))
         saved = Ok(None) if call.write is None or span is None else write(settings, {"save_output": call.write}, scope=scope)
         movie = {"frame_start": span[0], "frame_end": span[-1]} if span is not None and settings.is_movie_format else {}
         stepped = Ok(None) if span is None else write(scene, {**movie, "frame_step": span.step}, scope=scope)
-        return combined(saved, stepped).bind(lambda *_: operated(faults))
+        return (yield from continued(combined(saved, stepped).outcome, lambda _: operated(faults)))
 
 
 def _stamp(path: str, /) -> tuple[int, ...] | None:
@@ -181,7 +289,7 @@ def _stamp(path: str, /) -> tuple[int, ...] | None:
 
 def rendering(scene: bpy.types.Scene, /) -> bool:
     """Answers whether a `render` call is under way for a scene, whose caller hears of its frames, so handlers can leave them alone."""
-    return scene.session_uid in _RENDERING.get()
+    return any(isinstance(held, _Listener) and held.scene == scene.session_uid for held in bpy.app.handlers.render_pre)
 
 
 # --- [SCOPES]
@@ -203,39 +311,45 @@ def private_scenes() -> frozenset[int]:
 
 
 @contextmanager
-def listening(*hooks: tuple[list[Callable[..., None]], Callable[[bpy.types.Scene], Outcome[object]]]) -> Generator[list[Fault]]:
-    """Calls each function with the scene of its `bpy.app.handlers` event for the scope, and yields the faults they answer as they come."""
+def listening(scene: bpy.types.Scene, /, *hooks: tuple[list[Callable[..., None]], Callable[[bpy.types.Scene], Outcome[object]]]) -> Generator[list[Fault]]:
+    """Calls each function with the scene at its `bpy.app.handlers` event for the scope, and yields the faults they answer as they come."""
     faults: list[Fault] = []
-
-    def heard(body: Callable[[bpy.types.Scene], Outcome[object]]) -> Callable[..., None]:
-        def called(scene: bpy.types.Scene, *_: object) -> None:
-            faults.extend(bpy_call(body, body, scene).bind(lambda answer: answer).swap().default_value(()))
-
-        return called
-
     with ExitStack() as scope:
         for event, body in hooks:
-            listener = heard(body)
+            listener = _Listener(scene.session_uid, body, faults, copy_context())
             event.append(listener)
             scope.callback(event.remove, listener)
         yield faults
 
 
+def placed(scene: bpy.types.Scene, /) -> bpy.types.ContextTempOverride:
+    """Puts the context on a scene and a view layer it renders, the open one before the first in the list."""
+    layers = rendered_layers(scene)
+    with bpy.context.temp_override(scene=scene):
+        active = bpy.context.view_layer
+    return bpy.context.temp_override(scene=scene, view_layer=active if active in layers else next(iter(layers), scene.view_layers[0]))
+
+
 @contextmanager
 def render_scope(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outcome[None]]:
+    """Holds a call as `held_call` does, with the context on its scene and the first view layer it renders, for work that ends inside the scope."""
+    with bpy.context.temp_override(scene=scene), held_call(scene, call) as ready, placed(scene):
+        yield ready
+
+
+@contextmanager
+def held_call(scene: bpy.types.Scene, call: RenderCall, /) -> Generator[Outcome[None]]:
     """Holds the layers, camera, region and values a call asks for while Blender's interface is locked, then puts every scene it renders back at its frame and camera.
 
-    A scene the compositor reads takes the size and border of the one that reads it, as Blender has it do when it renders both.
+    The context has to be on the scene as the scope is entered. A scene the compositor reads takes the size and border of the one that reads it, as Blender has it do when it renders both.
 
     Yields:
         Nothing, or the faults of what the call names and what Blender refused.
     """
     settings = scene.render
-    with bpy.context.temp_override(scene=scene), ExitStack() as scope:
+    with ExitStack() as scope:
 
         def layered(chosen: tuple[bpy.types.ViewLayer, ...]) -> Outcome[None]:
-            active = bpy.context.view_layer
-            scope.enter_context(bpy.context.temp_override(view_layer=active if active in chosen else next(iter(chosen), scene.view_layers[0])))
             uses = accumulated(write(layer, {"use": layer in chosen}, scope=scope) for layer in scene.view_layers)
             return combined(uses, hold_settings(scope, scene, {"render.use_single_layer": False})).map(lambda *_: None)
 
@@ -301,12 +415,29 @@ class NativeRenderer(Renderer):
         return Ok(False)
 
     @override
-    def render(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> Outcome[tuple[Written, ...]]:
-        return render(scene, call, namespace=namespace, finished=finished)
+    def steps(self, scene: bpy.types.Scene, call: RenderCall | None = None, /, *, namespace: str, finished: FrameFinished | None = None) -> RenderSteps[tuple[Written, ...]]:
+        return render_steps(scene, call, namespace=namespace, finished=finished)
 
 
 NATIVE_RENDERER: Final = NativeRenderer()
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FrameFinished", "RenderCall", "Renderer", "listening", "private", "private_scenes", "render", "render_scope", "rendered_scenes"]
+__all__ = [
+    "FrameFinished",
+    "NativeRender",
+    "RenderCall",
+    "RenderSteps",
+    "Renderer",
+    "awaited",
+    "driven",
+    "held_call",
+    "listening",
+    "placed",
+    "private",
+    "private_scenes",
+    "render",
+    "render_scope",
+    "render_steps",
+    "rendered_scenes",
+]

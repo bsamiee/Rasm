@@ -1,9 +1,9 @@
 """Long work written as generators, which yield the share done and return their result, so a caller can show it and stop it by closing it."""
 
 from collections import deque
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import ThreadPoolExecutor, wait
-from contextlib import closing
+from contextlib import AbstractContextManager, closing
 from contextvars import copy_context
 from threading import Event
 
@@ -37,20 +37,66 @@ def portion[T](steps: Generator[float, None, T], /, *, start: float, share: floa
     return answer[0]
 
 
-def continued[A, B](outcome: Outcome[A], then: Callable[[A], Generator[float, None, Outcome[B]]], /) -> Generator[float, None, Outcome[B]]:
+def continued[A, B, Y, S](outcome: Outcome[A], then: Callable[[A], Generator[Y, S, Outcome[B]]], /) -> Generator[Y, S, Outcome[B]]:
     """Runs an operation over a value that is there already.
 
     Returns:
         What the operation returns, or the faults in place of the value.
 
     Yields:
-        Share of the operation done.
+        What the operation yields.
     """
     match outcome:
         case Ok(value):
             return (yield from then(value))
         case Error(faults):
             return Error(faults)
+
+
+def each[A, B, Y, S](items: Iterable[A], run: Callable[[A], Generator[Y, S, Outcome[B]]], /) -> Generator[Y, S, Outcome[tuple[B, ...]]]:
+    """Runs an operation over one item after another, up to the first fault.
+
+    Returns:
+        What it returned for each item, or the faults of the one that stopped it.
+
+    Yields:
+        What each operation yields.
+    """
+    held: list[B] = []
+    for item in items:
+        match (yield from run(item)):
+            case Ok(value):
+                held.append(value)
+            case Error(faults):
+                return Error(faults)
+    return Ok(tuple(held))
+
+
+def within[Y, S, R](place: Callable[[], AbstractContextManager[object]], steps: Generator[Y, S, R], /) -> Generator[Y, S, R]:
+    """Runs every step of an operation in a context entered for that step, for one that cannot stay open while others run, as Blender's `temp_override` cannot.
+
+    Returns:
+        What the operation returns.
+
+    Yields:
+        What the operation yields.
+
+    Raises:
+        GeneratorExit: When it is closed, once the operation has closed in such a context too.
+    """
+    answer: S | None = None
+    try:
+        while True:
+            with place():
+                asked = next(steps) if answer is None else steps.send(answer)
+            answer = yield asked
+    except StopIteration as ended:
+        returned: R = ended.value
+        return returned
+    except GeneratorExit:
+        with place():
+            steps.close()
+        raise
 
 
 def chained[A, B](steps: Generator[float, None, Outcome[A]], then: Callable[[A], Generator[float, None, Outcome[B]]], /, *, share: float) -> Generator[float, None, Outcome[B]]:
@@ -115,4 +161,4 @@ def _answering[T](steps: Generator[float, None, T], answer: list[T], /) -> Gener
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["chained", "continued", "portion", "run_steps", "threaded"]
+__all__ = ["chained", "continued", "each", "portion", "run_steps", "threaded", "within"]

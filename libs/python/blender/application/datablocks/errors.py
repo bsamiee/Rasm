@@ -44,6 +44,8 @@ def report(fault: Fault, /) -> tuple["rna_enums.WmReportItems", str]:
             return "ERROR_INVALID_INPUT", text
         case Reason.UNMET | BlenderReason.LOCKED | BlenderReason.REQUIRED:
             return "ERROR_INVALID_CONTEXT", text
+        case BlenderReason.CANCELLED:
+            return "INFO", text
         case _:
             return "ERROR", text
 
