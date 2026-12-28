@@ -66,13 +66,14 @@ struct Sheltered_surroundings {
 
     template <typename Sparkle>
     auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
+        const Mirror_lobe shown = lobe.leaving();
         const auto shared = [&] {
             const float rim = metal::acos(metal::sqrt(1.0F - seen));
-            const float away = metal::acos(metal::clamp(metal::dot(lobe.axis, open), -1.0F, 1.0F));
-            const float spread = metal::atan(metal::max(lobe.slope(), Mirror_lobe::narrowest));
+            const float away = metal::acos(metal::clamp(metal::dot(shown.axis, open), -1.0F, 1.0F));
+            const float spread = metal::atan(metal::max(shown.slope(), Mirror_lobe::narrowest));
             return metal::smoothstep(-spread, spread, rim - away);
         };
-        const float share = is_sheltered(lobe.axis) ? shared() : 1.0F;
+        const float share = is_sheltered(shown.axis) ? shared() : 1.0F;
         return mixed(share, [&] { return M_1_PI_F * returned * irradiance(outward); }, [&] { return around.reflected(lobe, sparkle); });
     }
 
@@ -96,7 +97,8 @@ struct Backed_surroundings {
 
     template <typename Sparkle>
     auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
-        return is_beneath(lobe.axis) ? beneath(lobe) : around.reflected(lobe, sparkle);
+        const Mirror_lobe shown = lobe.leaving();
+        return is_beneath(shown.axis) ? beneath(shown) : around.reflected(lobe, sparkle);
     }
 
     auto irradiance(const float3 normal) const -> float3 { return is_beneath(normal) ? M_PI_F * beneath(Mirror_lobe::about(normal, normal, 1.0F)) : around.irradiance(normal); }

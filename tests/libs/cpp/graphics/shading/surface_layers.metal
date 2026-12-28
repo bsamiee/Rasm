@@ -1,5 +1,7 @@
 #include <metal_stdlib>
 
+#include "graphics/shading/light/sources.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/fiber.h"
 #include "graphics/shading/surfaces/layers.h"
 
@@ -42,6 +44,19 @@ static inline auto draws(const uint lane, const uint path) -> float3 { return un
         return held + (brute_force ? brute(random) : traced(random));
     });
     output[index] = packed_float4(sum * (metal::select(1.0F, 4.0F * M_PI_F, brute_force) / float(paths_per_thread)));
+}
+
+[[kernel]] void lamp_probe(device packed_float2* output [[buffer(0)]],
+    const device metal_surface_properties* surfaces [[buffer(1)]],
+    const device packed_float4* views [[buffer(2)]],
+    const device metal_light* lamps [[buffer(3)]],
+    constant uint& repeats [[buffer(4)]],
+    const uint index [[thread_position_in_grid]]) {
+    const uint item = index / repeats;
+    const auto response = seen(surfaces[item], float4(views[item]).xyz);
+    const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const device metal_light*>{lamps + item, 1U}, float3(0.0F)};
+    const float3 sampled = response.illuminated<paths_per_thread>(shading::Light{lamps[item]}, float3(0.0F), sample_sequence(uint2(index, 0U), 0U, 0U, paths_per_thread));
+    output[index] = packed_float2(response.lit(around).x, sampled.x);
 }
 
 [[kernel]] void fiber_probe(device packed_float2* output [[buffer(0)]],

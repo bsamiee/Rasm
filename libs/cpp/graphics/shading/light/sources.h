@@ -364,22 +364,23 @@ struct Light {
         return distance > 0.0F && covered ? shone(face, at) : Light_sample::absent(direction);
     }
 
-    auto corners(const Face face, const float slope) const -> Steps<most_corners> {
-        constexpr float fewest = 6.0F;
-        const float breadth = metal::max(metal::length(face.across), metal::length(face.up)) / metal::length(face.middle);
-        return round() ? Steps<most_corners>(fewest + 2.0F * breadth / metal::max(slope, Mirror_lobe::narrowest)) : Steps<most_corners>(4U);
-    }
-
-    auto filled(const Face face, const metal::float3x3 to_cosine, const Steps<most_corners> corners) const -> float {
+    template <typename To_cosine>
+    auto filled(const Face face, const float slope, const bool bends, const To_cosine to_cosine) const -> float {
         struct Outline {
             float flux;
             float3 leaving;
             float3 entering;
         };
 
+        constexpr float fewest = 6.0F;
+        const float breadth = metal::max(metal::length(face.across), metal::length(face.up)) / metal::length(face.middle);
+        const auto corners = round() ? Steps<most_corners>(fewest + 2.0F * breadth / metal::max(slope, Mirror_lobe::narrowest)) : Steps<most_corners>(bends ? 8U : 4U);
         const float turn = math_tau / float(corners.count);
-        const float reach = round() ? metal::sqrt(turn / metal::sin(turn)) : M_SQRT2_F;
-        const auto corner = [&](const uint index) { return to_cosine * face.at(reach * bearing((float(index) + 0.5F) * turn)); };
+        const float first = round() || !bends ? 0.5F : 0.0F;
+        const auto corner = [&](const uint index) {
+            const float2 at = bearing((float(index) + first) * turn);
+            return to_cosine(face.at(round() ? metal::sqrt(turn / metal::sin(turn)) * at : at / metal::max(metal::abs(at.x), metal::abs(at.y))));
+        };
         const auto edge = [&](const float3 from, const float3 to) {
             const float3 swept = metal::cross(from, to);
             const float sine = metal::length(swept);
@@ -399,19 +400,27 @@ struct Light {
         return metal::saturate(-(outline.flux + edge(outline.leaving, outline.entering)) / math_tau);
     }
 
-    auto gathered(const Face face, const metal::float3x3 to_cosine, const float slope) const -> float3 {
-        const float share = filled(face, to_cosine, corners(face, slope));
-        return share > 0.0F ? share * emitted(face, float2(0.0F), 1.0F) : float3(0.0F);
-    }
-
     template <typename Sparkle>
     auto reflected(const float3 point, const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
         const Face face = seen_from(point);
-        const float distance = metal::length(face.middle);
-        return sparkle(face.middle / distance, metal::sqrt(metal::length(face.normal())) / distance) * gathered(face, lobe.to_cosine(), lobe.slope());
+        const auto to_cosine = lobe.to_cosine();
+        const bool bends = lobe.index != 1.0F;
+        const float share = filled(face, lobe.slope(), bends, [&](const float3 direction) { return to_cosine * lobe.inward(direction); });
+        const auto shining = [&] {
+            const float distance = metal::length(face.middle);
+            const float escaped = bends ? metal::min(share / lobe.escaping().share, 1.0F) : share;
+            const float flashing = sparkle(lobe.inward(face.middle / distance), metal::sqrt(metal::length(face.normal())) / (distance * lobe.index));
+            return flashing * escaped * emitted(face, float2(0.0F), 1.0F);
+        };
+        return share > 0.0F ? shining() : float3(0.0F);
     }
 
-    auto irradiance(const float3 point, const float3 normal) const -> float3 { return M_PI_F * gathered(seen_from(point), metal::transpose(basis(normal)), 1.0F); }
+    auto irradiance(const float3 point, const float3 normal) const -> float3 {
+        const Face face = seen_from(point);
+        const auto to_cosine = metal::transpose(basis(normal));
+        const float share = filled(face, 1.0F, false, [&](const float3 direction) { return to_cosine * direction; });
+        return share > 0.0F ? M_PI_F * share * emitted(face, float2(0.0F), 1.0F) : float3(0.0F);
+    }
 };
 
 template <uint Most = metal_most_lamps, typename Records = constant metal_light*>
@@ -494,9 +503,10 @@ struct Surroundings {
 
     template <typename Sparkle>
     auto reflected(const Mirror_lobe lobe, const Sparkle sparkle) const -> float3 {
-        const float3 mirrored = room.reflected(lobe);
+        const Mirror_lobe shown = lobe.leaving();
+        const float3 mirrored = room.reflected(shown);
         const float weight = sparkle(lobe.axis, lobe.slope());
-        const auto flashed = [&] { return mirrored + (weight - 1.0F) * metal::fdim(mirrored, M_1_PI_F * room.irradiance(lobe.axis)); };
+        const auto flashed = [&] { return mirrored + (weight - 1.0F) * metal::fdim(mirrored, M_1_PI_F * room.irradiance(shown.axis)); };
         return (weight == 1.0F ? mirrored : flashed()) + lamps.reflected(point, lobe, sparkle);
     }
 

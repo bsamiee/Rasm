@@ -2,9 +2,9 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/geometry.h"
+#include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/rational.h"
 #include "graphics/shading/random/hash.h"
-#include "graphics/shading/light/optics.h"
 
 namespace shading {
 
@@ -75,6 +75,8 @@ struct Mirror_lobe {
     float across;
     float facets;
     float cosine;
+    float3 outward = float3(0.0F);
+    float index = 1.0F;
 
     static constexpr constant float narrowest = 0x1p-8F;
 
@@ -103,10 +105,58 @@ struct Mirror_lobe {
         return bounded / (1.0F + metal::sqrt(1.0F - bounded * bounded));
     }
 
-    auto refracted(const float3 toward, const float index) const -> Mirror_lobe {
-        const float bent = rise() / metal::max(metal::dot(toward, normal), narrowest);
-        return {toward, normal, index * along * bent * bent, index * across, metal::min(index * facets, 1.0F), refraction_cosine(cosine, 1.0F / index)};
+    // --- [REFRACTION]
+
+    auto immersed(const float3 through, const float density) const -> Mirror_lobe {
+        return density != 1.0F ? with<&Mirror_lobe::outward, &Mirror_lobe::index>(*this, through, index * density) : *this;
     }
+
+    auto inward(const float3 direction) const -> float3 {
+        const auto entering = [&] {
+            const float3 heading = safe_normalize(direction);
+            const float rising = metal::dot(heading, outward);
+            const float3 level = heading - rising * outward;
+            const float sine = metal::min((rising > 0.0F ? metal::length(level) : 1.0F) / index, 1.0F);
+            return sine * safe_normalize(level) + metal::sqrt(1.0F - sine * sine) * outward;
+        };
+        return index != 1.0F ? entering() : direction;
+    }
+
+    struct Escape {
+        float3 lateral;
+        float width;
+        float share;
+    };
+
+    auto escaping() const -> Escape {
+        const float rising = metal::max(metal::dot(axis, outward), narrowest);
+        const float3 level = axis - metal::dot(axis, outward) * outward;
+        const float sine = metal::length(level);
+        const float width = rise() * along * rising;
+        const float2 margin = metal::min(1.0F / index, 1.0F) + float2(-sine, sine);
+        const float2 inverse = metal::rsqrt(width * width + margin * margin);
+        const float share = metal::max(0.5F * metal::dot(margin, inverse), FLT_EPSILON);
+        return {(sine - 0.5F * width * width * (inverse.x - inverse.y) / share) * safe_normalize(level), width * share, share};
+    }
+
+    auto leaving() const -> Mirror_lobe {
+        const auto refracted = [&]() -> Mirror_lobe {
+            const Escape seen = escaping();
+            const float3 lateral = index * seen.lateral;
+            const float rising = metal::max(metal::sqrt(metal::max(1.0F - metal::length_squared(lateral), 0.0F)), narrowest);
+            return {
+                .axis = safe_normalize(lateral + rising * outward),
+                .normal = outward,
+                .along = index * seen.width / (rising * rising),
+                .across = index * across,
+                .facets = metal::min(index * facets, 1.0F),
+                .cosine = refraction_cosine(cosine, 1.0F / index),
+            };
+        };
+        return index != 1.0F ? refracted() : *this;
+    }
+
+    // --- [INTEGRATION]
 
     auto to_cosine() const -> metal::float3x3 {
         const metal::float3x3 surface = basis(normal, axis);

@@ -19,6 +19,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/surfaces/fiber.h"
 #include "graphics/shading/surfaces/properties.h"
 }
@@ -270,6 +271,36 @@ TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with vie
     });
     const auto albedo = averaged(probe<std::array<float, 4>>("albedo_probe", count * repeats, surfaces, views, std::array{repeats, 1U}), repeats);
     std::ranges::for_each(albedo, [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
+}
+
+TEST_CASE_METHOD(shading::Probes, "One evaluation lights metal under a coat as sampling its lamp does, short of the mirror direction too", "[gpu][shading][reflectance]") {
+    constexpr std::uint32_t repeats = 64;
+    constexpr double degree = std::numbers::pi / 180;
+    const auto metal = white([](metal_surface_properties& at) static {
+        at.conductor = {0.9F, 0.9F, 0.9F, 1};
+        at.roughness = 0.4F;
+        at.coat.w = 1;
+        at.coat_roughness = 0.1F;
+        at.coat_ior = 1.5F;
+    });
+    constexpr std::array angles{60.0, 75.0};
+    constexpr std::array inside{8.0, 16.0};
+    const auto views = shading::crossed([](double angle, double) static { return direction(std::cos(angle * degree), 0); }, angles, inside);
+    const auto lamps = shading::crossed(
+        [](double angle, double offset) static {
+            const auto toward = direction(std::cos((angle - offset) * degree), std::numbers::pi);
+            return metal_light{.shape = metal_light_shape_distant, .center = {.x = toward.x, .y = toward.y, .z = toward.z}, .angular_radius = 0.04F, .radiance = {.x = 1, .y = 1, .z = 1}};
+        },
+        angles,
+        inside);
+    const std::vector surfaces(views.size(), metal);
+    const auto result = probe<std::array<float, 2>>("lamp_probe", views.size() * repeats, surfaces, views, lamps, std::array{repeats});
+    std::ranges::for_each(std::views::indices(views.size()), [&](std::size_t item) {
+        const auto drawn = std::span{result}.subspan(item * repeats, repeats);
+        const double sampled = std::ranges::fold_left(drawn, 0.0, [](double held, const std::array<float, 2>& next) static { return held + (double(next[1]) / repeats); });
+        CAPTURE(views[item].z, lamps[item].center.z);
+        CHECK_THAT(double(drawn.front()[0]), WithinRel(sampled, 0.3));
+    });
 }
 
 TEST_CASE_METHOD(shading::Probes, "A fiber that absorbs nothing returns all its light wherever it is struck, and its samples have a density of one", "[gpu][shading][reflectance]") {
