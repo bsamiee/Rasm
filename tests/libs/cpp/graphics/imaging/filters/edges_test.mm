@@ -11,6 +11,7 @@
 #include <ranges>
 
 #include "metal/image.hpp"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
@@ -148,6 +149,21 @@ TEST_CASE("One pass marks what identities of any format, creases and silhouettes
             CHECK(texel == std::array{before, after, before + after > 0.0F ? 1.0F : depth_at(x), 0.0F});
         });
     });
+}
+
+TEST_CASE("A traced edge is one pixel wide and goes on where it fades, as far as its rounds reach", "[gpu][optics]") {
+    const auto [rounds, whole] = GENERATE(table<std::uint32_t, bool>({{0U, false}, {4U, true}}));
+    CAPTURE(rounds);
+    const test::metal::Operation_stage stage{32U, 48U};
+    const auto scene = stage.plane([](std::uint32_t x, std::uint32_t y) static {
+        const float level = x < 16U ? 0.0F : 0.6F - 0.45F * static_cast<float>(y) / 47.0F;
+        return std::array{level, level, level, 1.0F};
+    });
+    const imaging_edge_trace trace{.source = {.measure = imaging_measure_red, .light = {}}, .deviation = 1.0F, .low = 0.1F, .high = 0.4F, .rounds = rounds};
+    const auto edges = stage.picture(imaging_edge_trace_plan, trace, imaging_edge_trace_role_edges, {{.role = imaging_edge_trace_role_scene, .object = scene}});
+    const auto marked = [&](std::uint32_t row) { return std::ranges::count_if(edges | std::views::drop(row * 32U) | std::views::take(32U), [](const auto& texel) static { return texel[0] > 0.5F; }); };
+    CHECK(marked(4U) == 1);
+    CHECK(marked(44U) == (whole ? 1 : 0));
 }
 
 }
