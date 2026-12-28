@@ -54,7 +54,8 @@ struct Folded_sheet {
 
     auto tented() const -> float {
         constexpr float spanned = 4.0F;
-        return rise.value > 0.0F && metal::isfinite(away) ? rise.value * metal::exp(-squared(away / (spanned * rise.value))) : 0.0F;
+        const float reached = safe_div(away, spanned * metal::max(rise.value, 0.0F), INFINITY);
+        return metal::max(rise.value, 0.0F) * metal::exp(-reached * reached);
     }
 };
 #endif
