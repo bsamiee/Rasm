@@ -131,6 +131,22 @@ public closed record ViewReconstruction {
         public Option<Picture> Distortion { get; init; }
     }
 
+    [Description("The picture of a moving view, as a scaler or a filter cleaned it at any size, led over to the light itself while the view rests. The light takes its place without a jump and ends at the true picture. "
+        + "Keep this step while the view moves too, as histories start anew when the steps of a frame change")]
+    public sealed record Refined(
+        [property: Description("Linear light of this frame as large as the result or smaller, every ray through the moved middle of its pixel. A pixel that holds no number was not drawn. "
+            + "None while the view moves, which shows the cleaned picture alone")] Option<Picture> Light,
+        [property: Description("Frames gathered since the view, its light or what it shows last changed, 0 to start anew")] uint Frame) : ViewReconstruction {
+        [Description("Pixels of the light the whole picture is moved right and down in this frame")]
+        public Vector2 Jitter { get; init; }
+
+        [Description("Samples each pixel of the light holds")]
+        [Range(1f, 65535f)] public float Samples { get; init; } = 1f;
+
+        [Description("Samples after which a pixel shows its own light alone. Its share grows evenly up to there, so no picture on the way has more grain than the last")]
+        [Range(1f, 65535f)] public float Settled { get; init; } = 256f;
+    }
+
     [Description("Running mean of a sampled layer, like light of a few samples a pixel, occlusion, shadow, fog or cloud")]
     public sealed record Accumulated(
         [property: Description("Meters to the surface of each pixel")] Picture Depth,

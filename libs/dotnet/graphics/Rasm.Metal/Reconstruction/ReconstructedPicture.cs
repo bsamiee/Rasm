@@ -108,6 +108,7 @@ internal static unsafe class ReconstructedPicture {
     internal static IO<Unit> Encode(CommandScope scope, Picture.Reconstructed pass, MPSImage source, MPSImage destination)
         => pass.Method switch {
             ViewReconstruction.Accumulated layer => AccumulatedPicture.Encode(scope, pass, layer, source, destination),
+            ViewReconstruction.Refined view => AccumulatedPicture.Refined(scope, pass, view, source, destination),
             ViewReconstruction.Spatial { ColorMode: var mode } => Scaled(scope, pass, destination, _ => new reconstruction_frame {
                 color_mode = mode switch {
                     UpscaleColorMode.Perceptual => reconstruction_color_mode.perceptual,
@@ -205,6 +206,13 @@ internal static unsafe class AccumulatedPicture {
                (history_role.reflections, layer.Mirrored.Bind(static mirrored => mirrored.Distances)), (history_role.roughness, layer.Mirrored.Bind(static mirrored => mirrored.Roughness)),
                .. Moving(layer.Motion),
            ], keeps: Some(ReconstructedPicture.Layer(pass)))
+           select unit;
+
+    internal static IO<Unit> Refined(CommandScope scope, Picture.Reconstructed pass, ViewReconstruction.Refined view, MPSImage moving, MPSImage destination)
+        => from extent in IO.lift(destination.Dimensions)
+           from recorded in scope.Record(nameof(Planners.reconstruction_refinement_plan),
+               _ => new reconstruction_refinement { jitter = view.Jitter, frame = view.Frame, samples = view.Samples, settled = view.Settled }, extent,
+               [(refinement_role.picture, destination)], [(refinement_role.moving, moving), (refinement_role.light, view.Light)], keeps: Some(ReconstructedPicture.Layer(pass)))
            select unit;
 
     internal static IO<Unit> Moved(CommandScope scope, Reprojection.Velocity moved, MPSImage depth, MPSImage motion)
