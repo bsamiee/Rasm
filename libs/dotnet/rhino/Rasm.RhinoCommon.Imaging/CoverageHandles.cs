@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -29,6 +30,7 @@ public sealed record CoverageHandles(Scale LightStops, WidgetPaint Outline,
                 .Gripped(grip => grip with { Readout = value.Label.Map(static text => (Readout)text) || grip.Readout })));
     }
 
+    [SupportedOSPlatform("macos")]
     public Widget Drawn(WidgetState<CoverageLayer> layer, GradedFrame frame, Func<string, bool, string> label, Func<UnitPoint, bool, Widget> ends) {
         QuantityFormat format = RhinoQuantities.Of(layer.Document);
         Rectangle3d sheet = frame.Camera.Sheet;
