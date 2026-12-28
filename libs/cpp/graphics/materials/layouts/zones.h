@@ -236,8 +236,8 @@ struct Zone_rings {
         const float level = metal::clamp(share, 0.0F, 1.0F) * float(headers(ring));
         const uint last = bricks(ring, voussoir) - 1U;
         const uint own = metal::min((uint(level) + voussoir % 2U) / 2U, last);
-        const float2 ends(spanned(ring, voussoir, own));
-        const bool below = own == last || (own > 0U && 2.0F * level < ends.x + ends.y);
+        const uint2 ends = spanned(ring, voussoir, own);
+        const bool below = own == last || (own > 0U && 2.0F * level < float(ends.x) + float(ends.y));
         return uint2(own, below ? own - metal::min(own, 1U) : own + 1U);
     }
 
