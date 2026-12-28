@@ -132,7 +132,7 @@ extension SurfaceEffect where Self == LensFlare {
 }
 
 extension imaging_lamp {
-    internal init(at place: CGPoint, light: SIMD3<Float>, radius: Float) {
+    init(at place: CGPoint, light: SIMD3<Float>, radius: Float) {
         self.init()
         anchor.position = .init(x: Float(place.x), y: Float(place.y))
         (self.light, self.radius) = (.init(light), radius)

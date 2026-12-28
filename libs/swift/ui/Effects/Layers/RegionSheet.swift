@@ -32,7 +32,7 @@ internal import ShadingLayout
 
     public func spread(in context: EffectContext = .idle) -> CGFloat { isDrawable ? CGFloat(reach(in: context).thrown) : 0 }
 
-    internal func opening(in context: EffectContext) -> CGFloat { layer.surface == nil && picture == nil ? CGFloat(reach(in: context).opening) : -1 }
+    func opening(in context: EffectContext) -> CGFloat { layer.surface == nil && picture == nil ? CGFloat(reach(in: context).opening) : -1 }
 
     private func reach(in context: EffectContext) -> effect_layer_reach {
         let arena = RecordArena()
@@ -40,9 +40,9 @@ internal import ShadingLayout
         return withExtendedLifetime(arena) { unsafe layer.reach(in: frame.size) }
     }
 
-    internal var isDrawable: Bool { !frame.isNull && !frame.isInfinite && !frame.isEmpty && opacity > 0 }
+    var isDrawable: Bool { !frame.isNull && !frame.isInfinite && !frame.isEmpty && opacity > 0 }
 
-    internal var effects: [any Effect] { [layer] + (picture?.effects ?? []) }
+    var effects: [any Effect] { [layer] + (picture?.effects ?? []) }
 
     fileprivate var readsContent: Bool { layer.beside.picture?.source == .content || picture?.readsContent == true }
 

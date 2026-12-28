@@ -46,8 +46,6 @@ private struct Tally: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ChartCells: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { unsafe edge.refusals + chart_scaled.refusals(of: sizing, at: \.sizing) + colors.refusals } }
 
 extension ChartCells {
@@ -112,7 +110,7 @@ extension ChartCells {
     }
 }
 
-// --- [CELLS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension chart_lattice {
     fileprivate func index(of values: SIMD2<Double>, in frame: ChartFrame) -> UInt32 {

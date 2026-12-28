@@ -8,6 +8,10 @@ import simd
 
 @testable import Effects
 
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer)?.colors as? [CGColor] ?? (sublayers ?? []).lazy.compactMap(\.cone).first } }
+
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @MainActor struct RegionLineLayerTests {
@@ -37,7 +41,3 @@ import simd
         #expect((Self.drawing(line) != nil) == isLayered)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension CALayer { fileprivate var cone: [CGColor]? { (self as? CAGradientLayer)?.colors as? [CGColor] ?? (sublayers ?? []).lazy.compactMap(\.cone).first } }

@@ -110,7 +110,7 @@ extension FilmPhotograph: ComputeEffect {
 }
 
 extension imaging_light_leak {
-    internal var steady: Self? {
+    var steady: Self? {
         var leak = self
         leak.flicker = 0
         return place == .gate ? leak : nil

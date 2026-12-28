@@ -81,30 +81,12 @@ internal import simd
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Ornament {
-    public static var truchet: Self { unsafe Self(pattern: .init(.truchet), size: 44, upper: .stated(.orange), lower: .stated(.orange), lipLight: 0.15, beadsPerSecond: 0.48) }
-    public static var hexPulse: Self {
-        unsafe Self(pattern: .init(.hexagon).setting(\.strap.width, to: 0.04), size: 26, active: .stated(.cyan), upper: .black, lower: .black, resting: 0.06, facets: 6)
-    }
-}
-
 // --- [ROWS]
 
 extension Ornament.Pattern {
     private static let made = Mutex(BoundedCache<Self, Data>(capacity: 64, costLimit: 16 << 20) { _, rows in (cost: rows.count, pinned: false) })
 
     fileprivate var rows: Data { Self.made.withLock { cache in cache.value(forKey: self) { unsafe field.made(by: field_ornament_made) ?? RecordRows([shading_ornament_rows()]).bytes } } }
-}
-
-extension shading_ornament_rows {
-    fileprivate func nearest(_ place: SIMD2<Double>) -> (place: SIMD2<Float>, repeats: (Int32, Int32)) {
-        let steps = simd_double2x2(SIMD2(along), SIMD2(up))
-        let turns = simd_mul(steps.inverse, place).rounded(.down)
-        let whole = SIMD2(open & 1 != 0 || !turns.x.isFinite ? 0 : turns.x, open & 2 != 0 || !turns.y.isFinite ? 0 : turns.y)
-        return (SIMD2(place - simd_mul(steps, whole)), (Int32(clamping: Int(whole.x)), Int32(clamping: Int(whole.y))))
-    }
 }
 
 // --- [PULSES]
@@ -146,4 +128,22 @@ extension Ornament {
     }
 
     func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { beadsPerSecond != 0 && pattern.strap.beads > 0 ? nil : pulses.compactMap { pulse in window(of: pulse, in: frame) } }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SurfaceEffect where Self == Ornament {
+    public static var truchet: Self { unsafe Self(pattern: .init(.truchet), size: 44, upper: .stated(.orange), lower: .stated(.orange), lipLight: 0.15, beadsPerSecond: 0.48) }
+    public static var hexPulse: Self {
+        unsafe Self(pattern: .init(.hexagon).setting(\.strap.width, to: 0.04), size: 26, active: .stated(.cyan), upper: .black, lower: .black, resting: 0.06, facets: 6)
+    }
+}
+
+extension shading_ornament_rows {
+    fileprivate func nearest(_ place: SIMD2<Double>) -> (place: SIMD2<Float>, repeats: (Int32, Int32)) {
+        let steps = simd_double2x2(SIMD2(along), SIMD2(up))
+        let turns = simd_mul(steps.inverse, place).rounded(.down)
+        let whole = SIMD2(open & 1 != 0 || !turns.x.isFinite ? 0 : turns.x, open & 2 != 0 || !turns.y.isFinite ? 0 : turns.y)
+        return (SIMD2(place - simd_mul(steps, whole)), (Int32(clamping: Int(whole.x)), Int32(clamping: Int(whole.y))))
+    }
 }

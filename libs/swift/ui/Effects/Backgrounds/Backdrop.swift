@@ -29,8 +29,6 @@ public protocol BackdropRecord: NativeRecord, Sendable { func shown(after cycles
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [MOTION]
 
 extension BackdropRecord {
@@ -40,6 +38,8 @@ extension BackdropRecord {
         return record
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Double { fileprivate var turn: Float { Float(self - rounded(.down)) } }
 

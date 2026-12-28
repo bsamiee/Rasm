@@ -19,7 +19,7 @@ internal import SwiftUI
 
     public var drivers: EffectDriver { guide?.drivers ?? [] }
 
-    internal func filter(in frame: EffectFrame, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) -> imaging_guided_filter {
+    func filter(in frame: EffectFrame, averagesRedAlone isScalar: Bool = false, luminance: SIMD3<Float> = Gamut.sRGB.luminanceWeights) -> imaging_guided_filter {
         imaging_guided_filter(
             radius: Int((frame.points(radius) / Double(frame.context.pixelLength)).rounded()), tolerance: tolerance, reduction: reduction, color: color, black: black, averagesRedAlone: isScalar,
             luminance: luminance)
@@ -47,4 +47,4 @@ internal import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension EffectContext { internal func luminance(of picture: any MTLTexture) -> SIMD3<Float> { destination.stored(in: picture.pixelFormat).linear.gamut.luminanceWeights } }
+extension EffectContext { func luminance(of picture: any MTLTexture) -> SIMD3<Float> { destination.stored(in: picture.pixelFormat).linear.gamut.luminanceWeights } }

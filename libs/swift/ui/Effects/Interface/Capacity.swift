@@ -6,7 +6,7 @@ internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal struct Capacity {
+struct Capacity {
     struct Cell {
         let place: SIMD2<Double>
         let amount: Double
@@ -16,12 +16,10 @@ internal struct Capacity {
     let size: SIMD2<Double>
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Capacity {
     private static let side = 64
 
-    internal init(of silhouette: Path, isRound: Bool = false) {
+    init(of silhouette: Path, isRound: Bool = false) {
         let extent = silhouette.boundingRect
         let isDrawable = !extent.isEmpty && !extent.isInfinite
         let size = SIMD2(Double(extent.width), Double(extent.height)) / Double(Self.side)
@@ -34,7 +32,7 @@ extension Capacity {
         self.init(cells: cells, size: size)
     }
 
-    internal func reached(holding share: Double, by order: (SIMD2<Double>) -> Double) -> Double {
+    func reached(holding share: Double, by order: (SIMD2<Double>) -> Double) -> Double {
         let passed = cells.map { cell in (at: order(cell.place), amount: cell.amount) }.sorted { left, right in left.at < right.at }
         let volumes = passed.reductions(0) { held, cell in held + cell.amount }.dropFirst()
         let first = volumes.partitioningIndex { volume in volume >= share * (volumes.last ?? 0) } - 1
@@ -68,10 +66,10 @@ extension Capacity {
     }
 }
 
-// --- [SILHOUETTES]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension LayerEdge {
-    internal func silhouette(over size: CGSize) -> Path {
+    func silhouette(over size: CGSize) -> Path {
         let drawn = source == .regions ? regions.map { region in region.sides > 0 ? walled(by: region) : region.silhouette } : [Path(CGRect(origin: .zero, size: size))]
         return drawn.dropFirst().reduce(drawn.first ?? Path()) { held, path in held.union(path) }
     }

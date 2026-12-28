@@ -74,8 +74,6 @@ public import SwiftUI
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Blur.Opening {
     fileprivate var drawing: FieldPicture? {
         switch self {
@@ -85,8 +83,10 @@ extension Blur.Opening {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension imaging_blur_frame {
-    internal init(_ frame: EffectFrame, of picture: any MTLTexture) {
+    init(_ frame: EffectFrame, of picture: any MTLTexture) {
         let format = picture.pixelFormat
         self.init(
             pixel: Float(frame.context.pixelLength), reads: UInt32(frame.reads()), primaries: frame.context.destination.stored(in: format).displayEncoding.primaries,
@@ -95,12 +95,12 @@ extension imaging_blur_frame {
 }
 
 extension imaging_blur_edge {
-    internal func reach(_ reach: CGSize, in frame: EffectFrame) -> CGSize {
+    func reach(_ reach: CGSize, in frame: EffectFrame) -> CGSize {
         switch self {
         case .periodic, .mirror: CGSize(width: max(reach.width, frame.bounds.width), height: max(reach.height, frame.bounds.height))
         case .transparent, .clamp, .normalize, .layer: reach
         }
     }
 
-    internal func spread(_ reach: CGSize) -> CGSize { self == .transparent ? reach : .zero }
+    func spread(_ reach: CGSize) -> CGSize { self == .transparent ? reach : .zero }
 }

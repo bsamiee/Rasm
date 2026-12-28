@@ -72,8 +72,6 @@ internal import simd
     public var members: [FieldMember<effect_worn_film>] = []
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension WornFilm {
     public var drivers: EffectDriver { isVisible ? EffectDriver(members.map(\.part.drivers)).union(gauge.rate != 0 ? .clock : []) : [] }
     public var authoredColors: [EffectColor] { leaks.map(\.tint) }
@@ -192,6 +190,8 @@ extension WornFilm.Gate {
     }
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 extension imaging_film_gate {
     fileprivate func lying(on shown: imaging_film_frame) -> Self {
         var still = self
@@ -207,5 +207,3 @@ extension imaging_film_frame {
         return frame
     }
 }
-
-// --- [EQUALITY]

@@ -55,8 +55,6 @@ public struct PictureRing: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ChartPicture {
     func lattice(on frame: ChartFrame, shaped shape: chart_cell = .rectangular) -> chart_lattice {
         let shown = columns ?? 0..<texture.width

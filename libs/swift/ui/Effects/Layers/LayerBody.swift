@@ -35,7 +35,7 @@ internal import ShadingLayout
 
     private var edges: (across: shading_texture_wrap, down: shading_texture_wrap) { (surface?.backing.across ?? .clamp, surface?.backing.down ?? .clamp) }
 
-    internal var beside: (picture: FieldPicture?, refusal: RenderingError?) {
+    var beside: (picture: FieldPicture?, refusal: RenderingError?) {
         let shown = [outline.drawing, heights].shared
         return (shown.picture?.holding(.data), shown.refusal ?? surface?.material.refusal)
     }
@@ -91,7 +91,7 @@ internal import ShadingLayout
         }
     }
 
-    @unsafe internal func lowered(
+    @unsafe func lowered(
         in frame: EffectFrame, storing format: MTLPixelFormat = .rgba16Float, by arena: RecordArena
     ) -> (layer: effect_layer, colors: [SIMD4<Float>], refusals: [RenderingError.Refusal]) {
         let (context, drawn) = (frame.context, surface ?? LayerSurface(backing: LayerBacking(opacity: 0)))
@@ -121,7 +121,7 @@ internal import ShadingLayout
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension effect_layer {
-    @unsafe internal func reach(in size: CGSize) -> effect_layer_reach { withUnsafePointer(to: self) { layer in unsafe effect_layer_reach_of(layer, Float(size.width), Float(size.height)) } }
+    @unsafe func reach(in size: CGSize) -> effect_layer_reach { withUnsafePointer(to: self) { layer in unsafe effect_layer_reach_of(layer, Float(size.width), Float(size.height)) } }
 
     @unsafe fileprivate func laid(in size: CGSize) -> (body: effect_layer_body, rows: Data, reach: effect_layer_reach) {
         withUnsafePointer(to: self) { layer in

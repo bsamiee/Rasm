@@ -104,9 +104,9 @@ public import SwiftUI
 
     public var cutOut: Self { with { style in style.style.side = effect_layer_style_side_around } }
 
-    internal var drivers: EffectDriver { line?.drivers ?? [] }
+    var drivers: EffectDriver { line?.drivers ?? [] }
 
-    internal var colors: [EffectColor] { source.colors }
+    var colors: [EffectColor] { source.colors }
 
     private var source: (ink: effect_layer_ink, colors: [EffectColor], pull: CGFloat) {
         switch ink {
@@ -137,7 +137,7 @@ public import SwiftUI
     }
 }
 
-internal struct StyleRows: Sendable {
+struct StyleRows: Sendable {
     var styles: [effect_layer_style] = []
     var lines: [effect_layer_line] = []
     var knots: [field_knot] = []
@@ -153,5 +153,5 @@ extension [LayerStyle] {
         return [.stroke(RegionLine(thickness: thickness), color: first), .stroke(RegionLine(ants, thickness: thickness, cyclesPerSecond: pointsPerSecond * waves), color: second)]
     }
 
-    internal func lowered(in context: EffectContext) -> StyleRows { prefix(Int(effect_layer_most_styles)).reduce(StyleRows()) { held, style in style.laid(over: held, in: context) } }
+    func lowered(in context: EffectContext) -> StyleRows { prefix(Int(effect_layer_most_styles)).reduce(StyleRows()) { held, style in style.laid(over: held, in: context) } }
 }

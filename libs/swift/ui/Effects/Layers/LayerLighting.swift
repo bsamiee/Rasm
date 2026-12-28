@@ -18,7 +18,7 @@ internal import simd
     case pointer(resting: UnitPoint = .center)
     case drag(resting: UnitPoint = .center)
 
-    internal var drivers: EffectDriver {
+    var drivers: EffectDriver {
         switch self {
         case .fixed, .at: []
         case .pointer: .hover
@@ -26,7 +26,7 @@ internal import simd
         }
     }
 
-    internal func point(in size: CGSize, following interaction: SurfaceInteraction) -> CGPoint {
+    func point(in size: CGSize, following interaction: SurfaceInteraction) -> CGPoint {
         let placed = { (share: UnitPoint) in CGPoint(x: share.x * size.width, y: share.y * size.height) }
         return switch self {
         case .fixed(let share): placed(share)
@@ -36,7 +36,7 @@ internal import simd
         }
     }
 
-    internal func share(in frame: EffectFrame) -> SIMD2<Float> {
+    func share(in frame: EffectFrame) -> SIMD2<Float> {
         let (size, place) = (frame.bounds.size, point(in: frame.bounds.size, following: frame.context.interaction))
         return SIMD2(size.width > 0 ? Float(place.x / size.width) : 0.5, size.height > 0 ? Float(place.y / size.height) : 0.5)
     }
@@ -88,7 +88,7 @@ internal import simd
     public var color: EffectColor = .white
     public var focus: Float = 0
 
-    internal var drivers: EffectDriver { position?.drivers ?? [] }
+    var drivers: EffectDriver { position?.drivers ?? [] }
 
     fileprivate var position: LayerPosition? {
         switch placement {
@@ -106,7 +106,7 @@ internal import simd
         }
     }
 
-    internal func record(in frame: EffectFrame) -> shading_light {
+    func record(in frame: EffectFrame) -> shading_light {
         let (light, gain) = (color.sRGB(in: frame.context), max(intensity, 0))
         var lamp = shading_light()
         switch placement {
@@ -126,7 +126,7 @@ internal import simd
         return lamp
     }
 
-    internal func seen(from size: CGSize, in context: EffectContext) -> (direction: SIMD4<Float>, color: SIMD4<Float>) {
+    func seen(from size: CGSize, in context: EffectContext) -> (direction: SIMD4<Float>, color: SIMD4<Float>) {
         let (lamp, light) = (record(in: EffectFrame(size: size, context: context)), color.sRGB(in: context))
         let measured = { (vector: packed_float3) in SIMD3(vector.x, vector.y, vector.z) }
         let isDistant = lamp.shape == shading_light_shape_distant
@@ -182,9 +182,9 @@ internal import simd
             room: LayerRoom(sky: .light(SIMD4(room, 1)), horizon: .black, strip: .black, ground: ground, intensity: 2 / (1 + ground)))
     }
 
-    internal var drivers: EffectDriver { EffectDriver(lamps.map(\.drivers)) }
+    var drivers: EffectDriver { EffectDriver(lamps.map(\.drivers)) }
 
-    internal var colors: [EffectColor] { lamps.map(\.color) + [room.sky, room.horizon, room.strip] }
+    var colors: [EffectColor] { lamps.map(\.color) + [room.sky, room.horizon, room.strip] }
 
     fileprivate func placed(in size: CGSize, following interaction: SurfaceInteraction) -> Self {
         with { scene in
@@ -200,7 +200,7 @@ internal import simd
         return away.filter { lamp in lamp.distance <= reach }.min { left, right in left.distance < right.distance }?.index
     }
 
-    internal func records(in frame: EffectFrame, from origin: CGPoint) -> (light: effect_layer_light, lamps: [shading_light]) {
+    func records(in frame: EffectFrame, from origin: CGPoint) -> (light: effect_layer_light, lamps: [shading_light]) {
         let scene = EffectFrame(size: stage ?? frame.bounds.size, context: frame.context)
         let lit = lamps.lazy.filter { lamp in lamp.intensity > 0 }.prefix(Int(effect_layer_most_lamps)).map { lamp in lamp.record(in: scene) }
         let light = effect_layer_light(
@@ -209,7 +209,7 @@ internal import simd
     }
 }
 
-// --- [DOCUMENTS] -----------------------------------------------------------------------
+// --- [DOCUMENTS]
 
 extension LayerLamp: SharedPart {
     package static var section: String { "lamps" }
@@ -238,7 +238,7 @@ extension LayerLighting: Codable {
     }
 }
 
-// --- [SCENES] --------------------------------------------------------------------------
+// --- [SCENES]
 
 private struct SurfaceLighting: ViewModifier {
     @Binding var lighting: LayerLighting
@@ -265,6 +265,8 @@ private struct SurfaceLighting: ViewModifier {
             }, isEnabled: reach != nil)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension View {
     public func surfaceLighting(_ lighting: Binding<LayerLighting>, grabbedWithin reach: CGFloat = 32) -> some View {

@@ -14,9 +14,9 @@ public import SwiftUI
     public var span: EffectLength = .share(1)
     public var turnsPerSecond: Double = 0
 
-    internal var drivers: EffectDriver { center.drivers.union(turnsPerSecond != 0 && foil.strength > 0 ? .clock : []) }
+    var drivers: EffectDriver { center.drivers.union(turnsPerSecond != 0 && foil.strength > 0 ? .clock : []) }
 
-    internal func record(in frame: EffectFrame) -> effect_layer_foil {
+    func record(in frame: EffectFrame) -> effect_layer_foil {
         let middle = center.point(in: frame.bounds.size, following: frame.context.interaction)
         return foil.with { foil in
             (foil.center, foil.span) = (SIMD2(Float(middle.x), Float(middle.y)), Float(max(frame.points(span), Double(frame.context.pixelLength))))
@@ -30,9 +30,9 @@ public import SwiftUI
     public var flake: effect_layer_flake = .flash
     public var color: EffectColor = .white
 
-    internal var drivers: EffectDriver { flake.strength > 0 ? scatter.drivers : [] }
+    var drivers: EffectDriver { flake.strength > 0 ? scatter.drivers : [] }
 
-    internal func record(in frame: EffectFrame) -> effect_layer_flake { flake.with { flake in flake.color = color.sRGB(in: frame.context).shone(by: 1) } }
+    func record(in frame: EffectFrame) -> effect_layer_flake { flake.with { flake in flake.color = color.sRGB(in: frame.context).shone(by: 1) } }
 }
 
 @DefaultedCodable @MemberwiseInit(.public) public struct SpecularSweep: DrawnEffect {
@@ -69,4 +69,4 @@ extension effect_foil_relief {
     }
 }
 
-extension SIMD4<Float> { internal func shone(by gain: Float) -> packed_float3 { packed_float3(gain * w * SIMD3(x, y, z)) } }
+extension SIMD4<Float> { func shone(by gain: Float) -> packed_float3 { packed_float3(gain * w * SIMD3(x, y, z)) } }

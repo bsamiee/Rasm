@@ -58,7 +58,7 @@ public import SwiftUI
 
     public func draw(in frame: EffectFrame) -> EffectDraw { Self.draw(record(in: frame), in: frame) }
 
-    internal static func draw(_ record: imaging_path_blur, in frame: EffectFrame) -> EffectDraw {
+    static func draw(_ record: imaging_path_blur, in frame: EffectFrame) -> EffectDraw {
         let farthest = 1 + 2 * abs(record.shutter.phase)
         let turned = hypot(record.zoom, record.spin)
         let reach = CGSize(width: CGFloat(farthest * (abs(record.travel.x) + turned)), height: CGFloat(farthest * (abs(record.travel.y) + turned)))

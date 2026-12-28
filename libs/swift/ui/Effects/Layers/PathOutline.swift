@@ -25,7 +25,7 @@ public struct PathOutline: Equatable, Sendable {
 
     public static func == (left: Self, right: Self) -> Bool { left.path == right.path && left.size == right.size && left.growth == right.growth }
 
-    internal func edge(in frame: EffectFrame) -> LayerEdge {
+    func edge(in frame: EffectFrame) -> LayerEdge {
         let layer = frame.bounds.size
         let scale = size.map { drawn in min(layer.width / drawn.width, layer.height / drawn.height) } ?? 1
         let shift = size.map { drawn in SIMD2(Float(layer.width - scale * drawn.width), Float(layer.height - scale * drawn.height)) / 2 } ?? .zero
@@ -80,7 +80,7 @@ public struct PathOutline: Equatable, Sendable {
     }
 }
 
-// --- [DOCUMENTS] -----------------------------------------------------------------------
+// --- [DOCUMENTS]
 
 extension PathOutline: Codable {
     private enum CodingKeys: CodingKey { case path, size, growth }

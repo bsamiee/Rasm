@@ -75,7 +75,7 @@ public struct PlotArea: View {
 
 extension PlotArea: nonisolated Ranged { public nonisolated func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { shown.frame.refusals(of: shown.layers, in: frame) } }
 
-// --- [FRAMES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ChartFrame {
     public func encode(

@@ -100,8 +100,6 @@ private struct OrbFluid: DrawnEffect, UnkeptEffect {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension VoiceActivity.State {
     fileprivate var mix: SIMD3<Double> {
         switch self {

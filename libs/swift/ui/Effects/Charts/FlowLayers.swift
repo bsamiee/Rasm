@@ -62,10 +62,6 @@ public import VectorLayout
     public var seed: UInt32 = 0
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension shading_value_scale { fileprivate var strongest: Float { max(abs(lowest), abs(highest)) } }
-
 extension FlowField {
     private func axes(on frame: ChartFrame, over area: CGRect) -> SIMD2<Double> {
         let right: Double = Double(area.width) / (frame.across.highest - frame.across.lowest)
@@ -207,3 +203,7 @@ extension TrailLayer {
         return [try drawing.pass([(ribbons: .buffer(made[3]), grid: grid)], into: page.target, label: "Chart.Trails", graph: &graph)]
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension shading_value_scale { fileprivate var strongest: Float { max(abs(lowest), abs(highest)) } }

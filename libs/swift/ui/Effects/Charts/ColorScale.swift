@@ -31,8 +31,6 @@ internal import SwiftUI
     public var ranks: Int = 256
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ColorScale {
     public init(_ range: ClosedRange<Float>, colors: [SIMD4<Float>]) { self.init(range, colors: colors.map(EffectColor.light)) }
 
@@ -96,6 +94,8 @@ extension ColorScale: Ranged {
         return Array(parts.joined())
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SIMD4<Float> { func faded(by share: Float) -> Self { Self(x, y, z, w * min(max(share, 0), 1)) } }
 

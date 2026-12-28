@@ -17,7 +17,7 @@ extension imaging_lens_pupil {
         self.init(iris: iris, axial_color: axialColor, spherical: spherical, coma: coma, astigmatism: astigmatism, barrel: barrel, barrel_radius: 1, swirl: Float(swirl.radians))
     }
 
-    internal func closed() -> Self {
+    func closed() -> Self {
         var closed = self
         closed.iris.circumradius = imaging_iris_circumradius(iris.blades, iris.roundness)
         return closed
@@ -37,5 +37,5 @@ extension imaging_lens_focus: @retroactive Animatable {
 }
 
 extension imaging_lens {
-    internal func stopped(over size: CGSize, pixelLength: CGFloat) -> Self { imaging_lens_stopped(self, UInt32(max(1, size.width / pixelLength)), UInt32(max(1, size.height / pixelLength))) }
+    func stopped(over size: CGSize, pixelLength: CGFloat) -> Self { imaging_lens_stopped(self, UInt32(max(1, size.width / pixelLength)), UInt32(max(1, size.height / pixelLength))) }
 }

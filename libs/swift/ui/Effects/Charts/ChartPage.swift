@@ -74,7 +74,7 @@ public struct ChartPage: Sendable {
     }
 }
 
-// --- [DRAWING] -------------------------------------------------------------------------
+// --- [DRAWING]
 
 extension ChartPage {
     init(_ frame: ChartFrame, size: CGSize, into target: any MTLTexture, in context: EffectContext, session: ComputeEffectSession) {
@@ -118,7 +118,7 @@ extension ChartPage {
     }
 }
 
-// --- [READING] -------------------------------------------------------------------------
+// --- [READING]
 
 extension ChartPointer {
     func folded<Held: Sendable>(over rows: Range<Int>, from start: Held, _ join: @escaping @Sendable (Held, Int) -> Held) async throws(RenderingError) -> [Held] {

@@ -156,22 +156,22 @@ public import Vector
         }
     }
 
-    internal var drawing: FieldPicture? { stated.drawing }
+    var drawing: FieldPicture? { stated.drawing }
 
-    internal var drivers: EffectDriver { EffectDriver(stated.figures.map(\.drivers)).union(stated.drawing?.drivers ?? []) }
+    var drivers: EffectDriver { EffectDriver(stated.figures.map(\.drivers)).union(stated.drawing?.drivers ?? []) }
 
-    internal var liesOverPart: Bool { stated.figures.contains { figure in !figure.followsLayer } }
+    var liesOverPart: Bool { stated.figures.contains { figure in !figure.followsLayer } }
 
-    internal func drawn(by picture: FieldPicture) -> Self { stated.source == .regions ? .figures(stated.figures, flow: stated.flow, picture: picture) : self }
+    func drawn(by picture: FieldPicture) -> Self { stated.source == .regions ? .figures(stated.figures, flow: stated.flow, picture: picture) : self }
 
-    internal func edge(in frame: EffectFrame) -> LayerEdge {
+    func edge(in frame: EffectFrame) -> LayerEdge {
         var edge = stated.figures.map { figure in figure.edge(in: frame) }.joined(source: stated.source)
         (edge.regions, edge.flow, edge.picture) = (Array(edge.regions.prefix(Int(effect_layer_most_regions))), frame.points(stated.flow), stated.drawing)
         return edge
     }
 }
 
-internal struct LayerEdge: Sendable {
+struct LayerEdge: Sendable {
     let source: effect_layer_outline_source
     var regions: [effect_layer_region] = []
     var sides: [effect_layer_side] = []
@@ -180,18 +180,18 @@ internal struct LayerEdge: Sendable {
 
     var shape: effect_layer_shape { effect_layer_shape(source: source, flow: Float(flow), regions: UInt32(regions.count)) }
 
-    internal func rows(after head: RecordRows = RecordRows(), followedBy rest: RecordRows = RecordRows()) -> RecordRows {
+    func rows(after head: RecordRows = RecordRows(), followedBy rest: RecordRows = RecordRows()) -> RecordRows {
         let before = UInt32(head.bytes.count + regions.count * MemoryLayout<effect_layer_region>.stride + rest.bytes.count)
         let placed = regions.map { region in region.with { region in region.first_side = before + region.first_side * UInt32(MemoryLayout<effect_layer_side>.stride) } }
         return head + RecordRows(placed) + rest + RecordRows(sides)
     }
 
-    internal func widest(in frame: EffectFrame) -> EffectFrame {
+    func widest(in frame: EffectFrame) -> EffectFrame {
         let side = regions.map { region in min(region.rectangle.z, region.rectangle.w) }.max() ?? 0
         return EffectFrame(size: side > 0 ? .square(side) : frame.bounds.size, context: frame.context, budget: frame.budget)
     }
 
-    internal func placed(scaledBy scale: Float = 1, movedBy shift: SIMD2<Float>) -> Self {
+    func placed(scaledBy scale: Float = 1, movedBy shift: SIMD2<Float>) -> Self {
         var placed = self
         placed.regions = regions.map { region in region.with { region in region.rectangle = scale * region.rectangle + SIMD4(lowHalf: shift, highHalf: .zero) } }
         placed.sides = sides.map { side in effect_layer_side(corner: scale * side.corner + shift, bulge: side.bulge, opens: side.opens) }
@@ -221,13 +221,13 @@ extension effect_layer_region {
 
     public var frame: CGRect { CGRect(x: CGFloat(rectangle.x), y: CGFloat(rectangle.y), width: CGFloat(rectangle.z), height: CGFloat(rectangle.w)) }
 
-    internal var isDrawable: Bool { (0..<4).allSatisfy { lane in rectangle[lane].isFinite } && min(rectangle.z, rectangle.w) > 0 && hole < 1 }
+    var isDrawable: Bool { (0..<4).allSatisfy { lane in rectangle[lane].isFinite } && min(rectangle.z, rectangle.w) > 0 && hole < 1 }
 
     fileprivate func mirrored(in context: EffectContext) -> Self { context.isRTL ? with { region in (region.radii, region.arc.x) = (SIMD4(radii.y, radii.x, radii.w, radii.z), -arc.x) } : self }
 }
 
 extension Collection<LayerEdge> {
-    internal func joined(source: effect_layer_outline_source) -> LayerEdge {
+    func joined(source: effect_layer_outline_source) -> LayerEdge {
         let firsts = reductions(0) { count, edge in count + edge.sides.count }
         let regions = zip(self, firsts).flatMap { edge, first in edge.regions.map { region in region.with { region in region.first_side += UInt32(first) } } }
         return LayerEdge(source: source, regions: regions, sides: flatMap(\.sides))

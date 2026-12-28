@@ -6,7 +6,7 @@ public import Rendering
 internal import ShadingLayout
 internal import SwiftUI
 
-// --- [LOOKS] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension SurfaceEffect where Self == LayerBody {
     public static func styles(_ styles: LayerStyle..., outline: LayerOutline = .content) -> Self { Self(outline: outline, surface: nil, styles: styles) }

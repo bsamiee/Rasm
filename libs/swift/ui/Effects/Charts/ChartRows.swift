@@ -49,8 +49,6 @@ struct ChartTable {
     var reads: [PassResourceUsage] { buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) } }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [ROWS]
 
 extension ChartRows: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { channels.flatMap(\.scale.refusals) } }
@@ -68,28 +66,6 @@ extension ChartRows {
         (joined.across, joined.up, joined.count) = (across.counted(from: first), up.counted(from: first), counts.compactMap(\.self).min() ?? 1)
         (joined.acrossEnd, joined.upEnd) = (acrossEnd?.counted(from: first), upEnd?.counted(from: first))
         return joined
-    }
-}
-
-extension ChartPage {
-    func table(of states: [ChartRows] = [], beside others: [ChartChannel] = []) -> ChartTable {
-        let stated = others + states.flatMap(\.channels)
-        let knots: [[field_knot]] = stated.map { channel in channel.scale?.knots(in: context) ?? [] }
-        let firsts: [Int] = knots.map(\.count).reductions(0) { first, count in first + count }
-        let channels = zip(stated, zip(firsts, knots)).map { channel, held in
-            let scale: shading_value_scale = channel.scale?.scale ?? shading_value_scale(from: 0, to: 1)
-            return chart_channel(
-                column: channel.column.measured(), ranks: shading_texture_table(handle: 0), scale: scale, first: UInt32(held.0), knots: UInt32(held.1.count), blend: channel.scale?.blend ?? .linear)
-        }
-        let rows = zip(states, channels.dropFirst(others.count).chunks(ofCount: 4)).map { state, answers in
-            let (columns, across, up, first) = (state.columns, frame.across.origin, frame.up.origin, answers.startIndex)
-            return chart_rows(
-                across: columns[0].measured(from: across), up: columns[1].measured(from: up), across_end: columns[2].measured(from: across), up_end: columns[3].measured(from: up),
-                shape: columns[4].measured(), radius: answers[first], turn: answers[first + 1], color: answers[first + 2], opacity: answers[first + 3], count: UInt32(clamping: state.count ?? 0),
-                anchored: 0)
-        }
-        let (all, places, answers): ([field_knot], [any MTLBuffer], [any MTLBuffer]) = (knots.flatMap(\.self), states.flatMap(\.columns).flatMap(\.buffers), stated.flatMap(\.column.buffers))
-        return ChartTable(rows: rows, channels: Array(channels.prefix(others.count)), knots: .array(all.isEmpty ? [field_knot()] : all, accesses: []), buffers: places + answers)
     }
 }
 
@@ -135,5 +111,29 @@ extension ChartRows {
         return place.map { low, high in
             ChartHit(row: row, across: min(low.x, high.x)...max(low.x, high.x), up: min(low.y, high.y)...max(low.y, high.y), value: value, turn: heading.map { heading in .radians(heading) })
         }
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension ChartPage {
+    func table(of states: [ChartRows] = [], beside others: [ChartChannel] = []) -> ChartTable {
+        let stated = others + states.flatMap(\.channels)
+        let knots: [[field_knot]] = stated.map { channel in channel.scale?.knots(in: context) ?? [] }
+        let firsts: [Int] = knots.map(\.count).reductions(0) { first, count in first + count }
+        let channels = zip(stated, zip(firsts, knots)).map { channel, held in
+            let scale: shading_value_scale = channel.scale?.scale ?? shading_value_scale(from: 0, to: 1)
+            return chart_channel(
+                column: channel.column.measured(), ranks: shading_texture_table(handle: 0), scale: scale, first: UInt32(held.0), knots: UInt32(held.1.count), blend: channel.scale?.blend ?? .linear)
+        }
+        let rows = zip(states, channels.dropFirst(others.count).chunks(ofCount: 4)).map { state, answers in
+            let (columns, across, up, first) = (state.columns, frame.across.origin, frame.up.origin, answers.startIndex)
+            return chart_rows(
+                across: columns[0].measured(from: across), up: columns[1].measured(from: up), across_end: columns[2].measured(from: across), up_end: columns[3].measured(from: up),
+                shape: columns[4].measured(), radius: answers[first], turn: answers[first + 1], color: answers[first + 2], opacity: answers[first + 3], count: UInt32(clamping: state.count ?? 0),
+                anchored: 0)
+        }
+        let (all, places, answers): ([field_knot], [any MTLBuffer], [any MTLBuffer]) = (knots.flatMap(\.self), states.flatMap(\.columns).flatMap(\.buffers), stated.flatMap(\.column.buffers))
+        return ChartTable(rows: rows, channels: Array(channels.prefix(others.count)), knots: .array(all.isEmpty ? [field_knot()] : all, accesses: []), buffers: places + answers)
     }
 }

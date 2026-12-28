@@ -32,7 +32,7 @@ internal import ShadingLayout
     public var appliesLimit: Bool { true }
     public var drivers: EffectDriver { Varying(1, follows: amount.meters).drivers.union([opening, behind, grain].compactMap(\.self).drivers) }
 
-    internal func record(over size: CGSize, in frame: EffectFrame, share: Double = 1) -> imaging_defocus {
+    func record(over size: CGSize, in frame: EffectFrame, share: Double = 1) -> imaging_defocus {
         var record = look
         record.lens = look.lens.stopped(over: size, pixelLength: frame.context.pixelLength)
         record.time = Float(frame.context.time)
@@ -101,10 +101,8 @@ internal import ShadingLayout
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Defocus: SweptEffect {
-    internal func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
+    func sweeps(in frame: EffectFrame) throws(RenderingError) -> [EffectSweep] {
         switch frame.held?.halvings {
         case nil: return []
         case let halvings?:

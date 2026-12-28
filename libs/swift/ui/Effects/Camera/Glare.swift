@@ -115,12 +115,6 @@ internal import SwiftUI
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == Glare {
-    public static var halation: Self { Self(causes: [.soft(share: SIMD3(0.24, 0.084, 0), deviation: .share(12.8 / 3240), channels: SIMD3(1, 0.35, 0.35))], threshold: 0.65, knee: 0.15) }
-}
-
 extension Glare.Cause {
     fileprivate func stated(in frame: EffectFrame) -> (cause: imaging_glare_cause, reach: Double?, refusals: [RenderingError.Refusal]) {
         let side = Double(max(1, min(frame.bounds.width, frame.bounds.height)))
@@ -152,4 +146,10 @@ extension Glare.Cause {
             return (cause, isEndless ? nil : frame.points(reach), lobe.refusals)
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SurfaceEffect where Self == Glare {
+    public static var halation: Self { Self(causes: [.soft(share: SIMD3(0.24, 0.084, 0), deviation: .share(12.8 / 3240), channels: SIMD3(1, 0.35, 0.35))], threshold: 0.65, knee: 0.15) }
 }

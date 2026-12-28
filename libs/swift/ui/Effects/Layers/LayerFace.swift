@@ -49,9 +49,9 @@ public import SwiftUI
     public var changesPerSecond: Double = 0
     public var livesPerSecond: Double = 0
 
-    internal var drivers: EffectDriver { foldsPerSecond != .zero || changesPerSecond != 0 || livesPerSecond != 0 ? .clock : [] }
+    var drivers: EffectDriver { foldsPerSecond != .zero || changesPerSecond != 0 || livesPerSecond != 0 ? .clock : [] }
 
-    @unsafe internal func record(in frame: EffectFrame) -> effect_layer_face {
+    @unsafe func record(in frame: EffectFrame) -> effect_layer_face {
         let (context, unit) = (frame.context, Float(frame.points(span)))
         let (change, rate) = (Float(context.cycle(changesPerSecond)), context.paced(livesPerSecond))
         let lives = context.time * rate + Double(beading.age)

@@ -19,8 +19,6 @@ internal import simd
     public var glints: SIMD2<Float> = .zero
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension LayerMaterial {
     public static func library(_ surface: shading_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
 
@@ -95,12 +93,14 @@ extension LayerMaterial {
         return stated
     }
 
-    internal var refusal: RenderingError? {
+    var refusal: RenderingError? {
         tile.isEmpty || tile.grid != nil ? nil : .refused(.init(.malformed, at: "tile", stating: "The cells of a material do not fill the tile their record states"))
     }
 
-    internal var cells: Data { tile.grid == nil ? Data() : tile }
+    var cells: Data { tile.grid == nil ? Data() : tile }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Data {
     fileprivate var grid: shading_surface_tile? {
@@ -126,7 +126,7 @@ extension Data {
 }
 
 extension shading_optical_index {
-    internal func index(at wavelength: Float) -> Float {
+    func index(at wavelength: Float) -> Float {
         let squared = wavelength * wavelength
         let strengths = SIMD4(strengths.x, strengths.y, strengths.z, strengths.w)
         let resonances = SIMD4(resonances.x, resonances.y, resonances.z, resonances.w)

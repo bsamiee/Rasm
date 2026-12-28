@@ -38,8 +38,6 @@ internal import ShadingLayout
     public var clock: SimulationClock = SimulationClock(stepsPerSecond: 24)
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Retouch {
     public static let dust = Self(.defects(), repair: .init(donors: [], matching: .init(within: 22)))
     public static let film = Self(.defects(betweenFrames: true), donors: [.frame(-1), .frame(1)], repair: .init(donors: [], grain: .init(amount: 1)))
@@ -217,7 +215,7 @@ extension Retouch {
     }
 }
 
-// --- [LENGTHS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_defects {
     fileprivate func scaled(by scale: Float, light: SIMD3<Float>? = nil) -> Self {

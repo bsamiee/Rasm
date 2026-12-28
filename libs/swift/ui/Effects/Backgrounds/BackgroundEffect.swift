@@ -25,8 +25,6 @@ private struct BackgroundSurface<Background: BackgroundEffect>: FiniteSurfaceEff
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension BackgroundEffect {
     public func encode(to output: any MTLTexture, into graph: inout PassGraph, context: EffectContext = .idle) throws(RenderingError) {
         let frame = EffectFrame(covering: output, context: context)

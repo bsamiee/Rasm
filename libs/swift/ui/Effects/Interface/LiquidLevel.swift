@@ -75,8 +75,6 @@ internal import simd
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [MOTION]
 
 extension LiquidLevel {
@@ -88,7 +86,7 @@ extension LiquidLevel {
     }
 }
 
-// --- [VESSELS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Capacity {
     private static let steps = 1 << 14

@@ -81,12 +81,6 @@ internal import SwiftUI
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == LocalTone {
-    public static func clarity(_ gain: Float = 0.4, radius: EffectLength = 8) -> Self { Self(details: [.init(width: radius.scaled(by: 0.5), gain: gain), .init(width: radius, gain: 0)]) }
-}
-
 extension LocalTone.Haze.Depth {
     fileprivate func veil(
         from distances: any MTLTexture, over scene: any MTLTexture, of textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph
@@ -99,4 +93,10 @@ extension LocalTone.Haze.Depth {
             return ([.plan(imaging_depth_veil(density: density).held.plan(of: distances, into: stated)), .plan(smoothing.plan(of: stated, guide: guide, into: refined))], refined)
         }
     }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SurfaceEffect where Self == LocalTone {
+    public static func clarity(_ gain: Float = 0.4, radius: EffectLength = 8) -> Self { Self(details: [.init(width: radius.scaled(by: 0.5), gain: gain), .init(width: radius, gain: 0)]) }
 }

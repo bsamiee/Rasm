@@ -38,8 +38,6 @@ public struct ChartAxis: Equatable, Sendable {
     public var layout: Layout = .rectangular
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ChartFrame {
     var origin: SIMD2<Double> { SIMD2(across.origin, up.origin) }
 

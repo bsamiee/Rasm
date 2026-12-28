@@ -37,20 +37,7 @@ internal import simd
     public var outlineWidth: Float = 0
 }
 
-extension chart_shape {
-    public static let disk = polygon(0)
-    public static let square = polygon(4, turn: .degrees(45))
-    public static let diamond = polygon(4)
-    public static let triangle = polygon(3)
-    public static let plus = Self(corners: 0, inset: 0, roundness: 0, arm: 0.3, aspect: 1, turn: 0)
-    public static let cross = Self(corners: 0, inset: 0, roundness: 0, arm: 0.3, aspect: 1, turn: .pi / 4)
-
-    public static func polygon(_ corners: Int, inset: Float = 0, roundness: Float = 0, turn: Angle = .zero) -> Self {
-        Self(corners: Float(corners), inset: inset, roundness: roundness, arm: 0, aspect: 1, turn: Float(turn.radians))
-    }
-}
-
-// --- [MARKS] ---------------------------------------------------------------------------
+// --- [MARKS]
 
 extension MarkLayer {
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
@@ -92,7 +79,7 @@ extension MarkLayer {
     }
 }
 
-// --- [BARS] ----------------------------------------------------------------------------
+// --- [BARS]
 
 extension BarLayer {
     public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
@@ -125,7 +112,20 @@ extension BarLayer {
     }
 }
 
-// --- [PLACES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension chart_shape {
+    public static let disk = polygon(0)
+    public static let square = polygon(4, turn: .degrees(45))
+    public static let diamond = polygon(4)
+    public static let triangle = polygon(3)
+    public static let plus = Self(corners: 0, inset: 0, roundness: 0, arm: 0.3, aspect: 1, turn: 0)
+    public static let cross = Self(corners: 0, inset: 0, roundness: 0, arm: 0.3, aspect: 1, turn: .pi / 4)
+
+    public static func polygon(_ corners: Int, inset: Float = 0, roundness: Float = 0, turn: Angle = .zero) -> Self {
+        Self(corners: Float(corners), inset: inset, roundness: roundness, arm: 0, aspect: 1, turn: Float(turn.radians))
+    }
+}
 
 extension chart_frame {
     func distance(from place: CGPoint, to values: SIMD2<Float>) -> Double { Double(simd_distance(SIMD2(Float(place.x), Float(place.y)), self.place(across: values.x, up: values.y))) }

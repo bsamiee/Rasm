@@ -14,18 +14,6 @@ public protocol ChartNumber: BitwiseCopyable, Sendable {
 extension ChartNumber where Self: BinaryFloatingPoint { public var number: Double { Double(self) } }
 extension ChartNumber where Self: BinaryInteger { public var number: Double { Double(self) } }
 
-extension Float16: ChartNumber { public static let scalar = chart_scalar.float16 }
-extension Float: ChartNumber { public static let scalar = chart_scalar.float32 }
-extension Double: ChartNumber { public static let scalar = chart_scalar.float64 }
-extension Int8: ChartNumber { public static let scalar = chart_scalar.int8 }
-extension Int16: ChartNumber { public static let scalar = chart_scalar.int16 }
-extension Int32: ChartNumber { public static let scalar = chart_scalar.int32 }
-extension Int64: ChartNumber { public static let scalar = chart_scalar.int64 }
-extension UInt8: ChartNumber { public static let scalar = chart_scalar.uint8 }
-extension UInt16: ChartNumber { public static let scalar = chart_scalar.uint16 }
-extension UInt32: ChartNumber { public static let scalar = chart_scalar.uint32 }
-extension UInt64: ChartNumber { public static let scalar = chart_scalar.uint64 }
-
 public struct ChartColumn: Sendable {
     private struct Memory: Sendable {
         let numbers: any MTLBuffer
@@ -149,8 +137,6 @@ public final class ChartSignal<Number: ChartNumber>: Sendable {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ChartColumn {
     public func number(at row: Int, on renderer: Renderer) async throws(RenderingError) -> Double? { try await reader(on: renderer)(row) }
 
@@ -176,6 +162,20 @@ extension ChartColumn {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension Float16: ChartNumber { public static let scalar = chart_scalar.float16 }
+extension Float: ChartNumber { public static let scalar = chart_scalar.float32 }
+extension Double: ChartNumber { public static let scalar = chart_scalar.float64 }
+extension Int8: ChartNumber { public static let scalar = chart_scalar.int8 }
+extension Int16: ChartNumber { public static let scalar = chart_scalar.int16 }
+extension Int32: ChartNumber { public static let scalar = chart_scalar.int32 }
+extension Int64: ChartNumber { public static let scalar = chart_scalar.int64 }
+extension UInt8: ChartNumber { public static let scalar = chart_scalar.uint8 }
+extension UInt16: ChartNumber { public static let scalar = chart_scalar.uint16 }
+extension UInt32: ChartNumber { public static let scalar = chart_scalar.uint32 }
+extension UInt64: ChartNumber { public static let scalar = chart_scalar.uint64 }
 
 extension MTLBuffer {
     fileprivate func holds(_ other: any MTLBuffer, at offset: Int, _ start: Int, bytes count: Int) -> Bool {

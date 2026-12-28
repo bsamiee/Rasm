@@ -32,8 +32,6 @@ public import SwiftUI
     public var margin: Double = 0
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension RadialGauge: Ranged {
     public func refusals(in place: EffectFrame) -> [RenderingError.Refusal] { frame.refusals(of: layers, in: place) }
 

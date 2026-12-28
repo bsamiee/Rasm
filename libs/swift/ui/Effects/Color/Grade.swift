@@ -60,8 +60,6 @@ public struct Grade: DrawnEffect {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension Grade: Codable {
     private enum CodingKeys: CodingKey { case steps }
 

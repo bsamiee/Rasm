@@ -80,19 +80,19 @@ internal import SwiftUI
     public var content: effect_layer_content = .beneath
     public var lighting: LayerLighting? = nil
 
-    internal var drivers: EffectDriver { EffectDriver([profile.center.drivers, tilt.drivers, front.drivers, back.drivers, lighting?.drivers ?? []]) }
+    var drivers: EffectDriver { EffectDriver([profile.center.drivers, tilt.drivers, front.drivers, back.drivers, lighting?.drivers ?? []]) }
 
-    internal var colors: [EffectColor] { [material.color].compactMap(\.self) + (lighting?.colors ?? []) }
+    var colors: [EffectColor] { [material.color].compactMap(\.self) + (lighting?.colors ?? []) }
 
-    internal var passes: Bool { backing.opacity > 0 && effect_layer_passes(material.surface, content) }
+    var passes: Bool { backing.opacity > 0 && effect_layer_passes(material.surface, content) }
 
-    internal func solid(showing content: effect_layer_content) -> Self {
+    func solid(showing content: effect_layer_content) -> Self {
         Self(
             profile: LayerProfile(center: profile.center, stretch: profile.stretch, feather: profile.feather, growth: profile.growth), material: .opaque(.theme(\.surface), roughness: 1, index: 1),
             backing: LayerBacking(thickness: 0), content: content, lighting: .falling(.one, from: .distant(toward: SIMD3(0, 0, 1), radius: .degrees(1))))
     }
 
-    @unsafe internal func body(around edge: LayerEdge, covering own: EffectFrame, in frame: EffectFrame, lit light: effect_layer_light) -> effect_layer_body {
+    @unsafe func body(around edge: LayerEdge, covering own: EffectFrame, in frame: EffectFrame, lit light: effect_layer_light) -> effect_layer_body {
         let paint = material.color?.sRGB(in: frame.context) ?? .zero
         return unsafe effect_layer_body(
             material: material.surface, backing: backing.record(in: own), light: light, outline: profile.record(of: edge, in: frame, sized: own), front: front.record(in: own),

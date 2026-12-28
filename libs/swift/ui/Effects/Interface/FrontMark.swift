@@ -91,20 +91,6 @@ private struct WipePath {
     var length: Double { wipe.winding != 0 || !isPlain ? 0 : range.upperBound - range.lowerBound }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension SurfaceEffect where Self == FrontMark {
-    public static func holdFill(_ progress: CGFloat, from press: LayerPosition = .pointer(), outline: LayerOutline = .bounds, fill: EffectColor = .stated(.accentColor)) -> Self {
-        Self(progress: progress, course: .point(press), outline: outline, fill: fill, glow: 7.5, glowShare: 0.28)
-    }
-
-    public static func scanReveal(_ progress: CGFloat, over picture: FieldPicture, angle: Angle = .zero, color: EffectColor = .stated(.cyan)) -> Self {
-        Self(
-            progress: progress, course: .line(angle), pace: .distance, crest: color, width: 36, feather: 0.75, picture: picture, base: 0.2, tint: color.opacity(0.35), trail: 80, grid: 16,
-            gridOpacity: 0.3, fade: 0.08)
-    }
-}
-
 extension WipePath {
     init(_ course: FrontMark.Course, in frame: EffectFrame) {
         let size = frame.bounds.size
@@ -141,6 +127,20 @@ extension WipePath {
         let turned = (atan2(from.y, from.x) - angle) / (2 * .pi)
         let along = wipe.corners == 1 ? (from * SIMD2(cos(angle), sin(angle))).sum() : from.length
         return wipe.winding != 0 ? turned - turned.rounded(.down) : (along - range.lowerBound) / max(range.upperBound - range.lowerBound, .leastNormalMagnitude)
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension SurfaceEffect where Self == FrontMark {
+    public static func holdFill(_ progress: CGFloat, from press: LayerPosition = .pointer(), outline: LayerOutline = .bounds, fill: EffectColor = .stated(.accentColor)) -> Self {
+        Self(progress: progress, course: .point(press), outline: outline, fill: fill, glow: 7.5, glowShare: 0.28)
+    }
+
+    public static func scanReveal(_ progress: CGFloat, over picture: FieldPicture, angle: Angle = .zero, color: EffectColor = .stated(.cyan)) -> Self {
+        Self(
+            progress: progress, course: .line(angle), pace: .distance, crest: color, width: 36, feather: 0.75, picture: picture, base: 0.2, tint: color.opacity(0.35), trail: 80, grid: 16,
+            gridOpacity: 0.3, fade: 0.08)
     }
 }
 
