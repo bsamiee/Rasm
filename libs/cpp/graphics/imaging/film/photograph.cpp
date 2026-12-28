@@ -44,7 +44,9 @@ using graphics::scheduling::Record;
 using graphics::scheduling::Resource;
 using graphics::scheduling::sized;
 using graphics::scheduling::stated;
+using graphics::scheduling::texels;
 using graphics::scheduling::within;
+using graphics::scheduling::within_limits;
 
 namespace {
 
@@ -137,11 +139,6 @@ auto process_table(Plan& plan, const Film_process& process) -> Resource {
 }
 
 // --- [LIGHT_IN_THE_FILM]
-
-auto texels(float length) -> std::uint16_t {
-    constexpr float widest = std::numeric_limits<std::uint16_t>::max() - 1;
-    return static_cast<std::uint16_t>(std::fmin(std::ceil(length), widest));
-}
 
 auto every_layer(float value) -> packed_float4 { return {value, value, value, value}; }
 
@@ -318,16 +315,8 @@ auto exposed(Plan& plan, const Film_exposure& exposure, const Film_gate& lens, s
 
 auto accepted(const Imaging_film_burning& burning) -> std::expected<void, scheduling_refusal> {
     const auto& [center, beam, pace, heating, cooling, spreading, soaking, absorption, unevenness, unevenness_size] = burning.burn.lamp;
-    return every(within("frame.pixel", double{burning.frame.pixel}, least_normal, greatest_finite),
-        within("frame.gauge.picture", double{std::max(burning.frame.gauge.picture.x, burning.frame.gauge.picture.y)}, least_normal, greatest_finite),
-        within("burn.lamp.beam", double{beam}, least_normal, greatest_finite),
-        within("burn.lamp.pace", double{pace}, 0.0, greatest_finite),
-        within("burn.lamp.heating", double{heating}, 0.0, greatest_finite),
-        within("burn.lamp.soaking", double{soaking}, least_normal, greatest_finite),
-        within("burn.lamp.unevenness_size", double{unevenness_size}, least_normal, greatest_finite),
-        within("burn.blisters.size", double{burning.burn.blisters.size}, least_normal, greatest_finite),
-        within("burn.support.shards", double{burning.burn.support.shards}, least_normal, greatest_finite),
-        within("seconds", burning.seconds, 0.0, greatest_finite));
+    return every(within_limits(burning, burning.frame.pixel, beam, pace, heating, soaking, unevenness_size, burning.burn.blisters.size, burning.burn.support.shards, burning.seconds),
+        within("frame.gauge.picture", double{std::max(burning.frame.gauge.picture.x, burning.frame.gauge.picture.y)}, least_normal, greatest_finite));
 }
 
 auto burned(Plan& plan, const Imaging_film_burning& burning, const scheduling_resource& output, const Burning_film& film) -> Resource {
