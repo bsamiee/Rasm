@@ -1,5 +1,12 @@
 [
-    { "name": "ambientcg-lava-004", "seed": 162, "reference": "Lava 004_ambientCG#procedural", "width": 2.5, "source": "Width estimated at the scale of the volcanic flow", "formed": [{ "stage": "material_lava", "base": "streaming", "cooling": 5.18 }] },
+    {
+        "name": "ambientcg-lava-004",
+        "seed": 162,
+        "reference": "Lava 004_ambientCG#procedural",
+        "width": 2.5,
+        "source": "Width estimated at the scale of the volcanic flow",
+        "formed": [{ "stage": "material_lava", "base": "streaming", "cooling": 7.6, "renewal": 2.05, "core": 1540, "folds": { "wavelength": 0.023, "steepness": 0.102, "run": 16, "spread": 0.084 }, "crossflow": 0.087, "drag": 0.107, "refolding": 10 }]
+    },
     {
         "name": "ambientcg-lava-005",
         "seed": 163,

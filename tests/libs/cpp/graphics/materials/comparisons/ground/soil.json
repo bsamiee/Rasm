@@ -5,24 +5,24 @@
         "reference": "Mud Cracked Dry 03_Poly Haven",
         "width": 1.5,
         "formed": [
-            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.644, 0.409, 0.247] }, "pitch": 0.011, "speckle": 0.14, "relief": 0.00032, "mottle": 0.054 } },
+            { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.644, 0.409, 0.247] }, "pitch": 0.011, "speckle": 0.083, "relief": 0.00032, "mottle": 0.054 } },
             {
                 "stage": "material_shrinkage",
                 "base": "mud",
-                "depth": 0.0217,
-                "loss": 0.091,
+                "depth": 0.028,
+                "loss": 0.081,
                 "cycles": 4,
-                "curl": 0.76,
+                "curl": 0.58,
                 "pattern": {
-                    "network": { "walls": { "amplitude": 0.061, "wavelength": 1.32, "hurst": 0.73, "finest": 0.14, "ductility": 0.54 }, "maturity": 0.93, "attitude": { "strike": 0.64 }, "spread": 0.94, "aperture_spread": 0.44, "spacing": 1, "length": 1, "rounding": 0.11 },
-                    "motion": { "rise": 0.0019, "tilt": 0.034 },
-                    "filling": { "body": { "color": [0.316, 0.193, 0.092] }, "open": 0.52, "batter": 0.35, "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0017, "opacity": 0.86, "margin_spread": 0.24 },
-                    "chips": { "size": 0.01, "share": 0.125, "gathering": 0.007 }
+                    "network": { "walls": { "amplitude": 0.022, "wavelength": 1.32, "hurst": 0.73, "finest": 0.24, "ductility": 0.54 }, "maturity": 0.93, "attitude": { "strike": 0.64 }, "spread": 0.93, "aperture_spread": 0.44, "spacing": 1, "length": 1, "rounding": 0.08 },
+                    "motion": { "rise": 0.0044, "tilt": 0.034 },
+                    "filling": { "body": { "color": [0.452, 0.281, 0.143] }, "open": 0.52, "batter": 0.66, "margin": { "color": [0.548, 0.343, 0.196] }, "margin_width": 0.0017, "opacity": 0.86, "margin_spread": 0.24 },
+                    "chips": { "size": 0.014, "share": 0.095, "gathering": 0.007 }
                 },
                 "loosened": 1.8,
-                "curl_spread": 0.39,
-                "curl_patch": 0.066,
-                "spacing": 0.074
+                "curl_spread": 0.22,
+                "curl_patch": 0.12,
+                "spacing": 0.16
             }
         ]
     },
