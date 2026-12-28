@@ -105,7 +105,7 @@ constexpr constant simulation_air_column still_air{};
             const float3 ratio = float3(coarse.cells) / float3(fine.cells);
             const float3 place = flow.departed((center - shift) * ratio, interval) / ratio + shift;
             return state.sample(grid_linear, fine.coordinate(place)) * fine.fallen(place);
-            return metal::powr(1.0F + relative * relative, -0.5F * power);
+        };
         const auto face = [&](const uint axis) { return sampled(0.5F * float3(axis_unit(axis)))[axis]; };
         return staggered ? float4(along_axes(face), 0.0F) : sampled(float3(0.0F));
     };
@@ -269,7 +269,7 @@ static inline auto capillary(const Grid grid, const metal::texture3d<float, meta
         const float strain = mixture.shear > 0.0F || mixture.second_shear > 0.0F ? flow.strain(place) : 0.0F;
         const auto thinned = [&](const float rate, const float power) {
             const float relative = safe_div(strain, rate);
-            return rate > 0.0F ? metal::pow(1.0F + relative * relative, -0.5F * power) : 1.0F;
+            return metal::powr(1.0F + relative * relative, -0.5F * power);
         };
         const float first = fluid.viscosity * thinned(mixture.shear, mixture.thinning);
         const float second = mixture.viscosity * thinned(mixture.second_shear, mixture.second_thinning);
