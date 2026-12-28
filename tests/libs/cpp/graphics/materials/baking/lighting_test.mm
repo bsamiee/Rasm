@@ -236,6 +236,34 @@ TEST_CASE("A sun drawn into a panorama leaves it as a lamp, with the light it ha
     CHECK_THAT(lit(60, 0)[0], WithinRel(std::numbers::pi_v<float> * aeronet_sun_over_sky, 0.05F));
 }
 
+TEST_CASE("Light entering dark stone crosses the relief before it comes out again", "[gpu][materials][lighting]") {
+    const Bench bench;
+    const auto room = bench.lighting({.backdrop = {.sky = {1, 1, 1}, .ground = 1, .horizon_width = 0.1F, .softbox_width = 0.1F}});
+    constexpr auto side = Bench::side;
+    constexpr float rise = 0.06F;
+    const auto heights = std::views::indices(side * side) | std::views::transform([](NSUInteger index) static {
+        const auto across = (static_cast<float>(index % side) + 0.5F) / static_cast<float>(side);
+        return std::array{rise * (across - 0.5F), rise, 0.0F, 0.0F};
+    }) | std::ranges::to<std::vector>();
+    const auto rows = checked(bench.gpu.texture(MTLSizeMake(side, side, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{heights}), {.slices = 1U}));
+    const auto stone = changed([](auto& surface) {
+        surface.subsurface = {0.06F, 0.06F, 0.06F, 1};
+        surface.subsurface_radius = {0.0003F, 0.0003F, 0.0003F, 0};
+        surface.specular.w = 0;
+    });
+    const material_surface surface{.texel = stone, .rows = rows, .row_mask = material_stored_rows(material_property_coat_height)};
+    const auto shape = shape_of(material_form_plane, surface, 1);
+    const auto light = [&](material_method method) {
+        auto shot = shot_from(simd_float3{0, 0, 2}, 0.02F, 16);
+        shot.view.camera.lens.kind = shading_camera_projection_rectilinear;
+        shot.sampling.method = method;
+        return mean_where(bench.lit(shape, *room, shot), [](const auto&) static { return true; });
+    };
+    const float shaded = light(material_method_shaded);
+    REQUIRE(shaded > 0);
+    CHECK_THAT(light(material_method_traced), WithinRel(shaded, 0.5F));
+}
+
 TEST_CASE("Rain on brick keeps the same light deposits across the finest flowing level", "[gpu][materials][lighting]") {
     const auto library = checked(test::material::Library::open());
     const auto design =

@@ -133,6 +133,14 @@ struct Patch {
     float radius = 0.0F;
     uint sheet = support;
     float grain MEANING("Breadth of the smallest facet of its relief in meters, 0 for a smooth surface") = 0.0F;
+
+    MEANING("Share of a side rather than a top as a facet rises from two to four times its run") auto wall() const -> float {
+        const auto steepness = [&] {
+            const float cosine = metal::dot(plane.geometric_normal(), plane.outward);
+            return metal::smoothstep(4.0F, 16.0F, safe_div(1.0F, cosine * cosine, INFINITY) - 1.0F);
+        };
+        return grain > 0.0F && sheet == support ? steepness() : 0.0F;
+    }
 };
 
 struct Shell_path {
@@ -597,30 +605,33 @@ auto triangle_patch(const device material_shape_instance& shape, const device ma
     const Shell shell = Shell::of(part, hit.primitive);
     const metal::float3x3 axes = transform(shape.frame.axes);
     const float2 share = hit.at.xy;
-    const float3 local = shell.placed(hit.at);
+    const uint layer = hit.side >= sheet_face ? hit.side : support;
+    const float rise = shell.risen(share);
+    const bool raised = hit.raised && part.heights.y > part.heights.x && rise > 0.0F && (hit.side == 0U || layer != support);
+    const float2 place = shell.place(share);
+    const auto measured = [&] { return relief_at(part, metal::fract(place / float2(part.extent)) * float2(texture_extent(part.rows)) - 0.5F, layer); };
+    const float3 relief = raised ? measured() : float3(0.0F);
+    const float height = raised && layer != sheet_rim ? rise * part.depth * relief.x : hit.at.z;
+    const float3 local = shell.placed(float3(share, height));
     const float3 outward = safe_normalize(axes * shell.facing(share));
-    const float3 second = axes * (shell.points[1] + hit.at.z * shell.outward[1]);
-    const float3 third = axes * (shell.points[2] + hit.at.z * shell.outward[2]);
+    const float3 second = axes * (shell.points[1] + height * shell.outward[1]);
+    const float3 third = axes * (shell.points[2] + height * shell.outward[2]);
     const float2 right = shell.places[1];
     const float2 down = shell.places[2];
-    const uint layer = hit.side >= sheet_face ? hit.side : support;
     const bool plain = (hit.side > 0U && layer == support) || (shell.rim.flags & material_rim_flags_plain) != 0U;
     const float inverse = float(!plain) * safe_div(1.0F, wedge(right, down));
     const auto leveled = [&](const float3 tangent) { return tangent - metal::dot(tangent, outward) * outward; };
     const auto corner = [&](const uint index) { return axes * shell.corner(index % 3U, 0.0F); };
     const Tangent_plane smooth{leveled((second * down.y - third * right.y) * inverse), leveled((third * right.x - second * down.x) * inverse), outward};
     const auto relieved = [&] {
-        const float2 size = float2(texture_extent(part.rows));
-        const float2 place = shell.place(share) / float2(part.extent);
-        const float2 slope = part.depth * relief_pitch(part) * relief_at(part, (place - metal::floor(place)) * size - 0.5F, layer).yz;
-        return layer == sheet_rim ? safe_normalize(-(smooth.dual_basis(outward) * slope)) : (layer == sheet_back ? -1.0F : 1.0F) * smooth.tilted(shell.risen(share) * slope);
+        const float2 slope = part.depth * relief_pitch(part) * relief.yz;
+        return layer == sheet_rim ? safe_normalize(-(smooth.dual_basis(outward) * slope)) : (layer == sheet_back ? -1.0F : 1.0F) * smooth.tilted(rise * slope);
     };
     const auto cut = [&] {
         const float3 normal = safe_normalize(metal::cross(corner(hit.side + 1U) - corner(hit.side), outward));
         return metal::copysign(1.0F, metal::dot(normal, corner(hit.side) - corner(hit.side + 2U))) * normal;
     };
     const auto face = [&] { return shape.outward * safe_normalize(metal::cross(axes * shell.points[1], axes * shell.points[2])); };
-    const bool raised = hit.raised && part.heights.y > part.heights.x && shell.risen(share) > 0.0F;
     const auto reach = [&](const uint index) { return metal::length(corner(index) + float3(shape.frame.origin)); };
     const auto grain = [&] {
         const float2 pitch = relief_pitch(part);
@@ -635,10 +646,10 @@ auto triangle_patch(const device material_shape_instance& shape, const device ma
         .plane = layer == support ? Tangent_plane{smooth.across, smooth.down, facing} : detached(),
         .point = axes * local + float3(shape.frame.origin),
         .local = local,
-        .place = shell.place(share),
+        .place = place,
         .extent = metal::max3(reach(0U), reach(1U), reach(2U)),
         .sheet = layer,
-        .grain = raised && (hit.side == 0U || layer != support) ? grain() : 0.0F,
+        .grain = raised ? grain() : 0.0F,
     };
 }
 
@@ -767,10 +778,37 @@ auto body_place(const device material_part& part, const Tangent_plane plane, con
 
 // --- [SURFACES]
 
+struct Relief_wall {
+    float2 place;
+    float2 slope;
+    float4 sky;
+};
+
+[[gnu::noinline]] auto relief_wall(const device material_part& part, const float2 place, const float share) -> Relief_wall {
+    const float2 pitch = relief_pitch(part);
+    const auto height = [&](const int2 step) { return row_at(part, place + float2(step) / pitch, relief_row).x; };
+    const float2 rise = height_slope([&](const int2 step) {
+        const int2 along(-step.y, step.x);
+        return 0.25F * (height(step - along) + 2.0F * height(step) + height(step + along));
+    });
+    const float2 uphill = safe_normalize(rise);
+    const float2 along = float2(-uphill.y, uphill.x) / pitch;
+    const auto sky = [&](const float2 at) { return row_at(part, at, material_property_sky / 4U); };
+    return {place + share * uphill / pitch, pitch * rise, 0.25F * (sky(place - along) + 2.0F * sky(place) + sky(place + along))};
+}
+
 template <uint Rows = shaded_rows>
 [[gnu::always_inline]] auto make_shading_point(const device material_part& part, const Patch patch, const float3 toward, const bool traced = true) -> Shading_point {
-    const float2 body = body_place(part, patch.plane, toward, patch.place);
-    const material_texel texel = texel_at(part, body, patch.place, metal::make_integer_sequence<uint, Rows>{});
+    const float share = patch.wall();
+    const Relief_wall wall = share > 0.0F ? relief_wall(part, patch.place, share) : Relief_wall{patch.place, {}, {}};
+    const float2 body = body_place(part, patch.plane, toward, wall.place);
+    const material_texel read = texel_at(part, body, wall.place, metal::make_integer_sequence<uint, Rows>{});
+    const auto side = [&]() __attribute__((always_inline)) {
+        const auto slope = [&](const float2 held) { return metal::mix(held, wall.slope, share); };
+        return with<&material_texel::slope, &material_texel::coat_slope, &material_texel::spread_slope, &material_texel::sky, &material_texel::visibility>(
+            read, slope(read.slope), slope(read.coat_slope), slope(read.spread_slope), metal::mix(float3(read.sky), wall.sky.xyz, share), metal::mix(read.visibility, wall.sky.w, share));
+    };
+    const material_texel texel = share > 0.0F ? side() : read;
     const auto parted = [&]() __attribute__((always_inline)) {
         const float4 met = row_at(part, patch.place, material_property_wall / 4U);
         const float4 reach = row_at(part, patch.place, material_property_wall_depth / 4U);
@@ -827,8 +865,11 @@ template <uint Rows = shaded_rows>
         const auto sheet = with<&material_texel::surface>(material_texel_unformed(), face);
         return {lit_surface(sheet, patch.plane, toward, {}, false, part.depth), patch};
     };
-    return patch.sheet != support ? suspended()
-                                  : Shading_point{lit_surface(texel.surface.transmission.a > 0.0F ? parted() : texel, patch.plane, toward, {}, walks, part.depth), with<&Patch::place>(patch, body)};
+    return patch.sheet != support
+               ? suspended()
+               : Shading_point{
+                     lit_surface(texel.surface.transmission.a > 0.0F ? parted() : texel, patch.plane, toward, {}, walks, part.depth), with<&Patch::place>(patch, share > 0.0F ? patch.place : body)
+                 };
 }
 
 auto opening_at(const device material_tables& tables, const thread Hit& hit, const float3 direction, const float3 passed, const float exterior_ior, const uint draw, const bool shadows) -> Opening {
@@ -864,7 +905,7 @@ auto opening_at(const device material_tables& tables, const thread Hit& hit, con
         const Shading_point met = make_shading_point<covariance_row>(part, patch, toward, false);
         return flashing(flakes_at(part, met.patch.place), camera, sample_position(pixel), met);
     };
-    return patch.sheet != support ? make_shading_point(part, patch, toward, false) : formed.shows(pixel, index) ? here() : mapped();
+    return patch.sheet != support ? make_shading_point(part, patch, toward, false) : formed.shows(pixel, index) && patch.wall() <= 0.0F ? here() : mapped();
 }
 
 // --- [SCATTERING]
