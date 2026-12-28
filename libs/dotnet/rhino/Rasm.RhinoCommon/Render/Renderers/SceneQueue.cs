@@ -35,16 +35,16 @@ public sealed record QueuePolicy(bool RespectDisplayAttributes, bool NotifyChang
 }
 
 public sealed class SceneQueue : ChangeQueue {
-    private sealed record Batches(SceneChanges Collecting, Seq<EnvIO> Held, SceneChanges Pending, Seq<EnvIO> Published,
+    private sealed record Batches(SceneChanges Collecting, Seq<EnvIO> Held, SceneChanges Pending, Seq<EnvIO> Published, Seq<IO<Unit>> Handed,
         HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments, HashSet<Guid> Clipping) {
-        internal static Batches Empty { get; } = new(SceneChanges.None, [], SceneChanges.None, [], [], []);
+        internal static Batches Empty { get; } = new(SceneChanges.None, [], SceneChanges.None, [], [], [], []);
 
-        internal Batches Publish() {
+        internal Batches Publish(Option<IO<Unit>> handed) {
             SceneChanges stated = Collecting with {
                 Environments = Collecting.Environments.Filter((usage, environment) => Environments.Find(usage).Bind(identity) != environment),
                 ClippingPlanes = Collecting.ClippingPlanes.Filter((plane, clip) => clip.IsSome || Clipping.Contains(plane)),
             };
-            return new(SceneChanges.None, [], Pending.Combine(stated), Published + Held, Environments.AddOrUpdateRange(stated.Environments.AsIterable()),
+            return new(SceneChanges.None, [], Pending.Combine(stated), Published + Held, Handed + handed.ToSeq(), Environments.AddOrUpdateRange(stated.Environments.AsIterable()),
                 stated.ClippingPlanes.AsIterable().Fold(Clipping, static (held, row) => row.Value.IsSome ? held.TryAdd(row.Key) : held.Remove(row.Key)));
         }
     }
@@ -53,6 +53,7 @@ public sealed class SceneQueue : ChangeQueue {
     private readonly Option<IO<Unit>> _wake;
     private readonly Option<(RhinoDoc Document, Guid Viewport)> _viewed;
     private readonly Ref<Option<Batches>> _batches = Ref(Some(Batches.Empty));
+    private readonly Atom<Option<Func<SceneChanges, IO<IO<Unit>>>>> _reading = Atom(Option<Func<SceneChanges, IO<IO<Unit>>>>.None);
 
     private SceneQueue(Guid plugIn, RhinoDoc doc, ViewInfo view, QueuePolicy policy, Option<DisplayPipelineAttributes> attributes, Option<IO<Unit>> wake)
         : base(plugIn, doc.RuntimeSerialNumber, view, attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
@@ -81,14 +82,27 @@ public sealed class SceneQueue : ChangeQueue {
     internal bool HasChanges => _batches.Value.Exists(static current => !current.Pending.IsEmpty);
 
     public IO<SceneChanges> Take
-        => (from prior in _batches.Exchange(static held => held.Map(static current => current with { Pending = SceneChanges.None, Published = [] }))
+        => (from prior in _batches.Exchange(static held => held.Map(static current => current with { Pending = SceneChanges.None, Published = [], Handed = [] }))
             from taken in IO.lift(prior.ToFin(Errors.Cancelled))
             from owned in Scopes.Acquired(IO.pure(taken.Published))
+            from handed in taken.Handed.IterM(static hand => hand)
             select taken.Pending).Uninterrupted;
+
+    [Description("""
+        Reads what changes name, as the content behind a hash, on Rhino's thread: at once for those that wait, and from then on before any other can be taken.
+        It answers what hands the reading over, which runs as its changes are taken. A pass takes no turn on that thread, as Rhino holds it until a capture has its picture
+        """)]
+    public IO<Unit> Reads(Func<SceneChanges, IO<IO<Unit>>> read)
+        => (from kept in _reading.SwapIO(_ => Some(read))
+            from waiting in IO.lift(() => _batches.Value.ToFin(Errors.Cancelled))
+            from handed in read(waiting.Pending)
+            from stored in _batches.Exchange(held => held.Map(current => current with { Handed = current.Handed.Add(handed) }))
+            select unit).OnMainThread;
 
     private IO<Unit> Drain
         => from flushed in IO.lift(Flush)
-           from published in _batches.Exchange(static held => held.Map(static current => current.Publish()))
+           from handed in IO.lift(() => from read in _reading.Value from current in _batches.Value select read(current.Collecting)).Bind(static reading => reading.Traverse(static held => held).As())
+           from published in _batches.Exchange(held => held.Map(current => current.Publish(handed)))
            from woken in Signal
            select unit;
 
