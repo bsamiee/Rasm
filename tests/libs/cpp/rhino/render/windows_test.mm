@@ -79,13 +79,14 @@ TEST_CASE("A renderer thread can resolve a channel independently of document acc
     CHECK(value == original);
 }
 
-TEST_CASE("Both file writers reject empty and truncated paths before opening a session", "[rhino][render]") {
+TEST_CASE("Saving a picture or a frame rejects empty and truncated paths before opening a session", "[rhino][render]") {
     ON::Begin();
     const auto session = test::new_uuid();
     const auto [name, expected] = GENERATE(
         table<rhino_text, rhino_status>({{test::nul_split_text(0UZ), rhino_status_invalid}, {test::nul_split_text(1UZ), rhino_status_missing}, {test::nul_split_text(3UZ), rhino_status_invalid}}));
-    CAPTURE(name.count);
+    const bool frame_buffer = GENERATE(false, true);
+    CAPTURE(name.count, frame_buffer);
+    const rhino_render_file file{.filename = name, .renderer = {}, .frame_buffer = frame_buffer, .saves_alpha = false, .reserved = {}};
     auto result = rhino_render_file_result_write_fail;
-    CHECK(rhino_render_window_save(session, name, {}, false, &result) == expected);
-    CHECK(rhino_render_frame_write(session, name, &result) == expected);
+    CHECK(rhino_render_window_save(session, &file, &result) == expected);
 }

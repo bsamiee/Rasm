@@ -402,7 +402,7 @@ internal static class Upscaling {
 
         Unit Encoded(IMTLTexture written) {
             lock (held.Gate) {
-                ignore(scope.Stream.Settled().Spent(typeof(T).Name, (long)extent.Width * extent.Height));
+                ignore(scope.Stream.Settled().Spent(new WorkKey(typeof(T).Name), (double)extent.Width * extent.Height));
                 ignore(scope.Stream.Resources.Lent(read.Add(written)));
                 try {
                     configure();

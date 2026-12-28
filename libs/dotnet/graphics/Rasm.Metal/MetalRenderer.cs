@@ -238,7 +238,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
                 IMTLComputePipelineState state = pipeline.Value.State;
                 pass.SetComputePipelineState(state);
-                MTLSize threadgroup = KernelDispatch.Group(state);
+                MTLSize threadgroup = KernelDispatch.Group(state, new MTLSize(1, 2, 1));
                 bound.AsIterable().Iter((entry, at) => {
                     pass.SetTexture(entry.Texture, 0);
                     pass.SetBuffer(sums, (nuint)(at * Unsafe.SizeOf<UInt128>()), 0);
@@ -348,11 +348,12 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     internal static IO<Unit> Threads<T>(CommandStream stream, string kernel, MTLSize threads, long units, T values, nuint slot,
         Seq<(IMTLBuffer Buffer, uint Slot)> buffers, Option<IMTLTexture> image = default) where T : unmanaged {
-        KernelDispatch dispatch = Parameters.NoArguments.Called(kernel, units);
+        KernelDispatch dispatch = Parameters.NoArguments.Called(kernel);
+        WorkKey work = new(kernel, (UInt128)units);
         return (from pipeline in use(stream.Pipelines.Kernel(dispatch))
-                from pieces in IO.lift(dispatch.Pieces(stream, pipeline.Value, new MTLRegion(default, threads)))
+                from pieces in IO.lift(dispatch.Pieces(stream, pipeline.Value, work, new MTLRegion(default, threads)))
                 from issued in pieces.IterM(piece => CommandStream.Encoded(() => {
-                    ignore(stream.Settled().Spent(kernel, piece.WorkUnits));
+                    ignore(stream.Settled().Spent(work, KernelDispatch.Threads(piece.Grid)));
                     return stream.RootCommandBuffer.ComputeCommandEncoder;
                 }, pass => {
                     pass.SetComputePipelineState(pipeline.Value.State);

@@ -55,7 +55,7 @@ internal static class Filtering {
             ImageFilter.Box box => Pass(target => IO.lift(PixelExtent.Validated(box.Width, box.Height)).Bind(window =>
                 int.IsOddInteger(window.Width) && int.IsOddInteger(window.Height)
                     ? target.Scope.Encode(MPSImageEdgeMode.Clamp, window, static (device, size) => new MPSImageBox(device, (nuint)size.Width, (nuint)size.Height),
-                        target.Source, target.Destination, window)
+                        target.Source, target.Destination)
                     : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
                         [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)))),
             ImageFilter.Integral integral => Pass(target => Integral(target, integral.Squares)),
@@ -71,7 +71,7 @@ internal static class Filtering {
             ImageFilter.Dilate dilate => Pass(target =>
                 (from probe in IO.lift(Odd(dilate))
                  from kernel in use(() => new MPSImageDilate(target.Scope.Renderer.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
-                 from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (long)probe.Width * probe.Height)
+                 from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (UInt128)((ulong)probe.Width << 32 | (uint)probe.Height))
                  select dilated).Bracket()),
             ImageFilter.Crop { Region: var region } => Pass(target => target.Scope.Copy(target.Destination, [(target.Source, region, Point.Empty)]),
                 source => from extent in PixelExtent.Validated(region.Width, region.Height)

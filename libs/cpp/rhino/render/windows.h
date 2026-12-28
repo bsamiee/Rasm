@@ -41,6 +41,14 @@ typedef enum rhino_render_file_result : uint32_t {
     rhino_render_file_result_wrong_renderer
 } rhino_render_file_result;
 
+typedef struct rhino_render_file {
+    rhino_text filename;
+    rhino_uuid renderer;
+    bool frame_buffer;
+    bool saves_alpha;
+    uint8_t reserved[6];
+} rhino_render_file;
+
 // --- [CHANNELS]
 
 typedef enum rhino_channel_source_kind : uint32_t { rhino_channel_source_kind_window, rhino_channel_source_kind_channel, rhino_channel_source_kind_effect } rhino_channel_source_kind;
@@ -109,9 +117,7 @@ typedef enum rhino_post_effect_stage : uint32_t { rhino_post_effect_stage_early 
 
 [[gnu::nothrow]] rhino_status rhino_render_window_finish(rhino_uuid session, rhino_render_outcome outcome);
 
-[[gnu::nothrow]] rhino_status rhino_render_window_save(rhino_uuid session, rhino_text filename, rhino_uuid renderer, bool saves_alpha, rhino_render_file_result* result);
-
-[[gnu::nothrow]] rhino_status rhino_render_frame_write(rhino_uuid session, rhino_text filename, rhino_render_file_result* result);
+[[gnu::nothrow]] rhino_status rhino_render_window_save(rhino_uuid session, const rhino_render_file* file, rhino_render_file_result* result);
 
 // --- [CHANNELS]
 

@@ -280,14 +280,14 @@ internal sealed class CommandScope {
         => Encode(edge, unit, (device, _) => create(device), source, destination);
 
     internal IO<Unit> Encode<T, TParameters>(
-        MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination, PixelExtent? window = null)
+        MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination)
         where T : MPSUnaryImageKernel where TParameters : notnull {
-        long taps = window is null ? 1L : (long)window.Width * window.Height;
-        return Tiled(typeof(T).Name, destination, taps).Map(regions => Renderer.MpsKernels.Encode(Stream.Settled(), edge, parameters, create, source, destination, regions, taps));
+        WorkKey work = new(typeof(T).Name, (UInt128)unchecked((uint)parameters.GetHashCode()));
+        return IO.lift(() => Renderer.MpsKernels.Encode(Stream.Settled(), work, edge, parameters, create, source, destination));
     }
 
-    internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L)
-        => Tiled(kernel.GetType().Name, destination, taps).Map(regions => MpsKernelCache.Encoded(kernel, Stream.Settled(), source, destination, regions, taps));
+    internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, UInt128 settings = default)
+        => IO.lift(() => MpsKernelCache.Encoded(kernel, Stream.Settled(), new WorkKey(kernel.GetType().Name, settings), source, destination));
 
     internal IO<Unit> Copy(MPSImage source, MPSImage destination, PixelExtent extent) => Copy(destination, [(source, new Rectangle(0, 0, extent.Width, extent.Height), Point.Empty)]);
 
@@ -295,8 +295,6 @@ internal sealed class CommandScope {
         => Stream.Blit(blit => parts.Iter(part => blit.CopyFromTexture(
             part.Source.Texture, 0, 0, new MTLOrigin(part.Region.X, part.Region.Y, 0), new MTLSize(part.Region.Width, part.Region.Height, 1),
             destination.Texture, 0, 0, new MTLOrigin(part.Place.X, part.Place.Y, 0))));
-
-    private IO<Seq<MTLRegion>> Tiled(string operation, MPSImage destination, long taps) => IO.lift(Stream.Regions(operation, destination.Width, destination.Height, taps, new MTLSize(1, 1, 1)));
 
     private IO<Unit> Stitched(Seq<KernelDispatch> steps, MPSImage source, MPSImage destination, Func<IO<Unit>, IO<Unit>> issue) {
         KernelDispatch dispatch = KernelPrograms.Stitched(steps);
