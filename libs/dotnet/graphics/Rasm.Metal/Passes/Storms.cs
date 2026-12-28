@@ -17,19 +17,22 @@ namespace Rasm.Metal.Passes;
 
 internal static class LampRecords {
     [Description("The lamp in a world with y up")]
-    internal static metal_light Parameters(EffectLamp lamp)
+    internal static metal_light Parameters(EffectLamp lamp) => Placed(lamp, Atmospheres.Upright);
+
+    [Description("The lamp in a world a turn leads to")]
+    internal static metal_light Placed(EffectLamp lamp, Func<Vector3, Vector3> turned)
         => lamp switch {
             EffectLamp.Distant sun => new() {
-                shape = metal_light_shape.distant, center = Vector3.Normalize(Atmospheres.Upright(sun.Direction)), angular_radius = (float)sun.Radius.Radians, radiance = sun.Radiance,
+                shape = metal_light_shape.distant, center = Vector3.Normalize(turned(sun.Direction)), angular_radius = (float)sun.Radius.Radians, radiance = sun.Radiance,
             },
-            EffectLamp.Sphere globe => new() { shape = metal_light_shape.sphere, center = Atmospheres.Upright(globe.Center), across = new Vector3((float)globe.Radius.Meters, 0f, 0f), radiance = globe.Radiance },
+            EffectLamp.Sphere globe => new() { shape = metal_light_shape.sphere, center = turned(globe.Center), across = new Vector3((float)globe.Radius.Meters, 0f, 0f), radiance = globe.Radiance },
             EffectLamp.Face face => new() {
-                shape = face.Round ? metal_light_shape.ellipse : metal_light_shape.rectangle, center = Atmospheres.Upright(face.Center), across = Atmospheres.Upright(face.Across),
-                up = Atmospheres.Upright(face.Up), focus = face.Focus, radiance = face.Radiance,
+                shape = face.Round ? metal_light_shape.ellipse : metal_light_shape.rectangle, center = turned(face.Center), across = turned(face.Across),
+                up = turned(face.Up), focus = face.Focus, radiance = face.Radiance,
             },
             EffectLamp.Tube tube => new() {
-                shape = metal_light_shape.tube, center = Atmospheres.Upright((tube.Start + tube.End) / 2f), across = Atmospheres.Upright(tube.End - tube.Start) / 2f,
-                up = (float)tube.Radius.Meters * Beside(Atmospheres.Upright(tube.End - tube.Start)), radiance = tube.Radiance,
+                shape = metal_light_shape.tube, center = turned((tube.Start + tube.End) / 2f), across = turned(tube.End - tube.Start) / 2f,
+                up = (float)tube.Radius.Meters * Beside(turned(tube.End - tube.Start)), radiance = tube.Radiance,
             },
         };
 

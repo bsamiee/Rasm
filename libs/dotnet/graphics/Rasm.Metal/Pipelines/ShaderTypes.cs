@@ -9,6 +9,7 @@ using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Color.Views;
+using Rasm.Imaging.Depth;
 using Rasm.Imaging.Filters;
 using Rasm.Imaging.Media;
 using Rasm.Imaging.Patterns;
@@ -24,10 +25,10 @@ namespace Rasm.Metal.Pipelines;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum ShaderFunction {
-    ChartScaledColors, ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
+    ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
     EffectPrismPicture, EffectStarField, EffectStarFieldVaried, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
-    EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingAntialiasSignal, ImagingColorMoves,
-    ImagingCubicUpsample, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,
+    EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingColorMoves,
+    ImagingCubicUpsample, ImagingDeband, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,
     ImagingExtremum, ImagingExtremumRuns, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate,
     ImagingFlickerRemoved, ImagingFringesRemoved,
     ImagingGamutFit, ImagingGlitch, ImagingLightLeak, ImagingNoiseDeviations,
@@ -37,7 +38,7 @@ internal enum ShaderFunction {
     ImagingTransfer, NegativeDesaturation, Opaque, PbrNeutral, PixelConversion, PopulationRelax, Premultiply,
     PresentConvert, PresentConvertArray, PresentCopy, PresentCopyArray, Quantized, RampTotals, Reciprocal, StarInstrumentReach,
     StarInstrumentSpread, ToneCurveLogarithmic, ToneCurveRational,
-    ToneCurveSegmented, ToneCurveSigmoid, UnitNormals, Unpremultiply, ViewportMarked, ViewportOccluded, ViewportOcclusionFiltered, ViewportShadowed,
+    ToneCurveSegmented, ToneCurveSigmoid, UnitNormals, Unpremultiply,
     ImagingWarp, ImagingWarpPlaces, ImagingWarpStrokes,
 }
 
@@ -228,6 +229,9 @@ public static partial class ShaderTypes {
     [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
     internal static partial Lut_interpolation_code Code(this LutInterpolation value);
 
+    [MapEnum(EnumMappingStrategy.ByName, IgnoreCase = true)]
+    internal static partial viewport_tone Code(this SurfaceTone value);
+
     public static partial metal_seed_parameters Parameters(this HashSeed source);
 
     [MapNestedProperties(nameof(Octaves.Slope))]
@@ -254,11 +258,6 @@ public static partial class ShaderTypes {
     internal static partial Primary_parameters Parameters(this ColorTransform.Primary source, Vector3 luminance);
 
     internal static partial Gain_decode Parameters(this Gain_encode source, float weight, uint channels);
-
-    internal static partial Deband Parameters(this Finishing.Debanding source);
-
-    [MapProperty(nameof(Finishing.Antialiasing.Search), nameof(Antialias.search), Use = nameof(UnsignedCount))]
-    internal static partial Antialias Parameters(this Finishing.Antialiasing source, uint encoded);
 
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
