@@ -23,7 +23,7 @@ from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.capture.results import Finish
 from rasm.render.delivery.exports import Layering
-from rasm.render.files.passes import ROUTING
+from rasm.render.files.routing import ROUTING
 from rasm.render.files.written import Written
 from rasm.render.paths.templates import OutputPath, ScenePaths, today
 from rasm.render.view_layers.passes import CryptomatteKind, located_matte

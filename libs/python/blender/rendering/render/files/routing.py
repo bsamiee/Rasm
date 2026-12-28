@@ -1,10 +1,10 @@
-"""View layer pass presets and reconciliation of compositor File Output nodes."""
+"""Pass file settings of each view layer, their presets and commands, and the handlers that keep the File Output nodes to them."""
 
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, ExitStack
+from contextlib import contextmanager
 import datetime
 import functools
-from typing import ClassVar, Final
+from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -23,48 +23,27 @@ from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
-from rasm.addons.settings.attachments import Attached
+from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.presets import Preset
-from rasm.datablocks.ids.ownership import Ownership, Persistence
+from rasm.datablocks.ids.ownership import Ownership
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_flag, enum_items, EnumItem
-from rasm.datablocks.rna.structs import BpyStruct, context_member
+from rasm.datablocks.rna.structs import BpyStruct, context_member, PropertyCollection
 from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.expressions.values import Expr
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.graphs import Graph, Node
-from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.interfaces.sockets import Socket
 from rasm.nodes.trees.keys import KeyedTree
-from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.rasters.sampling.noise import rng
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention
 from rasm.records.names import label
-from rasm.records.transactions import commit
-from rasm.render.files.nodes import render_layer, render_layers
-from rasm.render.files.passes import file_nodes, FileSocket, FileSplit, ROUTING, Routing, sources
+from rasm.render.files.nodes import render_layer
+from rasm.render.files.passes import FileSocket, FileSplit, PASS_FILES, PassFiles, reconcile_passes, sources, VectorSpace
 from rasm.render.paths.templates import OutputPath, Pathed, ScenePaths, today
-from rasm.render.view_layers.passes import (
-    add_used_passes,
-    CryptomatteKind,
-    Derived,
-    EMISSION,
-    enable_passes,
-    ENVIRONMENT,
-    Family,
-    LightSlot,
-    lobe_group,
-    named_entities,
-    OCCLUSION,
-    PassFlags,
-    Recolor,
-    Recoloring,
-)
+from rasm.render.view_layers.passes import CryptomatteKind, Derived, EMISSION, ENVIRONMENT, Family, LightSlot, lobe_group, named_entities, OCCLUSION, PassFlags, Recolor, Recoloring
 from rasm.render.view_layers.selection import colors, layer_listing, LAYER_TAG, LayerTag, Role, used
+from rasm.render_jobs.outputs import Output
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -86,6 +65,41 @@ WATCHED: Final = tuple(
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class PassFile(bpy.types.PropertyGroup):
+    """File choice of the source the row names."""
+
+    use_output: Annotated[bool, bpy.props.BoolProperty(name="File", description="Write the pass, skipped when off", default=True)]
+    output: Annotated[
+        str,
+        bpy.props.EnumProperty(
+            name="Output", description="Output class file holding pass", items=enum_items((member.name, label(member.name.lower()), "") for member in Output if member is not Output.PREVIEW)
+        ),
+    ]
+
+
+class Routing(bpy.types.PropertyGroup):
+    """Routing of view layer passes into files."""
+
+    split: Annotated[str, bpy.props.EnumProperty(name="Files", description="One file, a file per output class, or a file per pass", items=enum_items(FileSplit))]
+    nuke: Annotated[bool, bpy.props.BoolProperty(name="Nuke", description="Write the layer names and axes Nuke reads, host names when off")]
+    normals: Annotated[str, bpy.props.EnumProperty(name="Normals", description="Normal pass space", items=enum_items(VectorSpace))]
+    world_vectors: Annotated[
+        str,
+        bpy.props.StringProperty(
+            name="World Vectors",
+            description="Shader AOVs holding a world-space vector, separated by commas and turned to Nuke's axes with the Position pass",
+            default=", ".join(PassFiles().world_vectors),
+        ),
+    ]
+    totals: Annotated[set[str], bpy.props.EnumProperty(name="Totals", description="Light families summed into one layer each", options={"ENUM_FLAG"}, items=enum_items(Family))]
+    derived: Annotated[set[str], bpy.props.EnumProperty(name="Derived", description="Light sums and depth layers built from passes", options={"ENUM_FLAG"}, items=enum_items(Derived))]
+    ids: Annotated[set[str], bpy.props.EnumProperty(name="ID Colors", description="Cryptomatte kinds drawn as one color per name", options={"ENUM_FLAG"}, items=enum_items(CryptomatteKind))]
+    files: Annotated[PropertyCollection[PassFile], bpy.props.CollectionProperty(type=PassFile, name="Passes", description="File choice per pass")]
+
+
+ROUTING: Final = Attachment(key=PASS_FILES.key, form=Routing, owner=bpy.types.ViewLayer)
+
+
 class PassPreset(msgspec.Struct, frozen=True, kw_only=True):
     """Pass flags and routing saved together."""
 
@@ -94,85 +108,36 @@ class PassPreset(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class PassRouting(msgspec.Struct, frozen=True, kw_only=True):
-    """`RoutingRow` bound to an identity, with the attachments its plans read."""
+    """`RoutingRow` bound to an add-on, with the settings its files come from."""
 
     addon: Addon
     routing: Attached[Routing]
     pathed: Pathed
     layers: Attached[LayerTag]
-    lobe: NodeGroup
 
     def held(self, scene: bpy.types.Scene) -> Option[bpy.types.NodeTree]:
         """Returns routing tree identity holds for scene."""
-        return RoutingRow.ownership.find(self.addon.manifest.id, source=scene)
+        return PASS_FILES.find(self.addon.manifest.id, source=scene)
 
-    def sources_for(self, scene: bpy.types.Scene, layer: bpy.types.ViewLayer, rendered: Expr, source: bpy.types.CompositorNodeRLayers, flags: PassFlags) -> Outcome[tuple[FileSocket, ...]]:
-        """Derives the live layer's routed pass sockets, independent of file splitting."""
-        return sources(scene, layer, rendered, source, self.routing.struct(layer), Role[self.layers.struct(layer).role], self.lobe, flags)
-
-    def _graph(self, scene: bpy.types.Scene, tree: Option[bpy.types.NodeTree], path: Outcome[OutputPath], flags: PassFlags) -> Outcome[NodeGroup]:
-        held = tree.map(lambda found: KeyedTree.of(found, self.addon.manifest.id).nodes).default_value({})
-        keys = {layer.name: f"layer_{index}" for index, layer in enumerate(used(scene))}
-
-        def frame(layer: bpy.types.ViewLayer, source: bpy.types.CompositorNodeRLayers) -> Outcome[Graph]:
-            prefix = keys[layer.name]
-            key = f"{prefix}_render"
-            rendered = render_layer(scene, layer.name).keyed(key)
-            routing, tag = self.routing.struct(layer), self.layers.struct(layer)
-
-            def placed(found: tuple[FileSocket, ...]) -> Outcome[tuple[Expr, ...]]:
-                return path.bind(lambda at: file_nodes(at, layer.name, found, FileSplit[routing.split], key=prefix, nuke=routing.nuke)) if found else Ok(())
-
-            return (
-                sources(scene, layer, rendered, source, routing, Role[tag.role], self.lobe, flags)
-                .bind(placed)
-                .bind(lambda files: Graph.of(bpy.types.CompositorNodeTree, rendered, *files))
-                .map(
-                    lambda graph: msgspec.structs.replace(
-                        graph,
-                        nodes={
-                            prefix: Node(kind=bpy.types.NodeFrame, members={"label": layer.name, "use_custom_color": True, "color": tag.color.from_scene_linear_to_srgb()[:]}),
-                            **{name: msgspec.structs.replace(node, parent=prefix) for name, node in graph.nodes.items()},
-                        },
-                    )
-                )
-            )
-
-        def grouped(frames: tuple[Graph, ...]) -> Outcome[NodeGroup]:
-            return NodeGroup.of(
-                RoutingRow.ownership.key,
-                Interface(outputs=(Socket(key="result", name="Image", kind=bpy.types.NodeSocketColor),), inputs=(Socket(key="image", kind=bpy.types.NodeSocketColor),)),
-                {"result": group_input("image", bpy.types.NodeSocketColor)},
-                bpy.types.CompositorNodeTree,
-            ).bind(lambda group: Graph.merged(group.graph.kind, (group.graph, *frames)).map(lambda graph: msgspec.structs.replace(group, graph=graph)))
-
-        return render_layers(scene, keys, frame, held.values()).bind(lambda frames: grouped(tuple(frames[name] for name in keys)))
+    def chosen(self, layer: bpy.types.ViewLayer) -> PassFiles:
+        """Returns what the settings of a layer state."""
+        routing, tag = self.routing.struct(layer), self.layers.struct(layer)
+        return PassFiles(
+            split=FileSplit[routing.split],
+            nuke=routing.nuke,
+            normals=VectorSpace[routing.normals],
+            world_vectors=tuple(map(str.strip, routing.world_vectors.split(","))),
+            totals=enum_flag(Family, routing.totals),
+            derived=enum_flag(Derived, routing.derived),
+            ids=enum_flag(CryptomatteKind, routing.ids),
+            data=Role[tag.role] is Role.DATA,
+            outputs={row.name: Output[row.output] if row.use_output else None for row in routing.files},
+            color=tag.color.from_scene_linear_to_srgb()[:],
+        )
 
     def reconciled(self, scene: bpy.types.Scene, path: Outcome[OutputPath]) -> Outcome[bool]:
-        """Reconciles native passes, AOVs, light groups, and File Output nodes against the same layer declarations."""
-        flags = PassFlags.of()
-        held = self.held(scene)
-
-        with ExitStack() as rollback:
-            result = (
-                enable_passes(
-                    scene,
-                    tuple(
-                        msgspec.structs.replace(flags.request(enum_flag(Family, routing.totals), enum_flag(Derived, routing.derived), enum_flag(CryptomatteKind, routing.ids)), layer=layer.name)
-                        for layer in used(scene)
-                        for routing in (self.routing.struct(layer),)
-                    ),
-                    scope=rollback,
-                )
-                .bind(lambda _: add_used_passes(scene, scope=rollback))
-                .bind(lambda _: self._graph(scene, held, path, flags))
-                .bind(
-                    lambda group: held.map(lambda tree: reconcile_tree(group, tree, self.addon.manifest.id)).default_with(
-                        lambda: group.install(self.addon.manifest.id, of=Some(scene)).map(lambda _: True)
-                    )
-                )
-            )
-            return commit(result, rollback)
+        """Brings the files of every layer that renders to its settings."""
+        return reconcile_passes(scene, {layer.name: self.chosen(layer) for layer in used(scene)}, path, self.addon.manifest.id)
 
     def placed(self, scene: bpy.types.Scene, path: OutputPath) -> Outcome[OutputPath]:
         """Stores path as the scene's render path, then reconciles routing to it."""
@@ -238,14 +203,14 @@ class RoutingRow(msgspec.Struct, frozen=True):
     key: ClassVar[Identifier] = ROUTING.key
     prerequisites: ClassVar[tuple[Declaration, ...]] = (ROUTING, LAYER_TAG, ScenePaths.attachment)
     presets: ClassVar[Preset[PassPreset]] = Preset(key=key, decoder=msgspec.json.Decoder(PassPreset))
-    ownership: ClassVar[Ownership[bpy.types.CompositorNodeTree]] = Ownership(kind=bpy.types.CompositorNodeTree, key=key, persistence=Persistence.USED)
+    ownership: ClassVar[Ownership[bpy.types.CompositorNodeTree]] = PASS_FILES
     title: ClassVar[str] = label(key)
 
     @staticmethod
     def bound(addon: Addon) -> Outcome[PassRouting]:
-        """Binds attachments and the lobe group."""
-        return combined(ROUTING.bound(addon), ScenePaths().bound(addon), LAYER_TAG.bound(addon), lobe_group()).map(
-            lambda routing, pathed, layers, lobe: PassRouting(addon=addon, routing=routing, pathed=pathed, layers=layers, lobe=lobe)
+        """Binds the settings of an add-on."""
+        return combined(ROUTING.bound(addon), ScenePaths().bound(addon), LAYER_TAG.bound(addon)).map(
+            lambda routing, pathed, layers: PassRouting(addon=addon, routing=routing, pathed=pathed, layers=layers)
         )
 
     @staticmethod
@@ -260,9 +225,8 @@ class RoutingRow(msgspec.Struct, frozen=True):
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Outcome[Declarations]]:
         """Returns routing declarations with msgbus notifications deferred to the main-thread scheduler."""
-        bound = self.bound(addon)
-        match bound:
-            case Ok(routing):
+        match combined(self.bound(addon), lobe_group()).outcome:
+            case Ok((routing, lobe)):
                 with addon.scheduler.deferred(lambda: routing.refreshed(bpy.context, today()).map(lambda _: NOTHING)) as schedule:
 
                     def queued() -> Outcome[None]:
@@ -271,7 +235,7 @@ class RoutingRow(msgspec.Struct, frozen=True):
 
                     yield Ok((
                         self.ownership,
-                        *routing.lobe.imported_ownership(),
+                        *lobe.imported_ownership(),
                         *self.commands(addon),
                         routing.listing(),
                         *(Handler(handlers, lambda: routing.refreshed(bpy.context, today())) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.save_post)),
@@ -328,7 +292,9 @@ def unlisted(addon: Addon, context: bpy.types.Context) -> Outcome[tuple[FileSock
                 (node for node in KeyedTree.of(tree, addon.manifest.id).nodes.values() if isinstance(node, bpy.types.CompositorNodeRLayers) and node.scene == scene and node.layer == layer.name), None
             )
             return (
-                routing.sources_for(scene, layer, render_layer(scene, layer.name), source, PassFlags.of()).map(lambda found: tuple(socket for socket in found if socket.name not in taken))
+                lobe_group()
+                .bind(lambda lobe: sources(scene, layer, render_layer(scene, layer.name), source, routing.chosen(layer), lobe, PassFlags.of()))
+                .map(lambda found: tuple(socket for socket in found if socket.name not in taken))
                 if source is not None
                 else Ok(())
             )
@@ -385,4 +351,4 @@ def pass_file_add(call: Call[bpy.types.PropertyGroup]) -> Outcome[OperatorResult
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PassPreset", "PassRouting", "RoutingRow"]
+__all__ = ["RoutingRow"]

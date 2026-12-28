@@ -240,6 +240,7 @@ def denoising_guides(outputs: Mapping[str, str], family: Family | None = None) -
     return albedo, guides.get("Normal") if albedo is not None else None
 
 
+@functools.cache
 def lobe_group() -> Outcome[NodeGroup]:
     """Builds the group summing one light family, `(direct + indirect) * color`."""
     interface = Interface(
