@@ -53,18 +53,21 @@ PRESET Imaging_flow imaging_flow_footage = {.contrast = 0.004F, .outlier = 0.12F
 
 #ifndef __METAL_VERSION__
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct Imaging_frame_pair {
+    Imaging_flow flow;
+    const Imaging_frame_between* _Nullable between MEANING("Frame to make between the two pictures, null for their motion alone");
+} Imaging_frame_pair;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-[[gnu::nothrow]] size_t imaging_flow_plan(const Imaging_flow* _Nonnull flow,
-    const Imaging_frame_between* _Nullable between,
-    const scheduling_request* _Nonnull request,
-    void* _Nullable storage,
-    size_t size,
-    scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that find the motion between two pictures, and the frame between them where one is asked for") size_t
+    imaging_flow_plan(const Imaging_frame_pair* _Nonnull pair, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
