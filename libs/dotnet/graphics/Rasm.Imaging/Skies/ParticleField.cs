@@ -227,9 +227,11 @@ public sealed record ParticleField : IEffect<ParticleField>, IDomains<ParticleFi
     private Fin<Option<MotionBlur>> Exposed(Picture drawn, EffectContext context, Vector2 travel, uint layer) {
         float crossed = travel.Length() * (float)Shutter.Seconds.TotalSeconds;
         return crossed * context.Canvas.ShortSide <= 0.5f ? Option<MotionBlur>.None
-            : Picture.Table([new Vector4(travel * context.Canvas.ShortSide, 1f, 0f)]).Map(moved => Some(new MotionBlur(drawn, Shutter, NodaTime.Duration.FromSeconds(1), ShortSideLength.Create(crossed), CameraMotionBlur.Default.Taps) {
-                Motion = new Picture.Filtered(moved, new ImageFilter.Scale(context.Extent, Resampling.Nearest)), Seed = context.Seeded(Elements.Seed, layer), Window = context.Window,
-            }));
+            : from radius in ShortSideLength.Validated(crossed)
+              from moved in Picture.Table([new Vector4(travel * context.Canvas.ShortSide, 1f, 0f)])
+              select Some(new MotionBlur(drawn, Shutter, NodaTime.Duration.FromSeconds(1), radius, CameraMotionBlur.Default.Taps) {
+                  Motion = new Picture.Filtered(moved, new ImageFilter.Scale(context.Extent, Resampling.Nearest)), Seed = context.Seeded(Elements.Seed, layer), Window = context.Window,
+              });
     }
 
     [Description("The mean of the particles in every pixel, as dense as each layer of it needs to be for all of them to cover their share")]
