@@ -1390,7 +1390,7 @@ inline auto Set_out_wall::at(const material_bond bond, const float3 place) const
 inline auto material_units::drawn(const Unit_place unit, const material_unit_choice_rows choices, const uint object) const -> Unit_draw {
     const auto stated = [](const device int32_t* const place) { return int3(place[0], place[1], place[2]); };
     const auto other = [&](const uint index) { return metal::any(stated(choices.first[index].address) != int3(unit.address)); };
-    const uint row = fold(Steps<material_rows_limit>(choices.count), 0U, [](const uint, const uint held) { return held + 1U; }, other);
+    const uint row = fold(Steps<field_rows_limit>(choices.count), 0U, [](const uint, const uint held) { return held + 1U; }, other);
     const material_unit_choice choice = row < choices.count ? choices.first[row] : material_unit_choice{};
     const int3 place = row < choices.count ? int3(choice.drawn[0], choice.drawn[1], choice.drawn[2]) : int3(unit.address);
     const uint element = metal::max(hashed(int4(place, as_type<int>(row < choices.count ? named(choice.object, 0U) : object)), seed).x, 1U);
@@ -1445,7 +1445,7 @@ template <typename Distort>
         const float2 first = start(belongings);
         const Surface_location wall = swayed(tolerance, grid.tile.period, seed, {face.point - float3(first, 0.0F), face.dx, face.dy});
         const Surface_location at = turned_by(grid.tile.stated, wall);
-        const float widest = bonded() ? fold(Steps<material_rows_limit>(bond.joints.count),
+        const float widest = bonded() ? fold(Steps<field_rows_limit>(bond.joints.count),
                                             0.0F,
                                             [&](const uint index, const float held) { return metal::max3(held, bond.joints.first[index].width, bond.joints.first[index].most); })
                                       : metal::max(joint.x, joint.y);
