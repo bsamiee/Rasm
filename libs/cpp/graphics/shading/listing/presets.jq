@@ -42,9 +42,11 @@ def formed($book; $record; $place; $node): . as $held | $book.fields[$record] as
       def list($member; $at; $value; $before): $value | to_entries
           | map(.key as $index | (.value | if type == "string" then {base: .} else . end) as $entry
               | first($before[] | select(.name != null and .name == $entry.name?)) // null | formed($book; $member.part; "\($at).\($entry.name? // $index)"; $entry));
+      def alone($member): $book.fields[$member.part] | to_entries | if length == 1 then .[0].key else null end;
       def drawn($member): $book.fields[$member.part] | to_entries | if length == 1 and .[0].value.names != null and .[0].value.names != "word" then .[0].key else null end;
       def entries($member; $at; $stated): (. // []) as $before
-          | ($stated | if type == "array" and drawn($member) != null and all(.[]; type == "string") then map(explode[] | {(drawn($member)): ([.] | implode)}) else . end) as $value
+          | ($stated | if type == "array" and drawn($member) != null and all(.[]; type == "string") then map(explode[] | {(drawn($member)): ([.] | implode)})
+              elif type == "array" and alone($member) != null and all(.[]; type == "number") then map({(alone($member)): .}) else . end) as $value
           | if $member.pointer and $member.count == 1 and ($value | type) != "array" then [$before[0] | formed($book; $member.part; $at; $value)]
             elif $member.count != null and ($value | length) > $member.count then refused($at; "has \($value | length) entries, \($member.count) fit")
             elif $value | type == "array" then list($member; $at; $value; $before)
