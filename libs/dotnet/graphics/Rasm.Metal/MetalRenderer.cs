@@ -152,7 +152,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     [Description("Draws a picture into a caller's textures and returns once the work is committed. Refused, failed or cancelled before that, the target keeps what it held")]
     public IO<Submission> Submit(Picture picture, FrameTextures frame, Seq<Picture.Measured> readings = default, Option<IProgress<double>> progress = default)
-        => Submitted(frame.Pace, stream => Encoded(stream, Some(frame), picture, progress, None, readings.Distinct().Strict()).Map(static _ => unit));
+        => (from ended in use(() => frame, static textures => IO.lift(textures.Raised))
+            from submission in Submitted(frame.Pace, stream => Encoded(stream, Some(frame), picture, progress, None, readings.Distinct().Strict()).Map(static _ => unit))
+            select submission).BracketFail();
 
     [Description("Copies a texture into another on this GPU, converted to that one's format and color")]
     public IO<Submission> Copy(FrameTexture source, FrameTexture destination, Option<Rectangle> region = default,

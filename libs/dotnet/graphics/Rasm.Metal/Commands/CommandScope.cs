@@ -112,7 +112,7 @@ internal sealed class CommandScope {
 
     internal IO<MPSImage> Encoded(Seq<Node> nodes, Picture root)
         => IO.lift(() =>
-                from kept in _frame.Traverse(textures => textures.Kept(Stream.Resources)).As()
+                from kept in _frame.Traverse(textures => textures.Kept(Stream.Resources).Map(_ => Stream.After(textures.Waits))).As()
                 from begun in Begun(nodes.Filter(static node => node.Work is Work.Render { Stable: false }).Count)
                 from digest in _graph.Digest(root)
                 select ignore(_published = _frame
@@ -156,6 +156,7 @@ internal sealed class CommandScope {
         return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _frame, (timing, outcome) => {
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             ignore(Ended(outcome.IsSucc));
+            ignore(_frame.Iter(static textures => textures.Raised()));
             using IMTLSharedEvent? signal = Interlocked.Exchange(ref _signal, value: null);
             using Activity? active = Interlocked.Exchange(ref _span, value: null);
             (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((timing.GpuStart, timing.ScheduleStart));

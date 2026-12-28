@@ -39,6 +39,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
     private int _closed;
     private int _publishing;
     private CancellationToken _cancellation;
+    private Seq<EventSignal> _waits;
     private HashMap<WorkKey, double> _work;
     private double _seconds;
     private double _added;
@@ -72,7 +73,8 @@ internal sealed class CommandStream : MPSCommandBuffer {
             .Bind(_ => Transfer(source, written.Target, written.Region, None))).As())
             .Map(output => {
                 _onComplete = completed;
-                _copyOutput = output.IfNone(() => IO.pure(unit));
+                _copyOutput = output.IfNone(() => IO.pure(unit)).Bind(_ => IO.lift(() => frame.Iter(textures => textures.Signals.Iter(signal =>
+                    Settled().RootCommandBuffer.EncodeSignal(signal.Event, signal.Value)))));
                 return unit;
             });
 
@@ -236,7 +238,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
             Interlocked.Exchange(ref _copyOutput, value: null)?.Run();
             ignore(Settled());
             AddCompletedHandler(Completed);
-            ignore(_queue.Commit(RootCommandBuffer, _work, _added, Pace, base.Commit, _cancellation));
+            ignore(_queue.Commit(RootCommandBuffer, _work, _added, Pace, Following(base.Commit), _cancellation));
             return unit;
         } catch (Exception error) {
             Fin<Unit> failure = LanguageExt.Common.Error.New(error);
@@ -244,6 +246,25 @@ internal sealed class CommandStream : MPSCommandBuffer {
             throw;
         }
     }
+
+    internal Unit After(Seq<EventSignal> waits) {
+        _waits = waits;
+        return unit;
+    }
+
+    private Action Following(Action commit)
+        => () => {
+            Seq<EventSignal> waits = _waits;
+            _waits = [];
+            ignore(waits.IsEmpty ? unit : Opened(RootCommandBuffer.CommandQueue).Map(gate => {
+                using (gate) {
+                    ignore(waits.Iter(signal => gate.EncodeWait(signal.Event, signal.Value)));
+                    gate.Commit();
+                }
+                return unit;
+            }).ThrowIfFail());
+            commit();
+        };
 
     private void Completed(IMTLCommandBuffer command) {
         using NSAutoreleasePool pool = new();
@@ -338,7 +359,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
         IMTLCommandBuffer segment = Settled().RootCommandBuffer;
         TaskCompletionSource<Fin<Unit>> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         ObserveCompletion(segment, completion);
-        ignore(_queue.Commit(segment, _work, _added, Pace, base.CommitAndContinue, _cancellation));
+        ignore(_queue.Commit(segment, _work, _added, Pace, Following(base.CommitAndContinue), _cancellation));
         _segments.Add((segment, completion));
         (_work, _seconds, _added) = ([], 0d, 0d);
     }
