@@ -32,7 +32,7 @@ typedef struct effect_glare {
     imaging_glare glare;
     float from PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its light a place may spread, read at each place light comes from");
     float meters PARAMETER(
-        parameter_unit_meter, -1.0F, INFINITY, "Meters from the lens to what each place shows, read at each place light comes from. Below 0 where the air states one distance for all of it")
+        parameter_unit_meter, -1.0F, INFINITY, "Meters along the view to what each place shows, read at each place light comes from. Below 0 where the air states one distance for all of it")
         USUAL(1.0F, 1000.0F);
 } effect_glare;
 

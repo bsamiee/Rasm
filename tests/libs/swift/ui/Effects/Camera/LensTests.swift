@@ -57,9 +57,9 @@ struct LensTests {
         let head = Self.rows(effect_flare.self, count: 1, from: 0, of: draw)[0]
         let lamps = Self.rows(effect_flare_lamp.self, count: Int(head.lamps), from: 16, of: draw)
         let shared = UInt32(ImageFlare.classic.elements.count)
-        expectNoDifference(lamps.map(\.first), [0, shared, 0])
-        expectNoDifference(lamps.map(\.flare.elements), [shared, 1, shared])
-        expectNoDifference(lamps.map(\.flare.lens.pupil.iris.blades), [6, 9, 6])
+        expectNoDifference(lamps.map(\.first), [0, 0, shared])
+        expectNoDifference(lamps.map(\.flare.elements), [shared, shared, 1])
+        expectNoDifference(lamps.map(\.flare.lens.pupil.iris.blades), [6, 6, 9])
         #expect(lamps.allSatisfy { lamp in lamp.flare.lens.pupil.iris.circumradius > 1 })
     }
 }
