@@ -58,7 +58,7 @@ typedef struct material_granite_phase {
 typedef struct ROLE(substance, 0.3F) SUBJECT(pattern) material_granite {
     material_slabs slabs;
     material_flow_rows motions MEANING("Motions of the rock after it grew, oldest first");
-    material_vein_rows veins MEANING("Aplite, quartz and healed joints that cross the grown rock, oldest first");
+    material_vein_rows veins MEANING("Aplite, quartz and healed joints that cross the grown rock, oldest first. One can end on the sheets of the eight youngest generations before it");
     material_granite_phase phases MEANING("Minerals in the order they grew")[material_crystal_phases];
     material_crystals growth;
     float banding PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Weight of the layers in the enrichment that draws minerals together, 0 for a rock without layers");

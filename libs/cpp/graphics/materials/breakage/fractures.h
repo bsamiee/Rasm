@@ -561,6 +561,68 @@ private:
     auto sheets(const material_fracture_network& set, const uint generation, const State state, const Step step) const -> State;
 };
 
+struct Fracture_hold {
+    metal::float2x2 sides MEANING("Of the tile, across the set and along it, 0 for an open one");
+    packed_float3x3 axes;
+    metal::packed_float3 at;
+    metal::packed_float3 point MEANING("Place in the stock its frame was laid out at");
+    metal::packed_float2 texture MEANING("Its value and its variance");
+    float likely;
+    float aperture;
+    float parting;
+    float feathering;
+    float blur;
+    float influence;
+    float detour;
+    float least;
+    float gathered;
+    uint seed;
+    uint sheared;
+
+    [[gnu::always_inline]] static auto of(const Fracture_frame& frame) -> Fracture_hold {
+        return {
+            .sides = frame.left.own.share > 0.0F ? metal::float2x2(0.0F) : frame.sides,
+            .axes = {metal::packed_float3(frame.axes[0]), metal::packed_float3(frame.axes[1]), metal::packed_float3(frame.axes[2])},
+            .at = metal::packed_float3(frame.at),
+            .point = metal::packed_float3(frame.stock.point),
+            .texture = metal::packed_float2(frame.texture.value, frame.texture.variance),
+            .likely = frame.likely.value,
+            .aperture = frame.aperture.value,
+            .parting = frame.parting.value,
+            .feathering = frame.feathering,
+            .blur = frame.blur,
+            .influence = frame.influence,
+            .detour = frame.detour,
+            .least = frame.least.value,
+            .gathered = frame.gathered.value,
+            .seed = frame.seed,
+            .sheared = uint(frame.sheared)
+        };
+    }
+
+    MEANING("Share left of a younger crack whose middle lies that far away, as its frame would give it") [[gnu::always_inline]] auto halted(
+        const material_fracture_network& set, const float3 away, const float hold, const uint younger) const -> float {
+        const Fracture_frame frame{
+            .at = float3(at),
+            .axes = transform(axes),
+            .texture = Dual<2>(texture[0], float2(0.0F), metal::float2x2(0.0F), texture[1]),
+            .likely = likely,
+            .aperture = aperture,
+            .parting = parting,
+            .feathering = feathering,
+            .blur = blur,
+            .influence = influence,
+            .seed = seed,
+            .sheared = sheared != 0U,
+            .detour = detour,
+            .sides = sides,
+            .least = least,
+            .gathered = gathered
+        };
+        return frame.halted(set, away, hold, younger);
+    }
+};
+
 struct Fracture_sheets {
     static constexpr constant uint layers = 6U;
 

@@ -46,7 +46,8 @@ typedef struct SUBJECT(pattern) material_vein {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between them across the set, their zones keeping their proportion to it, 0 for one that follows their length")
         USUAL(0.01F, 2.0F);
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Mean width they opened to, 0 for one that follows their length") USUAL(0.0001F, 0.03F);
-    uint32_t after PARAMETER(parameter_unit_one, 0, 65536, "Motions of the rock that were over when it opened, the later ones carrying it along") USUAL(0, 3);
+    uint32_t after PARAMETER(parameter_unit_one, 0, 65536, "Motions of the rock that were over when it opened, the later ones carrying it along. No more than when a younger generation opened")
+        USUAL(0, 3);
 #ifdef __METAL_VERSION__
     MEANING("Its fractures at the size it states") [[gnu::always_inline]] auto sized() const -> material_fractures {
         const material_fracture_network drawn = fractures.network;
@@ -168,7 +169,8 @@ typedef struct SUBJECT(age) material_ring_stain {
 typedef struct ROLE(substance, 1.5F) SUBJECT(pattern) material_rock {
     material_slabs slabs MEANING("How the saw met the block, and how neighboring slabs are matched");
     material_flow_rows motions MEANING("Motions of the rock after its layers formed, oldest first");
-    material_vein_rows veins MEANING("Generations of cracks and veins, oldest first, each crossing and shifting what is older. The arrest of a network says how many of its veins end on older ones");
+    material_vein_rows veins MEANING("Generations of cracks and veins, oldest first, each crossing and shifting what is older. The arrest of a network says how many of its veins end on older ones, "
+                                     "of generations with sheets on the eight youngest before it");
     material_layering layering MEANING("Beds and laminae, and the folds they lie in");
     material_accretion growth MEANING("Crusts that grew outward from a rough floor, with the beds and laminae following them");
     material_rock_mineral minerals MEANING("Minerals of the rock, the first taking what the others leave")[material_rock_minerals];
@@ -377,22 +379,25 @@ struct Bed_reading {
 // --- [VEINS]
 
 [[gnu::always_inline]] static inline auto veined(const material_flow_rows motions, const material_vein_rows veins, const Surface_state& sawn, const uint joints = 0U) -> Rock_place {
+    struct Older {
+        Fracture_hold hold;
+        uint generation;
+        uint after MEANING("Motions that were over when it opened");
+    };
+
     struct Broken {
         Surface_pieces pieces;
         float clear MEANING("Share of the place the cracks between those pieces leave") = 1.0F;
+        uint sheeted MEANING("Generations met so far whose sheets a younger crack can end on") = 0U;
     };
 
     constexpr uint spar = 40U;
+    constexpr uint heeded = 8U;
 
-    const auto parted = [&](const Rock_place& at, const uint generation) {
-        const uint heeded = veins.first[generation].fractures.network.arrest > 0.0F ? generation : 0U;
-        return fold(Steps<field_rows_limit>(heeded), Broken{}, [&](const uint older, const Broken held) __attribute__((always_inline)) {
-            const auto& vein = veins.first[older];
-            const auto cut = [&]() __attribute__((always_inline)) {
-                const Fractured found = fractures(vein.sized(), at.restored(motions, vein.after).stock);
-                return Broken{held.pieces.parted(with<&Surface_piece::depth>(found.shape, 0.0F)), held.clear * (1.0F - found.presence.value * found.within(found.opening).value)};
-            };
-            return vein.fractures.network.divides() ? cut() : held;
+    const auto settled = [&](const uint generation) __attribute__((always_inline)) {
+        return fold(Steps<field_rows_limit>(veins.count - generation), motions.count, [&](const uint later, const uint least) __attribute__((always_inline)) {
+            const auto& vein = veins.first[generation + later];
+            return vein.fractures.network.active() ? metal::min(least, vein.after) : least;
         });
     };
     const auto crossed = [&](const uint age, const Rock_place& younger) __attribute__((always_inline)) {
@@ -401,21 +406,32 @@ struct Bed_reading {
         const auto opened = [&]() __attribute__((always_inline)) {
             const material_fractures set = vein.sized();
             const Rock_place at = younger.restored(motions, vein.after);
-            const Broken rock = parted(at, generation);
-            const float hold = set.network.arrest;
-            const auto halting = [&](const float3 away, const uint name) {
-                const auto ended = [&](const uint older, const float left) {
-                    const auto& earlier = veins.first[older];
-                    const auto met = [&] {
-                        const material_fractures cracks = earlier.sized();
-                        const Rock_place here = at.restored(motions, earlier.after);
-                        const Rock_place middle = with<&Rock_place::stock>(at, at.stock.shifted(away)).restored(motions, earlier.after);
-                        const auto ground = with<&Fracture_ground::pieces>(Fracture_ground(here.stock), parted(here, older).pieces);
-                        return left * Fracture_frame::of(cracks, ground).halted(cracks.network, middle.stock.point - here.stock.point, hold, name);
+            const float arrest = set.network.arrest;
+            metal::array<Older, heeded> sheeted;
+            const Broken rock = fold(Steps<field_rows_limit>(arrest > 0.0F ? generation : 0U), Broken{}, [&](const uint older, const Broken held) __attribute__((always_inline)) {
+                const auto& network = veins.first[older].fractures.network;
+                const bool stands = network.sheets > 0U;
+                const auto met = [&]() __attribute__((always_inline)) {
+                    const material_fractures cracks = veins.first[older].sized();
+                    const uint after = settled(older);
+                    const auto ground = with<&Fracture_ground::pieces>(Fracture_ground(at.restored(motions, after).stock), held.pieces);
+                    const auto kept = [&]() __attribute__((always_inline)) { sheeted[held.sheeted % heeded] = Older{Fracture_hold::of(Fracture_frame::of(cracks, ground)), older, after}; };
+                    const auto cut = [&]() __attribute__((always_inline)) {
+                        const Fractured found = fractures(cracks, ground);
+                        return Broken{held.pieces.parted(with<&Surface_piece::depth>(found.shape, 0.0F)), held.clear * (1.0F - found.presence.value * found.within(found.opening).value)};
                     };
-                    return earlier.fractures.network.sheets > 0U ? met() : left;
+                    stands ? kept() : void();
+                    return with<&Broken::sheeted>(network.divides() ? cut() : held, held.sheeted + uint(stands));
                 };
-                return fold(Steps<field_rows_limit>(hold > 0.0F ? generation : 0U), hold < 1.0F ? 1.0F : rock.clear, ended, [](const float left) { return left > 0.0F; });
+                return network.active() ? met() : held;
+            });
+            const auto halting = [&](const float3 away, const uint name) __attribute__((always_inline)) {
+                const auto ended = [&](const uint index, const float left) __attribute__((always_inline)) {
+                    const auto& older = sheeted[index];
+                    const float3 middle = with<&Rock_place::stock>(at, at.stock.shifted(away)).restored(motions, older.after).stock.point;
+                    return left * older.hold.halted(veins.first[older.generation].sized().network, middle - float3(older.hold.point), arrest, name);
+                };
+                return fold(Steps<heeded>(rock.sheeted), arrest < 1.0F ? 1.0F : rock.clear, ended, [](const float left) { return left > 0.0F; });
             };
             const Fractured found = fractures(set, with<&Fracture_ground::pieces>(Fracture_ground(at.stock), rock.pieces), 1.0F, 0.0F, halting);
             const Filled laid = filled(set, found);
