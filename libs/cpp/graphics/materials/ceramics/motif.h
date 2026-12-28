@@ -1,6 +1,6 @@
 #pragma once
 
-#include "forming.h"
+#include "clay_forming.h"
 #include "graphics/materials/slots.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/fields/field.h"
