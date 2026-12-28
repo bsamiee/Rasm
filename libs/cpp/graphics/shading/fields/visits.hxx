@@ -151,8 +151,10 @@ inline auto strayed(const shading_scatter_settings& scatter) -> float {
     return std::abs(scatter.attraction) + scatter.wander + (scatter.lifetime > 0.0F ? scatter.launch + std::hypot(scatter.fall.x, scatter.fall.y) : 0.0F);
 }
 
+inline auto jitter_of(const shading_scatter_settings& scatter) -> float { return scatter.sites.handle != 0U ? 2.0F : 1.0F - std::clamp(scatter.separation / scatter.spacing, 0.0F, 1.0F); }
+
 inline auto places(const shading_scatter_settings& scatter, float radius, float swept = 0.0F) -> float {
-    const auto jitter = scatter.sites.handle != 0U ? 2.0F : 1.0F - std::clamp(scatter.separation / scatter.spacing, 0.0F, 1.0F);
+    const auto jitter = jitter_of(scatter);
     const auto along = std::floor((2.0F * radius) + swept + jitter) + 1.0F;
     const auto across = std::floor((2.0F * std::numbers::sqrt2_v<float> * radius) + (2.0F * jitter) + 2.0F);
     return along * (swept > 0.0F ? std::min(along, across) : along);
@@ -160,14 +162,30 @@ inline auto places(const shading_scatter_settings& scatter, float radius, float 
 
 // --- [WALKS]
 
+struct Strata {
+    const shading_scatter_settings& scatter;
+    std::uint32_t levels{std::min(scatter.levels, std::uint32_t{shading_scatter_levels})};
+    std::uint32_t flying{scatter.flying != 0U ? 1U : 0U};
+
+    auto count() const -> std::uint32_t { return (levels + flying) * std::clamp(scatter.layers, 1U, std::uint32_t{shading_scatter_layers}); }
+
+    auto fold(auto initial, const auto& visit) const {
+        const auto steps = levels + flying;
+        return std::ranges::fold_left(std::views::indices(stands(scatter) ? count() : 0U), initial, [&](const auto& held, std::uint32_t stratum) {
+            const auto step = stratum % steps;
+            const auto scale = std::pow(scatter.recession, -static_cast<float>(stratum / steps));
+            const auto cell = scatter.spacing * scale * std::exp2(static_cast<float>(step) - static_cast<float>(flying));
+            return visit(held, step > flying ? step - flying : 0U, scale, cell);
+        });
+    }
+};
+
 template <Reaches Reach>
 struct Walk {
     shading_scatter_settings scatter{};
     Largest_elements ends{};
     Reach reach;
     float crowd = std::numeric_limits<float>::infinity();
-
-    auto levels() const -> std::uint32_t { return std::min(scatter.levels, std::uint32_t{shading_scatter_levels}); }
 
     auto opening() const -> float { return std::isfinite(crowd) ? 2.0F : 1.0F; }
 
@@ -184,17 +202,10 @@ struct Walk {
     }
 
     auto visits() const -> float {
-        const auto flown = scatter.flying != 0U ? 1U : 0U;
-        const auto steps = levels() + flown;
-        const auto visited = [&](float held, std::uint32_t stratum) {
-            const auto step = stratum % steps;
-            const auto behind = stratum / steps;
-            const auto scale = std::pow(scatter.recession, -static_cast<float>(behind));
-            const auto cell = scatter.spacing * scale * std::exp2(static_cast<float>(step) - static_cast<float>(flown));
-            const auto [radius, swept] = shown(step > flown ? step - flown : 0U, scale, cell);
+        return Strata{scatter}.fold(0.0F, [&](float held, std::uint32_t level, float scale, float cell) {
+            const auto [radius, swept] = shown(level, scale, cell);
             return held + opening() + (present() < crowd * cell * cell ? places(scatter, radius / cell, swept / cell) : 0.0F);
-        };
-        return stands(scatter) ? std::ranges::fold_left(std::views::indices(steps * std::clamp(scatter.layers, 1U, std::uint32_t{shading_scatter_layers})), 0.0F, visited) : 0.0F;
+        });
     }
 };
 

@@ -273,7 +273,7 @@ struct Scatter {
             const float2 placed = place(raw);
             const auto flown = [&] { return (settings.launch * age) * bearing(heading(stream(read, placed), unit_draws(words.x, 0U, 1U).x)) + age * age * float2(settings.fall); };
             const float2 wandered = settings.wander > 0.0F ? settings.wander * wandering(settings.time, settings.wander_rate, words.x) : float2(0.0F);
-            return placed + pulled(read, placed) + level.scale * ((living ? flown() : float2(0.0F)) + wandered);
+            return placed + level.scale * (pulled(read, placed) + (living ? flown() : float2(0.0F)) + wandered);
         };
         const float open = offset.z < settings.density ? place.share(raw) : 0.0F;
         const float2 site = open <= 0.0F ? raw : level.margin == 0.0F ? place(raw) : moved();

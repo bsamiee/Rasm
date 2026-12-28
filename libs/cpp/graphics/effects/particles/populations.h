@@ -254,7 +254,7 @@ private:
         }
 
         [[gnu::always_inline]] auto lattice(const Scatter drawn, const uint level) const -> Scatter_lattice {
-            const float strata = (1.0F - metal::exp2(-2.0F * float(drawn.settings.levels))) / (1.0F - metal::exp2(-2.0F));
+            const float strata = (1.0F - metal::exp2(-2.0F * float(drawn.levels()))) / (1.0F - metal::exp2(-2.0F));
             const float cell = metal::sqrt(M_PI_F * drawn.settings.density * strata / members) * metal::exp2(float(level));
             const float2 shift = unit_draws(key, level, 1U).xy;
             return Scatter_lattice{-shift * cell, int2(0), cell, float(level), presence, int(level), scale, scale * drawn.margin(), cell * slimmest() / stretch(0.0F)};
@@ -292,6 +292,7 @@ private:
         static constexpr constant uint count = 2U * shading_scatter_levels + 1U;
         metal::array<float2, count> bounds;
         metal::array<Mean, count> means;
+        float margin;
     };
 
     struct Still {
@@ -345,11 +346,14 @@ public:
             const bool shared = metal::all(metal::abs(float4(field.settings.ranks).xy) < 1.0F);
             Levels<decltype(mean(Scatter_lattice{}))> found{};
             each(Steps<decltype(found)::count>(own + (groups > 0U && phase > 0.0F ? levels : 0U)), [&](const uint index) {
-                const Scatter_lattice level{.depth = index < own ? float(index) - float(flying) + phase : float(index - own)};
-                const float cell = field.settings.spacing * metal::fast::exp2(level.depth) * farthest;
+                const float depth = index < own ? float(index) - float(flying) + phase : float(index - own);
+                const Scatter_lattice level{.depth = depth, .pitch = field.settings.spacing * metal::fast::exp2(depth)};
+                const float cell = level.pitch * farthest;
                 const bool clustered = groups > 0U && (phase == 0.0F || index >= own);
                 const bool crowded = view.crowding > 0.0F && (clustered || dense / (cell * cell) * view.area > view.crowding);
-                found.bounds[index] = shared && index > 0U ? found.bounds[0] : field.most(level);
+                const float2 most = shared && index > 0U ? found.bounds[0] : field.most(level);
+                found.margin = clustered ? metal::max(found.margin, reach(most.x, most.y, level) + metal::length(sweep(level))) : found.margin;
+                found.bounds[index] = most;
                 found.means[index] = crowded ? mean(level) : decltype(mean(level))();
             });
             return found;
@@ -361,12 +365,7 @@ public:
             const float2 most = kept.bounds[level_at(lattice, gathered)] * float2(lattice.scale, 1.0F);
             return reach(most.x, most.y, lattice);
         };
-        const auto widened = [&](const uint level) {
-            const Scatter_lattice open = field.lattice(int(level));
-            const Scatter_lattice pitched = with<&Scatter_lattice::pitch>(open, open.pitch > 0.0F ? open.pitch : settings.clusters.spacing);
-            return spread_at(pitched, false) + metal::length(sweep(pitched));
-        };
-        const float margin = groups > 0U ? field.margin() + metal::max(widened(0U), widened(levels - 1U)) : 0.0F;
+        const float margin = field.margin() + kept.margin;
         const auto opened = [&](const Cursor held, const Scatter_lattice whole, const float count, const Cluster place, const auto window) __attribute__((always_inline)) {
             const float share = view.crowding > 0.0F ? metal::saturate(2.0F - count * view.area / view.crowding) : 1.0F;
             const Scatter::Band band = window(with<&Scatter_lattice::share>(whole, whole.share * share));
@@ -558,7 +557,6 @@ template <typename Layer, typename Element>
         float4 color;
     };
 
-    constexpr uint most_outlined = 24U;
     const Site site = at;
     const float side = site.side();
     const float2 share = side / site.extent();
@@ -590,35 +588,17 @@ template <typename Layer, typename Element>
     };
     const bool holed = layer.sprite.style.inverted != 0U;
     const Population_view view{place, sprite.pixel * sprite.pixel, holed ? 0.0F : layer.sprite.crowding};
-    const auto walked = [&](const auto paint) __attribute__((always_inline)) {
-        const auto near = [&](const float4 held, const Scatter_element element, const float2 offset, const Scatter_lattice lattice) {
-            const float limit = sprite.reach(element.size, lattice.scale);
-            const auto met = [&]() __attribute__((always_inline)) { return paint(held, Stamp{element, scattered.attitude(element, read), offset, lattice.scale}); };
-            return metal::length(offset) < limit && sprite.framed(element, limit) ? met() : held;
+    const auto near = [&](const float4 held, const Scatter_element element, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
+        const float limit = sprite.reach(element.size, lattice.scale);
+        const auto met = [&]() __attribute__((always_inline)) {
+            const Stamp stamp = sprite.carried(Stamp{element, scattered.attitude(element, read), offset, lattice.scale});
+            const float4 fill = tint(element.draw.x);
+            const auto painted = [&] { return sprite.painted(element, sprite.plain() ? sprite.rounded(stamp) : sprite.outlined(stamp), fill, ink); };
+            return sprite.laid(held, sprite.lensed() ? sprite.blurred(stamp, fill) : painted());
         };
-        return Population{layer.population}.fold<effect_population_most_painted>(view, reach, read, clusters, float4(0.0F), near, mean, averaged);
+        return metal::length(offset) < limit && sprite.framed(element, limit) ? met() : held;
     };
-    const auto rounded = [&]() __attribute__((always_inline)) {
-        return walked([&](const float4 held, const Stamp placed) __attribute__((always_inline)) {
-            const Stamp stamp = sprite.carried(placed);
-            const float4 fill = tint(placed.element.draw.x);
-            return sprite.laid(held, sprite.lensed() ? sprite.blurred(stamp, fill) : sprite.painted(placed.element, sprite.rounded(stamp), fill, ink));
-        });
-    };
-    const auto outlined = [&]() __attribute__((always_inline)) {
-        metal::array<Stamp, most_outlined> latest;
-        uint found = 0U;
-        const float4 under = walked([&](const float4 held, const Stamp placed) {
-            latest[found % most_outlined] = placed;
-            ++found;
-            return held;
-        });
-        return fold(Steps<most_outlined>(found), under, [&](const uint rank, const float4 held) {
-            const Stamp stamp = sprite.carried(latest[(metal::subsat(found, most_outlined) + rank) % most_outlined]);
-            return sprite.laid(held, sprite.painted(stamp.element, sprite.outlined(stamp), tint(stamp.element.draw.x), ink));
-        });
-    };
-    const float4 found = sprite.lensed() || sprite.plain() ? rounded() : outlined();
+    const float4 found = Population{layer.population}.fold<effect_population_most_painted>(view, reach, read, clusters, float4(0.0F), near, mean, averaged);
     return site.shown(source_over(site.linear(at.center()), holed ? Sprite::inked(float2(1.0F - found.x, found.y), tint(0.0F), ink) : found));
 }
 

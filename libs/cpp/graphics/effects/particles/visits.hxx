@@ -42,7 +42,7 @@ struct Population_controls {
 auto visited(const effect_population_scatter& population, const graphics::shading::Largest_elements& ends, const graphics::shading::Reaches auto& reach, float crowd) -> Visits {
     const auto& [elements, clusters, shape] = population;
     const graphics::shading::Walk walk{.scatter = elements, .ends = ends, .reach = reach, .crowd = crowd};
-    const auto levels = walk.levels();
+    const auto levels = graphics::shading::Strata{elements}.levels;
     const auto present = walk.present();
 
     // --- [CLUSTERS]
@@ -83,16 +83,12 @@ auto visited(const effect_population_scatter& population, const graphics::shadin
         const auto [radius, swept] = walk.shown(level, 1.0F, elements.spacing * std::exp2(static_cast<float>(level)));
         return std::max(held, radius + swept);
     });
-    const auto clustered = [&](const Visits& held, std::uint32_t stratum) {
-        const auto behind = stratum / clusters.levels;
-        const auto scale = std::pow(clusters.recession, -static_cast<float>(behind));
-        const auto cell = clusters.spacing * scale * std::exp2(static_cast<float>(stratum % clusters.levels));
+    const auto clustered = [&](const Visits& held, std::uint32_t, float scale, float cell) {
         const auto found = graphics::shading::places(clusters, ((scale * (graphics::shading::strayed(clusters) + ((knots > 0U ? 1.0F + shape.knot_radius : 1.0F) * widest))) + margin) / cell);
         return Visits{.elements = held.elements, .clusters = held.clusters + 1.0F + found, .members = held.members + (found * gathered(scale))};
     };
     const Visits alone{.elements = walk.visits(), .clusters = 0.0F, .members = 0.0F};
-    const auto groups = graphics::shading::stands(elements) && graphics::shading::stands(clusters) ? clusters.levels * std::max(clusters.layers, 1U) : 0U;
-    return std::ranges::fold_left(std::views::indices(groups), alone, clustered);
+    return graphics::shading::stands(elements) ? graphics::shading::Strata{clusters}.fold(alone, clustered) : alone;
 }
 
 // --- [REFUSALS]

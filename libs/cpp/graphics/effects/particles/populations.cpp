@@ -40,11 +40,6 @@ using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto strata(const shading_scatter_settings& elements) -> std::uint32_t {
-    const auto levels = std::min(elements.levels, std::uint32_t{shading_scatter_levels}) + (elements.flying != 0U ? 1U : 0U);
-    return levels * std::clamp(elements.layers, 1U, std::uint32_t{shading_scatter_layers});
-}
-
 auto walked(const effect_population_scatter& population, float contact, float margin) {
     return [contact, margin, ends = graphics::shading::largest_elements(population.elements)](const effect_population_scatter& asked) {
         return visited(
@@ -90,7 +85,7 @@ auto accepted(const effect_population& asked, const scheduling_request& request,
 
 auto planned(const effect_population& asked, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& [emission, fields] = asked;
-    const auto deep = strata(emission.population.elements) + 1U;
+    const auto deep = shading::Strata{emission.population.elements}.count() + 1U;
     return accepted(asked, request, deep).transform([&] {
         Plan plan{request, effect_population_role_elements};
         const auto threads = emission.tiles * emission.tiles * deep;
@@ -174,7 +169,7 @@ auto planned(const effect_population_layer_scene& scene, const scheduling_reques
                 {.kernels = {.even = "effect_population_layer", .varied = "effect_population_layer_varied"},
                     .record = behind(scene.layer, outlined(scene)),
                     .tables = tables,
-                    .weight = static_cast<float>(strata(scene.layer.population.elements))});
+                    .weight = static_cast<float>(shading::Strata{scene.layer.population.elements}.count())});
         });
 }
 
@@ -218,9 +213,9 @@ extern "C" auto effect_population_layer_reach(const effect_population_layer* lay
         return std::max(graphics::shading::strayed(field), field.attraction != 0.0F && field.attractor != 0.0F ? field.spacing : 0.0F);
     };
     const auto window = [&](const shading_scatter_settings& field, float radius) {
-        const auto depth = static_cast<float>(std::min(field.levels, std::uint32_t{shading_scatter_levels})) - (field.flying != 0U ? 0.0F : 1.0F);
-        const auto jitter = field.sites.handle != 0U ? 2.0F : 1.0F - std::clamp(field.separation / field.spacing, 0.0F, 1.0F);
-        return std::numbers::sqrt2_v<float> * (radius + (jitter * field.spacing * std::exp2(depth))) + probe(field);
+        const shading::Strata strata{field};
+        const auto depth = static_cast<float>(strata.levels + strata.flying) - 1.0F;
+        return std::numbers::sqrt2_v<float> * (radius + (shading::jitter_of(field) * field.spacing * std::exp2(depth))) + probe(field);
     };
     const auto grouped = [&] {
         const auto rim = shape.knots > 0.0F && shape.knot_count > 0U ? 1.0F + shape.knot_radius : 1.0F;
