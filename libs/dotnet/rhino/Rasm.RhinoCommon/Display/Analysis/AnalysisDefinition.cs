@@ -217,7 +217,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
             FollowsMaterial = held.Measured.FollowsMaterial,
             Placement = held.Measured.Placement,
         }).Match(
-            Some: static held => Fin.Succ(held.Name),
+            Some: static held => held.Name,
             None: () => measured.Load().Map(name => Discard(key).Return(_pictured.AddOrUpdate(key, new Pictured(measured, name))).Return(name)))
             .Bind(name => measured.Shade(obj, attributes, name))
             .IfFail(static error => Session.Failed(error, nameof(SetUpDisplayAttributes)));
@@ -235,7 +235,7 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
             return;
 
         Fin<Seq<double[]>> sampled = held.Filter(last => last.Measure == measure with { Colors = last.Measure.Colors })
-            .Match(Some: static last => Fin.Succ(last.Samples), None: () => Session.Run(measure.Read(meshes)));
+            .Match(Some: static last => last.Samples, None: () => Session.Run(measure.Read(meshes)));
         _ = sampled.Match(
             Succ: samples => measure.Colors.Paint(meshes.Zip(samples, static (mesh, values) => (mesh, values)).Strict()).Map(_ => {
                 MappingTag tag = new() {

@@ -73,7 +73,7 @@ internal static class ComputeJson {
     private static void KeepSettable(JsonTypeInfo info) {
         string[]? stated = s_stated.GetValueOrDefault(info.Type);
         (Seq<JsonPropertyInfo> settable, Seq<JsonPropertyInfo> derived) = info.Type.IsValueType && string.Equals(info.Type.Namespace, typeof(Point3d).Namespace, StringComparison.Ordinal)
-            ? toSeq(info.Properties).Strict().Partition(part => part.Set is not null && (stated is null || stated.Contains(part.Name, StringComparer.Ordinal)))
+            ? toSeq(info.Properties).Strict().Partition(part => part.Set is not null && stated?.Contains(part.Name, StringComparer.Ordinal) is not false)
             : default;
         _ = settable.Iter(static part => part.IsRequired = true);
         _ = (settable.IsEmpty ? [] : derived).Iter(part => info.Properties.Remove(part));
