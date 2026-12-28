@@ -428,6 +428,7 @@ private:
                     [queue commit:&recorded count:1U options:options];
                     return {};
                 }).transform_error([&](Failure cause) {
+                    frame->turn->land(std::chrono::steady_clock::now());
                     frame->slot->retire();
                     return cause;
                 });

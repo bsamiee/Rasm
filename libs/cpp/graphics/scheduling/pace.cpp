@@ -59,8 +59,6 @@ auto exchanged(std::int64_t& place, std::int64_t expected, std::int64_t desired)
 
 auto advance(std::int64_t& place, std::int64_t time) -> void { __atomic_fetch_max(&place, time, __ATOMIC_ACQ_REL); }
 
-auto rests(scheduling_pace pace) -> bool { return pace.share < scheduling_pace_most.share; }
-
 // --- [WAITING]
 
 #ifdef __APPLE__
@@ -115,7 +113,7 @@ auto dearness(const scheduling_cost& cost) -> double { return known(cost) ? cost
 
 // --- [TURNS]
 
-Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, committed_, claim_, 0.0); }
+Turn::~Turn() { scheduling_clock_land(clock_.get(), pace_, 0, claim_, 0.0); }
 
 auto Turn::enter() -> std::expected<void, Failure> { return acquire(false); }
 
@@ -214,7 +212,7 @@ extern "C" auto scheduling_clock_remaining(scheduling_clock* clock, scheduling_p
     const auto progress = std::max(entered, completed);
     const auto longest = lasting(scheduling_pace_most.command / scheduling_pace_least.share);
     const auto rested = std::clamp(read(clock->next), progress, progress + longest);
-    const auto since = committed > completed ? (rests(resolved) ? progress : committed) : rested;
+    const auto since = committed > completed ? std::min(committed, progress) : rested;
     return static_cast<double>(since + lasting(resolved.timeout) - now) / nanoseconds;
 }
 
