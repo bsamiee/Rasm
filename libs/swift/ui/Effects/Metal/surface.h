@@ -36,11 +36,11 @@ static inline auto blend_in_display_encoding(const metal_display_encoding encodi
 }
 
 static inline auto lit(const metal_display_encoding encoding, const float4 matter, const float3 light) -> float4 {
-    return display_encoded_premultiplied(float4(matter.rgb + transmitted(light, float3(matter.a)), matter.a), encoding);
+    return display_encoded_premultiplied(float4(matter.rgb + attenuated(light, float3(matter.a)), matter.a), encoding);
 }
 
 static inline auto lit_matter(const metal_display_encoding encoding, const float4 matter, const float3 light) -> half4 {
-    return half4(lit(encoding, matter, light) + float4(transmitted(display_encoded(light, encoding), float3(1.0F - matter.a)), 0.0F));
+    return half4(lit(encoding, matter, light) + float4(attenuated(display_encoded(light, encoding), float3(1.0F - matter.a)), 0.0F));
 }
 
 static inline auto lit_surface(const metal_display_encoding encoding, const half4 base, const float3 light) -> half4 {

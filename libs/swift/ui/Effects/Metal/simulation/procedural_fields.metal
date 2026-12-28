@@ -125,7 +125,7 @@ struct Pattern_grid {
 
     auto operator()(const Site at) const -> half4 {
         const float4 layer = grid_shade(record, at.ink(0U), at.ink(1U), at.ink(2U), transform(record.frame) * float3(at.texel(), 1.0F));
-        return at.shown(blend_normal_premul(at.linear(at.color), layer));
+        return at.shown(source_over(at.linear(at.color), layer));
     }
 };
 
@@ -140,7 +140,7 @@ struct Shape {
         const float2 joined = sdf_smin_cubic_blend(panel, disc, record.melting);
         const float4 ink = metal::mix(at.ink(0U), at.ink(1U), joined.y);
         const float2 cover = shape_coverages(record.style, Field_sample{joined.x, INFINITY}, point, seeded(record.style.seed), noise_footprint(frame));
-        return at.shown(blend_normal_premul(at.linear(at.color), shape_paint(cover, float4(ink.rgb, ink.a * record.fill), ink)));
+        return at.shown(source_over(at.linear(at.color), shape_paint(cover, float4(ink.rgb, ink.a * record.fill), ink)));
     }
 };
 
@@ -153,7 +153,7 @@ struct Population_field {
         const auto tint = [&](const float draw) { return metal::mix(site.ink(0U), site.ink(1U), draw); };
         const Sprite stamp{record.sprite, site.payload, site.pixel / site.side()};
         const float4 light = population_light<population_most_visits>({record.elements.elements, record.clusters, record.cluster}, stamp, site.centered() / site.side(), read, tint, site.ink(2U));
-        return site.shown(blend_normal_premul(site.linear(at.center()), light));
+        return site.shown(source_over(site.linear(at.center()), light));
     }
 };
 
@@ -190,7 +190,7 @@ struct Alpha_outline {
             return stroke({layer.bounds, edge, layer.pixel, layer.encoding, {}}, d, [&] { return at.clamped(edge); });
         };
         const float amount = metal::abs(d) < metal::min(record.range, record.reach + layer.pixel) ? coverage() : 0.0F;
-        return amount > 0.0F ? layer.shown(blend_normal_premul(layer.linear(center), amount * layer.linear(layer.colors[0]))) : center;
+        return amount > 0.0F ? layer.shown(source_over(layer.linear(center), amount * layer.linear(layer.colors[0]))) : center;
     }
 };
 
@@ -250,7 +250,7 @@ INSTANTIATE_EFFECT("alpha_outline", SwiftUI::Layer, Alpha_outline);
     const float amount = metal::is_null_texture(field) ? 0.0F : coverage();
     const auto composited = [&] {
         const float4 base = display_decoded_premultiplied(center, input);
-        return display_encoded_premultiplied(blend_normal_premul(base, amount * ink), frame.encoding);
+        return display_encoded_premultiplied(source_over(base, amount * ink), frame.encoding);
     };
     output.write(amount == 0.0F && input == frame.encoding ? center : composited(), pixel);
 }

@@ -210,7 +210,7 @@ static inline auto dash_coverage(const float2 arc, const float phase, const floa
         const float hatch = settings.spacing > 0.0F ? shading::line_coverage(shading::periodic_distance(uv.y / settings.spacing) * settings.spacing, slope, settings.hatch_width) : 0.0F;
         const auto inside_cut = [&](const int2 offset) { return metal::step(0.5F, metal::abs(clamped(winding, int2(p) + offset * int(settings.border)).r)); };
         const float border = settings.border > 0U ? 1.0F - metal::min(metal::min(inside_cut(int2(1, 0)), inside_cut(int2(-1, 0))), metal::min(inside_cut(int2(0, 1)), inside_cut(int2(0, -1)))) : 0.0F;
-        return blend_normal_premul(premultiply(settings.color), shading::with_coverage(settings.ink, metal::max(hatch, border)));
+        return source_over(premultiply(settings.color), shading::with_coverage(settings.ink, metal::max(hatch, border)));
     };
     const float4 color = mark();
     return filled ? color : float4(0.0F);
