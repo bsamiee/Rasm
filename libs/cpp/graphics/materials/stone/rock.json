@@ -1219,7 +1219,7 @@
         },
         "onyx_amber": {
             "base": "onyx",
-            "source": "The onyx with goethite and hematite, which color the banded travertine of the Lycus valley, Turkish Journal of Earth Sciences 34, 143, gathered at a few contacts beside white and clear bands. Colors mixed from measured mineral spectra, USGS splib06a. Healed cracks step by 1 % of their length. Pores that water reaches take 1.77 % of the red onyx of Dastjerd, Azarshahr, Salt crystallization of twelve Iranian travertines 2017. Free paths and shares are designed",
+            "source": "The onyx with goethite and hematite, which color the banded travertine of the Lycus valley, Turkish Journal of Earth Sciences 34, 143, gathered at a few contacts beside white and clear bands. Healed cracks step by 1 % of their length. Pores that water reaches take 1.77 % of the red onyx of Dastjerd, Azarshahr, Salt crystallization of twelve Iranian travertines 2017. Colors, free paths and shares are estimated",
             "slabs": { "place": [5, 8, 2] },
             "veins": [
                 {
@@ -1235,10 +1235,10 @@
                 }
             ],
             "minerals": {
-                "clear": { "body": { "color": [0.55, 0.228, 0.048], "free_path": [0.009, 0.0062, 0.0038], "roughness": 0.12 } },
-                "gray": { "name": "amber", "body": { "color": [0.34, 0.137, 0.027], "free_path": [0.007, 0.0034, 0.0016], "roughness": 0.13 }, "beds": { "contrast": 0.42 }, "laminae": { "contrast": 0.68 } },
-                "blue": { "name": "iron", "body": { "color": [0.218, 0.066, 0.014], "free_path": [0.0025, 0.0012, 0.0007], "roughness": 0.16 }, "beds": { "contrast": 0.37 }, "laminae": { "contrast": 0.48 } },
-                "milk": { "body": { "color": [0.63, 0.534, 0.411], "free_path": [0.002, 0.0017, 0.0014], "roughness": 0.12 }, "beds": { "contrast": 0.52 }, "laminae": { "contrast": 0.78 } }
+                "clear": { "body": { "color": [0.635, 0.197, 0.046], "free_path": [0.0064, 0.0056, 0.0043], "roughness": 0.12 } },
+                "gray": { "name": "amber", "body": { "color": [0.441, 0.113, 0.022], "free_path": [0.0049, 0.0037, 0.0026], "roughness": 0.13 }, "beds": { "contrast": 0.31 }, "laminae": { "contrast": 0.54 } },
+                "blue": { "name": "iron", "body": { "color": [0.253, 0.053, 0.014], "free_path": [0.0024, 0.0016, 0.0012], "roughness": 0.16 }, "beds": { "contrast": 0.28 }, "laminae": { "contrast": 0.38 } },
+                "milk": { "body": { "color": [0.738, 0.658, 0.586], "free_path": [0.002, 0.0017, 0.0014], "roughness": 0.12 }, "beds": { "contrast": 0.43 }, "laminae": { "contrast": 0.68 } }
             },
             "partings": [
                 { "name": "break in growth", "mineral": "iron", "seam": { "occupancy": 0.019 } },
@@ -1247,17 +1247,17 @@
             "strata": {
                 "fringe": { "porosity": 0.018, "content": [0.395, 0.092, 0.18], "share": 2.5 },
                 "banded": { "porosity": 0.018, "content": [0.324, 0.121, 0.18], "share": 4.4, "lamination": 0.97 },
-                "milky": { "porosity": 0.018, "content": [0.12, 0.019, 0.654], "share": 2.4, "thickness": 0.02 },
+                "milky": { "porosity": 0.018, "content": [0.106, 0.013, 0.674], "share": 2.4, "thickness": 0.015 },
                 "botryoidal": { "porosity": 0.018, "content": [0.24, 0.076, 0.27] }
             },
             "synonyms": ["red onyx", "honey onyx", "Azarshahr red onyx"],
-            "mottle": { "size": 0.14, "stretch": 3.4, "contrast": 0.33, "hurst": 0.56 },
-            "veils": { "size": 0.014, "stretch": 2.5, "contrast": 0.42, "hurst": 0.39 },
-            "growth": { "relief": 0.007 },
+            "mottle": { "size": 0.14, "stretch": 3.4, "contrast": 0.25, "hurst": 0.56 },
+            "veils": { "size": 0.014, "stretch": 2.5, "contrast": 0.46, "hurst": 0.39 },
+            "growth": { "relief": 0.0052 },
             "layering": {
-                "folds": { "swell": { "hinge": 0.84, "persistence": 0.69, "roughness": 0.45, "octaves": 4, "calm": 0.11, "vergence": 0.41 }, "dome": { "amplitude": 0.041 } },
-                "beds": { "thickness": 0.026, "variation": 0.72, "extent": 11, "doublings": 4, "gradation": 0.89, "pinching": 0.79 },
-                "laminae": { "thickness": 0.006, "gradation": 0.74 }
+                "folds": { "swell": { "hinge": 0.84, "persistence": 0.69, "roughness": 0.334, "octaves": 4, "calm": 0.11, "vergence": 0.41 }, "dome": { "amplitude": 0.016 } },
+                "beds": { "thickness": 0.021, "variation": 0.72, "extent": 11, "doublings": 4, "gradation": 0.96, "pinching": 0.48, "fading": 0.12 },
+                "laminae": { "thickness": 0.0034, "gradation": 0.94, "fading": 0.13 }
             }
         },
         "onyx_green": {
