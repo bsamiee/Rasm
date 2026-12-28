@@ -544,7 +544,7 @@ auto readout_beside(const Reader& reader, const Run& run, const View& view) -> s
         return fixed(margin.at + (along * clamped(room, 0.0, margin.extent.Mid())) + (margin.outward * (margin.reach + clearance + reach(margin.outward))));
     };
     const auto beyond_sector = [&](const rhino_sector& sector) {
-        const ON_Plane plane = frame_at(reader, sector.plane, sector.origin);
+        const ON_Plane plane = frame_at(reader, sector.origin, sector.xaxis, sector.yaxis);
         const ON_Xform placed = view.device * reader.placement().frame.sized;
         const double middle = std::midpoint(evaluate(reader, sector.from), evaluate(reader, sector.to));
         const double outer = evaluate(reader, sector.outer);

@@ -53,7 +53,8 @@ TEST_CASE("A typed percentage is a share of the stated whole, else a point in th
     rows.formats = {{.factor = factor, .items = {}, .pieces = {}, .suffix = suffix, .unset = {}, .digits = 2, .dimension = 0, .kind = rhino_format_kind_number, .angle = {}, .reserved = {}}};
     rows.values = {initial};
     rows.styles.emplace_back();
-    rows.parts.emplace_back().frame = values::plane_record(ON_Plane::World_xy);
+    auto& row = rows.parts.emplace_back();
+    row.xaxis.x = row.yaxis.y = 1.0;
     auto& component = rows.components.emplace_back();
     component.range = limits;
     component.whole = whole;

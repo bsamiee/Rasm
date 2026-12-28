@@ -399,7 +399,7 @@ auto build_sector(const Reader& reader, const rhino_sector& sector) -> Primitive
     const auto [inner, outer] = std::ranges::minmax({evaluate(reader, sector.inner), evaluate(reader, sector.outer)});
     const double from = evaluate(reader, sector.from);
     const double to = evaluate(reader, sector.to);
-    const ON_Plane plane = frame_at(reader, sector.plane, sector.origin);
+    const ON_Plane plane = frame_at(reader, sector.origin, sector.xaxis, sector.yaxis);
     const double sweep = std::abs(to - from);
     const bool full = sweep >= ON_2PI || equal(sweep, ON_2PI);
     const double start = std::remainder(from, ON_2PI);
@@ -1173,16 +1173,16 @@ auto sections_of(const CRhinoDisplayPipeline& pipeline, const ON_Xform& world_to
     return planes | std::views::transform(turned) | std::ranges::to<std::vector>();
 }
 
-auto lens_of(const rhino_picture& picture) -> shading_camera_lens {
-    const double unit = picture.parallel ? 1.0 / picture.meters_per_unit : picture.depth;
+auto lens_of(const rhino_picture& picture, double meters) -> shading_camera_lens {
+    const double scale = picture.parallel ? meters : 1.0 / picture.depth;
     const ON_Interval across{picture.across.t0, picture.across.t1};
     const ON_Interval up{picture.up.t0, picture.up.t1};
     return {
         .kind = picture.parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear,
         .width = 1U,
         .height = 1U,
-        .center = {static_cast<float>(across.Mid() / unit), static_cast<float>(up.Mid() / unit)},
-        .size = {static_cast<float>(across.Length() / unit), static_cast<float>(up.Length() / unit)},
+        .center = {static_cast<float>(across.Mid() * scale), static_cast<float>(up.Mid() * scale)},
+        .size = {static_cast<float>(across.Length() * scale), static_cast<float>(up.Length() * scale)},
         .factor = 0.0F,
         .sweep = 0.0F,
         .panini = {},
@@ -1190,13 +1190,13 @@ auto lens_of(const rhino_picture& picture) -> shading_camera_lens {
     };
 }
 
-auto projected_uniforms(const rhino_picture& picture, const ON_Xform& model_to_clip, bool worn, const Present_uniforms& presentation) -> Present_projected_uniforms {
+auto projected_uniforms(const rhino_picture& picture, double meters, const ON_Xform& model_to_clip, bool worn, const Present_uniforms& presentation) -> Present_projected_uniforms {
     const ON_Plane camera = *values::plane_of(picture.camera);
-    const ON_Xform placed = ON_Xform{camera.origin, camera.xaxis, camera.yaxis, camera.zaxis} * ON_Xform::DiagonalTransformation(1.0 / picture.meters_per_unit);
+    const ON_Xform placed = ON_Xform{camera.origin, camera.xaxis, camera.yaxis, camera.zaxis} * ON_Xform::DiagonalTransformation(1.0 / meters);
     return {
         .world_to_clip = packed(model_to_clip * placed),
-        .camera = {.view_to_world = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}, .lens = lens_of(picture)},
-        .sheet_depth = static_cast<float>(picture.depth * picture.meters_per_unit),
+        .camera = {.view_to_world = {.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {0.0F, 0.0F, 0.0F, 1.0F}}}, .lens = lens_of(picture, meters)},
+        .sheet_depth = static_cast<float>(picture.depth * meters),
         .silhouette_threshold = static_cast<float>(picture.largest_jump),
         .columns = worn ? picture.columns : 1U,
         .rows = worn ? picture.rows : 1U,
@@ -1265,7 +1265,8 @@ auto draw_picture(const Draw_pass& target, const Reader& reader, const rhino_pic
         };
         const auto stand = [&](const ON_Xform& world_to_clip) {
             const auto sections = sections_of(pipeline, world_to_clip);
-            const auto placed = projected_uniforms(picture, world_to_clip * model, depth != nil, uniforms_with(sections));
+            const double meters = ON::UnitScale(reader.evaluation().refreshed->lettering.formatting.units, ON::LengthUnitSystem::Meters);
+            const auto placed = projected_uniforms(picture, meters, world_to_clip * model, depth != nil, uniforms_with(sections));
             return submit(placed, 0U, NSUInteger{6U} * placed.columns * placed.rows, placed.presentation, sections);
         };
         return flat ? lay() : values::present(pass.projection(), values::Rhino_error::invalid).and_then(stand);

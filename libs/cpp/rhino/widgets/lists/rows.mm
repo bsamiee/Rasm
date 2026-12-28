@@ -369,8 +369,14 @@ auto check(const Rows& rows, const rhino_geometry_primitive& geometry) -> std::e
 
 auto check(const Rows&, const values::One_of<rhino_place, rhino_uuid> auto&) -> std::expected<void, values::Rhino_error> { return {}; }
 
+auto spanned(const rhino_vector& xaxis, const rhino_vector& yaxis) -> std::expected<ON_Plane, values::Rhino_error> {
+    const ON_3dVector normal = ON_CrossProduct(std::bit_cast<ON_3dVector>(xaxis), std::bit_cast<ON_3dVector>(yaxis));
+    return values::plane_of({.origin = {}, .xaxis = xaxis, .yaxis = yaxis, .zaxis = std::bit_cast<rhino_vector>(normal), .equation = {}});
+}
+
 auto check(const Rows&, const rhino_sector& sector) -> std::expected<void, values::Rhino_error> {
-    return values::all(values::plane_of(sector.plane), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.start_arrow), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.end_arrow));
+    return values::all(
+        spanned(sector.xaxis, sector.yaxis), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.start_arrow), from_unsigned<&ON_Arrowhead::ArrowTypeFromUnsigned>(sector.end_arrow));
 }
 
 auto check(const Rows& rows, const rhino_field& field) -> std::expected<void, values::Rhino_error> {
@@ -387,9 +393,9 @@ auto check(const Rows&, const rhino_picture& picture) -> std::expected<void, val
     const auto finite = [](const rhino_vector2d& at) static { return ON_2dPoint{at.x, at.y}.IsValid(); };
     return values::all(values::plane_of(picture.camera),
         values::enumerator_of(picture.projection),
-        values::require(increases(picture.across) && increases(picture.up) && finite_positive(picture.depth) && finite_positive(picture.meters_per_unit) && shares(picture.crop_across)
-                            && shares(picture.crop_down) && finite(picture.edge_from) && finite(picture.edge_to) && picture.width != 0U && picture.height != 0U && picture.columns != 0U
-                            && picture.rows != 0U && picture.columns <= std::numeric_limits<std::uint32_t>::max() / 6U / picture.rows && picture.largest_jump >= 0.0,
+        values::require(increases(picture.across) && increases(picture.up) && finite_positive(picture.depth) && shares(picture.crop_across) && shares(picture.crop_down) && finite(picture.edge_from)
+                            && finite(picture.edge_to) && picture.width != 0U && picture.height != 0U && picture.columns != 0U && picture.rows != 0U
+                            && picture.columns <= std::numeric_limits<std::uint32_t>::max() / 6U / picture.rows && picture.largest_jump >= 0.0,
             values::Rhino_error::invalid),
         values::require(picture.opacity >= 0.0F && picture.opacity <= 1.0F && picture.fallback_opacity >= 0.0F && picture.fallback_opacity <= 1.0F, values::Rhino_error::out_of_range));
 }
@@ -452,7 +458,7 @@ auto check(const Rows& rows, const rhino_part& part) -> std::expected<void, valu
         within(rows.parts.size(), part.positive_y),
         check_style(rows, part.style),
         check_style(rows, part.readout_style),
-        values::plane_of(part.frame),
+        spanned(part.xaxis, part.yaxis),
         values::flag_set_of(part.flags),
         values::enumerator_of(part.frame_kind));
 }
@@ -859,7 +865,8 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
         [](const rhino_place&) static {},
         [&](const rhino_picture& shape) { add(shape.projection); },
         [&](const rhino_sector& shape) {
-            form(shape.plane);
+            form(shape.xaxis);
+            form(shape.yaxis);
             add(shape.start_arrow, shape.end_arrow);
         },
         [&](const rhino_path& shape) { add(shape.curve.degree, shape.curve.flags, shape.start_arrow, shape.end_arrow, shape.screen_rectangle, shape.curve.places.count, shape.samples.count); },
@@ -914,7 +921,8 @@ auto drawn_of(const Rows& rows, const Programs& programs, const rhino_part& part
                 });
         }
     };
-    form(part.frame);
+    form(part.xaxis);
+    form(part.yaxis);
     form(part.viewport);
     const auto motions = slice(rows.motions, part.motions);
     walk(part.origin, part.repeat, part.repeat_offset, part.repeat_rotation, motions);

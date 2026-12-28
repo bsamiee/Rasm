@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -23,7 +24,6 @@
 #include "rhino/errors.h"
 #include "rhino/errors.hpp"
 #include "rhino/geometry.h"
-#include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/session.h"
 #include "rhino/viewport/displays.hpp"
@@ -98,10 +98,18 @@ inline auto scalar_point(const ON_3dPoint& point) noexcept -> rhino_place { retu
 
 inline auto sector_of(double inner, double outer, double angle, double sweep) noexcept -> rhino_primitive {
     const ON_Xform rotation = ON_Xform::RotationTransformationFromAngleRadians(angle, ON_3dVector::ZAxis, ON_3dPoint::Origin);
-    const ON_Plane plane{ON_3dPoint::Origin, rotation * ON_3dVector::XAxis, rotation * ON_3dVector::YAxis};
     return {
         .data =
-            {.sector = {.plane = rhino::values::plane_record(plane), .origin = {}, .inner = scalar(inner), .outer = scalar(outer), .from = {}, .to = scalar(sweep), .start_arrow = 0, .end_arrow = 0}},
+            {.sector =
+                    {.xaxis = std::bit_cast<rhino_vector>(rotation * ON_3dVector::XAxis),
+                        .yaxis = std::bit_cast<rhino_vector>(rotation * ON_3dVector::YAxis),
+                        .origin = {},
+                        .inner = scalar(inner),
+                        .outer = scalar(outer),
+                        .from = {},
+                        .to = scalar(sweep),
+                        .start_arrow = 0,
+                        .end_arrow = 0}},
         .hatch_pitch = 0.0,
         .hatch_angle = 0.0,
         .fill = {},
@@ -122,11 +130,10 @@ auto generate_rows(Count count, Make make) -> std::vector<std::invoke_result_t<M
 }
 
 inline auto display_list_of(std::uint32_t count, std::uint32_t components, std::mt19937& engine, std::invocable<std::uint32_t> auto primitive_of) -> Display_list {
-    const auto plane = rhino::values::plane_record(ON_Plane::World_xy);
     std::vector<rhino_part> parts(count);
     std::ranges::for_each(std::views::indices(count), [&](std::uint32_t row) {
         auto& part = parts[row];
-        part.frame = plane;
+        part.xaxis.x = part.yaxis.y = 1.0;
         part.origin = scalar_point(ON_3dPoint{0.0, std::uniform_real_distribution<>{-40.0, 40.0}(engine), std::uniform_real_distribution<>{-20.0, 20.0}(engine)});
         part.shown = part.repeat = scalar(1.0);
         part.input.kind = rhino_input_kind_hold;
