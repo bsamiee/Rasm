@@ -87,7 +87,7 @@ public static class Annotations {
                 .Filter(view => view.ParentView is RhinoPageView parent && parent.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber)
                 .Map(static view => view.Id).ToFin(Fault.Of(RhinoReason.Missing, id))).As())
             from layer in iff(attributes.IsNone && Native.Available, DimensionLayer(doc), IO.pure(Option<Guid>.None)).As()
-            from row in layer.Traverse(id => Layers.Table.Find(doc, new ComponentRef<Layer>.ById(id))).As()
+            from row in layer.Traverse(id => Layers.Table.Find(doc, id)).As()
             from placed in IO.lift(() => {
                 target.Match(
                     Some: id => (held.Space, held.ViewportId) = (ActiveSpace.PageSpace, id),
