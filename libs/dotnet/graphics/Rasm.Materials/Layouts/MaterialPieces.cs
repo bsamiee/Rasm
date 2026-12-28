@@ -209,8 +209,8 @@ public sealed record LayoutZone(
         ArcChain soffit = Soffit.SignedArea.Exists(static area => area > 0d) ? Soffit.Reversed() : Soffit;
         (double jamb, Option<double> turn) = Inside.Match(
             Some: static filling => filling switch {
-                LayoutFilling.Opening { Jamb: var height } => (height.Meters, Option<double>.None),
-                LayoutFilling.Panel { Turn: var angle } => (0d, Some(angle.Radians)),
+                LayoutFilling.Opening { Jamb: var height } => ((double)height.Meters, Option<double>.None),
+                LayoutFilling.Panel { Turn: var angle } => (0d, Some((double)angle.Radians)),
             },
             None: static () => (0d, Option<double>.None));
         (Complex middle, Complex across) = soffit.IsClosed
@@ -512,7 +512,7 @@ public sealed record MaterialOrder(Seq<LaidUnits> Laid, Seq<BoughtUnits> Bought,
 
         Fin<Seq<(int Index, int Laid, int Asked)>> Counted(uint kind) {
             Seq<int> entries = toSeq(Range(0, mix.Count)).Filter(index => kinds[index] == kind).Strict();
-            Seq<LaidUnits> served = units.Filter(row => row.Kind.Map(static held => held.Number).Filter(number => kinds.Contains(number)).IfNone(0u) == kind).Strict();
+            Seq<LaidUnits> served = units.Filter(row => row.Kind.Map(static held => held.Number).Filter(number => kinds.Exists(candidate => candidate == number)).IfNone(0u) == kind).Strict();
             Seq<int> laid = entries.Map(index => served.Filter(row => row.Lot.Exists(lot => lot.Number == mix[index].Lot.Number)).Sum(static row => row.Whole + row.Cut)).Strict();
             int total = laid.Sum(identity);
             return from shares in Shares.Of(entries.Map(index => mix[index].Share).Strict())
