@@ -125,7 +125,7 @@ def _chained[L: (Substitution, Adjustment)](
 ) -> tuple[tuple[ast.LookupBlock, ...], tuple[ast.Statement, ...]]:
     """Returns the nested lookups the rules apply, changes of single glyphs sharing as few as they can, then the chaining statements, each repeated class named once, a rule applying none an exception."""
     uses = tuple((glyphs, held, applied) for rule in rules for glyphs, held in rule.input for applied in held)
-    alone = tuple(dict.fromkeys(applied for glyphs, held, applied in uses if len(held) > 1 or not applied.rules.keys() >= {(glyph,) for glyph in glyphs}))
+    alone = dict.fromkeys(applied for glyphs, held, applied in uses if len(held) > 1 or not applied.rules.keys() >= {(glyph,) for glyph in glyphs})
     changes = dict.fromkeys(applied for _, _, applied in uses if applied not in alone)
     packed: tuple[L, ...] = reduce(_packed, changes, ())
     blocks = tuple(_blocks(f"{name}_{index}", lookup) for index, lookup in enumerate((*packed, *alone)))
