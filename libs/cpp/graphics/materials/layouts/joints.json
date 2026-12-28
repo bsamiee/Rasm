@@ -27,9 +27,41 @@
     },
     "material_joint_filler": { "flush": { "share": 1.0, "section": "flush" }, "concave": { "share": 1.0, "section": "concave" }, "raked": { "share": 1.0, "section": "raked" }, "beaded": { "share": 1.0, "section": "beaded" } },
     "material_pointing": {
-        "receded_lime": {"base": "worn_lime", "source": "An exposed lime bed, weathered back by about a joint width. Estimates.", "joint": {"recess": 0.0086}, "stray": 0.0007, "mortar": {"matrix": {"body": {"color": [0.287, 0.207, 0.149]}, "relief": 0.00125}}, "smear": 0.51},
-        "rubble_lime": {"base": "by_hand", "source": "IS 1597 Part 1 (1992), rubble masonry. Estimates for weathered work with roughly one joint width of mortar lost and locally empty perpend joints.", "joint": {"recess": 0.02, "hollow": 0.003, "splay": 0}, "missing": 0.15, "cavity": 0.04, "crumble": 0.085, "parting": 0.002, "stray": 0.003, "smear": 0.04, "reach": 0.025, "hairline": 0.0002},
-        "worn_lime": {"base": "by_hand", "source": "National Park Service, Preservation Brief 2, p. 6, https://www.nps.gov/orgs/1739/upload/preservation-brief-02-repointing.pdf#page=6. Lime inclusions, shell and mixed sand. Shares, exposure and wear are estimates. Shallow cavities follow the bed and retreat from its edges.", "joint": {"recess": 0.0032, "splay": 0, "feather": 0.52, "hollow": 0.00045}, "stray": 0.0004, "run": 0.58, "mortar": {"matrix": {"body": {"color": [0.344, 0.25, 0.193]}, "relief": 0.00061, "pitch": 0.031, "mottle": 0.23, "hurst": 0.61}, "exposure": {"recess": 0.00018}, "aggregate": {"packing": {"volume": 0.22}, "parts": {"lime": {"share": 0.025}, "sand": {"share": 0.73}, "shell": {"share": 0.015}}}}, "missing": 0.018, "smear": 0.43, "parted": 0, "reach": 0.024, "hurst": 0.51, "hairline": 0, "cavity": 0.0025, "parting": 0.007, "crumble": 0.135},
+        "receded_lime": { "base": "worn_lime", "source": "An exposed lime bed, weathered back by about a joint width. Estimates.", "joint": { "recess": 0.0086 }, "stray": 0.0007, "mortar": { "matrix": { "body": { "color": [0.287, 0.207, 0.149] }, "relief": 0.00125 } }, "smear": 0.51 },
+        "rubble_lime": {
+            "base": "by_hand",
+            "source": "IS 1597 Part 1 (1992), rubble masonry. Estimates for weathered work with roughly one joint width of mortar lost and locally empty perpend joints.",
+            "joint": { "recess": 0.02, "hollow": 0.003, "splay": 0 },
+            "missing": 0.15,
+            "cavity": 0.04,
+            "crumble": 0.085,
+            "parting": 0.002,
+            "stray": 0.003,
+            "smear": 0.04,
+            "reach": 0.025,
+            "hairline": 0.0002
+        },
+        "worn_lime": {
+            "base": "by_hand",
+            "source": "National Park Service, Preservation Brief 2, p. 6, https://www.nps.gov/orgs/1739/upload/preservation-brief-02-repointing.pdf#page=6. Lime inclusions, shell and mixed sand. Shares, exposure and wear are estimates. Shallow cavities follow the bed and retreat from its edges.",
+            "joint": { "recess": 0.0032, "splay": 0, "feather": 0.52, "hollow": 0.00045 },
+            "stray": 0.0004,
+            "run": 0.58,
+            "mortar": {
+                "matrix": { "body": { "color": [0.344, 0.25, 0.193] }, "relief": 0.00061, "pitch": 0.031, "mottle": 0.23, "hurst": 0.61 },
+                "exposure": { "recess": 0.00018 },
+                "aggregate": { "packing": { "volume": 0.22 }, "parts": { "lime": { "share": 0.025 }, "sand": { "share": 0.73 }, "shell": { "share": 0.015 } } }
+            },
+            "missing": 0.018,
+            "smear": 0.43,
+            "parted": 0,
+            "reach": 0.024,
+            "hurst": 0.51,
+            "hairline": 0,
+            "cavity": 0.0025,
+            "parting": 0.007,
+            "crumble": 0.135
+        },
         "cement": {
             "mortar": {
                 "base": "pointing",

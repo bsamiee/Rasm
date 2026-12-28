@@ -1094,7 +1094,17 @@
         "copper_green": { "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "pigments": { "dyes": [{ "base": "copper_in_lime", "name": "copper", "share": 0.006 }] }, "film": { "ior": 1.65 } }, "pour": { "amplitude": 5e-5 }, "temperature": 1223.0, "maturity": 1223.0, "stray": 0.2 } }] }
     },
     "chains": {
-        "matched_glaze": {"width": 1, "source": "Pigmented slip under clear glaze and cement grout mixed to the slip color. Slip, gloss and wiped depth estimated.", "fields": {"color": {"stage": "field_value", "value": [0.45, 0.42, 0.37, 1]}, "roughness": {"stage": "field_value", "value": 0.26}}, "stages": [{"stage": "material_matrix", "body": {"color": "color", "roughness": 0.52, "ior": 1.52}}, {"stage": "material_shade_variation", "base": "slight"}, {"stage": "material_ceramic_glazing", "base": "clear", "glazes": [{"glaze": {"base": "clear", "melt": {"film": {"roughness": "roughness"}}}}]}, {"stage": "material_pointing", "base": "tile_grout", "joint": {"recess": 0.0017, "hollow": 0.0002}, "mortar": {"matrix": {"body": {"color": "color"}}}}]},
+        "matched_glaze": {
+            "width": 1,
+            "source": "Pigmented slip under clear glaze and cement grout mixed to the slip color. Slip, gloss and wiped depth estimated.",
+            "fields": { "color": { "stage": "field_value", "value": [0.45, 0.42, 0.37, 1] }, "roughness": { "stage": "field_value", "value": 0.26 } },
+            "stages": [
+                { "stage": "material_matrix", "body": { "color": "color", "roughness": 0.52, "ior": 1.52 } },
+                { "stage": "material_shade_variation", "base": "slight" },
+                { "stage": "material_ceramic_glazing", "base": "clear", "glazes": [{ "glaze": { "base": "clear", "melt": { "film": { "roughness": "roughness" } } } }] },
+                { "stage": "material_pointing", "base": "tile_grout", "joint": { "recess": 0.0017, "hollow": 0.0002 }, "mortar": { "matrix": { "body": { "color": "color" } } } }
+            ]
+        },
         "porcelain_tile": {
             "synonyms": ["white tile", "subway tile"],
             "stages": [

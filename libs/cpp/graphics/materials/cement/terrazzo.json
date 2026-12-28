@@ -66,11 +66,74 @@
         "hosed": { "source": "Wash of 2 to 4 mm for stone of 8 to 12 mm in the HEBAU table", "recess": 0.003, "fillet": 0.0008, "hold": 0.3, "hold_spread": 0.1 }
     },
     "material_terrazzo_mix": {
-        "breccia_mosaic": {"base": "cement_mix", "matrix": {"body": {"color": [0.136, 0.094, 0.056]}, "relief": 0.0002, "pitch": 0.05, "mottle": 0.18}, "chips": {"packing": {"volume": 0.48, "film": 0.0003, "grading": {"sieves": [{"opening": 0.121, "passing": 1}, {"opening": 0.043, "passing": 0.33}, {"opening": 0.007, "passing": 0.18}, {"opening": 0.0015}]}, "shape": {"base": "crushed", "elongation": 0.68, "flatness": 0.62}}, "parts": [{"kind": "basalt", "share": 0.55, "name": "basalt"}, {"kind": "granite", "share": 0.26, "name": "granite"}, {"kind": "marquina", "share": 0.19, "name": "marquina"}]}, "exposure": {"cut": 0.015}, "source": "Mixed dark offcuts and fines in ochre cement. Sizes, proportions and depth of cut estimated."},
-        "red_graniglia": {"base": "cement_mix", "exposure": {"cut": 0.015}, "matrix": {"body": {"color": [0.208, 0.118, 0.078]}}, "chips": {"packing": {"volume": 0.58, "grading": "chips_0_2"}, "parts": [{"kind": "verona", "share": 0.45, "name": "verona"}, {"kind": "sandstone", "share": 0.37, "name": "sandstone"}, {"kind": "basalt", "share": 0.18, "name": "basalt"}]}, "source": "NTMA numbers 0 to 2 in red cement. Mineral shares and tint estimated."},
-        "pebble_mix": {"chips": {"parts": [{"kind": "basalt", "share": 0.5, "name": "basalt"}, {"kind": "bardiglio", "share": 0.38, "name": "bardiglio"}, {"kind": "botticino", "share": 0.12, "name": "botticino"}], "packing": {"volume": 0.78, "grading": {"sieves": [{"opening": 0.084, "passing": 1}, {"opening": 0.022, "passing": 0.41}, {"opening": 0.003, "passing": 0.15}, {"opening": 0.001}]}, "film": 0.00046}}, "matrix": {"base": "grey_terrazzo_paste", "body": {"color": [0.225, 0.169, 0.138]}}, "pigments": [], "base": "cement_mix", "exposure": {"cut": 0.015}, "source": "Graded basalt and marble in grey cement. Aggregate gradation, dose and cut estimated."},
-        "basalt_paving_mix": {"base": "basalt_mix", "chips": {"packing": {"volume": 0.51, "grading": "chip_3"}, "parts": [{"kind": "basalt", "share": 0.77, "name": "basalt"}, {"kind": "sandstone", "share": 0.23, "name": "sandstone"}]}, "exposure": {"cut": 0.015}, "matrix": {"body": {"color": [0.353, 0.255, 0.17]}}, "source": "NTMA number 3 in sand-colored cement. Mineral shares and tone estimated."},
-        "marble_slivers": {"base": "black_resin_mix", "exposure": {"cut": 0.015}, "chips": {"packing": {"volume": 0.049, "grading": "chips_6_8", "shape": {"base": "crushed", "elongation": 0.53, "flatness": 0.33}}, "parts": [{"kind": "marquina", "share": 0.86, "name": "marquina"}, {"kind": "botticino", "share": 0.14, "name": "botticino"}]}, "source": "NTMA numbers 6 to 8. Narrow pieces of dark and light marble in black resin. Shape and dose estimated."},
+        "breccia_mosaic": {
+            "base": "cement_mix",
+            "matrix": { "body": { "color": [0.136, 0.094, 0.056] }, "relief": 0.0002, "pitch": 0.05, "mottle": 0.18 },
+            "chips": {
+                "packing": { "volume": 0.48, "film": 0.0003, "grading": { "sieves": [{ "opening": 0.121, "passing": 1 }, { "opening": 0.043, "passing": 0.33 }, { "opening": 0.007, "passing": 0.18 }, { "opening": 0.0015 }] }, "shape": { "base": "crushed", "elongation": 0.68, "flatness": 0.62 } },
+                "parts": [
+                    { "kind": "basalt", "share": 0.55, "name": "basalt" },
+                    { "kind": "granite", "share": 0.26, "name": "granite" },
+                    { "kind": "marquina", "share": 0.19, "name": "marquina" }
+                ]
+            },
+            "exposure": { "cut": 0.015 },
+            "source": "Mixed dark offcuts and fines in ochre cement. Sizes, proportions and depth of cut estimated."
+        },
+        "red_graniglia": {
+            "base": "cement_mix",
+            "exposure": { "cut": 0.015 },
+            "matrix": { "body": { "color": [0.208, 0.118, 0.078] } },
+            "chips": {
+                "packing": { "volume": 0.58, "grading": "chips_0_2" },
+                "parts": [
+                    { "kind": "verona", "share": 0.45, "name": "verona" },
+                    { "kind": "sandstone", "share": 0.37, "name": "sandstone" },
+                    { "kind": "basalt", "share": 0.18, "name": "basalt" }
+                ]
+            },
+            "source": "NTMA numbers 0 to 2 in red cement. Mineral shares and tint estimated."
+        },
+        "pebble_mix": {
+            "chips": {
+                "parts": [
+                    { "kind": "basalt", "share": 0.5, "name": "basalt" },
+                    { "kind": "bardiglio", "share": 0.38, "name": "bardiglio" },
+                    { "kind": "botticino", "share": 0.12, "name": "botticino" }
+                ],
+                "packing": { "volume": 0.78, "grading": { "sieves": [{ "opening": 0.084, "passing": 1 }, { "opening": 0.022, "passing": 0.41 }, { "opening": 0.003, "passing": 0.15 }, { "opening": 0.001 }] }, "film": 0.00046 }
+            },
+            "matrix": { "base": "grey_terrazzo_paste", "body": { "color": [0.225, 0.169, 0.138] } },
+            "pigments": [],
+            "base": "cement_mix",
+            "exposure": { "cut": 0.015 },
+            "source": "Graded basalt and marble in grey cement. Aggregate gradation, dose and cut estimated."
+        },
+        "basalt_paving_mix": {
+            "base": "basalt_mix",
+            "chips": {
+                "packing": { "volume": 0.51, "grading": "chip_3" },
+                "parts": [
+                    { "kind": "basalt", "share": 0.77, "name": "basalt" },
+                    { "kind": "sandstone", "share": 0.23, "name": "sandstone" }
+                ]
+            },
+            "exposure": { "cut": 0.015 },
+            "matrix": { "body": { "color": [0.353, 0.255, 0.17] } },
+            "source": "NTMA number 3 in sand-colored cement. Mineral shares and tone estimated."
+        },
+        "marble_slivers": {
+            "base": "black_resin_mix",
+            "exposure": { "cut": 0.015 },
+            "chips": {
+                "packing": { "volume": 0.049, "grading": "chips_6_8", "shape": { "base": "crushed", "elongation": 0.53, "flatness": 0.33 } },
+                "parts": [
+                    { "kind": "marquina", "share": 0.86, "name": "marquina" },
+                    { "kind": "botticino", "share": 0.14, "name": "botticino" }
+                ]
+            },
+            "source": "NTMA numbers 6 to 8. Narrow pieces of dark and light marble in black resin. Shape and dose estimated."
+        },
         "cement_mix": { "source": "Bubbles and hold of the chips estimated", "matrix": "white_terrazzo_paste", "chips": { "packing": "rolled_chips" }, "air": "pinholes", "exposure": { "hold_spread": 0.02 } },
         "standard_marble_mix": {
             "base": "cement_mix",
@@ -441,7 +504,16 @@
     "material_filling": { "terrazzo_grout": { "filler": "white_terrazzo_cement", "place": { "share": 1.0 } } },
     "material_pointing": { "grey_grout": { "source": "Estimated for grey cement grout", "mortar": { "matrix": { "body": { "base": "grey_terrazzo_cement", "roughness": 0.7 }, "porosity": 0.2 } }, "joint": { "recess": 0.0004, "hollow": 0.0002, "fullness": 2.0 } } },
     "chains": {
-        "worn_mosaic_tiles": {"width": 2, "source": "Honed breccia tiles in cement grout. Joint width and wear of the face estimated.", "stages": [{"stage": "material_terrazzo", "base": "terrazzo_tile", "panels": {"size": [0.485, 0.485], "joint": [0.004, 0.004]}, "mixes": {"floor": {"base": "breccia_mosaic"}}}, {"stage": "material_abrasion", "base": "terrazzo_honed"}, {"stage": "material_pointing", "base": "grey_grout", "joint": {"recess": 0.0006}, "mortar": {"matrix": {"body": {"color": [0.159, 0.109, 0.074]}}}}, {"stage": "material_face", "swell": {"amplitude": 0.0002, "wavelength": 0.034, "hurst": 0.69, "ductility": 0.48}, "seed": 7}]},
+        "worn_mosaic_tiles": {
+            "width": 2,
+            "source": "Honed breccia tiles in cement grout. Joint width and wear of the face estimated.",
+            "stages": [
+                { "stage": "material_terrazzo", "base": "terrazzo_tile", "panels": { "size": [0.485, 0.485], "joint": [0.004, 0.004] }, "mixes": { "floor": { "base": "breccia_mosaic" } } },
+                { "stage": "material_abrasion", "base": "terrazzo_honed" },
+                { "stage": "material_pointing", "base": "grey_grout", "joint": { "recess": 0.0006 }, "mortar": { "matrix": { "body": { "color": [0.159, 0.109, 0.074] } } } },
+                { "stage": "material_face", "swell": { "amplitude": 0.0002, "wavelength": 0.034, "hurst": 0.69, "ductility": 0.48 }, "seed": 7 }
+            ]
+        },
         "terrazzo_ground_and_grouted": {
             "source": "NTMA, Terrazzo Specifications and Design Guide: pits filled with paste before the last grind",
             "stages": [

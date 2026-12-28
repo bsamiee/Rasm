@@ -442,8 +442,50 @@
         "waal_brick": { "base": "brick", "source": "The Dutch waalformaat, 210 by 50 mm. Joints are an estimate", "size": [0.21, 0.05], "joint": [0.012, 0.012] }
     },
     "material_fired_clay": {
-        "weathered_clamp": {"base": "hand_clamp", "source": "Mixed stock with low-iron pipe clay as at Littlemore Priory, calcareous clay and soft rubbing bricks. See pipe, limy and rubbing. Lot shares, clay mixtures and wear estimated.", "units": {"edge": {"width": 0.016, "depth": 0.01, "corner": 0.016, "chips": {"share": 0.53, "size": 0.066, "slope": 0.38}}, "tolerance": {"thickness": 0.0047}, "lots": {"red": {"share": 0.37}, "salmon": {"share": 0.15}, "burnt": {"share": 0.06}, "[4]": {"name": "buff", "share": 0.06, "gathered": 0.14}, "[5]": {"name": "rose", "share": 0.09, "gathered": 0.14}, "[6]": {"name": "orange", "share": 0.1, "gathered": 0.14}}}, "clays": {"red": {"body": {"matrix": {"relief": 0.000215, "mottle": 0.176, "pitch": 0.0027, "patch": 0.077}}}, "[2]": {"base": "pipe"}, "[3]": {"base": "rubbing", "body": {"matrix": {"mottle": 0.145, "patch": 0.05, "body": {"color": [0.299, 0.113, 0.066]}}}}}, "formings": {"handmade": {"swell": {"amplitude": 0.00087}}}, "kiln": {"lots": {"red": {"streak": 0.095, "mixture": 0.21, "stray": 0.1}, "salmon": {"mixture": 0.38, "stray": 0.12, "streak": 0.083}, "brown": {"mixture": 0.11, "streak": 0.095}, "[4]": {"name": "buff", "clay": "limy", "second": "pipe", "mixture": 0.52, "stray": 0.22, "temperature": 54, "spread": 25, "bow": 0.21}, "[5]": {"name": "rose", "clay": "red", "second": "pipe", "mixture": 0.43, "stray": 0.17, "temperature": -36, "spread": 19, "bow": 0.17}, "[6]": {"name": "orange", "clay": "rubbing", "temperature": -61, "spread": 22, "stray": 0.12, "bow": 0.19, "second": "red", "mixture": 0.25, "streak": 0.067}}, "drift": 30, "patch": 0.108}},
-        "hand_clamp": {"base": "reclaimed", "units": {"edge": {"base": "worn", "width": 0.009, "depth": 0.0045, "corner": 0.009, "chips": {"share": 0.42, "size": 0.044, "slope": 0.2, "halvings": 2, "jag": 0.32, "hurst": 0.68, "gathering": 0.009}, "fullness": 1.47}, "lots": {"red": {"share": 0.52}, "salmon": {"share": 0.265}, "brown": {"share": 0.17}, "burnt": {"share": 0.045}}, "tolerance": {"base": "salvaged", "thickness": 0.0022, "shift": [0.002, 0.001], "size": [0.004, 0.002], "end_rise": 0.0016, "bow": 0.0015, "lippage": [0.0018, 0.0012]}, "bond": "wild", "gathering": "packs"}, "clays": {"red": {"body": {"matrix": {"relief": 0.000185, "mottle": 0.18, "pitch": 0.0031, "patch": 0.054, "mottle_hurst": 0.63}}}}, "formings": {"handmade": {"swell": {"amplitude": 0.00048, "wavelength": 0.142, "hurst": 0.78}, "pores": {"marks": {"size": 0.003, "share": 0.004}}, "crack": {"share": 0}, "sand": {"opacity": 0.19, "marks": {"share": 0.211, "size": 0.00044}}}}, "kiln": {"temperature": 1294, "drift": 24, "patch": 0.096, "lots": {"red": {"mixture": 0.09, "stray": 0.06, "streak": 0.094}, "salmon": {"mixture": 0.23, "stray": 0.19, "streak": 0.071}, "brown": {"mixture": 0.055, "stray": 0.04, "reduction": 0.045, "temperature": 56, "streak": 0.091}, "burnt": {"temperature": 108, "reduction": 0.14}}, "rind": 0.003, "heart": 0.4}, "source": "studies/evidence/masonry/clay.md, firing_pores and kiln_position. A hand moulded wall of mixed red and calcareous clay. Lot shares and wear are estimates. Face loss, burn depth and dimensional scatter are estimated."},
+        "weathered_clamp": {
+            "base": "hand_clamp",
+            "source": "Mixed stock with low-iron pipe clay as at Littlemore Priory, calcareous clay and soft rubbing bricks. See pipe, limy and rubbing. Lot shares, clay mixtures and wear estimated.",
+            "units": {
+                "edge": { "width": 0.016, "depth": 0.01, "corner": 0.016, "chips": { "share": 0.53, "size": 0.066, "slope": 0.38 } },
+                "tolerance": { "thickness": 0.0047 },
+                "lots": { "red": { "share": 0.37 }, "salmon": { "share": 0.15 }, "burnt": { "share": 0.06 }, "[4]": { "name": "buff", "share": 0.06, "gathered": 0.14 }, "[5]": { "name": "rose", "share": 0.09, "gathered": 0.14 }, "[6]": { "name": "orange", "share": 0.1, "gathered": 0.14 } }
+            },
+            "clays": { "red": { "body": { "matrix": { "relief": 0.000215, "mottle": 0.176, "pitch": 0.0027, "patch": 0.077 } } }, "[2]": { "base": "pipe" }, "[3]": { "base": "rubbing", "body": { "matrix": { "mottle": 0.145, "patch": 0.05, "body": { "color": [0.299, 0.113, 0.066] } } } } },
+            "formings": { "handmade": { "swell": { "amplitude": 0.00087 } } },
+            "kiln": {
+                "lots": {
+                    "red": { "streak": 0.095, "mixture": 0.21, "stray": 0.1 },
+                    "salmon": { "mixture": 0.38, "stray": 0.12, "streak": 0.083 },
+                    "brown": { "mixture": 0.11, "streak": 0.095 },
+                    "[4]": { "name": "buff", "clay": "limy", "second": "pipe", "mixture": 0.52, "stray": 0.22, "temperature": 54, "spread": 25, "bow": 0.21 },
+                    "[5]": { "name": "rose", "clay": "red", "second": "pipe", "mixture": 0.43, "stray": 0.17, "temperature": -36, "spread": 19, "bow": 0.17 },
+                    "[6]": { "name": "orange", "clay": "rubbing", "temperature": -61, "spread": 22, "stray": 0.12, "bow": 0.19, "second": "red", "mixture": 0.25, "streak": 0.067 }
+                },
+                "drift": 30,
+                "patch": 0.108
+            }
+        },
+        "hand_clamp": {
+            "base": "reclaimed",
+            "units": {
+                "edge": { "base": "worn", "width": 0.009, "depth": 0.0045, "corner": 0.009, "chips": { "share": 0.42, "size": 0.044, "slope": 0.2, "halvings": 2, "jag": 0.32, "hurst": 0.68, "gathering": 0.009 }, "fullness": 1.47 },
+                "lots": { "red": { "share": 0.52 }, "salmon": { "share": 0.265 }, "brown": { "share": 0.17 }, "burnt": { "share": 0.045 } },
+                "tolerance": { "base": "salvaged", "thickness": 0.0022, "shift": [0.002, 0.001], "size": [0.004, 0.002], "end_rise": 0.0016, "bow": 0.0015, "lippage": [0.0018, 0.0012] },
+                "bond": "wild",
+                "gathering": "packs"
+            },
+            "clays": { "red": { "body": { "matrix": { "relief": 0.000185, "mottle": 0.18, "pitch": 0.0031, "patch": 0.054, "mottle_hurst": 0.63 } } } },
+            "formings": { "handmade": { "swell": { "amplitude": 0.00048, "wavelength": 0.142, "hurst": 0.78 }, "pores": { "marks": { "size": 0.003, "share": 0.004 } }, "crack": { "share": 0 }, "sand": { "opacity": 0.19, "marks": { "share": 0.211, "size": 0.00044 } } } },
+            "kiln": {
+                "temperature": 1294,
+                "drift": 24,
+                "patch": 0.096,
+                "lots": { "red": { "mixture": 0.09, "stray": 0.06, "streak": 0.094 }, "salmon": { "mixture": 0.23, "stray": 0.19, "streak": 0.071 }, "brown": { "mixture": 0.055, "stray": 0.04, "reduction": 0.045, "temperature": 56, "streak": 0.091 }, "burnt": { "temperature": 108, "reduction": 0.14 } },
+                "rind": 0.003,
+                "heart": 0.4
+            },
+            "source": "studies/evidence/masonry/clay.md, firing_pores and kiln_position. A hand moulded wall of mixed red and calcareous clay. Lot shares and wear are estimates. Face loss, burn depth and dimensional scatter are estimated."
+        },
         "handmade": { "units": { "base": "brick", "bond": "flemish" }, "clays": ["red"], "formings": ["handmade"], "kiln": "clamp" },
         "glazed_headers": {
             "base": "handmade",
@@ -612,7 +654,42 @@
                 { "chain": "exposed_masonry", "fields": { "years": "years" } }
             ]
         },
-        "eroded_brick": {"width": 2, "synonyms": ["eroded clay wall"], "source": "BS 3921 face and joint. Worn lime left on part of the stock, studies/evidence/masonry/coats.md 1 and 3. Depth of loss, time since pointing and thin seasonal growth estimated.", "fields": {"size": {"stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter"}, "joint": {"stage": "field_value", "value": 0.01, "unit": "meter"}, "clay": {"stage": "field_value", "value": [0.285, 0.103, 0.067, 1]}, "years": {"stage": "field_value", "value": 140, "unit": "year", "least": 0, "most": 1000}}, "stages": [{"stage": "material_fired_clay", "base": "weathered_clamp", "units": {"size": "size", "joint": "joint"}, "clays": {"red": {"body": {"matrix": {"body": {"color": "clay"}}}}}}, {"stage": "material_mixture", "share": {"field": {"stage": "field_combination", "first": {"stage": "material_identity", "base": "piece_by_piece", "seed": 54}, "operation": "sum", "second": {"stage": "field_noise", "wavelength": [0.042, 0.035, 0], "octaves": {"detail": 4, "roughness": 0.65, "lacunarity": 2}, "seed": 9}, "share": 0.11}, "knots": [[-0.12, 0.19], [0, 0.1], [0.07, 0]], "blend": "linear"}, "with": [{"stage": "material_paint", "base": "worn_limewash", "coats": {"wash": {"pigments": "aged_lime", "strokes": {"dry": 0.65, "missed": 0.32}, "film": {"coats": 1}, "runs": {"rise": 0}}}}]}, {"stage": "material_pointing", "base": "receded_lime"}, {"chain": "exposed_masonry", "fields": {"years": "years"}}, {"stage": "material_growth", "base": "algae", "years": {"age": 0.5}, "cover": {"thickness": 9e-06, "stain": 5e-07, "fronts": {"sites": {"sizes": {"bare": 0.67}, "speed": 0.004}}, "matter": {"fresh": {"color": [0.125, 0.141, 0.084]}, "aged": {"color": [0.091, 0.113, 0.073]}}}}]},
+        "eroded_brick": {
+            "width": 2,
+            "synonyms": ["eroded clay wall"],
+            "source": "BS 3921 face and joint. Worn lime left on part of the stock, studies/evidence/masonry/coats.md 1 and 3. Depth of loss, time since pointing and thin seasonal growth estimated.",
+            "fields": {
+                "size": { "stage": "field_value", "value": [0.215, 0.065, 0, 0], "unit": "meter" },
+                "joint": { "stage": "field_value", "value": 0.01, "unit": "meter" },
+                "clay": { "stage": "field_value", "value": [0.285, 0.103, 0.067, 1] },
+                "years": { "stage": "field_value", "value": 140, "unit": "year", "least": 0, "most": 1000 }
+            },
+            "stages": [
+                { "stage": "material_fired_clay", "base": "weathered_clamp", "units": { "size": "size", "joint": "joint" }, "clays": { "red": { "body": { "matrix": { "body": { "color": "clay" } } } } } },
+                {
+                    "stage": "material_mixture",
+                    "share": {
+                        "field": {
+                            "stage": "field_combination",
+                            "first": { "stage": "material_identity", "base": "piece_by_piece", "seed": 54 },
+                            "operation": "sum",
+                            "second": { "stage": "field_noise", "wavelength": [0.042, 0.035, 0], "octaves": { "detail": 4, "roughness": 0.65, "lacunarity": 2 }, "seed": 9 },
+                            "share": 0.11
+                        },
+                        "knots": [
+                            [-0.12, 0.19],
+                            [0, 0.1],
+                            [0.07, 0]
+                        ],
+                        "blend": "linear"
+                    },
+                    "with": [{ "stage": "material_paint", "base": "worn_limewash", "coats": { "wash": { "pigments": "aged_lime", "strokes": { "dry": 0.65, "missed": 0.32 }, "film": { "coats": 1 }, "runs": { "rise": 0 } } } }]
+                },
+                { "stage": "material_pointing", "base": "receded_lime" },
+                { "chain": "exposed_masonry", "fields": { "years": "years" } },
+                { "stage": "material_growth", "base": "algae", "years": { "age": 0.5 }, "cover": { "thickness": 9e-6, "stain": 5e-7, "fronts": { "sites": { "sizes": { "bare": 0.67 }, "speed": 0.004 } }, "matter": { "fresh": { "color": [0.125, 0.141, 0.084] }, "aged": { "color": [0.091, 0.113, 0.073] } } } }
+            ]
+        },
         "exposed_masonry": {
             "width": 2,
             "source": "NPS Preservation Brief 2 pp. 2–6 and NRC Canada DBR-PR-8, Frost durability of clay bricks, https://nrc-publications.canada.ca/eng/view/ft/?id=f6b6f073-c479-438d-b8b2-d6ab71cc4738#page=22. A driving storm and a wet freeze per year, and scale dimensions, are estimates. Wind and rain clear soot from exposed faces.",

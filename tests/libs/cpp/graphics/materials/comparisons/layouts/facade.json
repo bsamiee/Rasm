@@ -1,4 +1,4 @@
 [
-    {"name": "ambientcg-facade-001", "reference": "Facade 001_ambientCG#procedural", "width": 20, "formed": [{"chain": "curtain_wall"}]},
+    { "name": "ambientcg-facade-001", "reference": "Facade 001_ambientCG#procedural", "width": 20, "formed": [{ "chain": "curtain_wall" }] },
     { "name": "ambientcg-facade-018a", "reference": "Facade 018A_ambientCG#procedural", "width": 13.0, "formed": [{ "chain": "brick_window_bays" }] }
 ]

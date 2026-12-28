@@ -37,7 +37,12 @@
             }
         ]
     },
-    {"name": "striated-white", "reference": "Striated Plaster Wall, White_12874_Poliigon", "width": 2.5, "formed": [{"stage": "material_plaster", "base": "dragged_stucco", "coats": {"finish": {"tool": {"marks": {"length": 0.066, "width": 0.004, "density": 0.7, "orientation_spread": 0.04, "depth": -0.0027}, "swing": 0.025}, "struck": 0.68}}}]},
+    {
+        "name": "striated-white",
+        "reference": "Striated Plaster Wall, White_12874_Poliigon",
+        "width": 2.5,
+        "formed": [{ "stage": "material_plaster", "base": "dragged_stucco", "coats": { "finish": { "tool": { "marks": { "length": 0.066, "width": 0.004, "density": 0.7, "orientation_spread": 0.04, "depth": -0.0027 }, "swing": 0.025 }, "struck": 0.68 } } }]
+    },
     {
         "name": "polyhaven-cracked-concrete-wall",
         "reference": "Cracked Concrete Wall_Poly Haven",
@@ -59,7 +64,7 @@
             { "stage": "material_fractures", "base": "hairlines", "network": { "spacing": 0.33, "length": 0.3, "aperture": 0.0006, "share": 0.24, "turn": 0.65, "division": 0.65, "finest": 0.035 }, "filling": { "margin_width": 0.002, "open": 0.35 } }
         ]
     },
-    {"name": "peeling-paint", "reference": "Peeling Painted Plaster, White_12243_Poliigon", "width": 2.5, "formed": [{"chain": "flaking_emulsion"}]},
+    { "name": "peeling-paint", "reference": "Peeling Painted Plaster, White_12243_Poliigon", "width": 2.5, "formed": [{ "chain": "flaking_emulsion" }] },
     {
         "name": "ambientcg-painted-plaster-017",
         "reference": "Painted Plaster 017_ambientCG#scan",
@@ -80,8 +85,42 @@
             { "stage": "material_fractures", "base": "hairlines", "network": { "share": 0.22, "length": 0.52, "spacing": 0.85, "aperture": 0.0011 } }
         ]
     },
-    {"name": "polyhaven-painted-plaster-wall", "reference": "Painted Plaster Wall_Poly Haven", "width": 2.0, "formed": [{"stage": "material_plaster", "base": "smooth_gypsum", "coats": {"undercoat": {"mix": {"matrix": {"body": {"color": [0.4192, 0.378, 0.3615]}, "mottle": 0.06, "patch": 0.115, "relief": 0.00023, "pitch": 0.033, "hurst": 0.7, "skin": {"leveling": 0.18}}}, "tool": {"stipple": [0.004, 0.004], "relief": 0.00014, "hurst": 0.8, "bead": 4e-05, "darkening": 0}}}}, {"stage": "material_rising_damp", "base": "damp_line", "fringe": 0.34, "unevenness": 0.18, "salinity": 0, "bloom": 0}]},
-    {"name": "painted-blue", "reference": "Painted Plaster, Blue Grey_12522_Poliigon", "width": 2.5, "formed": [{"stage": "material_plaster", "base": "gypsum_skim", "coats": [{"name": "undercoat", "mix": {"matrix": {"body": {"color": [0.0927, 0.1597, 0.242]}}}, "base": "skimmed", "thickness": 0.0035}, {"name": "finish", "base": "skimmed", "mix": {"matrix": {"body": {"color": [0.1318, 0.206, 0.2915], "roughness": 0.76}, "mottle": 0.08, "patch": 0.34, "relief": 0.0004, "pitch": 0.035, "hurst": 0.7, "seed": 71, "skin": {"leveling": 0.18}, "spots": {"marks": {"share": 0}}}}, "thickness": 0.0012, "tool": {"base": "trowel", "load": 0.17, "missed": 0, "seed": 72, "direction": 1.5708, "swing": 0.15, "feather": 0.09, "pass": [0.125, 0.1]}}]}]},
+    {
+        "name": "polyhaven-painted-plaster-wall",
+        "reference": "Painted Plaster Wall_Poly Haven",
+        "width": 2.0,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "smooth_gypsum",
+                "coats": {
+                    "undercoat": { "mix": { "matrix": { "body": { "color": [0.4192, 0.378, 0.3615] }, "mottle": 0.06, "patch": 0.115, "relief": 0.00023, "pitch": 0.033, "hurst": 0.7, "skin": { "leveling": 0.18 } } }, "tool": { "stipple": [0.004, 0.004], "relief": 0.00014, "hurst": 0.8, "bead": 4e-5, "darkening": 0 } }
+                }
+            },
+            { "stage": "material_rising_damp", "base": "damp_line", "fringe": 0.34, "unevenness": 0.18, "salinity": 0, "bloom": 0 }
+        ]
+    },
+    {
+        "name": "painted-blue",
+        "reference": "Painted Plaster, Blue Grey_12522_Poliigon",
+        "width": 2.5,
+        "formed": [
+            {
+                "stage": "material_plaster",
+                "base": "gypsum_skim",
+                "coats": [
+                    { "name": "undercoat", "mix": { "matrix": { "body": { "color": [0.0927, 0.1597, 0.242] } } }, "base": "skimmed", "thickness": 0.0035 },
+                    {
+                        "name": "finish",
+                        "base": "skimmed",
+                        "mix": { "matrix": { "body": { "color": [0.1318, 0.206, 0.2915], "roughness": 0.76 }, "mottle": 0.08, "patch": 0.34, "relief": 0.0004, "pitch": 0.035, "hurst": 0.7, "seed": 71, "skin": { "leveling": 0.18 }, "spots": { "marks": { "share": 0 } } } },
+                        "thickness": 0.0012,
+                        "tool": { "base": "trowel", "load": 0.17, "missed": 0, "seed": 72, "direction": 1.5708, "swing": 0.15, "feather": 0.09, "pass": [0.125, 0.1] }
+                    }
+                ]
+            }
+        ]
+    },
     {
         "name": "dragged-stucco",
         "reference": "Dragged Stucco Plaster Wall, Sage Green_12872_Poliigon",
@@ -171,10 +210,10 @@
             }
         ]
     },
-    {"name": "lime-render-aged", "reference": "Aged Painted Lime Render Plaster, Grey Lavender_12517_Poliigon", "width": 2.5, "formed": [{"chain": "aged_lime_finish"}]},
-    {"name": "lime-wash-orange", "reference": "Lime Wash Plaster Wall, Orange_14109_Poliigon", "width": 2.5, "formed": [{"chain": "ochre_limewash"}]},
-    {"name": "wall-7", "reference": "Plaster Wall 7_Textures", "width": 2.1, "formed": [{"chain": "peeling_wall"}]},
-    {"name": "wall-8", "reference": "Plaster Wall 8_Textures", "width": 3.34, "formed": [{"chain": "stained_plaster"}]},
+    { "name": "lime-render-aged", "reference": "Aged Painted Lime Render Plaster, Grey Lavender_12517_Poliigon", "width": 2.5, "formed": [{ "chain": "aged_lime_finish" }] },
+    { "name": "lime-wash-orange", "reference": "Lime Wash Plaster Wall, Orange_14109_Poliigon", "width": 2.5, "formed": [{ "chain": "ochre_limewash" }] },
+    { "name": "wall-7", "reference": "Plaster Wall 7_Textures", "width": 2.1, "formed": [{ "chain": "peeling_wall" }] },
+    { "name": "wall-8", "reference": "Plaster Wall 8_Textures", "width": 3.34, "formed": [{ "chain": "stained_plaster" }] },
     {
         "name": "fine",
         "reference": "Fine Plaster_Flying Arch",
@@ -224,7 +263,7 @@
             }
         ]
     },
-    {"name": "stucco-2", "reference": "Stucco 2_Textures", "width": 2, "formed": [{"chain": "hand_troweled_gypsum"}]},
+    { "name": "stucco-2", "reference": "Stucco 2_Textures", "width": 2, "formed": [{ "chain": "hand_troweled_gypsum" }] },
     {
         "name": "stucco-3",
         "reference": "Stucco 3_Textures",

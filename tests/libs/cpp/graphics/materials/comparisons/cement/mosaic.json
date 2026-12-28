@@ -1,3 +1,1 @@
-[
-    {"name": "polyhaven-old-mosaic-floor", "reference": "Old Mosaic Floor_Poly Haven", "width": 2.000000238418579, "formed": [{"chain": "worn_mosaic_tiles"}]}
-]
+[{ "name": "polyhaven-old-mosaic-floor", "reference": "Old Mosaic Floor_Poly Haven", "width": 2.000000238418579, "formed": [{ "chain": "worn_mosaic_tiles" }] }]

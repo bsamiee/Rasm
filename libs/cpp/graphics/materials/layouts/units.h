@@ -1285,8 +1285,9 @@ template <typename Distort>
                         const float damage = 2.0F * unit_draws(own.own.element, own.own.place, own.own.kind, own.own.lot).w / metal::max(soundness, FLT_MIN);
                         const float wear = damage * side_wear;
                         const float scale = metal::mix(1.0F, wear, arris.chips.share);
-                        return with<&material_edge_section::width, &material_edge_section::depth, &material_edge_section::chips>(
-                            arris, arris.width * scale, arris.depth * scale,
+                        return with<&material_edge_section::width, &material_edge_section::depth, &material_edge_section::chips>(arris,
+                            arris.width * scale,
+                            arris.depth * scale,
                             with<&material_chipping::share, &material_chipping::slope>(arris.chips, metal::min(arris.chips.share * damage, 0.9F), arris.chips.slope * side_wear));
                     };
                     const material_edge_section profile = arris.chips.active() ? worn() : arris;
