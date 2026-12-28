@@ -267,6 +267,40 @@ TEST_CASE("Regions match a flood fill on a sheet and a torus in membership, key,
     });
 }
 
+TEST_CASE("Stones that face each other across a gutter are two, measured on their charts alone, and the gutter is named after the closest", "[gpu][relief]") {
+    constexpr auto across = 16UZ;
+    constexpr auto down = 4UZ;
+    constexpr std::array borders{6UZ, 10UZ};
+    with_image(across, down, [&](const Image& image) {
+        const auto given = ruled(metal_wrap_mode_code_clamp, false, 4U);
+        const auto painted = image.plane(across, down, [](std::size_t, std::size_t) static { return std::array{0.0F, 0.5F, 0.0F, 1.0F}; });
+        const auto coverage = image.plane(across, down, [&](std::size_t x, std::size_t) {
+            return std::array{0.0F, 0.0F, 0.0F, x < borders[0] || x >= borders[1] ? 1.0F : x < across / 2U ? -1.0F : 0.0F};
+        });
+        const auto charts =
+            std::views::indices(across * down) | std::views::transform([](std::size_t at) static { return at % across < across / 2U ? 1U : 2U; }) | std::ranges::to<std::vector<std::uint32_t>>();
+        const auto elements = checked(image.gpu.texture(image.extent, MTLPixelFormatR32Uint, MTLTextureUsageShaderRead, std::as_bytes(std::span{charts})));
+        const auto found = [&](imaging_region_role role, auto object) {
+            test::metal::Operation_stage{across, down}.run(imaging_regions_plan,
+                imaging_region_search{.domain = given.domain, .rule = given.rule},
+                {.role = role, .object = object},
+                {{.role = imaging_region_role_values, .object = painted}, {.role = imaging_region_role_elements, .object = elements}, {.role = imaging_region_role_coverage, .object = coverage}});
+            return object;
+        };
+        const Relief_passes passes{image};
+        const auto regions = checked(image.gpu.read<Region>(found(imaging_region_role_regions, passes.storage(given.rule.capacity * sizeof(Region)))));
+        const auto counts = checked(image.gpu.read<std::uint32_t>(found(imaging_region_role_counts, passes.storage((down / 4U + 1U) * 4U * sizeof(std::uint32_t)))));
+        CHECK(counts[down] == 2U);
+        CHECK(std::ranges::equal(checked(image.gpu.read_texture<std::uint32_t>(found(imaging_region_role_entries, passes.target(MTLPixelFormatR32Uint)))), charts));
+        std::ranges::for_each(std::views::zip(std::views::indices(borders.size()), std::array{3.0, 13.0}), [&](const auto& row) {
+            const auto& [index, middle] = row;
+            CAPTURE(index);
+            CHECK(std::abs(double{regions[index + 1U].centroid.x} - middle * double{region_texel}) < 1e-4);
+            CHECK(std::abs(double{regions[index + 1U].area} - 48.0 * std::pow(double{region_texel}, 2.0)) < 1e-4);
+        });
+    });
+}
+
 TEST_CASE("A diagonal crack one texel wide keeps its width at any length", "[gpu][relief]") {
     constexpr int side = 512;
     with_image(side, side, [](const Image& image) static {
