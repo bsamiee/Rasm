@@ -5,6 +5,8 @@ internal import Fixtures
 internal import Rendering
 internal import TestSupport
 internal import Testing
+internal import Vector
+internal import VectorLayout
 
 @testable internal import Effects
 
@@ -40,13 +42,14 @@ internal import Testing
         let (colors, rows) = (ColorScale(0...0, colors: [.one]).contoured(every: 0.1), BarLayer.Rows(across: (low: .rows, high: .rows), up: (low: .rows, high: .rows)))
         let layers: [any ChartLayer] = [
             MarkLayer(MarkLayer.Rows(across: .rows, up: .rows), crowding: MarkLayer.Crowding(.init(), colors: colors)), BarLayer(rows), BinLayer(across: .rows, up: .rows, colors: colors),
-            SeriesLayer([SeriesLayer.Line(.rows)]), StreakLayer(field, colors: colors), ArrowLayer(field, lengths: 0...0, colors: colors), TrailLayer(field, time: 0, colors: colors)
+            SeriesLayer([SeriesLayer.Line(.rows, medium: .chalk)]), StreakLayer(field, colors: colors), ArrowLayer(field, lengths: 0...0, colors: colors), TrailLayer(field, time: 0, medium: .chalk, colors: colors)
         ]
         let faults: [any ChartLayer] = [
-            BarLayer(rows, glow: .init(radius: 1, strength: 2, falloff: 3)), StreakLayer(field, colors: colors, steps: 0), TrailLayer(field, time: 0, stations: 1_000, colors: colors)
+            BarLayer(rows, glow: .init(radius: 1, strength: 2, falloff: 3)), StreakLayer(field, colors: colors, steps: 1_000), TrailLayer(field, time: 0, stations: 1_000, colors: colors),
+            SeriesLayer([SeriesLayer.Line(.rows, medium: vector_medium.chalk.with { chalk in chalk.rim = 2 })])
         ]
         #expect(Self.unit.refusals(of: layers, in: frame) == [])
         #expect(RadialGauge(0.5, width: 0.1, ramp: [.light(.one)]).refusals(in: frame) == [])
-        #expect(Self.unit.refusals(of: faults, in: frame).map(\.place) == ["chart_glow.strength", "chart_flow.steps", "chart_trails.stations"])
+        #expect(Self.unit.refusals(of: faults, in: frame).map(\.place) == ["chart_glow.strength", "chart_flow.steps", "chart_trails.stations", "vector_medium.rim"])
     }
 }

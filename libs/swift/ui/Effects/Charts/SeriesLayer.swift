@@ -132,7 +132,9 @@ extension ChartPage {
 // --- [LINES] ---------------------------------------------------------------------------
 
 extension SeriesLayer {
-    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { lines.flatMap(\.style.refusals) + bands.flatMap(\.colors.scale.refusals) + paper.tooth.refusals }
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] {
+        lines.flatMap { line in line.style.refusals + (line.medium?.refusals ?? []) } + bands.flatMap(\.colors.scale.refusals) + paper.tooth.refusals
+    }
 
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] { lines.isEmpty ? [] : try drawn(on: page, graph: &graph) }
 
