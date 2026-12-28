@@ -51,9 +51,11 @@ public enum OpticsEffect: Sendable {
             let field = try record.mask(over: source, image: textures.picture, context: frame.context, session: textures.session, into: &graph)
             try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, _ throws(RenderingError) in
-                let filter = settings(record, shortSide: Double(min(source.width, source.height)))
-                return try ImageKuwahara.sectors(radius: maximum, uniformity: filter.uniformity, sharpness: filter.sharpness, eccentricity: filter.eccentricity, coverage: field, least: record.least)
-                    .passes(from: input, into: output)
+                let side = Float(min(source.width, source.height))
+                let filter = settings(record, shortSide: Double(side))
+                let brush = imaging_kuwahara(
+                    radius: maximum / side, sharpness: filter.sharpness, eccentricity: filter.eccentricity, uniformity: filter.uniformity / side, least: record.least)
+                return [.plan(brush.plan(of: input, radii: field, into: output))]
             }
         }
     }

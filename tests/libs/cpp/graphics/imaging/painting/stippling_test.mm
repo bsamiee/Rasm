@@ -37,4 +37,12 @@ TEST_CASE("Dots held from the frame before start the rounds in place of the dark
     CHECK(counted(kept, "imaging_stipple_move") == 1);
 }
 
+TEST_CASE("Rounds past the most a frame has time for are refused by name", "[painting]") {
+    constexpr imaging_stipple stipple{.dots = 10U, .rounds = 255U, .greatest_radius = 0.01F, .stretch = 1.0F};
+    constexpr scheduling_request request{.width = 64U, .height = 64U, .held = std::uint64_t{1} << imaging_stipple_role_picture};
+    scheduling_refusal refusal{};
+    CHECK(imaging_stipple_plan(&stipple, &request, nullptr, 0U, &refusal) == 0U);
+    CHECK(std::string_view{refusal.control} == "rounds");
+}
+
 }
