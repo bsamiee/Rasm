@@ -287,7 +287,7 @@ template <uint Most, typename Host, typename... Type>
     const device void* const chain, const Field_types<void, Type...> types, const Field_site at, const Host host, const uint first = 0U, const uint size = ~0U) -> Field_answers<Most> {
     return fields_read(chain, types, at, host, Field_answers<Most>{}, [&](const Field_answers<Most> held, const auto read, const Field_sample found) __attribute__((always_inline)) {
         const device field_follower* const following = read.followers() + read.step().own;
-        return fold(Steps<field_controls_limit>(read.step().followers), held, [&](const uint index, Field_answers<Most> taken) __attribute__((always_inline)) {
+        return fold(Steps<field_controls_limit>(uint(read.step().followers)), held, [&](const uint index, Field_answers<Most> taken) __attribute__((always_inline)) {
             const device field_follower& row = following[index];
             const auto kept = [&] {
                 taken.rows[taken.count] = {row.answer(found), row.offset - first, row.lanes, row.scalar};
