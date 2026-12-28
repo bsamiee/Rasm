@@ -308,6 +308,14 @@ internal sealed record SettingOut(Seq<WallFace> Faces, Seq<WallFace> Apart, Leng
             return into > 2d * Slack(bond) && into < unit.Length - 2d * Slack(bond) ? Seq(end.Before ? into : unit.Length - into) : [];
         })).Min(double.PositiveInfinity);
 
+    internal Seq<(string Name, SettingOut Held, double Least)> Starts(LaidRepeat bond) {
+        (Vector2d lead, Seq<(double Left, double Length)> perpends, Seq<(double At, bool Before, int Face)> ends) = (bond.Lead, bond.Perpends, Ends);
+        return toSeq(Uprights(Some(bond)).Map(line => (line.Name, Held: this with { Along = line.At }))
+            .DistinctBy(row => double.Round(row.Held.Start(0, lead).X % bond.Side / (2d * Slack(bond))))
+            .Select(row => (row.Name, row.Held, Least: row.Held.Least(bond, lead, perpends, ends)))
+            .OrderByDescending(static row => row.Least)).Strict();
+    }
+
     internal SettingOut Eased(LaidRepeat bond) {
         (Vector2d lead, Seq<(double Left, double Length)> perpends, Seq<(double At, bool Before, int Face)> ends) = (bond.Lead, bond.Perpends, Ends);
         double step = 2d * (bond.Brick.Length + bond.Joint) / Tries;

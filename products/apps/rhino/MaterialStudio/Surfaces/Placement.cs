@@ -2,6 +2,7 @@ using System.Globalization;
 using MaterialStudio.Delivery;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Triangulate.Polygon;
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -152,6 +153,19 @@ internal static class Placement {
             s_along, s_up, s_return, s_bed,
             Row.Show<StudioState>("Cuts", static state => new View.Text(state.Bench.SettingOut.Map(held => Counted(state, held)).IfNone("")) { Role = TypeRole.Note }) with {
                 Shown = static state => state.Bench.SettingOut.IsSome,
+            },
+            Row.Each<StudioState, (string Name, SettingOut Held, double Least)>("Starts", static state => state.Bench.SettingOut.Bind(held => Bond(state, held).Map(held.Starts))) with {
+                Ordered = false,
+                Removable = false,
+                Shown = static state => state.Bench.SettingOut.Exists(held => Bond(state, held).IsSome),
+                Identity = Some<Func<(string Name, SettingOut Held, double Least), Key>>(static start => new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{start.Name} {start.Held.Along:R}"))),
+                Face = static (state, start) => new Item<(string Name, SettingOut Held, double Least)>(start.Name) {
+                    Note = Some(double.IsFinite(start.Least) ? $"Narrowest cut {state.Units.Format(start.Least)}" : "Nothing cut"),
+                },
+                Activated = Some<Func<StudioState, (string Name, SettingOut Held, double Least), IO<Unit>>>(static (state, start) => state.Bring(bench => bench with {
+                    SettingOut = bench.SettingOut.Map(held => held with { Along = start.Held.Along }),
+                })),
+                Help = "Starts that meet a corner, a jamb or the middle of a pier, the longest cuts first.",
             },
             Row.Change<StudioState>("Longest Cuts", static state => state with {
                 Bench = state.Bench with { SettingOut = state.Bench.SettingOut.Map(held => Bond(state, held).Map(held.Eased).IfNone(held)) },
