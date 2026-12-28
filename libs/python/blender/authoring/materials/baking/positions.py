@@ -3,8 +3,7 @@
 from collections.abc import Callable, Collection, Generator, Iterable, Iterator, Mapping
 from contextlib import ExitStack
 from functools import cache, partial
-from types import MappingProxyType
-from typing import Final, Literal, override, Self
+from typing import Final, Literal, Self
 
 import bpy
 from expression import Error, fst, identity, Ok
@@ -46,7 +45,7 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     - `materials`: Material of each slot, those a modifier adds behind the object's own included
     - `sky`: Way the sky stands open to each texel, right, down and outward, with the open share in the fourth lane, for an object read among others
     - `curvature`: Measures the largest and smallest curvature in 1/m of such an object within some radii in meters, one plane for each
-    - `attributes`: What is painted on the mesh by name, each plane formed when it is first asked for. Colors are in linear Rec.709 with their alpha, and it is 0 where nothing lies
+    - `painted`: Plane of what is painted on the mesh under a name, `None` where nothing is. Colors are in linear Rec.709 with their alpha, and it is 0 where nothing lies
     - `formed`: Newest raster of the design in some slots, with the texels and the options it lies by. An edited design goes on from it, so only the changed stage and those behind it are formed again
     """
 
@@ -60,7 +59,7 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     materials: tuple[bpy.types.Material | None, ...]
     sky: Supply | None = None
     curvature: Callable[[tuple[float, ...]], Generator[float, None, Outcome[tuple[Plane, ...]]]] | None = None
-    attributes: Mapping[str, Plane] = MappingProxyType({})
+    painted: Callable[[str], Plane | None] = dict[str, Plane]().get
     formed: dict[frozenset[int], tuple[Atlas, object, Raster]] = msgspec.field(default_factory=dict)
     _curved: dict[float, Supply] = msgspec.field(default_factory=dict)
     _laid: dict[object, Atlas] = msgspec.field(default_factory=dict)
@@ -115,28 +114,6 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return self._laid[asked]
 
 
-class _Painted(Mapping[str, Plane]):
-    """Planes by name, each formed when it is first asked for and kept."""
-
-    def __init__(self, names: Iterable[str], form: Callable[[str], Plane], /) -> None:
-        """Takes the names there are and what forms one."""
-        self._names, self._form = tuple(names), cache(form)
-
-    @override
-    def __getitem__(self, name: str) -> Plane:
-        if name not in self._names:
-            raise KeyError(name)
-        return self._form(name)
-
-    @override
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._names)
-
-    @override
-    def __len__(self) -> int:
-        return len(self._names)
-
-
 class _Paint(msgspec.Struct, frozen=True, eq=False):
     """Everything painted on a mesh by the elements that hold it, colors in linear Rec.709.
 
@@ -171,20 +148,17 @@ class _Paint(msgspec.Struct, frozen=True, eq=False):
         weights = [(vertex.index, held.group, held.weight) for vertex in mesh.vertices for held in vertex.groups if held.group in kept] if groups else []
         return cls(rows, {name: held for name, held in read.items() if held[1].shape[1] <= 4}, groups, numpy.array(weights, numpy.float64).reshape(-1, 3).T, len(mesh.vertices))
 
-    @property
-    def names(self) -> tuple[str, ...]:
-        """Attributes, then the vertex groups that share the name of none."""
-        return (*self.attributes, *(name for name in self.groups if name not in self.attributes))
-
-    def corners(self, name: str, triangles: NDArray[numpy.integer], /) -> Plane:
-        """Reads what is painted at the three corners of some triangles."""
+    def found(self, name: str, /) -> tuple[NDArray[numpy.float32], NDArray[numpy.int32]] | None:
+        """Values painted under a name, attributes before vertex groups, and the row of each corner of each triangle among them."""
         if name in self.attributes:
             domain, values = self.attributes[name]
-            return values[self.rows[domain][triangles]]
+            return values, self.rows[domain]
+        if name not in self.groups:
+            return None
         vertices, groups, weights = self.weights
         held, values = groups == self.groups[name], numpy.zeros((self.vertices, 1), numpy.float32)
         values[vertices[held].astype(numpy.int64), 0] = weights[held]
-        return values[self.rows["POINT"][triangles]]
+        return values, self.rows["POINT"]
 
 
 class _Unwrapped(MeshBody, frozen=True, kw_only=True, eq=False):
@@ -360,22 +334,24 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     materials=self.materials,
                     sky=None if sky is None else Supply(sky, ("sky", "visibility"), basis="object"),
                     curvature=None if sky is None else partial(_curvature, atlas),
-                    attributes=_Painted(self._paint.names, partial(self._painted, atlas)),
+                    painted=cache(partial(self._painted, atlas)),
                 )
             )
 
         return (yield from in_bands(shape, self._shape.atlas(shape, corner=corner, reach=reach), measured, texels=_BAND)).bind(described)
 
-    def _painted(self, atlas: MeshAtlas, name: str, /) -> Plane:
+    def _painted(self, atlas: MeshAtlas, name: str, /) -> Plane | None:
         """Forms the plane of one attribute from the corners of the triangle under each texel."""
-        rows, columns = atlas.shape
-        plane = numpy.zeros((rows, columns, self._paint.corners(name, numpy.zeros(1, numpy.int64)).shape[-1]), numpy.float32)
+        if (found := self._paint.found(name)) is None:
+            return None
+        (rows, columns), (values, corners) = atlas.shape, found
+        plane = numpy.zeros((rows, columns, values.shape[-1]), numpy.float32)
         for window in Window.cut(atlas.shape, (max(1, _BAND // columns), columns)):
             sites, _ = unwrap(atlas.sites(msgspec.structs.astuple(window)))
             there = sites["coverage"] != 0.0
             inner = sites[there]
             shares = numpy.column_stack((1.0 - inner["weights"].sum(axis=1), inner["weights"]))[..., None]
-            plane[window.texels()][there] = (self._paint.corners(name, inner["triangle"]) * shares).sum(axis=1)
+            plane[window.texels()][there] = (values[corners[inner["triangle"]]] * shares).sum(axis=1)
         plane.setflags(write=False)
         return plane
 
@@ -385,10 +361,14 @@ class UnwrappedObject(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """One texel for each slot on a tile, with what is painted there as the corners of its triangles hold it, for what is decided before any texel is measured."""
         there = numpy.flatnonzero(self._there(tile))
         numbers = numpy.unique(self._mesh.slots[there])[None] + numpy.uint32(1)
-        lanes = _Painted(self._paint.names, lambda name: self._paint.corners(name, there))
         points = numpy.ones((*numbers.shape, 4), numpy.float32)
+
+        def painted(name: str, /) -> Plane | None:
+            found = self._paint.found(name)
+            return None if found is None else found[0][found[1][there]]
+
         return SurfaceDomain(
-            receiver=self.receiver, uv_map=self.uv_map, corner=_corner(tile), pitch=1.0, positions=points, charts=numpy.ones_like(numbers), slots=numbers, materials=self.materials, attributes=lanes
+            receiver=self.receiver, uv_map=self.uv_map, corner=_corner(tile), pitch=1.0, positions=points, charts=numpy.ones_like(numbers), slots=numbers, materials=self.materials, painted=painted
         )
 
     def identity(self, tile: int, /) -> ContentHash:

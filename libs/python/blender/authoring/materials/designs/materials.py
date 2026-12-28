@@ -193,7 +193,7 @@ class MaterialDesign(bpy.types.PropertyGroup):
         material = self.material
 
         def formed(domain: SurfaceDomain, /) -> Outcome[PlacedDesign]:
-            over = msgspec.structs.replace(receiver, attributes=domain.attributes)
+            over = msgspec.structs.replace(receiver, painted=domain.painted)
             return MaterialDesign.of(material).bind(lambda held: held.required.bind(lambda tree: tree.design(library, over)).map(lambda design: PlacedDesign(design, held.lay(receiver.unit))))
 
         return formed
