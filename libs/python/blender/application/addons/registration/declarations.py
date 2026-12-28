@@ -23,6 +23,7 @@ from rasm.datablocks.errors import BlenderReason, report
 from rasm.datablocks.ids.blocks import remove_ids
 from rasm.datablocks.ids.ownership import OwnedIds, Persistence
 from rasm.datablocks.rna.structs import context_member
+from rasm.datablocks.snapshots.recovery import linked_edits
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.iterables import grouped
@@ -145,6 +146,7 @@ class Registration:
                 def installed(_: Log) -> Outcome[Addon]:
                     stack.enter_context(addon.log.logging_raises())
                     stack.enter_context(addon.scheduler)
+                    stack.enter_context(linked_edits(addon.log.faults))
                     answer = self._installed(stack, addon).map(lambda _: addon)
                     addon.log.record(answer.swap().default_value(()), level=logging.WARNING)
                     return answer

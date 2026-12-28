@@ -1,13 +1,13 @@
 """Edits any tool can take back later and in any order, from one record every extension keeps in the file."""
 
-from collections.abc import Callable, Collection, Iterable, Mapping
-from contextlib import ExitStack
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping
+from contextlib import contextmanager, ExitStack
 import copy
 from enum import auto, IntEnum
 from functools import cache, partial
 from itertools import starmap
 from types import MappingProxyType, NoneType
-from typing import Final, overload
+from typing import Final, overload, TypeGuard
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
@@ -16,7 +16,7 @@ import msgspec
 from rasm.datablocks.animation import held_curves, held_data, held_drivers
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.ownership import Ownership, Persistence, property_identifier
-from rasm.datablocks.ids.references import embedding
+from rasm.datablocks.ids.references import embedding, IdReference
 from rasm.datablocks.rna.contents import Address, anchor, Held, held_at, Items, replaced
 from rasm.datablocks.rna.descriptors import member_at
 from rasm.datablocks.rna.paths import joined
@@ -35,6 +35,7 @@ from rasm.records.transactions import unwrap
 type Holder = bpy.types.ID | bpy.types.ViewLayer
 type Edit = tuple[str, bpy.types.ID | None, str]
 type Row = tuple[Edit, object, object, Origin, bool]
+type LinkedMember = tuple[IdReference[bpy.types.ID], str]
 
 
 class Origin(IntEnum):
@@ -62,6 +63,10 @@ class Change(msgspec.Struct, frozen=True):
     def undone(self, held: Held, /) -> Held:
         """Returns what a value is without this change. What someone changed since stays, element by element in an array the edit wrote."""
         return self.chosen(held, self.before, held)
+
+    def redone(self, held: Held, /) -> Held:
+        """Returns what a value is with this change made again. What someone changed since stays, as it does in `undone`."""
+        return copy.replace(self, before=self.after, after=self.before).undone(held)
 
     def on(self, under: "Change", /) -> "Change":
         """Returns the change as it rests on what another one beneath it rested on."""
@@ -289,6 +294,66 @@ def parted(changes: tuple[Change, ...], gone: Collection[Edit], /) -> tuple[tupl
     return kept, lost
 
 
+# --- [LINKED]
+
+
+@contextmanager
+def linked_edits(report: Callable[[Outcome[None]], object], /) -> Generator[None]:
+    """Keeps linked data-blocks in step with the record for the scope, for the edits of every tool.
+
+    An undo takes the record back with the file and leaves linked data-blocks as they are, and a file opens with its record over what the libraries hold.
+    So a member whose edit is gone goes back to what it held, and one whose edit is there again gets it again. What someone changed since stays.
+    `report` takes the outcome of each event.
+    """
+    noted: dict[LinkedMember, Change] = {}
+    events = bpy.app.handlers
+
+    def note(*_: object) -> None:
+        noted.clear()
+        report(ledger().map(linked_changes).map(noted.update))
+
+    def settle(*_: object) -> None:
+        before = noted.copy()
+        noted.clear()
+        report(settle_linked_edits(before))
+
+    with ExitStack() as scope:
+        for heard in (note, settle):
+            events.persistent(heard)
+        for event, heard in ((events.undo_pre, note), (events.redo_pre, note), (events.undo_post, settle), (events.redo_post, settle), (events.load_post, settle)):
+            event.append(heard)
+            scope.callback(event.remove, heard)
+        yield
+
+
+def linked_changes(held: Ledger, /) -> dict[LinkedMember, Change]:
+    """Returns what all edits together did to each member of a linked data-block, by names that outlast an undo. One packed into the file goes back with it."""
+
+    def linked(block: RnaOwner) -> TypeGuard[bpy.types.ID]:
+        return isinstance(block, bpy.types.ID) and block.library is not None and not block.is_linked_packed
+
+    whole = ((block, path, parted(changes, {change.edit for change in changes})[1]) for (block, path), changes in held.members.items() if linked(block))
+    return {(IdReference.of(block), path): copy.replace(change, edit=("", None, "")) for block, path, change in whole if change is not None}
+
+
+def settle_linked_edits(before: Mapping[LinkedMember, Change] = MappingProxyType({}), /) -> Outcome[None]:
+    """Brings each linked member whose edits are others than before to what it holds with those of the file, every one of them where a file has just opened."""
+
+    def settled(after: Mapping[LinkedMember, Change]) -> Outcome[None]:
+        moved = tuple(at for at in before.keys() | after.keys() if before.get(at) != after.get(at))
+        blocks = IdReference.live(reference for reference, _ in moved)
+
+        def restated(at: LinkedMember, held: Held) -> Held:
+            gone, back = before.get(at), after.get(at)
+            free = held if gone is None else gone.undone(held)
+            return free if back is None else back.redone(free)
+
+        live = ((at, (blocks[at[0]], at[1]), held) for at in moved if at[0] in blocks for held in held_at(blocks[at[0]], at[1]).to_list())
+        return put({place: value for at, place, held in live if (value := restated(at, held)) != held}).outcome
+
+    return ledger().map(linked_changes).bind(settled)
+
+
 # --- [MEMBERS]
 
 
@@ -367,4 +432,4 @@ def decoded(value: object, /) -> Held:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["RevertibleEdit"]
+__all__ = ["RevertibleEdit", "linked_edits", "settle_linked_edits"]
