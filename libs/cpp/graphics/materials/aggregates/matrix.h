@@ -123,7 +123,7 @@ static inline auto exceeding(const Dual<2> field, const float threshold, const f
 
 inline auto material_spots::crest() const -> float { return share > 0.0F ? metal::max(relief, 0.0F) * size * (1.0F - 0.5F * metal::exp2(-float(halvings))) : 0.0F; }
 
-inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_spots::settled(const Surface_state held, const Dual<2> kept, const Dual<2> amplitude) const -> Surface_state {
     constexpr float least = 0.5F;
     constexpr float outline = 0.6F;
     constexpr float widest = 2.0F;
@@ -177,13 +177,13 @@ inline auto material_spots::settled(const Surface_state held, const Dual<2> kept
     return share * size * retained.value > 0.0F ? spotted() : held;
 }
 
-inline auto material_spots::operator()(const Surface_state held) const -> Surface_state { return settled(held, 1.0F); }
+[[gnu::always_inline]] inline auto material_spots::operator()(const Surface_state held) const -> Surface_state { return settled(held, 1.0F); }
 
 // --- [MATRIX]
 
 inline auto material_matrix::crest() const -> float { return body.relief + farthest_deviation * relief * (1.0F - skin) + sand.crest() + grit.crest(); }
 
-inline auto material_matrix::formed(const Surface_state held, const Matrix_face face) const -> Particle_bed {
+[[gnu::always_inline]] inline auto material_matrix::formed(const Surface_state held, const Matrix_face face) const -> Particle_bed {
     const Surface_location at = held.stock;
     const auto set = [&]() -> Particle_bed {
         const Dual<2> rubbed = max(face.wear, held.wear);
@@ -207,6 +207,6 @@ inline auto material_matrix::formed(const Surface_state held, const Matrix_face 
     return body.stated() ? set() : Particle_bed{.state = held, .bedding = {at.normal(), face.bend}};
 }
 
-inline auto material_matrix::operator()(const Surface_state held) const -> Surface_state { return formed(held).surface(); }
+[[gnu::always_inline]] inline auto material_matrix::operator()(const Surface_state held) const -> Surface_state { return formed(held).surface(); }
 
 #endif
