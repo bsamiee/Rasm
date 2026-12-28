@@ -38,7 +38,7 @@ typedef enum __attribute__((enum_extensibility(closed))) viewport_reading : uint
 } viewport_reading;
 
 typedef struct viewport_measure {
-    metal_depth_view camera;
+    shading_camera_view camera;
     viewport_reading reading;
     packed_float3 axis MEANING("Unit direction an angle, a heading or a height is taken against");
     packed_float3 north MEANING("Unit direction across the axis headings start from");
@@ -48,7 +48,7 @@ typedef struct viewport_measure {
 } viewport_measure;
 
 typedef struct viewport_light {
-    metal_depth_view camera;
+    shading_camera_view camera;
     packed_float3 ground MEANING("Unit direction flat ground faces, whose light then reads 1. Zero reads the light itself, in W/m²");
     float ambient PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, INFINITY, "Light that reaches every side alike");
     float aspect PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight a lamp keeps on a slope that runs across it. 1 lights every slope alike") USUAL(0.0F, 1.0F);
@@ -62,9 +62,9 @@ typedef struct viewport_lighting {
 } viewport_lighting;
 #endif
 
-static_assert(sizeof(viewport_measure) == 224U && alignof(viewport_measure) == 4U);
-static_assert(__builtin_offsetof(viewport_measure, axis) == 180U && __builtin_offsetof(viewport_measure, tolerance) == 216U);
-static_assert(sizeof(viewport_light) == 200U && alignof(viewport_light) == 4U);
+static_assert(sizeof(viewport_measure) == 208U && alignof(viewport_measure) == 4U);
+static_assert(__builtin_offsetof(viewport_measure, axis) == 164U && __builtin_offsetof(viewport_measure, tolerance) == 200U);
+static_assert(sizeof(viewport_light) == 184U && alignof(viewport_light) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

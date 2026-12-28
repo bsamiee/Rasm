@@ -1,6 +1,5 @@
 #pragma once
 
-#include "geometry.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/sources.h"
@@ -132,8 +131,8 @@ typedef struct material_path {
 
 typedef struct material_path_view {
     metal_environment environment;
-    metal_depth_view view MEANING("Camera, whose lens holds the size of one picture");
-    metal_camera_parameters previous MEANING("Camera of the picture before, for motion");
+    shading_camera_view view MEANING("Camera, whose lens holds the size of one picture");
+    shading_camera_pose previous MEANING("Camera of the picture before, for motion");
     metal_grid_origin corner MEANING("Texel of the target the picture starts at");
     uint32_t light_count;
     uint32_t centered;
@@ -159,7 +158,7 @@ static_assert(sizeof(material_shape_instance) == 120U && alignof(material_shape_
 static_assert(sizeof(material_tables) == 16U && alignof(material_tables) == 8U);
 static_assert(sizeof(material_triangles) == 64U && alignof(material_triangles) == 8U);
 static_assert(sizeof(material_path) == 112U && alignof(material_path) == 4U);
-static_assert(sizeof(material_path_view) == 440U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);
+static_assert(sizeof(material_path_view) == 408U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

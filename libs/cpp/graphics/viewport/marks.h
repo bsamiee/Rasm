@@ -43,7 +43,7 @@ typedef struct viewport_mark {
 } viewport_mark;
 
 typedef struct viewport_marks {
-    metal_depth_view camera;
+    shading_camera_view camera;
     viewport_plane frame MEANING("Plane the marks lie on. Their pattern starts at its origin");
     viewport_paper paper;
     float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Length of one unit of the pattern, in pixels on the screen") USUAL(0.000001F, 1.0F);
@@ -76,8 +76,8 @@ typedef struct viewport_marking {
 
 static_assert(sizeof(viewport_mark) == 140U && alignof(viewport_mark) == 4U);
 static_assert(__builtin_offsetof(viewport_mark, ink) == 116U && __builtin_offsetof(viewport_mark, material) == 132U);
-static_assert(sizeof(viewport_marks) == 316U && alignof(viewport_marks) == 4U);
-static_assert(__builtin_offsetof(viewport_marks, paper) == 212U && __builtin_offsetof(viewport_marks, weights) == 244U && __builtin_offsetof(viewport_marks, ground) == 268U);
+static_assert(sizeof(viewport_marks) == 300U && alignof(viewport_marks) == 4U);
+static_assert(__builtin_offsetof(viewport_marks, paper) == 196U && __builtin_offsetof(viewport_marks, weights) == 228U && __builtin_offsetof(viewport_marks, ground) == 252U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

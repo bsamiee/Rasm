@@ -267,7 +267,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const device uint4& head [[buffer(1)]],
     constant uint3& layout_grid [[buffer(2)]],
     constant shader_ribbon_style& layout [[buffer(3)]],
-    constant metal_depth_view& camera [[buffer(4), function_constant(ribbon_volume)]],
+    constant shading_camera_view& camera [[buffer(4), function_constant(ribbon_volume)]],
     constant float& share [[buffer(5)]],
     const uint group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_simdgroup]]) {

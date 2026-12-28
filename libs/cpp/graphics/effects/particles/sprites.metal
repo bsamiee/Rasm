@@ -116,7 +116,7 @@ struct Placed_sprite {
 
     static auto rounded(const effect_sprite_shape shape) -> bool { return shape == effect_sprite_shape_disc || shape == effect_sprite_shape_sphere || shape == effect_sprite_shape_gaussian; }
 
-    [[gnu::always_inline]] static auto of(const effect_sprite sprite, const metal_projection_parameters lens) -> Placed_sprite {
+    [[gnu::always_inline]] static auto of(const effect_sprite sprite, const shading_camera_lens lens) -> Placed_sprite {
         const float4 stated(sprite.axes);
         const bool wide = metal::length_squared(stated.xy) >= metal::length_squared(stated.zw);
         const float2 longer = wide ? stated.xy : stated.zw;
@@ -155,7 +155,7 @@ struct Placed_sprite {
             ball ? grown * soft_disc_share(soft) / soft_disc_share(rim) : flat / (sides.x * sides.y),
             4.0F * M_1_PI_F * flat / soft_disc_share(rim),
             ball ? 0.0F : metal::saturate(2.0F * blur / metal::sqrt(whole.x * whole.y) - 1.0F),
-            planar * (lens.kind == metal_projection_code_orthographic ? 1.0F : sprite.depth)
+            planar * (lens.kind == shading_camera_projection_orthographic ? 1.0F : sprite.depth)
         };
     }
 
@@ -459,7 +459,7 @@ struct Tile_walk {
         return (across * columns) & rows(last.y) & ~rows(first.y);
     }
 
-    [[gnu::always_inline]] auto merge(const metal::array<uint2, effect_sprite_level_limit> lists, const Tile_window window, const metal_projection_parameters lens) const -> void {
+    [[gnu::always_inline]] auto merge(const metal::array<uint2, effect_sprite_level_limit> lists, const Tile_window window, const shading_camera_lens lens) const -> void {
         const Steps<effect_sprite_level_limit> levels(grid.levels);
         each(Steps<window_sprites / tile_threads>((metal::subsat(window.count, lane) + tile_threads - 1U) / tile_threads), [&](const uint turn) {
             const uint2 found = fold(levels, uint2(0U, lane + turn * tile_threads), [&](const uint level, const uint2 held) {
@@ -540,7 +540,7 @@ struct Tile_state {
     return waits ? last.next : 0U;
 }
 
-inline auto meters_behind(const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const metal_depth_coding coding) -> float {
+inline auto meters_behind(const metal::texture2d<float, metal::access::read> depth, const uint2 pixel, const shading_camera_depth coding) -> float {
     return metal::is_null_texture(depth) ? INFINITY : coding(depth.read(pixel).r);
 }
 

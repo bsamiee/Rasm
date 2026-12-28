@@ -10,7 +10,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Depth_shade {
-    metal_depth_view view;
+    shading_camera_view view;
     metal::texture2d<float, metal::access::read> surfaces;
     float bias;
 
@@ -34,7 +34,7 @@ struct Depth_shade {
 };
 
 struct Scene_shade {
-    metal_depth_view view;
+    shading_camera_view view;
     metal_contact_parameters contact;
     float reach;
     metal::texture2d<float, metal::access::read> surfaces;

@@ -181,58 +181,44 @@ auto planes_of(const material_picture& picture) -> std::array<id<MTLTexture> _Nu
 
 // --- [CAMERA]
 
-auto is_parallel(const metal_depth_view& view) -> bool { return view.camera.lens.kind == metal_projection_code_orthographic; }
+auto is_parallel(const shading_camera_view& view) -> bool { return view.camera.lens.kind == shading_camera_projection_orthographic; }
 
-auto is_flat(const metal_depth_view& view) -> bool { return is_parallel(view) || (view.camera.lens.kind == metal_projection_code_rectilinear && view.camera.lens.has_distortion == 0U); }
+auto is_flat(const shading_camera_view& view) -> bool {
+    return is_parallel(view) || (view.camera.lens.kind == shading_camera_projection_rectilinear && !shading_camera_bends(view.camera.lens.distortion));
+}
 
-auto placement(const metal_depth_view& view) -> simd_float4x4 {
+auto placement(const shading_camera_view& view) -> simd_float4x4 {
     const auto& rows = view.camera.view_to_world.rows;
     const auto column = [](packed_float4 row) static { return simd_float4{row.x, row.y, row.z, row.w}; };
     return simd_matrix(column(rows[0]), column(rows[1]), column(rows[2]), column(rows[3]));
 }
 
-auto usable(const metal_depth_view& view) -> bool {
+auto usable(const shading_camera_view& view) -> bool {
     const auto volume = simd_determinant(placement(view));
-    const auto& lens = view.camera.lens;
-    const bool windowed = lens.kind == metal_projection_code_orthographic || lens.kind == metal_projection_code_rectilinear || lens.kind == metal_projection_code_cylindrical;
-    return std::isfinite(volume) && volume != 0.0F && lens.kind <= metal_projection_code_panini && lens.kind != metal_projection_code_fitted
-           && (!windowed || (lens.size.x > 0.0F && lens.size.y > 0.0F && std::isfinite(lens.size.x) && std::isfinite(lens.size.y)));
+    auto lens = view.camera.lens;
+    lens.width = std::max(lens.width, 1U);
+    lens.height = std::max(lens.height, 1U);
+    return std::isfinite(volume) && volume != 0.0F && lens.kind <= shading_camera_projection_panini && shading_camera_exists(lens);
 }
 
-auto codes_depth(const metal_depth_view& view) -> bool { return view.depth.scale != 0.0F && std::isfinite(view.depth.scale) && std::isfinite(view.depth.offset); }
+auto codes_depth(const shading_camera_view& view) -> bool { return view.depth.scale != 0.0F && std::isfinite(view.depth.scale) && std::isfinite(view.depth.offset); }
 
-auto sized(metal_depth_view view, MTLSize size) -> metal_depth_view {
+auto sized(shading_camera_view view, MTLSize size) -> shading_camera_view {
     view.camera.lens.width = static_cast<std::uint32_t>(size.width);
     view.camera.lens.height = static_cast<std::uint32_t>(size.height);
     return view;
 }
 
-auto clip_matrices(const metal_depth_view& view) -> Clip_matrices {
-    const auto& lens = view.camera.lens;
-    const auto& [scale, offset, empty, reciprocal] = view.depth;
-    const bool parallel = is_parallel(view);
-    const auto row = [&](float size, float center, simd_float4 axis) {
-        const auto shift = -2.0F * center / size;
-        return (2.0F / size) * axis + (parallel ? simd_float4{0.0F, 0.0F, 0.0F, shift} : simd_float4{0.0F, 0.0F, -shift, 0.0F});
+auto clip_matrices(const shading_camera_view& view) -> Clip_matrices {
+    const auto turned = [](metal_packed_float4x4 matrix) static {
+        const auto& [x, y, z, w] = matrix.rows;
+        return metal_packed_float4x4{.rows = {{x.x, y.x, z.x, w.x}, {x.y, y.y, z.y, w.y}, {x.z, y.z, z.z, w.z}, {x.w, y.w, z.w, w.w}}};
     };
-    const auto depth = parallel ? simd_float4{0.0F, 0.0F, -1.0F / scale, -offset / scale} : simd_float4{0.0F, 0.0F, offset / scale, 1.0F / scale};
-    const auto weight = parallel ? simd_float4{0.0F, 0.0F, 0.0F, 1.0F} : simd_float4{0.0F, 0.0F, -1.0F, 0.0F};
-    const auto packed = [](simd_float4 line) static { return packed_float4{line.x, line.y, line.z, line.w}; };
-    const auto turned = simd_transpose(simd_inverse(placement(view)));
-    return {
-        .world_to_view = {.rows = {packed(turned.columns[0]), packed(turned.columns[1]), packed(turned.columns[2]), packed(turned.columns[3])}},
-        .view_to_clip = {
-            .rows = {
-                packed(row(lens.size.x, lens.center.x, simd_float4{1.0F, 0.0F, 0.0F, 0.0F})),
-                packed(row(lens.size.y, lens.center.y, simd_float4{0.0F, 1.0F, 0.0F, 0.0F})),
-                packed(depth),
-                packed(weight)
-            }
-        }
-    };
+    const auto matrices = shading_camera_matrices_of(view);
+    return {.world_to_view = turned(matrices.world_to_view), .view_to_clip = turned(matrices.view_to_clip)};
 }
 
-auto framed(const material_bounds& bounds, const material_view& view, float aspect) -> metal_depth_view {
+auto framed(const material_bounds& bounds, const material_view& view, float aspect) -> shading_camera_view {
     const auto toward = loaded(view.toward);
     const auto share = view.share > 0.0F ? view.share : 1.0F;
     const auto low = loaded(bounds.least);
@@ -258,8 +244,8 @@ auto framed(const material_bounds& bounds, const material_view& view, float aspe
     return {
         .camera =
             {.view_to_world = {.rows = {row(right, 0.0F), row(up, 0.0F), row(back, 0.0F), row(eye, 1.0F)}},
-                .lens = {.kind = parallel ? metal_projection_code_orthographic : metal_projection_code_rectilinear, .upright = 1U, .size = {aspect * height, height}}},
-        .depth = parallel ? metal_depth_coding{.scale = -2.0F * away, .offset = 2.0F * away} : metal_depth_coding{.scale = depth_span / away, .reciprocal = 1U}
+                .lens = {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear, .size = {aspect * height, height}}},
+        .depth = parallel ? shading_camera_depth{.scale = -2.0F * away, .offset = 2.0F * away} : shading_camera_depth{.scale = depth_span / away, .reciprocal = 1U}
     };
 }
 

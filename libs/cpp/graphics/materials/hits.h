@@ -35,7 +35,7 @@ struct Patch {
 
 // --- [CAMERA]
 
-static inline auto pixel_footprint(const metal_camera_parameters camera, const float2 pixel, const Patch patch) -> metal::float2x2 {
+static inline auto pixel_footprint(const shading_camera_pose camera, const float2 pixel, const Patch patch) -> metal::float2x2 {
     const float3 outward = patch.plane.outward;
     const auto axes = patch.plane.dual_basis(outward);
     const auto met = [&](const float2 step) {
@@ -48,7 +48,7 @@ static inline auto pixel_footprint(const metal_camera_parameters camera, const f
     return metal::float2x2((met(float2(1.0F, 0.0F)) - middle) * axes, (met(float2(0.0F, 1.0F)) - middle) * axes);
 }
 
-static inline auto stored_depth(const metal_depth_coding coding, const float meters) -> float {
+static inline auto stored_depth(const shading_camera_depth coding, const float meters) -> float {
     return safe_div((coding.reciprocal != 0U ? safe_div(1.0F, meters) : meters) - coding.offset, coding.scale, coding.empty);
 }
 

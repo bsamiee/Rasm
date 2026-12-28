@@ -3,7 +3,6 @@
 #include <stddef.h>
 
 #include "design.h"
-#include "geometry.h"
 #include "geometry/meshes/body.h"
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/camera.h"
@@ -105,7 +104,7 @@ typedef enum __attribute__((enum_extensibility(closed))) material_method : uint3
 } material_method;
 
 typedef struct material_shot {
-    metal_depth_view view MEANING("Camera, coding of its depth plane and shift. The size of the picture replaces that of the lens");
+    shading_camera_view view MEANING("Camera, coding of its depth plane and shift. The size of the picture replaces that of the lens");
     material_method method;
     uint32_t centered MEANING("1 to send every ray through the shifted middle of its pixel, as an outside temporal scaler asks. 0 spreads them over the pixel");
     float scale PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Side of the traced picture over the side of a denoised one, 0 for 1. No smaller than the device can enlarge") USUAL(0.33F, 1.0F);

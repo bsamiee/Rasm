@@ -108,8 +108,7 @@ auto shot_from(simd_float3 eye, float reach, std::uint32_t samples) -> material_
     const auto row = [](simd_float3 axis, float weight) static { return packed_float4{axis.x, axis.y, axis.z, weight}; };
     auto shot = material_shot_quick;
     shot.view.camera = {
-        .view_to_world = {.rows = {row(right, 0), row(simd_cross(back, right), 0), row(back, 0), row(eye, 1)}},
-        .lens = {.kind = metal_projection_code_orthographic, .upright = 1, .size = {2 * reach, 2 * reach}}
+        .view_to_world = {.rows = {row(right, 0), row(simd_cross(back, right), 0), row(back, 0), row(eye, 1)}}, .lens = {.kind = shading_camera_projection_orthographic, .size = {2 * reach, 2 * reach}}
     };
     shot.samples = samples;
     shot.bounces = 24;

@@ -54,10 +54,10 @@ auto bank_seen(double length, double buried, double irradiance, std::size_t inde
     return {.transmission = passed, .light = irradiance / (4 * std::numbers::pi) * scattering / extinction * (1 - passed) * std::exp(-extinction * buried)};
 }
 
-auto looking(packed_float3 eye, packed_float2 window, std::uint32_t across, std::uint32_t down) -> metal_depth_view {
-    metal_depth_view view{};
+auto looking(packed_float3 eye, packed_float2 window, std::uint32_t across, std::uint32_t down) -> shading_camera_view {
+    shading_camera_view view{};
     view.camera.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {eye.x, eye.y, eye.z, 1}}};
-    view.camera.lens = {.kind = metal_projection_code_orthographic, .width = across, .height = down, .size = window};
+    view.camera.lens = {.kind = shading_camera_projection_orthographic, .width = across, .height = down, .size = window};
     view.depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0};
     return view;
 }
@@ -83,7 +83,7 @@ auto sun(packed_float3 toward, float irradiance) -> effect_volume_lamp {
     return lamp;
 }
 
-auto scene_of(const metal_depth_view& camera, std::span<const effect_volume> volumes, std::span<const effect_volume_lamp> lamps) -> effect_volume_scene {
+auto scene_of(const shading_camera_view& camera, std::span<const effect_volume> volumes, std::span<const effect_volume_lamp> lamps) -> effect_volume_scene {
     effect_volume_scene scene{};
     scene.view.camera = camera;
     scene.view.march = {.samples = 24, .octaves = 0, .growth = 1, .cutoff = 0};

@@ -14,7 +14,7 @@ enum { ocean_bands = 3, ocean_maps = ocean_bands + (ocean_bands + 1) / 2 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct shader_ocean_surface {
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     simd_float3 sizes MEANING("Sides the spectrum was drawn for, in meters");
     simd_float3 observer MEANING("Eye in meters: across, along and up from the mean surface. Below zero looks from under water");
     simd_float3 sun MEANING("Unit direction toward the sun, y up");
@@ -35,7 +35,7 @@ typedef struct shader_ocean_surface {
     shading_color_encoding encoding;
 } shader_ocean_surface;
 
-static_assert(sizeof(shader_ocean_surface) == 320U && alignof(shader_ocean_surface) == 16U);
+static_assert(sizeof(shader_ocean_surface) == 304U && alignof(shader_ocean_surface) == 16U);
 
 #ifdef __METAL_VERSION__
 

@@ -92,8 +92,8 @@ typedef struct effect_ground_light {
 
 typedef struct effect_ground_weather_frame {
     metal_environment surroundings;
-    metal_depth_view view;
-    metal_depth_view shelter;
+    shading_camera_view view;
+    shading_camera_view shelter;
     packed_float2 corner MEANING("Pixel of the whole picture at the corner of this one");
     packed_float2 pitch MEANING("Pixels of the whole picture along one of this one");
     effect_ground_storm storm;
@@ -108,7 +108,7 @@ static_assert(sizeof(effect_ground_soil) == 32U && alignof(effect_ground_soil) =
 static_assert(sizeof(effect_ground_snow) == 56U && alignof(effect_ground_snow) == 4U && __builtin_offsetof(effect_ground_snow, color) == 32U);
 static_assert(sizeof(effect_ground_weather) == 156U && alignof(effect_ground_weather) == 4U && __builtin_offsetof(effect_ground_weather, soil) == 68U);
 static_assert(sizeof(effect_ground_storm) == 188U && alignof(effect_ground_storm) == 4U && sizeof(effect_ground_light) == 36U);
-static_assert(sizeof(effect_ground_weather_frame) == 656U && alignof(effect_ground_weather_frame) == 8U && __builtin_offsetof(effect_ground_weather_frame, storm) == 416U);
+static_assert(sizeof(effect_ground_weather_frame) == 624U && alignof(effect_ground_weather_frame) == 8U && __builtin_offsetof(effect_ground_weather_frame, storm) == 384U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -143,9 +143,9 @@ static inline effect_ground_storm effect_ground_storm_of(const effect_ground_wea
 typedef struct effect_ground_weather_scene {
     effect_ground_weather weather;
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment of the picture, by which rings of rain move");
-    metal_depth_view view MEANING("Camera with y up, in meters. Its lens states the whole picture");
+    shading_camera_view view MEANING("Camera with y up, in meters. Its lens states the whole picture");
     packed_float4 part MEANING("First pixel and size of the piece of that picture this one holds, all 0 for the whole");
-    metal_depth_view shelter MEANING("Camera that looks along the fall, for the picture of its depth");
+    shading_camera_view shelter MEANING("Camera that looks along the fall, for the picture of its depth");
     metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     effect_ground_light light MEANING("Light the scene stands in, by which its colors are told from its shade and snow is lit");
     float level PARAMETER(parameter_unit_meter, -100000.0F, 100000.0F, "Height of the ground where no depth is given") USUAL(-10.0F, 10.0F);

@@ -70,8 +70,8 @@ auto maps_of(Chain chain, Extent extent, float phase) -> std::vector<std::byte> 
         return concat_records(std::array{
             record_bytes(Warp_lens{
                 .map = map_of(warp_map_code_lens),
-                .output = default_projection(extent, metal_projection_code_stereographic),
-                .input = default_projection(extent, metal_projection_code_rectilinear),
+                .output = default_projection(extent, shading_camera_projection_fisheye, {}, 0.5F),
+                .input = default_projection(extent, shading_camera_projection_rectilinear),
                 .turn = {0.0F, std::sin(half_angle), 0.0F, std::cos(half_angle)}
             }),
             record_bytes(Warp_polar{.map = map_of(warp_map_code_polar), .center = {0.5F, 0.5F}, .unrolling = warp_unrolling_disc})

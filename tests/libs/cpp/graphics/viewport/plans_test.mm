@@ -32,7 +32,7 @@ TEST_CASE("A plan gives every picture by its role to the slot its kernel reads i
     with_image(side, side, [](const Image& image) static {
         const test::metal::Operation_stage stage{side, side};
         const Surface surface{.image = image};
-        const metal_depth_view camera{.camera = surface.camera(), .depth = {.scale = 1}, .jitter = {}};
+        const shading_camera_view camera{.camera = surface.camera(), .depth = {.scale = 1}, .jitter = {}};
         const auto positions = surface.positions([](float x, float y) static { return (0.3F * x) + (0.6F * std::sin(3 * y)) - 10; });
         const auto nearer = surface.positions([](float x, float) static { return x - 5; });
         const auto normals = surface.plane([](float x, float) static { return std::array{0.5F * std::sin(x), 0.0F, std::sqrt(1 - (0.25F * std::sin(x) * std::sin(x))), 0.0F}; });

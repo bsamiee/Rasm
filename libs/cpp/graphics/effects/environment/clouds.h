@@ -81,14 +81,14 @@ typedef struct metal_cloud_layer {
 } metal_cloud_layer;
 
 typedef struct metal_cloud_frame {
-    metal_depth_view view;
+    shading_camera_view view;
     packed_float2 travel;
     float altitude;
 } metal_cloud_frame;
 
 static_assert(sizeof(metal_cloud_parameters) == 120U && alignof(metal_cloud_parameters) == 4U);
 static_assert(__builtin_offsetof(metal_cloud_layer, march) == 120U && __builtin_offsetof(metal_cloud_layer, travel) == 136U && __builtin_offsetof(metal_cloud_layer, seed) == 168U);
-static_assert(sizeof(metal_cloud_frame) == sizeof(metal_depth_view) + 12U && alignof(metal_cloud_frame) == 4U);
+static_assert(sizeof(metal_cloud_frame) == sizeof(shading_camera_view) + 12U && alignof(metal_cloud_frame) == 4U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }

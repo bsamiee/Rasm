@@ -23,7 +23,7 @@ typedef struct picture_grains {
 } picture_grains;
 
 typedef struct picture_scene {
-    metal_depth_view view;
+    shading_camera_view view;
     packed_float3 origin PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "First corner of the domain in the scene");
     metal_distant_light sun MEANING("Light of the sun, in lux");
     metal_dome_light dome MEANING("Light of the sky, in cd/m2");
@@ -32,7 +32,7 @@ typedef struct picture_scene {
 } picture_scene;
 
 static_assert(sizeof(picture_grains) == 20U && alignof(picture_grains) == 4U);
-static_assert(sizeof(picture_scene) == 264U && alignof(picture_scene) == 4U && __builtin_offsetof(picture_scene, grains) == 236U);
+static_assert(sizeof(picture_scene) == 248U && alignof(picture_scene) == 4U && __builtin_offsetof(picture_scene, grains) == 220U);
 
 #ifndef __METAL_VERSION__
 

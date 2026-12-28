@@ -54,7 +54,7 @@ auto asphalt_from_above(float rate, float frozen) -> effect_ground_weather_scene
         .view =
             {.camera =
                     {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 0, -1, 0}, {0, 1, 0, 0}, {0, 20, 0, 1}}},
-                        .lens = {.kind = metal_projection_code_rectilinear, .width = side, .height = side, .size = {1, 1}}},
+                        .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {1, 1}}},
                 .depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0},
                 .jitter = {}},
         .part = {},

@@ -46,8 +46,8 @@ typedef struct shader_lens_flare {
 static_assert(sizeof(shader_light_source) == 64U && alignof(shader_light_source) == 16U);
 static_assert(sizeof(shader_light_spread) == 112U && alignof(shader_light_spread) == 16U);
 static_assert(__builtin_offsetof(shader_light_spread, join) == 64U && __builtin_offsetof(shader_light_spread, shares) == 84U);
-static_assert(sizeof(shader_god_rays) == 304U && alignof(shader_god_rays) == 16U && __builtin_offsetof(shader_god_rays, shafts) == 64U);
-static_assert(sizeof(shader_lens_flare) == 536U && alignof(shader_lens_flare) == 4U && __builtin_offsetof(shader_lens_flare, lamp) == 332U);
+static_assert(sizeof(shader_god_rays) == 288U && alignof(shader_god_rays) == 16U && __builtin_offsetof(shader_god_rays, shafts) == 64U);
+static_assert(sizeof(shader_lens_flare) == 504U && alignof(shader_lens_flare) == 4U && __builtin_offsetof(shader_lens_flare, lamp) == 316U);
 
 // --- [OUTLINES]
 

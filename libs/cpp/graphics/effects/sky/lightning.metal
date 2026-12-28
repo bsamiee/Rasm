@@ -15,7 +15,7 @@
     const device uchar* const block [[buffer(0)]]) {
     const uint2 position = grid_position();
     const Lightning bolt = Lightning::of(block);
-    const metal_depth_view view = bolt.drawing.view;
+    const shading_camera_view view = bolt.drawing.view;
     const float2 pixel = shading::sample_position(position) - float2(view.jitter);
     const Ray ray = world_ray(view.camera, pixel);
     const float3 light = bolt.light(ray, world_ray(view.camera, pixel + float2(1.0F, 0.0F)), shading::surface_distance(view, ray, depth, position));

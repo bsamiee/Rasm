@@ -59,7 +59,7 @@ typedef struct Lens_glass {
 } Lens_glass;
 
 typedef struct Lens {
-    metal_projection_parameters projection MEANING("Sensor window, field of view and distortion. A center away from 0 is a shift of the lens");
+    shading_camera_lens projection MEANING("Sensor window, field of view and distortion. A center away from 0 is a shift of the lens");
     Lens_focus focus;
     Lens_pupil pupil;
     imaging_exposure exposure;
@@ -89,9 +89,9 @@ typedef struct Lens_prescription {
 static_assert(sizeof(Lens_focus) == 28U && alignof(Lens_focus) == 4U);
 static_assert(sizeof(Lens_pupil) == 48U && alignof(Lens_pupil) == 4U);
 static_assert(sizeof(Lens_glass) == 36U && alignof(Lens_glass) == 4U);
-static_assert(sizeof(Lens) == 196U && alignof(Lens) == 4U);
+static_assert(sizeof(Lens) == 180U && alignof(Lens) == 4U);
 static_assert(sizeof(Lens_face) == 40U && alignof(Lens_face) == 4U && sizeof(Lens_prescription) == 964U);
-static_assert(__builtin_offsetof(Lens, focus) == 88U && __builtin_offsetof(Lens, pupil) == 116U && __builtin_offsetof(Lens, exposure) == 164U && __builtin_offsetof(Lens_face, blades) == 36U);
+static_assert(__builtin_offsetof(Lens, focus) == 72U && __builtin_offsetof(Lens, pupil) == 100U && __builtin_offsetof(Lens, exposure) == 148U && __builtin_offsetof(Lens_face, blades) == 36U);
 
 // --- [PRESCRIPTIONS]
 
@@ -172,7 +172,7 @@ static inline packed_float2 lens_breathing(const Lens_focus focus, const float s
     return shown;
 }
 
-static inline metal_projection_parameters lens_squeezed(metal_projection_parameters projection, const float squeeze) {
+static inline shading_camera_lens lens_squeezed(shading_camera_lens projection, const float squeeze) {
     projection.center.x /= squeeze;
     projection.size.x /= squeeze;
     return projection;
@@ -199,8 +199,8 @@ static inline float lens_reach(const Lens_pupil pupil) {
 static inline auto field_offset(const float2 centered, const float2 extent) -> float2 { return 2.0F * centered / metal::length(extent); }
 
 inline auto Lens::axis(const float2 extent) const -> float2 {
-    const Window window = window_of(projection);
-    const bool flat = (projection.kind == metal_projection_code_rectilinear || projection.kind == metal_projection_code_fitted) && metal::all(window.size > 0.0F);
+    const float2 size = float2(projection.size);
+    const bool flat = projection.kind == shading_camera_projection_rectilinear && metal::all(size > 0.0F);
     return extent * (0.5F + (flat ? image_to_view_axis * (metal::tan(float2(focus.tilt)) - window.center) / window.size : float2(0.0F)));
 }
 
@@ -208,14 +208,14 @@ inline auto Lens::field(const float2 pixel, const float2 extent) const -> float2
 
 // --- [FOCUS]
 
-static inline auto inverse_distance(const float distance) -> float { return surface_depth(distance) ? 1.0F / distance : distance >= depth_background_limit ? 0.0F : NAN; }
+static inline auto inverse_distance(const float distance) -> float { return is_surface(distance) ? 1.0F / distance : distance >= depth_background_limit ? 0.0F : NAN; }
 
 inline auto Lens::sharp(const float2 pixel) const -> float {
     const float middle = 1.0F / focus.distance;
     const auto leaned = [&] {
-        const Ray sight = ray(projection, window_of(projection), pixel);
+        const Ray sight = view_ray(projection, pixel);
         const float2 slope = metal::sin(float2(focus.tilt)) / focus.focal_length;
-        const bool parallel = projection.kind == metal_projection_code_orthographic;
+        const bool parallel = projection.kind == shading_camera_projection_orthographic;
         const float plane =
             parallel ? middle / metal::max(1.0F - metal::dot(slope, sight.origin.xy), FLT_EPSILON) : middle + metal::dot(slope, sight.direction.xy) / view_depth(projection, sight.direction);
         return plane + focus.curvature * metal::length_squared(field(pixel, extent_of(projection)));
@@ -373,7 +373,7 @@ static inline auto box_average(const Field field, const float2 middle, const flo
 
 static inline auto lens_illumination(const Lens lens, const float2 pixel, const float strength) -> float {
     const float2 extent = extent_of(lens.projection);
-    const float3 sight = direction(lens.projection, window_of(lens.projection), pixel);
+    const float3 sight = direction(lens.projection, pixel);
     const auto arriving = [&](const float3 facing) {
         const float cosine = metal::max(metal::dot(sight, facing), 0.0F);
         return relative_illumination(cosine * cosine, strength * (1.0F - cosine * cosine));

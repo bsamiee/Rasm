@@ -103,7 +103,7 @@ struct Grain_light {
     const uint2 work = grid_position();
     const uint index = alive[work.x];
     const particle grain = particles[index];
-    const metal_depth_view view = scene.view;
+    const shading_camera_view view = scene.view;
     const float shutter = metal::min(scene.grains.shutter, grain.age);
     const auto travelled = [&] {
         const particle prior = previous[index];
@@ -129,10 +129,11 @@ struct Grain_light {
         const float3 kept = metal::is_null_texture(passed) ? float3(1.0F) : Froxels{gathered, passed, scene.froxels}(screen, distance).transmission;
         return kept * Grain_light{scene, {fluence, scene.froxels}}(grain, screen, distance, sight.direction);
     };
-    const metal_depth_coding coded = view.depth;
+    const shading_camera_depth coded = view.depth;
     streak.over(size, work.y, shade, [&](const uint2 at, const float3 light, const float phase, const float covered) {
         const auto visible = [&] {
-            const float meters = view.camera.lens.kind == metal_projection_code_orthographic ? metal::mix(then.depth, now.depth, phase) : 1.0F / metal::mix(1.0F / then.depth, 1.0F / now.depth, phase);
+            const float meters =
+                view.camera.lens.kind == shading_camera_projection_orthographic ? metal::mix(then.depth, now.depth, phase) : 1.0F / metal::mix(1.0F / then.depth, 1.0F / now.depth, phase);
             return meters <= coded(depth.read(at).r);
         };
         const bool seen = covered > 0.0F && (metal::is_null_texture(depth) || visible());

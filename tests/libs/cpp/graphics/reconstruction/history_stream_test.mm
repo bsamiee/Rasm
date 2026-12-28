@@ -35,10 +35,10 @@ auto counting() -> Frame_history {
     return history;
 }
 
-auto camera(float across) -> metal_camera_parameters {
+auto camera(float across) -> shading_camera_pose {
     return {
         .view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {across, 0, 0, 1}}},
-        .lens = {.kind = metal_projection_code_orthographic, .width = side, .height = side, .size = {8.0F, 8.0F}}
+        .lens = {.kind = shading_camera_projection_orthographic, .width = side, .height = side, .size = {8.0F, 8.0F}}
     };
 }
 

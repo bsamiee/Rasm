@@ -53,7 +53,10 @@ auto clear_day(std::uint32_t across, std::uint32_t down) -> effect_sky_scene {
     scene.exposure = 1;
     scene.most = std::numeric_limits<float>::infinity();
     scene.bodies[0].direction = toward(30);
-    scene.view.camera = {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 2, 0, 1}}}, .lens = {.kind = metal_projection_code_equirectangular, .width = across, .height = down}};
+    scene.view.camera = {
+        .view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 2, 0, 1}}},
+        .lens = {.kind = shading_camera_projection_equirectangular, .width = across, .height = down, .size = {2 * std::numbers::pi_v<float>, std::numbers::pi_v<float>}}
+    };
     scene.view.depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0};
     return scene;
 }
@@ -192,7 +195,7 @@ TEST_CASE("Thin fog takes its whole share of light in any number of steps", "[gp
         CAPTURE(scene.samples);
         scene.view.camera = {
             .view_to_world = {.rows = {{1, 0, 0, 0}, {0, 0, -1, 0}, {0, 1, 0, 0}, {0, altitude, 0, 1}}},
-            .lens = {.kind = metal_projection_code_rectilinear, .width = width, .height = height, .size = {0.02F, 0.01F}}
+            .lens = {.kind = shading_camera_projection_rectilinear, .width = width, .height = height, .size = {0.02F, 0.01F}}
         };
         const test::metal::Operation_stage stage{width, height};
         const auto depth = stage.plane([](std::uint32_t, std::uint32_t) static -> std::array<float, 4> { return {altitude, 0, 0, 0}; });

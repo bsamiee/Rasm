@@ -72,7 +72,7 @@ typedef struct reconstruction_frame {
     METAL_OBJECT(MTLFence) _Nullable fence MEANING("Waited for before the frame's textures are touched and updated after, for textures Metal does not track");
     metal_packed_float4x4 world_to_view MEANING("Read with guides and with an interval");
     metal_packed_float4x4 view_to_clip MEANING("Read with guides and with an interval, which takes the near and far distances and the field of view from it");
-    packed_float2 jitter MEANING("Color pixels the whole picture is moved right and down in this frame, as in metal_depth_view");
+    packed_float2 jitter MEANING("Color pixels the whole picture is moved right and down in this frame, as in shading_camera_view");
     packed_float2 motion_scale MEANING("Color pixels, right and down, for a unit of motion, 0 for 1");
     reconstruction_region content MEANING(
         "Pixels the renderer filled in color, depth, motion and the reactive share, all 0 for the whole. Without noise guides its size may change from frame to frame and the history stays");

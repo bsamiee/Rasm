@@ -45,7 +45,7 @@ TEST_CASE_METHOD(Library, "a grain sends as much light through a pixel, a disc o
         const auto target = texture(side, side, MTLPixelFormatRGBA32Float);
         simulation_drawing drawing{};
         drawing.scene.view.camera.view_to_world = {{{1.0F, 0.0F, 0.0F, 0.0F}, {0.0F, 1.0F, 0.0F, 0.0F}, {0.0F, 0.0F, 1.0F, 0.0F}, {5.0F, 5.0F, 9.0F, 1.0F}}};
-        drawing.scene.view.camera.lens.kind = metal_projection_code_rectilinear;
+        drawing.scene.view.camera.lens.kind = shading_camera_projection_rectilinear;
         drawing.scene.view.camera.lens.width = side;
         drawing.scene.view.camera.lens.height = side;
         drawing.scene.view.camera.lens.size = {1.0F, 1.0F};

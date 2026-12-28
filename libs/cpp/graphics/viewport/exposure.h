@@ -28,7 +28,7 @@ typedef struct viewport_sun {
 } viewport_sun;
 
 typedef struct viewport_exposure {
-    metal_depth_view camera;
+    shading_camera_view camera;
     packed_float3 up MEANING("Unit direction away from the ground, below which neither sun nor sky sends light");
     viewport_exposure_reading reading MEANING("Number written after each pass");
     uint32_t suns PARAMETER(parameter_unit_one, 0U, viewport_exposure_most_total, "Suns bound, a ray to each. 0 reads the sky");
@@ -43,8 +43,8 @@ typedef struct viewport_exposure {
 } viewport_exposure;
 
 static_assert(sizeof(viewport_sun) == 16U && alignof(viewport_sun) == 4U);
-static_assert(sizeof(viewport_exposure) == 228U && alignof(viewport_exposure) == 4U);
-static_assert(__builtin_offsetof(viewport_exposure, reading) == 188U && __builtin_offsetof(viewport_exposure, lift) == 212U);
+static_assert(sizeof(viewport_exposure) == 212U && alignof(viewport_exposure) == 4U);
+static_assert(__builtin_offsetof(viewport_exposure, reading) == 172U && __builtin_offsetof(viewport_exposure, lift) == 196U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

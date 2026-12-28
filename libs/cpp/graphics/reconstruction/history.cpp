@@ -77,7 +77,7 @@ auto carried(const Frame_history& history, std::uint32_t rounds) -> std::expecte
 }
 
 auto rests(const Frame_motion& view) -> bool {
-    const auto bytes = [](const metal_camera_parameters& camera) static { return std::as_bytes(std::span{&camera, 1UZ}); };
+    const auto bytes = [](const shading_camera_pose& camera) static { return std::as_bytes(std::span{&camera, 1UZ}); };
     return view.objects == 0U && std::ranges::equal(bytes(view.current.camera), bytes(view.previous));
 }
 

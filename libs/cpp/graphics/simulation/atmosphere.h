@@ -19,7 +19,7 @@ enum { atmosphere_most_side = 16384, atmosphere_most_cells = 256 };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct atmosphere_scene {
-    metal_depth_view view MEANING("Camera with y up and meters from sea level under the eye. Its lens states the pixels of every picture");
+    shading_camera_view view MEANING("Camera with y up and meters from sea level under the eye. Its lens states the pixels of every picture");
     shader_sky_air air;
     metal_cloud_layer clouds;
     float solar_limb PARAMETER("1", 0.0F, 1.0F, "Darkening of the sun toward its rim. 0.6 for ours");

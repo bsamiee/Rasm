@@ -54,7 +54,7 @@ struct Ground {
     }
 
     auto view(bool mapped) const -> viewport_terrain_view {
-        const metal_depth_view camera{.camera = Surface{.image = image}.camera(), .depth = {.scale = 1}, .jitter = {}};
+        const shading_camera_view camera{.camera = Surface{.image = image}.camera(), .depth = {.scale = 1}, .jitter = {}};
         return {
             .suns = nullptr,
             .terrain =

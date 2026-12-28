@@ -58,7 +58,7 @@ TEST_CASE("Painted cloud keeps its stated color from the ground, from within and
         effect_cloud_frame frame{};
         frame.view.camera = {
             .view_to_world = {.rows = {{1, 0, 0, 0}, {0, 0, 1, 0}, {0, -1, 0, 0}, {0, altitude, 0, 1}}},
-            .lens = {.kind = metal_projection_code_rectilinear, .width = side, .height = side, .size = {0.5F, 0.5F}}
+            .lens = {.kind = shading_camera_projection_rectilinear, .width = side, .height = side, .size = {0.5F, 0.5F}}
         };
         frame.view.depth = {.scale = 1, .offset = 0, .empty = std::numeric_limits<float>::infinity(), .reciprocal = 0};
         frame.pitch = {1, 1};

@@ -61,12 +61,12 @@ struct Surface {
         const float2 limits = metal::cos(metal::max(settings.turn, stored_turn) * float2(1.0F, 0.5F));
         const float shifted = 0.5F * (metal::abs(lean.x) + metal::abs(lean.y));
         const float closeness = 1.0F / metal::max(settings.separation + shifted, FLT_MIN);
-        return [=, nearness = 1.0F / distance, covered = surface_depth(distance)](const Surface other, const float2 offset) -> float {
+        return [=, nearness = 1.0F / distance, covered = is_surface(distance)](const Surface other, const float2 offset) -> float {
             const float cosine = metal::dot(axis, other.normal.xyz) * metal::fast::rsqrt(metal::max(metal::length_squared(other.normal.xyz), FLT_MIN));
             const float facing = metal::select(1.0F, metal::smoothstep(limits.x, limits.y, cosine), turning);
             const float apart = metal::abs(other.distance * nearness * (1.0F - metal::dot(lean, offset)) - 1.0F);
             const float same = metal::min(facing, 1.0F - metal::smoothstep(0.5F, 1.0F, apart * closeness));
-            return metal::select(0.0F, metal::select(1.0F, same, covered), covered == surface_depth(other.distance));
+            return metal::select(0.0F, metal::select(1.0F, same, covered), covered == is_surface(other.distance));
         };
     }
 };

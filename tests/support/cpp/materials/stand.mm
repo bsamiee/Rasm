@@ -291,7 +291,7 @@ auto shot_of(NSDictionary* stated, float side) -> material_shot {
     auto shot = material_shot_quick;
     shot.view.camera = {
         .view_to_world = {.rows = {row(right, 0.0F), row(up, 0.0F), row(back, 0.0F), row(eye, 1.0F)}},
-        .lens = {.kind = parallel ? metal_projection_code_orthographic : metal_projection_code_rectilinear, .upright = 1U, .size = {across, across * pixels[1].floatValue / pixels[0].floatValue}}
+        .lens = {.kind = parallel ? shading_camera_projection_orthographic : shading_camera_projection_rectilinear, .size = {across, across * pixels[1].floatValue / pixels[0].floatValue}}
     };
     shot.samples = samples_at_once;
     shot.bounces = 32U;

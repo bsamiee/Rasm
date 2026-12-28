@@ -53,14 +53,14 @@ static_assert(sizeof(Reference_scene) == 36U && alignof(Reference_scene) == 4U);
 typedef struct imaging_lighting {
     Light_weights light;
     metal_packed_float3x3 to_xyz MEANING("Columns are the primaries of the picture as XYZ, by which the warmth of the light is found");
-    metal_depth_view view MEANING("Camera the picture was taken with, for normals or a depth in the world. Left at 0, normals already count right, up and toward the viewer");
+    shading_camera_view view MEANING("Camera the picture was taken with, for normals or a depth in the world. Left at 0, normals already count right, up and toward the viewer");
     float likeness PARAMETER(parameter_unit_one, 0.001F, 1.0F, "Difference of hue and chroma over lightness at which two places stop counting as one substance") USUAL(0.03F, 0.12F);
     float height PARAMETER(parameter_unit_radian, 0.0F, 1.5707964F, "Angle of the light toward the viewer, assumed where only the picture is given, as that does not tell it") USUAL(0.35F, 1.05F);
     float elapsed MEANING("Seconds since the last frame of the clip, 0 to begin again, as after a cut");
     float settling PARAMETER(parameter_unit_second, 0.0F, 60.0F, "Time in which a reading covers 63% of a change, 0 for a picture by itself") USUAL(0.2F, 2.0F);
 } imaging_lighting;
 
-static_assert(sizeof(imaging_lighting) == 240U && alignof(imaging_lighting) == 4U);
+static_assert(sizeof(imaging_lighting) == 224U && alignof(imaging_lighting) == 4U);
 
 #ifndef __METAL_VERSION__
 typedef enum __attribute__((enum_extensibility(closed))) imaging_light_role : uint32_t {
@@ -128,7 +128,7 @@ static_assert(sizeof(imaging_light) == 148U && alignof(imaging_light) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline Relighting_lamp imaging_light_lamp(const imaging_light light, const metal_camera_parameters camera, const float albedo) {
+static inline Relighting_lamp imaging_light_lamp(const imaging_light light, const shading_camera_pose camera, const float albedo) {
     const packed_float3 way = light.direction;
     const packed_float4 right = camera.view_to_world.rows[0];
     const packed_float4 above = camera.view_to_world.rows[1];

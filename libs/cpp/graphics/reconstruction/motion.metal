@@ -16,7 +16,7 @@ constant bool objects_move = is_function_constant_defined(objects_stated) && obj
 
 static inline auto mirrored(const float3 point, const float3 place, const float3 axis) -> float3 { return point - (2.0F * metal::dot(axis, point - place)) * axis; }
 
-static inline auto plane_depth(const metal_camera_parameters camera, const float2 pixel, const float3 place, const float3 axis) -> float {
+static inline auto plane_depth(const shading_camera_pose camera, const float2 pixel, const float3 place, const float3 axis) -> float {
     const Ray sight = world_ray(camera, pixel);
     const float3 apart = place - sight.origin;
     const float along = safe_div(metal::dot(axis, apart), metal::dot(axis, sight.direction), metal::length(apart));
@@ -38,15 +38,15 @@ static inline auto plane_depth(const metal_camera_parameters camera, const float
     const constant Frame_motion& record [[buffer(0)]],
     const device Object_motion* const objects [[buffer(1), function_constant(objects_move)]]) {
     const uint2 id = grid_position();
-    const metal_camera_parameters camera = record.current.camera;
-    const metal_camera_parameters earlier = record.previous;
-    const metal_depth_coding meters = record.current.depth;
+    const shading_camera_pose camera = record.current.camera;
+    const shading_camera_pose earlier = record.previous;
+    const shading_camera_depth meters = record.current.depth;
     const float2 steady = shading::sample_position(id) - float2(record.current.jitter);
     const auto distance = [&](const int2 step) { return meters(clamped(depth, int2(id), step).r); };
     const auto facing = [&](const int2 step) { return metal::is_null_texture(normal) ? float3(0.0F) : safe_normalize(clamped(normal, int2(id), step).xyz); };
     const float away = distance(int2(0));
     const bool surface = metal::isfinite(away);
-    const bool near = surface || camera.lens.kind == metal_projection_code_orthographic;
+    const bool near = surface || camera.lens.kind == shading_camera_projection_orthographic;
     const float3 toward = world_ray(camera, steady).direction;
     const float3 world = world_point(camera, steady, surface ? away : 1.0F);
 
@@ -86,7 +86,7 @@ static inline auto plane_depth(const metal_camera_parameters camera, const float
     const float3 led = mirrors && moves ? mirrored(mirrored(image, world, axis), stood(world), turned(axis)) : stood(image);
     const Projected before = camera_pixel(earlier, near ? float4(led, 1.0F) : float4(toward, 0.0F));
     const float2 offset = before.point * (extent_of(camera.lens) / extent_of(earlier.lens)) - now.point;
-    const bool found = present(offset) && (near || earlier.lens.kind != metal_projection_code_orthographic);
+    const bool found = present(offset) && (near || earlier.lens.kind != shading_camera_projection_orthographic);
     const auto receded = [&] { return mirrors ? plane_depth(earlier, before.point, stood(world), turned(axis)) - plane_depth(camera, now.point, world, axis) : before.depth - now.depth; };
     const float kept = (1.0F - metal::saturate(moves ? objects[object].reactivity : 0.0F)) * (1.0F - metal::saturate(read_or(changes, id, float4(0.0F)).r));
     motion.write(found ? float4(offset, kept, surface ? receded() : 0.0F) : float4(0.0F), id);

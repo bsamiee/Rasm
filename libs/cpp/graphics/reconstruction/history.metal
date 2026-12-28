@@ -37,7 +37,7 @@ static inline auto reflectance(const float4 scattered, const float4 mirrored) ->
     const uint2 id = grid_position();
     const float2 extent = float2(texture_extent(current));
     const metal_accumulation settings = parameters.accumulation;
-    const metal_depth_coding meters = parameters.depth;
+    const shading_camera_depth meters = parameters.depth;
     const motion_field field = parameters.motion;
 
     // --- [LIGHT]
@@ -66,9 +66,9 @@ static inline auto reflectance(const float4 scattered, const float4 mirrored) ->
         settings.half_life > 0.0F && !metal::is_null_texture(mean) && !metal::is_null_texture(surface) && matching(mean, surface) && (metal::is_null_texture(state) || matching(mean, state));
     const auto movement = [&] { return shading::Motion_reader::over(motion, field, extent)(shading::sample_position(id), field.span < 0.0F ? field.span : -settings.interval); };
     const auto [offset, confidence, recession] = retained ? movement() : shading::Motion{float2(0.0F), 0.0F, 0.0F};
-    const bool covered = surface_depth(shown.distance);
+    const bool covered = is_surface(shown.distance);
     const float previous = covered ? shown.distance + recession : shown.distance;
-    const bool carries = confidence > 0.0F && (!covered || surface_depth(previous));
+    const bool carries = confidence > 0.0F && (!covered || is_surface(previous));
     const float2 scale = retained ? float2(texture_extent(mean)) / extent : float2(1.0F);
     const float2 place = (shading::sample_position(id) + offset) * scale;
     const float2 lean = carries && covered ? shading::Surface::lean(distance, shown.distance) : float2(0.0F);
@@ -100,7 +100,7 @@ static inline auto reflectance(const float4 scattered, const float4 mirrored) ->
     const shading::History held = shading::History::from(mean.read(id), state.read(id).xyz);
     const shading::Surface here = shading::Surface::from(surface.read(id).xy);
     const auto distance = [&](const int2 offset) { return shading::Surface::from(clamped(surface, int2(id), offset).xy).distance; };
-    const auto matches = here.matching(surface_depth(here.distance) ? shading::Surface::lean(distance, here.distance) : float2(0.0F), accumulation);
+    const auto matches = here.matching(is_surface(here.distance) ? shading::Surface::lean(distance, here.distance) : float2(0.0F), accumulation);
     const auto measured = [](const float samples) { return metal::smoothstep(1.0F, 4.0F, samples); };
     const auto neighbor = [&](const uint tap) {
         const int2 step = shading::Neighborhood<9U>::offset(tap).xy;
@@ -173,7 +173,7 @@ static inline auto reflectance(const float4 scattered, const float4 mirrored) ->
     const Ray sight = world_ray(now.camera, shading::sample_position(id.xy) * extent_of(now.camera.lens) / size.xy);
     const float3 world = sight.origin + sight.direction * (now.reach * shading::step_edge(float(id.z + 1U) / size.z, now.growth));
     const Projected seen = camera_pixel(before.camera, float4(world, 1.0F));
-    const bool parallel = before.camera.lens.kind == metal_projection_code_orthographic;
+    const bool parallel = before.camera.lens.kind == shading_camera_projection_orthographic;
     const float share = (parallel ? seen.depth : metal::distance(world, transform(before.camera.view_to_world)[3].xyz)) / before.reach;
     const float2 window_point = seen.point / extent_of(before.camera.lens);
     const float4 profile(now.reach, now.growth, before.reach, before.growth);

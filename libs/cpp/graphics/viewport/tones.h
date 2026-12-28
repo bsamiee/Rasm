@@ -39,7 +39,7 @@ typedef struct viewport_tone_axis {
 } viewport_tone_axis;
 
 typedef struct viewport_tone_table {
-    metal_depth_view camera;
+    shading_camera_view camera;
     viewport_tone_axis across MEANING("What picks a column of the table, or a tone from black to white without one");
     viewport_tone_axis down MEANING("What picks a row of the table, from the top");
     packed_float3 light MEANING("Unit direction toward the light");
@@ -51,7 +51,7 @@ typedef struct viewport_tone_table {
 } viewport_tone_table;
 
 typedef struct viewport_relief {
-    metal_depth_view camera;
+    shading_camera_view camera;
     float ridge PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light an edge that stands out gains") USUAL(0.0F, 2.0F);
     float valley PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light a crease loses") USUAL(0.0F, 2.0F);
     float edge PARAMETER(parameter_unit_stop,
@@ -72,9 +72,9 @@ typedef struct viewport_toning {
 #endif
 
 static_assert(sizeof(viewport_tone_axis) == 12U && alignof(viewport_tone_axis) == 4U);
-static_assert(sizeof(viewport_tone_table) == 232U && alignof(viewport_tone_table) == 4U);
-static_assert(__builtin_offsetof(viewport_tone_table, light) == 200U && __builtin_offsetof(viewport_tone_table, turn) == 212U);
-static_assert(sizeof(viewport_relief) == 204U && alignof(viewport_relief) == 4U);
+static_assert(sizeof(viewport_tone_table) == 216U && alignof(viewport_tone_table) == 4U);
+static_assert(__builtin_offsetof(viewport_tone_table, light) == 184U && __builtin_offsetof(viewport_tone_table, turn) == 196U);
+static_assert(sizeof(viewport_relief) == 188U && alignof(viewport_relief) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

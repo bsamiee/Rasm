@@ -56,7 +56,7 @@ typedef struct effect_sprites {
     float contact PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance before a surface over which a sprite fades into it. 0 for a sharp cut") USUAL(0.0F, 0.5F);
     float fill PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light on a sphere that comes from every side") USUAL(0.1F, 0.6F);
     packed_float3 sun MEANING("Unit direction from a sphere to its light: right, up and toward the eye");
-    metal_depth_view view MEANING("Camera the sprites were placed by, and how the depth already drawn is stored");
+    shading_camera_view view MEANING("Camera the sprites were placed by, and how the depth already drawn is stored");
 } effect_sprites;
 
 typedef enum __attribute__((enum_extensibility(closed))) effect_sprites_role : uint32_t {
@@ -84,7 +84,7 @@ typedef struct effect_sprite_grid {
 } effect_sprite_grid;
 
 static_assert(sizeof(effect_sprite) == 80U && alignof(effect_sprite) == 4U && __builtin_offsetof(effect_sprite, light) == 64U);
-static_assert(sizeof(effect_sprites) == 220U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 44U);
+static_assert(sizeof(effect_sprites) == 204U && alignof(effect_sprites) == 4U && __builtin_offsetof(effect_sprites, view) == 44U);
 static_assert(sizeof(effect_sprite_grid) == 68U && alignof(effect_sprite_grid) == 4U);
 
 // --- [PRESETS]

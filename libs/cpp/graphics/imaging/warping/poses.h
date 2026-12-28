@@ -165,41 +165,5 @@ static inline Warp_pinned warp_pinned(const Warp_corners from, const Warp_corner
     return pinned;
 }
 
-// --- [PROJECTIONS]
-
-static inline bool warp_panini_fits(const metal_projection_parameters lens) {
-    const float half_angle = 0.5F * lens.sweep;
-    const float cosine = __builtin_cosf(half_angle);
-    const float sine = __builtin_sinf(half_angle);
-    const float squeeze = lens.panini.y;
-    const bool across = lens.panini.x >= 0.0F && lens.panini.x + cosine > 0.0F && lens.panini.x * cosine + 1.0F > 0.0F;
-    const bool down = squeeze == 0.0F || (cosine > 0.0F && squeeze * sine * sine / (1.0F + cosine) + cosine > 0.0F);
-    return half_angle > 0.0F && half_angle < 3.1415927F && across && down;
-}
-
-static inline bool warp_projection_fits(const metal_projection_parameters lens) {
-    const float turn = 6.2831853F;
-    const bool window = lens.size.x > 0.0F && lens.size.y > 0.0F;
-    const bool extent = lens.width > 0U && lens.height > 0U;
-    switch (lens.kind) {
-    case metal_projection_code_rectilinear:
-    case metal_projection_code_orthographic:
-    case metal_projection_code_cylindrical:
-        return extent && window;
-    case metal_projection_code_fitted:
-    case metal_projection_code_equirectangular:
-        return extent;
-    case metal_projection_code_equidistant:
-        return extent && lens.sweep > 0.0F;
-    case metal_projection_code_equisolid:
-        return extent && lens.sweep > 0.0F && lens.sweep <= turn && lens.focal_ratio > 0.0F;
-    case metal_projection_code_stereographic:
-        return extent && lens.sweep > 0.0F && lens.sweep < turn;
-    case metal_projection_code_panini:
-        return extent && warp_panini_fits(lens);
-    }
-    return false;
-}
-
 #pragma clang diagnostic pop
 #endif

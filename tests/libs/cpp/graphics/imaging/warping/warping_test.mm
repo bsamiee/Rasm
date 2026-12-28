@@ -90,13 +90,13 @@ constexpr auto sampled = [](metal_wrap_mode_code wrap, std::uint32_t moments = 1
     };
 };
 
-constexpr auto lens = [](metal_projection_code kind, float width, float height) static {
-    return metal_projection_parameters{
-        .kind = kind, .width = static_cast<std::uint32_t>(width), .height = static_cast<std::uint32_t>(height), .size = {1.0F, height / width}, .sweep = std::numbers::pi_v<float> / 2.0F
-    };
+constexpr auto lens = [](shading_camera_projection kind, float width, float height) static {
+    constexpr float quarter = std::numbers::pi_v<float> / 2.0F;
+    const float span = kind == shading_camera_projection_fisheye ? quarter : 1.0F;
+    return shading_camera_lens{.kind = kind, .width = static_cast<std::uint32_t>(width), .height = static_cast<std::uint32_t>(height), .size = {span, span * height / width}, .sweep = quarter};
 };
 
-constexpr auto seen_through = [](const metal_projection_parameters& output, const metal_projection_parameters& input, float heading) static {
+constexpr auto seen_through = [](const shading_camera_lens& output, const shading_camera_lens& input, float heading) static {
     return bytes_of(Warp_lens{.map = map_of(warp_map_code_lens), .output = output, .input = input, .turn = {0.0F, std::sin(0.5F * heading), 0.0F, std::cos(0.5F * heading)}});
 };
 
@@ -246,13 +246,13 @@ TEST_CASE("Depth, normals and identities follow a picture through a lens and a t
     const auto heading = GENERATE(0.0F, 0.4F);
     CAPTURE(heading);
     with_image(side, side, [heading](const Image& image) {
-        const auto wall = lens(metal_projection_code_rectilinear, side, side);
+        const auto wall = lens(shading_camera_projection_rectilinear, side, side);
         const auto shown = warped(image,
             {{.picture = image.solid({distance, 0, 0, 1}, side, side), .content = warp_content_depth, .absent = -1.0F},
                 {.picture = image.solid({0, 0, 1, 1}, side, side), .content = warp_content_normal},
                 {.picture = image.solid({7, 0, 0, 1}, side, side), .content = warp_content_exact, .absent = -3.0F}},
             sampled(metal_wrap_mode_code_black),
-            {chained({seen_through(lens(metal_projection_code_equidistant, side, side), wall, heading)})});
+            {chained({seen_through(lens(shading_camera_projection_fisheye, side, side), wall, heading)})});
         const auto middle = (side / 2U * side) + (side / 2U);
         CHECK_THAT(shown[0][middle][0], Catch::Matchers::WithinRel(distance / std::cos(heading), 0.02F));
         CHECK_THAT((std::array{shown[1][middle][0], shown[1][middle][1], shown[1][middle][2]}),

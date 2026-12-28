@@ -10,6 +10,25 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+struct Funnel_section {
+    float center;
+    float width;
+};
+
+struct Funnel_sample {
+    float2 point;
+    float2 scale;
+};
+
+template <typename Profile>
+static inline auto funnel_source(const float2 point, const float2 ends, const float source_center, const Profile profile) -> Funnel_sample {
+    const float height = metal::max(ends.y - ends.x, 1e-4F);
+    const float along = (point.y - ends.x) / height;
+    const Funnel_section section = profile(along);
+    const float width = metal::max(section.width, 1e-3F);
+    return {float2(source_center + (point.x - section.center) / width, along), float2(width, height)};
+}
+
 static inline auto funneled(const effect_transition_genie& genie, const float2 uv, const float progress) -> Funnel_sample {
     const bool sideways = genie.edge == effect_transition_edge_left || genie.edge == effect_transition_edge_right;
     const bool mirrored = genie.edge == effect_transition_edge_top || genie.edge == effect_transition_edge_left;

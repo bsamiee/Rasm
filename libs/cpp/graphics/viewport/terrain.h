@@ -21,7 +21,7 @@ enum : uint32_t { viewport_terrain_most_steps = 512U };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct viewport_terrain {
-    metal_depth_view camera;
+    shading_camera_view camera;
     viewport_plane plane MEANING("Plane heights rise from. Its origin is the top left corner of the height picture");
     packed_float2 cell MEANING("Meters from one height to the next, to the right and down");
     float rise PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height of one unit of the picture, with any exaggeration");
@@ -50,11 +50,11 @@ typedef struct viewport_terrain_view {
     uint32_t mapped MEANING("1 lays the whole ground over the picture as a map, 0 sees it from the camera");
 } viewport_terrain_view;
 
-static_assert(sizeof(viewport_terrain_view) == 488U && alignof(viewport_terrain_view) == 8U && __builtin_offsetof(viewport_terrain_view, exposure) == 248U);
+static_assert(sizeof(viewport_terrain_view) == 456U && alignof(viewport_terrain_view) == 8U && __builtin_offsetof(viewport_terrain_view, exposure) == 232U);
 #endif
 
-static_assert(sizeof(viewport_terrain) == 240U && alignof(viewport_terrain) == 4U);
-static_assert(__builtin_offsetof(viewport_terrain, cell) == 212U && __builtin_offsetof(viewport_terrain, identity) == 228U);
+static_assert(sizeof(viewport_terrain) == 224U && alignof(viewport_terrain) == 4U);
+static_assert(__builtin_offsetof(viewport_terrain, cell) == 196U && __builtin_offsetof(viewport_terrain, identity) == 212U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

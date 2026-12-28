@@ -7,7 +7,6 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/distortion.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/light/optics.h"
@@ -35,7 +34,7 @@ typedef enum shading_distortion_case : uint32_t {
     shading_distortion_case_inverse_round_trip
 } shading_distortion_case;
 
-typedef enum shading_projection_case : uint32_t { shading_projection_case_traced, shading_projection_case_placed, shading_projection_case_lit } shading_projection_case;
+typedef enum shading_projection_case : uint32_t { shading_projection_case_traced, shading_projection_case_placed } shading_projection_case;
 
 typedef enum shading_sample_case : uint32_t { shading_sample_case_straight, shading_sample_case_associated } shading_sample_case;
 
@@ -203,7 +202,7 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
 // --- [PROJECTIONS]
 
 [[kernel]] void distortion_probe(device packed_float4* output [[buffer(0)]],
-    const device metal_lens_distortion_parameters* lenses [[buffer(1)]],
+    const device shading_camera_distortion* lenses [[buffer(1)]],
     const device packed_float2* points [[buffer(2)]],
     uint index [[thread_position_in_grid]]) {
     const auto lens = lenses[index];
@@ -211,46 +210,42 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     const float2 mapped = [&]() -> float2 {
         switch (shading_distortion_case(probe_case)) {
         case shading_distortion_case_distorted:
-            return distorted(lens, point);
+            return float2(shading_camera_distorted(lens, packed_float2(point)));
         case shading_distortion_case_undistorted:
-            return undistorted(lens, point);
+            return float2(shading_camera_undistorted(lens, packed_float2(point)));
         case shading_distortion_case_round_trip:
-            return undistorted(lens, distorted(lens, point));
+            return float2(shading_camera_undistorted(lens, shading_camera_distorted(lens, packed_float2(point))));
         case shading_distortion_case_inverse_round_trip:
-            return distorted(lens, undistorted(lens, point));
+            return float2(shading_camera_distorted(lens, shading_camera_undistorted(lens, packed_float2(point))));
         }
     }();
     output[index] = packed_float4(mapped, float(present(mapped)), 0.0F);
 }
 
-[[kernel]] void projection_probe(device packed_float4* output [[buffer(0)]],
-    const device metal_projection_parameters* lenses [[buffer(1)]],
-    const device packed_float2* points [[buffer(2)]],
-    uint index [[thread_position_in_grid]]) {
+[[kernel]] void projection_probe(
+    device packed_float4* output [[buffer(0)]], const device shading_camera_lens* lenses [[buffer(1)]], const device packed_float2* points [[buffer(2)]], uint index [[thread_position_in_grid]]) {
     const auto lens = lenses[index];
     const float2 pixel = float2(points[index]);
     output[index] = packed_float4([&]() -> float4 {
         switch (shading_projection_case(probe_case)) {
         case shading_projection_case_traced: {
-            const float3 direction = ray(lens, window_of(lens), pixel).direction;
+            const float3 direction = ::direction(lens, pixel);
             return float4(direction, float(present(direction)));
         }
         case shading_projection_case_placed: {
-            const auto onto = projected(lens, window_of(lens), projection_point(lens, pixel, 2.5F));
-            return float4(onto.point, onto.depth, float(present(onto.point)));
-        }
-        case shading_projection_case_lit: {
-            const float light = illumination(lens, pixel);
-            return float4(light, float(present(light)), 0.0F, 0.0F);
+            const float3 view = view_point(lens, pixel, 2.5F);
+            const float2 onto = image_point(lens, view);
+            return float4(onto, view_depth(lens, view), float(present(onto)));
         }
         }
     }());
 }
 
 [[kernel]] void projected_probe(
-    device packed_float4* output [[buffer(0)]], constant metal_projection_parameters& lens [[buffer(1)]], const device packed_float4* views [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const auto result = projected(lens, window_of(lens), float4(views[index]).xyz);
-    output[index] = packed_float4(result.point, result.depth, float(present(result.point)));
+    device packed_float4* output [[buffer(0)]], constant shading_camera_lens& lens [[buffer(1)]], const device packed_float4* views [[buffer(2)]], uint index [[thread_position_in_grid]]) {
+    const float3 view = float4(views[index]).xyz;
+    const float2 onto = image_point(lens, view);
+    output[index] = packed_float4(onto, view_depth(lens, view), float(present(onto)));
 }
 
 [[kernel]] void rotate_probe(

@@ -16,7 +16,7 @@ struct Scene_depth {
 }
 
 [[fragment]] Scene_depth viewport_scene_depth(
-    const float4 pixel [[position]], const constant metal_depth_view& camera [[buffer(0)]], const metal::texture2d<float, metal::access::read> positions [[texture(0)]]) {
+    const float4 pixel [[position]], const constant shading_camera_view& camera [[buffer(0)]], const metal::texture2d<float, metal::access::read> positions [[texture(0)]]) {
     const float4 stored = positions.read(uint2(pixel.xy));
     const float4 clip = viewport::View::from(camera).projection * float4(stored.xyz, 1.0F);
     const float depth = clip.z / clip.w;

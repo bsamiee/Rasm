@@ -180,7 +180,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
 [[kernel]] void viewport_distances(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
     const metal::texture2d<float, metal::access::read> depths [[texture(2)]],
-    const constant metal_depth_view& camera [[buffer(0)]]) {
+    const constant shading_camera_view& camera [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(camera);
     const viewport::Surfaces surfaces{positions, {}, {}, depths, camera.depth};
