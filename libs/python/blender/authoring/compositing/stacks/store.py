@@ -179,7 +179,6 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
 
     def entries(self) -> Outcome[tuple[LayerEffect, ...]]:
         """Returns the effects of every layer in the order they run."""
-
         whole: PlacedStack[bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup] = PlacedStack(
             scene=self.scene, owner=self.owner, namespace=self.namespace, catalog=self.catalog, files=self.files
         )

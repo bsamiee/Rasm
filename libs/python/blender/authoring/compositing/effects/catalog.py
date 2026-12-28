@@ -77,7 +77,7 @@ class Offer(msgspec.Struct, frozen=True, kw_only=True):
 
     def entry(self, scene: bpy.types.Scene, /) -> Outcome[Entry]:
         """Returns what the row adds to a scene."""
-        return self.effect.seeded(scene).map(lambda record: Entry(record)) if self.start is None else Ok(Entry(self.start.record))
+        return self.effect.seeded(scene).map(Entry) if self.start is None else Ok(Entry(self.start.record))
 
 
 @final

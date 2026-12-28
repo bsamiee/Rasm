@@ -20,8 +20,7 @@ from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorRecord, needs_preparation, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import CameraFrame, effect_group, GroupContext
-from rasm.compositing.preparation.graph import Authored, Owner, Preparation, StagedScene
-from rasm.compositing.preparation.stacks import stack_stages
+from rasm.compositing.preparation.graph import Authored, Owner, Preparation, stack_stages, StagedScene
 from rasm.compositing.stacks.store import PlacedStack, SceneStacks
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import OwnershipTag, Persistence

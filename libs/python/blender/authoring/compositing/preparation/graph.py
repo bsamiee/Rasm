@@ -3,6 +3,7 @@
 from collections.abc import Generator, Mapping
 from contextlib import contextmanager, ExitStack
 from functools import cache, partial, reduce
+import itertools
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Self, TYPE_CHECKING
@@ -15,11 +16,12 @@ import msgspec
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.compositing.effects.declaration import needs_preparation
+from rasm.compositing.effects.declaration import CompositorEffect, Entry, needs_preparation, StagedEffect
 from rasm.compositing.effects.entries import staged
 from rasm.compositing.effects.graphs import CameraFrame
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace
-from rasm.compositing.preparation.stacks import StageTarget
+from rasm.compositing.stacks.layers import effects_key, StackLayer
+from rasm.compositing.stacks.store import PlacedStack
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.ids.ownership import Persistence
 from rasm.datablocks.operators import call_operator
@@ -54,6 +56,8 @@ if TYPE_CHECKING:
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+type GroupPath = tuple[bpy.types.CompositorNodeGroup, ...]
+type StageTarget = tuple[GroupPath, CompositorEffect, Entry, Mapping[GroupPath, tuple[Identifier, ...]]]
 type Owner = bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup
 type Preparation = tuple[bpy.types.SceneCompositorEffect, StageTarget]
 
@@ -324,6 +328,40 @@ def copied_group[T: bpy.types.NodeTree](scope: ExitStack, tree: T) -> Outcome[T]
     copy = tree.copy
     failed = partial(Fault.of, Reason.FAILED, copy)
     return remove_on_exit(scope, bpy.data.node_groups.remove, catch(copy, exception=RuntimeError)().map_error(failed).bind(lambda clone: option.of_optional(clone).to_result_with(failed)))
+
+
+# --- [TARGETS]
+
+
+def stack_stages[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeGroup](stack: PlacedStack[O], /) -> Outcome[tuple[StageTarget, ...]]:
+    """Returns the staged effects of every layer, those of a nested stack first.
+
+    Each comes with the group nodes that lead to it, its structure, and the checkboxes that have to be on for it to run, by the group they belong to.
+    """
+
+    def targets(tree: bpy.types.NodeTree, nested: tuple[PlacedStack[bpy.types.CompositorNodeGroup], ...], layer: StackLayer) -> Outcome[tuple[StageTarget, ...]]:
+        nodes = KeyedTree.of(tree, stack.namespace).nodes
+        source = nodes.get(layer.node)
+
+        def inside(held: PlacedStack[bpy.types.CompositorNodeGroup]) -> Outcome[tuple[StageTarget, ...]]:
+            node = held.owner
+            if node != source:
+                return Ok(())
+            return stack_stages(held).map(
+                lambda found: tuple(((node, *path), effect, entry, {(): (layer.key,)} | {(node, *owner): keys for owner, keys in gates.items()}) for path, effect, entry, gates in found)
+            )
+
+        def own(entry: Entry) -> Outcome[tuple[StageTarget, ...]]:
+            node = nodes.get(entry.key)
+            if not isinstance(entry.record, StagedEffect) or not isinstance(node, bpy.types.CompositorNodeGroup):
+                return Ok(())
+            return stack.catalog.find(type(entry.record)).map(lambda effect: (((node,), effect, entry, {(): (layer.key, effects_key(layer), entry.key)}),))
+
+        return accumulated((*map(inside, nested), *map(own, layer.effects))).map(lambda found: tuple(itertools.chain.from_iterable(found)))
+
+    return combined(stack.group, stack.nested(), stack.structure()).bind(
+        lambda tree, nested, held: accumulated(targets(tree, nested, layer) for layer in held.layers).map(lambda found: tuple(itertools.chain.from_iterable(found)))
+    )
 
 
 # --- [CAPTURE]
