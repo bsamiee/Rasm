@@ -179,7 +179,7 @@ public sealed class SkinBody {
     // --- [DIALOGS]
 
     public void ShowHelp()
-        => ignore(Run(_definition.Help.Match(
+        => ignore(Run(_definition.Help.Filter(static topic => !string.IsNullOrWhiteSpace(topic)).Match(
             Some: static topic => Calls.Accepted(() => RhinoHelp.Show(topic)),
             None: () => (from about in _definition.About.IfNone(static () => use(static Control () => new Label { Text = LocalText.Of("Rhino {0}", RhinoApp.Version).Local }))
                          from content in Framed(about)
