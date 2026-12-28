@@ -4,9 +4,11 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Interfaces;
 using Rhino;
+using Rhino.ApplicationSettings;
 using Rhino.Input;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
@@ -172,6 +174,22 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
 
     public IO<Unit> Completed(RhinoDoc doc, Option<string> display = default, bool echo = false)
         => CommandInvocation.Completed(doc, this, display, echo).Bind(result => IO.lift(result.ToFin(Command)));
+
+    // --- [KEYS]
+
+    public IO<bool> OfferAlias(string alias, bool instant = false) => Offered(alias, AppSettings.Alias(alias), text => (text, instant));
+
+    public IO<bool> OfferShortcut(KeyboardKey key, ModifierKey modifier = ModifierKey.None) => Offered($"{modifier} {key}", AppSettings.Shortcut(key, modifier), identity);
+
+    private IO<bool> Offered<T>(string name, Preference<Option<T>> setting, Func<string, T> entry) where T : notnull
+        => from text in IO.lift(() => Text)
+           from offer in IO.lift(() => SettingsNode.Current.Map(node => Preference.Stored<string>(node.Child(nameof(Offered)), new Key.Named(name))))
+           from earlier in offer.Read
+           from held in setting.Read
+           let free = earlier.IsNone && held.IsNone
+           from written in when(free, setting.Write(Some(entry(text)))).As()
+           from kept in when(earlier.IsNone, offer.Write(Some(text))).As()
+           select free;
 }
 
 public sealed record Assignment<TState>(
