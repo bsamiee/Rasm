@@ -21,7 +21,7 @@
             },
             "stages": [
                 { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.006, 0.005, 0.008] } },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.92, 0.89, 0.82, 0], "share": { "field": "leaves", "lane": "w" } }
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.92, 0.89, 0.82, 1], "share": { "field": "leaves", "lane": "w" } }
             ]
         },
         "nested_paisley": {
@@ -45,10 +45,10 @@
             },
             "stages": [
                 { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.007, 0.014, 0.026] } },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.71, 0.37, 0.078, 0], "share": { "field": "outer", "lane": "w" } },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.39, 0.037, 0.028, 0], "share": { "field": "middle", "lane": "w" } },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.016, 0.079, 0.161, 0], "share": { "field": "inner", "lane": "w" } },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.95, 0.86, 0.65, 0], "share": { "field": "flower", "lane": "w" } }
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.71, 0.37, 0.078, 1], "share": { "field": "outer", "lane": "w" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.39, 0.037, 0.028, 1], "share": { "field": "middle", "lane": "w" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.016, 0.079, 0.161, 1], "share": { "field": "inner", "lane": "w" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.95, 0.86, 0.65, 1], "share": { "field": "flower", "lane": "w" } }
             ]
         },
         "star_compartments": {
@@ -62,11 +62,11 @@
                 { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.105, 0.062, 0.085] } },
                 { "stage": "material_adjustment", "property": "element", "operation": "over", "value": { "field": "cells", "lane": "x" }, "share": 1 },
                 { "stage": "material_adjustment", "property": "part", "operation": "over", "value": { "field": "cells", "lane": "y" }, "share": 1 },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.31, 0.074, 0.071, 0], "share": { "field": "cells", "lane": "z", "knots": [[0, 0], [1, 1]] } },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.23, 0.29, 0.38, 0], "share": { "field": "cells", "lane": "z", "knots": [[1, 0], [2, 1]] } },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.82, 0.39, 0.044, 0], "share": { "field": "cells", "lane": "z", "knots": [[2, 0], [3, 1]] } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.31, 0.074, 0.071, 1], "share": { "field": "cells", "lane": "z", "knots": [[0, 0], [1, 1]] } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.23, 0.29, 0.38, 1], "share": { "field": "cells", "lane": "z", "knots": [[1, 0], [2, 1]] } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.82, 0.39, 0.044, 1], "share": { "field": "cells", "lane": "z", "knots": [[2, 0], [3, 1]] } },
                 { "stage": "material_adjustment", "property": "base", "operation": "product", "value": [0.77, 0.68, 0.81, 1], "share": { "field": "shade" } },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.9, 0.88, 0.82, 0], "share": { "field": "cells", "lane": "w" } }
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.9, 0.88, 0.82, 1], "share": { "field": "cells", "lane": "w" } }
             ]
         },
         "star_dome": {
@@ -75,8 +75,8 @@
             "fields": { "stars": { "stage": "field_ornament", "base": "hexagon_triangle_stars", "design": { "panel": "round", "columns": 12, "rows": 8, "tiles": [{ "corners": 6 }, { "corners": 3 }, { "corners": 0 }] }, "size": 0.2617994, "dome": 0.5, "place": { "basis": "site", "origin": [0.5, 0.5, -0.5] } } },
             "stages": [
                 { "stage": "material_plaster", "base": "gypsum_skim" },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.012, 0.065, 0.19, 0], "share": 1 },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.79, 0.49, 0.12, 0], "share": { "field": "stars" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.012, 0.065, 0.19, 1], "share": 1 },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.79, 0.49, 0.12, 1], "share": { "field": "stars" } },
                 { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.002, 0, 0, 0], "share": { "field": "stars", "lane": "y" } }
             ]
         },
@@ -91,7 +91,7 @@
             },
             "stages": [
                 { "stage": "material_plaster", "base": "gypsum_skim" },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.02, 0.28, 0.29, 0], "share": { "field": "tile" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.02, 0.28, 0.29, 1], "share": { "field": "tile" } },
                 { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [0.001, 0, 0, 0], "share": { "field": "tile" } }
             ]
         },
@@ -146,8 +146,8 @@
             },
             "stages": [
                 { "stage": "material_plaster", "base": "gypsum_skim" },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.018, 0.04, 0.062, 0], "share": 1 },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.88, 0.55, 0.21, 0], "share": { "field": "pattern" } }
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.018, 0.04, 0.062, 1], "share": 1 },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.88, 0.55, 0.21, 1], "share": { "field": "pattern" } }
             ]
         },
         "cosmati_pavement": {
@@ -172,7 +172,7 @@
                     },
                     "share": 1
                 },
-                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.28, 0.15, 0.08, 0], "share": { "field": "mortar" } },
+                { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.28, 0.15, 0.08, 1], "share": { "field": "mortar" } },
                 { "stage": "material_adjustment", "property": "height", "operation": "sum", "value": [-0.002, 0, 0, 0], "share": { "field": "mortar" } }
             ]
         }

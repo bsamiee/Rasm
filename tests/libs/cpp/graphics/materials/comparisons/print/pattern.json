@@ -34,9 +34,9 @@
         },
         "formed": [
             { "stage": "material_paper", "base": "watercolor", "pulp": { "color": [0.006, 0.019, 0.061] } },
-            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.8, 0.47, 0.12, 0], "share": { "field": "scroll", "knots": [[-0.00008, 1], [0.00008, 0]] } },
-            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.19, 0.55, 0.49, 0], "share": { "field": "corner", "knots": [[-0.00008, 1], [0.00008, 0]] } },
-            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.9, 0.88, 0.82, 0], "share": { "field": "bands" } }
+            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.8, 0.47, 0.12, 1], "share": { "field": "scroll", "knots": [[-0.00008, 1], [0.00008, 0]] } },
+            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.19, 0.55, 0.49, 1], "share": { "field": "corner", "knots": [[-0.00008, 1], [0.00008, 0]] } },
+            { "stage": "material_adjustment", "property": "base", "operation": "over", "value": [0.9, 0.88, 0.82, 1], "share": { "field": "bands" } }
         ]
     },
     {
