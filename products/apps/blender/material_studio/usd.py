@@ -17,7 +17,6 @@ from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.blend_files.interchange.files import export_collection, import_file
 from rasm.datablocks.rna.enums import enum_items
 from rasm.materials.interchange.stages import export_hook, import_hook
-from rasm.materials.registration import MaterialRegistration
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -91,7 +90,6 @@ def export_usd_collection(call: Call[StageExport]) -> Outcome[OperatorResult]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 declarations: Final = (
-    MaterialRegistration(),
     Append(target=TOPBAR_MT_file_import, items=(Button(import_usd, text="USD with Editable Materials (.usd*)"),)),
     Append(target=TOPBAR_MT_file_export, items=(Button(export_usd_collection, text="Collection as USD (.usd*)"),)),
 )

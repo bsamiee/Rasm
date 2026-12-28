@@ -1,0 +1,14 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-material-studio"
+version = "0.0.0"                # uv requires one and nothing reads it, `blender_manifest.toml` holds the version nx release writes
+
+dependencies = [
+    "expression",                     # Outcomes of importing and exporting a stage
+    "rasm-blender-addons[telemetry]",
+    "rasm-blender-blend-files",       # USD collections in and out
+    "rasm-blender-datablocks",
+    "rasm-blender-materials",
+    "rasm-records",                   # Fault model
+]

@@ -7,15 +7,12 @@ version = "0.0.0"         # uv requires one and nothing reads it, `blender_manif
 dependencies = [
     "expression",                     # Results, options, and collections of every stage and panel
     "msgspec",                        # Records and tagged unions for stage settings, looks, and review results
-    "numpy",                          # Arrays for image planes, curves, and metering
     "opencolorio",                    # Color processing, display transforms, and LUT baking
     "rasm-blender-addons[telemetry]",
-    "rasm-blender-blend-files",
     "rasm-blender-compositing",
     "rasm-blender-datablocks",
     "rasm-blender-image-data[addon]",
     "rasm-blender-lights",
-    "rasm-blender-materials",
     "rasm-blender-nodes",
     "rasm-blender-render",
     "rasm-blender-review",

@@ -348,8 +348,8 @@ class LayerControls(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return Operator.of(with_callbacks(Overriding, setup=PropertyCallbacks(items=enum_items(rows))))(partial(view_layer_override, setups))
 
     def declarations(self, _addon: Addon, /) -> Declarations:
-        """Registers every command, whichever panels are placed."""
-        return self.solo, self.rename, self.tint, self.override, self.copy, self.paste, self.split, self.restrict, self.copy_freestyle
+        """Registers the materials a layer can show and every command, whichever panels are placed."""
+        return *(setup.ownership for setup in self.materials), self.solo, self.rename, self.tint, self.override, self.copy, self.paste, self.split, self.restrict, self.copy_freestyle
 
     # --- [PANELS]
 
