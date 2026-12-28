@@ -24,7 +24,7 @@ MATERIAL_STAGE(material_mesh);
 MATERIAL_SPACINGS(material_mesh);
 MATERIAL_LOSS(material_metal_finish);
 MATERIAL_SPACINGS(material_metal_finish);
-MATERIAL_STAGE(material_painted_metal);
+MATERIAL_STAGE(material_painted_metal, &material_painted_metal::leaks);
 MATERIAL_STAGE(material_parting_line);
 MATERIAL_SPACINGS(material_parting_line);
 MATERIAL_STAGE(material_pattern_weld);
