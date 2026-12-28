@@ -123,7 +123,8 @@ public sealed class AnimationEvaluation {
         Seq<AnimationBinding> bindings = toSeq(animation.Bindings).Filter(static binding => binding.Enabled).Strict();
         ILookup<Guid, AnimationKey> keyed = keys.ToLookup(static key => key.ObjectId);
         return from unique in Conversions.Unique(bindings, static binding => binding.ObjectId)
-               from matched in Fault.Unless(keyed.Count is 0 || toHashSet(unique.Map(static binding => binding.ObjectId)).IsSupersetOf(keyed.Select(static track => track.Key)), RhinoReason.Missing, animation.Id)
+               let enabled = toHashSet(unique.Map(static binding => binding.ObjectId))
+               from matched in Fault.Unless(keyed.All(track => enabled.Contains(track.Key)), RhinoReason.Missing, animation.Id)
                from tracks in unique.Traverse(binding => Track.Open(graph, timeline, binding, keyed[binding.ObjectId])).As()
                select new AnimationEvaluation(graph, timeline, model, mode, tracks.Strict(), serialize);
     }
