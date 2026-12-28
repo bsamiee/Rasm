@@ -1,8 +1,7 @@
-"""A finished picture as worn film shows it: the grain of its stock, the marks and age of its strip, the gate it runs through and the light that leaked in."""
+"""Film stock, strip wear, gate motion and light leaks."""
 
 from collections.abc import Mapping
 from enum import auto
-from functools import partial
 from typing import Annotated, Final, override
 
 import bpy
@@ -70,11 +69,6 @@ class FilmProcess(DescribedEnum):
     KODACHROME_COPY = auto(), "Kodachrome copied on Kodachrome"
     SILVER_COPY = auto(), "Kodachrome copied in black and white"
     TELEVISION_COPY = auto(), "Black and white copy for television"
-
-    @property
-    def is_seen_itself(self) -> bool:
-        """Whether the film of the camera is looked at in the end, as nothing was printed."""
-        return self in {FilmProcess.SCAN, FilmProcess.SLIDE, FilmProcess.KODACHROME, FilmProcess.INSTANT}
 
 
 class FilmAge(DescribedEnum):
@@ -199,12 +193,16 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
         return combined(open_library(), queue.upload(from_display(picture))).map(worn)
 
     def _photograph(self, scene: bpy.types.Scene, library: EffectLibrary, /) -> Mapping[str, object]:
-        """States the film of a scene at its frame, all but where the picture lies on it. The film that ran through the gate, with its joints and lines, is the negative where the print is on paper."""
-        looks = partial(_look, library)
+        """Place wear on the strip that runs through the gate, including the negative for enlargements."""
+        def looks(record: str, name: str, /) -> Mapping[str, tuple[float, ...]]:
+            values = library.records.listing.descriptions[record].presets[name].values
+            return {path: tuple(lane for lane in lanes if lane is not None) for path, lanes in values.items()}
+
         gauge, marks, events = looks("imaging_film_gauge", self.gauge.native), self.marks, self.events
-        (enlarged,), (pace,) = looks("imaging_film_process", self.process.name.lower())["printing.enlargement"], gauge["rate"]
-        on_paper = enlarged > 1.0
-        across = gauge["picture"][1 if "travel" in gauge else 0] / looks("imaging_film_gauge", FilmGauge.SUPER_35.native)["picture"][0]
+        process = looks("imaging_film_process", self.process.name.lower())
+        (pace,) = gauge["rate"]
+        on_paper = process["printing.enlargement"][0] > 1.0
+        across = gauge["picture"][int("travel" in gauge)] / looks("imaging_film_gauge", FilmGauge.SUPER_35.native)["picture"][0]
 
         def begun(frame: int) -> int:
             """Number of the film's frame that shows at a frame of the scene."""
@@ -233,15 +231,16 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
             *(() if events.joint is FilmJoint.NONE else placed(events.joint.name.lower(), events.joint_frame)),
             *(placed("running_scratch", events.scratch_frame) if events.scratch_frame > 0 else ()),
         )
-        dirt = scattered("negative_dirt", marks.negative_dirt) if self.process is FilmProcess.SCAN or not self.process.is_seen_itself else ()
+        printed = any(path.startswith("print.stock.") for path in process)
+        dirt = scattered("negative_dirt", marks.negative_dirt) if printed else ()
         strip = {"grain": (self.grain,) * 3, "reel": self.seed}
-        aged = {"damage": {"base": self.age.name.lower(), "marking": {"runs": marks.runs}}}
-        negative, shown = ((*run, *dirt), strewn) if on_paper else (dirt, (*strewn, *run))
-        if self.process.is_seen_itself:
-            strips = {"camera": {**strip, **aged, **worn((*strewn, *run, *dirt))}}
-        else:
+        aged = {**strip, "damage": {"base": self.age.name.lower(), "marking": {"runs": marks.runs}}}
+        if printed and self.process is not FilmProcess.SCAN:
+            negative, shown = ((*run, *dirt), strewn) if on_paper else (dirt, (*strewn, *run))
             damage = {"damage": {"base": "print"}, **worn(negative)} if negative else {}
-            strips = {"camera": {**strip, **damage}, "print": {**strip, **aged, **worn(shown)}}
+            strips = {"camera": {**strip, **damage}, "print": {**aged, **worn(shown)}}
+        else:
+            strips = {"camera": {**aged, **worn((*strewn, *run, *dirt))}}
 
         gate = self.gate
         name = gate.look.name.lower()
@@ -271,12 +270,6 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _look(library: EffectLibrary, record: str, name: str, /) -> Mapping[str, tuple[float, ...]]:
-    """Reads the numbers of a native look by member, those at 0 left out."""
-    values = library.records.listing.descriptions[record].presets[name].values
-    return {path: tuple(lane for lane in lanes if lane is not None) for path, lanes in values.items()}
 
 
 def _scaled(look: Mapping[str, tuple[float, ...]], share: float, /, *members: str) -> dict[str, tuple[float, ...]]:
