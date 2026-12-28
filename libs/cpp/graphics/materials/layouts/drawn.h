@@ -1,0 +1,92 @@
+#pragma once
+
+#include "graphics/imaging/relief/regions.h"
+#include "graphics/shading/fields/paths.h"
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "unit_list.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
+#else
+#include <stddef.h>
+#endif
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
+
+typedef struct material_drawing {
+    const field_tree* tree MEANING("Outlines of the units as field_outline_tree_write states them, in meters of the material with y up. The source of an edge is the place of its unit in the "
+                                   "list, from 0. Units may touch and never overlap");
+    const material_set_unit* units MEANING("Units drawn. Middle, along, size, element, kind, lot and projection are read. The tree is their outline, so they need no corners");
+    size_t unit_count;
+} material_drawing;
+
+static_assert(sizeof(material_drawing) == 24U && alignof(material_drawing) == 8U);
+
+#pragma clang assume_nonnull end
+
+#else
+
+struct Drawn_edge {
+    Dual<2> distance;
+    uint unit;
+    float2 copy;
+};
+
+struct Drawn_outlines {
+    const device field_tree* tree;
+    float2 corner;
+    metal::float2x2 repeat;
+
+    auto at(const Surface_location place) const -> Drawn_edge {
+        struct Image {
+            float2 copy;
+            Path_place edge;
+        };
+
+        const Path_tree outlines{tree};
+        const Surface_location upright = place * float3(1.0F, -1.0F, 1.0F);
+        const float2 squared(metal::length_squared(repeat[0]), metal::length_squared(repeat[1]));
+        const bool2 repeated = squared > 0.0F;
+        const float2 turns = metal::floor(safe_div((upright.point.xy - corner) * repeat, squared));
+        const auto moved = [&](const float2 copy) { return float3(upright.point.xy + copy, 0.0F); };
+        const Image nearest = fold(Steps<9U>(metal::any(repeated) ? 9U : 1U), Image{float2(0.0F), Path_place::beyond(INFINITY)}, [&](const uint index, const Image held) {
+            const uint middle = (index + 4U) % 9U;
+            const int2 step = int2(uint2(middle % 3U, middle / 3U)) - 1;
+            const float2 copy = repeat * (float2(step) - turns);
+            const auto image = [&] {
+                const Path_place edge = outlines.nearest(moved(copy), Path_search{}, held.edge);
+                return edge.distance < held.edge.distance ? Image{copy, edge} : held;
+            };
+            return metal::any(step != 0 && !repeated) ? held : image();
+        });
+        const field_nearest found = outlines.answer(moved(nearest.copy), nearest.edge);
+        return {Dual<2>(metal::min(found.distance, FLT_MAX), upright.differential(float3(found.direction))), found.distance < 0.0F ? found.source : uint(field_none), nearest.copy};
+    }
+};
+
+struct Drawn_unit {
+    Surface_location stock;
+    Dual<2> lift;
+
+    static auto of(const material_set_unit unit, const Region_stock cut, const Surface_location place, const float2 copy) -> Drawn_unit {
+        const float2 along = metal::any(float2(unit.along) != 0.0F) ? float2(unit.along) : float2(1.0F, 0.0F);
+        const float4 draws = normal_draws(int4(int(unit.element), 0, 0, 0), cut.seed);
+        const float3 laid = normal_draws(int4(int(unit.element), 1, 0, 0), cut.seed).xyz;
+        const metal::float2x2 turned = rotation(cut.turn * draws.w) * metal::transpose(rotation(along));
+        const metal::float3x3 frame(float3(turned[0], 0.0F), float3(turned[1], 0.0F), float3(0.0F, 0.0F, 1.0F));
+        const Surface_location upright = place * float3(1.0F, -1.0F, 1.0F);
+        const Surface_location within{upright.point + float3(copy - float2(unit.middle), 0.0F), upright.dx, upright.dy};
+        const Surface_location raw = (frame * within) * float3(1.0F, -1.0F, 1.0F);
+        return {{raw.point + draws.xyz * float3(cut.spread), raw.dx, raw.dy}, plane_axis(within, cut.tilt * laid.xy) + (cut.rise * laid.z + unit.projection)};
+    }
+};
+
+#endif
