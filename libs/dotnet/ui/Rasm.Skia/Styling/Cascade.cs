@@ -22,7 +22,7 @@ internal sealed record RoleStyle {
     internal StyleRole Role { get; }
     internal Option<RoleStyle> Enclosing { get; }
     internal HashSet<StyleState> States { get; }
-    internal Phase Phase { get; }
+    internal ViewPhase Phase { get; }
     internal ViewStyle Cascaded { get; }
     internal SolvedType Type { get; }
     internal TextStyle TextStyle { get; }
@@ -32,7 +32,7 @@ internal sealed record RoleStyle {
     internal float Overhang { get; }
     internal float HalfStroke { get; }
     private bool Faded { get; }
-    private Phase Shown { get; }
+    private ViewPhase Shown { get; }
     private ViewStyle Basis { get; }
     internal SKColorF Background { get; }
     internal PaneColors Colors { get; }
@@ -57,7 +57,7 @@ internal sealed record RoleStyle {
             .Union(theme.Host.Choices.Map(static choice => choice.State))
             .Union(colors.Dark ? HashSet(StyleState.Dark) : HashSet<StyleState>())
             .Union(Motion == MotionLevel.Full ? HashSet<StyleState>() : HashSet(StyleState.LessMotion));
-        Phase = Phase.Of(States);
+        Phase = ViewPhase.Of(States);
         (ViewStyle active, HashSet<StyleState> matched) = Basis.For(Phase);
         bool disabled = Phase.Tone == StyleState.Disabled && !matched.Contains(StyleState.Disabled);
         bool muted = Phase.Has(StyleState.Muted) && !Phase.Has(StyleState.MoreContrast) && !matched.Contains(StyleState.Muted);
@@ -152,7 +152,7 @@ internal sealed record RoleStyle {
         => s_inks.GetOrAdd(this, (value, data), static (input, style) =>
             style.Pigment(input.Ink, input.Data, [], style.Shown).Map(pigment => (pigment, new Lazy<SKColorF>(() => pigment.Mapped(style.Solved.Theme.ColorScheme.Gamut)))));
 
-    private Option<Unicolour> Pigment(ColorValue value, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
+    private Option<Unicolour> Pigment(ColorValue value, Option<ColorValue> data, Seq<ColorValue> path, ViewPhase phase) {
         Seq<ColorValue> next = value.Cons(path);
         return path.Exists(held => held == value) ? None : value.Resolved(
             candidate => Pigment(candidate, data, next, phase),
@@ -171,8 +171,8 @@ internal sealed record RoleStyle {
         };
     }
 
-    private Option<Unicolour> CurrentColor(ContextColor source, Option<StyleState> state, Option<ColorValue> data, Seq<ColorValue> path, Phase phase) {
-        Phase active = state.Fold(phase, static (held, mark) => held.With(mark));
+    private Option<Unicolour> CurrentColor(ContextColor source, Option<StyleState> state, Option<ColorValue> data, Seq<ColorValue> path, ViewPhase phase) {
+        ViewPhase active = state.Fold(phase, static (held, mark) => held.With(mark));
         return source.Colors(active == Shown ? Cascaded : Accessible(Basis.For(active).Style))
             .Choose(candidate => Pigment(candidate, data, path, active)).Head
             || Enclosing.Filter(_ => source == ContextColor.Text).Bind(enclosing => enclosing.CurrentColor(source, state, data, [], enclosing.Shown));

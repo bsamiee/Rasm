@@ -297,7 +297,7 @@ typedef struct SUBJECT(light) metal_conductor {
 
 // --- [INTERFERENCE]
 
-typedef struct SUBJECT(light) metal_film_layer {
+typedef struct SUBJECT(light) metal_thin_film {
     float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 100.0F, "Thickness of the layer") USUAL(0.02F, 1.5F);
     float index PARAMETER(parameter_unit_one, 1.0F, 5.0F, "Refractive index at the helium d line");
     float dispersion PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Reciprocal Abbe number");
@@ -305,7 +305,7 @@ typedef struct SUBJECT(light) metal_film_layer {
 #ifdef __METAL_VERSION__
     auto medium(const Wavelengths at) const -> Phasor;
 #endif
-} metal_film_layer;
+} metal_thin_film;
 
 typedef struct SUBJECT(light) metal_grating {
     float period PARAMETER(parameter_unit_micrometer, 0.3F, 1000.0F, "Distance between grooves");
@@ -333,7 +333,7 @@ static_assert(sizeof(metal_thermal_emitter) == 12U && sizeof(metal_daylight) == 
 static_assert(sizeof(metal_sampled_spectrum) == 72U && sizeof(metal_refractive_index) == 40U);
 static_assert(sizeof(metal_dye) == 16U && sizeof(metal_dielectric) == 112U && sizeof(metal_conductor) == 168U);
 static_assert(sizeof(shading_air_light) == 140U && alignof(shading_air_light) == 4U);
-static_assert(sizeof(metal_film_layer) == 16U && sizeof(metal_grating) == 12U);
+static_assert(sizeof(metal_thin_film) == 16U && sizeof(metal_grating) == 12U);
 static_assert(sizeof(fluorescence) == 24U && sizeof(lamp_emitter) == 80U && alignof(lamp_emitter) == 4U);
 static_assert(sizeof(lamp_rendering) == 84U && sizeof(lamp_source) == 164U && sizeof(Viewing_lamp) == 84U && alignof(lamp_source) == 4U);
 
@@ -908,7 +908,7 @@ static inline auto refracted(const float3 direction, const float3 normal, const 
 
 // --- [INTERFERENCE]
 
-inline auto metal_film_layer::medium(const Wavelengths at) const -> Phasor { return {refractive_index(index, dispersion)(at), float4(extinction)}; }
+inline auto metal_thin_film::medium(const Wavelengths at) const -> Phasor { return {refractive_index(index, dispersion)(at), float4(extinction)}; }
 
 template <typename Index, typename Extinction>
 struct Measured_layer {

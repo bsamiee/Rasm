@@ -4,6 +4,7 @@ using Rasm.Editing;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
+using Rasm.Skia.Styling;
 using Rasm.Testing;
 using SkiaSharp;
 using Xunit;
@@ -149,7 +150,7 @@ public sealed class AppKitPaneHostTests {
             using AppKitPaneHost host = new(TimeProvider.System);
             Key button = new Key.Ordinal(2u);
             host.Cover([window.Covered(3u)]).Run();
-            AccessibilityNode first = new(button, new() { Role = AccessibilityRole.Button, Label = "Start" }, [InputAction.Press], Styling.Phase.Of([]), SKRect.Create(12f, 18f, 64f, 24f), []);
+            AccessibilityNode first = new(button, new() { Role = AccessibilityRole.Button, Label = "Start" }, [InputAction.Press], ViewPhase.Of([]), SKRect.Create(12f, 18f, 64f, 24f), []);
             PresentedPane shown = host.Pane(s_pane, PanePlane.Above, s_frame) with { Accessibility = AccessibilityTree.Empty with { Roots = [first] } };
             host.Present(shown);
             NSView surface = Assert.Single(window.Panes);
@@ -179,9 +180,9 @@ public sealed class AppKitPaneHostTests {
             Key caption = new Key.Ordinal(2u);
             host.Cover([window.Covered(3u)]).Run();
             AccessibilityNode label = new(caption, new() { Role = AccessibilityRole.Text, Value = "Width" }, [],
-                Styling.Phase.Of([]), SKRect.Create(12f, 18f, 64f, 20f), []);
+                ViewPhase.Of([]), SKRect.Create(12f, 18f, 64f, 20f), []);
             AccessibilityNode field = new(new Key.Ordinal(4u), new() { Role = AccessibilityRole.TextBox, LabelledBy = caption }, [],
-                Styling.Phase.Of([]), SKRect.Create(84f, 18f, 120f, 20f), []);
+                ViewPhase.Of([]), SKRect.Create(84f, 18f, 120f, 20f), []);
 
             host.Present(host.Pane(s_pane, PanePlane.Above, s_frame) with { Accessibility = AccessibilityTree.Empty with { Roots = [label, field] } });
 

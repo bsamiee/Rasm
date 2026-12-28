@@ -49,7 +49,7 @@ internal closed record FrameRatio {
             .Bind(size => toSeq(SheetOrientation.Items).Map(orientation => new Paper(size, orientation, dpi)));
     }
 
-    private static bool Metric(CultureInfo culture)
+    internal static bool Metric(CultureInfo culture)
         => (culture.IsNeutralCulture || culture.Equals(CultureInfo.InvariantCulture) ? RegionInfo.CurrentRegion : new RegionInfo(culture.Name)).IsMetric;
 
     public string Title(CultureInfo culture)

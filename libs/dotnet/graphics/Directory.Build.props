@@ -15,6 +15,7 @@
         <ImageRecord Include="$(NativeSources)imaging/color/dither.h" MethodClassName="ProceduralTypes" />
         <ImageRecord Include="$(NativeSources)effects/water/surface.h" MethodClassName="WaterTypes" />
         <ImageRecord Include="$(NativeSources)imaging/color/measures.h" MethodClassName="MeasureTypes" />
+        <ImageRecord Include="$(NativeSources)imaging/color/tone.h" MethodClassName="ToneTypes" />
         <ImageRecord Include="$(NativeSources)imaging/relief/*.h" MethodClassName="ReliefTypes" />
         <ImageRecord Include="$(NativeSources)imaging/warping/poses.h" MethodClassName="WarpPoses" />
     </ItemGroup>

@@ -137,7 +137,7 @@ static inline auto flakes_reflectance(const Metal& flakes, const float cosine) -
     constexpr float2 titania(2.61F, 0.1F);
     constexpr float mica = 1.58F;
     const auto pearl = [&](const Wavelengths at) {
-        const metal_film_layer film{flakes.titania, titania.x, titania.y, 0.0F};
+        const metal_thin_film film{flakes.titania, titania.x, titania.y, 0.0F};
         const float4 face = film_light(cosine, at, film, Phasor(mica), print_binder_index).reflected;
         return 2.0F * face / (1.0F + face);
     };

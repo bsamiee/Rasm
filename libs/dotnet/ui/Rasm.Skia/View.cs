@@ -246,7 +246,7 @@ public sealed record Positioned(Vector2 At, View View) {
     public static implicit operator Positioned(View view) => new(Vector2.Zero, view) { Covers = true };
 }
 
-public sealed record BuildContext(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {
+public sealed record BuildContext(SolvedTheme Theme, ViewPhase Phase, Tier Tier, QuantityFormat Format, float Width) {
     [Description("What the components at one place made, by the function that made it: all of the newest build, and of the build before it until the newest asks again")]
     internal sealed class BuildMemory {
         private sealed record Kept<TInputs, TValue>(TInputs Inputs, TValue Value);

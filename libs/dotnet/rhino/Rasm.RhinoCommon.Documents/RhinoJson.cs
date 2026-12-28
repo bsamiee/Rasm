@@ -1,9 +1,12 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
+using Rasm.Drafting.Sheets;
 using Rasm.Editing.Properties;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Storage.Serialization;
@@ -16,6 +19,8 @@ namespace Rasm.RhinoCommon.Documents;
 file sealed record Coordinate(UnitsNet.Angle Latitude, UnitsNet.Angle Longitude);
 
 file sealed record CustomUnit(string Name, double MetersPerUnit);
+
+file sealed record OfficeSheet(string Name, UnitsNet.Length Width, UnitsNet.Length Height);
 
 file sealed record EmittedColor(Color? Diffuse = null, UnitsNet.Temperature? Temperature = null, ColorFilter? Filter = null);
 
@@ -33,16 +38,6 @@ file sealed class ColorJson : JsonConverter<Color> {
 
     public override void Write(Utf8JsonWriter writer, Color value, JsonSerializerOptions options)
         => writer.WriteStringValue(value.IsEmpty ? "" : string.Create(CultureInfo.InvariantCulture, $"#{value.ToArgb():X8}"));
-}
-
-file sealed class GeoCoordinateJson : JsonConverter<GeoCoordinate> {
-    public override GeoCoordinate Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => JsonSerializer.Deserialize<Coordinate>(ref reader, options) is { } held
-            ? GeoCoordinate.Validated(held.Latitude, held.Longitude).IfFail(static error => throw new JsonException(error.Message))
-            : throw new JsonException($"{nameof(GeoCoordinate)} holds no latitude and longitude");
-
-    public override void Write(Utf8JsonWriter writer, GeoCoordinate value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, new Coordinate(value.Latitude, value.Longitude), options);
 }
 
 file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
@@ -64,45 +59,61 @@ file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
     }
 }
 
-file sealed class LightColorJson : JsonConverter<LightColor> {
-    public override LightColor Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => JsonSerializer.Deserialize<EmittedColor>(ref reader, options) switch {
-            { Diffuse: { } diffuse } => diffuse,
-            { Temperature: { } temperature } => temperature,
-            { Filter: { } filter } => filter,
-            _ => throw new JsonException($"{nameof(LightColor)} holds no color"),
-        };
+[Description("A published sheet by its name, and one of an office by its name and sides")]
+file sealed class SheetSizeJson : JsonConverter<SheetSize> {
+    public override SheetSize Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => (reader.TokenType is JsonTokenType.String ? Published(reader.GetString())
+                : Optional(JsonSerializer.Deserialize<OfficeSheet>(ref reader, options)).ToFin(Fault.Of(RhinoReason.Missing, typeof(SheetSize)))
+                    .Bind(static held => SheetSize.Validated(held.Name, held.Width, held.Height)))
+            .IfFail(static error => throw new JsonException(error.Message));
 
-    public override void Write(Utf8JsonWriter writer, LightColor value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, value switch {
-            Color diffuse => new EmittedColor(Diffuse: diffuse),
-            UnitsNet.Temperature temperature => new EmittedColor(Temperature: temperature),
-            ColorFilter filter => new EmittedColor(Filter: filter),
-        }, options);
+    public override void Write(Utf8JsonWriter writer, SheetSize value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize<object>(writer, SheetSize.Published.Exists(value.Equals) ? value.Name : new OfficeSheet(value.Name, value.Sides.Short, value.Sides.Long), options);
+
+    private static Fin<SheetSize> Published(string? name)
+        => SheetSize.Published.Find(size => string.Equals(size.Name, name, StringComparison.OrdinalIgnoreCase)).ToFin(Fault.Of(RhinoReason.Missing, (typeof(SheetSize), name)));
 }
 
-file sealed class LightPowerJson : JsonConverter<LightPower> {
-    public override LightPower Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
-        => JsonSerializer.Deserialize<EmittedPower>(ref reader, options) switch {
-            { Power: { } power } => power,
-            { Flux: { } flux } => flux,
-            { Intensity: { } intensity } => intensity,
-            _ => throw new JsonException($"{nameof(LightPower)} holds no power"),
-        };
+file sealed class StoredJson<T, TStored>(Func<TStored, Fin<T>> read, Func<T, TStored> write) : JsonConverter<T> where TStored : class {
+    public override T Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => Conversions.Required(JsonSerializer.Deserialize<TStored>(ref reader, options), subject: typeof(T)).Bind(read)
+            .IfFail(static error => throw new JsonException(error.Message, error.ToException()));
 
-    public override void Write(Utf8JsonWriter writer, LightPower value, JsonSerializerOptions options)
-        => JsonSerializer.Serialize(writer, value switch {
-            UnitsNet.Power power => new EmittedPower(Power: power),
-            UnitsNet.LuminousFlux flux => new EmittedPower(Flux: flux),
-            UnitsNet.LuminousIntensity intensity => new EmittedPower(Intensity: intensity),
-        }, options);
+    public override void Write(Utf8JsonWriter writer, T value, JsonSerializerOptions options) => JsonSerializer.Serialize(writer, write(value), options);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoJson {
     public static JsonSerializerOptions Options { get; } = new JsonSerializerOptions(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver())) {
-        Converters = { new ColorJson(), new LengthUnitJson(), new GeoCoordinateJson(), new LightColorJson(), new LightPowerJson() },
+        Converters = {
+            new ColorJson(), new LengthUnitJson(), new SheetSizeJson(),
+            new StoredJson<GeoCoordinate, Coordinate>(static held => GeoCoordinate.Validated(held.Latitude, held.Longitude), static value => new Coordinate(value.Latitude, value.Longitude)),
+            new StoredJson<LightColor, EmittedColor>(
+                static held => held switch {
+                    { Diffuse: { } diffuse } => (LightColor)diffuse,
+                    { Temperature: { } temperature } => (LightColor)temperature,
+                    { Filter: { } filter } => (LightColor)filter,
+                    _ => Fault.Of(RhinoReason.Missing, typeof(LightColor)),
+                },
+                static value => value switch {
+                    Color diffuse => new EmittedColor(Diffuse: diffuse),
+                    UnitsNet.Temperature temperature => new EmittedColor(Temperature: temperature),
+                    ColorFilter filter => new EmittedColor(Filter: filter),
+                }),
+            new StoredJson<LightPower, EmittedPower>(
+                static held => held switch {
+                    { Power: { } power } => (LightPower)power,
+                    { Flux: { } flux } => (LightPower)flux,
+                    { Intensity: { } intensity } => (LightPower)intensity,
+                    _ => Fault.Of(RhinoReason.Missing, typeof(LightPower)),
+                },
+                static value => value switch {
+                    UnitsNet.Power power => new EmittedPower(Power: power),
+                    UnitsNet.LuminousFlux flux => new EmittedPower(Flux: flux),
+                    UnitsNet.LuminousIntensity intensity => new EmittedPower(Intensity: intensity),
+                }),
+        },
     }.WithCases();
 
     public static JsonTypeInfo<T> Info<T>() => (JsonTypeInfo<T>)Options.GetTypeInfo(typeof(T));

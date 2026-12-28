@@ -59,14 +59,8 @@ public sealed record RendererDefinition : PlugInDefinition {
 public sealed class RenderBody {
     private readonly RendererDefinition _definition;
     private readonly HostSession _owner;
-    private readonly FrozenDictionary<Guid, string> _channels;
-    private readonly FrozenSet<RenderPlugIn.RenderFeature> _features;
 
-    internal RenderBody(RendererDefinition definition, HostSession owner) {
-        (_definition, _owner) = (definition, owner);
-        _channels = definition.Engine.RenderChannels.OfType<RenderChannel.Custom>().ToFrozenDictionary(static channel => channel.Id, static channel => channel.Name);
-        _features = definition.Features.ToFrozenSet();
-    }
+    internal RenderBody(RendererDefinition definition, HostSession owner) => (_definition, _owner) = (definition, owner);
 
     // --- [RENDERING]
 
@@ -90,7 +84,7 @@ public sealed class RenderBody {
         => _owner.Run(region.Bind(crop => EnginePipeline.Start(doc, _definition.Engine, crop, mode, preview)).Map(unit).ToResult(), $"{nameof(RenderPlugIn)}.{nameof(Render)}")
             .IfFail(Result.Failure);
 
-    public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => _features.Contains(feature);
+    public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => _definition.Features.Exists(held => held == feature);
 
     public void OnSetCurrent(bool current) => ignore(_owner.Run(current ? _definition.Entered : _definition.Left));
 
@@ -102,7 +96,8 @@ public sealed class RenderBody {
 
     public Guid? InitialChannelToDisplay => _definition.Engine.InitialChannel.Map(static channel => channel.Id).ToNullable();
 
-    public string CustomChannelName(Guid id) => _channels.TryGetValue(id, out string? name) ? LocalText.Of(name).Local : "";
+    public string CustomChannelName(Guid id)
+        => toSeq(_definition.Engine.RenderChannels.OfType<RenderChannel.Custom>()).Find(channel => channel.Id == id).Map(static channel => LocalText.Of(channel.Name).Local).IfNone("");
 
     // --- [CONTENT]
 

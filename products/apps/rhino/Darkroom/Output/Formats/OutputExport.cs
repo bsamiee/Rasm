@@ -6,6 +6,8 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Darkroom.Grading;
+using Darkroom.Output.Proofs;
+using Darkroom.Queue;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
@@ -69,6 +71,7 @@ internal sealed partial class ExportKind {
     public static readonly ExportKind Lut = new(nameof(Lut), static () => Under(static edit => edit.Lut), static edit => new OutputExport.Lut(edit.Lut));
     public static readonly ExportKind StMap = new(nameof(StMap), static () => [], static _ => new OutputExport.StMap());
     public static readonly ExportKind Legend = new(nameof(Legend), static () => Under(static edit => edit.Legend), static edit => new OutputExport.Legend(edit.Legend));
+    public static readonly ExportKind Proof = new(nameof(Proof), static () => [Property.Of(static (ExportEdit edit) => edit.Proof)], static edit => new OutputExport.Proof(edit.Proof));
 
     [UseDelegateFromConstructor]
     public partial Seq<Property<ExportEdit>> Settings();
@@ -80,7 +83,7 @@ internal sealed partial class ExportKind {
         => Property.Derived<T>().Map(property => property.Under(Property.Of(settings))).Strict();
 }
 
-internal sealed record ExportEdit(ExportKind Type, EffectLut Lut, LegendChoice Legend);
+internal sealed record ExportEdit(ExportKind Type, EffectLut Lut, LegendChoice Legend, ProofPaper Proof);
 
 internal closed record OutputExport {
     internal sealed record Lut(EffectLut Table) : OutputExport {
@@ -98,6 +101,7 @@ internal closed record OutputExport {
             };
     }
     internal sealed record Legend(LegendChoice Choice) : OutputExport;
+    internal sealed record Proof(ProofPaper Paper) : OutputExport;
 
     [Description("What the name of its file ends on")]
     internal NamePart Part
@@ -106,31 +110,55 @@ internal closed record OutputExport {
             StMap => NamePart.Create("lens"),
             Reference => NamePart.Create("light"),
             Legend => NamePart.Create("legend"),
+            Proof => NamePart.Create("proof"),
         };
 
     public Option<FileExtension> Extension
         => this switch {
             Lut { Table.Format.Extension: var extension } => FileExtension.From(extension).ToOption(),
             StMap or Reference => Some(OutputTarget.Exr.Suffix),
+            Proof => Some(FileExtension.Create(".pdf")),
             Legend => None,
         };
+
+    [Description("Whether it is written beside a frame of this camera and moment")]
+    internal bool Fits(CameraView camera, EffectChain stack, SequenceNumber moment)
+        => this switch {
+            StMap => HasLensMap(camera, stack),
+            Proof => moment == SequenceNumber.MinValue,
+            Lut or Reference or Legend => false,
+        };
+
+    internal long EstimatedBytes(Size extent)
+        => long.CreateSaturating((Int128)extent.Width * extent.Height * (this is Proof ? 3 : 4 * sizeof(float)));
 
     // --- [RUNS]
 
     public IO<Unit> Run(RhinoDoc doc)
         => EffectList.State<GradeEffect, EffectChain>(doc).Bind(stack => this switch {
             Legend { Choice: var choice } => Printed(doc, stack, choice),
-            Lut or StMap or Reference =>
-                from extension in IO.lift(Extension.ToFin(Fault.Of(FinishingReason.Missing, this)))
-                from document in IO.lift(() => doc.SavedFile).OnMainThread
-                from path in Prompt.Of(Wording.Write(LocalText.Culture, "Export.FilePrompt"),
-                    new FileRequest(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] }) {
-                        Default = document.Bind(path => new Stem.DocumentName().Of(Some(path)).ToOption().Map(stem => path.Folder[stem, extension].To())),
-                    }).Ask(doc)
-                from written in FilePublication.Write(path, stream => Encoded(doc, stack, stream, report: Some<Func<Seq<string>, IO<Unit>>>(
-                    static effects => IO.lift(() => RhinoApp.WriteLine(Wording.LutOmitted(effects, LocalText.Culture))).OnMainThread)), FileWriteMode.Overwrite)
+            Proof =>
+                from workspace in Workspace.Read(doc)
+                from entry in IO.lift(workspace.Chosen.ToFin(Fault.Of(FinishingReason.Missing, nameof(QueuedRender))))
+                from grade in IO.lift(entry.Stack(workspace.Looks, stack))
+                from newest in KeptFrames.At(entry.Id, 0)
+                from kept in IO.lift(newest.ToFin(Fault.Of(FinishingReason.Missing, entry.Label)))
+                from written in Saved(doc, stream => KeptFrames.Reading(doc, kept, KeptSize.Print, print =>
+                    Encoded(print, grade, stream, entry.Print, entry.Caption(workspace.Looks, workspace.ActiveLook, stack))))
                 select written,
+            Lut or StMap or Reference => Saved(doc, stream => Encoded(doc, stack, stream, report: Some<Func<Seq<string>, IO<Unit>>>(
+                static effects => IO.lift(() => RhinoApp.WriteLine(Wording.LutOmitted(effects, LocalText.Culture))).OnMainThread))),
         });
+
+    private IO<Unit> Saved(RhinoDoc doc, Func<Stream, IO<Unit>> encode)
+        => from extension in IO.lift(Extension.ToFin(Fault.Of(FinishingReason.Missing, this)))
+           from document in IO.lift(() => doc.SavedFile).OnMainThread
+           from path in Prompt.Of(Wording.Write(LocalText.Culture, "Export.FilePrompt"),
+               new FileRequest(new FileRules(FileChoice.Save) { Kinds = [(GetType().Name, [extension.To()])] }) {
+                   Default = document.Bind(path => new Stem.DocumentName().Of(Some(path)).ToOption().Map(stem => path.Folder[stem, extension].To())),
+               }).Ask(doc)
+           from written in FilePublication.Write(path, encode, FileWriteMode.Overwrite)
+           select written;
 
     // --- [ENCODING]
 
@@ -164,8 +192,14 @@ internal closed record OutputExport {
                 from frame in reference.Rendered(extent)
                 from written in Exr(doc, stream, frame, ExrChannels.Rgb, reference.Described)
                 select written,
-            Legend => IO.fail<Unit>(Fault.Of(FinishingReason.Missing, this)),
+            Legend or Proof => IO.fail<Unit>(Fault.Of(FinishingReason.Missing, this)),
         };
+
+    [Description("What goes beside a frame, from that frame. A caption heads a proof")]
+    internal IO<Unit> Encoded(RenderedView print, EffectChain stack, Stream stream, Option<PrintResolution> resolution, Seq<string> caption)
+        => this is Proof { Paper: var paper }
+            ? ProofSheet.Written(print, stack, stream, resolution, caption, paper)
+            : Encoded(print.Document, stack, stream, Some(print.Camera), window: print.Window);
 
     private static IO<Unit> Exr(RhinoDoc doc, Stream stream, PixelFrame pixels, ExrChannels channels, Func<FileMetadata, FileMetadata> described,
         Option<CameraView> camera = default)
@@ -224,7 +258,7 @@ internal closed record OutputExport {
     public static CommandDefinition Command { get; } = new("DarkroomExport", static run => {
         Property<ExportEdit> type = Property.Of(static (ExportEdit edit) => edit.Type);
         Preference<ExportEdit> stored = Preference.Of(SettingsNode.Of(run.Command), type.Cons(toSeq(ExportKind.Items).Bind(static kind => kind.Settings())),
-            new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice()));
+            new ExportEdit(ExportKind.Lut, Lut.Default.Table, new LegendChoice(), new ProofPaper()));
         return from held in stored.Read
                from chosen in (Prompt.Edit(Wording.Write(LocalText.Culture, "Export.Prompt"), held, static edit => edit) with {
                    Properties = edit => type.Cons(edit.Type.Settings()),

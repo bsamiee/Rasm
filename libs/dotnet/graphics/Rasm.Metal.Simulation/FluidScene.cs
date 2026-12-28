@@ -12,15 +12,15 @@ namespace Rasm.Metal.Simulation;
 // --- [MATTER]
 
 [Description("What fills a box at rest and stands outside its open sides, or what particles fly through")]
-public sealed record Medium : INamedValues<Medium> {
-    public static Medium Air { get; } = new();
+public sealed record AmbientFluid : INamedValues<AmbientFluid> {
+    public static AmbientFluid Air { get; } = new();
 
-    public static Medium Water { get; } = new() {
+    public static AmbientFluid Water { get; } = new() {
         Density = Density.FromKilogramsPerCubicMeter(998.2), Viscosity = KinematicViscosity.FromSquareMetersPerSecond(1.004e-6), Oxygen = 0f,
         Expansion = CoefficientOfThermalExpansion.FromPerKelvin(2.07e-4),
     };
 
-    public static Seq<(string Name, Medium Value)> NamedValues { get; } = [(nameof(Air), Air), (nameof(Water), Water)];
+    public static Seq<(string Name, AmbientFluid Value)> NamedValues { get; } = [(nameof(Air), Air), (nameof(Water), Water)];
 
     public UnitsNet.Temperature Temperature { get; init; } = UnitsNet.Temperature.FromKelvins(293.15);
 
@@ -108,7 +108,7 @@ public closed record FluidSupply(Matter Matter) {
         public static Total Burner(Power power, Fuel fuel) => new(Fuel: MassFlow.FromKilogramsPerSecond(power.Watts / fuel.Heat.Value.JoulesPerKilogram));
     }
 
-    internal (simulation_fluid_source Record, Seq<FieldPart.Following> Follows) Stated(simulation_fluid_source source, Medium medium) {
+    internal (simulation_fluid_source Record, Seq<FieldPart.Following> Follows) Stated(simulation_fluid_source source, AmbientFluid medium) {
         Frequency whole = Frequency.FromPerSecond(1);
         (MatterRates paced, simulation_supply supply, UnitsNet.Temperature otherwise) = this switch {
             Toward { Rates: var rates } => (rates, simulation_supply.toward, medium.Temperature),
@@ -145,7 +145,7 @@ public sealed record FluidSource(SimulationShape Shape) {
     [Description("Omit for a source that never stops")]
     public Option<NodaTime.Duration> End { get; init; }
 
-    internal (simulation_fluid_source Record, Seq<FieldPart.Following> Follows) Stated(Medium medium) {
+    internal (simulation_fluid_source Record, Seq<FieldPart.Following> Follows) Stated(AmbientFluid medium) {
         StatedNumber velocity = Velocity.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.velocity), 3u, static way => new(way, 0f));
         StatedNumber push = Push.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.push), 1u, static rate => new((float)rate.PerSecond));
         StatedNumber force = Force.Stated<simulation_fluid_source>(nameof(simulation_fluid_source.force), 3u, static held => new(held, 0f));
@@ -163,7 +163,7 @@ public sealed record FluidSource(SimulationShape Shape) {
 
 [Description("Smoke, fire, wind or ink in water: what fills the box, what flows into it and what stands in the way")]
 public sealed record FluidScene {
-    public Medium Medium { get; init; } = Medium.Air;
+    public AmbientFluid Medium { get; init; } = AmbientFluid.Air;
 
     [Description("Travel of the medium outside open sides, in meters a second. The velocity of a weather's wind at the height of a chimney gives the wind of that weather")]
     public Vector3 Wind { get; init; }

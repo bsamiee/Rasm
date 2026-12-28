@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Darkroom.Looks;
 using Darkroom.Output;
+using Darkroom.Output.Formats;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
@@ -80,7 +81,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
         => from open in IO.lift(() => Fault.Unless(!doc.IsClosing, RhinoReason.Exited, doc.RuntimeSerialNumber)).OnMainThread
            from current in LookLibrary.ReadWithGrade(doc)
            let grade = current.Grade
-           let framed = !set.Output.Targets.IsEmpty || set.Output.ExportStMap
+           let framed = !set.Output.Targets.IsEmpty || !set.Output.Beside.IsEmpty
            from targeted in IO.lift(Fault.Unless(!set.Output.Delivers || framed || set.Output.ExportLut, FinishingReason.Unplanned, nameof(OutputCapture.Targets)))
            from naming in !set.Output.Delivers || !framed ? IO.pure(Option<Func<QueuedRender, Fin<FileOutput>>>.None) :
                set.Output.Scoped(doc, current.Looks, grade.ActiveLook, grade.Stack, set.Date, set.Document).Map(static names => Some(names.Name))
@@ -95,7 +96,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
            from planned in Reviewed(doc, views.Map(row => (row.Entry, row.Index,
                from resolved in IO.lift(graded[row.Look])
                from placed in IO.lift(naming.Traverse(name => name(row.Entry)).As())
-               from job in Opened(doc, settings.PreviewSide, row.Entry, resolved.Grade, resolved.Frozen, set.Output, placed, retention)
+               from job in Opened(doc, settings.PreviewSide, row.Entry, resolved.Grade, resolved.Frozen, set.Output, placed, row.Entry.Caption(current.Looks, grade.ActiveLook, grade.Stack), retention)
                select new PlannedView(row.Index, row.Entry, resolved.Grade, resolved.Frozen, job))))
            select new QueuePlan(doc, planned.Ready, Conversions.Present(set.Output.Delivers, set.Output.Output).ToSeq(), planned.Refused);
 
@@ -112,7 +113,8 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
             || error.Only(RhinoReason.Exited) || error.HasException<ObjectDisposedException>() || error.HasException<OutOfMemoryException>()),
             error => IO.pure(fallback(error)));
 
-    private static IO<JobPlan> Opened(RhinoDoc doc, int side, QueuedRender entry, EffectChain stack, EncodedBytes frozen, OutputCapture output, Option<FileOutput> placed, Retention? retention)
+    private static IO<JobPlan> Opened(RhinoDoc doc, int side, QueuedRender entry, EffectChain stack, EncodedBytes frozen, OutputCapture output, Option<FileOutput> placed,
+        Seq<string> caption, Retention? retention)
         => from frames in IO.lift(Fault.Unless(entry.Frames > 0, RhinoReason.OutOfRange, entry.Frames))
            from job in entry.JobFor(doc)
            from moments in entry.Moments(doc, job.Camera)
@@ -126,7 +128,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
            let shot = fun((KeptGeneration kept) => entry.Series.Filter(_ => retention is not null).Match(
                Some: series => moments.MapM(Environment.ProcessorCount, found).Bind(rendered => KeptFrames.Shot(series, rendered.Somes())).Map(Some),
                None: () => KeptFrames.Shot(doc, kept)))
-           let files = fun((RenderedView print, KeptGeneration kept) => placed.IsSome ? IO.lift(output.Files(print with { Shot = shot(kept) }, stack, entry.Print)) : IO.pure(Seq<StagedFile>()))
+           let files = fun((RenderedView print, KeptGeneration kept) => placed.IsSome ? IO.lift(output.Files(print with { Shot = shot(kept) }, stack, entry.Print, caption, kept.Moment)) : IO.pure(Seq<StagedFile>()))
            select new JobPlan(job with { Closes = job.Region.IsNone || job.Output is not RegionOutput.Viewport }, placed, (moment, view) =>
                from tried in attempt(moment)
                from kept in KeptFrames.Capture(view, entry.Id, moment.Position, side, stack, Optional(retention).Map(static held => held.Stamp), tried)
@@ -155,7 +157,8 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedView> en
            let refused = measured.Choose(held => held.Result.Match(Left: Some, Right: static _ => Option<RenderFinding>.None))
            let sizes = measured.Bind(held => held.Result.ToOption().IfNone([]).Map(row => (row.Extent, row.Count, held.Row.Grade)))
            let delivery = !set.Output.Delivers ? (Int128)0 : sizes.Fold((Int128)0, (bytes, view) => bytes + (Int128)view.Count * set.Output.Targets.Fold((Int128)0,
-                   (sum, target) => sum + target.EstimatedBytes(view.Extent, view.Grade, Some(GradedFrame.CaptureChannels))))
+                   (sum, target) => sum + target.EstimatedBytes(view.Extent, view.Grade, Some(GradedFrame.CaptureChannels)))
+               + set.Output.Proof.Map(paper => new OutputExport.Proof(paper).EstimatedBytes(new System.Drawing.Size(view.Extent.Width, view.Extent.Height))).IfNone(0L))
            let kept = sizes.Fold((Int128)0, (bytes, view) => {
                PixelExtent proxy = view.Extent.Fitted(bound);
                return bytes + ((Int128)Pixels(view.Extent) + (proxy == view.Extent ? 0L : Pixels(proxy))) * view.Count * GradedFrame.BytesPerPixel;
