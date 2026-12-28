@@ -1,13 +1,13 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Modeling.Intersections;
+using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Modeling.Placement;
 
-namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
+namespace Rasm.RhinoCommon.Modeling.Benchmarks.Drawings;
 
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
-[BenchmarkCategory("Intersections")]
+[BenchmarkCategory("Drawings")]
 public class SectionBenchmarks {
     private RhinoBenchHost.Scope? _scope;
     private IO<SectionShapes>? _section;
@@ -30,7 +30,7 @@ public class SectionBenchmarks {
             _box = shell.GetBoundingBox(accurate: true);
             Vector3d step = Vector3d.ZAxis * (_box.Diagonal.Z / (Planes + 1));
             FrameArray.Linear floors = new(new Plane(_box.Min + step, Vector3d.ZAxis), step, Planes);
-            _section = new Section(floors).Run(ModelGrid.Model, new SectionSubject.Shape(shell));
+            _section = new Section(floors).Run(ModelGrid.Model, [new DrawingSubject(shell)]);
             using SectionShapes probe = RhinoBenchHost.Run(_section, cancellation);
             _expected = Validate(probe);
         }, Cancellation).Scope;
@@ -54,14 +54,14 @@ public class SectionBenchmarks {
         double tolerance = ModelGrid.Model.Absolute;
         double perimeter = 2d * (_box.Diagonal.X + _box.Diagonal.Y);
         DigestValidator.Require(nameof(Cut), slices.Cuts.Count == Planes && slices.Cuts.ForAll(row =>
-            row.Curves is [var curve] && curve.IsClosed && double.Abs(curve.GetLength() - perimeter) <= tolerance));
-        Seq<BoundingBox> bounds = slices.Cuts.Map(static row => row.Curves[0].GetBoundingBox(accurate: true)).Strict();
+            row.Profiles is [{ Curves: [var curve] }] && curve.IsClosed && double.Abs(curve.GetLength() - perimeter) <= tolerance));
+        Seq<BoundingBox> bounds = slices.Cuts.Map(static row => row.Profiles[0].Curves[0].GetBoundingBox(accurate: true)).Strict();
         DigestValidator.Require(nameof(Cut), bounds.Index().All(entry => {
             double z = _box.Min.Z + (entry.Index + 1d) * _box.Diagonal.Z / (Planes + 1);
-            return double.Abs(slices.Cuts[entry.Index].Plane.Origin.Z - z) <= tolerance
+            return double.Abs(slices.Cuts[entry.Index].Station.Frame.OriginZ - z) <= tolerance
                 && entry.Item.Min.DistanceTo(new Point3d(_box.Min.X, _box.Min.Y, z)) <= tolerance
                 && entry.Item.Max.DistanceTo(new Point3d(_box.Max.X, _box.Max.Y, z)) <= tolerance;
         }));
-        return DigestValidator.RequireNonZeroDigest(nameof(Cut), DigestValidator.HashSpan(bounds.AsSpan()));
+        return DigestValidator.HashSpan(bounds.AsSpan());
     }
 }

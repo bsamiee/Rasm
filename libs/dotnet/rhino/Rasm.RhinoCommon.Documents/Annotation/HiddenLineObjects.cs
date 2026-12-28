@@ -12,40 +12,11 @@ namespace Rasm.RhinoCommon.Documents.Annotation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public closed record ClipSource {
-    public sealed record ByIndex(int Index) : ClipSource;
+public sealed record DrawnCurve(Curve Curve, Option<LineRole> Role) {
+    public Option<StrokeStyle> Stroke { get; init; }
 
-    public sealed record ByPlane(ClippingPlaneObject Clipper) : ClipSource;
+    public Option<(RhinoObject Source, ClippingPlaneObject Clipper)> Section { get; init; }
 }
-
-public sealed record HiddenPoint(Point3d Location, HiddenLineDrawingPoint.Visibility Visibility, Option<int> Subject, ComponentIndex Component, Option<int> Clip) {
-    public Option<int> RawClip { get; init; }
-
-    public Option<LineRole> Role
-        => Visibility switch {
-            HiddenLineDrawingPoint.Visibility.Visible => LineRole.Outline,
-            HiddenLineDrawingPoint.Visibility.Hidden => LineRole.Hidden,
-            _ => None,
-        };
-}
-
-public sealed record HiddenLine(
-    HiddenLineDrawingSegment.Visibility Visibility, SilhouetteType Kind, Option<int> Subject, ComponentIndex Component, Option<int> Clip, bool SceneSilhouette,
-    Seq<HiddenLineDrawingSegment.SideFill> Sides) {
-    public Option<ClipSource> ClipSource { get; init; }
-
-    public Option<LineRole> Role
-        => (Visibility, Kind) switch {
-            (HiddenLineDrawingSegment.Visibility.Visible, var kind) when kind.HasFlag(SilhouetteType.SectionCut) => LineRole.Cut,
-            (HiddenLineDrawingSegment.Visibility.Visible, var kind)
-                when (kind & (SilhouetteType.Tangent | SilhouetteType.TangentProjects | SilhouetteType.NonSilhouetteTangent)) is not SilhouetteType.None => LineRole.Tangent,
-            (HiddenLineDrawingSegment.Visibility.Visible, _) => LineRole.Outline,
-            (HiddenLineDrawingSegment.Visibility.Hidden, _) => LineRole.Hidden,
-            _ => None,
-        };
-}
-
-public sealed record HiddenLineDrawOptions(Seq<HiddenPoint> Points = default, Option<StrokeStyle> SceneSilhouetteStroke = default);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -54,73 +25,46 @@ public static class HiddenLineObjects {
     // --- [DRAWING]
 
     public static IO<Seq<Guid>> Draw(
-        RhinoDoc doc, Seq<(Curve Curve, HiddenLine Line)> lines, LineGroup lineGroup, Transform placement, ObjectAttributes attributes,
-        Seq<RhinoObject> subjects = default, Seq<ClippingPlaneObject> clippers = default, Option<Guid> viewport = default)
-        => Draw(doc, lines, lineGroup, placement, attributes, new HiddenLineDrawOptions(), subjects, clippers, viewport);
-
-    public static IO<Seq<Guid>> Draw(
-        RhinoDoc doc, Seq<(Curve Curve, HiddenLine Line)> lines, LineGroup lineGroup, Transform placement, ObjectAttributes attributes, HiddenLineDrawOptions options,
-        Seq<RhinoObject> subjects = default, Seq<ClippingPlaneObject> clippers = default, Option<Guid> viewport = default)
+        RhinoDoc doc, Seq<DrawnCurve> curves, LineGroup lineGroup, Transform placement, ObjectAttributes attributes,
+        Seq<(Point3d At, LineRole Role)> points = default, Option<Guid> viewport = default)
         => Commits.Commit(doc, nameof(Draw),
             (from valid in IO.lift(Fault.Unless(placement.IsValid, RhinoReason.Invalid, placement))
-             let viewportId = viewport.IfNone(attributes.ViewportId)
-             let visiblePoints = options.Points.Choose(point => point.Role.Map(role => (Point: point, Role: role))).Strict()
-             let strokes = lines.Choose(item => item.Line.Role.Map(role => (item.Curve, item.Line, Role: role))).Strict()
-             let cutEntries = lines.Choose(item =>
-                 from subject in item.Line.Subject
-                 where item.Line.Visibility is HiddenLineDrawingSegment.Visibility.Visible or HiddenLineDrawingSegment.Visibility.Duplicate
-                     && item.Line.Kind.HasFlag(SilhouetteType.SectionCut)
-                 from source in subjects.At(subject)
-                 from clipper in ResolveClipper(item.Line, clippers)
-                 select (Source: source, Clipper: clipper, item.Curve)).Strict()
-             let cutGroups = toSeq(cutEntries.GroupBy(static cut => (cut.Source, cut.Clipper), static cut => cut.Curve)).Strict()
-             let roles = (strokes.Map(static item => item.Role) + visiblePoints.Map(static item => item.Role) + (cutGroups.IsEmpty ? Seq<LineRole>() : Seq(LineRole.Cut))).Distinct().Strict()
-             from styles in roles.MapM(role => Styled(doc, lineGroup.Stroke(role), attributes).Map(style => (role, style)))
-             let byRole = toHashMap(styles)
-             from silhouetteStyle in options.SceneSilhouetteStroke.Traverse(stroke => Styled(doc, stroke, attributes)).As()
-             from sectionPairs in cutGroups.MapM(cut =>
-                 use(Calls.Of(() => cut.Key.Source.Attributes.ComputedSectionStyle(doc, cut.Key.Clipper.Attributes, computeColors: true, viewportId)))
-                     .Map(style => (cut.Key, Style: style, Curves: toSeq(cut).Strict())))
-             let sectionStyles = toHashMap(sectionPairs.Map(static pair => (pair.Key, pair.Style)))
-             from boundaryStyles in sectionPairs.MapM(pair => BoundaryAttributes(pair.Style, byRole[LineRole.Cut]).Map(dress => (pair.Key, Dress: dress)))
-             let boundaryByCut = toHashMap(boundaryStyles)
-             let needsSolid = sectionPairs.Exists(static pair => Conversions.Present(pair.Style.HatchIndex).IsNone && pair.Style.BackgroundFillMode is SectionBackgroundFillMode.SolidColor)
+             let drawn = curves.Choose(curve => curve.Role.Map(role => (curve.Curve, curve.Section, Stroke: curve.Stroke.IfNone(() => lineGroup.Stroke(role))))).Strict()
+             let cuts = toSeq(curves.Choose(static curve => curve.Section.Map(section => (Section: section, curve.Curve)))
+                 .GroupBy(static cut => cut.Section, static cut => cut.Curve)).Strict()
+             let cutStroke = lineGroup.Stroke(LineRole.Cut)
+             let strokes = (drawn.Map(static curve => curve.Stroke) + points.Map(point => lineGroup.Stroke(point.Role))
+                 + (cuts.IsEmpty ? Seq<StrokeStyle>() : Seq(cutStroke))).Distinct().Strict()
+             from styles in strokes.MapM(stroke => Styled(doc, stroke, attributes).Map(style => (stroke, style)))
+             let byStroke = toHashMap(styles)
+             from sections in cuts.MapM(cut =>
+                 from style in use(Calls.Of(() => cut.Key.Source.Attributes.ComputedSectionStyle(
+                     doc, cut.Key.Clipper.Attributes, computeColors: true, viewport.IfNone(attributes.ViewportId))))
+                 from boundary in BoundaryAttributes(style, byStroke[cutStroke])
+                 select (cut.Key, Style: style, Boundary: boundary, Curves: toSeq(cut).Strict()))
+             let bySection = toHashMap(sections.Map(static cut => (cut.Key, (cut.Style, cut.Boundary))))
+             let needsSolid = sections.Exists(static cut => Conversions.Present(cut.Style.HatchIndex).IsNone && cut.Style.BackgroundFillMode is SectionBackgroundFillMode.SolidColor)
              from solidPattern in needsSolid
                  ? use(static () => HatchPattern.Defaults.Solid).Bind(basic => HatchPatterns.FromDefaults(doc, basic.Name)).Bracket().Map(static index => Some(index))
                  : IO.pure(Option<int>.None)
-             from curves in strokes.Choose(item => {
-                 Option<(RhinoObject Source, ClippingPlaneObject Clipper)> cutKey =
-                     item.Role == LineRole.Cut
-                         ? item.Line.Subject.Bind(index => subjects.At(index)).Bind(source => ResolveClipper(item.Line, clippers).Map(clipper => (source, clipper)))
-                         : None;
-                 Option<SectionStyle> section = cutKey.Bind(sectionStyles.Find);
-                 return section.Exists(static style => !style.BoundaryVisible)
-                     ? Option<(Curve Curve, ObjectAttributes Dress)>.None
-                     : Some((item.Curve, Dress: cutKey.Bind(boundaryByCut.Find)
-                         .IfNone(() => item.Line.SceneSilhouette ? silhouetteStyle.IfNone(() => byRole[item.Role]) : byRole[item.Role])));
-             }).Strict().MapM(item => Scopes.Retained(item.Curve, EditStage.Geometry<Curve>().Apply(item.Curve, [Step.Transformed<Curve>(placement)]))
-                 .Map(curve => new GeometryPair(curve, Some(item.Dress))))
-             from fills in sectionPairs.IsEmpty
+             from lines in drawn.Choose(curve => curve.Section.Bind(bySection.Find).Match(
+                     Some: static section => Conversions.Present(section.Style.BoundaryVisible, section.Boundary),
+                     None: () => Some(byStroke[curve.Stroke])).Map(dress => (curve.Curve, Dress: dress)))
+                 .Strict().MapM(item => Scopes.Retained(item.Curve, EditStage.Geometry<Curve>().Apply(item.Curve, [Step.Transformed<Curve>(placement)]))
+                     .Map(curve => new GeometryPair(curve, Some(item.Dress))))
+             from fills in sections.IsEmpty
                  ? IO.pure(Seq<Seq<GeometryPair>>())
-                 : Tolerances.Read(doc).Bind(tolerances => sectionPairs.MapM(pair =>
-                     Sectioned(pair.Style, solidPattern, pair.Curves, tolerances.Absolute, placement, attributes)))
-             from points in visiblePoints.MapM(item => use(() => new Point(placement * item.Point.Location))
-                 .Map(point => new GeometryPair(point, Some(byRole[item.Role]))))
-             from ids in ObjectEdits.Add(doc, curves + fills.Flatten() + points)
+                 : Tolerances.Read(doc).Bind(tolerances => sections.MapM(cut =>
+                     Sectioned(cut.Style, solidPattern, cut.Curves, tolerances.Absolute, placement, attributes)))
+             from marks in points.MapM(item => use(() => new Point(placement * item.At))
+                 .Map(point => new GeometryPair(point, Some(byStroke[lineGroup.Stroke(item.Role)]))))
+             from ids in ObjectEdits.Add(doc, lines + fills.Flatten() + marks)
              select ids).Bracket(),
             new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
-    private static Option<ClippingPlaneObject> ResolveClipper(HiddenLine line, Seq<ClippingPlaneObject> clippers)
-        => line.ClipSource.Match(
-            Some: source => source switch {
-                ClipSource.ByPlane plane => Some(plane.Clipper),
-                ClipSource.ByIndex indexed => clippers.At(indexed.Index),
-            },
-            None: () => line.Clip.Bind(index => clippers.At(index)));
-
     private static IO<ObjectAttributes> Styled(RhinoDoc doc, StrokeStyle style, ObjectAttributes attributes)
         => from held in use(attributes.Duplicate)
-           from linetype in (style.IsContinuous ? (LinetypeRef)BuiltInLinetype.Continuous : new ComponentRef<Linetype>.ByName(Linetypes.Name(style))).Resolve(doc)
+           from linetype in (style.IsContinuous ? (LinetypeRef)BuiltInLinetype.Continuous : new ComponentRef<Linetype>(Linetypes.Name(style))).Resolve(doc)
            from styled in IO.lift(() => {
                (held.LinetypeSource, held.LinetypeIndex, held.PlotWeightSource, held.PlotWeight) =
                    (ObjectLinetypeSource.LinetypeFromObject, linetype, ObjectPlotWeightSource.PlotWeightFromObject, PlotWeight.Of(style.Width).ToHost());

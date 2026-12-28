@@ -118,6 +118,7 @@ Each case names the production change that turns it red and the metric that show
 - `MeshClashes`: every item pair tests in place of the RTree-pruned pairs (`wall_ns`)
 - `Search` `Box`: rTree builds per region in place of once (`wall_ns`, `alloc_bytes`)
 - `Section` `Cut`: `PlaneIntersectionCache` builds per plane (`wall_ns`)
+- `HiddenLines` `Updated`: every brick draws again in place of the moved one and those it overlaps (`wall_ns`)
 - `ImplicitMesh` `Isosurface`: finite differences replace `DScalar3` gradients (`wall_ns`)
 - `MeshField` `Levels`: level lookup scans every cut in place of the `Above` binary search (`wall_ns`)
 - `AnalyticCurve`: separate `Sin` and `Cos` replace `SinCos` (`wall_ns`)

@@ -27,7 +27,7 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
     public IO<Shapes<Curve>> Curves(Conditions conditions, Seq<Curve> sheet)
         => Operations.Detached(Seq(Source), held =>
             (from tolerances in IO.lift(Tolerances.Validated(conditions.Tolerances.Absolute / Unit, conditions.Tolerances.Relative, conditions.Tolerances.Angle))
-             from cut in Scopes.Acquired(new Projection.OnMeshes([Flat], Vector3d.ZAxis).Run(tolerances, sheet))
+             from cut in Scopes.Acquired(new Projection(Seq(Flat)) { Along = Vector3d.ZAxis }.Run(tolerances, sheet))
              from lines in IO.lift(() => Calls.Each(cut.Values, (curve, index) =>
                  Fault.Unless(curve.TryGetPolyline(out Polyline line), RhinoReason.Mismatched, curve.ObjectType, index).Bind(_ => Calls.Each(toSeq(line), (point, _) =>
                      On(held[0], new Point2d(point.X, point.Y), conditions.Tolerances.Absolute).ToFin(Fault.Of(RhinoReason.Missing, point, index))))))
