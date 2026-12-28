@@ -1,4 +1,5 @@
 public import EffectsLayout
+internal import Encoding
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -8,15 +9,15 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct GroundCover: Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct GroundCover: Sendable {
     @Init(label: "_") public var plants: [effect_ground_plant] = [.meadow]
     @Init(label: "over") public var cover: effect_ground_cover = .meadow
     @Init(label: "in") public var storm: Storm
     public var snow: effect_ground_snow = .fresh
     public var light: effect_ground_light
-    public var terrain: (any MTLTexture)? = nil
-    public var density: (any MTLTexture)? = nil
-    public var sunlight: (any MTLTexture)? = nil
+    public var terrain: FieldPicture? = nil
+    public var density: FieldPicture? = nil
+    public var sunlight: FieldPicture? = nil
 
     public func plan(over picture: any MTLTexture, depth: any MTLTexture, from camera: Camera, at time: Double) throws(RenderingError) -> Pass.Plan {
         let (clip, eye) = try placed(camera, over: picture)
@@ -25,10 +26,11 @@ internal import simd
             case .forward: .less_equal
             case .reversed: .greater_equal
             }
-        let fields: [effect_ground_cover_role: (any MTLTexture)?] = [.depth: depth, .terrain: terrain, .density: density, .sunlight: sunlight]
+        let stated: [effect_ground_cover_role: FieldPicture?] = [.depth: .texture(depth), .terrain: terrain, .density: density, .sunlight: sunlight]
+        let fields = try stated.compactMapValues(\.self).mapValues { stated throws(RenderingError) in try stated.holding(.data).texture(on: picture.device) }
         let weather = storm.record()
         return Pass.Plan(
-            size: SIMD2(picture.width, picture.height), reading: fields.mapValues { image in image.map { image in .texture(image) } }, writing: [.picture: .texture(picture)],
+            size: SIMD2(picture.width, picture.height), reading: fields.mapValues { image in .texture(image) }, writing: [.picture: .texture(picture)],
             library: .bundle(EffectLibrary.bundle)
         ) { [plants, cover, snow, light] request, storage, bytes, refusal in
             plants.withUnsafeBufferPointer { plants in

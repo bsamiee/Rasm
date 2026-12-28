@@ -94,8 +94,13 @@ extension MaterialSurface: Equatable {
     @unsafe private static func rig(_ lamps: [SceneLamp], in surroundings: Surroundings, library: MaterialLibrary, arena: RecordArena) throws(RenderingError) -> UnsafePointer<material_light_rig>? {
         let emitters = lamps.compactMap(\.emitter)
         let places = lamps.reductions(0) { place, lamp in place + (lamp.emitter == nil ? 0 : 1) }
-        func handle(_ image: (any MTLTexture)?) throws(RenderingError) -> metal_filtered_texture {
-            try metal_filtered_texture(handle: image.map { image throws(RenderingError) in try unsafe UInt64(UInt(bitPattern: library.opaque(image))) } ?? 0)
+        func handle(_ picture: FieldPicture?) throws(RenderingError) -> metal_filtered_texture {
+            let handle = try picture.map { picture throws(RenderingError) in
+                let texture = try picture.texture(on: library.device)
+                arena.keep(texture)
+                return try unsafe UInt64(UInt(bitPattern: library.opaque(texture)))
+            }
+            return metal_filtered_texture(handle: handle ?? 0)
         }
         let masks = try surroundings.masks.map { mask throws(RenderingError) in
             var record = mask.record
@@ -105,7 +110,7 @@ extension MaterialSurface: Equatable {
         let records = try zip(lamps, places).map { entry throws(RenderingError) in
             let (lamp, place) = entry
             var record = lamp.record
-            (record.picture, record.profile) = (try handle(lamp.picture), try handle(lamp.profile))
+            (record.picture, record.profile) = (try handle(lamp.picture), try handle(lamp.profile?.holding(.data)))
             record.emitter = lamp.emitter == nil ? 0 : UInt32(place + 1)
             return record
         }

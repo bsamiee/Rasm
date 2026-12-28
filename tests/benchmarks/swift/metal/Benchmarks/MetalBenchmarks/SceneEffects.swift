@@ -78,7 +78,8 @@ extension Workload {
             var field = effect_ground_cover.meadow
             (field.corner, field.area, field.density, field.distance) = (SIMD2(-4, -8), SIMD2(8, 8), 400, 12)
             let cover = GroundCover(
-                [.meadow, .reed], over: field, in: Storm(.shower), light: light, terrain: try await stage.waves(SIMD2(256, 256)), density: try await stage.waves(SIMD2(256, 256), from: 0.7))
+                [.meadow, .reed], over: field, in: Storm(.shower), light: light, terrain: .texture(try await stage.waves(SIMD2(256, 256))),
+                density: .texture(try await stage.waves(SIMD2(256, 256), from: 0.7)))
             let depth = try stage.device.texture(.depth32Float, stage.size.x, stage.size.y, usage: .renderTarget, storage: .private)
             let attachments = MTL4RenderPassDescriptor.color(stage.output, load: .clear)
             (attachments.depthAttachment.texture, attachments.depthAttachment.loadAction, attachments.depthAttachment.storeAction) = (depth, .clear, .store)

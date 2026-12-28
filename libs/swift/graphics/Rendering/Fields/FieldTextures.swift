@@ -53,6 +53,15 @@ extension FieldPicture {
         }
     }
 
+    package func texture(on device: (any MTLDevice)?) throws(RenderingError) -> any MTLTexture {
+        try RenderingError.require(part == nil, .region)
+        switch (source, device) {
+        case (.texture(let texture), nil): return texture
+        case (_, let device?): return try texture(on: device) { _ throws(RenderingError) in throw .unmet(.requiredInput) }
+        case (.content, nil), (.file, nil), (.image, nil), (.made, nil): throw .unmet(.requiredInput)
+        }
+    }
+
     package func opened() throws(RenderingError) -> CGImage? {
         let whole: CGImage? =
             switch source {

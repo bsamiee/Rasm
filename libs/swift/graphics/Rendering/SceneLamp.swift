@@ -1,17 +1,17 @@
+internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
 public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public, optionalsDefaultNil: true) public struct SceneLamp: Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct SceneLamp: Equatable, Sendable {
     @Init(label: "_") public var record: metal_light
-    public var picture: (any MTLTexture)?
-    public var profile: (any MTLTexture)?
-    public var emitter: lamp_emitter?
+    public var picture: FieldPicture? = nil
+    public var profile: FieldPicture? = nil
+    public var emitter: lamp_emitter? = nil
 }
 
-@MemberwiseInit(.public, optionalsDefaultNil: true) public struct LightMask: Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct LightMask: Equatable, Sendable {
     @Init(label: "_") public var record: light_mask
-    public var picture: (any MTLTexture)?
+    public var picture: FieldPicture? = nil
 }
