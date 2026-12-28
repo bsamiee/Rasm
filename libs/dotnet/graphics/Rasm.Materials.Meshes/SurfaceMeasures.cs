@@ -123,7 +123,7 @@ internal sealed record MeasuredPlace(
             select Seq(Plane(property, plane(read), value => new Vector4(sign * value)))).Bracket();
 
     internal IO<MeshWater> Water()
-        => Drainage.Match(Some: IO.pure, None: () => use(Scene.Drainage(Asked.Rain with { Up = Asked.Up }))).Bind(Texels.Water).Bracket();
+        => Drainage.Match(Some: IO.pure, None: () => use(Scene.Drainage(Asked.Rain with { Up = Asked.Up }))).Bind(drainage => Texels.Water(drainage)).Bracket();
 }
 
 [SmartEnum]
