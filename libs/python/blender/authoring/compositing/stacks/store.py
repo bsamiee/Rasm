@@ -180,7 +180,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
             node = nodes.get(layer.node)
             match layer.source:
                 case NodeSource(node=identifier) as source if node is not None and node.bl_idname == identifier:
-                    found: Outcome[Source] = node_settings(source, node)
+                    found: Outcome[Source] = node_settings(source, node, self.scene)
                 case NestedStack(name=name) if node is not None and node in nested:
                     shown = next((held.owner.name for held in SceneStacks(self.effects).entries() if held.owner.node_group == nested[node].owner.node_tree), name)
                     found = nested[node].read().map(lambda held: NestedStack(name=shown, stack=held))
@@ -540,11 +540,13 @@ class SceneStacks(msgspec.Struct, frozen=True, dict=True):
 def source_members(effects: SceneEffects, source: Source, node: bpy.types.Node | None, scope: ExitStack | None, /) -> Outcome[dict[str, Value]]:
     """Returns what a source states of its node, the data-blocks it names found or loaded, or those the node has."""
     match source:
-        case NodeSource(picture=PictureFile() as picture):
+        case NodeSource(picture=picture):
+            scene = {"scene": IdName.of(effects.scene)} if source.own_scene else {}
+            members: dict[str, Value] = {**source.settings, **scene, **dict(source.colors)}
+            if picture is None:
+                return Ok(members)
             shown = None if node is None else struct_at(node, "image", bpy.types.Image).to_optional()
-            return (load_image(picture.path, picture.settings, scope=scope) if shown is None else Ok(shown)).map(lambda image: {"image": IdName.of(image), **source.settings, **dict(source.colors)})
-        case NodeSource():
-            return Ok({**source.settings, **dict(source.colors)})
+            return (load_image(picture.path, picture.settings, scope=scope) if shown is None else Ok(shown)).map(lambda image: {"image": IdName.of(image), **members})
         case NestedStack(name=name):
             shown = None if node is None else group_tree(node).to_optional()
             return (SceneStacks(effects).find(name).bind(lambda held: held.group) if shown is None else Ok(shown)).map(lambda tree: {"node_tree": IdName.of(tree)})
@@ -552,14 +554,15 @@ def source_members(effects: SceneEffects, source: Source, node: bpy.types.Node |
             return Ok({})
 
 
-def node_settings(source: NodeSource, node: bpy.types.Node, /) -> Outcome[NodeSource]:
+def node_settings(source: NodeSource, node: bpy.types.Node, scene: bpy.types.Scene, /) -> Outcome[NodeSource]:
     """Reads the settings of a source node, the values it takes in no link, and the file of its image. An image packed, generated or painted on has no such file, and goes by its name among the settings."""
     image = struct_at(node, "image", bpy.types.Image).filter(
         lambda held: bool(held.filepath) and (held.source in {"SEQUENCE", "MOVIE"} or (held.source in {"FILE", "TILED"} and not (held.packed_files or held.is_dirty)))
     )
     picture = image.map(lambda held: PictureFile(path=bpy.path.abspath(held.filepath, library=held.library) if held.library else held.filepath, settings=ImageSettings.of(held))).to_optional()
     common, sides = bpy.types.Node.bl_rna.properties, ("inputs", "outputs") if isinstance(node, VALUED) else ("inputs",)
-    own = Descriptor.saved(node, lambda prop: prop.identifier not in common and (picture is None or prop.identifier != "image"))
+    own_scene = struct_at(node, "scene", bpy.types.Scene).to_optional() == scene
+    own = Descriptor.saved(node, lambda prop: prop.identifier not in common and (picture is None or prop.identifier != "image") and (not own_scene or prop.identifier != "scene"))
     sockets = {f"{side}[{index}].default_value": socket for side in sides for index, socket in enumerate(getattr(node, side)) if socket.enabled and not socket.is_linked}
     live = {
         path: value
@@ -573,7 +576,7 @@ def node_settings(source: NodeSource, node: bpy.types.Node, /) -> Outcome[NodeSo
     values = {path: snapshot_value(value) for path, value in live.items() if path not in colored}
     colors = accumulated(converted_value(tuple[float, float, float, float], node, live[path]).map(lambda color, path=path: (path, color)) for path in colored)
     return combined(Snapshot.capture(node, own), colors).map(
-        lambda members, held: msgspec.structs.replace(source, settings={**members.values, **values}, socket_blocks=blocks, colors=held, picture=picture)
+        lambda members, held: msgspec.structs.replace(source, settings={**members.values, **values}, socket_blocks=blocks, colors=held, picture=picture, own_scene=own_scene)
     )
 
 
@@ -582,7 +585,7 @@ def settled_source(effects: SceneEffects, source: NodeSource, /) -> Outcome[Node
     with bpy.context.temp_override(scene=effects.scene), ExitStack() as scratch:
         group = remove_on_exit(scratch, bpy.data.node_groups.remove, new_group(bpy.types.CompositorNodeTree, source.node))
         node = combined(group, bpy_type(bpy.types.Node, source.node)).bind(new_node)
-        return combined(node, source_members(effects, source, None, scratch)).bind(lambda held, members: write(held, members).bind(lambda _: node_settings(source, held)))
+        return combined(node, source_members(effects, source, None, scratch)).bind(lambda held, members: write(held, members).bind(lambda _: node_settings(source, held, effects.scene)))
 
 
 def copy_group(source: bpy.types.NodeTree, target: bpy.types.NodeTree, old: Identifier, new: Identifier, namespace: str, /, *, scope: ExitStack) -> Outcome[bool]:

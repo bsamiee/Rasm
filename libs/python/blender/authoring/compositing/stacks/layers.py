@@ -62,6 +62,7 @@ class NodeSource(Case, frozen=True, kw_only=True, omit_defaults=True):
 
     `settings` holds members of the node by data path and `colors` those that are scene colors. A setting left out is Blender's own.
     `socket_blocks` gives the type of each data-block named on a socket. `picture` is the file of the image it shows, which loads in any blend file.
+    With `own_scene` the node reads the scene holding the stack, wherever the layer is placed.
     """
 
     node: str
@@ -70,6 +71,7 @@ class NodeSource(Case, frozen=True, kw_only=True, omit_defaults=True):
     socket_blocks: Mapping[str, str] = {}
     colors: tuple[tuple[str, SceneColor], ...] = ()
     picture: PictureFile | None = None
+    own_scene: bool = False
 
 
 class NestedStack[R: CompositorRecord = CompositorRecord](Case, frozen=True, kw_only=True):
