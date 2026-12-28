@@ -377,7 +377,7 @@ struct Cordage {
 
     MEANING("Lays the finished work on the surface, or stands it alone with its openings") template <bool Open, typename Near, typename Far>
     [[gnu::always_inline]] auto laid(const Surface_state& held, const float finest, const Near near, const Far far) const -> Surface_state {
-        const Cloth_sample sample = sample_filtered_cloth<3U>(at, finest, near, far);
+        const Cloth_sample sample = sample_filtered_cloth<3U>(at, finest, seed, near, far);
         const float softness = 0.2F * finest;
         const float level = sample.resolved().height;
         const float touched = worn ? metal::saturate(rubbed.value / softness) * metal::smoothstep(-softness, 0.0F, level - limit(at.point.xy, 1.0F).value) * metal::saturate(sample.cover) : 0.0F;

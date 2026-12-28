@@ -134,7 +134,11 @@ inline auto material_mold::rim(const Surface_location& at, const uint field) con
 
     const auto furnish = with<&material_strands::seed>(pulp.fibers, branch(pulp.fibers.seed, seed));
     const Strand_sample web = furnish.sampled<4U * material_strand_visits>(run);
-    const Dual<2> fibers = web.area() + expm1(-furnish.density);
+    const float cover = -expm1(-furnish.density);
+    const float width = furnish.width;
+    const Dual<2> drift = grain_deviation(at, width, frequency_clamp(safe_div(at.footprint(), width)), cover, branch(furnish.seed, 1U));
+    const Dual<2> fibers = saturate(web.area() + drift * metal::sqrt(cover * (1.0F - cover))) - cover;
+    const Dual<2> lifted = web.height + drift * metal::sqrt(metal::max(web.height.variance, 0.0F));
     const auto clouds = [&](const uint lane) { return grade.clouds(at, branch(branch(seed, 0U), lane)); };
     const Dual<2> thinned = (mold.kept > 0.0F ? material_mold::relief(mold.wires, at, held.period) * mold.kept : Dual<2>()) + mold.watermark;
     const Dual<2> gathered = clouds(0U) * grade.formation + material_mold::relief(mold.ribs, at, held.period) * (1.0F / caliper);
@@ -185,7 +189,7 @@ inline auto material_mold::rim(const Surface_location& at, const uint field) con
     return held.replaced(sheet, 1.0F, held.constituent)
         .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::edge, &Surface_state::boundary_distance, &Surface_state::element>(
             open * (1.0F - sizing), mass * caliper, max(held.edge, rim), metal::min(held.boundary_distance, metal::max(-rim.value, 0.0F)), strewn.element)
-        .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned * (1.0F - grade.pressed) + web.height * pulp.lift + strewn.rise);
+        .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned * (1.0F - grade.pressed) + lifted * pulp.lift + strewn.rise);
 }
 
 // --- [COATING]

@@ -178,8 +178,9 @@ struct Follicle_relief {
         const Crease_relief found = seen.value > 0.0F ? parted() : Crease_relief{};
         const float2 mean = seen.value < 1.0F ? averaged() : float2(0.0F);
         const Dual<2> left = 1.0F - held.openness;
-        const Dual<2> depth = mix(Dual<2>(mean.x), found.depth, seen) * gain * peak;
-        const Dual<2> exposed = mix(Dual<2>(mean.x), found.openness, seen) * Crease_relief::opening(gain * steep);
+        const Dual<2> fleck = grain_deviation(skin.at, metal::sqrt(narrow * reach), seen.value, mean.x, branch(seed, 4U)) * metal::sqrt(mean.x * (1.0F - mean.x));
+        const Dual<2> depth = max(mix(Dual<2>(mean.x), found.depth, seen) + fleck, 0.0F) * gain * peak;
+        const Dual<2> exposed = saturate(mix(Dual<2>(mean.x), found.openness, seen) + fleck) * Crease_relief::opening(gain * steep);
         return Crease_relief{held.depth + depth * left + skin.at.unresolved_slopes(mean.y * gain.value * gain.value, seen.value), max(held.edge, found.edge), 1.0F - left * (1.0F - exposed)};
     });
 }
@@ -244,7 +245,8 @@ struct Follicle_relief {
     const float crowd = M_PI_F * metal::exp(set.radius_spread * set.radius_spread) * count * (1.0F - set.closed) / (cell.x * cell.y);
     const float2 covered = metal::min(crowd * radii * radii * stretch, 1.0F);
     const float2 steep = covered * (1.0F + 1.0F / (stretch * stretch)) * float2(set.depth * set.depth, 0.5F * set.rise * set.rise);
-    const Dual<2> mouths = covered.x * (1.0F - set.lid) * (1.0F - before.openness);
+    const Dual<2> draw = grain_deviation(skin.at, radii.x * metal::sqrt(M_PI_F * stretch), 0.0F, covered.x, branch(seed, kind + 2U));
+    const Dual<2> mouths = saturate(covered.x + draw * metal::sqrt(covered.x * (1.0F - covered.x))) * (1.0F - set.lid) * (1.0F - before.openness);
     const auto added = [&](const auto part, const Dual<2> mean) { return mix(before.*part + mean, near.*part, seen, 1.0F); };
     return {
         added(&Follicle_relief::along, 0.0F),

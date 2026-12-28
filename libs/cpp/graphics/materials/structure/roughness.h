@@ -109,7 +109,17 @@ MEANING("How far a cut or torn edge lies from its line, by the standard deviatio
     return deviation > 0.0F ? rough(at, 2.0F * deviation, brownian, seed) * deviation : Dual<2>();
 }
 
-inline auto material_roughness::operator()(const Surface_location& at, const uint seed) const -> Dual<2> { return along(volume(at, seed), at); }
+inline auto material_roughness::operator()(const Surface_location& at, const uint seed) const -> Dual<2> {
+    const Dual<2> resolved = along(volume(at, seed), at);
+    const auto scattered = [&] {
+        const float pitch = metal::min(wavelength, metal::max(finest, at.footprint()));
+        const float area = metal::length(metal::cross(at.dx, at.dy));
+        const float share = safe_div(pitch * pitch, area + pitch * pitch);
+        const Dual<2> grain = grain_deviation(at, pitch, 0.0F, 0.0F, branch(seed, shading_octaves_limit_count));
+        return with<&Dual<2>::variance>(resolved + grain * metal::sqrt(resolved.variance), resolved.variance * (1.0F - share));
+    };
+    return resolved.variance > 0.0F ? scattered() : resolved;
+}
 
 inline auto material_roughness::volume(const Surface_location& at, const uint seed) const -> Dual<3> {
     constexpr float oblique = 0.6F;

@@ -364,7 +364,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_pile {
 
     const float width = held.stock.footprint();
     const float beyond = metal::smoothstep(0.75F, 1.0F, searched(center, width).breadth);
-    const Cloth_sample pile = sample_filtered_cloth<2U>(held.stock, narrow, near, far, beyond);
+    const Cloth_sample pile = sample_filtered_cloth<2U>(held.stock, narrow, seed, near, far, beyond);
     const Dual<2> area = saturate(Dual<2>(pile.cover, held.stock.differential(float3(pile.edge, 0.0F))));
     const Dual<2> foot = metal::isfinite(held.bed.value) ? mix(held.height, mix(held.bed, held.height, following), area) : held.height;
     const float bald = rubbed && tallest > 0.0F ? metal::saturate(rubbed_off(held.stock).value / (longest * tallest)) : 0.0F;

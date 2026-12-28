@@ -352,8 +352,10 @@ template <typename Rich>
                     const Dual<2> lost = earlier + slanted * metal::sqrt(4.0F * varied * further.w / (deep.x + deep.y));
                     const Impression far = before.shown(followed(1.0F - any.none, any.rate), 0.5F * (1.0F - any.none));
                     const float unseen = 1.0F - level.seen;
+                    const Dual<2> draw = grain_deviation(place, level.size * metal::sqrt(area / slender), level.seen, evenness, branch(seed, as_type<uint>(level.size)));
+                    const Dual<2> fluctuation = draw * metal::sqrt(metal::fdim(scatter, before.rise.variance));
                     return with<&Impression::rise, &Impression::pressed, &Impression::tone>(near,
-                        near.rise * level.seen + known * unseen + lost * metal::sqrt(level.hidden()),
+                        max(near.rise * level.seen + known * unseen + fluctuation, 0.0F) + lost * metal::sqrt(level.hidden()),
                         near.pressed * level.seen + far.pressed * unseen,
                         metal::mix(far.tone, near.tone, level.seen));
                 };
