@@ -28,10 +28,10 @@
 #include "rhino/identities.h"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
 
 using data::outcomes::borrowed;
 

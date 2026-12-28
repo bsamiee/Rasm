@@ -16,11 +16,11 @@
 #include <utility>
 #include <vector>
 
-#include "lists.h"
+#include "display_lists.h"
 #include "motions.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 

@@ -32,16 +32,16 @@
 #include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/hosts/hosts.hpp"
+#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scalars.hpp"
 #include "rhino/widgets/primitives/paints.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
 #include "rhino/widgets/primitives/rulers.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::Overloaded;

@@ -14,8 +14,8 @@
 #include "holds.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/hosts/hosts.hpp"
-#include "rhino/widgets/lists/lists.hpp"
+#include "rhino/widgets/hosts/scenes.hpp"
+#include "rhino/widgets/lists/display_lists.hpp"
 
 namespace rhino::widgets {
 

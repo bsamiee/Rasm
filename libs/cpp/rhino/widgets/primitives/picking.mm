@@ -20,8 +20,8 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "insets.hpp"
 #include "paints.hpp"
-#include "primitives.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
 #include "rhino/identities.h"
@@ -29,14 +29,14 @@
 #include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/insets/insets.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "rhino/widgets/text/lettering.hpp"
+#include "shapes.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::Overloaded;

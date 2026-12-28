@@ -20,7 +20,7 @@
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/display_lists.h"
 
 using data::outcomes::borrowed;
 

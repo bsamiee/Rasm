@@ -1,4 +1,4 @@
-#include "lists_fuzzer.hpp"
+#include "display_lists_fuzzer.hpp"
 
 #include <fuzzer/FuzzedDataProvider.h>
 #include <magic_enum/magic_enum.hpp>
@@ -20,9 +20,9 @@
 #include "rhino/errors.hpp"
 #include "rhino/text.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scalars.hpp"
 #include "rhino/widgets/text/lettering.hpp"

@@ -1,4 +1,4 @@
-#include "lists.hpp"
+#include "display_lists.hpp"
 
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -22,8 +22,8 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
+#include "display_lists.h"
 #include "evaluations.hpp"
-#include "lists.h"
 #include "motions.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -33,7 +33,7 @@
 #include "rhino/identities.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
-#include "rhino/widgets/hosts/hosts.hpp"
+#include "rhino/widgets/hosts/scenes.hpp"
 #include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/text/lettering.hpp"
 #include "rows.hpp"

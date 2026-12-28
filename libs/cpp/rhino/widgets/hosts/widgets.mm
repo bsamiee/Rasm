@@ -26,8 +26,6 @@
 #include "data/outcomes/traversal.hpp"
 #include "entries.hpp"
 #include "grips.hpp"
-#include "hosts.h"
-#include "hosts.hpp"
 #include "overlay.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -44,14 +42,16 @@
 #include "rhino/widgets/interaction/events.hpp"
 #include "rhino/widgets/interaction/holds.hpp"
 #include "rhino/widgets/interaction/pointers.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/motions.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/primitives/picking.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
 #include "rhino/widgets/text/formats.hpp"
+#include "scenes.h"
+#include "scenes.hpp"
 
 using data::outcomes::borrowed;
 using data::outcomes::each;

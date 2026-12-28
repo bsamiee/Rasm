@@ -12,7 +12,7 @@
 
 #include "rhino/errors.hpp"
 #include "rhino/viewport/passes.hpp"
-#include "rhino/widgets/lists/lists.h"
+#include "rhino/widgets/lists/display_lists.h"
 #include "styles.hpp"
 
 namespace rhino::widgets {

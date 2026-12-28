@@ -17,9 +17,9 @@
 #include <utility>
 
 #include "data/outcomes/traversal.hpp"
+#include "display_lists.h"
+#include "display_lists.hpp"
 #include "evaluations.hpp"
-#include "lists.h"
-#include "lists.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/errors.hpp"
 #include "rhino/identities.h"

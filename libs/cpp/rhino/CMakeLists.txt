@@ -95,7 +95,7 @@ target_precompile_headers(${PROJECT_NAME}-objects PRIVATE ${precompiled_headers}
 
 target_metallib(
     ${PROJECT_NAME}-objects
-    SOURCES shading/surfaces.metal widgets/insets/insets.metal widgets/primitives/primitives.metal ../graphics/imaging/presentation.metal
+    SOURCES shading/surfaces.metal widgets/primitives/insets.metal widgets/primitives/strokes.metal ../graphics/imaging/presentation.metal
     INCLUDE_TARGETS rasm-shading
     OPTIONS -mllvm -inline-threshold=1000000
     EMBEDDED_IN viewport/passes.mm

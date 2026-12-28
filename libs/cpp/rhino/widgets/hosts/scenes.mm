@@ -1,4 +1,4 @@
-#include "rhino/widgets/hosts/hosts.hpp"
+#include "rhino/widgets/hosts/scenes.hpp"
 
 #include <RhinoSdkUiDockbarTab.h>
 #include <ankerl/unordered_dense.h>
@@ -29,8 +29,6 @@
 #include "data/outcomes/overloaded.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "grips.hpp"
-#include "hosts.h"
-#include "hosts.hpp"
 #include "overlay.hpp"
 #include "rhino/arguments.hpp"
 #include "rhino/boundary.hpp"
@@ -49,11 +47,13 @@
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/drawing/styles.hpp"
 #include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/lists/display_lists.h"
+#include "rhino/widgets/lists/display_lists.hpp"
 #include "rhino/widgets/lists/evaluations.hpp"
-#include "rhino/widgets/lists/lists.h"
-#include "rhino/widgets/lists/lists.hpp"
 #include "rhino/widgets/lists/rows.hpp"
-#include "rhino/widgets/primitives/primitives.hpp"
+#include "rhino/widgets/primitives/shapes.hpp"
+#include "scenes.h"
+#include "scenes.hpp"
 #include "widgets.hpp"
 
 using data::outcomes::borrowed;
