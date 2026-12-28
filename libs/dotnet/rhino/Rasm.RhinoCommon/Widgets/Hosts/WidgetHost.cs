@@ -81,7 +81,7 @@ public closed record WidgetHost {
 
         internal Option<Func<ViewportRef, bool>> Accepts { get; private init; }
 
-        internal bool Restricted => In != Everywhere || Accepts.IsSome;
+        internal bool Restricted => In is not ViewportSet.Every { Filter: ViewTypeFilter.All, Details: true } || Accepts.IsSome;
 
         public Overlay Where(Func<ViewportRef, bool> accepts)
             => this with { Accepts = Some(Accepts.Map<Func<ViewportRef, bool>>(prior => view => prior(view) && accepts(view)).IfNone(accepts)) };
