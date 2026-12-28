@@ -280,7 +280,6 @@ internal sealed class PassGraph {
                 QuantizationScheme.Jpeg { Generations: 1, Coded.IsNone: true, Encoding: Transfer.Linear } jpeg => Lower(owner, Jpeg(jpeg, owner.Input)),
                 QuantizationScheme.Jpeg jpeg => Digest(Compressed(owner.Input, jpeg)),
             },
-            PixelPass.Sorted { Order: SortOrder.Spans { Direction.Transposed: true } spans } sorted => Digest(spans.Pass(sorted.Input)),
             PixelPass.Sorted sorted => Lower(sorted, Work.Transform(sorted.Input, sorted.Order, Sorting.Sorted)),
             PixelPass.Denoised denoised => Lower(denoised, Work.Transform(denoised.Input, denoised, Denoiser.Denoised,
                 retain: denoised.Filter is DenoiseFilter.Beauty or DenoiseFilter.Lightmap)),

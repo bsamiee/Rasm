@@ -9,7 +9,7 @@ internal import simd
 public enum ImageSampling: Sendable {
     public static func normalScores(of source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
-        return [ImageGPU.kernel("normal_scores", into: target, reading: [source])]
+        return [ImageGPU.kernel("imaging_normal_scores", into: target, reading: [source])]
     }
 
     public static func paletteLabels(of source: any MTLTexture, means: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
@@ -100,8 +100,6 @@ extension Color_samples: SingleImageKernel {
 }
 
 extension Clipping_samples: SingleImageKernel { public static let function = "clipping_samples" }
-
-extension Spans_parameters: SingleImageKernel { public static let function = "spans" }
 
 extension Chromatic_band: SingleImageKernel {
     public static let function = "chromatic_band"

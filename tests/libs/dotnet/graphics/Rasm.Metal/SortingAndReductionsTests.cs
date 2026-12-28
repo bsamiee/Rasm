@@ -6,6 +6,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
+using UnitsNet;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
@@ -32,20 +33,20 @@ public sealed class SortingAndReductionsTests {
             Assert.Equal(expected, actual);
         }, iter: 12, threads: 1);
 
-    public static TheoryData<SortDirection, float[]> SpanOrder { get; } = new() {
-        { SortDirection.Down, [0.9f, 0.3f, 0.6f, 0.1f, 0.2f, 0.5f] },
-        { SortDirection.Up, [0.9f, 0.6f, 0.3f, 0.1f, 0.5f, 0.2f] },
+    public static TheoryData<double, float[]> SpanOrder { get; } = new() {
+        { 90d, [0.9f, 0.3f, 0.6f, 0.1f, 0.2f, 0.5f] },
+        { 270d, [0.9f, 0.6f, 0.3f, 0.1f, 0.5f, 0.2f] },
     };
 
     [Theory]
     [MemberData(nameof(SpanOrder), DisableDiscoveryEnumeration = true)]
-    public void VerticalSortKeepsOutOfRangeBarriersFixedAndOnlyReordersEachSpan(SortDirection direction, float[] expected) {
+    public void VerticalSortKeepsOutOfRangeBarriersFixedAndOnlyReordersEachSpan(double heading, float[] expected) {
         float[] levels = [0.9f, 0.6f, 0.3f, 0.1f, 0.2f, 0.5f];
         PixelExtent extent = PixelExtent.Validated(2, levels.Length).ThrowIfFail();
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(p.X is 0 ? levels[p.Y] : 1f), 1f));
         PixelPass source = TextureSamples.Pass(pixels, extent);
 
-        PixelFrame result = PassEncoder.Rendered(direction.Sorted(source, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f), extent).Run();
+        PixelFrame result = PassEncoder.Rendered(new PixelPass.Sorted(source, new SortOrder.Spans(SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f) { Heading = Angle.FromDegrees(heading) }), extent).Run();
 
         float[] actual = [.. Enumerable.Range(0, levels.Length).Select(y => result.View.Span[y, 0].X)];
         Expect.Close(expected, actual, 1e-5f);
