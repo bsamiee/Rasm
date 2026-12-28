@@ -262,6 +262,7 @@
         },
         "poster": {
             "base": "mediocris",
+            "source": "Drawn. A flat cloud for a poster, after no real one",
             "seed": 37,
             "base_spread": 0.0,
             "coverage": 0.7,
