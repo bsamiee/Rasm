@@ -1130,7 +1130,7 @@
                     "name": "gashes",
                     "base": "hairlines",
                     "fractures": {
-                        "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.42 }, "spacing": 0.028, "length": 0.09, "aperture": 0.0022, "sheets": 2, "taper": 0.6, "branches": 0, "gathered": 0.2, "band": [0.7, 0.05], "fraying": 0.4, "seed": 12, "depth": 0.0765 },
+                        "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.42 }, "spacing": 0.028, "length": 0.09, "aperture": 0.0022, "sheets": 2, "taper": 0.6, "branches": 0, "bands": { "share": 0.2, "size": 0.05, "finest": 0.025, "hurst": 0.5, "border": 0.00208, "stretch": 14.0 }, "seed": 12, "depth": 0.0765 },
                         "filling": { "body": { "color": [0.6, 0.59, 0.56] } }
                     }
                 },
@@ -1166,7 +1166,7 @@
                 {
                     "name": "gashes",
                     "base": "hairlines",
-                    "fractures": { "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.2 }, "spacing": 0.05, "length": 0.07, "taper": 0.6, "branches": 0, "gathered": 0.3, "band": [0.35, 0.09], "fraying": 0.6, "seed": 22, "depth": 0.0595 }, "filling": { "body": { "color": [0.4, 0.35, 0.26] } } }
+                    "fractures": { "network": { "walls": { "amplitude": 0.00328 }, "attitude": { "strike": -0.2 }, "spacing": 0.05, "length": 0.07, "taper": 0.6, "branches": 0, "bands": { "share": 0.3, "size": 0.09, "finest": 0.045, "hurst": 0.5, "border": 0.00893, "stretch": 3.89 }, "seed": 22, "depth": 0.0595 }, "filling": { "body": { "color": [0.4, 0.35, 0.26] } } }
                 },
                 {
                     "name": "fine_threads",
