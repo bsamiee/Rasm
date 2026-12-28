@@ -13,9 +13,9 @@
 #include <numbers>
 #include <ranges>
 #include <span>
-#include <tuple>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
 #include "drawings.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -34,7 +34,7 @@ using scheduling::within;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum Lane : std::uint32_t { lane_gap, lane_turn, lane_drift, lane_start, lane_end, lane_bow, lane_along, lane_across, lane_length, lane_path, lane_start_clearance, lane_end_clearance };
+enum Lane : std::uint32_t { lane_row, lane_turn, lane_drift, lane_start, lane_end, lane_bow, lane_along, lane_across, lane_length, lane_path };
 
 struct Interval {
     double low;
@@ -246,24 +246,22 @@ struct Hatcher {
 
     // --- [ROWS]
 
-    auto line_at(double number, double place, double middle) const -> Ruled_line {
+    auto line_at(double number, double middle) const -> Ruled_line {
         const auto row = row_of(number);
-        const auto turned = double{hatch.turn} * draws.normal(row, lane_turn) + double{hatch.drift} * draws.drift(number / 10, lane_drift);
+        const auto turned = double{hatch.family.marks.leaning} * (2 * draws.unit(row, lane_turn) - 1) + double{hatch.drift} * draws.drift(number / 10, lane_drift);
+        const auto place = spacing * (number + double{hatch.family.marks.unevenness} * (draws.unit(row, lane_row) - 0.5));
         const auto angle = double{hatch.family.angle} + turned;
-        const auto pivot = base.origin + place * simd_double2{-heading.y, heading.x} + middle * heading;
         const simd_double2 way{std::cos(angle), std::sin(angle)};
-        return {.origin = pivot - middle * way, .heading = way};
+        return {.origin = base.origin + place * simd_double2{-heading.y, heading.x} + middle * (heading - way), .heading = way};
     }
 
     auto lines(const Ruled_line& line, std::uint32_t row) const -> std::vector<Bent_line> {
         return std::views::enumerate(inside(outline, line, rule)) | std::views::transform([&](const auto& entry) {
             const auto& [part, held] = entry;
             const auto index = row + static_cast<std::uint32_t>(part) * 0x9E3779B9U;
-            const auto strayed = [&](float share, Lane lane) { return share > 0.0F ? double{share} * held.length() * draws.normal(index, lane) : 0.0; };
-            const auto cleared = [&](float distance, float spread, Lane lane) { return double{distance} * std::exp(double{spread} * draws.normal(index, lane)); };
+            const auto strayed = [&](float share, Lane lane) { return double{share} * held.length() * draws.normal(index, lane); };
             const Interval drawn{
-                .low = held.low + strayed(hatch.starts, lane_start) + cleared(hatch.clearance.x, hatch.clearance_spread.x, lane_start_clearance),
-                .high = held.high + strayed(hatch.ends, lane_end) - cleared(hatch.clearance.y, hatch.clearance_spread.y, lane_end_clearance)
+                .low = held.low + double{hatch.clearance.x} + strayed(hatch.scatter.x, lane_start), .high = held.high - double{hatch.clearance.y} + strayed(hatch.scatter.y, lane_end)
             };
             const auto side = draws.unit(index, lane_bow) < double{hatch.same_side} ? 1.0 : -1.0;
             return Bent_line{.line = line, .drawn = drawn, .height = side * double{hatch.bow} * drawn.length()};
@@ -295,21 +293,12 @@ struct Hatcher {
     auto cover(Path_record& made) const -> void {
         const auto range = across();
         const auto middle = std::midpoint(along().low, along().high);
-        const auto first = std::ceil(range.low / spacing);
-        const auto next = [&](double number, double place) {
-            const auto strayed = [&] { return place + spacing * (1 + double{hatch.gap} * draws.normal(row_of(number), lane_gap)); };
-            return hatch.gap > 0.0F ? strayed() : (number + 1) * spacing;
-        };
-        std::vector<double> places{first * spacing};
-        static_cast<void>(std::ranges::find_if(std::views::iota(std::int64_t{0}), [&](std::int64_t index) {
+        const auto strays = 0.5 * double{hatch.family.marks.unevenness};
+        const auto first = std::ceil(range.low / spacing - strays);
+        const auto count = static_cast<std::int64_t>(std::floor(range.high / spacing + strays) - first) + 1;
+        std::ranges::for_each(std::views::indices(std::max(count, std::int64_t{0})), [&](std::int64_t index) {
             const auto number = first + static_cast<double>(index);
-            places.push_back(next(number, places.back()));
-            return places[static_cast<std::size_t>(index)] > range.high;
-        }));
-        std::ranges::for_each(std::views::enumerate(places) | std::views::take_while([&](const auto& row) { return std::get<1>(row) <= range.high; }), [&](const auto& row) {
-            const auto& [index, place] = row;
-            const auto number = first + static_cast<double>(index);
-            rule_row(made, line_at(number, place, middle), number);
+            rule_row(made, line_at(number, middle), number);
         });
     }
 
@@ -319,29 +308,28 @@ struct Hatcher {
 // --- [REFUSALS]
 
 auto ruled(const vector_hatch& hatch, std::uint32_t row) -> std::expected<void, scheduling_refusal> {
-    constexpr auto widest = double{std::numeric_limits<float>::max()};
-    constexpr auto least = double{std::numeric_limits<float>::min()};
+    constexpr auto widest = std::numeric_limits<float>::max();
+    constexpr auto least = std::numeric_limits<float>::min();
     const auto& family = hatch.family;
-    return within("hatches.family.spacing", family.spacing, least, widest, row)
-        .and_then([&] { return within("hatches.family.angle", family.angle, -widest, widest, row); })
-        .and_then([&] { return within("hatches.family.shift", family.shift, -widest, widest, row); })
-        .and_then([&] { return within("hatches.family.dashes", family.dashes, 0.0, hatch_most_dashes, row); })
-        .and_then([&] {
-            const auto lengths = std::span{family.lengths}.first(family.dashes);
-            const auto period = std::ranges::fold_left(lengths, 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
-            return within("hatches.family.lengths", period, family.dashes > 0U ? least : 0.0, widest, row);
-        })
-        .and_then([&] { return within("hatches.family.marks.length", family.marks.length, 0.0, widest, row); })
-        .and_then([&] { return within("hatches.gap", hatch.gap, 0.0, 1.0, row); })
-        .and_then([&] { return within("hatches.turn", hatch.turn, 0.0, 0.5, row); })
-        .and_then([&] { return within("hatches.drift", hatch.drift, 0.0, 0.5, row); })
-        .and_then([&] { return within("hatches.starts", hatch.starts, 0.0, 1.0, row); })
-        .and_then([&] { return within("hatches.ends", hatch.ends, 0.0, 1.0, row); })
-        .and_then([&] { return within("hatches.clearance.x", hatch.clearance.x, 0.0, widest, row); })
-        .and_then([&] { return within("hatches.clearance.y", hatch.clearance.y, 0.0, widest, row); })
-        .and_then([&] { return within("hatches.clearance_spread.x", hatch.clearance_spread.x, 0.0, 1.0, row); })
-        .and_then([&] { return within("hatches.clearance_spread.y", hatch.clearance_spread.y, 0.0, 1.0, row); })
-        .and_then([&] { return within("hatches.bow", hatch.bow, 0.0, 0.5, row); });
+    const auto lengths = std::span{family.lengths}.first(std::min(family.dashes, std::uint32_t{hatch_most_dashes}));
+    const auto period = std::ranges::fold_left(lengths, 0.0, [](double sum, float length) static { return sum + std::abs(double{length}); });
+    const std::array limits{
+        Limit{"hatches.family.spacing", family.spacing, least, widest},
+        Limit{"hatches.family.angle", family.angle, -widest, widest},
+        Limit{"hatches.family.shift", family.shift, -widest, widest},
+        Limit{"hatches.family.dashes", family.dashes, 0, hatch_most_dashes},
+        Limit{"hatches.family.lengths", period, family.dashes > 0U ? least : 0.0F, widest},
+        Limit{"hatches.family.marks.length", family.marks.length, 0, widest},
+        Limit{"hatches.family.marks.unevenness", family.marks.unevenness, 0, 1},
+        Limit{"hatches.family.marks.leaning", family.marks.leaning, 0, 0.5},
+        Limit{"hatches.drift", hatch.drift, 0, 0.5},
+        Limit{"hatches.clearance.x", hatch.clearance.x, 0, widest},
+        Limit{"hatches.clearance.y", hatch.clearance.y, 0, widest},
+        Limit{"hatches.scatter.x", hatch.scatter.x, 0, 1},
+        Limit{"hatches.scatter.y", hatch.scatter.y, 0, 1},
+        Limit{"hatches.bow", hatch.bow, 0, 0.5}
+    };
+    return limited(limits, row);
 }
 
 auto hatched(std::span<const vector_hatch> hatches, const vector_paths& area, vector_fill_rule rule) -> std::expected<Path_record, scheduling_refusal> {
@@ -352,21 +340,17 @@ auto hatched(std::span<const vector_hatch> hatches, const vector_paths& area, ve
     curves.append_range(contours | std::views::transform([&](const vector_contour& contour) {
         return vector_line(curves[contour.first_curve + contour.curve_count - 1U].end, curves[contour.first_curve].start);
     }) | std::ranges::to<std::vector>());
-    const auto cover = [&](Path_record made, const auto& entry) -> std::expected<Path_record, scheduling_refusal> {
+    return data::outcomes::fold(std::views::enumerate(hatches), Path_record{}, [&](Path_record made, const auto& entry) {
         const auto& [index, hatch] = entry;
         const auto row = static_cast<std::uint32_t>(index + 1);
         return ruled(hatch, row).and_then([&] {
             const Hatcher hatcher{.hatch = hatch, .outline = curves, .rule = rule};
-            const auto pieces = hatcher.most() + static_cast<double>(made.verbs.size());
-            const auto widest = double{std::numeric_limits<float>::max()};
-            return within("hatches.family.spacing", hatch.family.spacing, double{hatch.family.spacing} * pieces / static_cast<double>(vector_curve_limit), widest, row).transform([&] {
+            const auto least = double{hatch.family.spacing} * (hatcher.most() + static_cast<double>(made.verbs.size())) / static_cast<double>(vector_curve_limit);
+            return within("hatches.family.spacing", hatch.family.spacing, least, std::numeric_limits<float>::max(), row).transform([&] {
                 std::ranges::for_each(std::views::repeat(hatcher, curves.empty() ? 0 : 1), [&](const Hatcher& held) { held.cover(made); });
                 return std::move(made);
             });
         });
-    };
-    return std::ranges::fold_left(std::views::enumerate(hatches), std::expected<Path_record, scheduling_refusal>{}, [&](std::expected<Path_record, scheduling_refusal> made, const auto& entry) {
-        return std::move(made).and_then([&](Path_record held) { return cover(std::move(held), entry); });
     });
 }
 

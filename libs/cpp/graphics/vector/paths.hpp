@@ -6,12 +6,17 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <numbers>
 #include <numeric>
 #include <span>
+#include <string_view>
 #include <vector>
 
+#include "data/outcomes/traversal.hpp"
+#include "graphics/scheduling/plan.h"
+#include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/vectors.h"
 #include "paths.h"
@@ -120,9 +125,23 @@ struct Draws {
     }
 };
 
+struct Limit {
+    std::string_view control;
+    double value;
+    double least;
+    double most;
+
+    Limit(std::string_view named, auto stated, auto low, auto high)
+        : control{named}, value{static_cast<double>(stated)}, least{static_cast<double>(low)}, most{static_cast<double>(high)} {}
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto packed(simd_double2 at) -> packed_float2 { return {static_cast<float>(at.x), static_cast<float>(at.y)}; }
+
+inline auto limited(std::span<const Limit> limits, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
+    return data::outcomes::each(limits, [row](const Limit& limit) { return scheduling::within(limit.control, limit.value, limit.least, limit.most, row); });
+}
 
 inline auto unit(simd_double2 way) -> simd_double2 {
     const auto length = simd_length(way);

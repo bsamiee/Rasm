@@ -22,6 +22,7 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/kernel.h"
 #include "paths.h"
+#include "paths.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -81,14 +82,17 @@ auto mirrored(const Mirrored_levels& held) -> std::expected<void, scheduling_ref
 auto traceable(const vector_contours& contours, const scheduling_request& request, bool ruled) -> std::expected<void, scheduling_refusal> {
     constexpr auto widest = double{std::numeric_limits<float>::max()};
     const auto levels = scheduling::listed(contours.levels, contours.level_count);
-    return within("width", request.width, 2.0, grid_longest_side)
-        .and_then([&] { return within("height", request.height, 2.0, grid_longest_side); })
-        .and_then([&] { return within("level_count", contours.level_count, 1.0, vector_level_limit); })
-        .and_then([&] { return within("smoothness", contours.smoothness, 0.0, 1.0); })
-        .and_then([&] { return within("period", contours.period, ruled ? double{std::numeric_limits<float>::min()} : 0.0, widest); })
-        .and_then([&] { return within("curve_capacity", contours.curve_capacity, 1.0, vector_curve_limit); })
-        .and_then([&] { return within("least_loop", contours.least_loop, 0.0, widest); })
-        .and_then([&] { return within("path_capacity", contours.path_capacity, 1.0, vector_curve_limit); })
+    const std::array limits{
+        Limit{"width", request.width, 2, grid_longest_side},
+        Limit{"height", request.height, 2, grid_longest_side},
+        Limit{"level_count", contours.level_count, 1, vector_level_limit},
+        Limit{"smoothness", contours.smoothness, 0, 1},
+        Limit{"period", contours.period, ruled ? std::numeric_limits<float>::min() : 0.0F, widest},
+        Limit{"least_loop", contours.least_loop, 0, widest},
+        Limit{"curve_capacity", contours.curve_capacity, 1, vector_curve_limit},
+        Limit{"path_capacity", contours.path_capacity, 1, vector_curve_limit}
+    };
+    return limited(limits)
         .and_then([&] { return ordered(levels); })
         .and_then([&] {
             const auto end = contours.period > 0.0F ? double{std::nextafter(levels.front() + contours.period, levels.front())} : widest;
