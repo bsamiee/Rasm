@@ -252,28 +252,27 @@ public abstract class SqlInterpreter(IO<Instant> now, SqlDialect dialect, IAsync
 
     // --- [MAINTENANCE]
 
-    protected IO<Seq<MaintenanceStep>> Cleared<TId>(DataConnection db, Instant at, MaintenanceMode mode, Retention retention)
-        => from values in Removed<CellRow<EncodedBytes>, TId>(db, mode, rows => rows.Where(row => row.ExpiresAt <= at))
-           from work in retention.FinishedWork.Map(kept => at - kept).Traverse(before => Removed<WorkRow, TId>(
+    protected IO<Seq<MaintenanceStep>> Cleared<TId>(DataConnection db, Instant at, Maintenance policy, bool inspect)
+        => from values in Removed<CellRow<EncodedBytes>, TId>(db, inspect, rows => rows.Where(row => row.ExpiresAt <= at))
+           from work in policy.FinishedWork.Map(kept => at - kept).Traverse(before => Removed<WorkRow, TId>(
                db,
-               mode,
+               inspect,
                rows => rows.Where(row => row.Status != WorkStatus.Ready && row.Status != WorkStatus.Leased && row.UpdatedAt <= before
                    && (row.HeldKey == null || row.DedupeFor == null || MaintenanceSql.Passed(row.UpdatedAt, row.DedupeFor, at, NodaConstants.NanosecondsPerTick))))).As()
            select values + work.ToSeq().Flatten();
 
-    private IO<Seq<MaintenanceStep>> Removed<TRow, TId>(DataConnection db, MaintenanceMode mode, Func<IQueryable<TRow>, IQueryable<TRow>> spent) where TRow : class {
+    private IO<Seq<MaintenanceStep>> Removed<TRow, TId>(DataConnection db, bool inspect, Func<IQueryable<TRow>, IQueryable<TRow>> spent) where TRow : class {
         int batch = db.Options.BulkCopyOptions.MaxBatchSize is > 0 and var countLimit ? countLimit : 10_000;
         EntityDescriptor entity = db.MappingSchema.GetEntityDescriptor(typeof(TRow));
         Expression<Func<TRow, TId>> rowId = entity.Column<TRow, TId>(Dialect.RowIdColumn);
-        return (mode switch {
-            MaintenanceMode.Inspect => IO.liftAsync(env => spent(db.GetTable<TRow>()).LongCountAsync(env.Token)),
-            MaintenanceMode.Apply => +Monad.recur(0L, removed => IO
+        return (inspect
+            ? IO.liftAsync(env => spent(db.GetTable<TRow>()).LongCountAsync(env.Token))
+            : +Monad.recur(0L, removed => IO
                 .liftAsync(env => {
                     IQueryable<TId> taken = Dialect.Unlocked(spent(db.GetTable<TRow>()).Take(batch)).Select(rowId).AsCte();
                     return db.GetTable<TRow>().TagQuery(nameof(Maintain)).Where(StoreMapping.Compose(rowId, value => taken.Contains(value))).DeleteAsync(env.Token);
                 })
-                .Map(count => count < batch ? Next.Done<long, long>(removed + count) : Next.Loop<long, long>(removed + count))),
-        })
+                .Map(count => count < batch ? Next.Done<long, long>(removed + count) : Next.Loop<long, long>(removed + count))))
             .Map(count => Emptied(entity.Name.ToString(), count));
     }
 

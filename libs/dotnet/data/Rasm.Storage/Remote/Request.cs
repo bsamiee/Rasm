@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Globalization;
+using LinqToDB;
 using Nerdbank.MessagePack;
 using Rasm.Storage.Caching;
 using Rasm.Storage.Documents;
@@ -60,7 +62,7 @@ internal closed record Command {
     internal sealed record SelectRows(
         string Type,
         Option<FilterExpression> Where,
-        Seq<(string Column, SortOrder Order, NullOrder Nulls)> Order,
+        Seq<(string Column, ListSortDirection Order, Sql.NullsPosition Nulls)> Order,
         Option<Seq<(string Column, Option<FilterValue> Value)>> After,
         Option<int> Limit) : Command, ICommand<Reply.Encoded>, IRegisteredCommand;
 
@@ -72,7 +74,7 @@ internal closed record Command {
 
     internal sealed record Reconcile(SchemaMode Mode) : Command, ICommand<Reply.SchemaSteps>;
 
-    internal sealed record Maintain(MaintenanceMode Mode, Retention Retention) : Command, ICommand<Reply.MaintenanceSteps>;
+    internal sealed record Maintain(Maintenance Policy, bool Inspect) : Command, ICommand<Reply.MaintenanceSteps>;
 
     internal sealed record AppendEvents(string Type, StreamKey Stream, Seq<EncodedBytes> Events, Option<Precondition> When, Seq<(string Kind, string Value)> Tags) : Command, ICommand<Reply.Receipt>, IRegisteredCommand;
 
@@ -145,7 +147,7 @@ internal closed record Command {
 
     internal bool Writes => this is not (GetDocument or ListDocuments or ListDocumentValues or GetValue or ScanValues
         or SelectRows or CountRows or ExistsRows or ReadEvents or Inspect or InspectSummary or HeadBlob or ListBlobs
-        or PresignBlob or Stage { Request: StageRequest.Lookup } or QueryIndex or Reconcile { Mode: SchemaMode.PlanOnly } or Maintain { Mode: MaintenanceMode.Inspect });
+        or PresignBlob or Stage { Request: StageRequest.Lookup } or QueryIndex or Reconcile { Mode: SchemaMode.PlanOnly } or Maintain { Inspect: true });
 
     internal Fin<Command> Validate(RemoteLimits limits)
         => Requirements.Filter.Match(Some: filter => filter.Validate(limits).Map(_ => this), None: () => this);

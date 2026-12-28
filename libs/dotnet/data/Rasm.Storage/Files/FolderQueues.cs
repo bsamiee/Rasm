@@ -24,7 +24,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
                 Some: stated => Rows(folder).Map(rows => rows.Find(row => Reserves(row, partition, stated.Key))),
                 None: static () => IO.pure(Option<WorkRow>.None))
             .Bind(holder => holder.Filter(row => row.Holds(at)).Match(
-                Some: static row => IO.pure(new WriteOutcome<Guid>(row.Id, Deduplicated: true)),
+                Some: static row => IO.pure<WriteOutcome<Guid>>(new WriteOutcome<Guid>.Deduplicated(row.Id)),
                 None: () => Created(folder, holder, id => new WorkRow(queue, id, partition, WorkStatus.Ready, priority, at + delay.IfNone(NodaTime.Duration.Zero), at,
                     data.Kind, data.Bytes.ToArray(), maxAttempts) {
                     DedupeKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
@@ -36,7 +36,7 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
         => from id in IO.lift(Guid () => Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset()))
            from released in spent.Traverse(row => Written(folder, row with { HeldKey = null })).As()
            from written in Written(folder, stated(id))
-           select new WriteOutcome<Guid>(id);
+           select (WriteOutcome<Guid>)new WriteOutcome<Guid>.Created(id);
 
     // --- [LEASES]
 
@@ -109,26 +109,26 @@ internal sealed class FolderQueues(FolderAddress address, IO<Instant> now) {
 
     // --- [MAINTENANCE]
 
-    internal Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention)
-        => Fault.Unless(retention.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(FolderInterpreter), retention.SilentSubscribers)).Map(_ =>
+    internal Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect)
+        => Fault.Unless(policy.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(FolderInterpreter), policy.SilentSubscribers)).Map(_ =>
             Execution.Direct(NativeFiles.Answered(address.Root, address.Root.Files([s_work], SearchOption.AllDirectories)
-                .Bind(files => files.Map(static file => file.Folder).Distinct().MapM(folder => Maintained(folder, mode, retention)))
+                .Bind(files => files.Map(static file => file.Folder).Distinct().MapM(folder => Maintained(folder, policy, inspect)))
                 .Map(static steps => steps.Flatten().Strict()))));
 
-    private IO<Seq<MaintenanceStep>> Maintained(FolderPath folder, MaintenanceMode mode, Retention retention)
+    private IO<Seq<MaintenanceStep>> Maintained(FolderPath folder, Maintenance policy, bool inspect)
         => FolderLocks.Locked(folder, address,
             from at in now
             from files in folder.Files([s_work])
             from read in files.MapM(static file => FilePublication.Read(file, s_codec).Try().runFin.As().Map(row => (File: file, Row: row)))
             let subject = Path.GetRelativePath(address.Root.To(), folder.To())
-            let spent = read.Filter(held => held.Row.Exists(row => row.Exists(found => Spent(found, retention, at)))).Map(static held => held.File).Strict()
-            from removed in when(mode is MaintenanceMode.Apply, spent.IterM(static file => IO.lift(() => File.Delete(file.To())))).As()
+            let spent = read.Filter(held => held.Row.Exists(row => row.Exists(found => Spent(found, policy, at)))).Map(static held => held.File).Strict()
+            from removed in unless(inspect, spent.IterM(static file => IO.lift(() => File.Delete(file.To())))).As()
             select read.Choose(static held => held.Row.Match(Succ: static _ => Option<MaintenanceStep>.None,
                     Fail: error => Some<MaintenanceStep>(new MaintenanceStep.Finding(held.File.To(), error.Message)))).Strict()
                 + (spent.IsEmpty ? Seq<MaintenanceStep>() : Seq<MaintenanceStep>(new MaintenanceStep.Removed(subject, spent.Count))));
 
-    private static bool Spent(WorkRow row, Retention retention, Instant at)
-        => row.Status is not (WorkStatus.Ready or WorkStatus.Leased) && retention.FinishedWork.Exists(kept => row.UpdatedAt <= at - kept)
+    private static bool Spent(WorkRow row, Maintenance policy, Instant at)
+        => row.Status is not (WorkStatus.Ready or WorkStatus.Leased) && policy.FinishedWork.Exists(kept => row.UpdatedAt <= at - kept)
             && (row.HeldKey is null || !row.Holds(at));
 
     // --- [FILES]

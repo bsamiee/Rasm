@@ -143,15 +143,15 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     private IO<Seq<SchemaStep>> ApplySchema(SchemaMode mode)
         => database.Session(SqlAccess.Write, None, db => database.Schema.Apply(db, mode), suspendForeignKeys: true);
 
-    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention) {
-        return Fault.Unless(retention.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(SqliteInterpreter), retention.SilentSubscribers))
+    protected override Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect) {
+        return Fault.Unless(policy.SilentSubscribers.IsNone, StorageReason.Unsupported, (Engine: typeof(SqliteInterpreter), policy.SilentSubscribers))
             .Bind(_ => Session(SqlAccess.Write, MaintainDatabase));
 
         IO<Seq<MaintenanceStep>> MaintainDatabase(DataConnection db, Instant at)
-            => from cleared in Cleared<long>(db, at, mode, retention)
-               from merged in database.Schema.Merged(db, mode)
+            => from cleared in Cleared<long>(db, at, policy, inspect)
+               from merged in database.Schema.Merged(db, inspect)
                from freed in IO.liftAsync(env => db.ExecuteAsync<long>("SELECT freelist_count FROM pragma_freelist_count", env.Token))
-               from settled in when(mode is MaintenanceMode.Apply, db.Executed("PRAGMA incremental_vacuum; PRAGMA optimize;"))
+               from settled in unless(inspect, db.Executed("PRAGMA incremental_vacuum; PRAGMA optimize;"))
                from found in database.Schema.Damaged(db)
                select cleared + merged + Emptied("freelist", freed) + found;
     }

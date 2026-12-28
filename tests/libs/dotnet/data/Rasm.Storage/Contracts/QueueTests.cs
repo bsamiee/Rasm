@@ -30,8 +30,8 @@ public abstract class QueueTests {
             => (amount, await store.Run(Work.Enqueue("jobs", "one", amount, Number, amount, dedupe: new Dedupe("invoice"))).RunAsync(token));
 
         (int Amount, WriteOutcome<Guid> Job)[] results = await Fixtures.TogetherAsync(() => SubmitAsync(one, 2), () => SubmitAsync(two, 7));
-        (int winningAmount, WriteOutcome<Guid> winner) = Assert.Single(results, static result => !result.Job.Deduplicated);
-        Assert.Equal(winner.Value, Assert.Single(results, static result => result.Job.Deduplicated).Job.Value);
+        (int winningAmount, WriteOutcome<Guid> winner) = Assert.Single(results, static result => result.Job is WriteOutcome<Guid>.Created);
+        Assert.Equal(winner.Value, Assert.Single(results, static result => result.Job is WriteOutcome<Guid>.Deduplicated).Job.Value);
         await using Store reader = await address.Open(Now).RunAsync(token);
         WorkItem<int, int> item = Assert.Single(await reader.Run(Work.Inspect("jobs", Number, Number)).RunAsync(token));
         Assert.Equal((winner.Value, winningAmount, winningAmount), (item.Id, item.Data, item.MaxAttempts));
@@ -44,8 +44,7 @@ public abstract class QueueTests {
         Dedupe key = new("invoice");
         Guid west = (await store.Run(Work.Enqueue("jobs", "west", 17, Number, 1, dedupe: key)).RunAsync(token)).Value;
         WriteOutcome<Guid> east = await store.Run(Work.Enqueue("jobs", "east", 4, Number, 1, dedupe: key)).RunAsync(token);
-        Assert.False(east.Deduplicated);
-        Assert.NotEqual(west, east.Value);
+        Assert.NotEqual(west, Assert.IsType<WriteOutcome<Guid>.Created>(east).Value);
         Seq<Lease<int, int>> claims = await store.Run(Work.Lease("jobs", Worker, Minute, Number, Number, 2)).RunAsync(token);
         Assert.Equal([("east", 4), ("west", 17)], claims.Select(static job => (job.Partition, job.Data)).OrderBy(static row => row.Partition, StringComparer.Ordinal));
     }
@@ -150,14 +149,14 @@ public abstract class QueueTests {
         WriteOutcome<Guid> first = await store.Run(enqueue).RunAsync(token);
         Lease<int, int> lease = Assert.Single(await store.Run(Work.Lease("pay", Worker, Minute, Number, Number)).RunAsync(token));
         _ = await store.Run(lease.Finish(WorkOutcome.Complete)).RunAsync(token);
-        Retention retention = new(FinishedWork: NodaTime.Duration.FromSeconds(1));
+        Maintenance maintenance = new(FinishedWork: NodaTime.Duration.FromSeconds(1));
         Clock.Advance(TimeSpan.FromSeconds(59));
-        _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, retention)).RunAsync(token);
-        Assert.Equal(new WriteOutcome<Guid>(first.Value, Deduplicated: true), await store.Run(enqueue).RunAsync(token));
+        _ = await store.Run(maintenance.Run()).RunAsync(token);
+        Assert.Equal(new WriteOutcome<Guid>.Deduplicated(first.Value), await store.Run(enqueue).RunAsync(token));
         Clock.Advance(TimeSpan.FromSeconds(1));
-        _ = await store.Run(Maintenance.Run(MaintenanceMode.Inspect, retention)).RunAsync(token);
+        _ = await store.Run(maintenance.Run(inspect: true)).RunAsync(token);
         Assert.Equal(WorkStatus.Completed, Assert.Single(await store.Run(Work.Inspect("pay", Number, Number)).RunAsync(token)).Status);
-        _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, retention)).RunAsync(token);
+        _ = await store.Run(maintenance.Run()).RunAsync(token);
         Assert.Empty(await store.Run(Work.Inspect("pay", Number, Number)).RunAsync(token));
         Assert.NotEqual(first.Value, (await store.Run(enqueue).RunAsync(token)).Value);
     }

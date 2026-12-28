@@ -107,8 +107,8 @@ internal sealed class RemoteInterpreter(
 
     protected internal override Fin<Execution<Seq<SchemaStep>>> Reconcile(SchemaMode mode) => Value(new Command.Reconcile(mode));
 
-    protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(MaintenanceMode mode, Retention retention)
-        => Value(new Command.Maintain(mode, retention));
+    protected internal override Fin<Execution<Seq<MaintenanceStep>>> Maintain(Maintenance policy, bool inspect)
+        => Value(new Command.Maintain(policy, inspect));
 
     // --- [EVENTS]
 
@@ -189,7 +189,7 @@ internal sealed class RemoteInterpreter(
                          return IO.fail<Unit>(error);
                      })
                  select (Open: !stream.SinkClosed, ByteCount: stream.Position)).Bracket()),
-            BlobSource.PathWriter => Fault.Of(StorageReason.Unsupported, (connection.Endpoint, Source: source.GetType())),
+            BlobSource.Input or BlobSource.PathWriter => Fault.Of(StorageReason.Unsupported, (connection.Endpoint, Source: source.GetType())),
         };
 
     protected internal override Fin<Execution<bool>> DeleteBlob(string key, Option<Precondition> when)
@@ -306,8 +306,11 @@ internal sealed class RemoteInterpreter(
 
     private Fin<(BlobMeta Meta, Stream Content)> Download(string key, Response response, BlobRead read, BlobMeta meta)
         => from size in Fault.Unless(meta.ByteCount >= 0, StorageReason.Unreadable, (Key: key, meta.ByteCount))
-           let transferred = read.Length.Fold(meta.ByteCount - read.Offset, static (available, requested) => long.Min(available, requested))
-           from validRange in Fault.Unless(!read.IsPart || transferred > 0, StorageReason.Unreadable, (Key: key, Read: read, meta.ByteCount))
+           let transferred = read switch {
+               BlobRead.Range { Offset: var offset, Length: var length } => length.Fold(meta.ByteCount - offset, static (available, requested) => long.Min(available, requested)),
+               BlobRead.Full or BlobRead.Verified => meta.ByteCount,
+           }
+           from validRange in Fault.Unless(read is not BlobRead.Range || transferred > 0, StorageReason.Unreadable, (Key: key, Read: read, meta.ByteCount))
            select (Meta: meta, Content: (Stream)new DownloadStream(connection, response, key, transferred));
 
     private IO<Seq<Reply>> Replied(Option<Scope> scope, Seq<Command> commands) {
