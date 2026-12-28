@@ -26,6 +26,10 @@ typedef struct SUBJECT(joints) material_joint_line {
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Width of the line, 0 for none") USUAL(0.002F, 0.03F);
     float rise PARAMETER(parameter_unit_meter, -0.05F, 0.05F, "Height it stands over the face of the joint, a line scored into it below 0") USUAL(-0.003F, 0.006F);
     float fullness PARAMETER(parameter_unit_one, 0.1F, 64.0F, "Exponent of its section: 1 a V, 2 round, more flat with square sides");
+    packed_float2 pitch PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Length and height between lines of a grid ruled over the wall, 0 for the grid its units were laid on");
+    packed_float2 origin PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Crossing of the first bed and upright lines on the wall, y up") USUAL(-0.03F, 0.03F);
+    float second PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Length after the first to the next upright, 0 for one length");
+    float stagger PARAMETER(parameter_unit_meter, -2.0F, 2.0F, "Shift of the uprights on every second course");
     float ruled PARAMETER(
         parameter_unit_one, 0.0F, 1.0F, "How far it keeps to the grid the wall was set out on: 0 halfway between the pieces as they came to lie, 1 true, whatever they do beneath it");
 #ifdef __METAL_VERSION__
@@ -61,7 +65,7 @@ typedef struct ROLE(finish, 0.5F) SUBJECT(joints) material_pointing {
     float crumble PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance between places it fell out") USUAL(0.02F, 0.1F);
     float parting PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance over which mortar holds to a unit, 0 letting it fall out anywhere") USUAL(0.001F, 0.01F);
     float smear PARAMETER(parameter_unit_one, 0.0F, 0.999F, "Share of the arris mortar was left on") USUAL(0.0F, 0.2F);
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance a smear spreads from the joint") USUAL(0.004F, 0.03F);
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Farthest mortar laps over a torn arris") USUAL(0.004F, 0.035F);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of the outline of a hole and of a smear, 1 for smooth bays and 0.4 for a border that breaks into islands") USUAL(0.4F, 1.0F);
     float tooling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How firmly a jointer compacts the wet paste and drags exposed sand");
     float stray PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Standard deviation of its depth along a joint and from one joint to the next") USUAL(0.0F, 0.003F);
@@ -102,7 +106,17 @@ MEANING("Distance from the middle of the line over half its width, far off where
     -> Dual<2> {
     constexpr float far = 0x1p20F;
     const Dual<2> between = unit.gap.value > 0.0F ? 0.5F * (unit.gap - max(unit.edge, 0.0F) - unit.edge) : Dual<2>(far);
-    const Dual<2> grid = abs(unit.unit.set_out.field());
+    const auto drawn = [&] {
+        const Surface_location wall = site_in_view(unit) * wall_axes;
+        const Dual<2> y = plane_axis(wall, float2(0.0F, 1.0F)) - origin.y;
+        const float course = metal::floor(y.value / pitch.y);
+        const Dual<2> x = plane_axis(wall, float2(1.0F, 0.0F)) - origin.x - stagger * (course - 2.0F * metal::floor(0.5F * course));
+        const float repeat = pitch.x + second;
+        const auto upright = [&](const Dual<2> at) { return abs(at - repeat * metal::rint(at.value / repeat)); };
+        const Dual<2> along = second > 0.0F ? min(upright(x), upright(x - pitch.x)) : upright(x);
+        return min(along, abs(y - pitch.y * metal::rint(y.value / pitch.y)));
+    };
+    const Dual<2> grid = metal::all(float2(pitch) > 0.0F) ? drawn() : abs(unit.unit.set_out.field());
     return (!metal::isfinite(grid.value) ? between : unit.gap.value > 0.0F ? mix(between, grid, ruled) : grid) * safe_div(2.0F, width);
 }
 
@@ -229,7 +243,7 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
     const bool filled = unit_coverage(-held.edge).value > 0.0F || bed.coat.value + mortar.crest() + grain > held.coat.value;
     const float behind = safe_div(metal::max(-held.edge.value, 0.0F), reach, INFINITY);
     const float bare = normal_quantile(1.0F - metal::clamp(smear, FLT_EPSILON, 1.0F - FLT_EPSILON));
-    const bool beside = smear > 0.0F && reach > 0.0F && behind < farthest_deviation - bare;
+    const bool beside = smear > 0.0F && reach > 0.0F && behind < metal::min(1.0F, farthest_deviation - bare);
     const auto mixed = [&](const Surface_state ground, const Matrix_face face) __attribute__((always_inline)) -> Surface_state {
         const Surface_state plain = mortar.formed(ground, face);
         const float tone = batched(held);
@@ -256,7 +270,7 @@ inline auto material_pointing::batched(const Surface_state& held) const -> float
         const Surface_state filling = mixed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).raised(drag);
         const auto smeared = [&]() __attribute__((always_inline)) {
             const Dual<2> thickness = positive_part(rough(held.site, 2.0F * reach, hurst, seed) - bare + min(held.edge, 0.0F) * (1.0F / reach));
-            const Dual<2> share = -expm1(thickness * -farthest_deviation);
+            const Dual<2> share = -expm1(thickness * -farthest_deviation) * smootherstep(saturate(1.0F + held.edge / reach));
             const Surface_state residue =
                 filling.with<&Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::gap_depth>(held.height, held.coat, held.edge, held.gap_depth).raised(grain);
             return share.value > 0.0F ? blended(held, residue, share) : held;

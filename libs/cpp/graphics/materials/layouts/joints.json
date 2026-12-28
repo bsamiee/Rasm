@@ -18,6 +18,11 @@
         "beaded": { "source": "National Park Service, Preservation Brief 2, shows a bead between two flats. Sizes are estimates", "recess": 0.002, "fullness": 2.0, "feather": 4.0, "line": { "width": 0.007, "rise": 0.003, "fullness": 2.0, "ruled": 0.9 } },
         "ribbon": { "synonyms": ["strap pointing", "raised joint"], "source": "A flat band left standing over the wall. Sizes are estimates", "fullness": 2.0, "feather": 1.0, "line": { "width": 0.02, "rise": 0.006, "fullness": 10.0, "ruled": 0.0 } },
         "tucked": { "source": "SPAB, Information Sheet 8, Tuck pointing in practice: trimmed to 4 to 6 mm and left standing some 3 mm before the face", "fullness": 2.0, "line": { "width": 0.005, "rise": 0.003, "fullness": 12.0, "ruled": 1.0 } },
+        "ruled_tuck": {
+            "source": "The Elms, Acton, references/brickwork.md 06. A ribbon 6 to 7 mm wide assuming 228 mm for a stretcher and joint. The 30 mm shift is approximate. Height and stagger follow a Flemish grid",
+            "base": "tucked",
+            "line": { "width": 0.0065, "rise": 0.003, "fullness": 12, "ruled": 1.0, "pitch": [0.228, 0.076], "second": 0.114, "stagger": 0.171, "origin": [0.03, 0] }
+        },
         "gauged": { "source": "Putty rubbed level with the brick", "fullness": 2.0, "feather": 4.0 }
     },
     "material_joint_filler": { "flush": { "share": 1.0, "section": "flush" }, "concave": { "share": 1.0, "section": "concave" }, "raked": { "share": 1.0, "section": "raked" }, "beaded": { "share": 1.0, "section": "beaded" } },
@@ -114,6 +119,7 @@
             "smear": 0.0
         },
         "tuck": { "synonyms": ["tuck pointed ribbon"], "base": "putty", "source": "The ribbon alone, over a stopping laid before it", "joint": "tucked", "ribbon": 1 },
+        "ruled_tuck": { "base": "tuck", "joint": "ruled_tuck" },
         "bastard_tuck": { "synonyms": ["half tuck"], "source": "SPAB, Information Sheet 8: the ribbon left standing in the base mortar itself", "base": "stopping", "joint": { "base": "tucked", "feather": 0.3 } },
         "buttered": {
             "synonyms": ["smeared cement", "slobbered joint"],
@@ -125,6 +131,13 @@
         }
     },
     "chains": {
+        "ruled_tuck_pointing": {
+            "width": 1.368,
+            "stages": [
+                { "stage": "material_pointing", "base": "stopping" },
+                { "stage": "material_pointing", "base": "ruled_tuck" }
+            ]
+        },
         "tuck_pointing": {
             "width": 1.0,
             "synonyms": ["tuck pointed", "English tuck pointing", "tuckpointing"],
