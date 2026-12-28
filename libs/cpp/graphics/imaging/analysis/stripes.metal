@@ -44,14 +44,14 @@ struct Stripe_solution {
         const Steps<8U> steps(1U << metal::min(level, 3U));
         const float2 stride = (end - start) / float(steps.count);
         const int2 first = int2(metal::floor(start));
-        const auto advanced = [&](const uint index, const Walk held) {
+        const auto advanced = [&](const uint index, const Walk prior) {
             const int2 cell = int2(metal::floor(start + float(index + 1U) * stride));
             const Stripe_wave next = wave(cell);
-            const float sense = held.wave.facing(next);
+            const float sense = prior.wave.facing(next);
             const Stripe_wave turned = next.turned(sense);
-            return Walk{turned, held.rise + 0.5F * (held.wave.rise(stride) + turned.rise(stride)), cell, sense, !held.wave.parted(next, cell - held.cell)};
+            return Walk{turned, prior.rise + 0.5F * (prior.wave.rise(stride) + turned.rise(stride)), cell, sense, !prior.wave.parted(next, cell - prior.cell)};
         };
-        return fold(steps, Walk{wave(first), float2(0.0F), first, 1.0F, true}, advanced, [](const Walk held) { return held.open; });
+        return fold(steps, Walk{wave(first), float2(0.0F), first, 1.0F, true}, advanced, [](const Walk prior) { return prior.open; });
     }
 
     auto joined(const Phase_mean mean, const float2 at, const Halved_grid cells, const int2 cell, const float share) const -> Phase_mean {
