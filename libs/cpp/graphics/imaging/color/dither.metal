@@ -8,48 +8,6 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-// --- [PALETTE_CLUSTERING]
-
-[[kernel, max_total_threads_per_threadgroup(palette_limit_cluster_threads)]] void palette_centroids(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> samples [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> seeds [[texture(2)]],
-    constant uint& passes [[buffer(0)]],
-    const uint lane [[thread_index_in_threadgroup]],
-    const uint width [[threads_per_threadgroup]]) {
-    constexpr uint entries = palette_limit_clusters;
-    threadgroup float4 palette[entries];
-    threadgroup float3 perceived[entries];
-    threadgroup metal::atomic_float bins[entries][4];
-    const uint count = metal::min(seeds.get_width(), entries);
-    const uint2 extent = texture_extent(samples);
-    const uint size = extent.x * extent.y;
-    const Worker worker{lane, width};
-    const auto placed = [&](const uint slot, const float4 mean) {
-        palette[slot] = mean;
-        perceived[slot] = rgb_to_oklab(mean.rgb);
-    };
-    each_share<entries>(count, worker, [&](const uint slot) { placed(slot, seeds.read(uint2(slot, 0U))); });
-    each(Steps<palette_limit_cluster_passes>(passes), [&](const uint) {
-        each_share<entries * 4U>(count * 4U, worker, [&](const uint index) { metal::atomic_store_explicit(&bins[index / 4U][index % 4U], 0.0F, metal::memory_order_relaxed); });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each_share<palette_limit_cluster_turns>(size, worker, [&](const uint index) {
-            const float4 pixel = samples.read(uint2(index % extent.x, index / extent.x));
-            const float3 seen = rgb_to_oklab(pixel.rgb);
-            const uint slot = nearest_entry<entries>(count, [&](const uint at) { return metal::distance_squared(seen, perceived[at]); });
-            const float4 value = float4(pixel.rgb, 1.0F) * metal::saturate(pixel.a);
-            each(Steps<4U>(pixel.a > 0.0F ? 4U : 0U), [&](const uint channel) { metal::atomic_fetch_add_explicit(&bins[slot][channel], value[channel], metal::memory_order_relaxed); });
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        each_share<entries>(count, worker, [&](const uint slot) {
-            const auto read = [&](const auto... channel) { return float4(metal::atomic_load_explicit(&bins[slot][channel], metal::memory_order_relaxed)...); };
-            const float4 sum = read(0U, 1U, 2U, 3U);
-            placed(slot, float4(sum.a > 0.0F ? sum.rgb / sum.a : palette[slot].rgb, sum.a / float(size)));
-        });
-        metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    });
-    each_share<entries>(count, worker, [&](const uint slot) { output.write(palette[slot], uint2(slot, 0U)); });
-}
-
 // --- [PALETTE_MAPPING]
 
 template <bool Leveled>

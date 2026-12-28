@@ -37,11 +37,7 @@ typedef enum __attribute__((enum_extensibility(closed))) Dither_tile : uint32_t 
 
 typedef enum __attribute__((enum_extensibility(closed))) Palette_limit {
     palette_limit_mixture = 8U,
-    palette_limit_clusters = 32U,
     palette_limit_cluster_samples = 64U,
-    palette_limit_cluster_turns = 1024U,
-    palette_limit_cluster_threads = 256U,
-    palette_limit_cluster_passes = 24U,
     palette_limit_weights = 64U,
     palette_limit_cached = 256U,
     palette_limit_entries = 1U << 16U
