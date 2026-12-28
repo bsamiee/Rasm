@@ -62,10 +62,16 @@ package struct FieldMeasurement: Equatable, Sendable {
     package var measurements: [FieldMeasurement] = []
     package var prepared: [Field: Field] = [:]
     package var content: FieldPicture? = nil
+    package var delay: Double = 0
+
+    private var clock: Field? { delay == 0 ? nil : Field(field_time(clock: 0, offset: Float(delay), pace: 1, hold: 0, period: 0, returning: 0)) }
 
     fileprivate func shown(_ record: AuthoredRecord) -> AuthoredRecord { content.map(record.showing) ?? record }
 
-    fileprivate func record(of field: Field) -> AuthoredRecord { shown((prepared[field] ?? field).record(over: extent)) }
+    fileprivate func record(of field: Field) -> AuthoredRecord {
+        let record = shown((prepared[field] ?? field).record(over: extent))
+        return clock.map { clock in field == clock ? record : record.timed(by: clock) } ?? record
+    }
 
     fileprivate func order(of roots: [Field]) -> OrderedSet<Field> {
         func visit(_ field: Field, _ order: inout OrderedSet<Field>) {
@@ -155,6 +161,14 @@ extension Field {
 }
 
 extension AuthoredRecord {
+    fileprivate func timed(by clock: Field) -> Self {
+        unsafe timed(by: clock, at: \field_noise.clock).timed(by: clock, at: \field_scatter.clock).timed(by: clock, at: \field_time.clock).timed(by: clock, at: \field_touches.clock)
+    }
+
+    private func timed<Record: BitwiseCopyable>(by clock: Field, at place: KeyPath<Record, UInt32>) -> Self {
+        name == String(describing: Record.self) && !members.contains { member in member.offset == MemoryLayout<Record>.place(of: place) } ? holding(clock, at: place) : self
+    }
+
     package func lowered(behind heading: Self, under conditions: FieldConditions = .init(), types: FieldTypes = .shared) throws(FieldRefusal) -> LoweredRecord {
         try conditions.shown(heading.followed(by: self)).lowered(from: RecordArena.aligned(heading.bytes.count), under: conditions, types: types)
     }

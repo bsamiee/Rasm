@@ -249,9 +249,10 @@ public struct Shaped<Record: ShapedRecord & BitwiseCopyable>: Equatable, Sendabl
                 return state
             },
             step: { state, step, graph throws(RenderingError) in
+                let shown = frame.context.looped(step)
                 let laid = try framed.map { field throws(RenderingError) in (field, try grid.laid(field, cells: matter, at: step, showing: content, of: textures, in: frame, into: &graph)) }
                 let design = try laid.isEmpty ? still : design(laying: Dictionary(uniqueKeysWithValues: laid))
-                _ = try graph.encode(design.plan(of: step, on: state, reading: try design.pictures(at: step).bound(on: graph.commandQueue.device, from: PlanRole(simulation_fluid_role.pictures))))
+                _ = try graph.encode(design.plan(of: shown, on: state, reading: try design.pictures(at: shown).bound(on: graph.commandQueue.device, from: PlanRole(simulation_fluid_role.pictures))))
             })
         return Flown(grid: grid, design: still, state: state, last: last, share: share)
     }
