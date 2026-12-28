@@ -15,7 +15,7 @@ from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, v
 
 
 class Orientation(msgspec.Struct, frozen=True):
-    """Signed GGX stretch with double-angle UV moments or an explicit world tangent."""
+    """Signed stretch of a highlight over the roughness OpenPBR gives it, by double-angle UV moments or an explicit world tangent."""
 
     cosine: Input[float]
     sine: Input[float]
@@ -92,19 +92,17 @@ def widened_lobe(terms: Mapping[str, Input], lobe: Literal["specular", "coat"], 
             axis, amount = terms.get(tangent), terms.get(anisotropy)
             if axis is None or amount in {None, 0.0}:
                 return {rough: math("ADD", moment, broadening, clamp=True) ** 0.25}
-            ratio = math("SUBTRACT", 1.0, unit_factor(amount))
-            major = 2.0 * moment / (1.0 + ratio**2.0)
-            minor = major * ratio**2.0
+            aspect = math("SUBTRACT", 1.0, unit_factor(amount))
         case Orientation(cosine=cosine, sine=sine, stretch=stretch, tangent=axis, rotation_turns=turns):
             x = stretch if cosine == 1.0 else math("MULTIPLY", cosine, stretch)
             y = 0.0 if sine == 0.0 else math("MULTIPLY", sine, stretch)
             magnitude = math("ABSOLUTE", x) if y == 0.0 else vector_math("LENGTH", combine_xyz(x, y))
             aspect = 1.0 - unit_factor(magnitude)
-            major, minor = moment / math("MAXIMUM", moment, aspect), moment * aspect
             angle = math("MULTIPLY_ADD", turns, tau, 0.5 * math("ARCTAN2", y, x))
             axis = _oriented_axis(uv_map, axis, angle, geometry)
 
-    wide, narrow = (math("ADD", width, broadening, clamp=True) for width in (major, minor))
+    major = 2.0 * moment / (1.0 + aspect**2.0)
+    wide, narrow = (math("ADD", width, broadening, clamp=True) for width in (major, major * aspect**2.0))
     return {rough: (0.5 * (wide + narrow)) ** 0.25, anisotropy: 1.0 - math("SQRT", narrow / wide), tangent: _project(axis, value_or(terms.get(normal), geometry))}
 
 

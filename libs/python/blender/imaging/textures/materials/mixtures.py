@@ -171,12 +171,12 @@ def joined(parts: tuple[Part, ...], /) -> dict[str, Plane]:
 
 
 def _moments(roughness: Plane, stretch: Plane, /) -> tuple[Plane, Plane]:
-    """Fourth power of the width a round highlight of the same light has, and the moment of its slopes with y down, both of which add up."""
+    """Mean square of the two widths of a highlight, and the moment of its slopes with y down, both of which add up."""
     amount = numpy.clip(numpy.linalg.norm(stretch, axis=-1, keepdims=True), 0.0, 0.999)
     narrow = (1.0 - amount) ** 2
     strength = (1.0 - narrow) / (1.0 + narrow)
     direction = stretch / numpy.maximum(amount, _TINY) * numpy.array((1.0, -1.0), numpy.float32)
-    return numpy.clip(roughness, 0.0, 1.0) ** 4 / numpy.sqrt(1.0 - strength**2), direction * strength
+    return numpy.clip(roughness, 0.0, 1.0) ** 4, direction * strength
 
 
 def _mean(weights: Plane, power: Plane, moment: Plane, /) -> tuple[Plane, Plane]:
