@@ -145,7 +145,7 @@ public sealed record DrawingMarks(
     Seq<(HatchFill Fill, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Outline)> Fills = default,
     Seq<(string Name, DrawingMarks Sample)> Key = default) {
     [Description("The same marks with each hatch as strokes, for a canvas that draws lines, text and tints alone")]
-    public DrawingMarks Ruled => this with {
+    public DrawingMarks Ruled() => this with {
         Strokes = Strokes + Fills.Bind(static area => area.Fill is HatchFill.Lined { Pen: var pen } lined
             ? lined.Lines(area.Outline).Map(line => (
                 Style: new StrokeStyle(LineType.Continuous, pen.IfNone(LineWidth.Width025)) { Rounded = line[0] == line[^1] }, Points: line)) : []),
