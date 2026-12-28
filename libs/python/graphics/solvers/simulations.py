@@ -50,6 +50,23 @@ class Frame(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Seconds since the simulation started."""
         return msgspec.convert(self.library.functions["simulation_frame_time_read"](self.native), float)
 
+    def play(self, solver: Solver, later: "Frame", shot: float, /, *, keys: tuple[tuple[float, float], ...] = (), loop: bool = False) -> Outcome["Frame"]:
+        """Carries a flow from this frame and a later one to the time of a shot, leaving the simulation where it stands.
+
+        Args:
+            solver: Fluid whose two states to read.
+            later: Other end of the interval.
+            shot: Seconds in the shot.
+            keys: Pairs of shot and run seconds in increasing shot order. A falling span reverses motion and a level one holds. No keys play at normal speed.
+            loop: Repeat the span of the keys in place of holding at either end.
+
+        Returns:
+            Frame of this fluid alone, or a fault when the time falls outside the two frames.
+        """
+        play = {"keys": [{"shot": at, "run": time} for at, time in keys], "loop": int(loop)}
+        made = self.library.create("simulation_fluid_play", solver.kind, solver.native, self.native, later.native, play=play, shot=shot)
+        return made.map(lambda handle: Frame(library=self.library, native=handle))
+
     def field(self, solver: Solver, quantity: str, /) -> Outcome[Volume]:
         """Reads a quantity of a solver over its box, by the name its enumeration gives it.
 

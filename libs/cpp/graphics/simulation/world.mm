@@ -365,9 +365,10 @@ auto World::settle(const Present& present) -> void {
 
 auto World::publish() -> void {
     auto stands = members_ | std::views::filter([&](const std::shared_ptr<Member>& member) { return member->made() <= standing_; });
-    const auto reached = std::make_shared<const Frame>(Frame{.clock = clock_, .number = standing_, .states = stands | std::views::transform([&](const std::shared_ptr<Member>& member) {
-                                                                 return std::pair{member->order(), member->state(standing_)};
-                                                             }) | std::ranges::to<std::map>()});
+    const auto reached = std::make_shared<const Frame>(
+        Frame{.clock = clock_, .seconds = static_cast<double>(standing_) * clock_->frame, .states = stands | std::views::transform([&](const std::shared_ptr<Member>& member) {
+                  return std::pair{member->order(), member->state(standing_)};
+              }) | std::ranges::to<std::map>()});
     settle({.standing = standing_, .first = standing_ - 1, .last = standing_});
     const auto earliest = static_cast<double>(horizon()) * clock_->frame;
     const std::unique_lock held{access_};

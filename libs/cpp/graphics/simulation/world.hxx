@@ -329,10 +329,10 @@ private:
 
 struct Frame {
     std::shared_ptr<const simulation_clock> clock;
-    std::int64_t number;
+    double seconds;
     std::map<std::uint64_t, std::shared_ptr<const void>> states;
 
-    auto time() const -> double { return static_cast<double>(number) * clock->frame; }
+    auto time() const -> double { return seconds; }
 };
 
 class World {
@@ -345,6 +345,8 @@ public:
     ~World() {
         std::ranges::for_each(members_, [](const std::shared_ptr<Member>& member) static { member->retire(); });
     }
+
+    auto queue() const [[clang::lifetimebound]] -> const scheduling::Queue& { return *queue_; }
 
     auto clock() const -> const std::shared_ptr<const simulation_clock>& { return clock_; }
 

@@ -21,12 +21,50 @@ public import SimulationLayout
         public static let steam = unsafe Self(.kettle)
     }
 
+    @DefaultedCodable @MemberwiseInit(.public) public struct Playback: Equatable, Sendable {
+        public var keys: [simulation_play_key] = []
+        public var loop: Bool = false
+
+        public func at(_ shot: Double) -> simulation_play_time {
+            keys.withUnsafeBufferPointer { points in
+                var play = unsafe simulation_play(keys: simulation_play_key_rows(first: points.baseAddress, count: UInt32(points.count), offset: 0), loop: loop ? 1 : 0)
+                return unsafe simulation_play_at(&play, shot)
+            }
+        }
+    }
+
     private struct Flown {
         let grid: SimulationSpace.Grid
         let design: FluidDesign
         let stream: Pass.Plan.Stream
         let last: SimulationStep
         let share: Double
+        let rate: Double
+        let earlier: FluidDesign?
+
+        func texture(_ role: simulation_fluid_role, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+            let states = try stream.textures(of: role, at: last)
+            let moving = role == .velocity || role == .motion || role == .vorticity
+            func blended() throws(RenderingError) -> any MTLTexture {
+                let velocity = try stream.textures(of: simulation_fluid_role.velocity, at: last)
+                let faces = stream.states(of: simulation_fluid_role.faces, at: last.index)
+                let earlier = self.earlier ?? design
+                let shift = unsafe earlier.volume(of: .temperature).volume.offset - design.volume(of: .temperature).volume.offset
+                let scale = unsafe design.volume(of: .pressure).volume.scale
+                let gain = unsafe scale > 0 ? earlier.volume(of: .pressure).volume.scale / scale : 0
+                let blend = simulation_fluid_blend(domain: grid.domain, cells: grid.counts, refinement: UInt32(clamping: design.fluid.refinement), role: role,
+                    interval: Float(last.seconds), share: Float(share), rate: Float(rate), rebased: shift, pressure: gain)
+                let inputs: [simulation_blend_role: Pass.Plan.Resource?] = [
+                    .before: .texture(states.before), .after: .texture(states.after), .forward: .texture(velocity.before), .backward: .texture(velocity.after),
+                    .earlier_faces: faces.before, .later_faces: faces.current
+                ]
+                let cells = SIMD3(states.after.width, states.after.height, states.after.depth)
+                let target = try graph.texture(.volume(states.after.pixelFormat, of: cells))
+                try graph.encode(Pass.Plan(unsafe simulation_fluid_blend_plan, blend, reading: inputs, writing: [.result: .texture(target)], library: .bundle(EffectLibrary.bundle)))
+                return target
+            }
+            return share < 1 || (moving && rate != 1) ? try blended() : states.after
+        }
     }
 
     public var sources: [SimulationRow<simulation_fluid_source>]
@@ -50,6 +88,7 @@ public import SimulationLayout
     public var look: Look = .smoke
     public var lamps: [SceneLamp] = []
     public var view: effect_volume_view = .daylit
+    public var playback: Playback = Playback()
     public var clock: SimulationClock = SimulationClock()
     public var id: Int = 0
 
@@ -78,7 +117,7 @@ public import SimulationLayout
         (left.sources, left.bodies, left.numbers, left.around, left.tracked) == (right.sources, right.bodies, right.numbers, right.around, right.tracked)
             && (left.space, left.refinement, left.steps, left.parts, left.cycles, left.isEven) == (right.space, right.refinement, right.steps, right.parts, right.cycles, right.isEven)
             && (left.clock, left.id, left.look, left.view) == (right.clock, right.id, right.look, right.view) && (left.levels, left.elevation) == (right.levels, right.elevation)
-            && left.lamps == right.lamps && left.renewal == right.renewal
+            && (left.lamps, left.renewal, left.playback) == (right.lamps, right.renewal, right.playback)
     }
 
     public func hash(into hasher: inout Hasher) {
@@ -94,9 +133,8 @@ public import SimulationLayout
         let flown = try flown(from: textures, in: frame, into: &graph)
         var (role, volume) = unsafe flown.design.volume(of: reading)
         unsafe (volume.place.basis, volume.extent, volume.time) = (.frame, packed_float3(SIMD3(1, 1, flown.grid.size.z)), 0)
-        let states = try flown.stream.textures(of: role, at: flown.last)
-        func shown(_ texture: any MTLTexture) -> Field { unsafe Field(volume, .picture(.texture(texture), at: \.picture)) }
-        return flown.share < 1 ? shown(states.before).combined(.over, with: shown(states.after), share: Float(flown.share)) : shown(states.after)
+        let texture = try flown.texture(role, into: &graph)
+        return unsafe Field(volume, .picture(.texture(texture), at: \.picture))
     }
 
     // --- [DRAWING]
@@ -111,9 +149,13 @@ public import SimulationLayout
                 (.origin, .origin, \.origin), (.alternate, .alternate, \.alternate)
             ]
             let shown = unsafe stated.filter { row in unsafe row.role.map { role in flown.stream.states(of: role, at: flown.last.index).current != nil } ?? true }
+            var sampled: [simulation_fluid_role: any MTLTexture] = [:]
             let grids = try unsafe shown.map { row throws(RenderingError) in
-                let (role, volume) = unsafe flown.design.volume(of: row.quantity)
-                return unsafe (member: row.member, volume: volume, texture: try flown.stream.textures(of: role, at: flown.last).after)
+                var (role, volume) = unsafe flown.design.volume(of: row.quantity)
+                unsafe volume.time -= Float((1 - flown.share) * flown.last.seconds)
+                let texture = try sampled[role] ?? flown.texture(role, into: &graph)
+                sampled[role] = texture
+                return unsafe (member: row.member, volume: volume, texture: texture)
             }
             let matter = unsafe grids.reduce(look.record) { record, grid in unsafe record.setting(grid.member, to: grid.volume) }
             var form = unsafe matter.stated(as: effect_volume.self)
@@ -147,8 +189,9 @@ public import SimulationLayout
             return FluidDesign(lists: try FieldLists(stating: rows, under: FieldConditions(extent: extent, prepared: prepared)), fluid: self, domain: grid.domain, cells: grid.cells)
         }
         let steady = try design()
-        let run = try textures.session.solver(Self.self, as: id, of: with { fluid in (fluid.look, fluid.lamps, fluid.view, fluid.tracked) = (.smoke, [], .daylit, quantities) }, in: graph).evolve(
-            Self.self, for: space.sides, over: grid.extent, keeping: try steady.plan(on: Pass.Plan.Stream()).kept.map(Int.init(truncatingIfNeeded:)), clock: clock, to: frame.context.time,
+        let played = playback.at(frame.context.time)
+        let run = try textures.session.solver(Self.self, as: id, of: with { fluid in (fluid.look, fluid.lamps, fluid.view, fluid.tracked, fluid.playback) = (.smoke, [], .daylit, quantities, Playback()) }, in: graph).evolve(
+            Self.self, for: space.sides, over: grid.extent, keeping: try steady.plan(on: Pass.Plan.Stream()).kept.map(Int.init(truncatingIfNeeded:)), clock: clock, to: played.time,
             into: &graph,
             make: { allocator throws(RenderingError) in
                 (stream: try allocator.stream { stream throws(RenderingError) in try steady.plan(on: stream) }, designs: [StepNote<FluidDesign>(), StepNote<FluidDesign>()])
@@ -162,8 +205,9 @@ public import SimulationLayout
                 let moving = try laid.isEmpty ? steady : design(laying: laid)
                 return [.plan(try moving.at(shown).plan(on: state.stream, showing: graph.commandQueue.device))]
             })
-        let kept = run.last.states(in: run.state.designs).after.value(at: run.last.index)
-        return Flown(grid: grid, design: kept ?? steady.at(frame.context.looped(run.last)), stream: run.state.stream, last: run.last, share: run.share)
+        let notes = run.last.states(in: run.state.designs)
+        let kept = notes.after.value(at: run.last.index)
+        return Flown(grid: grid, design: kept ?? steady.at(frame.context.looped(run.last)), stream: run.state.stream, last: run.last, share: run.share, rate: played.rate, earlier: notes.before.value(at: run.last.index - 1))
     }
 }
 

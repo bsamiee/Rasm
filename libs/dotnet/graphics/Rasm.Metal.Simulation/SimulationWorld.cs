@@ -181,6 +181,27 @@ internal sealed record BoundScene(Func<nint, PinnedMemory, nint> Stated) {
         });
 }
 
+// --- [PLAYBACK]
+
+[Description("Seconds of a shot mapped to seconds of a flow. A descending span plays backward, a level span holds and the two ends hold unless the sequence repeats")]
+public sealed record FluidPlayback(Seq<(NodaTime.Duration Shot, NodaTime.Duration Run)> Keys, bool Loop = false) {
+    internal unsafe simulation_play Record(PinnedMemory pins)
+        => new() {
+            keys = new() {
+                first = pins.Of<simulation_play_key>(Keys.Map(static key => new simulation_play_key { shot = key.Shot.TotalSeconds, run = key.Run.TotalSeconds }).ToArray()),
+                count = (uint)Keys.Count,
+            },
+            loop = Loop ? 1u : 0u,
+        };
+
+    public unsafe (NodaTime.Duration Time, double Rate) At(NodaTime.Duration shot) {
+        using PinnedMemory pins = new();
+        simulation_play play = Record(pins);
+        simulation_play_time value = NativeMethods.simulation_play_at(&play, shot.TotalSeconds);
+        return (NodaTime.Duration.FromSeconds(value.time), value.rate);
+    }
+}
+
 // --- [FRAMES]
 
 [Description("Particles of one frame, the living and those that ended in its last step, with the time they stand at")]
@@ -191,14 +212,23 @@ public sealed unsafe class SimulationFrame : IDisposable {
     private delegate scheduling_status ReadCall<TRecord>(void* solver, simulation_frame* frame, TRecord* found, void** error) where TRecord : unmanaged;
 
     private readonly NativeResource _frame;
+    private readonly SimulationLibrary _library;
     private readonly NodaTime.Duration _interval;
 
     internal SimulationFrame(SimulationLibrary library, nint frame, NodaTime.Duration interval) {
         _frame = new(frame, static address => NativeMethods.simulation_frame_destroy((simulation_frame*)address), library.Native);
-        _interval = interval;
+        (_interval, _library) = (interval, library);
     }
 
     public NodaTime.Duration Time => _frame.Retained(static frame => NodaTime.Duration.FromSeconds(NativeMethods.simulation_frame_time_read((simulation_frame*)frame)));
+
+    [Description("A frame of one flow between this frame and a later one, with motion measured in seconds of the shot. The world keeps its place")]
+    public IO<SimulationFrame> Play(Solver<FluidScene> flow, SimulationFrame later, NodaTime.Duration shot, FluidPlayback playback)
+        => IO.lift(() => flow.Read(solver => _frame.Retained(before => later._frame.Retained(after => SimulationLibrary.Made((made, error) => {
+            using PinnedMemory pins = new();
+            simulation_play play = playback.Record(pins);
+            return NativeMethods.simulation_fluid_play((simulation_fluid*)solver, (simulation_frame*)before, (simulation_frame*)after, &play, shot.TotalSeconds, (simulation_frame**)made, error);
+        }, shot).Map(frame => new SimulationFrame(_library, frame, _interval))))));
 
     // --- [VOLUMES]
 

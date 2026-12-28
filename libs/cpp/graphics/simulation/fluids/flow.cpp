@@ -119,11 +119,25 @@ struct State {
 struct Pair {
     simulation_fluid_role role;
     Resource State::* part;
-    scheduling_format format;
-    std::array<std::uint32_t, 3> cells;
     bool wanted{true};
-    scheduling_resource_kind kind{scheduling_resource_kind_volume};
 };
+
+auto stored(simulation_fluid_role role, const std::array<std::uint32_t, 3>& coarse, const std::array<std::uint32_t, 3>& fine) -> scheduling_resource {
+    const bool finer = std::ranges::contains(
+        std::array{simulation_fluid_role_matter, simulation_fluid_role_color, simulation_fluid_role_age, simulation_fluid_role_origin, simulation_fluid_role_alternate, simulation_fluid_role_burning},
+        role);
+    const bool plane = role == simulation_fluid_role_picture;
+    const bool alone = role == simulation_fluid_role_air;
+    const auto format = alone || role == simulation_fluid_role_pressure                                       ? scheduling_format_r32_float
+                        : plane || role == simulation_fluid_role_age || role == simulation_fluid_role_burning ? scheduling_format_rg16_float
+                                                                                                              : scheduling_format_rgba16_float;
+    return grid_of(format, alone ? std::array{1U, 1U, 1U} : finer ? fine : coarse, plane ? scheduling_resource_kind_plane : scheduling_resource_kind_volume);
+}
+
+auto refined(std::array<std::uint32_t, 3> cells, std::uint32_t refinement) -> std::array<std::uint32_t, 3> {
+    std::ranges::transform(cells, cells.begin(), [&](std::uint32_t count) { return count > 1U ? count * refinement : count; });
+    return cells;
+}
 
 struct Stage {
     simulation_domain domain;
@@ -553,8 +567,7 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
     return checked(step).and_then([&] { return course_of(step); }).transform([&](const Course& course) {
         const auto& scene = *step.scene;
         const auto coarse = std::to_array(step.cells);
-        auto fine = coarse;
-        std::ranges::transform(coarse, fine.begin(), [&](std::uint32_t count) { return count > 1U ? count * step.refinement : count; });
+        const auto fine = refined(coarse, step.refinement);
         request.wanted |= std::uint64_t{1} << static_cast<unsigned>(simulation_fluid_role_matter);
         Plan plan{request, simulation_fluid_role_matter};
 
@@ -567,38 +580,25 @@ auto planned(const simulation_fluid_step& step, scheduling_request request) -> s
         const bool moves = tracks(scene, simulation_quantity_motion, simulation_quantity_divergence);
         const bool burning = burns(scene) || tracks(scene, simulation_quantity_burning, simulation_quantity_heat);
         const std::array pairs{
-            Pair{.role = simulation_fluid_role_velocity, .part = &State::velocity, .format = scheduling_format_rgba16_float, .cells = coarse},
-            Pair{.role = simulation_fluid_role_pressure, .part = &State::pressure, .format = scheduling_format_r32_float, .cells = coarse},
-            Pair{.role = simulation_fluid_role_matter, .part = &State::matter, .format = scheduling_format_rgba16_float, .cells = fine},
-            Pair{.role = simulation_fluid_role_air, .part = &State::air, .format = scheduling_format_r32_float, .cells = single},
-            Pair{.role = simulation_fluid_role_color, .part = &State::color, .format = scheduling_format_rgba16_float, .cells = fine, .wanted = dyes(scene)},
-            Pair{.role = simulation_fluid_role_age, .part = &State::age, .format = scheduling_format_rg16_float, .cells = fine, .wanted = tracks(scene, simulation_quantity_age)},
-            Pair{.role = simulation_fluid_role_origin, .part = &State::origin, .format = scheduling_format_rgba16_float, .cells = fine, .wanted = travels},
-            Pair{.role = simulation_fluid_role_alternate, .part = &State::alternate, .format = scheduling_format_rgba16_float, .cells = fine, .wanted = travels},
-            Pair{.role = simulation_fluid_role_faces, .part = &State::faces, .format = scheduling_format_rgba16_float, .cells = coarse, .wanted = walled},
-            Pair{
-                .role = simulation_fluid_role_walls,
-                .part = &State::walls,
-                .format = scheduling_format_rgba16_float,
-                .cells = coarse,
-                .wanted = walled || includes(request.kept, simulation_fluid_role_faces)
-            },
-            Pair{.role = simulation_fluid_role_burning, .part = &State::burning, .format = scheduling_format_rg16_float, .cells = fine, .wanted = burning},
-            Pair{.role = simulation_fluid_role_motion, .part = &State::motion, .format = scheduling_format_rgba16_float, .cells = coarse, .wanted = moves},
-            Pair{
-                .role = simulation_fluid_role_picture,
-                .part = &State::picture,
-                .format = scheduling_format_rg16_float,
-                .cells = coarse,
-                .wanted = moves && coarse[2] == 1U,
-                .kind = scheduling_resource_kind_plane
-            },
-            Pair{.role = simulation_fluid_role_vorticity, .part = &State::vorticity, .format = scheduling_format_rgba16_float, .cells = coarse, .wanted = tracks(scene, simulation_quantity_vorticity)}
+            Pair{.role = simulation_fluid_role_velocity, .part = &State::velocity},
+            Pair{.role = simulation_fluid_role_pressure, .part = &State::pressure},
+            Pair{.role = simulation_fluid_role_matter, .part = &State::matter},
+            Pair{.role = simulation_fluid_role_air, .part = &State::air},
+            Pair{.role = simulation_fluid_role_color, .part = &State::color, .wanted = dyes(scene)},
+            Pair{.role = simulation_fluid_role_age, .part = &State::age, .wanted = tracks(scene, simulation_quantity_age)},
+            Pair{.role = simulation_fluid_role_origin, .part = &State::origin, .wanted = travels},
+            Pair{.role = simulation_fluid_role_alternate, .part = &State::alternate, .wanted = travels},
+            Pair{.role = simulation_fluid_role_faces, .part = &State::faces, .wanted = walled},
+            Pair{.role = simulation_fluid_role_walls, .part = &State::walls, .wanted = walled || includes(request.kept, simulation_fluid_role_faces)},
+            Pair{.role = simulation_fluid_role_burning, .part = &State::burning, .wanted = burning},
+            Pair{.role = simulation_fluid_role_motion, .part = &State::motion, .wanted = moves},
+            Pair{.role = simulation_fluid_role_picture, .part = &State::picture, .wanted = moves && coarse[2] == 1U},
+            Pair{.role = simulation_fluid_role_vorticity, .part = &State::vorticity, .wanted = tracks(scene, simulation_quantity_vorticity)}
         };
         State held{};
         State next{};
         std::ranges::for_each(pairs | std::views::filter([&](const Pair& pair) { return pair.wanted || includes(request.kept, pair.role); }), [&](const Pair& pair) {
-            auto content = grid_of(pair.format, pair.cells, pair.kind);
+            auto content = stored(pair.role, coarse, fine);
             content.role = pair.role;
             const auto [before, after] = plan.kept(pair.role, content);
             held.*pair.part = before;
@@ -755,6 +755,61 @@ extern "C" auto simulation_fluid_field_place(const simulation_fluid_step* step, 
     const auto& stated = rows[quantity];
     *volume = field_of(step->domain, std::to_array(step->cells), stated, step->time + step->interval);
     return static_cast<simulation_fluid_role>(stated.role);
+}
+
+// --- [PLAYBACK]
+
+extern "C" auto simulation_play_at(const simulation_play* play, double shot) noexcept -> simulation_play_time {
+    const auto keys = borrowed(play->keys.first, play->keys.count);
+    const auto played = [&] {
+        const double span = keys.back().shot - keys.front().shot;
+        const double time = play->loop != 0U && span > 0.0 ? shot - span * std::floor((shot - keys.front().shot) / span) : shot;
+        const auto next = std::ranges::upper_bound(keys, time, {}, &simulation_play_key::shot);
+        const auto between = [&] {
+            const auto& earlier = *std::prev(next);
+            const double rate = (next->run - earlier.run) / (next->shot - earlier.shot);
+            return simulation_play_time{.time = std::fma(time - earlier.shot, rate, earlier.run), .rate = rate};
+        };
+        return next == keys.begin() ? simulation_play_time{.time = keys.front().run} : next == keys.end() ? simulation_play_time{.time = keys.back().run} : between();
+    };
+    return keys.empty() ? simulation_play_time{.time = shot, .rate = 1.0} : played();
+}
+
+extern "C" auto simulation_fluid_blend_plan(const simulation_fluid_blend* blend, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
+    return scheduling::stated(
+        [&] {
+            const auto cells = std::to_array(blend->cells);
+            return every(bounded(blend->domain, cells),
+                within("refinement", blend->refinement, 1U, simulation_most_refinement),
+                within("share", blend->share, 0.0, 1.0),
+                within("role", blend->role == simulation_fluid_role_picture ? +simulation_fluid_role_measures : +blend->role, +simulation_fluid_role_velocity, +simulation_fluid_role_alternate))
+                .transform([&] {
+                    Plan plan{*request, simulation_blend_role_result};
+                    const auto content = [&](simulation_fluid_role role) { return stored(role, cells, refined(cells, blend->refinement)); };
+                    const auto state = content(blend->role);
+                    const auto velocity = content(simulation_fluid_role_velocity);
+                    const auto faces = content(simulation_fluid_role_faces);
+                    const auto picture =
+                        blend->role == simulation_fluid_role_motion && cells[2] == 1U ? plan.result(simulation_blend_role_picture, content(simulation_fluid_role_picture)) : Resource::none;
+                    run(plan,
+                        "simulation_fluid_between",
+                        std::to_array(state.extent),
+                        {plan.result(simulation_blend_role_result, state), picture},
+                        {.resources =
+                                {plan.required(simulation_blend_role_before, state),
+                                    plan.required(simulation_blend_role_after, state),
+                                    plan.required(simulation_blend_role_forward, velocity),
+                                    plan.required(simulation_blend_role_backward, velocity),
+                                    plan.supplied(simulation_blend_role_earlier_faces, faces),
+                                    plan.supplied(simulation_blend_role_later_faces, faces)},
+                            .records = {Record{*blend}}});
+                    return plan;
+                });
+        },
+        storage,
+        size,
+        refusal);
 }
 
 // --- [PASS_ORDER]

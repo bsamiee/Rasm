@@ -81,6 +81,47 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     output.write(resting(step, grid_over(step.domain, output).center(int3(index))).lanes(), index);
 }
 
+// --- [PLAYBACK]
+
+constexpr constant simulation_air_column still_air{};
+
+[[kernel]] void simulation_fluid_between(metal::texture3d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::write> picture [[texture(1)]],
+    const metal::texture3d<float> before [[texture(2)]],
+    const metal::texture3d<float> after [[texture(3)]],
+    const metal::texture3d<float> forward [[texture(4)]],
+    const metal::texture3d<float> backward [[texture(5)]],
+    const metal::texture3d<float> earlier_faces [[texture(6)]],
+    const metal::texture3d<float> later_faces [[texture(7)]],
+    constant simulation_fluid_blend& blend [[buffer(0)]]) {
+    const uint3 index = grid_index();
+    const Grid coarse = grid_over(blend.domain, forward);
+    const Grid fine = grid_over(blend.domain, output);
+    const float3 center = float3(index) + 0.5F;
+    const bool staggered = blend.role == simulation_fluid_role_velocity;
+    const auto carried = [&](const metal::texture3d<float> state, const metal::texture3d<float> velocity, const metal::texture3d<float> faces, const float interval) {
+        const Flow flow{coarse, velocity, faces, &still_air};
+        const auto sampled = [&](const float3 shift) {
+            const float3 ratio = float3(coarse.cells) / float3(fine.cells);
+            const float3 place = flow.departed((center - shift) * ratio, interval) / ratio + shift;
+            return state.sample(grid_linear, fine.coordinate(place)) * fine.fallen(place);
+        };
+        const auto face = [&](const uint axis) { return sampled(0.5F * float3(axis_unit(axis)))[axis]; };
+        return staggered ? float4(along_axes(face), 0.0F) : sampled(float3(0.0F));
+    };
+    const float4 first = carried(before, forward, earlier_faces, blend.share * blend.interval);
+    const float4 last = carried(after, backward, later_faces, (blend.share - 1.0F) * blend.interval);
+    const float offset = blend.role == simulation_fluid_role_matter ? blend.rebased : 0.0F;
+    const float gain = blend.role == simulation_fluid_role_pressure ? blend.pressure : 1.0F;
+    const float4 shifted = gain * first + float4(offset, 0.0F, 0.0F, 0.0F);
+    const float4 mixed = metal::mix(shifted, last, blend.share);
+    const float4 moved = staggered || blend.role == simulation_fluid_role_motion ? mixed * blend.rate
+                         : blend.role == simulation_fluid_role_vorticity         ? float4(mixed.xyz * blend.rate, metal::length(mixed.xyz) * metal::abs(blend.rate))
+                                                                                 : mixed;
+    output.write(moved, index);
+    metal::is_null_texture(picture) ? void() : picture.write(moved, uint2(index.x, uint(fine.cells.y) - 1U - index.y));
+}
+
 // --- [FORCES]
 
 [[kernel]] void simulation_motion(metal::texture3d<float, metal::access::write> motion [[texture(0)]],

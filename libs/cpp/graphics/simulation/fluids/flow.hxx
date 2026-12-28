@@ -205,6 +205,7 @@ public:
 
     auto scene(const simulation_fluid_scene& stated, double frame) const -> std::expected<Scene, scheduling::Failure>;
     auto field(const State& state, simulation_quantity quantity, double time) const -> std::expected<field_picture, scheduling::Failure>;
+    auto played(const scheduling::Queue& queue, const State& before, const State& after, double interval, double share, double rate) const -> std::expected<State, scheduling::Failure>;
     auto motion(const State& state) const -> std::expected<shading_motion_field, scheduling::Failure>;
 
     auto blank(Step& step, const Scene& scene) const -> std::expected<State, scheduling::Failure>;

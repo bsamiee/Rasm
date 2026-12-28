@@ -21,6 +21,7 @@
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/queue.h"
+#include "graphics/scheduling/queue.hxx"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/motion.h"
 #include "graphics/simulation/bodies.hxx"
@@ -177,6 +178,67 @@ auto Fluid::State::checked() const -> std::expected<void, Failure> {
     return std::isfinite(measured(simulation_measure_crossed)) ? std::expected<void, Failure>{} : failure(Cause::diverged, "the flow grew without bound");
 }
 
+// --- [PLAYBACK]
+
+auto Fluid::played(const scheduling::Queue& queue, const State& before, const State& after, double interval, double share, double rate) const -> std::expected<State, Failure> {
+    struct Reading {
+        simulation_fluid_blend blend;
+        std::array<scheduling::Bound, simulation_blend_role_later_faces + 1U> resources{};
+    };
+
+    const auto volume = [&](const State& state, simulation_quantity quantity) {
+        auto step = stated(state.scene, state.time, state.interval);
+        step.steps = state.steps;
+        field_picture record{};
+        simulation_fluid_field_place(&step, quantity, &record);
+        return record;
+    };
+    const float rebased = volume(before, simulation_quantity_temperature).offset - volume(after, simulation_quantity_temperature).offset;
+    const float scale = volume(after, simulation_quantity_pressure).scale;
+    const float pressure = scale > 0.0F ? volume(before, simulation_quantity_pressure).scale / scale : 0.0F;
+    const auto wanted = [&](std::uint32_t role) {
+        return role != simulation_fluid_role_air && role != simulation_fluid_role_picture && role != simulation_fluid_role_walls && after.made.at(role) != nil;
+    };
+    const auto placed = [&](std::uint32_t role) {
+        Reading item{
+            .blend = {
+                .domain = domain_,
+                .cells = {cells_[0], cells_[1], cells_[2]},
+                .refinement = resolution_.refinement,
+                .role = static_cast<simulation_fluid_role>(role),
+                .interval = static_cast<float>(interval),
+                .share = static_cast<float>(share),
+                .rate = static_cast<float>(rate),
+                .rebased = rebased,
+                .pressure = pressure
+            }
+        };
+        const auto earlier = before.made.at(role);
+        item.resources[simulation_blend_role_before].resource = earlier != nil ? earlier : after.made.at(role);
+        item.resources[simulation_blend_role_after].resource = after.made.at(role);
+        item.resources[simulation_blend_role_forward].resource = before.made.at(simulation_fluid_role_velocity);
+        item.resources[simulation_blend_role_backward].resource = after.made.at(simulation_fluid_role_velocity);
+        item.resources[simulation_blend_role_earlier_faces].resource = before.made.at(simulation_fluid_role_faces);
+        item.resources[simulation_blend_role_later_faces].resource = after.made.at(simulation_fluid_role_faces);
+        return item;
+    };
+    auto readings = std::views::indices(+simulation_fluid_role_measures) | std::views::filter(wanted) | std::views::transform(placed) | std::ranges::to<std::vector>();
+    const auto plans = readings | std::views::transform([](Reading& item) static {
+        const bool flat = item.blend.role == simulation_fluid_role_motion && item.blend.cells[2] == 1U;
+        return operation_of<simulation_fluid_blend_plan>(item.blend, item.resources, roles(simulation_blend_role_result) | (flat ? roles(simulation_blend_role_picture) : 0U));
+    }) | std::ranges::to<std::vector>();
+    return queue.run(plans).transform([&] {
+        State mixed{.scene = after.scene, .lists = after.lists, .time = after.time, .interval = after.interval, .steps = after.steps};
+        mixed.made.made.resize(simulation_fluid_role_measures);
+        std::ranges::for_each(readings, [&](const Reading& item) {
+            mixed.made.made[item.blend.role] = item.resources[simulation_blend_role_result];
+            mixed.made.made[simulation_fluid_role_picture] =
+                item.blend.role == simulation_fluid_role_motion ? item.resources[simulation_blend_role_picture] : mixed.made.made[simulation_fluid_role_picture];
+        });
+        return mixed;
+    });
+}
+
 // --- [FIELDS]
 
 auto Fluid::field(const State& state, simulation_quantity quantity, double time) const -> std::expected<field_picture, Failure> {
@@ -209,6 +271,32 @@ auto simulation_fluid_create(
 
 auto simulation_fluid_edit(simulation_fluid* fluid, const simulation_fluid_scene* scene, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return fluid->held.edit(*scene); });
+}
+
+auto simulation_fluid_play(
+    const simulation_fluid* fluid, const simulation_frame* before, const simulation_frame* after, const simulation_play* play, double shot, simulation_frame** frame, void** error) noexcept
+    -> scheduling_status {
+    return reported(error, [&] {
+        const auto& flow = fluid->held;
+        const auto [time, rate] = simulation_play_at(play, shot);
+        const auto first = before->held->time();
+        const auto interval = after->held->time() - first;
+        const auto share = interval > 0.0 ? (time - first) / interval : 1.0;
+        return valid({{.holds = first <= time && time <= after->held->time() && std::isfinite(rate), .reason = "the frames enclose the time of the flow", .control = "shot"}})
+            .and_then([&] {
+                return flow.state(*before).and_then([&](const Fluid::State& earlier) {
+                    return flow.state(*after).and_then([&](const Fluid::State& later) { return flow.track->solver().played(flow.world->queue(), earlier, later, interval, share, rate); });
+                });
+            })
+            .transform([&](Fluid::State made) {
+                using graphics::simulation::Frame;
+                *frame = std::make_unique<simulation_frame>(
+                    simulation_frame{
+                        .held = std::make_shared<const Frame>(
+                            Frame{.clock = flow.world->clock(), .seconds = time, .states = {{flow.track->order(), std::make_shared<const Fluid::State>(std::move(made))}}})
+                    }).release();
+            });
+    });
 }
 
 auto simulation_fluid_field_read(const simulation_fluid* fluid, const simulation_frame* frame, simulation_quantity quantity, field_picture* volume, void** error) noexcept -> scheduling_status {

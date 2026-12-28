@@ -147,6 +147,9 @@ typedef struct SUBJECT(motion) simulation_fluid_scene {
     float renewal PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time between fresh origins of a parcel, staggered by half this time. 0 takes one second");
 } simulation_fluid_scene;
 
+#pragma clang assume_nonnull end
+#endif
+
 typedef enum __attribute__((enum_extensibility(closed))) simulation_fluid_role : uint32_t {
     simulation_fluid_role_velocity MEANING("Velocity in m/s, each lane on the lower face of a cell along its axis. Every role down to the measures is kept from one frame to the next"),
     simulation_fluid_role_pressure MEANING("Pressure in its own scale, from which the next frame starts"),
@@ -167,6 +170,49 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_fluid_role :
             "the matter weighs"),
     simulation_fluid_role_pictures MEANING("The first of the pictures and volumes that fields read, one role each")
 } simulation_fluid_role;
+
+typedef struct simulation_fluid_blend {
+    simulation_domain domain;
+    uint32_t cells[3];
+    uint32_t refinement;
+    simulation_fluid_role role;
+    float interval MEANING("Seconds between the two states");
+    float share MEANING("Share of the interval already passed");
+    float rate MEANING("Seconds of the flow in a second of the shot");
+    float rebased MEANING("Temperature of the earlier air above the later one, in K");
+    float pressure MEANING("Earlier pressure scale over the later one");
+} simulation_fluid_blend;
+
+#ifndef __METAL_VERSION__
+#pragma clang assume_nonnull begin
+
+typedef enum __attribute__((enum_extensibility(closed))) simulation_blend_role : uint32_t {
+    simulation_blend_role_result,
+    simulation_blend_role_picture,
+    simulation_blend_role_before,
+    simulation_blend_role_after,
+    simulation_blend_role_forward,
+    simulation_blend_role_backward,
+    simulation_blend_role_earlier_faces,
+    simulation_blend_role_later_faces
+} simulation_blend_role;
+
+typedef struct simulation_play_key {
+    double shot MEANING("Seconds in the shot, in increasing order");
+    double run MEANING("Seconds in the flow. Decreasing values reverse the motion");
+} simulation_play_key;
+
+ROWS(simulation_play_key);
+
+typedef struct simulation_play {
+    simulation_play_key_rows keys MEANING("Straight spans between keys, holding at either end. No keys play the flow at its own speed");
+    uint32_t loop MEANING("Repeat the span from first key to last");
+} simulation_play;
+
+typedef struct simulation_play_time {
+    double time;
+    double rate;
+} simulation_play_time;
 
 enum { simulation_fluid_picture_limit = 48 };
 
@@ -272,6 +318,23 @@ simulation_fluid_pictures_read(const simulation_fluid_step* step, field_picture_
 
 [[gnu::nothrow]] MEANING("Fills a volume with how the end of a frame states a quantity, all but its texture and slot, and answers the role of that texture") simulation_fluid_role
 simulation_fluid_field_place(const simulation_fluid_step* step, simulation_quantity quantity, field_picture* volume);
+
+// --- [PLAYBACK]
+
+[[gnu::nothrow]] MEANING("Time and local speed of the flow at a second of the shot") simulation_play_time simulation_play_at(const simulation_play* play, double shot);
+
+[[gnu::nothrow]]
+MEANING("Carry a volume from either end of the interval along the velocity of that end. Forward and backward take staggered velocity, before and after take the quantity to carry") size_t
+simulation_fluid_blend_plan(const simulation_fluid_blend* blend, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("A frame of this flow alone at the requested time between two held frames. Neither the stored states nor the clock advance") scheduling_status simulation_fluid_play(
+    const simulation_fluid* fluid,
+    const simulation_frame* before,
+    const simulation_frame* after,
+    const simulation_play* play,
+    double shot,
+    simulation_frame* _Nullable* _Nonnull frame,
+    void* _Nullable* _Nullable error);
 
 // --- [SOLVER]
 
