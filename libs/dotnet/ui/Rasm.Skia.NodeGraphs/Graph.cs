@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using QuikGraph;
@@ -197,7 +196,7 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
     [Description("The key itself where nothing has it, else one like it with a number")]
     public Key Unused(Key key)
         => Enumerable.InfiniteSequence(2u, 1u).Select(number => key is Key.Named { Name: var name }
-                ? new Key.Named(string.Create(CultureInfo.InvariantCulture, $"{name} {number}")) : new Key.Ordinal(number).Under(key))
+                ? new Key.Named($"{name} {number}") : new Key.Ordinal(number).Under(key))
             .Prepend(key).First(free => FindNode(free).IsNone && FindWire(free).IsNone && FindFrame(free).IsNone);
 
     internal Option<Slot> FindSlot(PortKey key) => toSeq(Held.Slots[key]).Head;
@@ -236,8 +235,8 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
                    distinctPorts: static held => !held.Wires.Exists(other => other.From == held.joined.From && other.To == held.joined.To),
                    allowed: static _ => true), GraphReason.Repeated, target.Title)
                let others = target.Room is 1 ? kept.Wires.Filter(other => other.To != joined.To).Strict() : kept.Wires
-               from leaving in Fault.Unless(others.Count(other => other.From == joined.From) < source.Room, GraphReason.Full, source.Title)
-               from arriving in Fault.Unless(others.Count(other => other.To == joined.To) < target.Room, GraphReason.Full, target.Title)
+               from leaving in Fault.Unless(others.Filter(other => other.From == joined.From).Take(source.Room).Count < source.Room, GraphReason.Full, source.Title)
+               from arriving in Fault.Unless(others.Filter(other => other.To == joined.To).Take(target.Room).Count < target.Room, GraphReason.Full, target.Title)
                let next = kept with { Wires = others.Add(joined) }
                from ordered in Fault.Unless(!Schema.Acyclic || (joined.From.Node != joined.To.Node && (others.Count == Wires.Count && IsAcyclic
                    ? Topology.ShortestPath(joined.To.Node, joined.From.Node, cancellationToken: CancellationToken.None).IsNone : next.IsAcyclic)), GraphReason.Cycle, target.Title)
