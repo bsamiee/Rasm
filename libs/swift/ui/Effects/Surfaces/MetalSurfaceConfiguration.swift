@@ -64,6 +64,12 @@ public import Rendering
 
     var attachmentColorSpace: PixelColorSpace { pixels.drawableColorSpace.stored(in: pixels.drawablePixelFormat) }
 
+    func admits(_ presentation: TimeInterval, after last: TimeInterval?) -> Bool {
+        let interval = minimumPresentationInterval.isFinite ? max(0, minimumPresentationInterval) : 0
+        let tolerance = min(0.0005, interval * 0.05)
+        return last.map { last in presentation - last + tolerance >= interval } ?? true
+    }
+
     func resolvedFrameLatency(for cadence: EffectPass.Cadence, isPressed: Bool = false) -> FrameLatency {
         frameLatency ?? (cadence == .display && !presentsWithTransaction && !isPressed ? .twoFrames : .oneFrame)
     }

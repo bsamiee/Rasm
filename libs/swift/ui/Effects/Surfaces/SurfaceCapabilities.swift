@@ -22,6 +22,13 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
     case paused
     case faulted(RenderingError)
     case unavailable(RenderingError)
+
+    public var error: RenderingError? {
+        switch self {
+        case .faulted(let error), .unavailable(let error): error
+        case .idle, .preparing, .active, .paused: nil
+        }
+    }
 }
 
 @MemberwiseInit(.public) public struct SurfaceCapabilities: Hashable, Sendable {
@@ -64,6 +71,15 @@ public enum MetalSurfaceStatus: Equatable, Sendable {
 
     public func resolvedFrameRateRange(for configuration: MetalSurfaceConfiguration, renderActivity: RenderActivity, budget: EffectBudget) -> CAFrameRateRange {
         configuration.resolvedFrameRateRange(renderActivity: renderActivity, budget: budget).limited(to: Float(maximumFramesPerSecond))
+    }
+
+    func resolved(_ configuration: MetalSurfaceConfiguration, budget: EffectBudget, isFocused: Bool, enlarges: Bool) -> MetalSurfaceConfiguration {
+        configuration.with { shown in
+            shown.pixels = resolvedPixels(for: configuration.pixels, isOpaque: configuration.isOpaque && configuration.toneMapping == .off)
+            shown.dynamicRangePreference = preferredDynamicRange(for: configuration.pixels, preference: configuration.dynamicRangePreference, budget: budget, isFocused: isFocused)
+            shown.upscaling = enlarges ? configuration.upscaling : .compositor
+            shown.drawableAccess = shown.upscaling == .spatial ? .shaderReadWrite : configuration.drawableAccess
+        }
     }
 
     public func fallbacks(for configuration: MetalSurfaceConfiguration) -> [SurfaceFallback] {

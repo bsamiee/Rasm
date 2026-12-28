@@ -108,6 +108,8 @@ public struct EffectContext: Editable, Equatable, Sendable {
 
     internal var content: Self { with { still in (still.interaction, still.time, still.frameTiming, still.headroom) = (.idle, 0, nil, 1) } }
 
+    internal var still: Self { with { still in (still.time, still.frameTiming) = (0, nil) } }
+
     public func isContentEqual(to other: Self) -> Bool { content == other.content }
 
     // --- [TIME]

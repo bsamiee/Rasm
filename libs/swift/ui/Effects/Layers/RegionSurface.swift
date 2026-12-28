@@ -56,7 +56,7 @@ public struct RegionSurface: View {
     private func surface(over part: CGRect?, of size: CGSize) -> some View {
         let drivers = RegionSheet(groups: groups).drivers.union(effects?.drivers ?? [])
         let program: MetalSurfaceProgram<Drawing> = .encoder { [effects] graph, drawing throws(RenderingError) in
-            let (state, shown, target) = (drawing.state, drawing.frame, drawing.drawable.texture)
+            let (state, shown, target) = (drawing.state, drawing.frame, drawing.target)
             let sheet = RegionSheet(groups: state.groups).settled(in: shown.context)
             let frame = EffectFrame(bounds: CGRect(origin: .zero, size: state.size), context: shown.context, budget: shown.budget, canvas: state.part)
             switch effects {

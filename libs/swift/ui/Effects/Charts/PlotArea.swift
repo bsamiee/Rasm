@@ -40,12 +40,7 @@ public struct PlotArea: View {
             let (shown, page) = (drawing.state, drawing.frame)
             try shown.frame.encode(shown.layers, into: drawing.textures.destination, size: page.bounds.size, in: page.context, session: drawing.session, graph: &graph)
         }
-        MetalSurface(MetalSurfaceContent(state: shown, program: program, cadence: .demand)).onStatusChange { [failures] status in
-            switch status {
-            case .faulted(let error), .unavailable(let error): failures?.found([error])
-            case .idle, .preparing, .active, .paused: ()
-            }
-        }.contentShape(Rectangle()).onGeometryChange(for: CGSize.self, of: \.size) { measured in
+        MetalSurface(MetalSurfaceContent(state: shown, program: program, cadence: .demand)).onStatusChange { [failures] status in failures?.found([status.error].compactMap(\.self)) }.contentShape(Rectangle()).onGeometryChange(for: CGSize.self, of: \.size) { measured in
             size = measured.width > 0 && measured.height > 0 ? measured : size
         }.gesture(SpatialTapGesture().onEnded { tap in Task { await answer(tap.location, to: onSelection) } }, isEnabled: onSelection != nil).onPointerSample(isEnabled: onPointing != nil) { sample in
             pointed = sample.isInside ? sample.location : nil
