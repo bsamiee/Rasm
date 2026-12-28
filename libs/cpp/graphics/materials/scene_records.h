@@ -127,6 +127,8 @@ typedef struct material_path {
     packed_float3 absorption MEANING("Absorption of the body around the path in 1/m, 0 in the open");
     uint32_t walked MEANING("Scattering events met");
     packed_float3 scattering MEANING("Scattering of that body in 1/m");
+    packed_float3 reflected MEANING("Part of the radiance the surface shown, or a pane before it, mirrored");
+    packed_float3 mirrored MEANING("Share of what the path still brings back that counts as such");
     material_path_state state;
 } material_path;
 
@@ -158,7 +160,7 @@ static_assert(sizeof(material_frame) == 48U && alignof(material_frame) == 4U);
 static_assert(sizeof(material_shape_instance) == 120U && alignof(material_shape_instance) == 4U);
 static_assert(sizeof(material_tables) == 16U && alignof(material_tables) == 8U);
 static_assert(sizeof(material_triangles) == 64U && alignof(material_triangles) == 8U);
-static_assert(sizeof(material_path) == 112U && alignof(material_path) == 4U);
+static_assert(sizeof(material_path) == 136U && alignof(material_path) == 4U);
 static_assert(sizeof(material_path_view) == 408U && alignof(material_path_view) == 8U && __builtin_offsetof(material_path_view, view) == 48U);
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)

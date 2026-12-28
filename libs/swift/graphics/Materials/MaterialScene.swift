@@ -290,6 +290,7 @@ public enum MaterialSurface: Sendable {
 
     @MemberwiseInit(.public, optionalsDefaultNil: true) public struct Picture: Sendable {
         public var radiance: any MTLTexture
+        public var reflected: (any MTLTexture)?
         public var normals: (any MTLTexture)?
         public var diffuse: (any MTLTexture)?
         public var specular: (any MTLTexture)?
@@ -302,7 +303,7 @@ public enum MaterialSurface: Sendable {
 
         @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_picture {
             try unsafe material_picture(
-                radiance: library.opaque(radiance), normals: normals.map(library.opaque), diffuse: diffuse.map(library.opaque), specular: specular.map(library.opaque), depths: depths.map(library.opaque),
+                radiance: library.opaque(radiance), reflected: reflected.map(library.opaque), normals: normals.map(library.opaque), diffuse: diffuse.map(library.opaque), specular: specular.map(library.opaque), depths: depths.map(library.opaque),
                 motions: motions.map(library.opaque), roughness: roughness.map(library.opaque), reflections: reflections.map(library.opaque), changes: changes.map(library.opaque),
                 identities: identities.map(library.opaque))
         }

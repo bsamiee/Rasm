@@ -41,7 +41,7 @@
 #include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "library.hpp"
-#include "paths.h"
+#include "scene_records.h"
 
 #pragma clang assume_nonnull begin
 
@@ -276,6 +276,7 @@ struct material_scene {
     struct Drawn_shot {
         material_shot shot{};
         std::uint64_t lighting{};
+        std::uint64_t reflected{};
         std::uint32_t edit{};
         std::uint32_t samples{};
         std::uint32_t frames{};
@@ -1484,8 +1485,12 @@ auto shade(const Drawing& drawing, Schedule& schedule, const material_path_view&
     });
 }
 
-auto trace(const Drawing& drawing, Schedule& schedule, const material_path_view& first, std::uint32_t samples, id<MTLTexture> picture, const std::uint32_t* _Nullable cancelled = nullptr)
-    -> std::expected<std::uint32_t, Failure> {
+auto trace(const Drawing& drawing,
+    Schedule& schedule,
+    const material_path_view& first,
+    std::uint32_t samples,
+    std::vector<id<MTLTexture> _Nullable> planes,
+    const std::uint32_t* _Nullable cancelled = nullptr) -> std::expected<std::uint32_t, Failure> {
     const auto device = drawing.shapes.library->device();
     const auto& lens = first.view.camera.lens;
     const auto pieces = [](std::size_t length, std::size_t piece) static { return (length + piece - 1U) / piece; };
@@ -1510,7 +1515,7 @@ auto trace(const Drawing& drawing, Schedule& schedule, const material_path_view&
             .kernel = traced_kernel(),
             .grid = MTLSizeMake(lens.width, std::min(rows, height - row), 1U),
             .origin = MTLSizeMake(0U, row, 0U),
-            .textures = {picture},
+            .textures = planes,
             .arguments = std::move(arguments),
             .reached = drawing.reached,
             .group = square(traced_side),
@@ -1585,7 +1590,7 @@ auto denoise(const Drawing& drawing, Schedule& schedule, const material_path_vie
         .depth_reversed = view.view.depth.empty == 0.0F ? 1U : 0U,
         .reset = follows ? 0U : 1U
     };
-    std::vector<id<MTLTexture> _Nullable> planes{nil};
+    std::vector<id<MTLTexture> _Nullable> planes{nil, nil};
     planes.append_range(std::views::iota(1UZ, guide_formats.size()) | std::views::transform(guide));
     auto inside = view;
     inside.corner = {};
@@ -1625,7 +1630,7 @@ auto denoise(const Drawing& drawing, Schedule& schedule, const material_path_vie
     };
     return prepared()
         .and_then([&] { return shade(drawing, schedule, inside, drawing.shaded_openings, planes); })
-        .and_then([&] { return trace(drawing, schedule, inside, samples, guide(0U)).transform([](std::uint32_t) static {}); })
+        .and_then([&] { return trace(drawing, schedule, inside, samples, {guide(0U), nil}).transform([](std::uint32_t) static {}); })
         .and_then(rebuilt)
         .and_then([&] { return each(filled(denoiser.staged), delivered); });
 }
@@ -1634,10 +1639,13 @@ auto denoise(const Drawing& drawing, Schedule& schedule, const material_path_vie
 
 auto accepted(const Library& library, std::span<const material_shot> shots, std::span<const id<MTLTexture> _Nullable, plane_count> planes) -> std::expected<void, Failure> {
     const auto radiance = planes.front();
-    const auto format = radiance.pixelFormat;
     const auto takes = [&](material_method method) { return std::ranges::contains(shots, method, [](const material_shot& shot) static { return shot.sampling.method; }); };
-    const bool gathers = library.accepts(radiance, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite)
-                         && (format == MTLPixelFormatRGBA32Float || (format == MTLPixelFormatRGBA16Float && !takes(material_method_traced)));
+    const auto gathers = [&](id<MTLTexture> plane) {
+        const auto format = plane.pixelFormat;
+        return library.accepts(plane, MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite)
+               && (format == MTLPixelFormatRGBA32Float || (format == MTLPixelFormatRGBA16Float && !takes(material_method_traced)));
+    };
+    const auto reflected = planes[1];
     const auto named = planes.back();
     const bool identified = named == nil || (library.accepts(named, MTLTextureUsageShaderWrite, MTLDataTypeUInt) && named.pixelFormat == MTLPixelFormatRG32Uint);
     const auto written = [&](id<MTLTexture> _Nullable plane) { return plane == nil || library.accepts(plane, MTLTextureUsageShaderWrite); };
@@ -1652,7 +1660,7 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
                : shot.sampling.bounces > material_most_bounces || shot.sampling.scatterings == 0U || shot.sampling.scatterings > material_most_scatterings
                    ? refused(place, "takes up to 64 bounces and 1 to 256 scattering events")
                : !(shot.sampling.scale >= 0.0F) || !std::isfinite(shot.sampling.scale)            ? refused(place, "has a negative or endless scale")
-               : !coded && (planes[4] != nil || shot.sampling.method == material_method_denoised) ? refused(place, "codes no depth, which its picture needs")
+               : !coded && (planes[5] != nil || shot.sampling.method == material_method_denoised) ? refused(place, "codes no depth, which its picture needs")
                : shot.sampling.method == material_method_denoised && (!is_flat(shot.view) || is_parallel(shot.view) == (shot.view.depth.reciprocal != 0U))
                    ? refused(place, "has a lens or depth coding no projection matrix can state, which a denoised picture needs", Cause::unsupported)
                : shot.sampling.method == material_method_denoised && reconstruction_support_read(library.device()).denoised_enlargement.metal4 == 0U
@@ -1661,20 +1669,21 @@ auto accepted(const Library& library, std::span<const material_shot> shots, std:
     };
     return shots.empty() || radiance == nil || radiance.width < shots.size() || radiance.width % shots.size() != 0U
                ? failure(Cause::invalid, "the picture takes one or more shots side by side, each of one width")
-           : radiance.device != library.device() ? failure(Cause::invalid, "the picture and the scene use different devices")
-           : (takes(material_method_shaded) || takes(material_method_traced)) && !gathers
+           : radiance.device != library.device()                 ? failure(Cause::invalid, "the picture and the scene use different devices")
+           : reflected != nil && takes(material_method_denoised) ? failure(Cause::unsupported, "a denoised picture keeps no mirrored light apart")
+           : ((takes(material_method_shaded) || takes(material_method_traced)) && !gathers(radiance)) || (reflected != nil && !gathers(reflected))
                ? failure(Cause::invalid, "light gathers in a readable and writable RGBA texture, of 32-bit floats for traced light and 16 or 32 for shaded")
-           : !std::ranges::all_of(planes.subspan(1U, plane_count - 2U), written) || !identified || !std::ranges::all_of(planes, matches)
+           : !std::ranges::all_of(planes.subspan(2U, plane_count - 3U), written) || !identified || !std::ranges::all_of(planes, matches)
                ? failure(Cause::invalid, "the planes beside the light must be writable at its size, floating point but for the RG32Uint identities")
                : each(std::views::enumerate(shots), stated);
 }
 
 // --- [RENDERING]
 
-auto same_light(const material_scene::Drawn_shot& held, material_shot shot, std::uint64_t lighting, std::uint32_t edit) -> bool {
+auto same_light(const material_scene::Drawn_shot& held, material_shot shot, std::uint64_t lighting, std::uint64_t reflected, std::uint32_t edit) -> bool {
     shot.sampling.samples = held.shot.sampling.samples;
     shot.restarts = held.shot.restarts;
-    return held.samples > 0U && held.lighting == lighting && held.edit == edit && std::ranges::equal(bytes(held.shot), bytes(shot));
+    return held.samples > 0U && held.lighting == lighting && held.reflected == reflected && held.edit == edit && std::ranges::equal(bytes(held.shot), bytes(shot));
 }
 
 auto draw_shot(const Drawing& drawing,
@@ -1691,7 +1700,7 @@ auto draw_shot(const Drawing& drawing,
     auto known = shot.restarts == 0U ? std::move(held) : std::nullopt;
     const bool denoised = shot.sampling.method == material_method_denoised;
     const auto openings = shot.sampling.method == material_method_shaded && drawing.shapes.plane ? nil : drawing.shaded_openings;
-    const auto start = !denoised && known && same_light(*known, shot, lighting, edit) ? known->samples : 0U;
+    const auto start = !denoised && known && same_light(*known, shot, lighting, handle(planes[1]), edit) ? known->samples : 0U;
     const auto before = known ? known->shot.view : shot.view;
     const auto seen = known ? known->edit : edit;
     const auto view_at = [&](MTLSize extent) {
@@ -1713,13 +1722,13 @@ auto draw_shot(const Drawing& drawing,
         };
     };
     const auto kept = [&](std::uint32_t samples, std::uint32_t frames, std::optional<material_scene::Denoiser> denoiser) {
-        return material_scene::Drawn_shot{.shot = shot, .lighting = lighting, .edit = edit, .samples = samples, .frames = frames, .denoiser = std::move(denoiser)};
+        return material_scene::Drawn_shot{.shot = shot, .lighting = lighting, .reflected = handle(planes[1]), .edit = edit, .samples = samples, .frames = frames, .denoiser = std::move(denoiser)};
     };
     const auto guide = [&] -> std::expected<void, Failure> {
-        const auto beside = planes.subspan(1U);
+        const auto beside = planes.subspan(2U);
         auto view = view_at(size);
         view.centered = 1U;
-        std::vector<id<MTLTexture> _Nullable> chosen{nil};
+        std::vector<id<MTLTexture> _Nullable> chosen{nil, nil};
         chosen.append_range(beside);
         const bool wanted = start == 0U && std::ranges::any_of(beside, [](id<MTLTexture> _Nullable plane) static { return plane != nil; });
         return wanted ? shade(drawing, schedule, view, openings, std::move(chosen)) : std::expected<void, Failure>{};
@@ -1729,9 +1738,10 @@ auto draw_shot(const Drawing& drawing,
         const auto shaded = [&](std::uint32_t sample) {
             auto next = view;
             next.frame += sample;
-            return shade(drawing, schedule, next, openings, {planes.front()});
+            return shade(drawing, schedule, next, openings, {planes[0], planes[1]});
         };
-        return (shot.sampling.method == material_method_traced ? trace(drawing, schedule, view, shot.sampling.samples, planes.front(), cancelled) : gathered(shot.sampling.samples, cancelled, shaded))
+        return (shot.sampling.method == material_method_traced ? trace(drawing, schedule, view, shot.sampling.samples, {planes[0], planes[1]}, cancelled)
+                                                               : gathered(shot.sampling.samples, cancelled, shaded))
             .transform([&](std::uint32_t done) { return Drawn_part{.shown = kept(std::saturating_add(start, done), 0U, std::nullopt), .whole = done == shot.sampling.samples}; });
     };
     const auto rebuilt = [&] {
@@ -1807,7 +1817,7 @@ auto render(material_scene& scene,
         });
     };
     const auto open = [&](Lamps lamps) {
-        const bool guides = std::ranges::any_of(planes | std::views::drop(1U), [](id<MTLTexture> _Nullable plane) static { return plane != nil; });
+        const bool guides = std::ranges::any_of(planes | std::views::drop(2U), [](id<MTLTexture> _Nullable plane) static { return plane != nil; });
         const bool shades = (takes(material_method_shaded) && !shapes->plane) || takes(material_method_denoised) || (guides && traces);
         return !shapes->rays ? drawn(nil, nil, std::move(lamps)) : lined(*shapes->rays, traced_kernel(), traces).and_then([&](id<MTLBuffer> _Nullable traced) {
             return lined(*shapes->rays, shaded_kernel(), shades).and_then([&](id<MTLBuffer> _Nullable shaded) { return drawn(traced, shaded, std::move(lamps)); });

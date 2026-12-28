@@ -108,7 +108,7 @@ struct Light_sample {
     float3 radiance;
     float distance;
     float density;
-    uint emitter = 0U;
+    float3 passed = float3(1.0F);
 
     static auto absent(const float3 direction) -> Light_sample { return {direction, float3(0.0F), INFINITY, 0.0F}; }
 };
@@ -431,8 +431,8 @@ struct Light {
         const float distance = metal::sqrt(squared);
         const float facing = -metal::dot(area(face), offset);
         const auto lit = [&] {
-            const float3 radiance = float3(held.radiance) * patterned(face, at) * masked(point, float3(0.0F), offset);
-            return Light_sample{offset / distance, radiance, distant() ? INFINITY : distance, squared * distance / facing, held.emitter};
+            const float3 passed = patterned(face, at) * masked(point, float3(0.0F), offset);
+            return Light_sample{offset / distance, float3(held.radiance) * passed, distant() ? INFINITY : distance, squared * distance / facing, passed};
         };
         return facing > 0.0F ? lit() : Light_sample::absent(safe_normalize(offset));
     }
@@ -549,6 +549,7 @@ struct Lamps {
     struct Choice {
         Light_sample light;
         float strength;
+        uint lamp;
     };
 
     Records held;
@@ -587,16 +588,16 @@ struct Lamps {
         });
         const auto drawn = [&] { return Light{held[chosen.lamp]}.sample(point, random.xy); };
         const Light_sample found = chosen.held > 0.0F ? drawn() : Light_sample::absent(float3(0.0F));
-        return {with<&Light_sample::density>(found, found.density * safe_div(chosen.held, chosen.total)), chosen.total};
+        return {with<&Light_sample::density>(found, found.density * safe_div(chosen.held, chosen.total)), chosen.total, chosen.lamp};
     }
 
     template <typename Transmission>
-    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const Transmission through) const -> float3 {
+    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const Transmission carried) const -> float3 {
         return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
             const Light_sample light = Light{held[lamp]}.found(point, direction);
             const auto weighed = [&] {
                 const float weight = whole > 0.0F ? safe_div(density, density + light.density * strength(lamp, point) / whole) : 1.0F;
-                return weight * light.radiance * through(light.distance - interval.x);
+                return weight * lamp_seen(lamp).lit(light.passed * carried(light.distance - interval.x), float4(0.0F));
             };
             return light.density > 0.0F && light.distance > interval.x && light.distance <= interval.y ? sum + weighed() : sum;
         });
