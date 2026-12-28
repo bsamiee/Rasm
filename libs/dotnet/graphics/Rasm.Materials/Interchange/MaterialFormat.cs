@@ -139,7 +139,7 @@ public abstract record MaterialFormat {
 internal static class MaterialReading {
     private static readonly FrozenDictionary<material_property, (material_property Weight, int Lane, bool Always)> s_weights = new (material_property Weight, int Lane, Seq<material_property> Always, Seq<material_property> Changed)[] {
         (material_property.conductor, 3, [material_property.conductor], [material_property.edge_tint, material_property.conductor_weight]),
-        (material_property.haze, 3, [material_property.haze, material_property.haze_roughness], [material_property.haze_anisotropy, material_property.haze_within]),
+        (material_property.haze, 3, [material_property.haze, material_property.haze_roughness], [material_property.haze_anisotropy, material_property.haze_within, material_property.haze_lean]),
         (material_property.transmission, 3, [material_property.transmission, material_property.thickness], [
             material_property.transmission_depth, material_property.scattering, material_property.transmission_scatter_anisotropy, material_property.dispersion,
         ]),
