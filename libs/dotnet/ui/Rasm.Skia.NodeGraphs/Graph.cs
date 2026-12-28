@@ -167,19 +167,12 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     // --- [TOPOLOGY]
 
+    [Description("Which nodes feed which, for the graph algorithms of QuikGraph")]
     public IBidirectionalGraph<Key, SEquatableEdge<Key>> Topology => Held.Topology.Value;
 
     public bool IsAcyclic => Held.Acyclic.Value;
 
     public Seq<Seq<Key>> Islands => new UndirectedBidirectionalGraph<Key, SEquatableEdge<Key>>(Topology).Components;
-
-    public Seq<Key> Sources => toSeq(Topology.Vertices.Where(Topology.IsInEdgesEmpty)).Strict();
-
-    public Seq<Key> Sinks => toSeq(Topology.Vertices.Where(Topology.IsOutEdgesEmpty)).Strict();
-
-    public Fin<Seq<Key>> TopologicalOrder() => Topology.SourceFirst(static cycle => Fault.Of(GraphReason.Cycle, cycle));
-
-    public Fin<Seq<Seq<Key>>> Layers() => Topology.Layers(static cycle => Fault.Of(GraphReason.Cycle, cycle));
 
     // --- [READS]
 
