@@ -23,6 +23,7 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
         <PackageReference Include="UnitsNet" />
+        <PackageReference Include="UnitsNet.Serialization.SystemTextJson" />
         <PackageReference Include="Wacton.Unicolour" />
         <PackageReference Include="Wacton.Unicolour.Datasets" />
     </ItemGroup>
