@@ -1,7 +1,13 @@
 using System.Numerics;
+using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
+using Rasm.Metal;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Storage.Files;
 using UnitsNet;
 
 namespace Rasm.RhinoCommon.Render.Lighting;
@@ -12,6 +18,15 @@ public static class MeasuredRigs {
     private static readonly double s_solarWidth = double.DegreesToRadians(0.533d);
 
     extension(RigMatch match) {
+        public IO<Seq<RigLight>> Arranged(FilePath photograph)
+            => from pixels in ImageFile.Read(photograph.To())
+               from bound in IO.lift(PixelExtent.Validated(256, 256))
+               from renderer in MetalRenderer.Default
+               from reading in renderer.Measured(Picture.Of(pixels, ColorEncoding.Linear(Gamut.StandardRgb))
+                   .Read(new Measurement.Lighting(Gamut.StandardRgb, pixels.Size.Fitted(bound), match.Lamps)))
+               from lights in IO.lift(match.Arranged(reading))
+               select lights;
+
         public Fin<Seq<RigLight>> Arranged(MeasuredLighting reading) {
             (double turn, double rise) = (90d * reading.Direction.X, 90d * reading.Direction.Y);
             double hardness = reading.Hardness;

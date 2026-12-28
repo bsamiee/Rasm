@@ -38,11 +38,11 @@ internal static class RigDocument {
 
     private static readonly JsonObject s_document = Embedded();
 
-    internal static Seq<(string Name, RigMatch Match)> Matches { get; } = toSeq(Section("matches").Select(static row => (row.Key, Matched(Row(row.Value))))).Strict();
+    internal static Seq<(string Name, RigMatch Match)> Matches { get; } = toSeq(Section("matches").Select(static row => (Worded(row.Key), Matched(Row(row.Value))))).Strict();
 
     internal static Seq<RigPreset> Rigs { get; } = toSeq(Section("rigs")
         .Select(static row => (row.Key, Rig: Row(row.Value))).Where(static row => !row.Rig.ContainsKey("cards"))
-        .Select(static row => new RigPreset(row.Key, toSeq(row.Rig["lamps"]?.AsArray().Select((lamp, index) => Lamp(Row(lamp), index, Number(row.Rig, "distance"))) ?? []).Strict()))).Strict();
+        .Select(static row => new RigPreset(Worded(row.Key), toSeq(row.Rig["lamps"]?.AsArray().Select((lamp, index) => Lamp(Row(lamp), index, Number(row.Rig, "distance"))) ?? []).Strict()))).Strict();
 
     private static RigMatch Matched(JsonObject row) => new() {
         Key = Emitter(row), Distance = Number(row, "distance"), Softness = Number(row, "softness"), ColorStrength = Number(row, "color_strength"),
@@ -56,6 +56,8 @@ internal static class RigDocument {
         return new($"{role}{index}", role, emitter, Turned(row, "azimuth"), Turned(row, "elevation"), distance, Turned(row, "size"), Number(row, "stops"),
             Stated(row, "kelvin").Map<LightColor>(static kelvin => Temperature.FromKelvins(Quantities.Exact(kelvin))).IfNone(static () => System.Drawing.Color.White), RigMatch.Falloff(emitter));
     }
+
+    private static string Worded(string key) => $"{char.ToUpperInvariant(key[0])}{key[1..].Replace('_', ' ')}";
 
     private static RigEmitter Emitter(JsonObject row) => row["kind"]?.GetValue<string>() switch {
         "spot" => new RigEmitter.SpotLight(Turned(row, "beam") / 2, 1d - Number(row, "blend")),

@@ -1,16 +1,21 @@
 using System.Globalization;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
+using Rasm.Imaging.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Render.Lighting;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
@@ -77,7 +82,28 @@ internal static class SceneLighting {
 
     // --- [EDITS]
 
-    internal static IO<Unit> Add(Workspace workspace, string command)
+    internal static IO<Unit> Add(Workspace workspace, LightAddition addition)
+        => addition switch {
+            LightAddition.Single { Command: var command } => Drawn(workspace, command),
+            LightAddition.Rig { Preset.Lights: var lights } => Rigged(workspace, lights),
+            LightAddition.Matched { Match: var match } => StockDialog.File(Word(LocalText.Culture, "LikePicture"), new FileRules(FileChoice.Open) {
+                Kinds = [(Word(LocalText.Culture, "LikePicture"), toSeq(ImageFile.Extensions))],
+            }, workspace.Document).Bind(file => match.Arranged(file)).Bind(lights => Rigged(workspace, lights)),
+        };
+
+    private static IO<Unit> Rigged(Workspace workspace, Seq<RigLight> lights)
+        => Picking(workspace, from subjects in Prompt.Of(Word(LocalText.Culture, "PickSubjects"), new ObjectRequest(SurfaceTarget.Shapes) { End = new SelectionEnd.OnEnter() },
+                                  static refs => IO.lift(() => refs.Map(static held => held.ObjectId).Distinct().Strict())).Ask(workspace.Document)
+                              from lit in IO.lift(subjects.Head.Map(first => IterableNE.create(first, subjects.Tail.AsEnumerable())).ToFin(Fault.Of(RhinoReason.Missing, nameof(RigTarget.Subjects))))
+                              from viewport in Viewports.With(workspace.Document, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.Id))
+                              from name in IO.lift(KeyName.Validated(nameof(LightRig)))
+                              from changes in Commits.Commit(workspace.Document, Word(LocalText.Culture, "Rig"),
+                                  new LightRig(name, new RigTarget.Subjects(lit), new RigBasis.View(viewport), Level: 1d, UnitsNet.Angle.Zero, UnitsNet.Angle.Zero, lights).Reconcile(workspace.Document),
+                                  new Redraw.AllViews())
+                              from focused in Focus(workspace.Document, (changes.Created + changes.Changed).Head.Map(static light => light.Id))
+                              select unit);
+
+    private static IO<Unit> Drawn(Workspace workspace, string command)
         => Picking(workspace, from placed in new Macro(command, []).Completed(workspace.Document)
                               from lights in Lights.Read(workspace.Document)
                               from focused in Focus(workspace.Document,
