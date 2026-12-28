@@ -23,7 +23,7 @@
                 "fines": { "body": { "color": [0.207, 0.177, 0.159] }, "pitch": 0.009, "speckle": 0.39, "relief": 0.0012, "mottle": 0.094, "hurst": 0.54 },
                 "swell": { "amplitude": 0.0032, "wavelength": 0.116, "stretch": 1.83, "direction": 0.43, "hurst": 0.52 },
                 "stones": {
-                    "exposure": { "recess": 0.00012 },
+                    "exposure": { "recess": 0.0017 },
                     "aggregate": {
                         "packing": { "grading": { "sieves": [{ "opening": 0.009, "passing": 1 }, { "opening": 0.003, "passing": 0.78 }, { "opening": 0.001, "passing": 0.56 }, { "opening": 0.00023 }] }, "volume": 0.26 },
                         "parts": { "basalt": { "share": 0.29 }, "quartz": { "share": 0.35 } }
@@ -43,7 +43,7 @@
                 "base": "sand",
                 "fines": { "body": { "color": [0.323, 0.182, 0.085] }, "mottle": 0.053, "pitch": 0.0014, "speckle": 0.26, "relief": 0.00017, "hurst": 0.54 },
                 "swell": { "amplitude": 0.0011, "wavelength": 0.081, "stretch": 4.4, "direction": 1.29, "hurst": 0.52 },
-                "stones": { "exposure": { "recess": 0.00023 } }
+                "stones": { "exposure": { "recess": 0.00064 } }
             }
         ]
     },
@@ -57,7 +57,7 @@
                 "base": "sand",
                 "fines": { "body": { "color": [0.26, 0.168, 0.107] }, "mottle": 0.044, "speckle": 0.28, "pitch": 0.0014, "relief": 0.000083, "hurst": 0.54 },
                 "swell": { "amplitude": 0.00023, "wavelength": 0.14, "stretch": 1.27, "direction": 0.1, "hurst": 0.52 },
-                "stones": { "exposure": { "recess": 0.00024 } }
+                "stones": { "exposure": { "recess": 0.00056 } }
             },
             { "stage": "material_crests", "base": "wind_ripples", "direction": 1.57, "steepness": 0.008, "wavelength": 0.074, "spread": 0.16, "sharpness": 0.4, "repose": 0, "sorting": 0.24, "run": 8.4 }
         ]
@@ -78,7 +78,7 @@
                 "base": "sand",
                 "fines": { "moisture": 0.39, "body": { "color": [0.365, 0.192, 0.091] }, "pitch": 0.0016, "speckle": 0.37, "mottle": 0.066, "relief": 0.00022, "hurst": 0.54 },
                 "swell": { "amplitude": 0.00034, "wavelength": 0.14, "stretch": 2.3, "direction": 0.66, "hurst": 0.52 },
-                "stones": { "exposure": { "recess": 0.00032 }, "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.004, "passing": 1 }, { "opening": 0.0014, "passing": 0.97 }, { "opening": 0.00054, "passing": 0.74 }, { "opening": 0.00012 }] }, "volume": 0.36 } } }
+                "stones": { "exposure": { "recess": 0.00073 }, "aggregate": { "packing": { "grading": { "sieves": [{ "opening": 0.004, "passing": 1 }, { "opening": 0.0014, "passing": 0.97 }, { "opening": 0.00054, "passing": 0.74 }, { "opening": 0.00012 }] }, "volume": 0.36 } } }
             }
         ]
     }

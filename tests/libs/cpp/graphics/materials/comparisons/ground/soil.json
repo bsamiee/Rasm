@@ -168,12 +168,40 @@
         "name": "laterite-topsoil",
         "reference": "Loose Laterite Topsoil, Red Brown_11117_Poliigon",
         "width": 2.5,
-        "formed": [{ "stage": "material_bed", "base": "laterite", "fines": { "body": { "color": [0.178, 0.081, 0.046] }, "pitch": 0.012, "relief": 0.0012, "speckle": 0.27, "mottle": 0.12 }, "stones": { "exposure": { "recess": 0.0032, "cut": 0.0018 }, "aggregate": { "parts": { "quartz": { "share": 0.092 } } } } }]
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "laterite",
+                "fines": { "body": { "color": [0.172, 0.068, 0.034] }, "pitch": 0.006, "relief": 0.00054, "speckle": 0.27, "mottle": 0.12 },
+                "stones": {
+                    "exposure": { "recess": 0.0096, "cut": 0.00057, "fillet": 0.00083, "residue": 0.61 },
+                    "aggregate": {
+                        "parts": { "quartz": { "share": 0.058 } },
+                        "packing": { "volume": 0.55, "grading": { "sieves": [{ "opening": 0.043, "passing": 1 }, { "opening": 0.022, "passing": 0.62 }, { "opening": 0.009, "passing": 0.29 }, { "opening": 0.0017 }] }, "clustering": { "reach": [0.37, 0.37, 0.21], "contrast": 0.93 } }
+                    }
+                },
+                "swell": { "amplitude": 0.0048 }
+            }
+        ]
     },
     {
         "name": "mixed-loose",
         "reference": "Loose Mixed Soil And Crushed Aggregate Earth, Brown_11789_Poliigon",
         "width": 2.5,
-        "formed": [{ "stage": "material_bed", "base": "loose_earth", "fines": { "body": { "color": [0.103, 0.061, 0.033] }, "speckle": 0.33, "pitch": 0.014, "relief": 0.0013 }, "stones": { "exposure": { "recess": 0.0028 } } }]
+        "formed": [
+            {
+                "stage": "material_bed",
+                "base": "loose_earth",
+                "fines": { "body": { "color": [0.103, 0.061, 0.033] }, "speckle": 0.41, "pitch": 0.006, "relief": 0.00049 },
+                "stones": {
+                    "exposure": { "recess": 0.0056, "residue": 0.43 },
+                    "aggregate": {
+                        "packing": { "volume": 0.59, "grading": { "sieves": [{ "opening": 0.029, "passing": 1 }, { "opening": 0.013, "passing": 0.67 }, { "opening": 0.004, "passing": 0.31 }, { "opening": 0.00091 }] }, "clustering": { "contrast": 0.41 } },
+                        "parts": { "basalt": { "share": 0.17 }, "sandstone": { "share": 0.096 } }
+                    }
+                },
+                "swell": { "amplitude": 0.004 }
+            }
+        ]
     }
 ]
