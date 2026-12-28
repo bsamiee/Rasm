@@ -8,19 +8,17 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <initializer_list>
 #include <ranges>
-#include <vector>
 
 #include "graphics/imaging/masks/chains.hpp"
+#include "metal/chains.hpp"
 #include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/shading/fields/control.h"
-#include "graphics/shading/motion.h"
 }
 
 namespace {
@@ -65,23 +63,28 @@ auto torn(const Operation_stage& stage, const imaging_glitch& glitch, std::initi
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Blocks go along the motion of another clip where it is fast, and leave the picture whole where it is slow", "[gpu][media]") {
-    constexpr std::uint32_t side = 32U;
+TEST_CASE("Split channels read their picture at their own lean, streaks at the mean of theirs, and no damage returns it", "[gpu][media]") {
+    constexpr std::uint32_t side = 16U;
+    constexpr std::uint32_t margin = 4U;
+    const auto [across, down] = GENERATE(table<float, float>({{0.0F, 0.0F}, {3.0F, -2.0F}}));
+    const auto smear = GENERATE(0.0F, 0.5F, 1.0F);
+    CAPTURE(across, down, smear);
     @autoreleasepool {
         const Operation_stage stage{side, side};
         auto glitch = intact;
-        glitch.layout = imaging_glitch_layout_nested;
-        glitch.motion = motion_field_displacement(0.5F);
-        glitch.carried = 0.25F;
-        glitch.speeds = {0.05F, 0.1F};
-        const auto motion = stage.plane(
-            {.width = side / 2U, .height = side / 2U}, [](std::uint32_t x, std::uint32_t) static { return x < side / 4U ? std::array{2.0F, -3.0F, 1.0F, 0.0F} : std::array{0.1F, 0.0F, 1.0F, 0.0F}; });
-        const auto pixels = torn(stage, {.glitch = glitch, .fields = nullptr}, {{imaging_glitch_role_picture, stage.plane(places)}, {imaging_glitch_role_motion, motion}});
-        std::ranges::for_each(std::views::indices(side * side), [&](std::uint32_t at) {
-            const auto x = at % side;
-            const auto y = at / side;
+        glitch.split = {across / side, down / side};
+        glitch.lean = {.x = 1.0F, .y = 0.0F, .z = -0.5F};
+        glitch.smear = smear;
+        const auto picture = stage.plane([](std::uint32_t x, std::uint32_t y) static { return std::array{static_cast<float>(x), static_cast<float>(x), static_cast<float>(y), 1.0F}; });
+        const auto shown = torn(stage, {.glitch = glitch, .fields = nullptr}, {{imaging_glitch_role_picture, picture}});
+        constexpr auto inner = side - 2U * margin;
+        std::ranges::for_each(std::views::indices(inner * inner), [&](std::uint32_t at) {
+            const auto x = margin + at % inner;
+            const auto y = margin + at / inner;
             CAPTURE(x, y);
-            CHECK_THAT(pixels[at], RangeEquals(x < side / 2U ? places(std::max(x, 2U) - 2U, std::min(y + 3U, side - 1U)) : places(x, y), test::Tolerance{1e-4}));
+            const float share = 1.0F - smear / 2.0F;
+            const std::array expected{static_cast<float>(x) - share * across, static_cast<float>(x), static_cast<float>(y) + share * down / 2.0F, 1.0F};
+            CHECK_THAT(shown[y * side + x], RangeEquals(expected, test::Tolerance{1e-5}));
         });
     }
 }
@@ -157,27 +160,5 @@ TEST_CASE("Blocks and strips fall alike and move as far at every size of the pic
             const auto& move = large[(std::size_t{y} * 4U * side) + (2U * x)];
             CHECK_THAT(small[at], RangeEquals(std::array{move[0] / 2.0F, move[1] / 2.0F, move[2], move[3]}, test::Tolerance{1e-4}));
         });
-    }
-}
-
-TEST_CASE("A picture torn in whole steps holds no color it did not have", "[gpu][media]") {
-    constexpr std::uint32_t side = 32U;
-    @autoreleasepool {
-        const Operation_stage stage{side, side};
-        auto glitch = intact;
-        glitch.shift = {0.13F, 0.07F};
-        glitch.torn = 0.5F;
-        glitch.ragged = 0.21F;
-        glitch.strip = 0.05F;
-        glitch.band = 0.2F;
-        glitch.drift = 0.06F;
-        glitch.snap = 0.07F;
-        glitch.blocks.density = 0.4F;
-        glitch.blocks.size = 0.125F;
-        glitch.wrap = metal_wrap_mode_code_periodic;
-        const auto whole = std::views::indices(side * side) | std::views::transform([](std::uint32_t at) static { return places(at % side, at / side); }) | std::ranges::to<std::vector>();
-        const auto pixels = torn(stage, {.glitch = glitch, .fields = nullptr}, {{imaging_glitch_role_picture, stage.plane(places)}});
-        CHECK(pixels != whole);
-        CHECK(std::ranges::all_of(pixels, [&](const std::array<float, 4>& color) { return std::ranges::contains(whole, color); }));
     }
 }

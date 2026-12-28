@@ -10,13 +10,15 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ChartLayer: Equatable, Sendable {
+public protocol ChartLayer: Equatable, Ranged<EffectFrame>, Sendable {
     func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass]
 
     func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit?
 }
 
 extension ChartLayer {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { [] }
+
     public func hit(by pointer: ChartPointer) async throws(RenderingError) -> ChartHit? {
         pointer.drawn.map { row in ChartHit(row: row, across: pointer.values.x...pointer.values.x, up: pointer.values.y...pointer.values.y) }
     }
@@ -68,6 +70,10 @@ public struct ChartPage: Sendable {
         page.session = session.instance(index)
         return page
     }
+}
+
+extension ListedRecord where Self: BitwiseCopyable {
+    static func refusals(of number: Float, at member: KeyPath<Self, Float>) -> [RenderingError.Refusal] { [parameter(member)?.refusal(of: Double(number))].compactMap(\.self) }
 }
 
 // --- [PAGES] ---------------------------------------------------------------------------

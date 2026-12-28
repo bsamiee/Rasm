@@ -322,8 +322,8 @@ struct Field_reader {
             const auto passed = [&] {
                 const Field_cell neighbor = neighbors[uint(end.edge)];
                 const Cell_piece beside = neighbor.piece(neighbor.numbered(end.edge ^ 2, cell.on_edge(end)), reader.levels);
-                const uint start = firsts[reader.position(at + cells_beside[uint(end.edge)])];
-                return neighbor.highest() > neighbor.lowest() ? 2U * (start + uint(beside.place)) + uint(beside.leads != ahead) : uint(vector_none);
+                const auto numbered = [&] { return 2U * (firsts[reader.position(at + cells_beside[uint(end.edge)])] + uint(beside.place)) + uint(beside.leads != ahead); };
+                return neighbor.highest() > neighbor.lowest() ? numbered() : uint(vector_none);
             };
             return end.inside() ? uint(vector_none) : passed();
         };

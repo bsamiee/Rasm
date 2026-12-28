@@ -64,7 +64,7 @@ ROWS(material_slack);
 typedef struct ROLE(finish, 0.3F) SUBJECT(form) material_tension {
     material_tie_rows ties MEANING("Places that hold the sheet");
     material_slack_rows slacks MEANING("Places where it was left loose");
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of the sheet once drawn, which a wrinkle's width follows, 0 for a sheet left alone") USUAL(0.00001F, 0.001F);
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of the sheet once drawn, which a wrinkle's width follows, 0 for the one the sheet itself states") USUAL(0.00001F, 0.001F);
     float opening PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Radius of the hole over that of its metal ring, 0 for ties without an eyelet") USUAL(0.0F, 0.7F);
     packed_float3 ring REFLECTANCE("Color of that ring, linear Rec.709");
     float ring_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that ring") USUAL(0.1F, 0.4F);
@@ -81,7 +81,13 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(form) material_tension {
     float whitening PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light the voids of a sheet stretched to twice that turn aside, evenly every way") USUAL(0.0F, 40000.0F);
     uint32_t seed SEED("Draw of the wrinkles");
 #ifdef __METAL_VERSION__
-    auto pulled(const Surface_location at, const Pattern_period period) const -> struct Taut_sheet;
+    auto laid(const Surface_location at, const Pattern_period period, const float stated) const -> struct Taut_sheet;
+
+    MEANING("Substance once it was stretched so far, clouded by the voids that opened") auto drawn(const material_constituent body, const float reached) const -> material_constituent;
+
+    MEANING("Thickness it keeps there over the one it was drawn to") auto thinned(const float reached) const -> float { return (1.0F + strain) / (1.0F + reached); }
+
+    auto eyelet() const -> metal_surface_properties { return material_constituent{.color = ring, .metalness = 1.0F, .roughness = ring_roughness}.surface(); }
 #endif
     STAGE
 } material_tension;
@@ -89,9 +95,9 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(form) material_tension {
 #ifdef __METAL_VERSION__
 
 struct Taut_sheet {
-    Dual<2> rise = 0.0F;
+    Dual<2> rise MEANING("Meters its wrinkles stand over the sheet laid flat, below 0 where it sags") = 0.0F;
     Dual<2> strain = 0.0F;
-    Dual<2> hole = 0.0F;
+    Dual<2> hole MEANING("Share of the pixel inside an eyelet") = 0.0F;
     Dual<2> ring = 0.0F;
 };
 
@@ -166,14 +172,15 @@ inline auto material_slack::hung(const Surface_location at, const float thicknes
 
 // --- [TENSION]
 
-inline auto material_tension::pulled(const Surface_location at, const Pattern_period period) const -> Taut_sheet {
+[[gnu::always_inline]] inline auto material_tension::laid(const Surface_location at, const Pattern_period period, const float stated) const -> Taut_sheet {
     constexpr float narrowing = 0.45F;
     constexpr float amplitude = M_SQRT2_F * M_1_PI_F;
     constexpr float cell = 0.6F;
     constexpr float reach = 0.5F;
     constexpr float contrast = 0.6F;
     constexpr float lobes = 3.0F;
-    const float stiffness = wrinkle_spacing * metal::sqrt(thickness);
+    const float caliper = thickness > 0.0F ? thickness : stated;
+    const float stiffness = wrinkle_spacing * metal::sqrt(caliper);
     const auto place = in_plane(at);
     const auto over_ties = [&](const auto start, const auto visit) {
         return fold(Steps<field_rows_limit>(ties.count), start, [&](const uint index, const auto held) {
@@ -246,29 +253,31 @@ inline auto material_tension::pulled(const Surface_location at, const Pattern_pe
         const material_slack slack = slacks.first[index];
         const float2 middle = slack.middle();
         return over_copies(place - middle, period.length, rise, [&](const Dual_vector<2, 2> offset, const Dual<2> before) {
-            return before + slack.hung(at.shifted(float3(offset.value() + middle - at.point.xy, 0.0F)), thickness, branch(branch(seed, 3U), index));
+            return before + slack.hung(at.shifted(float3(offset.value() + middle - at.point.xy, 0.0F)), caliper, branch(branch(seed, 3U), index));
         });
     });
     return with<&Taut_sheet::rise>(held, span > 0.0F && sag != 0.0F ? loose + hung() : loose);
 }
 
+inline auto material_tension::drawn(const material_constituent body, const float reached) const -> material_constituent {
+    const float returned = whitening * (yielding > 0.0F ? metal::smoothstep(yielding, 2.0F * yielding, reached) : 1.0F);
+    const auto voided = [&] {
+        const material_constituent own = body.solved();
+        const float turned = metal::dot(float3(own.scattering), float3(1.0F / 3.0F));
+        return own.attenuating(float3(own.absorption), float3(own.scattering) + returned, own.asymmetry * safe_div(turned, turned + returned));
+    };
+    return returned > 0.0F ? voided() : body;
+}
+
 inline auto material_tension::operator()(const Surface_state held) const -> Surface_state {
     const auto taut = [&] {
-        const Taut_sheet found = pulled(held.site, held.period);
-        const float reached = found.strain.value;
-        const auto drawn = [&] {
-            const material_constituent body = material_constituent::of(held.surface);
-            const float turned = metal::dot(float3(body.scattering), float3(1.0F / 3.0F));
-            const float returned = whitening * (yielding > 0.0F ? metal::smoothstep(yielding, 2.0F * yielding, reached) : 1.0F);
-            const auto pale = body.attenuating(float3(body.absorption), float3(body.scattering) + returned, body.asymmetry * safe_div(turned, turned + returned));
-            return pale.filling(held.surface, held.surface.thickness * (1.0F + strain) / (1.0F + reached));
-        };
-        const auto sheet = held.surface.transmission.a > 0.0F ? drawn() : held.surface;
+        const Taut_sheet found = laid(held.site, held.period, held.surface.thickness);
+        const auto filled = [&] { return drawn(material_constituent::of(held.surface), found.strain.value).filling(held.surface, held.surface.thickness * thinned(found.strain.value)); };
+        const auto sheet = held.surface.transmission.a > 0.0F ? filled() : held.surface;
         const auto open = with<&metal_surface_properties::opacity>(sheet, sheet.opacity * (1.0F - found.hole.value));
-        const auto metal_ring = material_constituent{.color = ring, .metalness = 1.0F, .roughness = ring_roughness}.surface();
-        return held.with<&Surface_state::surface>(phase_mixed(open, metal_ring, found.ring.value)).raised(found.rise);
+        return held.with<&Surface_state::surface>(phase_mixed(open, eyelet(), found.ring.value)).raised(found.rise);
     };
-    return thickness > 0.0F ? taut() : held;
+    return thickness + held.surface.thickness > 0.0F ? taut() : held;
 }
 
 #endif

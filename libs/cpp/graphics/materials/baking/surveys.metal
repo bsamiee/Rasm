@@ -32,7 +32,11 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
     const uint2 pixel = grid_position();
     const float4 relief = map.read(pixel);
     const auto known = supplied_under(supplies, domain, raster, pixel);
-    map.write(measured.x > 0.0F ? known.sky(relief) : float4(known.convexity(relief.xy, measured.y), relief.zw), pixel);
+    const auto opened = [&] {
+        const float4 sky = known.sky(float4(raster_up(relief.xyz), relief.w));
+        return float4(raster_up(sky.xyz), sky.w);
+    };
+    map.write(measured.x > 0.0F ? opened() : float4(known.convexity(relief.xy, measured.y), relief.zw), pixel);
 }
 
 [[kernel]] void material_surrounded(metal::texture2d<float, metal::access::sample> sky [[texture(0)]],
@@ -83,7 +87,7 @@ auto supplied_under(constant Material_supply* const rows, const Relief_domain do
             const auto over = [&]() -> Opening {
                 const float4 found = sky.read(nearest(windowed, region.measured, sky));
                 const float2 rate = 0.5F * central_difference([&](const float2 at) { return domain_sample(sky, region.measured, at, 0.0F).w; }, windowed, 1.0F);
-                return {found.xyz, seat.seen(Dual<2>(found.w, rate))};
+                return {raster_up(found.xyz), seat.seen(Dual<2>(found.w, rate))};
             };
             return metal::is_null_texture(sky) ? Opening{held.surroundings.sky, held.surroundings.visibility} : material_has_points ? paged() : over();
         }();

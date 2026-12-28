@@ -7,6 +7,7 @@
 #include "graphics/materials/structure/mounting.h"
 #include "graphics/materials/structure/roughness.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/materials/structure/tension.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -62,6 +63,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_sheeting {
     material_strands pulls MEANING("Fine ripples along the tension, or the crepe across a paper tape, none at a density of 0");
     material_lapping laps;
     material_folding folding;
+    material_tension tension MEANING("What holds it and draws it. A wrinkle parts a stuck sheet from what lies beneath, and stretch thins and whitens it");
     packed_float3 metal REFLECTANCE("Color of the metal evaporated behind the sheet, linear Rec.709");
     float metallizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sheet that metal covers");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness of the sheet, 0 for none") USUAL(0.00001F, 0.0005F);
@@ -165,20 +167,23 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const Lapped_sheet wound = laps.wound(at, held.period, branch(seed, 4U));
         const Strip_edge border = strip.met(own, scrim, branch(seed, 1U));
         const Dual<2> edge = border.distance;
-        const Dual<2> left = max(thickness - held.surroundings.worn, 0.0F);
+        const Taut_sheet pulled = tension.laid(at, held.period, thickness);
+        const material_constituent film = tension.drawn(body, pulled.strain.value);
+        const Dual<2> left = max(thickness - held.surroundings.worn, 0.0F) * tension.thinned(pulled.strain.value);
         const Dual<2> unworn = 1.0F - held.surroundings.pierced(thickness);
-        const Dual<2> cover = shape_coverage(edge) * unworn;
+        const Dual<2> cover = shape_coverage(edge) * unworn * (1.0F - pulled.hole);
         const Dual<2> woven = scrim(own, tile).height;
         const float mass = left.value * wound.layers.value + woven.value;
 
         // --- [CONTACT]
 
         const bool stuck = loose == 0U;
-        const Dual<2> made = pulls.relief(straight_guide(own, 0.0F).closing(tile, rotation(strip.direction))) + woven * mix(print_through, 1.0F, border.pulled) + left * wound.layers + wound.ridge;
+        const Dual<2> made = pulls.relief(straight_guide(own, 0.0F).closing(tile, rotation(strip.direction))) + woven * mix(print_through, 1.0F, border.pulled) + left * wound.layers + wound.ridge
+                             + (stuck ? max(pulled.rise, 0.0F) : pulled.rise);
         const Dual<2> ironed = held.height * (1.0F - flattening);
         const auto bare = with<&metal_surface_properties::thin_wall, &metal_surface_properties::thickness>(held.surface, stuck ? held.surface.thin_wall : 1.0F, stuck ? held.surface.thickness : mass);
         const Folded_sheet creases = folding.laid(held.with<&Surface_state::surface, &Surface_state::height>(bare, stuck ? ironed : made));
-        const Sheet_rest rest = contact.met(held, own, seed, creases.tented(), stuck);
+        const Sheet_rest rest = contact.met(held, own, seed, metal::max(creases.tented(), pulled.rise.value), stuck);
         const float between =
             laps.width > 0.0F && contact.air.count > 0U ? with<&material_patches::share, &material_patches::seed>(contact.kind(0U, seed), 1.0F - laps.cling, branch(seed, 3U))(own).value : 0.0F;
         const float gaps = (wound.layers.value - 1.0F) * between;
@@ -187,17 +192,17 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
 
         const auto dusted = [&](const metal_surface_properties faced, const float share) { return phase_mixed(faced, dielectric_surface(float3(dirt), 1.0F), share); };
         const auto freed = [&] {
-            const auto film = sheeted(body.filling(dielectric_surface(float3(1.0F), roughness), mass));
-            return dusted(with<&metal_surface_properties::ior>(film, stacked_index(body.index(), 1.0F + gaps + float(behind))), rest.speck);
+            const auto sheet = sheeted(film.filling(dielectric_surface(float3(1.0F), roughness), mass));
+            return dusted(with<&metal_surface_properties::ior>(sheet, stacked_index(film.index(), 1.0F + gaps + float(behind))), rest.speck);
         };
         const auto adhered = [&] {
             const auto ground = dusted(held.surface, rest.speck);
-            const auto faced = [&](const float faces) { return faces > 0.0F ? with<&metal_surface_properties::ior>(ground, body.index() * stacked_index(body.index(), faces)) : ground; };
-            return body.over(phase_mixed(faced(2.0F * gaps), faced(2.0F * gaps + 2.0F), rest.parted.value), mass, metal::mix(roughness, 1.0F, matting * held.pores.value));
+            const auto faced = [&](const float faces) { return faces > 0.0F ? with<&metal_surface_properties::ior>(ground, film.index() * stacked_index(film.index(), faces)) : ground; };
+            return film.over(phase_mixed(faced(2.0F * gaps), faced(2.0F * gaps + 2.0F), rest.parted.value), mass, metal::mix(roughness, 1.0F, matting * held.pores.value));
         };
         const auto clear = stuck ? adhered() : freed();
-        const auto silvered = [&] { return phase_mixed(clear, body.over(material_constituent{.color = metal, .metalness = 1.0F, .roughness = roughness}.surface(), mass, roughness), metallizing); };
-        const auto drawn = turbid(metallizing > 0.0F ? silvered() : clear, strip.paling * border.pulled.value);
+        const auto silvered = [&] { return phase_mixed(clear, film.over(material_constituent{.color = metal, .metalness = 1.0F, .roughness = roughness}.surface(), mass, roughness), metallizing); };
+        const auto drawn = phase_mixed(turbid(metallizing > 0.0F ? silvered() : clear, strip.paling * border.pulled.value), tension.eyelet(), pulled.ring.value);
 
         // --- [FACE]
 

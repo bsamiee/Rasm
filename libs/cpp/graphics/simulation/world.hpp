@@ -19,6 +19,7 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -55,6 +56,8 @@ public:
     auto room(std::size_t length, MTLResourceOptions options, const std::shared_ptr<Lease>& lease) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
     auto trim(std::uint64_t rest) -> void;
 
+    auto lease(id<MTLAllocation> named) const -> std::optional<std::weak_ptr<const Lease>>;
+
 private:
     struct Kind {
         std::array<std::size_t, 6> extent{};
@@ -75,6 +78,7 @@ private:
     auto leased(const Kind& kind, const std::shared_ptr<Lease>& lease, std::invocable auto make) -> std::expected<id<MTLResource>, scheduling::Failure>;
 
     scheduling::Memory memory_;
+    mutable std::mutex access_{};
     std::map<Kind, std::vector<Entry>> entries_{};
     std::uint64_t turn_{};
 };
@@ -165,9 +169,15 @@ struct Step {
 
 class Member;
 
+struct Named {
+    id<MTLAllocation> _Nullable allocation;
+    std::string_view member;
+    std::shared_ptr<const Lease> lease{};
+};
+
 struct Needs {
     std::vector<std::shared_ptr<const Member>> followed{};
-    std::vector<id<MTLAllocation>> named{};
+    std::vector<Named> named{};
     bool passing{};
     std::optional<std::int64_t> memory{};
 };
@@ -363,6 +373,14 @@ public:
 
     auto clock() const -> const std::shared_ptr<const simulation_clock>& { return clock_; }
 
+    template <typename Scene>
+    auto taken(Scene scene) const -> std::expected<Scene, scheduling::Failure> {
+        return leased(std::move(scene.needs)).transform([&](Needs needs) {
+            scene.needs = std::move(needs);
+            return std::move(scene);
+        });
+    }
+
     template <Solves Solver>
     auto make(Solver solver, typename Solver::Scene scene) -> std::shared_ptr<Track<Solver>> {
         const std::unique_lock held{access_};
@@ -396,6 +414,7 @@ private:
         Start start;
     };
 
+    auto leased(Needs needs) const -> std::expected<Needs, scheduling::Failure>;
     auto absorb(std::int64_t target) -> void;
     auto changed(std::uint64_t order, std::int64_t frame) -> void;
     auto prune() -> void;
@@ -445,7 +464,10 @@ struct Handle {
 
     template <typename Stated>
     auto edit(const Stated& stated) const -> std::expected<void, scheduling::Failure> {
-        return track->solver().scene(stated, world->clock()->frame).transform([this](typename Solver::Scene next) { world->edit(track, std::move(next)); });
+        return track->solver()
+            .scene(stated, world->clock()->frame)
+            .and_then([this](typename Solver::Scene next) { return world->taken(std::move(next)); })
+            .transform([this](typename Solver::Scene next) { world->edit(track, std::move(next)); });
     }
 
     auto state(const simulation_frame& frame) const -> std::expected<std::reference_wrapper<const typename Solver::State>, scheduling::Failure> {
@@ -467,7 +489,9 @@ struct Handle {
 
 template <typename Held, typename Solver, typename Stated>
 auto created(const simulation_world& world, Solver solver, const Stated& stated, Held* _Nullable* _Nonnull made) -> std::expected<void, scheduling::Failure> {
-    return solver.scene(stated, world.held->clock()->frame).transform([&](typename Solver::Scene first) { *made = new Held{.held = {world.held, std::move(solver), std::move(first)}}; });
+    return solver.scene(stated, world.held->clock()->frame).and_then([&](typename Solver::Scene first) { return world.held->taken(std::move(first)); }).transform([&](typename Solver::Scene first) {
+        *made = new Held{.held = {world.held, std::move(solver), std::move(first)}};
+    });
 }
 
 }

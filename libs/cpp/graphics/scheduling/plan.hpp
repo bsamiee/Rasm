@@ -227,11 +227,15 @@ public:
                 return scheduling_argument{.kind = scheduling_argument_kind_record, .slot = slot, .stage = stage, .size = record.bytes.size(), .bytes = record.bytes.data()};
             });
         });
+        const auto matching = static_cast<std::uint16_t>(reads.reach.empty() ? 0U : 1U);
         std::ranges::for_each(reads.handles, [&](const Handle& handle) {
             std::ranges::transform(reads.records[handle.record].stages, std::back_inserter(arguments), [&](scheduling_stage stage) {
-                return scheduling_argument{
-                    .kind = scheduling_argument_kind_handle, .slot = slots[handle.record], .resource = std::to_underlying(handle.texture), .stage = stage, .offset = handle.offset
-                };
+                return scheduling_argument{.kind = scheduling_argument_kind_handle,
+                    .slot = slots[handle.record],
+                    .resource = std::to_underlying(handle.texture),
+                    .stage = stage,
+                    .reach = {matching, matching},
+                    .offset = handle.offset};
             });
         });
         auto stated = pass;
@@ -487,7 +491,7 @@ private:
         const auto selection = selected();
         return std::ranges::any_of(std::views::zip(resources_, selection.places | std::views::drop(1)), [&](const auto& row) {
             const auto& [resource, place] = row;
-            return place != 0U && resource.source == scheduling_source_caller && resource.kind != scheduling_resource_kind_buffer && resource.role != made;
+            return place != 0U && resource.source == scheduling_source_caller && resource.kind != scheduling_resource_kind_buffer && resource.role != made && resource.step != stands_whole;
         });
     }
 
@@ -645,11 +649,13 @@ constexpr auto any_size(scheduling_resource content) -> scheduling_resource {
     return content;
 }
 
+constexpr auto step_at(const scheduling_resource& content, std::uint32_t level) -> std::uint32_t { return content.step == stands_whole ? content.step : std::max(content.step, 1U) << level; }
+
 constexpr auto halved(scheduling_resource content, std::uint32_t times = 1U) -> scheduling_resource {
     const auto last = (1U << times) - 1U;
     content.extent[0] = (content.extent[0] + last) >> times;
     content.extent[1] = (content.extent[1] + last) >> times;
-    content.step = std::max(content.step, 1U) << times;
+    content.step = step_at(content, times);
     return content;
 }
 

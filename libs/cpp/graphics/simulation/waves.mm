@@ -67,7 +67,6 @@ namespace {
 
 using graphics::scheduling::Cause;
 using graphics::scheduling::Failure;
-using graphics::scheduling::filled;
 using graphics::scheduling::reported;
 using graphics::scheduling::required;
 using graphics::simulation::Bodies;
@@ -90,7 +89,7 @@ auto Waves::scene(const simulation_wave_scene& stated, double frame) const -> st
         Scene made{.stated = stated, .bodies = std::move(bodies)};
         made.stated.bodies = nullptr;
         made.stated.follows = {};
-        made.needs = made.bodies.needs(std::array{stated.forcing, stated.speeds, stated.raised}, stated.passing != 0U);
+        made.needs = made.bodies.needs({{stated.forcing, "forcing"}, {stated.speeds, "speeds"}, {stated.raised, "raised"}}, stated.passing != 0U);
         auto call = called(made, frame);
         return Plan::accepted(call.record, Plan::operation(call.record, call.resources).request).transform([&] { return std::move(made); });
     });
@@ -100,7 +99,7 @@ auto Waves::joined(const Scene& held, const Scene& next) const -> Scene {
     const id<MTLTexture> _Nullable before = next.stated.raised == nil ? held.stated.raised : nil;
     auto both = next;
     both.stated.raised = before != nil ? before : next.stated.raised;
-    both.needs.named.append_range(filled(before));
+    both.needs.named.append_range(held.needs.named | std::views::filter([before](const Named& row) { return before != nil && row.allocation == before; }));
     both.needs.passing = next.needs.passing || (before != nil && held.needs.passing);
     return both;
 }

@@ -29,15 +29,15 @@ extension Picture_repair {
 
     public func plan(
         of picture: any MTLTexture, marked holes: any MTLTexture, from donors: [(picture: any MTLTexture, motion: (any MTLTexture)?)] = [], within allowed: (any MTLTexture)? = nil,
-        into repaired: any MTLTexture, evidence: (any MTLTexture)? = nil
+        reading held: [imaging_repair_role: any MTLTexture] = [:], into repaired: any MTLTexture, keeping findings: [imaging_repair_role: any MTLTexture] = [:]
     ) -> Pass.Plan {
         let (first, second) = (donors.first, donors.dropFirst().first)
         let reading: [imaging_repair_role: (any MTLTexture)?] = [
             .picture: picture, .holes: holes, .first: first?.picture, .second: second?.picture, .first_motion: first?.motion, .second_motion: second?.motion, .allowed: allowed
         ]
-        let writing: [imaging_repair_role: (any MTLTexture)?] = [.repaired: repaired, .evidence: evidence]
         return Pass.Plan(
-            imaging_repair_plan, self, reading: reading.mapValues { $0.map { .texture($0) } }, writing: writing.compactMapValues { $0.map { .texture($0) } }, library: .imaging)
+            imaging_repair_plan, self, reading: reading.merging(held.mapValues(Optional.some)) { given, _ in given }.mapValues { $0.map { .texture($0) } },
+            writing: findings.merging([.repaired: repaired]) { _, repaired in repaired }.mapValues { .texture($0) }, library: .imaging)
     }
 }
 

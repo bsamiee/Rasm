@@ -154,7 +154,7 @@ private actor ClipWriter {
             switch measured.isEmpty {
             case true: ()
             case false:
-                let movie = try AVMutableMovie(url: writer.outputURL, options: nil)
+                let movie = try AVMutableMovie(url: writer.outputURL, options: nil, error: ())
                 try await movie.loadTracks(withMediaType: .video).async.forEach { track async throws(any Error) in
                     try await track.load(.formatDescriptions).forEach { description throws(any Error) in track.replaceFormatDescription(description, with: try description.stating(measured)) }
                 }

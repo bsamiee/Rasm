@@ -36,7 +36,11 @@ struct BinnedRows {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+extension ChartCells: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { unsafe edge.refusals + chart_scaled.refusals(of: sizing, at: \.sizing) } }
+
 extension BinLayer {
+    public func refusals(in _: EffectFrame) -> [RenderingError.Refusal] { colors.refusals + cells.refusals }
+
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         switch page.isNumbered {
         case true: return []

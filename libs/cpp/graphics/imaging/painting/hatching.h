@@ -70,8 +70,14 @@ static_assert(imaging_hatching_role_grounds + 2U * hatch_most_layers <= 64U);
 
 PRESET Hatch_layer hatch_layer_engraved = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F};
 PRESET Hatch_layer hatch_layer_engraved_crossing = {.marks = {.width = 0.75F, .onset = 0.4F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.4363323F};
-PRESET Hatch_layer hatch_layer_pen = {
-    .marks = {.length = 8.0F, .width = 0.5F, .full = 0.8F, .jitter = 0.5F, .shortening = 0.5F, .thinning = 0.45F, .taper = {0.2F, 0.2F}}, .spacing = 6.0F, .pitch = 6.8F
+PRESET Hatch_layer hatch_layer_pen SOURCE(
+    "Tremor, gaps and widths of rows by Franklin Booth, Sixty Reproductions, 1925, leaf 48 (archive.org franklinboothsix00boot), and Viollet-le-Duc, Dictionnaire raisonné 3, "
+    "view n204 (dictionnairerais03viol_0), both public domain. Length, jitter, shortening and taper estimated") = {
+    .marks = {.length = 8.0F, .width = 0.5F, .full = 0.8F, .jitter = 0.5F, .shortening = 0.5F, .thinning = 0.36F, .unevenness = 0.4F, .taper = {0.2F, 0.2F}},
+    .spacing = 6.0F,
+    .pitch = 6.8F,
+    .tremor = 0.15F,
+    .tremor_length = 3.0F
 };
 PRESET Hatch_layer hatch_layer_sketched = {
     .marks =
@@ -92,8 +98,15 @@ PRESET Hatch_layer hatch_layer_dotted = {.marks = {.width = 0.8F, .full = 1.0F, 
 
 PRESET Hatch_layer hatch_layer_cut = {.marks = {.width = 0.85F, .full = 0.92F}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.6108652F, .tool = hatch_tool_knife};
 PRESET Hatch_layer hatch_layer_engraved_between = {.marks = {.width = 0.35F, .onset = 0.25F, .full = 1.0F}, .spacing = 6.0F, .pitch = 1.0F, .angle = -0.9599311F, .phase = 0.5F};
-PRESET Hatch_layer hatch_layer_engraved_dots = {
-    .marks = {.length = 0.45F, .width = 0.2F, .full = 0.4F, .pressure = {0.0F, 1.0F}, .taper = {1.0F, 0.0F}}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.4363323F, .phase = 0.5F, .counted = 1U
+PRESET Hatch_layer hatch_layer_engraved_dots SOURCE(
+    "Loose ticks in the gaps of two crossing families, a habit of Hendrick Goltzius. Size from 313 of them in his Farnese Hercules (Cleveland Museum of Art, CC0), which "
+    "end near 0.65 of ink. He fills a fifth to a quarter of the gaps, and this look every one") = {
+    .marks = {.length = 0.45F, .width = 0.2F, .onset = 0.65F, .full = 0.5F, .pressure = {0.0F, 1.0F}, .taper = {1.0F, 0.0F}},
+    .spacing = 6.0F,
+    .pitch = 1.0F,
+    .angle = 0.4363323F,
+    .phase = 0.5F,
+    .counted = 1U
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

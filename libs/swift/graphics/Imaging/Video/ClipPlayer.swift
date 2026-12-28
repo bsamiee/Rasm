@@ -38,7 +38,7 @@ public final class ClipPlayer: Sendable {
         let coming = try coming(after: time, by: pace).map { time throws(RenderingError) in try edit.source(of: reading, at: time, shares: Self.shares) }
         let ahead = coming.enumerated().compactMap { step, source in source?.look.isBetween == true && (1...3).contains(step) ? nil : source }
         let (starts, failure) = state.withLock { state -> (Bool, RenderingError?) in
-            (state.now[reading], state.ahead[reading]) = (source, ahead)
+            (state.now[reading], state.ahead[reading]) = (source, pace == .zero ? state.ahead[reading] : ahead)
             return (!exchange(&state.isReading, with: true), state.failure)
         }
         switch starts {
@@ -60,9 +60,10 @@ public final class ClipPlayer: Sendable {
 
     private func coming(after time: Duration, by pace: Duration) -> [Duration] {
         switch pace == .zero || abs(pace / Self.preparation) > 0.5 {
-        case true: []
+        case true: return []
         case false:
-            [1, 2, 4, 8].map { step in time + pace * step } + [edit.entry(from: time, toward: time + (pace > .zero ? Self.preparation : .zero - Self.preparation))].compactMap(\.self)
+            let entry = edit.entry(from: time, toward: time + (pace > .zero ? Self.preparation : .zero - Self.preparation))
+            return [1, 2, 4, 8].map { step in time + pace * step } + [entry].compactMap(\.self)
         }
     }
 
@@ -71,8 +72,12 @@ public final class ClipPlayer: Sendable {
             let made = await Result { () async throws(RenderingError) in try await source.clip.look(source.look, backward: source.isBackward) }
             state.withLock { state in
                 switch (made, reading) {
-                case (.success, let reading?): (state.shown[reading], state.failure) = (source, nil)
-                case (.success, nil): state.failure = nil
+                case (.success, let reading?):
+                    (state.shown[reading], state.failure) = (source, nil)
+                    state.now[reading] = state.now[reading] == source ? nil : state.now[reading]
+                case (.success, nil):
+                    state.failure = nil
+                    state.ahead = state.ahead.mapValues { ahead in ahead.filter { other in other != source } }
                 case (.failure(let error), _): (state.failure, state.now, state.ahead) = (error, [:], [:])
                 }
             }

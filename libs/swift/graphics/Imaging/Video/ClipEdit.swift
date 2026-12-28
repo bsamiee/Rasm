@@ -214,6 +214,8 @@ extension ClipEdit {
 
     // --- [FACTS]
 
+    public var starts: [Duration] { spans.map(\.lowerBound) }
+
     public var width: Int { cuts.first?.clip.width ?? 0 }
 
     public var height: Int { cuts.first?.clip.height ?? 0 }

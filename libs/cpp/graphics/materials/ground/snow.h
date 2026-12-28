@@ -12,6 +12,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
@@ -51,6 +52,10 @@ typedef struct ROLE(wear, 1.0F) SUBJECT(age) material_thaw {
 } material_thaw;
 
 #ifdef __METAL_VERSION__
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant float thinnest_snow MEANING("Meters of snow too thin to tell from none") = 3.0e-4F;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -116,13 +121,15 @@ MEANING("Meters a leaf or a grain of grit stands over the snow beneath it, as mu
             ground.with<&Surface_state::height, &Surface_state::coat, &Surface_state::recess, &Surface_state::moisture, &Surface_state::wear, &Surface_state::pieces, &Surface_state::age>(
                 Dual<2>(), Dual<2>(), older.value > 0.0F ? ground.recess : Dual<2>(), Dual<2>(), 0.0F, Surface_pieces{}, age);
         const Surface_state face = snow.formed(bare).surface();
-        const float gathered = metal::clamp(thickness.value / metal::max(left.value, finest), 1.0F, dirtiest);
+        const Dual<2> standing = left + face.height;
+        const float edge = metal::min(seam, 0.5F * thickness.value);
+        const float gathered = metal::clamp(thickness.value / metal::max(standing.value, finest), 1.0F, dirtiest);
         const float3 absorption = float3(grains.absorption) * settled + float3(dirt) * gathered;
         const float boundaries = shadow * settled / grain;
         const float3 inclusions = float3(grains.scattering) * settled;
         const float inside = metal::dot(inclusions, float3(1.0F / 3.0F));
         const float forward = metal::mix(asymmetry, grains.asymmetry, safe_div(inside, inside + boundaries));
-        const auto body = grains.attenuating(absorption, inclusions + boundaries, forward).filling(face.surface, left.value);
+        const auto body = grains.attenuating(absorption, inclusions + boundaries, forward).filling(face.surface, metal::max(standing.value, 0.0F));
         const auto lit = with<&metal_surface_properties::transmission>(recolored(body, body.subsurface.rgb * face.surface.base.rgb), float4(body.transmission.rgb, 0.0F));
         const auto beneath = with<&metal_surface_properties::roughness, &metal_surface_properties::ior, &metal_surface_properties::haze>(ground.surface, lit.roughness, lit.ior, lit.haze);
         const float crystal = metal::max(0.5F * hoar, grain);
@@ -134,9 +141,9 @@ MEANING("Meters a leaf or a grain of grit stands over the snow beneath it, as mu
             (older * ground.pores + thickness * (1.0F - settled)) / loose, loose, (older * ground.moisture.field() + thickness * metal::saturate(snow.moisture * (1.0F + warmed))) / loose, flakes);
         const Surface_state skin = pored.with<&Surface_state::surface, &Surface_state::surroundings, &Surface_state::bed, &Surface_state::height, &Surface_state::coat>(
             seen, host.surroundings, firm, firm + face.height, added(ground.coat, thickness, -1.0F) + face.height);
-        return covered(host, skin, shape_coverage(-left, seam));
+        return standing.value > thinnest_snow ? covered(host, skin, shape_coverage(0.5F * edge - standing, edge)) : host;
     };
-    return thickness.value <= 0.0F || settled * grain <= 0.0F ? ground : left.value > 0.0F ? covering() : host;
+    return thickness.value <= 0.0F || settled * grain <= 0.0F ? ground : left.value > -snow.crest() ? covering() : host;
 }
 
 // --- [THAW]
@@ -151,7 +158,7 @@ inline auto material_thaw::lost(const Surface_state held) const -> Dual<2> {
         const Dual<2> pores = shown ? held.pores : Dual<2>(covered_pores);
         const Dual<2> bowls = metal::all(float2(cups.pitch) > 0.0F) ? max(-cups(held.site, seed), 0.0F) : Dual<2>();
         const Dual<2> water = (1.0F + held.moisture.field() * ripening) * mix(Dual<2>(1.0F), pores, holding) * melt;
-        const Dual<2> gone = min(water / max(1.0F - pores, lightest) + bowls, stack - cover);
+        const Dual<2> gone = min(water / max(1.0F - pores, lightest) + bowls, stack - cover - finest_relief);
         return gone.value > 0.0F ? gone * (1.0F + (shown ? held.recess / stack : Dual<2>())) + cover : Dual<2>();
     };
     return stack.value > cover.value ? melted() : Dual<2>();
@@ -164,10 +171,11 @@ inline auto material_thaw::operator()(const Surface_state held, const Dual<2> ta
         const Dual<2> pressed = snow_shows(held) ? held.recess : Dual<2>();
         const Dual<2> fallen = stack + pressed;
         const Dual<2> share = max(1.0F - taken / fallen, 0.0F);
-        const bool lies = share.value > 0.0F;
+        const Dual<2> kept = stack * share;
+        const bool lies = kept.value > thinnest_snow;
         const Dual<2> rise = (lies ? taken * pressed / fallen + cover : held.bed + cover - held.coat).without_unresolved_variance();
         return held.with<&Surface_state::surroundings, &Surface_state::bed, &Surface_state::height, &Surface_state::coat, &Surface_state::recess>(
-            with<&Surface_surroundings::loose>(held.surroundings, stack * share),
+            with<&Surface_surroundings::loose>(held.surroundings, lies ? kept : Dual<2>()),
             lies ? held.bed : Dual<2>(-INFINITY),
             lies && snow_shows(held) ? held.bed : held.height + rise,
             held.coat + rise,
