@@ -19,7 +19,7 @@
                                     { "opening": 0.000748, "passing": 0.0 }
                                 ]
                             },
-                            "patch": 0.14
+                            "clustering": { "reach": [0.14, 0.14, 0.14] }
                         },
                         "outline": { "amplitude": 0.00025, "wavelength": 0.004 }
                     }
@@ -79,7 +79,7 @@
                                     { "opening": 0.000748, "passing": 0.0 }
                                 ]
                             },
-                            "patch": 0.14
+                            "clustering": { "reach": [0.14, 0.14, 0.14] }
                         },
                         "outline": { "amplitude": 0.00025, "wavelength": 0.004 }
                     }
@@ -106,7 +106,7 @@
                                     { "opening": 0.000945, "passing": 0.0 }
                                 ]
                             },
-                            "patch": 0.18
+                            "clustering": { "reach": [0.18, 0.18, 0.18] }
                         },
                         "outline": { "amplitude": 0.00032, "wavelength": 0.005 }
                     }
@@ -136,7 +136,7 @@
                                     { "opening": 0.00158, "passing": 0.0 }
                                 ]
                             },
-                            "patch": 0.3
+                            "clustering": { "reach": [0.3, 0.3, 0.3] }
                         },
                         "outline": { "amplitude": 0.00053, "wavelength": 0.0084 }
                     }
