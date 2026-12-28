@@ -422,6 +422,24 @@ public:
         });
     }
 
+    auto reach(denoising_guides guides) -> std::expected<denoising_reach, Failure> {
+        return valid({{.holds = guides <= denoising_guides_clean, .reason = "are none this library knows", .control = "guides"}}).and_then([&] {
+            const std::scoped_lock held{lock_};
+            settle();
+            const auto pixel = device_.newBuffer(3U * sizeof(float));
+            auto widest = device_.newFilter("RT");
+            widest.set("quality", quality_of(denoising_quality_high));
+            std::ranges::for_each(std::array{input_of(denoising_kind_albedo), "output"}, [&](const char* name) { widest.setImage(name, pixel, oidn::Format::Float3, 1U, 1U); });
+            widest.commit();
+            return answered(device_).transform([&] {
+                return denoising_reach{
+                    .pixels = static_cast<std::uint32_t>(widest.get<int>("tileOverlap")) * (guides == denoising_guides_filtered ? 2U : 1U),
+                    .grid = static_cast<std::uint32_t>(widest.get<int>("tileAlignment"))
+                };
+            });
+        });
+    }
+
 private:
     auto record(const denoising_request& request, const std::shared_ptr<Run>& run) -> std::expected<void, Failure> {
         const std::scoped_lock held{lock_};
@@ -662,6 +680,10 @@ auto denoising_filter_create(METAL_OBJECT(MTLCommandQueue) queue, denoising_filt
 
 auto denoising_filter_execute(denoising_filter* filter, const denoising_request* request, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
     return graphics::scheduling::reported(error, [&] { return filter->held->execute(*request); });
+}
+
+auto denoising_filter_reach_read(denoising_filter* filter, denoising_guides guides, denoising_reach* reach, void* _Nullable* _Nullable error) noexcept -> scheduling_status {
+    return graphics::scheduling::reported(error, [&] { return filter->held->reach(guides).transform([&](denoising_reach answer) { *reach = answer; }); });
 }
 
 auto denoising_filter_destroy(denoising_filter* _Nullable filter) noexcept -> void {

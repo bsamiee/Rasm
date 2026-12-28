@@ -64,6 +64,13 @@ typedef struct denoising_request {
 
 static_assert(sizeof(denoising_request) == 96U && alignof(denoising_request) == 8U);
 
+typedef struct denoising_reach {
+    uint32_t pixels MEANING("Pixels on every side of one that its cleaned value depends on");
+    uint32_t grid MEANING("Pixels of the picture a window starts on a multiple of");
+} denoising_reach;
+
+static_assert(sizeof(denoising_reach) == 8U && alignof(denoising_reach) == 4U);
+
 // --- [INTERFACE]
 
 typedef struct denoising_filter denoising_filter;
@@ -85,6 +92,13 @@ typedef struct denoising_filter denoising_filter;
             "Puts the request on the queue behind the ones before it, so what the caller commits next sees the finished picture. Any thread may call. The first request of a kind with another size, " \
             "format, quality or memory waits for the ones before it. An answer other than done leaves nothing in use, names the field at fault under SCHEDULING_ERROR_CONTROL_KEY, and finished is " \
             "not called")) \
+    OPERATION(filter_reach_read, \
+        scheduling_status, \
+        (denoising_filter * filter, denoising_guides guides MEANING("How requests take their guides, as filtered ones read twice as far"), denoising_reach * reach, void* _Nullable* _Nullable error), \
+        MEANING( \
+            "Answers how to clean a picture in windows, for the network that reads farthest. A window starts on the grid and goes on for the reach past the part kept of it, or to the edge of the " \
+            "picture. With one input_scale for all windows, the kept parts join as if the whole picture were cleaned. The call waits for the requests before it and builds a small network, so one " \
+            "answer serves every picture")) \
     OPERATION(filter_destroy, void, (denoising_filter* _Nullable filter), MEANING("Returns at once and frees the filter when its requests have ended. The library has to stay loaded"))
 
 #define DENOISING_DECLARATION(name, result, parameters, ...) [[gnu::nothrow]] __VA_ARGS__ result denoising_##name parameters;

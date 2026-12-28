@@ -418,6 +418,51 @@ TEST_CASE("A picture and its guides in the formats of a display are converted bo
     }
 }
 
+TEST_CASE("A window that starts on the grid and goes on for the reach cleans the part kept of it as the whole picture does", "[gpu][denoising]") {
+    @autoreleasepool {
+        constexpr NSUInteger height = 48U;
+        const auto guides = GENERATE(denoising_guides_clean, denoising_guides_filtered);
+        CAPTURE(guides);
+        const Shape shape{.quality = denoising_quality_high, .guides = guides, .input_scale = 0.5F};
+        const Fixture fixture;
+        denoising_reach reach{};
+        void* error = nullptr;
+        const auto answered = outcome_of(denoising_filter_reach_read(fixture.filter.get(), guides, &reach, &error), error);
+        INFO(answered.message);
+        REQUIRE(answered.status == scheduling_status_done);
+        REQUIRE(reach.grid > 0U);
+        REQUIRE(reach.pixels > 0U);
+        const NSUInteger kept = 2U * reach.grid;
+        const NSUInteger window = 2U * reach.pixels + kept;
+        const NSUInteger whole = window + 2U * reach.grid;
+        const auto cleaned = [&](NSUInteger start, NSUInteger width) {
+            const auto cut = [&](auto sample) {
+                return fixture.texture(picture_of([&](std::size_t at) { return sample(at / width * whole + start + at % width); }, width, height), Storage::buffer, width);
+            };
+            const auto image = cut(noisy);
+            const auto albedo = cut(painted);
+            const auto normal = cut(facing);
+            auto request = fixture.request(shape, image);
+            request.albedo = albedo;
+            request.normal = normal;
+            const auto outcome = fixture.execute(request);
+            INFO(outcome.message);
+            REQUIRE(outcome.status == scheduling_status_done);
+            const auto content = pixels_of(image);
+            const auto first = reach.grid + reach.pixels - start;
+            return content
+                   | std::views::chunk(width)
+                   | std::views::transform([&](auto row) { return row | std::views::drop(first) | std::views::take(kept); })
+                   | std::views::join
+                   | std::ranges::to<std::vector>();
+        };
+        std::ranges::for_each(std::views::zip(cleaned(reach.grid, window), cleaned(0U, whole)), [](const auto& pair) static {
+            const auto& [mine, theirs] = pair;
+            CHECK_THAT(mine, Catch::Matchers::RangeEquals(theirs, test::Tolerance{1.0e-4, 1.0e-4}));
+        });
+    }
+}
+
 TEST_CASE("A request the filter cannot take is refused by the name of its field, without a report or a changed picture", "[abi][denoising]") {
     @autoreleasepool {
         const auto [change, control, status] = GENERATE(table<void (*)(const Fixture&, denoising_request&), std::string, scheduling_status>(
