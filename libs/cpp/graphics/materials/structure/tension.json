@@ -13,6 +13,7 @@
             "span": 0.25,
             "gathering": 1.0,
             "joining": 1.0,
+            "stagger": 0.8,
             "seed": 72
         },
         "eyelets": {
@@ -25,19 +26,11 @@
             "span": 1.0,
             "gathering": 1.0,
             "joining": 1.0,
+            "stagger": 0.8,
             "sag": 0.02,
             "seed": 73
         },
-        "hooks": {
-            "source": "Cloth of 0.4 mm on hooks 0.12 m apart. Pull and sag assumed",
-            "ties": [{ "place": [0.03, 0.02], "pitch": [0.12, 0.0], "radius": 0.004, "pull": 0.05 }],
-            "thickness": 0.0004,
-            "span": 0.12,
-            "gathering": 1.0,
-            "joining": 1.0,
-            "sag": 0.006,
-            "seed": 74
-        },
+        "hooks": { "source": "Cloth of 0.4 mm on hooks 0.12 m apart. Pull and sag assumed", "ties": [{ "place": [0.03, 0.02], "pitch": [0.12, 0.0], "radius": 0.004, "pull": 0.05 }], "thickness": 0.0004, "span": 0.12, "gathering": 1.0, "joining": 1.0, "stagger": 0.8, "sag": 0.006, "seed": 74 },
         "loose_film": {
             "source": "Film of 11.7 um, held at one corner and left slack. Its folds never join, as in a scan of film at 600 dpi where 3 folds run 110 mm. Places and pull assumed",
             "ties": [{ "place": [0.11, 0.01], "radius": 0.002, "pull": 0.04 }],

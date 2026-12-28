@@ -69,7 +69,9 @@ typedef struct ROLE(finish, 0.3F) material_tension {
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of that pull");
     float span PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between those edges, or from tie to tie") USUAL(0.1F, 2.0F);
     float gathering PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the width a pull takes away that folds into wrinkles, the rest narrowing the sheet") USUAL(0.0F, 0.2F);
-    float joining PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the joining a sheet needs to keep its easiest spacing as folds near a tie, 0 where each runs its whole length alone");
+    float joining PARAMETER(parameter_unit_one, 0.0F, 2.0F, "How folds join toward a tie: 0 where each runs its whole length alone, 1 where the pull eases with distance, 2 where it stays even")
+        USUAL(0.0F, 1.0F);
+    float stagger PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Spread in where neighbors join, 0 where all of them join at one distance from the tie") USUAL(0.4F, 0.9F);
     float sag PARAMETER(parameter_unit_meter, -10.0F, 10.0F, "Depth the sheet hangs between what holds it, billowing below 0") USUAL(0.0F, 0.05F);
     float banding PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the thick and thin bands an uneven draw leaves across the pull, 0 for an even one") USUAL(0.0F, 0.1F);
     float yielding PARAMETER(parameter_unit_one, 0.0F, 5.0F, "Stretch at which the plastic begins to whiten") USUAL(0.1F, 2.0F);
@@ -202,19 +204,22 @@ inline auto material_tension::pulled(const Surface_location at, const Pattern_pe
             const Dual<2> number = max(powr(away / settled, 0.25F * joining) * around_tie, fewest);
             const Dual<2> doubling = log(number / fewest) * M_LOG2E_F;
             const float octave = metal::floor(doubling.value);
+            const float folds_here = fewest * metal::exp2(octave);
             const Dual<2> around = turn(offset[0], offset[1]);
-            const auto wave = [&](const float level) {
-                const float2 draw = unit_draws(seed, index, as_type<uint>(int(level))).xy;
-                return cospi((around * (fewest * metal::exp2(level)) + draw.x) * 2.0F) * (1.0F + contrast * cospi((around * lobes + draw.y) * 2.0F));
-            };
-            const Dual<2> finer = smoothstep(0.0F, 1.0F, doubling - octave);
+            const float2 draw = unit_draws(seed, index).xy;
+            const Dual<2> phase = around * folds_here + (draw.x * metal::exp2(octave) + 0.5F * float(octave > 0.0F));
+            const float crest = metal::rint(phase.value);
+            const float own = crest - folds_here * metal::floor(crest / folds_here);
+            const float start = stagger * unit_draws(seed, index, as_type<uint>(int(octave)), as_type<uint>(int(own))).x;
+            const Dual<2> split = smoothstep(start, 1.0F - stagger + start, doubling - octave);
+            const Dual<2> wave = mix(cospi(phase * 2.0F), -cospi(phase * 4.0F), split) * (1.0F + contrast * cospi((around * lobes + draw.y) * 2.0F));
             const Dual<2> fading = near / (1.0F + squared(away * safe_div(1.0F, span)));
             const float share = metal::sqrt(gathering * tie.pull);
             const float width = math_tau * away.value / number.value;
             const float seen = frequency_clamp(at.footprint() / width);
             const Dual<2> height = (amplitude * share * math_tau * tie.radius) / number * fading * smoothstep(tie.radius, 2.0F * tie.radius, away);
             const float slope = 2.0F * share * eased.value * fading.value;
-            return mix(wave(octave), wave(octave + 1.0F), finer) * height * seen + at.hidden(slope * slope, seen);
+            return wave * height * seen + at.hidden(slope * slope, seen);
         };
         const Dual<2> folds = away.value > tie.radius && tie.pull * gathering > 0.0F ? gathered() : Dual<2>();
         const float hollow = opening * tie.radius;
