@@ -23,10 +23,7 @@
 #include "halftones.h"
 #include "inks.h"
 #include "paper.h"
-#include "plates.h"
-#include "press.h"
 #include "processes.h"
-#include "separations.h"
 #include "tearing.h"
 
 namespace graphics::imaging {
@@ -109,7 +106,7 @@ auto solved_job(const Shop& shop) -> Record {
         return Print_plate{
             .ink = plate.ink,
             .screen = {.ruling = plate.screen.ruling},
-            .press = {.film = plate.press.film, .depth = plate.press.depth, .spread = plate.press.spread, .refusal = plate.press.refusal},
+            .press = {.film = plate.press.film, .depth = plate.press.depth, .spread = plate.press.spread},
             .run = plate.run,
             .source = plate.source,
             .shared = plate.shared,
@@ -520,7 +517,7 @@ auto printed(const Shop& shop, const scheduling_request& request) -> Plan {
     const auto impressions = plan.run({.function = "imaging_impressions", .grid = {0U, 0U, shop.groups}, .weight = static_cast<float>(shop.process.count)},
         as_role(print_role_impressions, films),
         {.resources = {edges, tones, tooth}, .records = {shop.job()}});
-    const auto refuses = [&](const Print_plate& plate) { return !plan.holds(print_role_impressions) && std::abs(plate.press.refusal) > 0.0F; };
+    const auto refuses = [&](const Print_plate& plate) { return !plan.holds(print_role_impressions) && plate.ink.refusal > 0.0F; };
     std::ranges::for_each(shop.plates | std::views::filter(refuses) | std::views::take(1), [&](const Print_plate&) {
         plan.update({.function = "imaging_film_refusal", .grid = {films.extent[0], films.extent[1], 1U}, .cut = scheduling_axis_flags_all, .weight = static_cast<float>(shop.process.count)},
             impressions,

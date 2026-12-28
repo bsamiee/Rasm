@@ -8,7 +8,6 @@
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "halftones.h"
-#include "plates.h"
 #include "processes.h"
 
 namespace {

@@ -11,7 +11,6 @@
 #include "halftones.h"
 #include "inks.h"
 #include "paper.h"
-#include "plates.h"
 #include "processes.h"
 
 #ifdef __cplusplus

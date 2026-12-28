@@ -2,16 +2,25 @@
 
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
+#include "halftones.h"
 #include "inks.h"
-#include "plates.h"
-#include "press.h"
+#include "paper.h"
 #include "processes.h"
-#include "separations.h"
+#include "variation.h"
 
 namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr constant metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+constexpr constant metal::sampler bounded_picture(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::linear);
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -38,9 +47,9 @@ struct Plate_steps {
 struct Layer_rate {
     Band_spectrum kept;
     Band_spectrum changed;
-    Band_spectrum opened;
-    float left;
-    float closed;
+    Band_spectrum thinned;
+    float held;
+    float refused;
 };
 
 struct Printed_stack {
@@ -50,7 +59,7 @@ struct Printed_stack {
 
 struct Traced_light {
     Band_spectrum kept{1.0F};
-    Band_spectrum opened{0.0F};
+    Band_spectrum thinned{0.0F};
 };
 
 struct Separation {
@@ -99,7 +108,7 @@ struct Separation {
         const float taken = beneath.wet.taken(plate);
         const float depth = laid.y * taken;
         const float2 toned(rate.x, rate.y * taken);
-        const float2 thickened(0.0F, joined * plate.press.refusal * laid.y);
+        const float2 thinned(0.0F, -joined * laid.y);
         const auto over = [&](const float4 clear, const float4 turned, const float4 ground) {
             const float4 passed = metal::max(clear, FLT_MIN);
             const float4 kept = metal::max(1.0F - turned, FLT_MIN);
@@ -117,14 +126,16 @@ struct Separation {
                 const float4 returned_rate = 2.0F * through * through_rate + along.x * open * (1.0F - 2.0F * laid.x);
                 return front_rate + returned_rate * met + returned * met * met * front_rate;
             };
-            return metal::float4x4(front + returned * met, returned * bounces * bounces, changed(toned), changed(thickened));
+            return metal::float4x4(front + returned * met, returned * bounces * bounces, changed(toned), changed(thinned));
         };
         const metal::float4x4 shorter = over(ink.passed.shorter, ink.reflected.shorter, beneath.seen.shorter);
         const metal::float4x4 longer = over(ink.passed.longer, ink.reflected.longer, beneath.seen.longer);
         const float inked = laid.x * laid.y;
-        const float closing = (beneath.wet.beneath(plate) - 1.0F) * (rate.x * laid.y + laid.x * rate.y);
-        rated(Layer_rate{{shorter[1], longer[1]}, {shorter[2], longer[2]}, {shorter[3], longer[3]}, joined * (1.0F - inked), closing});
-        return {{shorter[0], longer[0]}, beneath.wet.under(plate, inked)};
+        const Wet_ink wet = beneath.wet.under(plate, inked);
+        const float raised = float(wet.refused > beneath.wet.beneath(plate));
+        const float refused = raised * plate.ink.refusal * (rate.x * laid.y + laid.x * rate.y);
+        rated(Layer_rate{{shorter[1], longer[1]}, {shorter[2], longer[2]}, {shorter[3], longer[3]}, joined * (1.0F - raised), refused});
+        return {{shorter[0], longer[0]}, wet};
     }
 
     template <typename Tones, typename Rates>
@@ -140,6 +151,8 @@ struct Separation {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [SEPARATIONS]
+
 inline auto curve_level(const Plate_curve curve, const float tone) -> float {
     return curve.full > curve.onset ? metal::mix(curve.onset, curve.full, metal::powr(metal::saturate(tone), metal::exp2(curve.lift))) : tone;
 }
@@ -153,7 +166,6 @@ inline auto constrained(const metal::float3x3 normal, const float4 edge, const f
 }
 
 inline auto plate_tone(const device Print_plate& plate, const float solved, const float alpha, const metal::texture2d_array<float, metal::access::sample> artwork, const float2 uv) -> float {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     switch (plate.source) {
     case plate_source_color:
     case plate_source_inks:
@@ -165,9 +177,34 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
     }
 }
 
+// --- [MARKS]
+
+inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const float2 point) -> float {
+    const float2 beyond = metal::abs(point) - half_trim;
+    const auto line = [&](const float across, const float from, const float to, const float along) {
+        return metal::max(metal::abs(across) - 0.5F * marks.width, metal::max(from - along, along - to));
+    };
+    const auto cropped = [&] {
+        const float reach = marks.distance + marks.length;
+        return metal::min(line(beyond.y, marks.distance, reach, beyond.x), line(beyond.x, marks.distance, reach, beyond.y));
+    };
+    const auto targeted = [&] {
+        const float away = marks.distance + 1.5F * marks.target;
+        const auto target = [&](const float2 offset) {
+            const float ring = metal::abs(metal::length(offset) - 0.6F * marks.target) - 0.5F * marks.width;
+            const float2 arms = metal::abs(offset);
+            return metal::min(ring, metal::min(line(arms.y, 0.0F, marks.target, arms.x), line(arms.x, 0.0F, marks.target, arms.y)));
+        };
+        return metal::min(target(float2(beyond.x - away, point.y)), target(float2(point.x, beyond.y - away)));
+    };
+    return metal::min(marks.length > 0.0F ? cropped() : INFINITY, marks.target > 0.0F ? targeted() : INFINITY);
+}
+
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [SEPARATIONS]
 
 [[kernel]] void imaging_separation_table(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> inks [[texture(1)]],
@@ -213,12 +250,10 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
 
     metal::array<float, plate_limit_count> levels;
     const bool opening = metal::is_null_texture(coarser);
-    each(Steps<(plate_limit_count + 3U) / 4U>(groups), [&](const uint block) {
-        const float4 tones = opening ? float4(0.0F) : separated(wanted, coarser, coarser.get_height() / groups, block);
-        each(Steps<4U>(metal::subsat(count, 4U * block)), [&](const uint lane) {
-            const uint index = 4U * block + lane;
-            levels[index] = opening ? start(index) : curve_level(plates[index].curve, tones[lane]);
-        });
+    const auto coarse = [&](const uint block) { return opening ? float4(0.0F) : separated(wanted, coarser, coarser.get_height() / groups, block); };
+    fold_plates(process, 0U, coarse, [&](const uint index, const uint lane, const float4 tones, const uint set) {
+        levels[index] = opening ? start(index) : curve_level(plates[index].curve, tones[lane]);
+        return set + 1U;
     });
     const auto tones = [&](const uint index) { return curved(plates[index].curve, levels[leads[index]]); };
 
@@ -242,7 +277,7 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
         fold(Steps<plate_limit_count>(count), Traced_light{}, [&](const uint above, const Traced_light traced) {
             const uint index = count - 1U - above;
             const Layer_rate rate = rates[index];
-            const float3 change = perceived(traced.kept * rate.changed + traced.opened * rate.closed);
+            const float3 change = perceived(traced.kept * rate.changed + traced.thinned * rate.refused);
             each(Steps<1U>(uint(plates[index].source == plate_source_color)), [&](const uint) { changes[leads[index]] += float4(change, 1.0F) * slope(index); });
             each(Steps<1U>(uint(plates[index].source == plate_source_inks)), [&](const uint) {
                 const float turn = curved(plates[index].curve, metal::min(cover + step, 1.0F)) - curved(plates[index].curve, metal::max(cover - step, 0.0F));
@@ -251,7 +286,7 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
                     changes[leads[color]] += float4(change * (share * turn / (2.0F * step)), 0.0F);
                 });
             });
-            return Traced_light{traced.kept * rate.kept, traced.kept * rate.opened + traced.opened * rate.left};
+            return Traced_light{traced.kept * rate.kept, traced.kept * rate.thinned + traced.thinned * rate.held};
         });
 
         const auto leading = [&](const uint index) { return plates[index].source == plate_source_color && leads[index] == index; };
@@ -310,7 +345,6 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
     metal::texture2d<float, metal::access::read> films [[texture(2)]],
     metal::texture2d_array<float, metal::access::sample> artwork [[texture(3)]],
     const device Print_process& process [[buffer(0)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint3 position = grid_index();
     const float2 uv = shading::sample_position(position.xy) / float2(texture_extent(output));
     const float4 color = unpremultiply(picture.sample(smooth, uv));
@@ -327,7 +361,6 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
     metal::texture2d_array<float, metal::access::sample> separations [[texture(1)]],
     metal::texture2d<float, metal::access::read> inks [[texture(2)]],
     const device Print_process& process [[buffer(0)]]) {
-    constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr uint taps = 16U;
     const uint3 position = grid_index();
     const device Print_plate* const plates = print_plates(process);
@@ -338,12 +371,9 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
     const float4 own = toned(float2(0.0F), position.z);
 
     const auto darkness = [&](const float2 step) {
-        return fold(Steps<(plate_limit_count + 3U) / 4U>(print_groups(process)), 0.0F, [&](const uint group, const float held) {
-            const float4 tones = toned(step, group);
-            return fold(Steps<4U>(metal::subsat(count, 4U * group)), held, [&](const uint lane, const float sum) {
-                const uint index = 4U * group + lane;
-                return plates[index].source == plate_source_color ? sum + tones[lane] * inks.read(uint2(ink_table_facing, index)).w : sum;
-            });
+        const auto tones_at = [&](const uint group) { return toned(step, group); };
+        return fold_plates(process, 0.0F, tones_at, [&](const uint index, const uint lane, const float4 tones, const float held) {
+            return plates[index].source == plate_source_color ? held + tones[lane] * inks.read(uint2(ink_table_facing, index)).w : held;
         });
     };
     const float trap = process.separation.trap;
@@ -385,4 +415,172 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
     };
     const Printed_light light = fold(Steps<plate_limit_count>(process.count), Laid_inks{}, over).light;
     output.write(float4(printed_reflectance(sheet_bands(process.stock), light).color(), 1.0F), position);
+}
+
+// --- [SETTER]
+
+[[kernel]] void imaging_plate_bits(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d_array<float, metal::access::sample> separations [[texture(1)]],
+    metal::texture2d<float, metal::access::read> thresholds [[texture(2)]],
+    metal::texture2d_array<float, metal::access::sample> dots [[texture(3)]],
+    metal::texture2d<float, metal::access::sample> bends [[texture(4)]],
+    metal::texture2d_array<float, metal::access::sample> labels [[texture(5)]],
+    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> stripes [[texture(6)]],
+    metal::array<metal::texture2d<float, metal::access::read>, screen_tile_fields> waves [[texture(14)]],
+    const device Print_process& process [[buffer(0)]],
+    constant Plate_setter& setter [[buffer(2)]]) {
+    constexpr metal::sampler nearest(metal::coord::normalized, metal::address::clamp_to_zero, metal::filter::nearest);
+    constexpr uint patches = 11U;
+    const uint3 position = grid_index();
+    const uint index = position.z;
+    const device Print_plate& plate = print_plates(process)[metal::min(index, uint(plate_limit_count) - 1U)];
+    const Plate_marks marks = setter.marks;
+    const float2 size(process.size);
+    const float2 half_trim = 0.5F * float2(setter.trim);
+    const float pitch = meters_per_inch / setter.resolution;
+    const uint columns = plate_extent(setter).columns;
+    const uint chance = branch(seeded(process.screen), index);
+    const bool mirrored = (uint(setter.flags) & uint(setter_flags_mirrored)) != 0U;
+    const bool reversed = (uint(setter.flags) & uint(setter_flags_reversed)) != 0U;
+
+    const auto screened = [&](const float2 point, const auto tone) {
+        const float2 within = point - float2(process.place);
+        const Screen_bend bend = screen_bend(bends, size, within);
+        return exposed_edge(
+                   plate, thresholds, index, tone, point, pitch, chance, {bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, size, within)}, process.separation.gain_compensation)
+               < 0.0F;
+    };
+    const auto pictured = [&](const float2 point) {
+        const float2 uv = picture_place(process, point);
+        const auto tone = [&](const float2 at) { return separations.sample(smooth, picture_place(process, at), index / 4U)[index % 4U]; };
+        const bool inside = metal::all(uv >= 0.0F && uv < 1.0F);
+        return inside && (metal::is_null_texture(dots) ? screened(point, tone) : dots.sample(nearest, uv, index / 4U)[index % 4U] > 0.5F);
+    };
+    const auto wedged = [&](const float2 point) {
+        const float2 place = (point - float2(2.0F * marks.target, half_trim.y + marks.distance)) / marks.wedge;
+        const float tone = metal::floor(place.x) / float(patches - 1U);
+        return marks.wedge > 0.0F && place.x >= 0.0F && place.x < float(patches) && place.y >= 0.0F && place.y < 1.0F && screened(point, [&](const float2) { return tone; });
+    };
+    const auto named = [&](const float2 point) {
+        const float2 extent(marks.label * float(labels.get_width()) / float(labels.get_height()), marks.label);
+        const float2 uv = (point - float2(marks.distance + marks.length - half_trim.x, -half_trim.y - marks.distance - marks.label)) / extent;
+        return metal::all(uv >= 0.0F && uv < 1.0F) && labels.sample(smooth, uv, index).r > 0.5F;
+    };
+    const auto exposed = [&](const uint bit) {
+        const uint column = setter.first_column + 8U * position.x + bit;
+        const uint2 dot(mirrored ? columns - 1U - column : column, setter.first_row + position.y);
+        const float2 point = shading::sample_position(dot) * pitch - half_trim - setter.margin;
+        const bool marked = marks_edge(marks, half_trim, point) < 0.0F || wedged(point) || (marks.label > 0.0F && !metal::is_null_texture(labels) && named(point));
+        return column < columns && (pictured(point) || marked) != reversed;
+    };
+    const uint byte = fold(Steps<8U>(), 0U, [&](const uint bit, const uint held) { return held | (uint(exposed(bit)) << (7U - bit)); });
+    output.write(float4(float(byte) / 255.0F), position.xy, index);
+}
+
+// --- [IMPRESSIONS]
+
+[[kernel]] void imaging_impressions(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d_array<float, metal::access::sample> edges [[texture(1)]],
+    metal::texture2d_array<float, metal::access::sample> separations [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> tooth [[texture(3)]],
+    const device Print_process& process [[buffer(0)]]) {
+    const uint3 position = grid_index();
+    const uint group = position.z;
+    const uint groups = print_groups(process);
+    const float texel = process.texel_size;
+    const float2 center(process.center);
+    const float2 point = Sheet_window{center, float2(texture_extent(output)) * texel}.place(position.xy, texel);
+    const Sheet_window exposed{center, float2(texture_extent(edges)) * texel};
+    const Paper_stock stock = process.stock;
+    const float seen = frequency_clamp(texel / stock.tooth_size);
+    const auto carried = [&] { return tooth.sample(smooth, Sheet_window{center, float2(texture_extent(tooth)) * texel}(point)).r / metal::max(stock.tooth, FLT_MIN); };
+    const float height = metal::is_null_texture(tooth) ? tooth_of(stock, point, texel, seeded(process.paper)).value : seen > 0.0F ? carried() : 0.0F;
+
+    const auto struck = [&](const uint index) {
+        const device Print_plate& plate = print_plates(process)[index];
+        const device Print_press& press = plate.press;
+        const Print_screen screen = plate.screen;
+        const uint own = branch(seeded(process.press), index);
+        const float3 placed = plate_register(plate, branch(seeded(process.registration), index));
+        const float band = texel * metal::length(float2(1.0F, 2.0F * press.raggedness / stock.tooth_size));
+        const auto edge_at = [&](const float2 at) { return edges.sample(smooth, exposed(registered(at, placed, plate.stretch)), group)[index % 4U]; };
+        const auto smeared = [&] {
+            constexpr uint taps = 4U;
+            return fold(Steps<taps>(), INFINITY, [&](const uint tap, const float held) { return metal::min(held, edge_at(point - float2(press.slur) * float(tap) / float(taps - 1U))); });
+        };
+        const float mottled = varied(press.mottle, point, texel, branch(own, 1U));
+        const float streaked = varied(press.streaks, point, texel, branch(own, 2U));
+        const float lost = press.wear * metal::max(0.0F, 1.0F + mottled) - press.spread;
+        const auto inked = [&](const float edge) {
+            const float inside = edge * texel + lost + press.raggedness * height * seen;
+            return float2(screened_coverage(screen, edge, inside, -lost, texel, band), -inside);
+        };
+        const auto standing = [&](const float edge) {
+            const Film_variation chatter = press.chatter;
+            const float ridge = gradient_noise(rotation(-chatter.angle) * point / float2(chatter.length, chatter.width), branch(own, 3U));
+            const float gap = (normal_quantile(1.0F - chatter.amount) - ridge) * chatter.width / texel;
+            return metal::min(edge, metal::max(gap, chatter.width / texel - edge));
+        };
+        const float edge = metal::any(float2(press.slur) != 0.0F) ? smeared() : edge_at(point);
+        const float2 mark = inked(press.chatter.amount > 0.0F ? standing(edge) : edge);
+        const float inset = safe_div(mark.y, press.rim);
+        const float squeezed = inset > 0.0F ? press.rim_gain * inset * metal::exp(1.0F - inset) : 0.0F;
+        const auto tone = [&] { return separations.sample(bounded_picture, picture_place(process, registered(point, placed, plate.stretch)), group)[index % 4U]; };
+        const float deepened = press.depth > 0.0F ? tone_film(tone(), press.depth) : 1.0F;
+        const float film = deepened * metal::max(0.0F, 1.0F + squeezed + press.mottle.amount * mottled + press.streaks.amount * streaked);
+        const float2 pool = washed(press.wash, point, texel, branch(own, 4U));
+        const float dried = press.dryness > 0.0F ? share_below(press.dryness, M_SQRT1_2_F * (streaked + height), texel / press.streaks.width) : 0.0F;
+        const float reached = mark.x * (1.0F - share_below(press.starvation, height, texel / stock.tooth_size)) * (1.0F - dried);
+        const float thrown = scattered(press.splatter, point, texel, branch(own, 5U)).covered;
+        const auto again = [&](const float2 offset) { return inked(edge_at(point + offset)).x; };
+        const float ghost = press.ghost > 0.0F ? again(float2(press.ghost_offset)) : 0.0F;
+        const uint later = metal::subsat(process.count, index + 1U);
+        const auto tracked = [&] {
+            return shape_coverage(metal::abs(point.x - press.feed.place) - 0.5F * press.feed.width, metal::max(texel, 0.1F * press.feed.width)) * again(float2(0.0F, press.feed.circumference));
+        };
+        const float track = press.feed.lift > 0.0F && later > 0U ? tracked() : 0.0F;
+        const float lifted = 1.0F - metal::powr(1.0F - press.feed.lift, float(later));
+        return float2(metal::max(metal::max3(reached * pool.x, ghost, thrown), track), metal::max(reached * pool.y * film + press.ghost * ghost + lifted * track, thrown));
+    };
+    const auto laid = [&](const uint lane) { return 4U * group + lane < metal::min(process.count, uint(plate_limit_count)) ? struck(4U * group + lane) : float2(0.0F); };
+    const metal::float2x4 films = metal::transpose(metal::float4x2(laid(0U), laid(1U), laid(2U), laid(3U)));
+    output.write(films[0], position.xy, group);
+    output.write(films[1], position.xy, group + groups);
+}
+
+[[kernel]] void imaging_film_refusal(metal::texture2d_array<float, metal::access::read_write> impressions [[texture(0)]], const device Print_process& process [[buffer(0)]]) {
+    struct Laid {
+        Wet_ink wet;
+        float4 film;
+    };
+
+    const uint2 position = grid_position();
+    const uint groups = print_groups(process);
+    fold(Steps<(plate_limit_count + 3U) / 4U>(groups), Wet_ink{}, [&](const uint group, const Wet_ink beneath) {
+        const float4 share = impressions.read(position, group);
+        const float4 film = impressions.read(position, group + groups);
+        const Laid laid = fold(Steps<4U>(metal::subsat(process.count, 4U * group)), Laid{beneath, film}, [&](const uint lane, const Laid held) {
+            const device Print_plate& plate = print_plates(process)[4U * group + lane];
+            const float4 taken = metal::select(float4(1.0F), float4(held.wet.taken(plate)), uint4(0U, 1U, 2U, 3U) == lane);
+            return Laid{held.wet.under(plate, metal::min(share[lane], film[lane])), held.film * taken};
+        });
+        impressions.write(laid.film, position, group + groups);
+        return laid.wet;
+    });
+}
+
+[[kernel]] void imaging_print_relief(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d_array<float, metal::access::sample> impressions [[texture(1)]],
+    const device Print_process& process [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const float texel = process.texel_size;
+    const float2 center(process.center);
+    const float2 point = Sheet_window{center, float2(texture_extent(output)) * texel}.place(position, texel);
+    const float2 uv = Sheet_window{center, float2(texture_extent(impressions)) * texel}(point);
+    const auto films_at = [&](const uint group) { return plate_films(impressions, smooth, uv, group, print_groups(process)); };
+    const float height = fold_plates(process, 0.0F, films_at, [&](const uint index, const uint lane, const Plate_films films, const float raised) {
+        const device Print_press& press = print_plates(process)[index].press;
+        return raised + films.film[lane] * press.film - films.share[lane] * press.bite;
+    });
+    output.write(float4(height), position);
 }

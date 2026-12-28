@@ -420,8 +420,8 @@ let layouts: [Target] = [
             "filters/neural_network.metal", "filters/repair.metal", "filters/restoration.metal", "filters/sharpening.metal", "masks/foreground.metal", "masks/keying.metal", "masks/selection.metal",
             "masks/sky_segmentation.metal", "painting/brush.metal", "painting/glyphs.metal", "painting/hatching.metal", "painting/kuwahara.metal", "painting/mosaics.metal", "painting/paint.json",
             "painting/paint.metal", "painting/stippling.metal", "painting/watercolor.metal", "patterns/density.metal", "patterns/ornament.metal", "patterns/patches.metal", "presentation.metal",
-            "print/copying.json", "print/copying.metal", "print/halftones.metal", "print/impressions.metal", "print/inks.metal", "print/paper.json", "print/paper.metal", "print/plates.metal",
-            "print/proof.json", "print/separations.metal", "print/tearing.json", "procedural/atmosphere.metal", "procedural/embers.metal", "procedural/fields.metal", "procedural/normals.metal",
+            "print/copying.json", "print/copying.metal", "print/halftones.metal", "print/inks.metal", "print/paper.json", "print/paper.metal", "print/processes.metal",
+            "print/proof.json", "print/tearing.json", "procedural/atmosphere.metal", "procedural/embers.metal", "procedural/fields.metal", "procedural/normals.metal",
             "procedural/particles.metal", "procedural/patterns.metal", "procedural/relief.metal", "procedural/shapes.metal", "relief/erosion.metal", "relief/heights.metal", "relief/outlines.metal",
             "relief/regions.metal", "relief/sky_view.metal", "relief/transport.metal", "relighting.metal", "video/codecs.json", "video/codecs.metal", "video/displays.json", "video/displays.metal",
             "video/glitch.metal", "video/signals.json", "video/signals.metal", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal"

@@ -142,9 +142,9 @@ TEST_CASE("An ink refused by wet ink prints nothing over it and prints in full o
         constexpr std::size_t cyan_alone = 1U;
         constexpr std::size_t both = 3U;
         const auto charted = [](float refusal, std::uint32_t run) {
-            const std::array plates{
-                Print_plate{.ink = ink_offset_cyan, .press = {.film = 1.0e-6F}}, Print_plate{.ink = ink_offset_magenta, .press = {.film = 1.0e-6F, .refusal = refusal}, .run = run}
-            };
+            auto beneath = ink_offset_cyan;
+            beneath.refusal = refusal;
+            const std::array plates{Print_plate{.ink = beneath, .press = {.film = 1.0e-6F}}, Print_plate{.ink = ink_offset_magenta, .press = {.film = 1.0e-6F}, .run = run}};
             const auto proof = proof_of(plates);
             return test::metal::Operation_stage{2U, 2U}.picture(imaging_print_plan, proof, print_role_chart);
         };

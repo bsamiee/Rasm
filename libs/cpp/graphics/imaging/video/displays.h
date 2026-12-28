@@ -895,7 +895,7 @@ static inline auto wall_index(const Display_face face, const Display_wall wall, 
     return uint2(metal::clamp(metal::floor(point / (float2(face.size) + float2(wall.gap)) + 0.5F * count), 0.0F, count - 1.0F));
 }
 
-static inline auto wall_face(const Display_face face, const Display_wall wall, const uint2 at) -> Wall_face {
+[[gnu::always_inline]] static inline auto wall_face(const Display_face face, const Display_wall wall, const uint2 at) -> Wall_face {
     const float2 count = float2(faces(wall));
     const float2 size = face.size;
     const float2 pitch = size + float2(wall.gap);
@@ -1142,7 +1142,7 @@ struct Beamed {
     float light;
 };
 
-static inline auto projected(const Display_projection projection, const Display_face face, const float pitch, const Sight seen) -> Beamed {
+[[gnu::always_inline]] static inline auto projected(const Display_projection projection, const Display_face face, const float pitch, const Sight seen) -> Beamed {
     const float2 turn = bearing(projection.aim[0]);
     const float2 nod = bearing(projection.aim[1]);
     const float3 forward(nod.x * turn.y, -nod.y, nod.x * turn.x);

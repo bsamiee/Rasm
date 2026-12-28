@@ -14,7 +14,6 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #include "halftones.h"
-#include "impressions.h"
 #include "inks.h"
 #include "paper.h"
 #include "processes.h"

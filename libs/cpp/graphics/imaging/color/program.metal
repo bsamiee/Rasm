@@ -1,7 +1,7 @@
 #include "aces.h"
 #include "channels.h"
 #include "grading.h"
-#include "graphics/imaging/print/separations.h"
+#include "graphics/imaging/print/processes.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"

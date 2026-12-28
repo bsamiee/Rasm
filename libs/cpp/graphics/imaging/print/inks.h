@@ -43,6 +43,10 @@ typedef struct Print_ink {
     packed_float3 density PARAMETER(parameter_unit_one, -4.0F, 4.0F, "Optical density added to the measured film in red, green and blue light, below 0 for a paler print");
     float scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1.0e+6F, "Light turned back per meter of dry ink, low for clear inks and high for covering ones") USUAL(5.0e+3F, 1.5e+5F);
     float solubility PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dry film water lifts from the sheet");
+    float refusal PARAMETER(parameter_unit_one,
+        0.0F,
+        1.0F,
+        "Share of their film later inks of the same run fail to lay on this one while it is wet, 0.2 where a press room reads 80 % trapping. The largest beneath a place counts");
     Ink_fluorescence fluorescence;
     Ink_metal metal;
     float light PARAMETER(parameter_unit_kelvin, 0.0F, 25000.0F, "Daylight the reflectance was measured under. 0 where the source states none, which takes the 5003 K prints are judged in");
@@ -50,7 +54,7 @@ typedef struct Print_ink {
 } Print_ink;
 
 static_assert(sizeof(Ink_fluorescence) == 148U && sizeof(Ink_metal) == 36U);
-static_assert(sizeof(Print_ink) == 356U && alignof(Print_ink) == 4U && __builtin_offsetof(Print_ink, density) == 144U && __builtin_offsetof(Print_ink, fluorescence) == 164U);
+static_assert(sizeof(Print_ink) == 360U && alignof(Print_ink) == 4U && __builtin_offsetof(Print_ink, density) == 144U && __builtin_offsetof(Print_ink, fluorescence) == 168U);
 
 // --- [TABLES]
 
@@ -121,20 +125,24 @@ constexpr constant float least_binder_cosine = 0.745356F;
 
 // --- [INK_PRESETS]
 
-PRESET Print_ink ink_offset_black = {.printed = reflectance_offset_black, .sheet = reflectance_coated_paper, .scattering = 2.0e+4F, .light = 5003.0F, .measured = ink_measurement_flags_reflectance};
-PRESET Print_ink ink_offset_cyan = {.printed = reflectance_offset_cyan, .sheet = reflectance_coated_paper, .scattering = 2.0e+4F, .light = 5003.0F, .measured = ink_measurement_flags_reflectance};
-PRESET Print_ink ink_offset_magenta = {
-    .printed = reflectance_offset_magenta, .sheet = reflectance_coated_paper, .scattering = 2.0e+4F, .light = 5003.0F, .measured = ink_measurement_flags_reflectance
+PRESET Print_ink ink_offset_black SOURCE("color.org/chardata/FOGRA51_Spectral.txt: refusal fitted to the two-ink and three-ink solids of patches 81, 657, 721, 729, 1262, 1266 and 1278") = {
+    .printed = reflectance_offset_black, .sheet = reflectance_coated_paper, .scattering = 2.0e+4F, .refusal = 0.84F, .light = 5003.0F, .measured = ink_measurement_flags_reflectance
+};
+PRESET Print_ink ink_offset_cyan SOURCE("color.org/chardata/FOGRA51_Spectral.txt: refusal fitted to the two-ink and three-ink solids of patches 81, 657, 721, 729, 1262, 1266 and 1278") = {
+    .printed = reflectance_offset_cyan, .sheet = reflectance_coated_paper, .scattering = 2.0e+4F, .refusal = 0.33F, .light = 5003.0F, .measured = ink_measurement_flags_reflectance
+};
+PRESET Print_ink ink_offset_magenta SOURCE("color.org/chardata/FOGRA51_Spectral.txt: refusal fitted to the two-ink and three-ink solids of patches 81, 657, 721, 729, 1262, 1266 and 1278") = {
+    .printed = reflectance_offset_magenta, .sheet = reflectance_coated_paper, .scattering = 2.0e+4F, .refusal = 0.37F, .light = 5003.0F, .measured = ink_measurement_flags_reflectance
 };
 PRESET Print_ink ink_offset_yellow = {.printed = reflectance_offset_yellow, .sheet = reflectance_coated_paper, .scattering = 2.0e+4F, .light = 5003.0F, .measured = ink_measurement_flags_reflectance};
-PRESET Print_ink ink_newsprint_black SOURCE("color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint") = {
-    .printed = reflectance_offset_black, .sheet = reflectance_coated_paper, .density = {-0.77F, -0.719F, -0.742F}, .scattering = 3.5e+4F
+PRESET Print_ink ink_newsprint_black SOURCE("color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint, refusal fitted to its two-ink and three-ink solids") = {
+    .printed = reflectance_offset_black, .sheet = reflectance_coated_paper, .density = {-0.77F, -0.719F, -0.742F}, .scattering = 3.5e+4F, .refusal = 0.8F
 };
-PRESET Print_ink ink_newsprint_cyan SOURCE("color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint") = {
-    .printed = reflectance_offset_cyan, .sheet = reflectance_coated_paper, .density = {-0.734F, -0.117F, 0.003F}, .scattering = 3.5e+4F
+PRESET Print_ink ink_newsprint_cyan SOURCE("color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint, refusal fitted to its two-ink and three-ink solids") = {
+    .printed = reflectance_offset_cyan, .sheet = reflectance_coated_paper, .density = {-0.734F, -0.117F, 0.003F}, .scattering = 3.5e+4F, .refusal = 0.42F
 };
-PRESET Print_ink ink_newsprint_magenta SOURCE("color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint") = {
-    .printed = reflectance_offset_magenta, .sheet = reflectance_coated_paper, .density = {-0.008F, -0.737F, -0.212F}, .scattering = 3.5e+4F
+PRESET Print_ink ink_newsprint_magenta SOURCE("color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint, refusal fitted to its two-ink and three-ink solids") = {
+    .printed = reflectance_offset_magenta, .sheet = reflectance_coated_paper, .density = {-0.013F, -0.66F, -0.242F}, .scattering = 3.5e+4F, .refusal = 0.61F
 };
 PRESET Print_ink ink_newsprint_yellow SOURCE("color.org/chardata/IFRA26S.txt: density moved to the solid measured on newsprint") = {
     .printed = reflectance_offset_yellow, .sheet = reflectance_coated_paper, .density = {0.025F, 0.032F, -0.547F}, .scattering = 3.5e+4F
