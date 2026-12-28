@@ -471,9 +471,10 @@ static inline auto funneled(const effect_transition_genie& genie, const float2 u
     const float2 low = flipped(turned(into.xy));
     const float2 high = flipped(turned(into.xy + into.zw));
     const float2 phases(passed(genie.near), passed(genie.far));
-    const float2 ends = metal::mix(float2(0.0F, 1.0F), float2(metal::max(low.y, high.y)), phases.yx);
+    const float edge = metal::max(low.y, high.y);
+    const float2 ends = metal::mix(float2(0.0F, 1.0F), float2(metal::mix(edge, metal::min(low.y, high.y), genie.kept), edge), phases.yx);
     const Funnel_sample source = funnel_source(flipped(turned(uv)), ends, 0.5F, [&](const float along) -> Funnel_section {
-        const float share = phases.x * (0.5F - 0.5F * metal::cospi(metal::saturate(along)));
+        const float share = metal::mix(phases.x * (0.5F - 0.5F * metal::cospi(metal::saturate(along))), 1.0F, genie.kept * phases.y);
         return {metal::mix(0.5F, 0.5F * (low.x + high.x), share), metal::mix(1.0F, high.x - low.x, share)};
     });
     return {turned(flipped(source.point)), turned(source.scale)};

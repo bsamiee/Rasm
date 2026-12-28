@@ -64,6 +64,17 @@ extension metal_pixel_encoding {
     fileprivate var filtersLinearly: Bool { encoding.transfer == .linear && alpha != .straight }
 }
 
+extension EffectFrame {
+    fileprivate var window: SIMD4<Float>? {
+        canvas.flatMap { canvas in
+            canvas == bounds
+                ? nil
+                : SIMD4(
+                    Float((bounds.minX - canvas.minX) / canvas.width), Float((bounds.minY - canvas.minY) / canvas.height), Float(bounds.width / canvas.width), Float(bounds.height / canvas.height))
+        }
+    }
+}
+
 extension motion_field { fileprivate func stated(over seconds: Float) -> Self { span == 0 ? motion_field_displacement(seconds) : self } }
 
 // --- [PICTURES]
@@ -78,7 +89,8 @@ extension PictureTransition: RenderedTransition {
         let drift = try maps.motion ?? motion.map { grid throws(RenderingError) in try grid.texture(on: output.device) }
         record.scene.motion = (maps.motion == nil ? motion?.field : nil) ?? record.scene.motion.stated(over: 1)
         record.scene.returning = record.scene.returning.stated(over: -1)
-        let extent = SIMD2(Float(output.width), Float(output.height))
+        record.scene.frame.window = stage.frame.window ?? record.scene.frame.window
+        let extent = SIMD2(Float(output.width), Float(output.height)) * (stage.frame.window?.highHalf ?? .one)
         let footprint = withUnsafePointer(to: record) { transition in unsafe effect_transition_footprint(transition, extent) }
         let shrinks = stage.changes && (footprint > 1 || record.scene.frame.taps > 1)
         let filtered = { (image: any MTLTexture, pixels: metal_pixel_encoding, graph: inout PassGraph) throws(RenderingError) in

@@ -282,6 +282,7 @@ typedef struct SUBJECT(motion) effect_transition_genie {
     packed_float2 near PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the side by the edge moving and narrowing, in shares of the transition");
     packed_float2 far PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Start and end of the opposite side following it");
     effect_transition_edge edge MEANING("Edge the picture leaves through");
+    float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that rectangle's depth the picture still fills at the end. 0 draws it into the edge, 1 lands it there whole");
     COSTS(1U, 2U)
 } effect_transition_genie;
 
@@ -357,7 +358,7 @@ static_assert(sizeof(effect_transition_panels) == 16U && alignof(effect_transiti
 static_assert(sizeof(effect_transition_page) == 16U && alignof(effect_transition_page) == 8U);
 static_assert(sizeof(effect_transition_curtain) == 24U && alignof(effect_transition_curtain) == 4U);
 static_assert(sizeof(effect_transition_melt) == 12U && alignof(effect_transition_melt) == 4U);
-static_assert(sizeof(effect_transition_genie) == 36U && alignof(effect_transition_genie) == 4U);
+static_assert(sizeof(effect_transition_genie) == 40U && alignof(effect_transition_genie) == 4U);
 static_assert(sizeof(effect_transition_container) == 64U && alignof(effect_transition_container) == 16U);
 static_assert(sizeof(effect_transition_morph) == 12U && alignof(effect_transition_morph) == 4U);
 static_assert(sizeof(effect_transition_shatter) == 120U && alignof(effect_transition_shatter) == 4U);
@@ -655,11 +656,15 @@ effect_transition_footprint(const effect_transition* _Nonnull transition, const 
     const float zoomed = __builtin_exp2f(__builtin_fmaxf(-camera->zoom * progress, camera->zoom * (1.0F - progress)));
     const float across = transition->container.from_rect.z + (transition->container.to_rect.z - transition->container.from_rect.z) * progress;
     const float down = transition->container.from_rect.w + (transition->container.to_rect.w - transition->container.from_rect.w) * progress;
+    const effect_transition_genie* const genie = &transition->genie;
+    const bool sideways = genie->edge == effect_transition_edge_left || genie->edge == effect_transition_edge_right;
+    const float narrowed = 1.0F + ((sideways ? genie->into.w : genie->into.z) - 1.0F) * progress;
+    const float shortened = genie->kept > 0.0F ? 1.0F + (genie->kept * (sideways ? genie->into.z : genie->into.w) - 1.0F) * progress : 1.0F;
     switch (transition->geometry) {
     case effect_transition_geometry_flat:
         return __builtin_fmaxf(blurred, 1.0F) * zoomed;
     case effect_transition_geometry_genie:
-        return 1.0F / __builtin_fmaxf(1.0F + (transition->genie.into.z - 1.0F) * progress, 1.0F / __builtin_fmaxf(extent.x, extent.y));
+        return 1.0F / __builtin_fmaxf(__builtin_fminf(narrowed, shortened), 1.0F / __builtin_fmaxf(extent.x, extent.y));
     case effect_transition_geometry_container:
         return 1.0F / __builtin_fmaxf(__builtin_fmaxf(across, down), 1.0F / __builtin_fmaxf(extent.x, extent.y));
     case effect_transition_geometry_prisms:
