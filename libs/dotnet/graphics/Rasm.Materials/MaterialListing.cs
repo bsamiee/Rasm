@@ -91,6 +91,49 @@ public closed record MaterialParameter {
         }
 
         internal bool Whole => Scalar is not parameter_scalar.float32;
+
+        [Description("""
+            The values a part of the usual range away, every one of them to the side with more room, and the times such a move goes into the range.
+            A count, a choice and a draw take the next value. None where the control has no other
+            """)]
+        internal Option<(Seq<Seq<double>> Values, double Times)> Moved(Seq<Seq<double>> held, double part) {
+            Option<(Seq<Seq<double>> Values, double Times)> moved = this switch {
+                Word => None,
+                Choice { Cases: var cases, Flags: var flags } => Some((Each(value => Next(cases, flags, (long)value)), 1d)),
+                Entry or Surface or Field or Number { Seed: true } => Some((Each(static value => value > 0d ? value - 1d : value + 1d), 1d)),
+                Color color when held.ForAll(static lanes => lanes.Count >= 3) => Some((Lit(color), 1d / part)),
+                Color or Number => Some((Shifted(), Whole ? 1d : 1d / part)),
+            };
+            return moved.Filter(found => found.Values != held);
+
+            Seq<Seq<double>> Each(Func<double, double> next) => held.Map(lanes => lanes.Map(next).Strict()).Strict();
+
+            double Within(double value) => double.Clamp(value, Least.IfNone(double.NegativeInfinity), Most.IfNone(double.PositiveInfinity));
+
+            Seq<Seq<double>> Shifted() {
+                (double low, double high) = (Low.IfNone(double.NegativeInfinity), High.IfNone(double.PositiveInfinity));
+                Seq<double> steps = held[0].Map((_, lane) => {
+                    double mean = held.Average(lanes => lanes[lane]);
+                    double range = double.IsFinite(high - low) ? high - low : double.Max(1d, double.Abs(mean));
+                    return (Whole ? 1d : part * range) * (mean > (low + high) / 2d ? -1d : 1d);
+                }).Strict();
+                return held.Map(lanes => lanes.Zip(steps, (value, step) => Within(value + step)).Strict()).Strict();
+            }
+
+            Seq<Seq<double>> Lit(Color color) {
+                Seq<Unicolour> tones = held.Map(static lanes => Color.From(toArray(lanes))).Strict();
+                double step = tones.Average(static tone => tone.Oklab.L) > 0.5d ? -part : part;
+                return tones.Map(tone => toSeq(color.To(new Unicolour(tone.Configuration, ColourSpace.Oklab, tone.Oklab.L + step, tone.Oklab.A, tone.Oklab.B, tone.Alpha.A)))
+                    .Map(Within).Strict()).Strict();
+            }
+
+            static double Next(Seq<MaterialCase> cases, bool several, long value) {
+                long first = cases.Head.Map(static held => held.Value).IfNone(value);
+                return several
+                    ? cases.Find(held => (value & held.Value) != held.Value).Map(held => value | held.Value).IfNone(value & ~first)
+                    : cases.Find(held => held.Value > value).Map(static held => held.Value).IfNone(first);
+            }
+        }
     }
 
     public sealed record Number : Valued {

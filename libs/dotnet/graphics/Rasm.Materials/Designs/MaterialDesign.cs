@@ -337,6 +337,13 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
                 .Bind(read => State.Match(Some: read.In, None: () => Fin.Succ(read))))
             .Bind(design => design.Origin == origin ? design : design.Placed(origin, identity));
 
+    [Description("The design with one control a part of its usual range away, to see where it acts, and the times such a move goes into that range")]
+    internal Fin<(MaterialDesign Design, double Times)> Moved(string place, double part)
+        => from held in Located(place).ToFin(Fault.Of(MaterialReason.Absent, new MaterialRefusal(place)))
+           from moved in held.Step.Moved(held.Path, part).ToFin(Fault.Of(MaterialReason.Unfit, new MaterialRefusal(place)))
+           from varied in Edit(moved.Edit)
+           select (varied, moved.Times);
+
     // --- [STATES]
 
     [Description("Named states of the design, such as worn or restored. Edits to an approved one are refused")]

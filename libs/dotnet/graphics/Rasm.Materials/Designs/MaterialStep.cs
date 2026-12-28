@@ -189,6 +189,35 @@ public sealed unsafe class MaterialStep {
     [Description("The record the presets of the stage give at a path")]
     internal Option<TRecord> Usual<TRecord>(string path) where TRecord : unmanaged => Record<TRecord>(path, _node->standard);
 
+    [Description("""
+        The edit that moves a control a part of its usual range, to see where it acts, and the times such a move goes into that range.
+        One that follows a field moves at every point of its curve
+        """)]
+    internal Option<(MaterialEdit Edit, double Times)> Moved(string path, double part) {
+        return from numbers in Numbers(path)
+               from parameter in numbers.Place.Parameter is MaterialParameter.Valued valued ? Some(valued) : None
+               from moved in numbers.Divided ? Joined(numbers.Lanes.Map((_, lane) => Moved($"{path}[{lane}]", part)).Somes().Strict()) : Whole(parameter)
+               select moved;
+
+        static Option<(MaterialEdit Edit, double Times)> Joined(Seq<(MaterialEdit Edit, double Times)> lanes)
+            => lanes.IsEmpty ? None : Some((lanes.Fold(MaterialEdit.Empty, static (held, lane) => held + lane.Edit), lanes.Map(static lane => lane.Times).Max(1d)));
+
+        Option<(MaterialEdit Edit, double Times)> Whole(MaterialParameter.Valued parameter)
+            => from held in MaterialValue.Lanes(parameter).In(this, path)
+               let curve = held.Following.Map(following => following.Response.Knots.IsEmpty ? following with { Response = Through(parameter, held.Value.Count) } : following)
+               from moved in parameter.Moved(curve.Map(static following => following.Response.Knots.Map(static knot => knot.Value).Strict()).IfNone([held.Value]), part)
+               select (MaterialValue.Lanes(parameter).Set($"{Key}.{path}", curve.Match(
+                   Some: following => held with {
+                       Followed = (following with {
+                           Response = following.Response with { Knots = following.Response.Knots.Zip(moved.Values, static (knot, value) => knot with { Value = value }).Strict() },
+                       }).Cons(held.Followed.Tail).Strict(),
+                   },
+                   None: () => held with { Value = moved.Values[0] })), moved.Times);
+
+        static Response<Seq<double>> Through(MaterialParameter.Valued parameter, int lanes)
+            => new(Seq(parameter.Low.IfNone(0d), parameter.High.IfNone(1d)).Map(end => new Knot<Seq<double>>(end, toSeq(Enumerable.Repeat(end, lanes)).Strict())).Strict()) { Blend = ResponseBlend.Linear };
+    }
+
     internal Option<StepNumbers> Numbers(string path)
         => _design.Retained(() => from place in Placed(path)
                                   from lanes in Read((nint)_node->record, place)

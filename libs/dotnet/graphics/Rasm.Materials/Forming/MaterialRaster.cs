@@ -219,6 +219,20 @@ public sealed unsafe class MaterialRaster : IDisposable {
     public IO<Option<MaterialPlanes>> Follow(MaterialDesign design, Seq<material_property> properties = default, Option<MaterialInstance> instance = default)
         => _session.Newest(Edited(design, None, instance).Bind(_ => Pictured(Asked(properties), 1u, None)));
 
+    [Description("Where another design changes the surface, in steps of the least visible difference. The one that is formed stays")]
+    internal IO<(SurfaceTexture Steps, material_difference Found)> Compared(MaterialDesign other, material_threshold least)
+        => _session.InTurn((from left in IO.lift(() => Abandoned(_unfinished))
+                            from steps in use(IO.lift(() => Library.Allocated(Extent, 1, texture_scalar.float16, mapped: false)))
+                            from found in _session.Beside(other, (address, second, instance, cancelled, share, error) => {
+                                using PinnedMemory pins = new();
+                                material_threshold visible = least;
+                                material_difference difference;
+                                material_status status = Library.Table->bake_compare(
+                                    (material_bake*)address, second, instance, &visible, Library.Address(steps, pins), cancelled, share, &difference, error);
+                                return (status, difference);
+                            }, [steps])
+                            select (steps, found)).BracketFail());
+
     // --- [FORMING]
 
     private static Seq<material_property> Asked(Seq<material_property> properties) => properties.IsEmpty ? MaterialMeasure.Stored : properties.Distinct().Strict();
