@@ -47,6 +47,8 @@ members = [
     "rasm-lighting-design",
     "rasm-lighting-design-tests",
     "rasm-mahak",
+    "rasm-material-studio",
+    "rasm-material-studio-tests",
     "rasm-rasters",
     "rasm-rasters-tests",
     "rasm-render-jobs",
@@ -1814,15 +1816,12 @@ source = { virtual = "../../../products/apps/blender/darkroom" }
 dependencies = [
     { name = "expression" },
     { name = "msgspec" },
-    { name = "numpy" },
     { name = "opencolorio" },
     { name = "rasm-blender-addons", extra = ["telemetry"] },
-    { name = "rasm-blender-blend-files" },
     { name = "rasm-blender-compositing" },
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-image-data", extra = ["addon"] },
     { name = "rasm-blender-lights" },
-    { name = "rasm-blender-materials" },
     { name = "rasm-blender-nodes" },
     { name = "rasm-blender-render" },
     { name = "rasm-blender-review" },
@@ -1948,6 +1947,32 @@ dependencies = [
     { name = "scipy" },
     { name = "structlog" },
     { name = "tenacity" },
+]
+
+[[package]]
+name = "rasm-material-studio"
+version = "0.0.0"
+source = { virtual = "../../../products/apps/blender/material_studio" }
+dependencies = [
+    { name = "expression" },
+    { name = "rasm-blender-addons", extra = ["telemetry"] },
+    { name = "rasm-blender-blend-files" },
+    { name = "rasm-blender-datablocks" },
+    { name = "rasm-blender-materials" },
+    { name = "rasm-records" },
+]
+
+[[package]]
+name = "rasm-material-studio-tests"
+version = "0.1.0"
+source = { virtual = "../../../tests/products/apps/blender/material_studio" }
+dependencies = [
+    { name = "pytest" },
+    { name = "rasm-blender-addons" },
+    { name = "rasm-blender-datablocks" },
+    { name = "rasm-blender-host" },
+    { name = "rasm-blender-nodes" },
+    { name = "rasm-testing" },
 ]
 
 [[package]]
