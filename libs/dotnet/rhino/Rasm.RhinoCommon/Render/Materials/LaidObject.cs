@@ -1,17 +1,23 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
+using Rasm.Geometry.Curves;
 using Rasm.Geometry.Meshes;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Relief;
 using Rasm.Imaging.Shading;
 using Rasm.Materials;
+using Rasm.Materials.Forming;
 using Rasm.Materials.Layouts;
 using Rasm.Materials.Maps;
 using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
@@ -34,6 +40,9 @@ public sealed record LaidChart(
     Seq<MeasuredPlane> Known) {
     [Description("What the object states for itself, its strokes where the chart sees them. One round a corner lies behind it at its true distance")]
     public MaterialInstance Instance { get; init; } = new();
+
+    [Description("Pieces a person drew on it, which take the place of the units the design lays")]
+    public Option<GivenOutline> Outline { get; init; }
 }
 
 [Description("A measured object with the place of every spot of it in a material, as a finish lies on it")]
@@ -131,14 +140,16 @@ public sealed record LaidObject {
                 from fine in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)extent.Width, height = (uint)extent.Height, reach = (uint)(finer * Margin) }))
                 from read in coarse.Sites(0)
                 from ground in IO.lift(() => Reading(measured))
-                from parts in Windows(read.Charts, measured).MapM(window =>
-                    from faces in IO.lift(() => Faces(ground, window))
-                    from known in IO.lift(Known(ground, window, Open(ground, faces)))
-                    let place = new Rectangle(finer * window.X, finer * window.Y, finer * window.Width, finer * window.Height)
+                from charts in IO.lift(() => Windows(read.Charts, measured).Map(window => (Window: window, Faces: Faces(ground, window))).Strict())
+                from drawn in IO.lift(() => Drawn(charts.Map(static chart => chart.Faces).Strict()))
+                from parts in charts.Zip(drawn, static (chart, units) => (chart.Window, chart.Faces, Units: units)).Strict().MapM(chart =>
+                    from known in IO.lift(Known(ground, chart.Window, Open(ground, chart.Faces)))
+                    let place = new Rectangle(finer * chart.Window.X, finer * chart.Window.Y, finer * chart.Window.Width, finer * chart.Window.Height)
                     from size in IO.lift(PixelExtent.Validated(place.Width, place.Height))
-                    from identity in Identity(coarse, window, known, size)
-                    from maps in form(new LaidChart(identity, place, size, points => Written(fine, finer, window, points), known) {
-                        Instance = MaterialInstance.Of(Overrides.On(new LayoutWall())) with { Strokes = Overrides.Strokes.IsEmpty ? [] : Overrides.Painted(Placing(faces)) },
+                    from identity in Identity(coarse, chart.Window, known, size)
+                    from maps in form(new LaidChart(identity, place, size, points => Written(fine, finer, chart.Window, points), known) {
+                        Instance = MaterialInstance.Of(Overrides.On(new LayoutWall())) with { Strokes = Overrides.Strokes.IsEmpty ? [] : Overrides.Painted(Placing(chart.Faces)) },
+                        Outline = Outlined(chart.Units),
                     })
                     select (place, maps))
                 from laid in IO.lift(() => MaterialMaps.Laid(extent, new MapPlacement.Unwrapped(Pitch: Some(Texel(extent))), parts))
@@ -188,6 +199,45 @@ public sealed record LaidObject {
             return new Vector3(start + ((float)along * (_places[(3 * face) + 1] - start)) + ((float)beside * (_places[(3 * face) + 2] - start)), (float)(above * meters));
         };
     }
+
+    // --- [DRAWINGS]
+
+    [Description("Units each chart takes from the drawings. A drawing lies on the chart nearest to its plane, and on every other one flush with it")]
+    private Seq<Seq<DrawnUnit>> Drawn(Seq<int[]> charts) {
+        const double Flush = 1e-4;
+        Seq<Func<Point3d, Vector3>> places = charts.Map(Placing);
+        FrozenDictionary<string, LayoutEntry> entries = Overrides.Drawings.Bind(static drawing => drawing.Value.Pieces).Bind(static piece => piece.Words).Distinct().ToFrozenDictionary(identity, word =>
+            LayoutEntry.Of(Finish.Design.Names.Find(name => string.Compare(name, word, CultureInfo.InvariantCulture, CompareOptions.IgnoreCase | CompareOptions.IgnoreSymbols) is 0).IfNone(word)));
+        return Overrides.Drawings.Fold(charts.Map(static _ => Seq<DrawnUnit>()).Strict(), (held, drawing) => {
+            Seq<(Complex X, Complex Y, Complex Origin, double Away)> laid = places.Map(place => Under(drawing, place)).Strict();
+            double nearest = laid.Map(static row => row.Away).Min(double.MaxValue);
+            return held.Zip(laid, (units, row) => row.Away > nearest + Flush ? units
+                : units + drawing.Value.Pieces.Map(piece => new DrawnUnit(piece.Outline.Transformed(row.X, row.Y, row.Origin)) {
+                    Lot = piece.Words.Head.Map(word => entries[word]), Kind = piece.Words.Last.Map(word => entries[word]),
+                }).Strict()).Strict();
+        });
+    }
+
+    [Description("Where the axes of a drawing lie in the material with y up, and how far it stands off the chart at most")]
+    private static (Complex X, Complex Y, Complex Origin, double Away) Under(Placed<PieceDrawing> drawing, Func<Point3d, Vector3> place) {
+        return new VectorPath(drawing.Value.Pieces.Bind(static piece => piece.Outline.Subpaths).Strict()).Bounds.Map(box => {
+            (Complex middle, double reach) = (new Complex(box.Center.X, box.Center.Y), double.Max(box.HalfSize.X, box.HalfSize.Y));
+            (Vector3 center, Vector3 across, Vector3 up) = (At(middle), At(middle + reach), At(middle + (Complex.ImaginaryOne * reach)));
+            (Complex x, Complex y) = ((Upright(across) - Upright(center)) / reach, (Upright(up) - Upright(center)) / reach);
+            return (x, y, Upright(center) - (middle.Real * x) - (middle.Imaginary * y), (double)float.Max(float.Abs(center.Z), float.Max(float.Abs(across.Z), float.Abs(up.Z))));
+        }).IfNone((Complex.One, Complex.ImaginaryOne, Complex.Zero, double.MaxValue));
+
+        Vector3 At(Complex at) => place(drawing.Origin + (at.Real * drawing.X) + (at.Imaginary * drawing.Y));
+
+        static Complex Upright(Vector3 at) => new(at.X, -at.Y);
+    }
+
+    [Description("The units as an outline, each cut from a place of its own in the stock, as far from the others as the whole is wide")]
+    private Option<GivenOutline> Outlined(Seq<DrawnUnit> units)
+        => new VectorPath(units.Bind(static unit => unit.Outline.Subpaths).Strict()).Bounds.Map(GivenOutline (box) => new GivenOutline.Drawing(units) {
+            Rule = VectorFillRule.EvenOdd,
+            Stock = new Region_stock { spread = new Vector3((float)box.Size.X, (float)box.Size.Y, 0f), seed = Overrides.Seed.To() },
+        });
 
     // --- [ROWS]
 
