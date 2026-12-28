@@ -81,8 +81,6 @@ internal static class PixelKernels {
             PositionalOperation.WorldPosition world => KernelRecord.Of(new World_position_parameters { camera = world.Camera.Parameters(), axes = world.Axes }),
             PositionalOperation.PictureGrain grain => Films.Grained(grain),
             PositionalOperation.BrightPass bright => KernelRecord.Of(bright.Parameters()),
-            PositionalOperation.PictureDamage damage => Films.Damaged(damage),
-            PositionalOperation.FlickerGain flicker => KernelRecord.Of(bind => new Flicker_gain { stops = bind(flicker.Stops) }),
             PositionalOperation.Channels channels => KernelRecord.Of(bind => new Channels_parameters {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }),

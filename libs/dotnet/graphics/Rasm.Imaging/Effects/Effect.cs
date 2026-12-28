@@ -323,7 +323,7 @@ public sealed record Effect<T>(Guid Id, EffectKind<T> Of, T State) : Effect(Id) 
                moved.Fold(Spatial ? context : state.After(Mixed, context), static (after, warp) => after.Moved(warp))) {
                Reach = Spatial ? None
                    : result is EffectResult.Replacement { Pass: Picture.Point { Transform.Statistics.IsEmpty: true } point } && ReferenceEquals(point.Input, input) ? new EffectReach(0)
-                   : state.Reach(context),
+                   : state.Reach(drawing),
            })).As()
            select step;
 }

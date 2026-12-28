@@ -153,6 +153,9 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
     [Description("How far the denoiser reads around a pixel, for cleaning a picture in windows that share one input scale")]
     public Fin<EffectReach> DenoiserReach(GuidePrefilter prefilter) => Denoiser.Bind(held => held.Reach(prefilter));
 
+    [Description("How far a filter on film reads around a pixel, for drawing it in windows. Refused for one that reads the whole picture, and for any other filter")]
+    public static Fin<EffectReach> FilterReach(ImageFilter filter) => Films.Reach(filter);
+
     private MetalRenderer(IMTLDevice device, Lifetime<SharedDevice> shared, GpuSupport support, GpuPace pace, Option<Func<IMTLDevice, Fin<IDenoiser>>> denoising) {
         (Device, Pace, Support, _shared, _denoising) = (device, pace, support with { Denoising = denoising.IsSome }, shared.Value, denoising);
         _denoiser = new HeldResource<IDenoiser>(() => denoising.ToFin(Fault.Of(MetalReason.NoDenoiser, nameof(Denoise))).Bind(open => open(device)));

@@ -171,6 +171,7 @@ Each case names the production change that turns it red and the metric that show
 - `MetalRenderer` `LookWithLiveReadings`: each reading takes its own buffer (`wall_ns`, `gpu_ns`)
 - `Shot` `Forward`: `StreamCache` keeps no stream, so each frame replays the shot from its start (`gpu_ns`, `wall_ns`)
 - `Shot` `Back`: shown pictures of a stream leave `TextureCache`, so a frame seen before is coded again (`gpu_ns`)
+- `Film` `Photograph`: the table of a process is made again for each frame, or marks lie in a buffer of their own per pass (`gpu_ns`, `wall_ns`)
 - `PictureGraph` `Compile`: compilation drops the `_digests` memo (`wall_ns`, `alloc_bytes`)
 - `Filters` `GaussianPyramid`: gaussian blur stops decimating (`gpu_ns`)
 - `Filters` `BloomPyramid`: each level takes full-resolution scratch (`gpu_ns`, `live_bytes`)

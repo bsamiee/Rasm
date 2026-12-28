@@ -110,11 +110,7 @@ public closed record PositionalOperation {
         public Option<Picture> Scan { get; init; }
         public Point Origin { get; init; }
     }
-    public sealed record PictureDamage(FilmStock Stock, FilmWear Wear, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : PositionalOperation {
-        public Point Origin { get; init; }
-    }
     public sealed record BrightPass(float Threshold, float Knee) : PositionalOperation;
-    public sealed record FlickerGain(Picture Stops) : PositionalOperation;
     public sealed record Channels(Picture Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
     [Description("Color held with its alpha another way, whatever the picture says of it")]
     public sealed record Alpha(AlphaConvention Convention) : PositionalOperation;

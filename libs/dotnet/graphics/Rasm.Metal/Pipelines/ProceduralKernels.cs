@@ -56,9 +56,6 @@ internal static class ProceduralKernels {
             }).Called(ShaderFunction.StarInstrumentSpread)),
             ProceduralField.InstrumentReach reach => new Work.Kernel(new KernelRecord(ShaderFunction.StarInstrumentReach), [reach.Instrument]),
             ProceduralField.FilmTable film => Films.Table(film, generated.Extent),
-            ProceduralField.FlickerStops lamp => Dispatch(new Flicker_stops {
-                depth = lamp.Depth, position = lamp.Position, octaves = lamp.Flutter.Parameters(), seed = lamp.Seed.Parameters(),
-            }, []),
             ProceduralField.ScatterSites sites => Work.Draw((sites, generated.Extent), generated.Extent, Populations.Relaxed),
             ProceduralField.PopulationLayer population =>
                 from visits in Populations.Visits(population)

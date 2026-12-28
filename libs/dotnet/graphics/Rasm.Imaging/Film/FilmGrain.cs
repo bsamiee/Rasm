@@ -21,16 +21,16 @@ public sealed record FilmGrain(
     int Seed) : IEffect<FilmGrain>, IDomains<FilmGrain> {
     public static Seq<DomainRule<FilmGrain>> Domains { get; } = [DomainRule.Of(static (FilmGrain state) => state.Stock, static state => FilmStock.Presets.Offered(state.Stock))];
 
-    public static FilmGrain Default { get; } = new(1f, FilmStock.Vision3_250d, FilmFrame.Cinema35.Width, 1f, 0);
-    public static FilmGrain Super16 { get; } = Default with { Stock = FilmStock.Vision3_500t, FrameWidth = FilmFrame.Super16.Width };
-    public static FilmGrain Super8 { get; } = Super16 with { FrameWidth = FilmFrame.Super8.Width };
-    public static FilmGrain Silver { get; } = new(1f, FilmStock.TriX400, FilmFrame.Still35.Width, 0f, 0);
+    public static FilmGrain Default { get; } = new(1f, FilmStock.Vision3_250d, FilmGauge.Super35.PictureWidth, 1f, 0);
+    public static FilmGrain Super16 { get; } = Default with { Stock = FilmStock.Vision3_500t, FrameWidth = FilmGauge.Super16.PictureWidth };
+    public static FilmGrain Super8 { get; } = Super16 with { FrameWidth = FilmGauge.Super8.PictureWidth };
+    public static FilmGrain Silver { get; } = new(1f, FilmStock.TriX400, FilmGauge.Still35.PictureWidth, 0f, 0);
 
     public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(1d / 24d)) };
 
     [Description("Share of the grain fast crystals give shadows, medium ones midtones and slow ones highlights")][Unit(RatioUnit.DecimalFraction), Range(0d, 4d)] public Vector3 Speeds { get; init; } = Vector3.One;
     [Description("Grain scan whose normal scores replace drawn crystals")] public Option<string> Scan { get; init; }
-    [Description("Width of the scan on the film")][Range(1e-3d, 0.3d)] public UnitsNet.Length ScanWidth { get; init; } = FilmFrame.Cinema35.Width;
+    [Description("Width of the scan on the film")][Range(1e-3d, 0.3d)] public UnitsNet.Length ScanWidth { get; init; } = FilmGauge.Super35.PictureWidth;
 
     public bool Idle => Intensity is 0f || Speeds == Vector3.Zero;
 

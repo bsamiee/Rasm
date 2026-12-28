@@ -110,15 +110,15 @@ public closed record ImageFilter {
         [Description("The same for a light so bright that its blur shows by itself")] public float HighlightDetail { get; init; } = 32f;
         public WrapMode Border { get; init; } = WrapMode.Clamp;
     }
-    public sealed record Film(FilmProcess Process, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
-        public Gamut Working { get; init; } = Gamut.StandardRgb;
-        public Point Origin { get; init; }
-        public FilmExposureSource Exposure { get; init; } = new FilmExposureSource.Scene();
-        public ColorEncoding Output => ColorEncoding.Linear(Working);
+    [Description("A picture photographed on film, and shown")]
+    public sealed record Photographed(FilmPhotograph Film, FilmRun Run, Gamut Working) : ImageFilter {
+        [Description("Whether the picture is the exposure of each layer, as FilmProcess.Exposed gives it, in place of light")] public bool Layered { get; init; }
+        [Description("Exposure the layers hold beside the picture, for the second half of a double exposure. Omit for what the leaks give")] public Option<Picture> Before { get; init; }
+        [Description("Light that has passed the film, with the share of film in alpha, to show in place of what the film lets through")] public Option<Picture> Passed { get; init; }
+        [Description("Gives the light that passes the film, with the share of film in alpha, ahead of gate and lens")] public bool Transmits { get; init; }
     }
-    public sealed record FilmGate(Option<Imaging.Film.FilmGate> Gate, Seq<FilmWear> Wear, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
-        public Point Origin { get; init; }
-    }
+    [Description("A finished picture as worn film shows it")]
+    public sealed record Worn(WornFilm Film, FilmRun Run, Gamut Working) : ImageFilter;
     [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha")]
     public sealed record Burned(FilmBurn Burn, NodaTime.Duration Time, HashSeed Strip) : ImageFilter;
     public sealed record Captured(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {

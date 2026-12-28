@@ -150,7 +150,6 @@ public closed class Picture : KernelResource {
             Positional pass => pass.Operation switch {
                 PositionalOperation.Difference or PositionalOperation.Overlay or PositionalOperation.Pull
                     or PositionalOperation.PictureGrain or PositionalOperation.BrightPass
-                    or PositionalOperation.PictureDamage or PositionalOperation.FlickerGain
                     or PositionalOperation.ChromaKey or PositionalOperation.ThresholdMatte or PositionalOperation.ColorFill
                     => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
                 PositionalOperation.Matte or PositionalOperation.EdgeSource or PositionalOperation.WorldPosition
@@ -165,11 +164,11 @@ public closed class Picture : KernelResource {
             Generated { Field: DrawnVectors drawn } => drawn.Reading is VectorReading.Ink ? new PixelContent.Colors(AlphaConvention.Associated, Some(drawn.Page)) : s_values,
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or (Print.Printing and not (Print.Printing.Stage { Wanted: Print.PrintStage.Proof } or Print.Printing.Overprints or Print.Printing.Captured))
                 or ProceduralField.Normals or ProceduralField.Surface or ProceduralField.NoiseMask
-                or ProceduralField.FilmTable or ProceduralField.FlickerStops or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
+                or ProceduralField.FilmTable or Filters.Finishing.EncodeGain or Depth.Reprojection.Flow or Depth.Reprojection.Velocity ? s_values : s_colors,
             Filtered { Filter: ImageFilter.ReliefMap { Measure: ReliefMeasure.Carried { Load: var load } } } => load.Content.WithAlpha(AlphaConvention.Associated),
             Filtered { Filter: ImageFilter.ReliefMap } => s_values,
             Masked => s_values,
-            Filtered { Filter: ImageFilter.Film film } => new PixelContent.Colors(AlphaConvention.Associated, Some(film.Output)),
+            Filtered { Filter: ImageFilter.Photographed film } => new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Linear(film.Working))),
             InputPass pass when pass is Filtered or Warped or Convolved or Reconstructed => pass.Input.Content.WithAlpha(AlphaConvention.Associated),
             InputPass pass => pass.Input.Content,
         };

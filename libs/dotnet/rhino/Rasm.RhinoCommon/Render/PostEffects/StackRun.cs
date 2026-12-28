@@ -144,6 +144,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                Time = Time,
                Rendering = Rendering,
                Denoiser = Reaching,
+               Reads = Some<Func<ImageFilter, Fin<EffectReach>>>(MetalRenderer.FilterReach),
                Guides = Measured(needs.RequestedGuides, held, static role => new Picture.Guide(role), loaded ? size : source, meters)
                    .Map((role, plane) => Windowed(plane, source, size, Sampled(role), window, loaded)),
            }, static (context, samples) => context with { Samples = samples })
