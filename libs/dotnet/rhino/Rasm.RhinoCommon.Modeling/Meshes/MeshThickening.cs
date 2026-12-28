@@ -29,8 +29,10 @@ public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
         public Option<MeshExtruderFaceDirectionMode> FaceDirection { get; init; }
     }
 
-    public IO<WalledMeshes> Run(Conditions conditions, Mesh mesh)
-        => Calls.OnGeometry([mesh], this switch {
+    public IO<WalledMeshes> Run(Conditions conditions, Mesh mesh) => Operations.Abandonable(Seq(mesh), held => Thickened(held[0]));
+
+    private IO<WalledMeshes> Thickened(Mesh mesh)
+        => this switch {
             Offset offset => Calls.Of(() => (mesh.Offset(offset.Distance, offset.Solid, Conversions.Unset(offset.Direction), out List<int> walls), walls))
                 .Map(static made => new WalledMeshes(made.Value) { Walls = toSeq(made.Out) }),
             Extruded extruded =>
@@ -57,5 +59,5 @@ public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
                                  from moved in Calls.Of(() => result.Mesh)
                                  select new WalledMeshes(moved) { Moved = Conversions.Rows(result.Map), Walls = Conversions.Rows(extruder.GetWallFaces()) }).BracketFail()
                  select walled).Bracket(),
-        });
+        };
 }

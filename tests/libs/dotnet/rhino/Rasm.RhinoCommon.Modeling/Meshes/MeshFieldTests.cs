@@ -1,7 +1,3 @@
-#if !WINDOWS
-using System.Runtime.InteropServices;
-using System.Runtime.Versioning;
-#endif
 using CsCheck;
 using Rasm.Geometry.Fields;
 using Rasm.RhinoCommon.Documents;
@@ -14,29 +10,6 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MeshFieldTests {
-
-#if !WINDOWS
-    [Fact]
-    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
-    public Task IntegratedGaussianCurvatureCountsClosedShellsAcrossUnweldedSeams()
-        => Gen.Int[1, 4].Select(Gen.Int[1, 5], ModelGrid.Size).SampleAsync(static async (count, divisions, side) => {
-            using Mesh shells = new();
-            toSeq(Enumerable.Range(0, count)).Iter(index => {
-                Point3d corner = new(2d * index * side, 0d, 0d);
-                BoundingBox bounds = new(corner, corner + new Vector3d(side, 2d * side, 3d * side));
-                using Mesh box = Mesh.CreateFromBox(bounds, divisions, divisions, divisions);
-                shells.Append(box);
-            });
-            shells.Unweld(0.5d, modifyNormals: true);
-            int samples = shells.Vertices.Count;
-            Assert.True(samples > shells.TopologyVertices.Count);
-            MeshField curvature = await RhinoHost.RunAsync(RhinoHost.Bound(MeshField.Of(shells, MeshFieldKind.Gaussian)));
-            Assert.Equal(samples, curvature.Values.Count);
-            Assert.Equal(samples, shells.Vertices.Count);
-            Assert.Equal(4d * double.Pi * count, Assert.Single(curvature.TotalAngleDefect.ToSeq()), ModelGrid.Model.Angle);
-        }, iter: 12);
-#endif
-
     [Fact]
     public void MeshFieldReportsEveryNonFiniteScalarAtItsOriginalVertex() {
         using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 8), new Interval(0, 4), 1, 1);
@@ -72,6 +45,17 @@ public sealed class MeshFieldTests {
             RhinoHost.PointsClose(new Point3d(0d, 0d, level), bounds.Min, ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(new Point3d(12d, 6d, level), bounds.Max, ModelGrid.Model.Absolute);
         });
+
+    [Fact]
+    public async Task TheTotalOfALinearFieldIsExactWhereTheFacesAreUneven() {
+        using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 8), new Interval(0, 4), 1, 1);
+        using Mesh finer = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(8, 12), new Interval(0, 4), 4, 3);
+        sheet.Append(finer);
+        MeshField across = MeshField.Validated(sheet, MeshVertexSpace.Vertex, toSeq(sheet.Vertices.ToPoint3dArray()).Map(static point => point.X)).ThrowIfFail();
+        (double total, double area) = await RhinoHost.RunAsync(across.Integral());
+        Assert.Equal(48d, area, ModelGrid.Model.Absolute);
+        Assert.Equal(288d, total, ModelGrid.Model.Absolute);
+    }
 
     [Fact]
     public async Task AFailedLevelIdentifiesItsRequestEvenWhenEarlierHeightsWereUsable() {

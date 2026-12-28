@@ -26,9 +26,14 @@ public sealed record MeshCrossing : IOperation<MeshCrossingSubject, MeshCrossing
     public bool OverlapMesh { get; init; }
 
     public IO<MeshCrossingShapes> Run(Conditions conditions, MeshCrossingSubject meshes)
-        => meshes is null ? IO.fail<MeshCrossingShapes>(Fault.Of(RhinoReason.Missing, nameof(meshes)))
-            : Calls.OnGeometry(meshes switch { Mesh single => [single], Operands<Mesh> sets => sets.Held },
-                use(static () => new TextLog()).Bind(log => Crossed(conditions, meshes, log)).Bracket());
+        => meshes switch {
+            Mesh single => Operations.Detached(Seq(single), held => Logged(conditions, held[0])),
+            Operands<Mesh> sets => sets.Detached(held => Logged(conditions, held)),
+            null => IO.fail<MeshCrossingShapes>(Fault.Of(RhinoReason.Missing, nameof(meshes))),
+        };
+
+    private IO<MeshCrossingShapes> Logged(Conditions conditions, MeshCrossingSubject meshes)
+        => use(static () => new TextLog()).Bind(log => Crossed(conditions, meshes, log)).Bracket();
 
     private IO<MeshCrossingShapes> Crossed(Conditions conditions, MeshCrossingSubject meshes, TextLog log)
         => (from token in cancelToken
@@ -74,44 +79,45 @@ public sealed record MeshPairs {
             return (found, found);
         });
 
-    private static IO<T> Query<T>(Operands<Mesh> meshes, Func<IEnumerable<Mesh>, IEnumerable<Mesh>?, TextLog, CancellationToken, (bool Found, T Result)> read) {
-        Seq<GeometryBase> geometry = meshes.Held;
-        return Calls.OnGeometry(geometry,
+    private static IO<T> Query<T>(Operands<Mesh> operands, Func<IEnumerable<Mesh>, IEnumerable<Mesh>?, TextLog, CancellationToken, (bool Found, T Result)> read)
+        => operands.Detached(meshes =>
             from token in cancelToken
-            from built in IO.lift(() => Native.Available ? Search.Indexed(geometry, token) : unit)
+            from built in IO.lift(() => Native.Available ? Search.Indexed(meshes.Held, token) : unit)
             from answer in IO.lift(Fin<T> () => {
                 using TextLog log = new();
                 (bool found, T result) = read(meshes.First, meshes.Second.IsSome ? meshes.Others.AsEnumerable() : null, log, token);
                 return token.IsCancellationRequested ? Errors.Cancelled : found ? result : Conversions.Unreported(log.ToString()).Map(_ => result);
             })
             select answer);
-    }
 }
 
 public sealed record MeshClashes([property: Range(0d, double.MaxValue)] double Distance) {
     [Range(1, int.MaxValue)]
     public int MaximumEvents { get; init; } = 1;
 
-    public IO<Seq<MeshClash>> Run(Operands<Mesh> meshes)
-        => Calls.OnGeometry(meshes.Held,
+    public IO<Seq<(int First, int Second, Point3d Point, double Radius)>> Run(Operands<Mesh> operands)
+        => operands.Detached(meshes =>
             from valid in IO.lift(Fault.Unless(Distance is >= 0d and < double.PositiveInfinity && MaximumEvents > 0, RhinoReason.OutOfRange, this))
             from token in cancelToken
-            let first = Distinct(meshes.First)
-            let second = meshes.Second.Map(Distinct)
+            let first = Distinct(operands.First, meshes.First)
+            let second = operands.Second.Map(others => Distinct(others, meshes.Others))
             from candidates in Search.Overlaps(Boxes(first), Distance, second.Map(Boxes))
             from clashes in IO.lift(() => toSeq(candidates.AsEnumerable()
                 .TakeWhile(_ => !token.IsCancellationRequested)
                 .Select(pair => (A: first[pair.First], B: second.IfNone(first)[pair.Second]))
-                .Where(static pair => !ReferenceEquals(pair.A, pair.B))
-                .SelectMany(pair => MeshClash.Search(pair.A, pair.B, Distance, 1))
-                .Where(static clash => clash.MeshA is not null && clash.MeshB is not null)
+                .Where(static pair => !ReferenceEquals(pair.A.Source, pair.B.Source))
+                .SelectMany(pair => MeshClash.Search(pair.A.Mesh, pair.B.Mesh, Distance, 1)
+                    .Where(static clash => clash.MeshA is not null && clash.MeshB is not null)
+                    .Select(clash => (First: pair.A.Index, Second: pair.B.Index, Point: clash.ClashPoint, Radius: clash.ClashRadius)))
                 .Take(MaximumEvents)).Strict())
             from completed in token.Active
             select clashes);
 
     public IO<bool> Any(Operands<Mesh> meshes) => (this with { MaximumEvents = 1 }).Run(meshes).Map(static clashes => !clashes.IsEmpty);
 
-    private static Seq<Mesh> Distinct(Seq<Mesh> meshes) => toSeq(meshes.Distinct<Mesh>(ReferenceEqualityComparer.Instance)).Strict();
+    private static Seq<(Mesh Source, Mesh Mesh, int Index)> Distinct(Seq<Mesh> sources, Seq<Mesh> meshes)
+        => toSeq(sources.Index().DistinctBy<(int Index, Mesh Item), Mesh>(static row => row.Item, ReferenceEqualityComparer.Instance))
+            .Map(row => (row.Item, meshes[row.Index], row.Index)).Strict();
 
-    private static Seq<BoundingBox> Boxes(Seq<Mesh> meshes) => meshes.Map(static mesh => mesh.GetBoundingBox(accurate: false)).Strict();
+    private static Seq<BoundingBox> Boxes(Seq<(Mesh Source, Mesh Mesh, int Index)> meshes) => meshes.Map(static row => row.Mesh.GetBoundingBox(accurate: false)).Strict();
 }

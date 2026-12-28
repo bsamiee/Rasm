@@ -34,12 +34,13 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
         => Scopes.Transfer(Reported(conditions, meshes), result =>
             IO.lift(result.Outcome.ToFin(Operation).MapFail(error => WithFindings(error, result.Findings)).Map(_ => result)));
 
-    public static IO<MeshBooleanShapes> SelfUnion(Conditions conditions, Mesh mesh)
-        => Calls.OnGeometry([mesh], Completed(conditions, new Operands<Mesh>([mesh]), rhino_mesh_boolean_kind.self_union, new rhino_mesh_boolean()));
+    public IO<MeshBooleanShapes> Reported(Conditions conditions, Operands<Mesh> meshes) => meshes.Detached(held => Combined(conditions, held));
 
-    public IO<MeshBooleanShapes> Reported(Conditions conditions, Operands<Mesh> meshes)
-        => Calls.OnGeometry(meshes.Held, unitIO.Bind(_ => (
+    private IO<MeshBooleanShapes> Combined(Conditions conditions, Operands<Mesh> meshes)
+        => unitIO.Bind(_ => (
             Cutting.SplitAtCoplanar is HostSetting.Kept && Cutting.CreateNgons is HostSetting.Kept, OverlapTolerance.IsNone) switch {
+                (true, true) when Native.Available && Operation == SetOperation.Union && meshes.All.Count is 1 =>
+                    Completed(conditions, meshes, rhino_mesh_boolean_kind.self_union, new rhino_mesh_boolean()),
                 (true, _) when Native.Available => Completed(conditions, meshes, Operation.Map(
                     union: rhino_mesh_boolean_kind.union,
                     intersection: rhino_mesh_boolean_kind.intersection,
@@ -52,7 +53,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                 (true, true) when !Cutting.CompleteOpenCuts => Managed(conditions, meshes),
                 (_, true) when Operation == SetOperation.Split && !ResolveSelfIntersections => Split(conditions, meshes),
                 _ => IO.fail<MeshBooleanShapes>(Fault.Of(RhinoReason.Unsupported, this)),
-            }));
+            });
 
     private IO<MeshBooleanShapes> Managed(Conditions conditions, Operands<Mesh> meshes)
         => Cutting.Options(conditions, () => new MeshBooleanOptions { RequestReport = true, ResolveSelfIntersections = ResolveSelfIntersections }).Bind(options =>

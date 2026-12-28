@@ -43,7 +43,7 @@ public sealed class MeshCutTests {
     [Fact]
     public async Task AConnectedMeshDoesNotBecomeItsOwnDisjointPartition() {
         using Mesh sheet = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(0, 4), new Interval(0, 3), 2, 1);
-        using MeshPieces pieces = await RhinoHost.RunAsync(new MeshCut.Disjoint().Run(ModelGrid.Model, sheet));
+        using MeshPieces pieces = await RhinoHost.RunAsync(new MeshCut.Parted(MeshParting.DisjointShells).Run(ModelGrid.Model, sheet));
         Assert.Empty(pieces.Values);
         Assert.Equal(2, sheet.Faces.Count);
     }

@@ -22,11 +22,13 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
 
     public sealed record Unwrapped(MeshUnwrapMethod Method) : MeshCombination { public Option<Plane> Symmetry { get; init; } }
 
-    public unsafe IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Mesh> meshes) {
+    public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Mesh> meshes) => Operations.Abandonable(meshes, held => Combined(conditions, held));
+
+    private unsafe IO<Shapes<Mesh>> Combined(Conditions conditions, Seq<Mesh> meshes) {
         Seq<int> indices = toSeq(Range(0, meshes.Count));
         Seq<IO<Mesh>> copies = meshes.Map(static mesh => Calls.Copied(mesh));
 
-        return Calls.OnGeometry([.. meshes], this switch {
+        return this switch {
             Joined { MissingColors: var missing } => IO.lift(() => missing.IsSome || Native.Available).Bind(native => native
                 ? (from inputs in Pointed(meshes)
                    let colors = missing.IfNone([]).Map(Native.Argb).Strict()
@@ -61,7 +63,7 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
                                     from accepted in Calls.Accepted(() => unwrapper.Unwrap(method))
                                     select unit).Bracket()
                  select Shapes<Mesh>.Corresponding(held)).BracketFail(),
-        });
+        };
     }
 
     internal static IO<SimpleArrayMeshPointer> Pointed(Seq<Mesh> meshes)

@@ -47,13 +47,13 @@ public static class Diagnosis {
     public static IO<Diagnosis<Mesh>> Of(Conditions conditions, Mesh mesh)
         => Repaired(conditions, mesh, kind => kind.SwitchPartially<double, Seq<GeometryEdit<Mesh>>>(conditions.Tolerances.Absolute,
             @default: static (_, _) => [],
-            zeroAreaFaces: static _ => [new MeshEdit.CullDegenerate { ZeroArea = true }],
+            zeroAreaFaces: static _ => [MeshCleanup.CullZeroAreaFaces],
             nakedEdges: static _ => [new MeshEdit.FillHoles()],
             shortEdges: static tolerance => [new MeshEdit.CollapseByEdgeLength(tolerance)],
-            badNormals: static _ => [new MeshEdit.ComputeNormals()],
-            duplicateFaces: static _ => [new MeshEdit.CullDuplicates()],
-            randomNormals: static _ => [new MeshEdit.UnifyNormals()],
-            unusedVertices: static _ => [new MeshEdit.CullUnused()],
+            badNormals: static _ => [MeshCleanup.ComputeNormals],
+            duplicateFaces: static _ => [MeshCleanup.CullDuplicateFaces],
+            randomNormals: static _ => [MeshCleanup.UnifyNormals],
+            unusedVertices: static _ => [MeshCleanup.CullUnusedVertices],
             invalidNgons: static _ => [new MeshEdit.RemoveNgons { InvalidOnly = true }],
             inwardSolid: static _ => [new MeshEdit.Flip()]));
 
@@ -93,7 +93,8 @@ public static class Diagnosis {
         MeshCheckParameters counts = MeshCheckParameters.Defaults();
         _ = mesh.Check(log, ref counts);
         Seq<(int Edge, int Faces)> edges = counts.NakedEdgeCount + counts.NonManifoldEdgeCount > 0
-            ? toSeq(Range(0, mesh.TopologyEdges.Count)).Map(edge => (edge, mesh.TopologyEdges.GetConnectedFaces(edge).Length)).Strict()
+            ? toSeq(ParallelEnumerable.Range(0, mesh.TopologyEdges.Count).AsOrdered()
+                .Select(edge => (Edge: edge, Faces: mesh.TopologyEdges.GetConnectedFaces(edge).Length)).Where(static edge => edge.Faces is 1 or > 2)).Strict()
             : [];
         return (Conversions.Present(log.ToString()).ToSeq(), [
             (DefectKind.ZeroAreaFaces, counts.DegenerateFaceCount, counts.DegenerateFaceCount > 0 && mesh.Faces.GetZeroAreaFaces(out int[] whole, out int[] partial)
