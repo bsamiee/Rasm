@@ -2,7 +2,6 @@ internal import Algorithms
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
-internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 internal import Desktop
@@ -74,7 +73,7 @@ extension InputRoute {
     private struct DeliveryState<Instant: InstantProtocol> {
         var start: Instant
         var sent = 0
-        var led = false
+        var posted = 0
         var pending: OrderedDictionary<InputTimeline.Control, CGEvent> = [:]
         var stopped: AutomationError?
     }
@@ -299,14 +298,14 @@ extension InputRoute {
                     case let error?: throw error
                     case nil: ()
                     }
-                    let leadEvent = index == pointed ? lead : nil
-                    switch leadEvent {
-                    case let lead?:
-                        try deliver(lead, id(capacity - 1)).get()
-                        delivery.led = true
-                    case nil: ()
+                    switch lead {
+                    case let move? where index == pointed:
+                        try deliver(move, id(delivery.posted)).get()
+                        delivery.posted += 1
+                    default: break
                     }
-                    try deliver(sample.event, id(index)).get()
+                    try deliver(sample.event, id(delivery.posted)).get()
+                    delivery.posted += 1
                     switch sample.transition {
                     case .press(let control): delivery.pending[control] = sample.event
                     case .update(let control) where delivery.pending[control] != nil: delivery.pending[control] = sample.event
@@ -320,13 +319,12 @@ extension InputRoute {
                 try AutomationError.checkCancellation()
                 try await Self.pace(clock, until: clock.now.advanced(by: dwell))
             } catch { delivery.stopped = error }
-            let (sent, led, stopped, pending) = (delivery.sent, delivery.led, delivery.stopped, delivery.pending)
-            let last = sent > 0 ? id(sent - 1) : nil
+            let (sent, posted, stopped, pending) = (delivery.sent, delivery.posted, delivery.stopped, delivery.pending)
             let flags = timeline.prefix(sent).last?.event.flags ?? []
             let releasingFlags = pending.keys.reversed().lazy.reductions(flags) { flags, control in flags.subtracting(control.modifier) }.dropFirst()
             let terminals = zip(pending.reversed(), releasingFlags).enumerated().compactMap { index, pair -> Release.Terminal? in
                 let (held, flags) = pair
-                return held.key.release(from: held.value, source: source, flags: flags)?.data.map { data in Release.Terminal(control: held.key, id: id(timeline.count + index), data: data as Data) }
+                return held.key.release(from: held.value, source: source, flags: flags)?.data.map { data in Release.Terminal(control: held.key, id: id(timeline.count + 1 + index), data: data as Data) }
             }
             let incomplete = terminals.count == pending.count ? [] : [AutomationError.refused]
             let release = terminals.isEmpty ? nil : Release(stateID: sourceState, terminals: terminals, deliver: deliver)
@@ -335,14 +333,14 @@ extension InputRoute {
             case nil: onPosted(release)
             case .some: ()
             }
-            let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = last.map { ($0...$0, stateID) }
+            let proving: (userData: ClosedRange<Int64>, stateID: Int64)? = (0..<posted).last.map { (id(0)...id($0), stateID) }
             let proof = await Result { () async throws(AutomationError) -> Proof in
                 switch stopped {
                 case let stopped?: throw stopped
                 case nil: try await verify(proving)
                 }
             }
-            return (proof, sent + (led ? 1 : 0), (incomplete + (restoredInput ?? [])).map(Optional.some))
+            return (proof, posted, (incomplete + (restoredInput ?? [])).map(Optional.some))
         }
         let (proof, posted, extra): (Result<Proof, AutomationError>, Int, [AutomationError?]) =
             switch activated.value {

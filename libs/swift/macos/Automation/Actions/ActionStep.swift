@@ -224,6 +224,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         public struct InputDelivery: Encodable, Equatable, Sendable {
             public let posted: Int
             public let processReceipt: Bool
+            public let receivedEvent: Int?
             public let uncertain: Bool
         }
 
@@ -353,7 +354,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var plan: ExecutionPlan
         var tried: [StepOutcome.Attempt] = []
         var observationFailure: AutomationError?
-        var focus: (element: Element, selection: Selection?, prepared: Bool)?
+        var focus: (element: Element, selection: Selection?)?
         var needsPromotion = false
         var frame: CGRect?
         var restored: AutomationError?
