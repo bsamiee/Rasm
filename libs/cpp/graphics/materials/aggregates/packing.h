@@ -82,11 +82,13 @@ struct Particle_mineral {
     Dual<2> relief;
     Dual<2> hardness MEANING("Mohs over 10, 0 where its substance states none");
     float wear MEANING("Share of its face worn bare") = 0.0F;
+    float porous MEANING("Share of the pores of its host it holds, all of them for a lump of that matter") = 0.0F;
 };
 
 struct Filled_face {
     Surface_state state;
     Dual<2> grains;
+    Dual<2> pores MEANING("Open share of the face the lumps of the host in it keep");
 };
 #endif
 
@@ -404,6 +406,10 @@ typedef struct SUBJECT(form) material_particle_kind {
     auto lying(const float3 host, const float place) const -> material_constituent {
         const auto colored = [&] { return with<&material_constituent::color>(body, packed_float3(tinted(host, metal::mix(float3(dark), float3(pale), place)))); };
         return coloring == material_grain_color_host ? colored() : body;
+    }
+
+    MEANING("Whether it is a lump of the matter it lies in, which takes that color and states no hardness of its own") auto lump() const -> bool {
+        return coloring == material_grain_color_host && body.hardness <= 0.0F;
     }
 #endif
 } material_particle_kind;
@@ -1465,7 +1471,7 @@ template <typename Rich, typename... Around>
         stone.nacre * metal::mix(0.6F, 1.4F, draw.y));
     const float firm = stone.body.hardness;
     const Dual<2> hardness = min(mix(firm, stone.figure.hardness > 0.0F ? stone.figure.hardness : firm, share) * lognormal(stone.hardness_variety, standard.y), 1.0F);
-    return {face, stone.rise, firm > 0.0F ? hardness : Dual<2>()};
+    return {.surface = face, .relief = stone.rise, .hardness = firm > 0.0F ? hardness : Dual<2>(), .porous = float(stone.lump())};
 }
 
 [[gnu::always_inline]] inline auto material_aggregate::mean(const Packed::Fines& fines, const float3 host) const -> Particle_mineral {
@@ -1474,17 +1480,18 @@ template <typename Rich, typename... Around>
         Dual<2> rise;
         Dual<2> area;
         float square = 0.0F;
+        float porous = 0.0F;
     };
 
     const Sum total = by_kind(fines, Sum{}, [&](const thread Sum& held, const thread material_particle_kind& stone, const Dual<2> part) __attribute__((always_inline)) {
         const float figured = part.value * (stone.pitch > 0.0F ? stone.clouding : 0.0F);
         const Constituent_mixture plain = held.body.joined(stone.lying(host, 0.5F), part.value - figured);
         const float square = (part.value - figured) * stone.body.hardness * stone.body.hardness + figured * stone.figure.hardness * stone.figure.hardness;
-        return Sum{figured > 0.0F ? plain.joined(stone.figure, figured) : plain, held.rise + part * stone.rise, held.area + part, held.square + square};
+        return Sum{figured > 0.0F ? plain.joined(stone.figure, figured) : plain, held.rise + part * stone.rise, held.area + part, held.square + square, held.porous + part.value * float(stone.lump())};
     });
     const material_constituent body = total.body.settled(1.0F);
     const Dual<2> hardness(body.hardness, float2(0.0F), metal::float2x2(0.0F), metal::fdim(safe_div(total.square, total.body.firm.y), body.hardness * body.hardness));
-    return {body.surface(), safe_div(total.rise, total.area), hardness};
+    return {.surface = body.surface(), .relief = safe_div(total.rise, total.area), .hardness = hardness, .porous = safe_div(total.porous, total.area.value)};
 }
 
 // --- [AGGREGATE_SURFACE]
@@ -1522,7 +1529,8 @@ template <typename Finish, typename... Around>
             .state = named ? face.with<&Surface_state::stock, &Surface_state::element, &Surface_state::edge, &Surface_state::constituent_edge, &Surface_state::constituent_breadth>(
                                  place.stock, element, place.edge, place.edge, place.breadth)
                            : face,
-            .grains = work.relief * share
+            .grains = work.relief * share,
+            .pores = binder.pores * (share * work.porous)
         };
     };
     const Packed packed = poured.met(faced.settings.section(binder.stock.moved(binder.stock.normal(), worn)), faced, Even_content{}, 1.0F, around...);
@@ -1531,7 +1539,7 @@ template <typename Finish, typename... Around>
         const auto bordered = [&]() __attribute__((always_inline)) {
             return laid.state.with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth>(Dual<2>(), packed.unresolved.breadth);
         };
-        return {.state = laid.state.constituent == 1U ? bordered() : laid.state, .grains = laid.grains};
+        return {.state = laid.state.constituent == 1U ? bordered() : laid.state, .grains = laid.grains, .pores = laid.pores};
     };
     const Filled_face filled = packed.fines.value > 0.0F ? sanded() : Filled_face{.state = binder};
     const auto rendered = [&](const thread Aggregate_sample& found) {
@@ -1541,7 +1549,7 @@ template <typename Finish, typename... Around>
             return finished(filled.state, surface(found, stone, bed.host), found, found.share, 2U + index);
         };
         const Filled_face face = found.share.value > 0.0F ? stony() : Filled_face{.state = filled.state.with<&Surface_state::constituent_edge>(max(filled.state.constituent_edge, -found.edge))};
-        const Dual<2> pores = mix(binder.pores, losing, packed.fines) * (1.0F - found.share);
+        const Dual<2> pores = (mix(binder.pores, losing, packed.fines) + filled.pores) * (1.0F - found.share) + face.pores;
         const float lit = binder.local_visibility * (1.0F - packed.shade * metal::saturate(1.0F - (found.share + found.vacancy).value));
         const Surface_state open_between =
             face.state.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::body_hardness, &Surface_state::local_visibility>(pores, binder.pore_depth, body_hardness, lit);
