@@ -1,4 +1,5 @@
 internal import Concurrency
+internal import Encoding
 public import Foundation
 internal import Imaging
 internal import MaterialsLayout
@@ -26,8 +27,8 @@ internal import Synchronization
 
     let handle: material_design
     public let library: MaterialLibrary
-    private let directory: URL?
-    private let held: [String: FieldPicture]
+    let directory: URL?
+    let held: [String: FieldPicture]
     private let shown = Mutex<[String: MaterialDesign]>([:])
     public let images: [Image]
     public let variants: [Variant]
@@ -50,10 +51,10 @@ internal import Synchronization
     }
 
     public convenience init(_ material: Material, in library: MaterialLibrary, relativeTo directory: URL? = nil) throws(RenderingError) {
-        let writer = MaterialWriter(in: library)
-        let blank = try Self.blank(in: library)
-        let made = try unsafe blank.edited(writer.edits(of: material))
-        unsafe self.init(made, in: library, relativeTo: directory, holding: writer.pictures)
+        let statement = MaterialStatement(on: try Self.blank(in: library, relativeTo: directory))
+        let (edits, pictures) = try statement.settled(statement.edits(of: material))
+        let made = try unsafe statement.design.edited(edits)
+        unsafe self.init(made, in: library, relativeTo: directory, holding: pictures)
     }
 
     private convenience init(_ text: String, in library: MaterialLibrary, relativeTo directory: URL?, holding held: [String: FieldPicture]) throws(RenderingError) {
@@ -78,7 +79,9 @@ internal import Synchronization
 
     deinit { withExtendedLifetime(library) { unsafe library.runtime.design_destroy(handle) } }
 
-    private static func blank(in library: MaterialLibrary) throws(RenderingError) -> MaterialDesign { try MaterialDesign(#"{ "formed": [] }"#, in: library) }
+    private static func blank(in library: MaterialLibrary, relativeTo directory: URL? = nil) throws(RenderingError) -> MaterialDesign {
+        try MaterialDesign(#"{ "formed": [] }"#, in: library, relativeTo: directory)
+    }
 
     public var text: String { withExtendedLifetime(self) { unsafe String(cString: library.runtime.design_text_read(handle)) } }
 
@@ -97,21 +100,9 @@ internal import Synchronization
     @safe private func reading<Value>(_ read: (material_graph) -> Value) -> Value { withExtendedLifetime(self) { unsafe read(library.runtime.design_graph_read(handle).pointee) } }
 
     public func control(at place: String) -> Control? {
-        func inner(_ controls: [Control], _ whole: String) -> Control? {
-            let own = controls.first { control in whole == control.place }
-            let around = controls.first { control in whole.hasPrefix("\(control.place).") || whole.hasPrefix("\(control.place)[") }
-            return own
-                ?? around.flatMap { control -> Control? in
-                    switch control.value {
-                    case .part(let controls): inner(controls, whole)
-                    case .rows(let rows): inner(rows.flatMap(\.self), whole)
-                    case .numbers, .choice, .reference, .picture, .word, .response, .guide: nil
-                    }
-                }
-        }
-        return (steps + fields).lazy.compactMap { step -> Control? in
+        (steps + fields).lazy.compactMap { step -> Control? in
             let start = [step.place, step.name].compactMap(\.self).first { start in place.hasPrefix("\(start).") }
-            return start.flatMap { start in inner(step.controls, step.place + place.dropFirst(start.count)) }
+            return start.flatMap { start in step.controls.flatMap(\.within).first { control in control.place == step.place + place.dropFirst(start.count) } }
         }.first
     }
 
@@ -120,10 +111,10 @@ internal import Synchronization
     public func applying(_ edits: Edit...) throws(RenderingError) -> MaterialDesign { try applying(edits) }
 
     public func applying(_ edits: [Edit]) throws(RenderingError) -> MaterialDesign {
-        let writer = MaterialWriter(in: library) { [self] in (steps + fields).compactMap(\.name) }
-        let stated = try edits.map { edit throws(RenderingError) in try edit.stated(by: writer, on: self) }.flatMap(\.self)
-        let pictures = stated.compactMap(\.design).map(\.held) + [writer.pictures]
-        let known = pictures.reduce(held) { held, more in held.merging(more) { _, latest in latest } }
+        let statement = MaterialStatement(on: self)
+        let own = try edits.map { edit throws(RenderingError) in try edit.stated(by: statement) }
+        let (stated, pictures) = try statement.settled(own.flatMap(\.self))
+        let known = stated.compactMap(\.design).map(\.held).reduce(pictures) { held, more in held.merging(more) { _, latest in latest } }
         return try unsafe MaterialDesign(edited(stated), in: library, relativeTo: directory, holding: known)
     }
 
@@ -228,6 +219,14 @@ extension MaterialDesign {
         public let following: [Following]
 
         public var id: String { place }
+
+        fileprivate var within: [Control] {
+            switch value {
+            case .part(let controls): [self] + controls.flatMap(\.within)
+            case .rows(let rows): [self] + rows.joined().flatMap(\.within)
+            case .numbers, .choice, .reference, .picture, .word, .response, .guide: [self]
+            }
+        }
     }
 
     public struct Step: Identifiable, Sendable {
@@ -417,11 +416,7 @@ extension MaterialDesign {
             case value(any Encodable & Sendable)
             case numbers([Double])
             case design(MaterialDesign)
-            case answer(FieldResponse, field: (name: String, lane: field_lane, reach: field_reach)? = nil)
-            case plain(PlainRecord)
-            case material(Material)
-            case field(Field)
-            case members(StatedRecord)
+            case stated(@Sendable (MaterialStatement, _ place: String) throws(RenderingError) -> [Edit])
         }
 
         private let place: String
@@ -431,7 +426,7 @@ extension MaterialDesign {
         fileprivate var design: MaterialDesign? {
             switch content {
             case .design(let design): design
-            case .nothing, .text, .value, .numbers, .answer, .plain, .material, .field, .members: nil
+            case .nothing, .text, .value, .numbers, .stated: nil
             }
         }
 
@@ -442,20 +437,31 @@ extension MaterialDesign {
         public static func write(_ place: String, _ value: some Encodable & Sendable) -> Self { Self(place: place, kind: .text, content: .value(value)) }
         public static func json(_ place: String, _ text: String) -> Self { Self(place: place, kind: .text, content: .text(text)) }
         public static func follow(_ place: String, _ field: String, lane: field_lane = .x, reach: field_reach = .texel, response: FieldResponse = FieldResponse()) -> Self {
-            Self(place: place, kind: .text, content: .answer(response, field: (field, lane, reach)))
+            answer(place, response, from: ["field": .string(field), "lane": .integer(Int128(lane.rawValue)), "reach": .integer(Int128(reach.rawValue))])
         }
-        public static func respond(_ place: String, _ response: FieldResponse) -> Self { Self(place: place, kind: .text, content: .answer(response)) }
+        public static func respond(_ place: String, _ response: FieldResponse) -> Self { answer(place, response, from: [:]) }
+
+        private static func answer(_ place: String, _ response: FieldResponse, from source: [String: JSONValue]) -> Self {
+            stated(place) { statement, place in [.write(place, JSONValue.object(response.stated(lanes: statement.lanes(at: place)).merging(source) { _, source in source }))] }
+        }
 
         // --- [RECORDS]
 
-        public static func change<Record: BitwiseCopyable>(_ place: String, _ members: MaterialMember<Record>...) -> Self {
-            Self(place: place, kind: .node, content: .members(StatedRecord(type: String(describing: Record.self), start: .standing, name: nil, parts: members.map(\.part))))
+        private static func stated(_ place: String, _ edits: @escaping @Sendable (MaterialStatement, _ place: String) throws(RenderingError) -> [Self]) -> Self {
+            Self(place: place, kind: .text, content: .stated(edits))
         }
-        public static func field(_ name: String, _ field: Field) -> Self { Self(place: "fields.\(name)", kind: .node, content: .field(field)) }
+
+        public static func change<Record: BitwiseCopyable>(_ place: String, _ members: MaterialMember<Record>...) -> Self {
+            stated(place) { statement, place throws(RenderingError) in try members.map { member throws(RenderingError) in try member.edits(statement, place) }.flatMap(\.self) }
+        }
+        public static func field(_ name: String, _ field: Field) -> Self {
+            stated("fields.\(name)") { statement, place throws(RenderingError) in [.write(place, try statement.resolved(field.statement(by: statement.parts), at: place))] }
+        }
         public static func field(_ name: String, _ field: SurfaceField) -> Self { self.field(name, field.field) }
-        public static func lay(_ material: Material, at place: String = "formed") -> Self { Self(place: place, kind: .design, content: .material(material)) }
+        public static func lay(_ material: Material, at place: String = "formed") -> Self {
+            stated(place) { statement, place throws(RenderingError) in [.lay(try MaterialDesign(material, in: statement.design.library, relativeTo: statement.design.directory), at: place)] }
+        }
         public static func lay(_ design: MaterialDesign, at place: String) -> Self { Self(place: place, kind: .design, content: .design(design)) }
-        static func record(_ place: String, _ record: PlainRecord) -> Self { Self(place: place, kind: .node, content: .plain(record)) }
 
         // --- [PLACES]
 
@@ -473,32 +479,44 @@ extension MaterialDesign {
 
         // --- [LOWERING]
 
-        fileprivate func stated(by writer: MaterialWriter, on design: MaterialDesign) throws(RenderingError) -> [Self] {
+        fileprivate func stated(by statement: MaterialStatement) throws(RenderingError) -> [Self] {
             switch content {
-            case .nothing, .text, .value, .numbers, .design, .plain: return [self]
-            case .material(let material): return try [Self(place: place, kind: kind, content: .design(MaterialDesign(material, in: design.library, relativeTo: design.directory)))]
-            case .field(let field): return try writer.edits(of: field, at: place)
-            case .members(let record): return try writer.edits(of: record, at: place)
-            case .answer(let response, let field):
-                let target = place.hasPrefix("variants.") ? place.split(separator: ".", maxSplits: 2).last.map(String.init) ?? place : place
-                let lanes = max(1, design.control(at: target)?.parameter.lanes ?? 1)
-                return [.write(place, field.map { field in response.statement(lanes: lanes, following: field.name, lane: field.lane, reach: field.reach) } ?? response.statement(lanes: lanes))]
+            case .nothing, .text, .value, .numbers, .design: [self]
+            case .stated(let edits): try edits(statement, place)
             }
         }
 
         @unsafe fileprivate func record(in arena: RecordArena) throws(RenderingError) -> material_edit {
             let (value, count): (UnsafeRawPointer?, Int)
             switch content {
-            case .nothing, .answer, .material, .field, .members: unsafe (value, count) = (nil, 0)
+            case .nothing, .stated: unsafe (value, count) = (nil, 0)
             case .text(let text): unsafe (value, count) = (UnsafeRawPointer(arena.text(text)), text.utf8.count)
             case .value(let stated):
                 let text = try RenderingError.bridging(as: { _ in .refused(RenderingError.Refusal(.unfit, at: place, stating: "\(place) was given a value no design can state")) }) { try JSONEncoder().encode(stated) }
                 unsafe (value, count) = (UnsafeRawPointer(arena.copy(text)), text.count)
             case .numbers(let numbers): unsafe (value, count) = (UnsafeRawPointer(arena.copy(numbers)), numbers.count)
             case .design(let design): unsafe (value, count) = (unsafeBitCast(design.handle, to: UnsafeRawPointer.self), 1)
-            case .plain(let record): unsafe (value, count) = (UnsafeRawPointer(arena.copy(CollectionOfOne(record.node(in: arena)))), 1)
             }
             return unsafe material_edit(place: arena.text(place), value: value, count: count, kind: kind, reserved: 0)
+        }
+    }
+}
+
+// --- [CONVERSIONS] ---------------------------------------------------------------------
+
+extension FieldResponse {
+    fileprivate init(_ held: field_response) {
+        self.init(
+            knots: unsafe UnsafeBufferPointer(start: held.knots.first, count: Int(held.knots.count)).map { knot in Knot(knot.at, knot.value) }, blend: unsafe held.blend,
+            measure: unsafe held.measure)
+    }
+}
+
+extension FieldPicture {
+    var fileURL: URL? {
+        switch source {
+        case .file(let url): url
+        case .content, .texture, .image, .made: nil
         }
     }
 }

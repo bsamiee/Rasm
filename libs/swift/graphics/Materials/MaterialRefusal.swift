@@ -45,15 +45,21 @@ extension RenderingError {
 
 // --- [PLACES] --------------------------------------------------------------------------
 
+extension MaterialLibrary {
+    func parameters(along path: some StringProtocol, of stage: String) -> [(parameter: Parameter, row: Int?)] {
+        path.split(separator: ".").reduce((stage: stages[stage], found: [(parameter: Parameter, row: Int?)]())) { held, name in
+            let parameter = held.stage?.parameters[String(name.prefix { letter in letter != "[" })]
+            let row = Int(name.drop { letter in letter != "[" }.dropFirst().dropLast())
+            return (parameter?.part.flatMap { part in stages[part] }, held.found + (parameter.map { parameter in [(parameter: parameter, row: row)] } ?? []))
+        }.found
+    }
+}
+
 extension MaterialDesign {
     public func titles(at place: String) -> [String] {
         (steps + fields).first { step in place == step.place || place.hasPrefix("\(step.place).") }.map { step in
-            place.dropFirst(step.place.count).split(separator: ".").reduce((stage: Optional(step.stage), titles: [step.stage.title])) { held, name in
-                let parameter = held.stage?.parameters[String(name.prefix { character in character != "[" })]
-                let row = Int(name.drop { character in character != "[" }.dropFirst().dropLast())
-                let title = parameter.map { parameter in row.map { index in "\(parameter.title) \(index + 1)" } ?? parameter.title }
-                return (parameter?.part.flatMap { part in library.stages[part] }, held.titles + [title].compactMap(\.self))
-            }.titles
+            let along = library.parameters(along: place.dropFirst(step.place.count), of: step.stage.name)
+            return [step.stage.title] + along.map { parameter, row in row.map { row in "\(parameter.title) \(row + 1)" } ?? parameter.title }
         } ?? []
     }
 }
