@@ -8,6 +8,7 @@ using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Solutions;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.Grasshopper.Tests.Parameters;
+using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -56,6 +57,13 @@ internal sealed class WornWall : IDefined<ObjectDefinition> {
         static (Brep panel, Wear wear) => new Panel(panel, double.Round(wear is Wear.Even even ? even.Share : 0d, 1))) {
         KeepsIterations = true,
     };
+}
+
+internal sealed record Courses() : MaterialPlacement(TextureMappingType.MeshMappingPrimitive) {
+    public override bool JoinsShapes => true;
+
+    public override IO<Seq<TexturePlacement>> Laid(RhinoDoc doc, Option<UnitsNet.Length> repeat, int channel, Seq<(GeometryBase Shape, Transform Motion)> shapes)
+        => IO.fail<Seq<TexturePlacement>>(Error.New(nameof(Courses)));
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -110,6 +118,32 @@ public sealed class WallTests(Fixtures fixtures) {
                 Assert.Equal([("Wall", 0.2), ("Wall", 0.4)], Looks(model, first.Objects));
             })
             select unit));
+
+    [Fact]
+    public Task AChangedPanelIsLaidOutAloneUnlessItsCoursesRunAcrossTheWall()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Brep added = Brep.CreateFromBox(new BoundingBox(2, 0, 0, 2.9, 0.1, 2.4));
+            ComponentIndex face = added.Faces[0].ComponentIndex();
+            MappedPlacement boxed = new(TextureMappingType.BoxMapping) { Width = Some(UnitsNet.Length.FromMeters(0.9)) };
+            Seq<TextureLayout> before = Layouts(s_panels.Map(panel => Clad(panel, boxed)));
+            Seq<TextureLayout> after = Layouts(Seq(Clad(s_panels[0], boxed), Clad(added, boxed)));
+            Assert.Equal((2, 2), (before.Count, after.Count));
+            Assert.Equal(before[0], after[0]);
+
+            PartMaterial sill = new("Sill", new PhysicalMaterial());
+            TextureLayout wall = Assert.Single(Layouts(Seq(Clad(s_panels[0], new Courses()), Clad(added, new Courses()) with { Faces = [(face, sill)] })));
+            Assert.Equal([s_panels[0], added], wall.Shapes);
+            Assert.Equal([1, added.Faces.Count - 1, 1], wall.Pieces.Map(static piece => int.Max(1, piece.Faces.Count)));
+
+            PartBlock block = new(new("Bay"), [Clad(added, new Courses())]);
+            Assert.Equal([added], Assert.Single(Layouts(Seq(block.At(Transform.Identity), block.At(Transform.Translation(3, 0, 0))))).Shapes);
+        }));
+
+    private static ModelPart Clad(Brep shape, MaterialPlacement placement)
+        => new(shape) { Material = new PartMaterial("Brick", new PhysicalMaterial { Roughness = 0.8 }), Placement = placement };
+
+    private static Seq<TextureLayout> Layouts(Seq<ModelPart> parts)
+        => MaterialSurfaces.Of(PlacedShape.Of(parts).Map(static shape => (shape, Guid.Empty, false, true)).Strict()).Bind(static shown => shown.Layouts).Distinct().Strict();
 
     private static IO<BakeResult> Baked((Document Document, Component Component) graph, RhinoDoc model, Guid process)
         => DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless)

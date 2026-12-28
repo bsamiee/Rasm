@@ -10,38 +10,39 @@ namespace Rasm.Grasshopper.Solutions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record SurfaceMaterial(PartMaterial Material, Option<(MaterialPlacement At, Transform Motion)> Placement) {
-    internal SurfaceMaterial Within(Transform motion) => this with { Placement = Placement.Map(held => (held.At, held.Motion * motion)) };
-}
-
 internal sealed record PlacedShape(GeometryBase Shape, Transform Motion) {
-    private Option<SurfaceMaterial> Material { get; init; }
-    private Seq<(ComponentIndex Face, SurfaceMaterial Material)> Faces { get; init; }
+    private static readonly Func<Extrusion, Brep> s_faced = memo(static (Extrusion extrusion) => extrusion.ToBrep(splitKinkyFaces: false));
+
+    private Option<PartMaterial> Material { get; init; }
+    private Seq<(ComponentIndex Face, PartMaterial Material)> Faces { get; init; }
+    internal Option<MaterialPlacement> Placement { get; private init; }
+    internal Option<PartBlock> Block { get; private init; }
 
     internal bool HasMaterial => Material.IsSome && Shape is Brep or Surface or SubD or Mesh;
 
+    internal Option<string> Worn => (Material || Faces.Head.Map(static face => face.Material)).Map(static material => material.Name);
+
     // --- [PARTS]
 
-    internal static Seq<PlacedShape> Of(Seq<ModelPart> parts) => parts.Bind(static part => Of(part, Transform.Identity, None)).Strict();
+    internal static Seq<PlacedShape> Of(Seq<ModelPart> parts) => parts.Bind(static part => Of(part, Transform.Identity, None, None)).Strict();
 
-    private static Seq<PlacedShape> Of(ModelPart part, Transform motion, Option<SurfaceMaterial> inherited) {
-        Option<(MaterialPlacement At, Transform Motion)> placement = part.Placement.Filter(static at => at.Shape is not TextureMappingType.None).Map(static at => (at, Transform.Identity));
-        Option<SurfaceMaterial> material = part.Material.Map(own => new SurfaceMaterial(own, placement)) || inherited;
-        Seq<(ComponentIndex Face, SurfaceMaterial Material)> faces = part.Faces.Map(face => (face.Face, new SurfaceMaterial(face.Material, placement))).Strict();
+    private static Seq<PlacedShape> Of(ModelPart part, Transform motion, Option<PartMaterial> around, Option<PartBlock> within) {
+        Option<PartMaterial> material = part.Material || around;
         return part.Shape switch {
-            BlockPlacement { Block.Members: var members, Motion: var placed } => members.Bind(member => Of(member, motion * placed, material.Map(held => held.Within(placed)))),
-            Extrusion extrusion when !faces.IsEmpty => [new(extrusion.ToBrep(splitKinkyFaces: false), motion) {
-                Material = material, Faces = faces.Map(face => (extrusion.GetBrepFormComponentIndex(face.Face), face.Material)).Strict(),
-            }],
-            GeometryBase shape => [new(shape, motion) { Material = material, Faces = faces }],
+            BlockPlacement { Block: var block, Motion: var placed } => block.Members.Bind(member => Of(member, motion * placed, material, Some(block))),
+            Extrusion extrusion when !part.Faces.IsEmpty => [Placed(s_faced(extrusion), part.Faces.Map(face => (extrusion.GetBrepFormComponentIndex(face.Face), face.Material)).Strict())],
+            GeometryBase shape => [Placed(shape, part.Faces)],
         };
+
+        PlacedShape Placed(GeometryBase shape, Seq<(ComponentIndex Face, PartMaterial Material)> faces)
+            => new(shape, motion) { Material = material, Faces = faces, Block = within, Placement = part.Placement.Filter(static at => at.Shape is not TextureMappingType.None) };
     }
 
     internal GeometryBase Moved() => !Motion.IsIdentity && Shape.Duplicate() is { } copy && copy.Transform(Motion) ? copy : Shape;
 
     // --- [SURFACES]
 
-    internal Seq<(Seq<ComponentIndex> Faces, SurfaceMaterial Material)> Surfaces()
+    internal Seq<(Seq<ComponentIndex> Faces, PartMaterial Material)> Surfaces()
         => (Material.Filter(_ => HasMaterial).ToSeq().Map(whole => (Faces: Faces.IsEmpty ? [] : Others(), Material: whole)).Filter(rest => Faces.IsEmpty || !rest.Faces.IsEmpty)
             + toSeq(Faces.GroupBy(static face => face.Material)).Map(static faces => (Faces: toSeq(faces).Map(static face => face.Face).Strict(), Material: faces.Key))).Strict();
 

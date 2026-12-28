@@ -80,7 +80,8 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
     private Seq<MaterialSurfaces> Surfaces(Scene scene) {
         HashSet<Guid> hidden = toHashSet(toSeq(Owner.Parameters.Outputs).Filter(output => !scene.Outputs.Exists(shown => ReferenceEquals(shown, output))).Map(static output => output.InstanceId));
         return scene.Model.IsNone || !scene.Display.Meshes ? []
-            : MaterialSurfaces.Of(Shapes(scene.Result).Filter(row => !hidden.Contains(row.Output) && !scene.Display.Rules.DoesHide(row.Meta)).Map(static row => (row.Shape, row.Raised)));
+            : MaterialSurfaces.Of(Shapes(scene.Result).Filter(row => !hidden.Contains(row.Output))
+                .Map(row => (row.Shape, row.Output, row.Raised, Shown: !scene.Display.Rules.DoesHide(row.Meta))).Strict());
     }
 
     internal override Unit Drawn(SolutionData result, DisplayBag bag, CancellationToken token) {
