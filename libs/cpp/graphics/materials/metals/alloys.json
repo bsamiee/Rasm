@@ -19,8 +19,8 @@
         "blued": { "matter": "magnetite", "thickness": 0.064, "spread": 0.07, "size": 0.12, "seed": 7 },
         "straw": { "base": "blued", "thickness": 0.026, "spread": 0.4, "size": 0.06, "seed": 8 },
         "shakudo": {
-            "source": "V&A O39085: blue-black on polished copper with a little gold, read from one photograph in unknown light. Thickness assumed",
-            "matter": { "fresh": { "color": [0.036, 0.04, 0.053], "roughness": 0.1 }, "aged": { "color": [0.036, 0.04, 0.053], "roughness": 0.1 }, "scattering": 300000.0, "ior": 2.7 },
+            "source": "Patinated copper with gold, CIELAB 24.70, 2.95, 1.67 under D65 and 10 degrees, taken as D65 and 2 (PLOS ONE 10.1371/journal.pone.0289728, table S4). Thickness estimated",
+            "matter": { "fresh": { "color": [0.05165, 0.04102, 0.03984], "roughness": 0.1 }, "aged": { "color": [0.05165, 0.04102, 0.03984], "roughness": 0.1 }, "scattering": 300000.0, "ior": 2.7 },
             "thickness": 1.0,
             "spread": 0.1,
             "size": 0.03,
