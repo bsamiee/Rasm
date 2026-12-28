@@ -55,7 +55,7 @@ typedef enum material_landing : uint32_t {
     material_landing_wider MEANING("Whichever of the two leaves the wider cut at the ends")
 } material_landing;
 
-typedef struct Unit_window {
+typedef struct material_unit_window {
     packed_float3 low MEANING("Corner of the region in meters from the origin of the layout");
     packed_float2 cell MEANING("Sides of a square that is searched at once, no wider than the smallest unit");
     uint32_t across MEANING("Axis the squares run along, 0 to 2");
@@ -64,9 +64,9 @@ typedef struct Unit_window {
     uint32_t region;
     uint32_t object;
     material_unit_state state;
-} Unit_window;
+} material_unit_window;
 
-static_assert(sizeof(Unit_window) == 44U && alignof(Unit_window) == 4U);
+static_assert(sizeof(material_unit_window) == 44U && alignof(material_unit_window) == 4U);
 static_assert(sizeof(material_set_corner) == 12U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
 static_assert(sizeof(material_set_unit) == 72U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 56U);
 
