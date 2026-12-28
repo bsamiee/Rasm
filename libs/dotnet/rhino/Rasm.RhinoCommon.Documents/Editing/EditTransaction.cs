@@ -175,7 +175,8 @@ public sealed class EditTransaction {
             .Subscribe(row => Running(writes).Match(
                 Some: edit => {
                     if (!edit._closed) edit.Touch(doc, row.ObjectId, row.Prior, row.Attributes, leaving: row.Left.IsSome);
-                    row.Left.Iter(serial => writes.Revisions[row.ObjectId] = serial);
+                    row.Left.Filter(_ => !edit._closed || writes.Revisions.GetValueOrDefault(row.ObjectId) == row.Prior.Map(static held => held.RuntimeSerialNumber).IfNone(0u))
+                        .Iter(serial => writes.Revisions[row.ObjectId] = serial);
                 },
                 None: () => {
                     writes.Shared = true;

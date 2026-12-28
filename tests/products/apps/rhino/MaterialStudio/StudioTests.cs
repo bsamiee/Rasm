@@ -109,7 +109,7 @@ public sealed class StudioTests(Fixtures fixtures) {
                 Assert.Equal((Some("Other"), false), (after.Name, after.Differs));
                 Assert.Equal(records, Undone(doc).Skip(1));
             })
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from back in StudioState.Read(doc)
             from restored in IO.lift(() => {
                 Assert.Equal(("Hand", 0, null), Worn(doc, wall.Id));
@@ -144,7 +144,7 @@ public sealed class StudioTests(Fixtures fixtures) {
                 Assert.Equal(expected, Worn(doc, wall.Id));
                 Assert.Equal(records, Undone(doc).Skip(1));
             })
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from restored in IO.lift(() => Assert.Equal((null, 0, null), Worn(doc, wall.Id)))
             select restored).OnMainThread);
     }
@@ -164,7 +164,7 @@ public sealed class StudioTests(Fixtures fixtures) {
             from state in StudioState.Read(doc)
             from followed in state.Follow
             from left in StudioState.Read(doc)
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from back in StudioState.Read(doc)
             from asserted in IO.lift(() => {
                 Assert.False(left.IsDraft);

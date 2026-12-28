@@ -117,7 +117,7 @@ public closed record RenderSettingsSource {
         => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope => (
             from prior in use(Snapshot(doc))
             from next in use(Copied(edited))
-            from registered in UndoRecords.Register(doc, nameof(RhinoDoc.RenderSettings), _ => Enqueued(doc, prior, next), _ => Enqueued(doc, next, prior), payload: Some<IDisposable>(scope))
+            from registered in UndoRecords.Register(doc, nameof(RhinoDoc.RenderSettings), Enqueued(doc, prior, next), Enqueued(doc, next, prior), payload: Some<IDisposable>(scope))
             select unit).Scoped(Some(scope))) >> Written(doc, edited);
 
     private static IO<LanguageExt.Unit> Written(RhinoDoc doc, RenderSettings settings)

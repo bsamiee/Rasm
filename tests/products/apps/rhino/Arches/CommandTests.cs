@@ -95,7 +95,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.Contains(nameof(ArchFamily.Circular), Assert.Single(doc.GetUndoRecords()).Description, StringComparison.OrdinalIgnoreCase);
                 return selected.Id;
             }).OnMainThread
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from removed in IO.lift(() => Assert.Null(doc.Objects.FindId(placed))).OnMainThread
             select removed));
     }
@@ -226,7 +226,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from altered in IO.lift(() => ArchObjects.Definition.State(Live(doc, id)))
             from alone in IO.lift(() =>
                 Assert.Equal([ArchType.Semicircular, ArchType.Segmental, ArchType.Semicircular], altered.Stood.Map(static bay => bay.Shape.Type)))
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from returned in IO.lift(() => ArchObjects.Definition.State(Live(doc, id)))
             from matched in IO.lift(() => Assert.True(returned.Coincides(row, doc.ModelAbsoluteTolerance)))
             select matched));
@@ -263,7 +263,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.Equal(0.5d, Live(doc, ring).Geometry.GetBoundingBox(accurate: true).Diagonal.Z, doc.ModelAbsoluteTolerance);
                 Assert.Equal(records + 1, doc.GetUndoRecords().Length);
             })
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from returned in IO.lift(() => {
                 Assert.Equal((false, true), (Filled(doc, wall, left), Filled(doc, wall, right)));
                 Assert.Equal(-6d, Live(doc, ring).Geometry.GetBoundingBox(accurate: true).Min.X, doc.ModelAbsoluteTolerance);
@@ -297,7 +297,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.Equal([wall], Present(doc));
                 Assert.Equal(solid.GetVolume(), Solid(doc, wall, static whole => whole.GetVolume()), doc.ModelAbsoluteTolerance);
             })
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from returned in IO.lift(() => {
                 Assert.Equal(new[] { wall, arch }.Order(), Present(doc));
                 Assert.False(Filled(doc, wall, after));
@@ -354,7 +354,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                 Assert.All(bays, bay => Assert.False(Filled(doc, wall, new Point3d(bay.Span.Frame.Origin.X, solid.GetBoundingBox(accurate: true).Center.Y, metre))));
                 Assert.Equal(records + 1, doc.GetUndoRecords().Length);
             })
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from whole in IO.lift(() => {
                 Assert.Equal([wall], Present(doc));
                 Assert.Equal(volume, Solid(doc, wall, static whole => whole.GetVolume()), volume * 1e-6);
@@ -444,7 +444,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
                     Assert.True(ArchObjects.Definition.State(stone).IsFail);
                 });
             }).OnMainThread
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from original in IO.lift(() => Assert.Single(doc.Objects)).OnMainThread
             from recovered in IO.lift(ArchObjects.Definition.State(original))
             from restored in IO.lift(() => {

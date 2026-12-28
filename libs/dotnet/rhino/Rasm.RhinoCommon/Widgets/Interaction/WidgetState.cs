@@ -118,7 +118,7 @@ internal sealed class WidgetHistory {
             Current = snapshot.Map(current => state.Current.AddOrUpdate(bound.Key, current)).IfNone(() => state.Current.Remove(bound.Key)),
         });
         return timeline.Undoable.Choose(record => timeline.Before.Find(record.SerialNumber).Bind(values => values.Find(bound.Key))
-            .Map(value => (value, record, new StateEdit((_, _) => UndoRecords.Undo(document, record.SerialNumber))))).Strict();
+            .Map(value => (value, record, new StateEdit((_, _) => UndoRecords.Move(document, record).Map(unit))))).Strict();
     }
 }
 

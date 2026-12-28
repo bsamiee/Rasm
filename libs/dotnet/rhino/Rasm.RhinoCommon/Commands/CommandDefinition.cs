@@ -251,7 +251,7 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
     public IO<T> Commit<T>(string said, IO<T> edit)
         => (from name in IO.lift(() => LocalText.Of(said).Local)
             from committed in Commits.Commit(Document, name, edit, Some<Redraw>(new Redraw.AllViews(Deferred: true)))
-            from named in when(Document.UndoRecordingIsActive, UndoRecords.Describe(Document, name)).As()
+            from named in when(Document.UndoRecordingIsActive, Calls.Accepted(() => Document.SetCurrentUndoRecordDescription(name))).As()
             select committed).OnMainThread;
 
     public IO<Unit> Edit<TState>(string prompt, StateSource<TState> source, Func<TState, Seq<Property<TState>>> properties, Seq<Row<TState>> rows = default)

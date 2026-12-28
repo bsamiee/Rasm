@@ -1,252 +1,279 @@
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Commands;
 
 namespace Rasm.RhinoCommon.Documents.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum UndoReplayMode {
-    Immediate,
-    Deferred,
-}
-
 public enum UndoActivity {
-    Idle,
+    Recording,
     Undoing,
     Redoing,
 }
 
-public sealed record UndoContext(bool CreatedByRedo, uint SerialNumber, object? Tag);
+public sealed record UndoState(
+    Seq<UndoRecordEntry> Undoable,
+    Seq<UndoRecordEntry> Redoable,
+    Option<(uint SerialNumber, string Description, UndoActivity Activity)> Open,
+    Seq<string> Replaying,
+    bool Enabled,
+    Option<ulong> MemoryBytes) {
+    private (Seq<uint> Undoable, Seq<uint> Redoable) Serials
+        => (Undoable.Map(static entry => entry.SerialNumber).Strict(), Redoable.Map(static entry => entry.SerialNumber).Strict());
 
-public sealed record UndoStepResult(int Completed, int Requested);
+    public bool Equals(UndoState? other)
+        => other is not null && Serials == other.Serials && Open == other.Open && Replaying == other.Replaying && Enabled == other.Enabled && MemoryBytes == other.MemoryBytes;
 
-public sealed record UndoStats(ulong MemoryBytes, uint RecordCount);
+    public override int GetHashCode() => HashCode.Combine(Serials, Open, Replaying, Enabled, MemoryBytes);
+}
+
+public readonly union UndoTarget(int, UndoRecordEntry, Recording.Own);
 
 public closed record UndoPurge {
-    public sealed record Records(Option<uint> Before = default) : UndoPurge {
-        public bool PurgeDeletedObjects { get; init; }
-    }
+    public sealed record Records(bool PurgeDeletedObjects = false) : UndoPurge;
+
+    public sealed record Through(UndoRecordEntry Newest, bool PurgeDeletedObjects = false) : UndoPurge;
 
     public sealed record Redo : UndoPurge;
 
     public sealed record Memory(uint Kept, nuint Budget) : UndoPurge;
 }
 
-file sealed class UndoPayloadRegistry {
-    internal static readonly UndoPayloadRegistry s_shared = new();
-
-    private readonly Lock _gate = new();
-    private (HashMap<uint, HashMap<uint, Seq<IDisposable>>> Entries, EnvIO? Watcher) _state = (HashMap<uint, HashMap<uint, Seq<IDisposable>>>(), null);
-
-    internal void Hold(uint docSerial, Option<uint> priorSerial, uint recordSerial, IDisposable payload) {
-        EnvIO? created;
-        lock (_gate) {
-            HashMap<uint, Seq<IDisposable>> forDoc = _state.Entries.Find(docSerial).IfNone(HashMap<uint, Seq<IDisposable>>());
-            HashMap<uint, Seq<IDisposable>> records = priorSerial.Filter(prior => prior != recordSerial)
-                .Bind(prior => forDoc.Find(prior).Map(held => held.Filter(item => !ReferenceEquals(item, payload)).Strict() is { IsEmpty: false } remaining
-                    ? forDoc.AddOrUpdate(prior, remaining)
-                    : forDoc.Remove(prior))).IfNone(forDoc);
-            Seq<IDisposable> current = records.Find(recordSerial).IfNone(Seq<IDisposable>());
-            created = _state.Watcher is null ? EnvIO.New(token: CancellationToken.None) : null;
-            _state = (_state.Entries.AddOrUpdate(docSerial, records.AddOrUpdate(recordSerial,
-                current.Exists(item => ReferenceEquals(item, payload)) ? current : current.Add(payload))), _state.Watcher ?? created);
-        }
-
-        if (created is not null) StartWatcher(created);
-    }
-
-    private EnvIO? Retire(EnvIO? expected) {
-        lock (_gate) {
-            bool retire = expected is null ? _state.Entries.IsEmpty && _state.Watcher is not null : ReferenceEquals(_state.Watcher, expected);
-            EnvIO? retired = retire ? _state.Watcher : null;
-            _state = retire ? (_state.Entries, null) : _state;
-            return retired;
-        }
-    }
-
-    private void StartWatcher(EnvIO created) {
-        Fin<Unit> subscribed = Session.Run(
-            (DocumentEvents.UndoRedone.Subscribe(args => {
-                if (args.IsPurgeRecord) PurgeRecord(args.DocumentSerialNumber, args.UndoSerialNumber);
-            })
-                >> DocumentEvents.Closing.WithHeadless().Subscribe(args => PurgeDocument(args.DocumentSerialNumber)))
-            .Scoped(Some(created)),
-            nameof(UndoRecords.Register));
-        if (subscribed.IsFail) Retire(created)?.Dispose();
-
-        void PurgeRecord(uint targetDoc, uint targetRecord) {
-            Seq<IDisposable> removed;
-            bool empty;
-            lock (_gate) {
-                Option<HashMap<uint, Seq<IDisposable>>> forDoc = _state.Entries.Find(targetDoc);
-                removed = forDoc.Bind(records => records.Find(targetRecord)).IfNone(Seq<IDisposable>());
-                HashMap<uint, HashMap<uint, Seq<IDisposable>>> entries = forDoc.Match(
-                    Some: records => records.Remove(targetRecord) is { IsEmpty: false } updated
-                        ? _state.Entries.AddOrUpdate(targetDoc, updated)
-                        : _state.Entries.Remove(targetDoc),
-                    None: () => _state.Entries);
-                _state = (entries, _state.Watcher);
-                empty = entries.IsEmpty && _state.Watcher is not null;
-            }
-
-            DisposeBatch(removed, empty);
-        }
-
-        void PurgeDocument(uint targetDoc) {
-            Seq<IDisposable> removed;
-            bool empty;
-            lock (_gate) {
-                removed = _state.Entries.Find(targetDoc).Map(static records => toSeq(records.Values).Bind(identity).Strict()).IfNone(Seq<IDisposable>());
-                HashMap<uint, HashMap<uint, Seq<IDisposable>>> entries = _state.Entries.Remove(targetDoc);
-                _state = (entries, _state.Watcher);
-                empty = entries.IsEmpty && _state.Watcher is not null;
-            }
-
-            DisposeBatch(removed, empty);
-        }
-
-        void DisposeBatch(Seq<IDisposable> items, bool empty) {
-            items.Iter(static item => ignore(Try.lift(item.Dispose).Run().IfFail(static error => Session.Failed(error, nameof(UndoRecords.Register)))));
-            if (empty) ignore(Session.Run(MainLoop.Post(IO.lift(() => Retire(expected: null)?.Dispose())), nameof(UndoRecords.Register)));
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class UndoRecords {
+    private sealed class CustomEvent(Option<HostSession> owner, string description, Delivery delivery, Option<IDisposable> payload) {
+        internal Option<HostSession> Owner { get; } = owner;
+
+        internal string Description { get; } = description;
+
+        internal Delivery Delivery { get; } = delivery;
+
+        internal Option<IDisposable> Payload { get; } = payload;
+
+        internal Atom<Option<uint>> Record { get; } = Atom(Option<uint>.None);
+
+        internal bool Stands(uint record) => Record.Value == Some(record) && Owner.ForAll(static owner => owner.IsLive);
+    }
+
+    private sealed class ReplayJournal(RhinoDoc doc, EnvIO scope) {
+        private sealed record Standing(Seq<CustomEvent> Held, Option<CustomEvent> Running, Seq<(CustomEvent Event, IO<Unit> Replay)> Waiting) {
+            internal bool Uses(CustomEvent held) => Running.Exists(running => running == held) || Waiting.Exists(row => row.Event == held);
+        }
+
+        private readonly Ref<Standing> _standing = Ref(new Standing([], None, []));
+        private IO<Unit> _last = unitIO;
+
+        internal static IO<ReplayJournal> Of(RhinoDoc doc, Option<HostSession> owner) {
+            object key = (typeof(ReplayJournal), owner);
+            return IO.lift(() => Optional(doc.RuntimeData.TryGetValue<ReplayJournal>(key))).Bind(found => found.Match(Some: IO.pure, None: Opened));
+
+            IO<ReplayJournal> Opened() {
+                IO<ReplayJournal> followed = doc.Follow(
+                        from scope in IO.env
+                        from journal in Scopes.Acquired(IO.lift(() => new ReplayJournal(doc, scope)), static held => held.Ended)
+                        from entered in Scopes.Acquired(IO.lift(() => { doc.RuntimeData[key] = journal; }), _ => IO.lift(() => ignore(doc.RuntimeData.Remove(key))))
+                        from released in DocumentEvents.UndoRedone.PerTurn(unit, static (_, _) => unit).Within(_ => journal.Release)
+                        select journal)
+                    .Map(static life => life.Value);
+                return owner.Match(Some: session => session.Attached(followed), None: () => followed.Scoped(Some(EnvIO.New(token: CancellationToken.None))));
+            }
+        }
+
+        // --- [REPLAYS]
+
+        internal Seq<string> Replaying {
+            get {
+                Standing state = _standing.Value;
+                return (state.Running.ToSeq() + state.Waiting.Map(static row => row.Event)).Map(static held => held.Description).Strict();
+            }
+        }
+
+        internal IO<Unit> Enqueue(CustomEvent held, IO<Unit> replay)
+            => Changed(state => state with {
+                Waiting = state.Waiting.Last.Exists(last => last.Event == held) ? state.Waiting.Init.Strict() : state.Waiting.Add((held, replay)),
+            }).Bind(_ => Session.With(held.Owner, MainLoop.Post(IO.lift(() => { _last = Session.StartJoined(Next, _last, held.Description); }))));
+
+        private IO<Unit> Next
+            => Changed(static state => state with { Running = state.Waiting.Head.Map(static row => row.Event), Waiting = state.Waiting.Tail })
+                .Bind(prior => prior.Waiting.Head.Traverse(row => Run(row.Event, row.Replay)
+                    .Ensuring(Changed(static state => state with { Running = None }).Bind(_ => Release))).As().Map(unit));
+
+        private IO<Unit> Run(CustomEvent held, IO<Unit> replay) {
+            IO<Unit> marked = IO.liftVAsync(async environment => {
+                s_replaying.Value = doc.RuntimeSerialNumber;
+                return await replay.RunAsync(environment).ConfigureAwait(false);
+            }).Bracket().Scoped(Some(scope));
+            return (held.Delivery is Delivery.Posted ? marked.Blocking.OnMainThread : marked)
+                .Catch(error => error.Is(Errors.Cancelled) && scope.Token.IsCancellationRequested, static _ => unitIO).As();
+        }
+
+        private IO<Standing> Changed(Func<Standing, Standing> change)
+            => _standing.Exchange(change).Bind(prior => s_changed.SwapIO(_ => doc.RuntimeSerialNumber).Map(_ => prior));
+
+        // --- [PAYLOADS]
+
+        internal IO<Unit> Hold(CustomEvent held) => _standing.Exchange(state => state with { Held = state.Held.Add(held) }).Bind(_ => Release);
+
+        internal IO<Unit> Release
+            => when(IO.lift(() => !_standing.Value.Held.IsEmpty),
+                IO.lift(() => toHashSet(doc.GetUndoRecords().Concat(doc.GetRedoRecords()).Select(static entry => entry.SerialNumber)).TryAdd(doc.CurrentUndoRecordSerialNumber))
+                    .Bind(records => Drop(held => !held.Record.Value.Exists(records.Contains)))).As().OnMainThread;
+
+        private IO<Unit> Ended => Changed(static state => state with { Waiting = [] }).Bind(_ => Replays(doc) ? unitIO : _last).Ensuring(Drop(static _ => true));
+
+        private IO<Unit> Drop(Func<CustomEvent, bool> ended)
+            => IO.lift(() => {
+                Standing state = _standing.Value;
+                (Seq<CustomEvent> gone, Seq<CustomEvent> kept) = state.Held.Partition(held => ended(held) && !state.Uses(held));
+                return (Gone: gone.Strict(), Payloads: toSeq(gone.Choose(static held => held.Payload).AsEnumerable().Distinct<IDisposable>(ReferenceEqualityComparer.Instance))
+                    .Filter(payload => !kept.Exists(held => held.Payload.Exists(used => ReferenceEquals(used, payload)))).Strict());
+            }).Bind(found => _standing.Exchange(state => state with { Held = state.Held.Filter(held => !found.Gone.Exists(gone => gone == held)).Strict() })
+                .Bind(_ => Calls.Each(found.Payloads.Map(static payload => IO.lift(payload.Dispose))).Map(unit))).OnMainThread;
+    }
+
+    private static readonly System.Threading.AsyncLocal<uint> s_replaying = new();
+    private static readonly System.Threading.AsyncLocal<Atom<Seq<Error>>?> s_refusals = new();
+    private static readonly Atom<uint> s_changed = Atom(0u);
 
     // --- [READS]
 
-    public static IO<(Seq<UndoRecordEntry> Undoable, Seq<UndoRecordEntry> Redoable, Option<string> Current)> Read(RhinoDoc doc)
-        => IO.lift(() => (toSeq(doc.GetUndoRecords()), toSeq(doc.GetRedoRecords()), Conversions.Present(doc.CurrentUndoRecordDescription))).OnMainThread;
+    public static ReadModel<UndoState> History { get; } = new(HostEvent.Of(s_changed), Read) { AllDocuments = DocumentEvents.UndoRedone.Signal() };
 
-    public static unsafe IO<UndoStats> Stats(RhinoDoc doc)
-        => IO.lift(() => Native.Available
+    public static unsafe IO<UndoState> Read(RhinoDoc doc)
+        => IO.lift(() => (doc.IsLive && Native.Available
                 ? Native.Value<rhino_undo_stats>(doc.RuntimeSerialNumber, stats => DocumentNative.rhino_undo_stats_read(doc.RuntimeSerialNumber, stats))
-                    .Map(static stats => new UndoStats(stats.memory_bytes, stats.record_count))
-                : new UndoStats(0UL, checked((uint)doc.GetUndoRecords().Length)))
+                    .Map(static stats => Some(stats.memory_bytes))
+                : Fin.Succ(Option<ulong>.None))
+            .Map(bytes => new UndoState(
+                toSeq(doc.GetUndoRecords()),
+                toSeq(doc.GetRedoRecords()),
+                Conversions.Present(doc.CurrentUndoRecordSerialNumber).Map(serial => (
+                    SerialNumber: serial,
+                    Description: doc.CurrentUndoRecordDescription,
+                    Activity: (doc.UndoActive, doc.RedoActive) switch {
+                        (true, _) => UndoActivity.Undoing,
+                        (_, true) => UndoActivity.Redoing,
+                        _ => UndoActivity.Recording,
+                    })),
+                Journals(doc).Bind(static journal => journal.Replaying).Strict(),
+                doc.UndoRecordingEnabled,
+                bytes)))
             .OnMainThread;
 
-    public static IO<bool> HasUndo(RhinoDoc doc) => IO.lift(() => doc.GetUndoRecords().Length > 0).OnMainThread;
+    internal static bool Replays(RhinoDoc doc) => s_replaying.Value == doc.RuntimeSerialNumber;
 
-    public static IO<bool> HasRedo(RhinoDoc doc) => IO.lift(() => doc.GetRedoRecords().Length > 0).OnMainThread;
-
-    public static IO<UndoActivity> Activity(RhinoDoc doc)
-        => IO.lift(() => (doc.UndoActive, doc.RedoActive) switch {
-            (true, _) => UndoActivity.Undoing,
-            (_, true) => UndoActivity.Redoing,
-            _ => UndoActivity.Idle,
-        }).OnMainThread;
-
-    // --- [RECORDING]
-
-    public static IO<bool> RecordingEnabled(RhinoDoc doc) => IO.lift(() => doc.UndoRecordingEnabled).OnMainThread;
-
-    public static IO<bool> RecordingActive(RhinoDoc doc) => IO.lift(() => doc.UndoRecordingIsActive).OnMainThread;
-
-    public static IO<Option<string>> CurrentDescription(RhinoDoc doc) => IO.lift(() => Conversions.Present(doc.CurrentUndoRecordDescription)).OnMainThread;
-
-    public static IO<Unit> SetCurrentDescription(RhinoDoc doc, string description) => Calls.Accepted(() => doc.SetCurrentUndoRecordDescription(description)).OnMainThread;
-
-    public static IO<Unit> Describe(RhinoDoc doc, string description) => SetCurrentDescription(doc, description);
+    private static Seq<ReplayJournal> Journals(RhinoDoc doc) => toSeq(doc.RuntimeData.Values).Choose(static held => Optional(held as ReplayJournal)).Strict();
 
     // --- [STEPS]
 
-    public static IO<Unit> Undo(RhinoDoc doc, Option<uint> through = default) => Stepped(doc, doc.Undo, doc.GetUndoRecords, through).Map(unit);
+    public static IO<int> Move(RhinoDoc doc, UndoTarget target) {
+        return (from live in IO.lift(() => Fault.Unless(doc.IsLive, RhinoReason.Missing, doc.RuntimeSerialNumber))
+                from idle in IO.lift(() => Fault.Unless(doc.CurrentUndoRecordSerialNumber is 0u && !Replays(doc), RhinoReason.Taken, doc.CurrentUndoRecordSerialNumber))
+                from moved in IO.lift(Moved)
+                from settled in Settled(doc)
+                select moved).Uninterrupted.OnMainThread;
 
-    public static IO<Unit> Redo(RhinoDoc doc, Option<uint> through = default) => Stepped(doc, doc.Redo, doc.GetRedoRecords, through).Map(unit);
+        Fin<int> Moved() {
+            UndoRecordEntry[] undoable = doc.GetUndoRecords();
+            UndoRecordEntry[] redoable = doc.GetRedoRecords();
+            Fin<int> distance = target switch {
+                int steps => int.Clamp(steps, -undoable.Length, redoable.Length),
+                UndoRecordEntry entry => Through(entry.SerialNumber),
+                Recording.Own own => Through(own.SerialNumber),
+                null => Fault.Of(RhinoReason.Missing, nameof(UndoTarget)),
+            };
+            return distance.Bind(steps => toSeq(steps < 0 ? undoable : redoable).Take(int.Abs(steps)).Map(static (entry, index) => (Entry: entry, Index: index))
+                .TraverseM(row => Step(doc, steps < 0 ? doc.Undo : doc.Redo, row.Entry, row.Index)).As().Map(_ => steps));
 
-    public static IO<UndoStepResult> UndoTo(RhinoDoc doc, uint serial) => Stepped(doc, doc.Undo, doc.GetUndoRecords, Some(serial));
+            Fin<int> Through(uint serial)
+                => (Place(undoable, serial).Map(static place => -place) || Place(redoable, serial)).ToFin(Fault.Of(RhinoReason.Missing, serial));
+        }
 
-    public static IO<UndoStepResult> RedoTo(RhinoDoc doc, uint serial) => Stepped(doc, doc.Redo, doc.GetRedoRecords, Some(serial));
+        static Option<int> Place(UndoRecordEntry[] entries, uint serial)
+            => Conversions.Present(System.Array.FindIndex(entries, entry => entry.SerialNumber == serial)).Map(static index => index + 1);
+    }
 
-    private static IO<UndoStepResult> Stepped(
-        RhinoDoc doc, Func<bool> step, Func<UndoRecordEntry[]> pending, Option<uint> through, [CallerArgumentExpression(nameof(step))] string expression = "")
-        => (IO.lift(() => Fault.Unless(doc.CurrentUndoRecordSerialNumber is 0, RhinoReason.Taken, doc.CurrentUndoRecordSerialNumber))
-            >> IO.lift(() => through.Match(
-                Some: serial => Conversions.Present(System.Array.FindIndex(pending(), entry => entry.SerialNumber == serial))
-                    .ToFin(Fault.Of(RhinoReason.Missing, serial)),
-                None: static () => 0)))
-            .Bind(IO<UndoStepResult> (int last) => {
-                int requested = last + 1;
-                return toSeq(Enumerable.Range(0, requested)).FoldM(0, IO<int> (int completed, int index) =>
-                    IO.lift(() => Step(doc, step, new HostCall(expression), index)).Map(_ => completed + 1)).Map(completed => new UndoStepResult(completed, requested));
-            })
-            .Uninterrupted.OnMainThread;
-
-    internal static Fin<Unit> Step<TSubject>(RhinoDoc doc, Func<bool> step, TSubject subject, Option<int> index = default)
-        => Fault.Unless(step(), RhinoReason.Declined, subject, index)
-            .Bind(_ => Conversions.Present(doc.CurrentUndoRecordSerialNumber)
-                .Traverse(open => Fault.Unless(doc.EndUndoRecord(open), RhinoReason.Declined, open)).As())
-            .Map(static _ => unit);
+    internal static Fin<Unit> Step<TSubject>(RhinoDoc doc, Func<bool> step, TSubject subject, Option<int> index = default) {
+        bool enabled = doc.UndoRecordingEnabled;
+        Atom<Seq<Error>> refusals = Atom(Seq<Error>());
+        s_refusals.Value = refusals;
+        bool stepped = step();
+        s_refusals.Value = null;
+        return Fault.Unless(doc.IsLive, RhinoReason.Unfinished, doc.RuntimeSerialNumber).Bind(_ => {
+            Fin<Option<Unit>> ended = Conversions.Present(doc.CurrentUndoRecordSerialNumber)
+                .Traverse(open => Fault.Unless(doc.EndUndoRecord(open), RhinoReason.Declined, open)).As();
+            doc.UndoRecordingEnabled = enabled;
+            return ended.Bind(_ => refusals.Value.IsEmpty
+                ? Fault.Unless(stepped, RhinoReason.Declined, subject, index)
+                : Fault.Of(RhinoReason.Failed, subject, index, Error.Many(refusals.Value)));
+        });
+    }
 
     // --- [PURGES]
 
-    public static unsafe IO<(int Removed, Option<nuint> Remaining)> Purge(RhinoDoc doc, UndoPurge purge)
-        => (purge switch {
-            UndoPurge.Records records => Cleared(() => doc.GetUndoRecords().Length, () => records.Before.Match(
-                Some: serial => { doc.ClearUndoRecords(serial, records.PurgeDeletedObjects); },
-                None: () => { doc.ClearUndoRecords(records.PurgeDeletedObjects); })),
-            UndoPurge.Redo => Cleared(() => doc.GetRedoRecords().Length, doc.ClearRedoRecords),
-            UndoPurge.Memory memory => IO.lift(() => Native.Value<rhino_undo_result>(doc.RuntimeSerialNumber, result =>
-                    DocumentNative.rhino_undo_cull(doc.RuntimeSerialNumber, memory.Kept, memory.Budget, result)))
-                .Map(static result => (result.records_removed, Some(result.remaining_bytes))),
-        }).OnMainThread;
+    public static unsafe IO<int> Purge(RhinoDoc doc, UndoPurge purge) {
+        return (from removed in IO.lift(() => {
+            int before = Count();
+            Fin<Unit> purged = purge switch {
+                UndoPurge.Records records => fun(() => doc.ClearUndoRecords(records.PurgeDeletedObjects))(),
+                UndoPurge.Through through => fun(() => doc.ClearUndoRecords(through.Newest.SerialNumber, through.PurgeDeletedObjects))(),
+                UndoPurge.Redo => fun(doc.ClearRedoRecords)(),
+                UndoPurge.Memory memory => Native.Value<rhino_undo_result>(doc.RuntimeSerialNumber, result =>
+                    DocumentNative.rhino_undo_cull(doc.RuntimeSerialNumber, memory.Kept, memory.Budget, result)).Map(static _ => unit),
+            };
+            return purged.Map(_ => before - Count());
+        })
+                from settled in Settled(doc)
+                select removed).OnMainThread;
 
-    private static IO<(int Removed, Option<nuint> Remaining)> Cleared(Func<int> count, Action clear)
-        => IO.lift(() => {
-            int prior = count();
-            clear();
-            return (prior - count(), Option<nuint>.None);
-        });
+        int Count() => doc.GetUndoRecords().Length + doc.GetRedoRecords().Length;
+    }
+
+    private static IO<Unit> Settled(RhinoDoc doc)
+        => IO.lift(() => Journals(doc)).Bind(static journals => Calls.Each(journals.Map(static journal => journal.Release)))
+            .Bind(_ => s_changed.SwapIO(_ => doc.RuntimeSerialNumber)).Map(unit);
 
     // --- [REGISTRATION]
 
-    public static IO<Unit> Register(RhinoDoc doc, string description, IO<Unit> undo, IO<Unit> redo)
-        => RegisterCore(doc, description, _ => undo, _ => redo, UndoReplayMode.Immediate, None, None);
-
     public static IO<Unit> Register(
-        RhinoDoc doc, string description, Func<UndoContext, IO<Unit>> undo, Func<UndoContext, IO<Unit>> redo,
-        UndoReplayMode mode = UndoReplayMode.Immediate, Option<IDisposable> payload = default)
-        => RegisterCore(doc, description, undo, redo, mode, payload, None);
+        RhinoDoc doc, string description, IO<Unit> undo, IO<Unit> redo, Delivery delivery = Delivery.Raised, Option<IDisposable> payload = default)
+        => Commits.Commit(doc, description, Registered(doc, description, undo, redo, delivery, payload), new Redraw.Silent());
 
-    private static IO<Unit> RegisterCore(
-        RhinoDoc doc, string description, Func<UndoContext, IO<Unit>> undo, Func<UndoContext, IO<Unit>> redo,
-        UndoReplayMode mode, Option<IDisposable> payload, Option<uint> previousSerial)
-        => Calls.Accepted(() => {
-            bool added = doc.AddCustomUndoEvent(description, (_, args) => {
-                UndoContext context = new(args.CreatedByRedo, args.UndoSerialNumber, args.Tag);
-                Optional(args.Document).Iter(target => {
-                    uint docSerial = target.RuntimeSerialNumber;
-                    IO<Unit> reRegister = RegisterCore(target, description, redo, undo, mode, payload, Some(args.UndoSerialNumber));
-                    _ = mode switch {
-                        UndoReplayMode.Immediate => ignore(Session.Run(undo(context), nameof(Register))).Return(ignore(Session.Run(reRegister, nameof(Register)))),
-                        UndoReplayMode.Deferred => ignore(Session.Run(reRegister, nameof(Register))).Return(ignore(Session.Run(
-                            MainLoop.Post(when(IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(docSerial) is not null), undo(context)).As().OnMainThread),
-                            nameof(Register)))),
-                    };
-                });
-            });
-            if (added) {
-                uint docSerial = doc.RuntimeSerialNumber;
-                uint recordSerial = doc.CurrentUndoRecordSerialNumber is not 0u
-                    ? doc.CurrentUndoRecordSerialNumber
-                    : previousSerial.IfNone(() => doc.GetUndoRecords() is [var top, ..] ? top.SerialNumber : 0u);
-                payload.Iter(held => UndoPayloadRegistry.s_shared.Hold(docSerial, previousSerial, recordSerial, held));
-            }
-
-            return added;
-        }).OnMainThread;
-
-    public static IO<Unit> Write<T>(RhinoDoc doc, string description, IO<T> read, Func<T, IO<Unit>> write, T next)
+    public static IO<Unit> Write<T>(RhinoDoc doc, string description, IO<T> read, Func<T, IO<Unit>> write, T next, Delivery delivery = Delivery.Raised)
         => Commits.Commit(doc, description,
-            from prior in read
-            let forward = write(next)
-            from registered in when(IO.lift(() => doc.UndoRecordingEnabled), Register(doc, description, write(prior), forward)).As()
-            from written in EditTransaction.Recorded(forward, _ => write(prior))
-            select written, new Redraw.Silent());
+            read.Bind(prior => Registered(doc, description, write(prior), write(next), delivery, None) >> write(next)), new Redraw.Silent());
+
+    private static IO<Unit> Registered(RhinoDoc doc, string description, IO<Unit> undo, IO<Unit> redo, Delivery delivery, Option<IDisposable> payload) {
+        return from owner in Session.Owner
+               let held = new CustomEvent(owner, description, delivery, payload)
+               from record in EditTransaction.Recorded(IO.lift(() => Entered(held)), _ => Withdrawn(held))
+               from kept in payload.Traverse(owned => record.IsSome
+                   ? ReplayJournal.Of(doc, owner).Bind(journal => journal.Hold(held))
+                   : Scopes.Acquired(IO.pure(owned)).Map(unit)).As()
+               select unit;
+
+        Fin<Option<uint>> Entered(CustomEvent held)
+            => Conversions.Present(doc.CurrentUndoRecordSerialNumber)
+                .Traverse(_ => Placed(doc, held, undo, redo).ToFin(Fault.Of(RhinoReason.Declined, description))).As();
+
+        IO<Unit> Withdrawn(CustomEvent held) => undo.Ensuring(held.Record.SwapIO(static _ => None).Bind(_ => Settled(doc)));
+    }
+
+    private static Option<uint> Placed(RhinoDoc doc, CustomEvent held, IO<Unit> replay, IO<Unit> inverse) {
+        Option<uint> record = Conversions.Present(doc.AddCustomUndoEvent(held.Description, Replayed), doc.CurrentUndoRecordSerialNumber);
+        return held.Record.Swap(_ => record);
+
+        void Replayed(object? sender, CustomUndoEventArgs args)
+            => _ = Conversions.Present(held.Stands(args.UndoSerialNumber), held).Iter(standing => {
+                IO<Unit> delivered = standing.Delivery is Delivery.Raised
+                    ? replay
+                    : ReplayJournal.Of(doc, standing.Owner).Bind(journal => journal.Enqueue(standing, replay));
+                _ = Session.RunIn(standing.Owner, delivered, nameof(Register)).IfFail(static error => ignore(s_refusals.Value?.Swap(refusals => refusals.Add(error))));
+                _ = Placed(doc, standing, inverse, replay);
+            });
+    }
 }

@@ -46,7 +46,7 @@ public static class Commits {
             .Bind(name => Commit(doc, name, edit, redraw || Some<Redraw>(new Redraw.Silent())));
 
     public static IO<Committed<T>> Record<T>(RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default, bool echo = false)
-        => IO.lift(() => (doc.UndoRecordingEnabled, doc.UndoRecordingIsActive)).Bind(state => state switch {
+        => IO.lift(() => (doc.UndoRecordingEnabled && !UndoRecords.Replays(doc), doc.UndoRecordingIsActive)).Bind(state => state switch {
             (false, _) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), EditTransaction.Joined(doc, edit))
                 .Map(static value => new Committed<T>(value, new Recording.Unrecorded())),
             (true, true) => redraw.Fold(EditTransaction.Joined(doc, edit), (body, policy) => Drawn(doc, policy, body))

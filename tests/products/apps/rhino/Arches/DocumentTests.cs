@@ -196,12 +196,12 @@ public sealed class DocumentTests(Fixtures fixtures) {
                 Assert.Equal(prior, records.Skip(1).Select(static record => record.SerialNumber));
                 return (records[0].Description, History: RhinoApp.CommandHistoryWindowText[history..]);
             })
-            from undone in UndoRecords.Undo(doc)
+            from undone in UndoRecords.Move(doc, -1)
             from restored in IO.lift(() => {
                 Assert.Equal(4d * double.Sqrt(0.55) * metre, Extent(doc, first).Y, doc.ModelAbsoluteTolerance);
                 Assert.Equal(5d * double.Sqrt(3d) / 6d * metre, Extent(doc, second).Y, doc.ModelAbsoluteTolerance);
             })
-            from redone in UndoRecords.Redo(doc)
+            from redone in UndoRecords.Move(doc, 1)
             from restoredFirst in IO.lift(ArchObjects.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(first), exactMatch: false)))
             from restoredSecond in IO.lift(ArchObjects.Definition.State(Assert.IsType<RhinoObject>(doc.Objects.FindId(second), exactMatch: false)))
             from replayed in IO.lift(() => {

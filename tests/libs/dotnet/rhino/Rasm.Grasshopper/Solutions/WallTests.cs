@@ -101,7 +101,7 @@ public sealed class WallTests(Fixtures fixtures) {
             from slid in IO.lift(() => graph.Component.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList([0.2, 0.6]))
             from second in Baked(graph, model, process)
             let worn = Looks(model, second.Objects)
-            from undone in UndoRecords.Undo(model)
+            from undone in UndoRecords.Move(model, -1)
             from observed in IO.lift(() => {
                 Assert.Equal(first.Objects, second.Objects);
                 Assert.Equal([first.Objects[1]], second.Changed);
