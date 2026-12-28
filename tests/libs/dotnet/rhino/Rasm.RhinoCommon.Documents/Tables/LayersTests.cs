@@ -117,6 +117,25 @@ public sealed class LayersTests {
                     .Map(layer => (layer.Id, layer.FullPath, layer.Index == held.Layers.CurrentLayerIndex)).Strict();
         }));
 
+    [Fact]
+    public async Task ARefusedEditThatDeletedTheCurrentLayerMakesItCurrentAgain()
+        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from earlier in Layers.Table.Put(doc, "Earlier", [])
+            from current in Layers.Table.MakeCurrent(doc, earlier.Id)
+            let id = earlier.Id
+            from refused in Commits.Commit(doc, "Replace the current layer",
+                from later in Layers.Table.Put(doc, "Later", [])
+                from moved in Layers.Table.MakeCurrent(doc, later.Id)
+                from removed in Layers.Table.Remove(doc, id, Prune.Delete)
+                from failed in IO.fail<Unit>(Errors.Closed)
+                select failed).Try().Run().As()
+            from observed in IO.lift(() => {
+                Assert.True(refused.IsFail);
+                Assert.Equal((id, false), (doc.Layers.CurrentLayer.Id, doc.Layers.CurrentLayer.IsDeleted));
+                Assert.DoesNotContain(doc.Layers, static layer => !layer.IsDeleted && layer.Name is "Later");
+            })
+            select unit));
+
     // --- [MERGES]
 
     [Theory]

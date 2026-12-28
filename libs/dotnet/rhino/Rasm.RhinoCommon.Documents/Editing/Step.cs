@@ -86,12 +86,6 @@ public static unsafe class Step {
         Func<T, TValue> read, Action<T, TValue> write, TValue value, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
         => Write<T>(target => IO.lift(() => write(target, value)), expression) with { Holds = Some<Func<T, bool>>(target => Conversions.Same(read(target), value)) };
 
-    public static Step<T> Set<T, TValue>(
-        Func<T, TValue> read, Action<T, TValue> write, Fin<TValue> value, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
-        => value.Match(
-            Succ: valid => Set(read, write, valid, expression),
-            Fail: error => Write<T>(_ => IO.fail<Unit>(error), expression));
-
     public static Step<T> Write<T>(Func<T, IO<Unit>> write, [CallerArgumentExpression(nameof(write))] string expression = "") where T : class
         => Then<T>(target => write(target).Map(_ => target), expression);
 

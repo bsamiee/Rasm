@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Collections.Specialized;
-using System.Reflection;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -20,11 +19,7 @@ public abstract class Table<T> where T : ModelComponent {
     private readonly Lazy<Seq<(Func<T, object?> Read, Func<T, Step<T>> Take)>> _settings;
 
     protected Table()
-        => _settings = new(() => (toSeq(typeof(T).GetProperties(BindingFlags.Public | BindingFlags.Instance))
-            .Filter(static property => property is { GetMethod.IsPublic: true, SetMethod.IsPublic: true } && !property.IsDefined(typeof(ObsoleteAttribute), inherit: false)
-                && (property.PropertyType.IsValueType || property.PropertyType == typeof(string) || property.PropertyType == typeof(Font))
-                && (property.Name is nameof(ModelComponent.Name) || typeof(ModelComponent).GetProperty(property.Name) is null))
-            .Map(static property => (
+        => _settings = new(() => (ComponentContent.Settings(typeof(T)).Map(static property => (
                 Read: new Func<T, object?>(property.GetValue),
                 Take: new Func<T, Step<T>>(prior => Step.Write<T>(row => IO.lift(() => property.SetValue(row, property.GetValue(prior))), property.Name))))
             + Contents).Strict());
