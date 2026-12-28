@@ -29,5 +29,12 @@ public sealed record DepthRange(UnitsNet.Length Zero, UnitsNet.Length One) {
         return new() { scale = (float)(last - first), offset = (float)first, empty = zero > one ? 0f : 1f, reciprocal = even ? 0u : 1u };
     }
 
+    [Description("Distance along the view that a number of the depth plane stands for, none where nothing stands, as to focus on the place a person picks")]
+    public Option<UnitsNet.Length> At(float stored, LensProjection lens) {
+        shading_camera_depth coding = Parameters(lens);
+        double line = (double)coding.scale * stored + coding.offset;
+        return stored != coding.empty && line > 0d ? Some(Meters(coding.reciprocal is 0u ? line : 1d / line)) : None;
+    }
+
     private static UnitsNet.Length Meters(double distance) => UnitsNet.Length.FromMeters(distance);
 }
