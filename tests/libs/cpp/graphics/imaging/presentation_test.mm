@@ -127,7 +127,7 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
             .world_to_clip = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, -0.25F, 0}, {0, 0, 0, 1}}},
             .camera =
                 {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
-                    .lens = {.kind = shading_camera_projection_orthographic, .width = width, .height = height, .center = {}, .size = {2, 2}, .distortion = {}, .sweep = 0, .panini = {}}},
+                    .lens = {.kind = shading_camera_projection_orthographic, .width = width, .height = height, .size = {2, 2}}},
             .sheet_depth = sheet,
             .silhouette_threshold = maximum_jump,
             .columns = columns,
