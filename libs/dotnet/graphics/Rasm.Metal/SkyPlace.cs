@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using NodaTime;
-using Rasm.Imaging.Cameras;
-using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
@@ -51,26 +49,6 @@ public sealed record SkyPlace(
                     Body = new SkyBody { AngularRadius = Angle.FromRadians(body.angular_radius), Light = body.light, Limb = body.limb },
                     Lit = body.lit == Vector3.Zero ? None : Some(Atmospheres.Level(body.lit)), North = Atmospheres.Level(body.north),
                 };
-        }
-    }
-}
-
-[Description("A sun or moon as a lamp so far away that its light comes from one direction")]
-public sealed record SkyLamp(
-    [property: Description("Direction toward it in the world")] Vector3 Direction, Angle Radius,
-    [property: Description("Light of its face in the values of the picture, linear Rec.709")] Vector3 Radiance);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class SkyLamps {
-    extension(Sky sky) {
-        [Description("The suns and moons as they light a place in the world, after the air and before any cloud. Dark once they have set. A panorama without discs lights the same scene beside them")]
-        public unsafe Seq<SkyLamp> Lamps(Vector3 place = default) {
-            effect_sky_scene seen = Atmospheres.Lit(sky, new Camera(Matrix4x4.CreateTranslation(place), new Projection.Equirectangular(PixelExtent.Reference), None));
-            metal_light[] lights = new metal_light[sky.Lights.Count];
-            fixed (metal_light* first = lights)
-                return toSeq(lights).Take((int)NativeMethods.effect_sky_lights_read(&seen, first))
-                    .Map(static light => new SkyLamp(Atmospheres.Level(light.center), Angle.FromRadians(light.angular_radius), light.radiance)).Strict();
         }
     }
 }

@@ -274,10 +274,12 @@ public closed record ProceduralField {
         ShapeStyle Style, DistanceField Field, PointScatter Elements, float Radius, float Turn, float SizeSpread, float Thinness, float Band, HashSeed Seed,
         ColorEncoding Encoding) : ProceduralField;
 
-    public sealed record Bolt(
-        Matrix3x2 Frame, float Length, float Thickness, float Displacement, float Reach, Angle BranchAngle, float Taper, float Clock, int Depth, int Branches, HashSeed Seed,
-        float Roughness, float Chance, float GlowReach, Option<float> Glow) : ProceduralField {
-        public const int Levels = (int)Bolt_limit.levels;
+    [Description("A bolt through places before a camera, over the scene where one is given. Linear Rec.709")]
+    public sealed record Bolt(Lightning Settings, Camera Camera, Seq<Vector3> Places) : ProceduralField {
+        [Description("Seconds since this flash began")] public double Elapsed { get; init; }
+        public HashSeed Seed { get; init; }
+        public Option<Picture> Scene { get; init; }
+        public Option<Picture> Depth { get; init; }
     }
 
     // --- [VIDEO]

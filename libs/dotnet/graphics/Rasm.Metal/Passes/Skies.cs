@@ -273,3 +273,24 @@ internal static class Starfields {
             response = new() { blend = field_blend.linear },
         }, knots);
 }
+
+internal static class Bolts {
+    internal static Work Encode(ProceduralField.Bolt bolt, PixelExtent extent)
+        => Work.Draw((bolt, extent), extent, static (scope, held, destination) =>
+            from scene in held.bolt.Scene.Traverse(scope.Image).As()
+            from depth in held.bolt.Depth.Traverse(scope.Image).As()
+            from drawn in scope.Record(nameof(NativeMethods.effect_lightning_plan), pins => Stated(held.bolt, pins), held.extent, ((uint)effect_lightning_role.picture, destination), [
+                ((uint)effect_lightning_role.scene, scene), ((uint)effect_lightning_role.depth, depth),
+            ])
+            select drawn);
+
+    internal static unsafe effect_lightning Stated(ProceduralField.Bolt bolt, PinnedMemory pins) {
+        Lightning lightning = bolt.Settings;
+        return new() {
+            way = pins.Of<field_branch_station>(bolt.Places.Map(static (place, before) => new field_branch_station { position = place, parent = (uint)before }).ToArray()), way_count = (nuint)bolt.Places.Count,
+            channel = lightning.Channel.Parameters(bends_seed: bolt.Seed.Parameters()), flash = lightning.Flash.Parameters(), gas = lightning.Gas.Parameters(working: Gamut.StandardRgb),
+            light = float.Exp2(lightning.Radiance), glow = lightning.Glow.Map(float.Exp2).IfNone(0f), air = (float)lightning.Air.Meters, brightening = lightning.SceneFlash,
+            seconds = (float)bolt.Elapsed, shutter = (float)lightning.Shutter.TotalSeconds, view = bolt.Camera.Metric(),
+        };
+    }
+}

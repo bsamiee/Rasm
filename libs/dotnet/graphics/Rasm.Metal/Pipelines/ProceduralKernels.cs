@@ -207,12 +207,7 @@ internal static class ProceduralKernels {
                         radius = copies.Radius, turn = copies.Turn, size_spread = copies.SizeSpread, thinness = copies.Thinness,
                         style = copies.Style.Parameters(Matrix3x2.Identity, copies.Seed, copies.Band),
                     }), [ColorKernels.Table(copies.Encoding, copies.Style.Outline.Cons(copies.Style.Fill.ToSeq()))]),
-            ProceduralField.Bolt bolt =>
-                from paths in PixelExtent.Validated((1 << ProceduralField.Bolt.Levels) + 1, int.CreateSaturating(1L + bolt.Branches))
-                select (Work)Dispatch(new Bolt_field {
-                    frame = bolt.Frame, gain = Gain(bolt.Glow),
-                    reach = bolt.GlowReach,
-                }, [PixelKernel.Of(bolt.Parameters()).Drawn(paths)]),
+            ProceduralField.Bolt bolt => Bolts.Encode(bolt, generated.Extent),
             ProceduralField.DamagedSignal signal => new Work.Kernel(
                 KernelRecord.Of(bind => signal.Parameters(Scattering(signal.Blocks, plane => bind(plane)))).Called(ShaderFunction.ImagingGlitch), [signal.Codes, .. signal.Motion.Map(static motion => motion.Vectors).ToSeq()]),
             PlayedVideo video => Videos.Played(video, generated.Extent),

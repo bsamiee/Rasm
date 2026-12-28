@@ -338,9 +338,6 @@ public static partial class ShaderTypes {
     [UserMapping(Default = false)]
     private static uint UnsignedCount(int value) => uint.CreateSaturating(value);
 
-    [MapProperty(nameof(ProceduralField.Bolt.BranchAngle), nameof(Bolt_path.spread))]
-    internal static partial Bolt_path Parameters(this ProceduralField.Bolt source);
-
     internal static Glitch Parameters(this ProceduralField.DamagedSignal source, metal_scatter_parameters blocks)
         => new() {
             blocks = blocks, shift = source.Shift, freeze = source.Freeze, heading = source.Heading, split = source.Split, lean = source.Lean, follow = source.Follow,
