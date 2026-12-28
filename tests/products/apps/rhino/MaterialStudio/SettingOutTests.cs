@@ -20,9 +20,8 @@ public sealed class SettingOutTests(Fixtures fixtures) {
 
     private static readonly LaidBond s_bond = new(Repeat, (240d, 65d), Vector2d.Zero, (10d, 10d), 10);
 
-    private static MaterialFinish Running => new((from plain in MaterialDesign.Of("wall", new material_units { size = new(0.24f, 0.065f), joint = new(0.01f, 0.01f) })
-                                                  from laid in plain.Edit(plain.Part("wall", static (ref material_units units) => ref units.bond).Set(new MaterialPreset<material_bond>("running")))
-                                                  select laid).ThrowIfFail()) { Placed = Some(UnitsNet.Length.FromMillimeters(Repeat)) };
+    private static MaterialFinish Running => new(MaterialDesign.Of("wall", MaterialPresets.material_units_brick)
+        .Bind(static brick => UnitLayout.Of(brick)[0].Length.Member.Written(brick, 0.24d)).ThrowIfFail()) { Placed = Some(UnitsNet.Length.FromMillimeters(Repeat)) };
 
     private static Seq<Point2d> Rectangle(double left, double foot, double right, double top) => [new(left, foot), new(right, foot), new(right, top), new(left, top)];
 

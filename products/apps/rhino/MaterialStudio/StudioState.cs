@@ -44,6 +44,7 @@ internal sealed record SelectedSurface(
     SurfaceTarget Target, HashMap<ComponentIndex, Guid> Materials, BoundingBox Bounds, Guid Layer, string LayerName, Option<string> Block) {
     internal Option<Guid> Material => Materials.Find(Target.Face);
     internal bool IsFormed { get; private init; }
+    internal uint Revision { get; private init; }
 
     internal static IO<SelectedSurface> Read(RhinoDoc doc, SurfaceTarget target)
         => (from materials in target.Materials(doc)
@@ -55,7 +56,7 @@ internal sealed record SelectedSurface(
                 .Filter(static box => box.IsValid).IfNone(whole)
             let formed = toHashMap(toSeq(materials.AsIterable()).Choose(row => Optional(doc.RenderMaterials.Find(row.Value) as FormedMaterial).Map(held => (row.Key, held))))
             select new SelectedSurface(target, materials.Map((face, id) => formed.Find(face).Bind(static held => held.Source).Map(static design => design.Id).IfNone(id)), bounds, layer.Id, layer.Name,
-                Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face) }).Bracket();
+                Optional(owner as InstanceObject).Map(static instance => instance.InstanceDefinition.Name)) { IsFormed = formed.ContainsKey(target.Face), Revision = owner.RuntimeSerialNumber }).Bracket();
 }
 
 internal closed record Subject {
@@ -84,10 +85,13 @@ internal sealed record Workbench {
     public Option<WallMeasure> Colored { get; init; }
     public Repairing Repair { get; init; } = new();
     public HashSet<Key> Locked { get; init; } = [];
+    public Option<LotColors> Colors { get; init; }
+    public Option<WallOrder> Order { get; init; }
+    public PackOrder Packs { get; init; } = new();
     public DeliverySettings Delivery { get; init; } = new();
     internal int Revision { get; init; }
 
-    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None, Repair = Repair with { Chosen = None } };
+    internal Workbench With(Subject subject) => this with { Subject = subject, Rival = None, ShowsRival = false, Beside = None, Split = None, Tried = None, Hovered = None, Original = false, Pointed = None, Colors = None, Repair = Repair with { Chosen = None } };
 }
 
 internal sealed record Candidate(Option<MaterialEntry> Entry, Option<MaterialAppearance> Appearance, Option<string> Name) {
