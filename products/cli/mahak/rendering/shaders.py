@@ -1,10 +1,12 @@
 """Shader source of one revision, resolved into the files a worker compiles to form a design."""
 
-from collections.abc import Generator, Iterator, Mapping, Sequence
+from collections import ChainMap
+from collections.abc import Container, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
+from difflib import get_close_matches
 from functools import cached_property, partial
 import io
-from itertools import chain, groupby, starmap
+from itertools import chain
 from pathlib import Path
 import re
 import shutil
@@ -34,6 +36,18 @@ SYSTEMS: Final = ("darwin", "linux", "windows")
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
+class Finished(msgspec.Struct, frozen=True):
+    """A finished material: its stages from the first one laid, the meters it shows itself over and the words people have for it."""
+
+    stages: tuple[Mapping[str, object], ...]
+    width: float | None = None
+    synonyms: tuple[str, ...] = ()
+
+
+class _Shipped(msgspec.Struct, frozen=True):
+    chains: Mapping[str, Finished]
+
+
 class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """The shader source of one revision, or of a folder as it stood when the run began, under an include root of its own."""
 
@@ -54,7 +68,18 @@ class Shaders(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def units(self) -> Mapping[Path, frozenset[str]]:
         """Source files containing the pointwise stages of this snapshot."""
-        return {file: frozenset(re.findall(r"MATERIAL_\w*(?:STAGE|JOIN)\((\w+)\)", file.read_text())) for file in sorted(self.materials.rglob("*.metal"))}
+        return {file: frozenset(re.findall(r"MATERIAL_\w*(?:STAGE|JOIN|LOSS)\((\w+)", file.read_text())) for file in sorted(self.materials.rglob("*.metal"))}
+
+    @cached_property
+    def losses(self) -> frozenset[str]:
+        """Stages that take matter off before they change what is left."""
+        return frozenset(stage for file in self.units for stage in re.findall(r"MATERIAL_LOSS\((\w+)", file.read_text()))
+
+    @cached_property
+    def finished(self) -> Mapping[str, Finished]:
+        """Finished materials the library ships by name."""
+        documents = (msgspec.json.decode(file.read_bytes(), type=_Shipped) for file in sorted(self.materials.rglob("chains.json")))
+        return {name: held for document in documents for name, held in document.chains.items()}
 
     @cached_property
     def channels(self) -> Outcome[bytes]:
@@ -116,15 +141,16 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
     listed = source.units
     stages = design.document.stages
     try:
-        records, text = chained(stages)
+        own = {name: msgspec.convert(held if isinstance(held, Mapping) else {"stages": held}, Finished) for name, held in design.document.chains.items()}
+        records, text = chained(stages, {**source.finished, **own}, source.losses)
     except (KeyError, ValueError, msgspec.ValidationError) as error:
         return Error(Fault.of(Reason.INVALID, "pointwise material design", error))
     strangers = records.keys() - frozenset[str]().union(*listed.values())
     match records:
         case {"material_weathering": _}:
             return Error(Fault.of(Reason.OUTSIDE, "a design drawn on a processor", "weathering, which reads neighboring texels", member="pointwise stages"))
-        case _ if design.document.fields:
-            return Error(Fault.of(Reason.OUTSIDE, "a design drawn on a processor", "fields", member="stages alone"))
+        case _ if design.document.fields or design.document.variants:
+            return Error(Fault.of(Reason.OUTSIDE, "a design drawn on a processor", "fields" if design.document.fields else "variants", member="stages and chains alone"))
         case _ if strangers:
             return Error(Fault.of(Reason.ABSENT, "the material library", member=f"stage {', '.join(sorted(strangers))}"))
         case _:
@@ -151,47 +177,58 @@ def designed(design: Design, source: Shaders, subject: str, /) -> Outcome[Drawin
         return source.run("bash", source.lister, own / "presets.h", ".", *units, own / "design.h").bind(lowered).bind(lambda held: source.channels.map(partial(drawing, held)))
 
 
-def chained(stages: Sequence[Mapping[str, object]], /) -> tuple[Mapping[str, Mapping[str, object]], str]:
+def chained(stages: Sequence[Mapping[str, object]], finished: Mapping[str, Finished], losses: Container[str], /) -> tuple[Mapping[str, Mapping[str, object]], str]:
     """Writes a chain of stages by the grammar of preset documents.
 
     Each of `on` and `with` can refer to an earlier result or contain its own chain.
-    Without `on`, a stage starts from the preceding result in the same chain.
+    Without `on`, a stage starts from the preceding result in the same chain. A `chain` stands for the stages of a
+    finished material, whose names stay its own. Steps that name what nothing holds, or state what a processor does
+    not form, raise a `ValueError` or `KeyError`.
+
+    Args:
+        stages: Steps from the first one laid.
+        finished: Materials a step can name.
+        losses: Stages that take matter off before they change what is left.
 
     Returns:
         Values of each record by its name, and the function that forms a surface through them.
     """
+    lines, records = list[str](), dict[str, dict[str, Mapping[str, object]]]()
 
-    def placed(steps: Sequence[Mapping[str, object]], prefix: str, /) -> Iterator[tuple[str, str, Mapping[str, object]]]:
-        def branch(nth: int, step: Mapping[str, object], /) -> Iterator[tuple[str, str, Mapping[str, object]]]:
-            own = f"{prefix}{nth}"
-            yield from (row for key in ("on", "with") if isinstance(nested := step.get(key), list | tuple) for row in placed(msgspec.convert(nested, tuple[dict[str, object], ...]), f"{own}_{key}_"))
-            yield own, f"at{prefix}{nth - 1}" if nth else "held", step
+    def laid(steps: Sequence[Mapping[str, object]], prefix: str, start: str, names: ChainMap[str, str], within: tuple[str, ...], /) -> str:
+        """Lays steps one on the other and returns the surface they end in."""
+        for nth, step in enumerate(steps):
+            start = surface(f"{prefix}{nth}", step, start, names, within)
+            names.update({str(step["name"]): start} if "name" in step else {})
+        return start
 
-        return chain.from_iterable(starmap(branch, enumerate(steps)))
-
-    steps = tuple(placed(stages, ""))
-    names = {str(step["name"]): f"at{own}" for own, _, step in steps if "name" in step}
-
-    def line(own: str, before: str, step: Mapping[str, object], /) -> str:
-        def surface(key: str, default: str, /) -> str:
+    def surface(own: str, step: Mapping[str, object], before: str, names: ChainMap[str, str], within: tuple[str, ...], /) -> str:
+        def given(key: str, default: str, /) -> str:
             match step.get(key):
-                case [_, *_] as nested:
-                    return f"at{own}_{key}_{len(nested) - 1}"
-                case []:
-                    return "held" if key == "on" else ""
-                case str(name):
-                    return names[name]
                 case None:
                     return default
-                case _:
-                    raise ValueError(f"{key} takes a named stage or a chain of stages")
+                case str(name):
+                    return names[name]
+                case nested:
+                    held = msgspec.convert([nested] if isinstance(nested, Mapping) else nested, tuple[dict[str, object], ...])
+                    return laid(held, f"{own}_{key}_", "held", names, within)
 
-        record = f"{step['stage']}_drawn{own}"
-        start, other = surface("on", before), surface("with", "")
-        joined = f"{record}({start}, {other}, Dual<2>({record}.share))" if other else f"{start} >> {record}"
-        return f"    const Surface_state at{own} = {joined};\n"
+        start, stated = given("on", before), {key: value for key, value in step.items() if key not in {"stage", "chain", "name", "on", "with"}}
+        match step:
+            case {"chain": str(name)} if name in within or name not in finished:
+                raise ValueError(f"{name} holds itself" if name in within else f"no finished material is {name}. Nearest: {', '.join(get_close_matches(name, finished, n=5, cutoff=0.0))}")
+            case {"chain": str(name)} if stated:
+                raise ValueError(f"{name} is laid as it is on a processor, without {', '.join(stated)}")
+            case {"chain": str(name)}:
+                return laid(finished[name].stages, f"{own}_chain_", start, names.new_child(), (*within, name))
+            case {"stage": str(stage)}:
+                records.setdefault(stage, {})[f"drawn{own}"] = stated
+                record, other = f"{stage}_drawn{own}", given("with", "")
+                joined = f"{record}({start}, {other}, Dual<2>({record}.share))" if other else f"worn_by({start}, {record})" if stage in losses else f"{start} >> {record}"
+                lines.append(f"    const Surface_state at{own} = {joined};\n")
+                return f"at{own}"
+            case _:
+                raise ValueError(f"a step names neither a stage nor a chain: {', '.join(step)}")
 
-    values = ((str(step["stage"]), f"drawn{own}", {key: value for key, value in step.items() if key not in {"stage", "name", "on", "with"}}) for own, _, step in steps)
-    records = {record: {name: node for _, name, node in group} for record, group in groupby(sorted(values, key=lambda row: row[0]), key=lambda row: row[0])}
-    result = f"at{len(stages) - 1}" if stages else "held"
-    return records, f"static auto formed(const Surface_state held) -> Surface_state {{\n{''.join(starmap(line, steps))}    return {result};\n}}\n"
+    result = laid(stages, "", "held", ChainMap[str, str](), ())
+    return records, f"static auto formed(const Surface_state held) -> Surface_state {{\n{''.join(lines)}    return {result};\n}}\n"
