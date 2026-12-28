@@ -27,6 +27,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 PRESET float effect_layer_farthest_exit = 4.0F;
+PRESET float effect_layer_face_spread = 0.85440037F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -85,8 +86,8 @@ static inline metal_surface_properties effect_layer_material(const metal_surface
     return placed;
 }
 
-static inline float effect_layer_roughness(const float radius, const float distance, const float index, const bool both_faces) {
-    const float reach = distance * (index - 1.0F) * (both_faces ? 1.2083046F : 0.85440037F);
+static inline float effect_layer_roughness(const float radius, const float distance, const float index, const float faces) {
+    const float reach = effect_layer_face_spread * distance * (index - 1.0F) * sqrtf(faces);
     const float alpha = reach > 0.0F ? 0.5F * radius / reach : 0.0F;
     return sqrtf(alpha < 1.0F ? alpha : 1.0F);
 }
@@ -103,13 +104,12 @@ static inline float effect_layer_body_reach(const effect_layer_body* const body)
     const float figures = effect_layer_face_height(body->front) + effect_layer_face_height(body->back);
     const float depth = backing->thickness + fabsf(body->outline.dome) + fmaxf(-body->outline.rise, 0.0F) + figures;
     const float way = depth / index + backing->distance;
-    const bool bends = body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F;
-    const float shift = bends ? depth * sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
+    const float shift = body->outline.rise != 0.0F || body->outline.dome != 0.0F || figures > 0.0F ? depth * sqrtf(index * index - 1.0F) + effect_layer_farthest_exit * backing->distance : 0.0F;
     const float front = material->roughness * material->roughness;
     const float back = backing->roughness * backing->roughness;
-    const float rough = 0.85440037F * (index - 1.0F) * sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);
-    const bool spreads = material->haze.w + material->subsurface.w + material->scattering.x + material->scattering.y + material->scattering.z > 0.0F;
-    const float passed = effect_layer_body_passes(body) ? shift + 3.0F * fmaxf(rough, spreads ? 0.70710678F * way : 0.0F) : 0.0F;
+    const float rough = effect_layer_face_spread * (index - 1.0F) * sqrtf(front * front * way * way + back * back * backing->distance * backing->distance);
+    const float clouded = material->haze.w + material->subsurface.w + material->scattering.x + material->scattering.y + material->scattering.z;
+    const float passed = effect_layer_body_passes(body) ? shift + 3.0F * fmaxf(rough, clouded > 0.0F ? 0.70710678F * way : 0.0F) : 0.0F;
     const float beside = body->light.surroundings.x > 0.0F ? body->light.surroundings.y * (1.0F + 4.2426407F * front) : 0.0F;
     return fmaxf(fmaxf(passed, beside), fmaxf(body->front.relief.softness, body->back.relief.softness));
 }
