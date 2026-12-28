@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Metal/MTLBuffer.h>
 #include <Metal/MTLTexture.h>
 #include <objc/NSObjCRuntime.h>
 #include <objc/objc.h>
@@ -126,6 +127,14 @@ auto shows(const Library& library, const Node& node) -> std::expected<void, sche
 auto states(const Library& library, const Node& node) -> std::expected<void, scheduling::Failure>;
 
 auto uploaded(const scheduling::Memory& memory, const Record_bytes& record) -> std::expected<id<MTLBuffer>, scheduling::Failure>;
+
+struct Question {
+    std::string kernel;
+    Record_bytes record;
+    Address at;
+};
+
+auto asked(const Library& library, std::span<const Question> questions, std::size_t size) -> std::expected<id<MTLBuffer> _Nullable, scheduling::Failure>;
 
 auto spans_of(const Library& library, std::span<const Node> nodes) -> std::expected<std::vector<float>, scheduling::Failure>;
 

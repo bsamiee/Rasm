@@ -101,48 +101,47 @@ auto compile_program(const Library& library, Built made, id<NSObject> _Nullable 
         .and_then(compiled);
 }
 
-auto spans_of(const Library& library, std::span<const Node> nodes) -> std::expected<std::vector<float>, Failure> {
-    struct Stated {
-        std::size_t node;
-        Part part;
-    };
-
+auto asked(const Library& library, std::span<const Question> questions, std::size_t size) -> std::expected<id<MTLBuffer> _Nullable, Failure> {
     const auto& queue = *library.queue;
-    const auto kernel_of = [](const Part& part) static { return part.definition->name + "_span"; };
-    const auto states_one = [&](const Part& part) { return queue.library(kernel_of(part)) != nil; };
-    const auto stating = [&](std::size_t node) {
-        return parts_in(library, nodes[node]) | std::views::filter(states_one) | std::views::transform([node](const Part& part) {
-            return Stated{.node = node, .part = part};
-        }) | std::ranges::to<std::vector>();
-    };
-    const auto stated = std::views::indices(nodes.size()) | std::views::transform(stating) | std::views::join | std::ranges::to<std::vector>();
-    const auto measured = [&](id<MTLBuffer> widths) {
+    const auto told = [&](id<MTLBuffer> answers) {
         std::vector<Pass> passes{};
-        const auto ask = [&](const Stated& own) {
-            const auto& record = nodes[own.node].made;
-            return uploaded(queue.memory(), record).transform([&](id<MTLBuffer> held) {
+        const auto ask = [&](const Question& own) {
+            return uploaded(queue.memory(), own.record).transform([&](id<MTLBuffer> held) {
                 passes.push_back({
-                    .kernel = {.name = kernel_of(own.part)},
+                    .kernel = {.name = own.kernel},
                     .grid = MTLSizeMake(1U, 1U, 1U),
-                    .arguments =
-                        {{.slot = 0U, .value = Range{.buffer = held, .offset = record.laid_at(own.part.at)}}, {.slot = 1U, .value = Range{.buffer = widths, .offset = passes.size() * sizeof(float)}}},
-                    .written = {widths},
+                    .arguments = {{.slot = 0U, .value = Range{.buffer = held, .offset = own.record.laid_at(own.at)}}, {.slot = 1U, .value = Range{.buffer = answers, .offset = passes.size() * size}}},
+                    .written = {answers},
                 });
             });
         };
-        const auto widest = [&] {
-            std::vector<float> spans(nodes.size());
-            const auto found = data::outcomes::borrowed(static_cast<const float*>(widths.contents), stated.size());
-            std::ranges::for_each(std::views::zip(stated, found), [&](const auto& row) {
-                const auto& [own, width] = row;
-                spans[own.node] = std::max(spans[own.node], width);
-            });
-            return spans;
-        };
-        return each(stated, ask).and_then([&] { return queue.submit([&](Schedule& schedule) { return schedule.run(std::span<const Pass>{passes}); }); }).transform(widest);
+        return each(questions, ask).and_then([&] { return queue.submit([&](Schedule& schedule) { return schedule.run(std::span<const Pass>{passes}); }); }).transform([&]()->id<MTLBuffer> _Nullable {
+            return answers;
+        });
     };
-    return stated.empty() ? std::expected<std::vector<float>, Failure>{std::vector<float>(nodes.size())}
-                          : scheduling::buffer(queue.memory(), stated.size() * sizeof(float), MTLResourceStorageModeShared).and_then(measured);
+    return questions.empty() ? std::expected<id<MTLBuffer> _Nullable, Failure>{nil} : scheduling::buffer(queue.memory(), questions.size() * size, MTLResourceStorageModeShared).and_then(told);
+}
+
+auto spans_of(const Library& library, std::span<const Node> nodes) -> std::expected<std::vector<float>, Failure> {
+    std::vector<std::size_t> owners{};
+    std::vector<Question> questions{};
+    std::ranges::for_each(std::views::enumerate(nodes), [&](const auto& entry) {
+        const auto& [index, node] = entry;
+        std::ranges::for_each(parts_in(library, node), [&](const Part& part) {
+            const auto kernel = part.definition->name + "_span";
+            const auto states = library.queue->library(kernel) != nil ? 1UZ : 0UZ;
+            owners.insert(owners.end(), states, static_cast<std::size_t>(index));
+            questions.insert(questions.end(), states, Question{.kernel = kernel, .record = node.made, .at = part.at});
+        });
+    });
+    return asked(library, questions, sizeof(float)).transform([&](id<MTLBuffer> _Nullable widths) {
+        std::vector<float> spans(nodes.size());
+        std::ranges::for_each(std::views::zip(owners, data::outcomes::borrowed(static_cast<const float*>(widths.contents), owners.size())), [&](const auto& row) {
+            const auto& [node, width] = row;
+            spans[node] = std::max(spans[node], width);
+        });
+        return spans;
+    });
 }
 
 auto remembers(const Library& library, std::span<const Node> nodes, std::span<const float> spans) -> bool {
