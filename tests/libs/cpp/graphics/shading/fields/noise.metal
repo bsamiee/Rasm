@@ -3,8 +3,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/cellular.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
+#include "graphics/shading/fields/shapes.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

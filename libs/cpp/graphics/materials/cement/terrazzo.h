@@ -13,7 +13,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/joints.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"

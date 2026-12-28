@@ -30,8 +30,8 @@ typedef struct ROLE(finish, 0.05F) material_engraving {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/weathering/abrasion.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/paths.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
 

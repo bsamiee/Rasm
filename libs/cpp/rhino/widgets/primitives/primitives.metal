@@ -1,8 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"

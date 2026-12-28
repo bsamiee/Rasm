@@ -6,12 +6,12 @@
 #include "rows.h"
 #include "symmetry.h"
 #ifdef __METAL_VERSION__
-#include "coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "noise.h"
 #include "repeats.h"
+#include "shapes.h"
 #else
 #include <stddef.h>
 #endif
@@ -38,8 +38,8 @@ typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_form :
 typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_choosing : uint32_t {
     shading_ornament_choosing_listed MEANING("A drawing of the panel states the choice of each tile, row by row from the lowest"),
     shading_ornament_choosing_tile MEANING("Each tile draws its own"),
-    shading_ornament_choosing_courses MEANING(
-        "Each row and each column draws one bit, so strands run straight through and keep their direction. Choices count the bit of the row, then twice that of the column")
+    shading_ornament_choosing_courses
+    MEANING("Each row and each column draws one bit, so strands run straight through and keep their direction. Choices count the bit of the row, then twice that of the column")
 } shading_ornament_choosing;
 
 typedef struct shading_ornament_corner {
@@ -195,8 +195,8 @@ static_assert(sizeof(shading_ornament_rows) == 96U && alignof(shading_ornament_r
 
 typedef enum __attribute__((enum_extensibility(closed))) shading_ornament_reading : uint32_t {
     shading_ornament_reading_strap MEANING("Share a strap covers, its height from 0 to 1, the share its inlay covers, and the way along it in joints"),
-    shading_ornament_reading_piece MEANING(
-        "Distance to the edge of the strap around the piece, below 0 on the strap, then the kind of the piece, a draw of its own from 0 to 1, and 1 where the strap passes over")
+    shading_ornament_reading_piece
+    MEANING("Distance to the edge of the strap around the piece, below 0 on the strap, then the kind of the piece, a draw of its own from 0 to 1, and 1 where the strap passes over")
 } shading_ornament_reading;
 
 typedef struct field_ornament {
@@ -258,9 +258,9 @@ typedef struct field_made field_made;
 
 [[gnu::nothrow]] field_made shading_ornament_build(const shading_ornament_design* design, const shading_ornament_strap* strap, void* _Nullable block);
 
-[[gnu::nothrow]] MEANING(
-    "Pieces of one repeat as outlines that share the middle lines of the straps, for a layout to part by joints. Null lists ask for their lengths, which the counts give back") field_made
-    shading_ornament_cell_build(const shading_ornament_design* design, const shading_ornament_strap* strap, shading_ornament_cell* cell);
+[[gnu::nothrow]]
+MEANING("Pieces of one repeat as outlines that share the middle lines of the straps, for a layout to part by joints. Null lists ask for their lengths, which the counts give back") field_made
+shading_ornament_cell_build(const shading_ornament_design* design, const shading_ornament_strap* strap, shading_ornament_cell* cell);
 
 [[gnu::nothrow]] field_made field_ornament_made(const void* record, void* _Nullable block);
 

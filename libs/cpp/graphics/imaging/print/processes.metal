@@ -2,8 +2,8 @@
 
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

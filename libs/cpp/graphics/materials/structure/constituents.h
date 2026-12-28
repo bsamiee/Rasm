@@ -6,7 +6,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/stage.h"
 #include "graphics/shading/color/pigment.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/dual.h"

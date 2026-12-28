@@ -1,5 +1,5 @@
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/textures.h"
 #include "overlay_surface.h"
 

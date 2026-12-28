@@ -10,7 +10,7 @@
 enum { material_condensation_grades = 10 };
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #endif
 
 typedef enum __attribute__((enum_extensibility(closed))) material_liquid_constituent : uint32_t {
@@ -79,7 +79,7 @@ typedef struct ROLE(wear, 0.1F) material_condensation {
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/distributions.h"

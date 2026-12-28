@@ -11,7 +11,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
@@ -99,10 +99,8 @@ PRESET effect_layer_style effect_layer_style_rim = {
 
 #ifndef __METAL_VERSION__
 
-MEANING(
-    "Points by which the shadow of a lamp strays and softens for each point a shape stands above what it shades. The bounds are the place of the layer among the lamps, as origin and size in points")
-
-static inline float effect_layer_lamp_lean(const metal_light lamp, const simd_float4 bounds) {
+MEANING("Points by which the shadow of a lamp strays and softens for each point a shape stands above what it shades. The bounds are the place of the layer among the lamps, as origin and size in "
+        "points") static inline float effect_layer_lamp_lean(const metal_light lamp, const simd_float4 bounds) {
     const float steepest = 4.0F;
     const bool distant = lamp.shape == metal_light_shape_distant;
     const float left = __builtin_fabsf(lamp.center.x - (distant ? 0.0F : bounds.x));

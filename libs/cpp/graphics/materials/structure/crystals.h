@@ -7,8 +7,8 @@
 #ifdef __METAL_VERSION__
 #include "constituents.h"
 #include "fractures.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "layering.h"
 #endif
 

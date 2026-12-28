@@ -8,13 +8,11 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/loss.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/section.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

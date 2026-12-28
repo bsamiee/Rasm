@@ -1,5 +1,5 @@
 #include "graphics/materials/forming.h"
-#include "graphics/shading/fields/outlines.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "joints.h"
 #include "unit_finish.h"

@@ -57,7 +57,7 @@ static_assert(sizeof(shader_glass_drops) == 688U && alignof(shader_glass_drops) 
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/special_functions.h"
 
 struct Lit_matter {

@@ -5,7 +5,7 @@
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/light/sources.h"

@@ -30,7 +30,7 @@ static_assert(sizeof(shader_illumination) == 84U && alignof(shader_illumination)
 #endif
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/surfaces/lobes.h"

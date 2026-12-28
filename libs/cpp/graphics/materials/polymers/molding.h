@@ -10,10 +10,10 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"

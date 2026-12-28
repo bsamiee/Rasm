@@ -160,7 +160,7 @@ typedef struct ROLE(substance, 1.5F) material_rock {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

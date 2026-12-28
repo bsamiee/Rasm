@@ -1,6 +1,6 @@
 #include "graphics/effects/viewport.h"
 #include "graphics/shading/camera.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/viewport/view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -46,8 +46,8 @@ typedef struct material_run {
 
 typedef struct ROLE(wear, 0.3F) material_leaks {
     material_deposit matter MEANING("What the water carries and leaves behind");
-    material_fronts sources MEANING(
-        "Places it leaks from, the dose being years: drawn ones, and any line stated, as a fixing, a crack, a joint or a stroke. Coating failures supply additional sources as they open");
+    material_fronts sources
+        MEANING("Places it leaks from, the dose being years: drawn ones, and any line stated, as a fixing, a crack, a joint or a stroke. Coating failures supply additional sources as they open");
     float age PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time the sources have been open, 0 for none");
     material_run run MEANING("Shape the water draws below each");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Thickness left at the source of a full run") USUAL(0.000001F, 0.0005F);
@@ -66,7 +66,7 @@ static_assert(sizeof(material_spring) == 16U && sizeof(material_run) == 28U && s
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

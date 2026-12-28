@@ -79,8 +79,8 @@ static inline float material_capillary_height(const material_capillary_rise wall
 
 #include "fronts.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"

@@ -12,9 +12,9 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/aggregates/packing.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -23,8 +23,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_earth_mix {
-    material_matrix soil MEANING(
-        "Clay, silt and sand packed in a form, its porosity that of the loose layer, its hardness that under the rammer and its skin the fines the form pressed over the face, which rain takes first");
+    material_matrix soil MEANING("Clay, silt and sand packed in a form, its porosity that of the loose layer, its hardness that under the rammer and its skin the fines the form pressed over the "
+                                 "face, which rain takes first");
     material_stones stones MEANING("Gravel in it, its recess the depth left open between stones where nothing was packed");
     float compaction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the loose soil's pores closed right under the rammer, less where it was rammed too dry or too wet") USUAL(0.4F, 0.65F);
     float share SHARE("Lifts rammed from it, where no mix states courses");

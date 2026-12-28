@@ -13,7 +13,7 @@
 #include "regions.h"
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/warping/maps.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

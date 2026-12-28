@@ -4,7 +4,7 @@
 
 #include "exposure.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/primitives.h"
 #include "scene.h"
 

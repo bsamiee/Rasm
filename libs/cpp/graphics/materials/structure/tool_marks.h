@@ -152,12 +152,12 @@ ROWS(material_tool_marks);
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/section.h"
+#include "graphics/shading/fields/shapes.h"
 
 struct Drawn_way {
     Dual<2> edge MEANING("Meters past the edge of what is drawn, below 0 inside it") = INFINITY;

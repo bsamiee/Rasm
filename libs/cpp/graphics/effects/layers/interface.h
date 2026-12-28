@@ -11,10 +11,8 @@
 #include "graphics/effects/effect.h"
 #include "graphics/effects/transitions/wipe.h"
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/outlines.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #endif

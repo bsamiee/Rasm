@@ -5,7 +5,7 @@
 #include "drawing.h"
 #include "finishes.h"
 #include "graphics/effects/effect.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "ink.h"

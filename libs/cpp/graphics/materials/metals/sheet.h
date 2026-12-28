@@ -121,10 +121,10 @@ typedef struct ROLE(finish, 0.1F) material_weld {
 
 #include "finishes.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 
 enum class Sheet_formation : uint { profile, fastener, weld };
 

@@ -11,8 +11,8 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/ridges.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/section.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/random/hash.h"
 #endif
 

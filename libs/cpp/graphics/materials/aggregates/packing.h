@@ -10,10 +10,9 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/roughness.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #endif
@@ -1324,9 +1323,7 @@ template <bool Pores, typename Finish, typename... Around>
 
 // --- [MINERAL_COMPOSITION]
 
-inline auto Aggregate_sample::textured(const material_roughness& face) const -> Dual<2> {
-    return share.value > 0.0F ? face(stock.shifted(origin), element) : Dual<2>();
-}
+inline auto Aggregate_sample::textured(const material_roughness& face) const -> Dual<2> { return share.value > 0.0F ? face(stock.shifted(origin), element) : Dual<2>(); }
 
 inline auto material_particle_kind::lying(const float3 host, const float place) const -> material_constituent {
     const auto colored = [&] { return with<&material_constituent::color>(body, packed_float3(tinted(host, metal::mix(float3(dark), float3(pale), place)))); };

@@ -11,8 +11,8 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/section.h"
+#include "graphics/shading/fields/shapes.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

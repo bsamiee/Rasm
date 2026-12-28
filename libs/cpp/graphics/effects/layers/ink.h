@@ -8,8 +8,8 @@
 
 #include "graphics/effects/effect.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/random/hash.h"
 #endif
 

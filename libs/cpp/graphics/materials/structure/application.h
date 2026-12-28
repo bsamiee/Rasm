@@ -6,11 +6,11 @@
 
 #ifdef __METAL_VERSION__
 #include "constituents.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -167,9 +167,7 @@ static inline auto shape_stipple(const Dual<2> standard, const float peaking) ->
         const Surface_location run = along.location();
         const float level = safe_div(leveling, run.footprint(), 1.0F);
         const float3 pitch(stipple[0], stipple[1], metal::min(stipple[0], stipple[1]));
-        const auto lumps_over = [&](const float wide) {
-            return rough(run.widened(wide), pitch, hurst, branch(seed, key)).pulled_back(metal::float2x2(1.0F / wide));
-        };
+        const auto lumps_over = [&](const float wide) { return rough(run.widened(wide), pitch, hurst, branch(seed, key)).pulled_back(metal::float2x2(1.0F / wide)); };
         const auto flowed = [&]() -> Dual<2> {
             const Dual<2> laid_down = lumps_over(1.0F);
             const Dual<2> lost = lumps_over(level);

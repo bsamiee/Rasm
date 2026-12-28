@@ -24,7 +24,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 }
 
 namespace {

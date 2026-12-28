@@ -10,8 +10,7 @@
 #include "graphics/shading/value_scale.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/textures.h"
 #else
 #include "graphics/scheduling/plan.h"
