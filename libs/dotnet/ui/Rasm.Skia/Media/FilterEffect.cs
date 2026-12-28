@@ -136,8 +136,7 @@ public closed record FilterEffect {
         public Option<SKRect> Region { get; init; }
         public bool ConvolveAlpha { get; init; }
 
-        private Convolve(SKSizeI size, Seq<float> kernel, float gain, float bias, SKPointI anchor)
-            => (Size, Kernel, Gain, Bias, Anchor) = (size, kernel, gain, bias, anchor);
+        private Convolve(SKSizeI size, Seq<float> kernel, float gain, float bias, SKPointI anchor) => (Size, Kernel, Gain, Bias, Anchor) = (size, kernel, gain, bias, anchor);
 
         [MethodShape]
         public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias, Option<SKPointI> anchor = default) {
@@ -178,11 +177,9 @@ public closed record FilterEffect {
         => Expanded(source, filters.Fold(Vector4.Zero, static (reach, step) =>
             reach + (step is Morphology { Erode: true } ? Vector4.Zero : Vector4.Shuffle(step.InputReach, 2, 3, 0, 1))));
 
-    internal static SKRect ExpandInput(Seq<FilterEffect> filters, SKRect output)
-        => Expanded(output, filters.Fold(Vector4.Zero, static (reach, step) => reach + step.InputReach));
+    internal static SKRect ExpandInput(Seq<FilterEffect> filters, SKRect output) => Expanded(output, filters.Fold(Vector4.Zero, static (reach, step) => reach + step.InputReach));
 
-    private static SKRect Expanded(SKRect rect, Vector4 reach)
-        => new(rect.Left - reach.X, rect.Top - reach.Y, rect.Right + reach.Z, rect.Bottom + reach.W);
+    private static SKRect Expanded(SKRect rect, Vector4 reach) => new(rect.Left - reach.X, rect.Top - reach.Y, rect.Right + reach.Z, rect.Bottom + reach.W);
 
     private Vector4 InputReach
         => this switch {

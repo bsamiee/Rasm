@@ -24,7 +24,7 @@ public sealed record MaterialX : MaterialFormat {
 
     public override Seq<string> Extensions => [".mtlx"];
 
-    public override Seq<material_property> Properties => FidelityTable.OpenPbr.Stated;
+    public override Seq<MaterialProperty> Properties => FidelityTable.OpenPbr.Stated;
 
     public override Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps)
         => from stored in maps.Stored
@@ -87,9 +87,9 @@ public sealed record MaterialX : MaterialFormat {
     // --- [COMPOSITION]
 
     private sealed class Composition {
-        private sealed record Fold(material_property Property, Seq<material_property> Reads) {
-            internal Option<material_property> Under { get; init; }
-            internal Seq<material_property> Adds { get; init; }
+        private sealed record Fold(MaterialProperty Property, Seq<MaterialProperty> Reads) {
+            internal Option<MaterialProperty> Under { get; init; }
+            internal Seq<MaterialProperty> Adds { get; init; }
         }
 
         private sealed record Picture(PackedTexture Texture, string Name, string Type, MaterialExpression Source);
@@ -99,47 +99,47 @@ public sealed record MaterialX : MaterialFormat {
             internal LevelRange Range => Picture.Texture.Ranges[Component];
         }
 
-        private static readonly FrozenDictionary<material_property, Fold> s_folds = new Fold[] {
-            new(material_property.@base, [material_property.conductor, material_property.conductor_weight, material_property.haze, material_property.haze_within]) {
-                Adds = [material_property.conductor, material_property.haze_within],
+        private static readonly FrozenDictionary<MaterialProperty, Fold> s_folds = new Fold[] {
+            new(MaterialProperty.Base, [MaterialProperty.Conductor, MaterialProperty.ConductorWeight, MaterialProperty.Haze, MaterialProperty.HazeWithin]) {
+                Adds = [MaterialProperty.Conductor, MaterialProperty.HazeWithin],
             },
-            new(material_property.subsurface, [material_property.haze, material_property.haze_within]),
-            new(material_property.haze, [material_property.haze_within]),
-            new(material_property.specular, [material_property.edge_tint, material_property.conductor_weight, material_property.conductor]) {
-                Adds = [material_property.edge_tint, material_property.conductor_weight],
+            new(MaterialProperty.Subsurface, [MaterialProperty.Haze, MaterialProperty.HazeWithin]),
+            new(MaterialProperty.Haze, [MaterialProperty.HazeWithin]),
+            new(MaterialProperty.Specular, [MaterialProperty.EdgeTint, MaterialProperty.ConductorWeight, MaterialProperty.Conductor]) {
+                Adds = [MaterialProperty.EdgeTint, MaterialProperty.ConductorWeight],
             },
-            new(material_property.specular_roughness, [material_property.slope_variance]) { Adds = [material_property.slope_variance] },
-            new(material_property.anisotropy, [material_property.slope_covariance, material_property.slope_variance, material_property.specular_roughness]) { Adds = [material_property.slope_covariance] },
-            new(material_property.haze_roughness, [material_property.slope_variance]),
-            new(material_property.haze_anisotropy, [material_property.slope_covariance, material_property.slope_variance, material_property.haze_roughness]) {
-                Adds = [material_property.slope_covariance], Under = material_property.haze,
+            new(MaterialProperty.SpecularRoughness, [MaterialProperty.SlopeVariance]) { Adds = [MaterialProperty.SlopeVariance] },
+            new(MaterialProperty.Anisotropy, [MaterialProperty.SlopeCovariance, MaterialProperty.SlopeVariance, MaterialProperty.SpecularRoughness]) { Adds = [MaterialProperty.SlopeCovariance] },
+            new(MaterialProperty.HazeRoughness, [MaterialProperty.SlopeVariance]),
+            new(MaterialProperty.HazeAnisotropy, [MaterialProperty.SlopeCovariance, MaterialProperty.SlopeVariance, MaterialProperty.HazeRoughness]) {
+                Adds = [MaterialProperty.SlopeCovariance], Under = MaterialProperty.Haze,
             },
-            new(material_property.transmission, [material_property.scattering, material_property.transmission_depth]),
-            new(material_property.transmission_depth, [material_property.scattering, material_property.transmission]),
-            new(material_property.scattering, [material_property.transmission, material_property.transmission_depth]),
-            new(material_property.coat, [material_property.coat_thickness, material_property.coat_height, material_property.height]),
-            new(material_property.coat_roughness, [material_property.coat_slope_variance]),
-            new(material_property.coat_anisotropy, [material_property.coat_slope_covariance, material_property.coat_slope_variance, material_property.coat_roughness]) {
-                Adds = [material_property.coat_slope_covariance], Under = material_property.coat,
+            new(MaterialProperty.Transmission, [MaterialProperty.Scattering, MaterialProperty.TransmissionDepth]),
+            new(MaterialProperty.TransmissionDepth, [MaterialProperty.Scattering, MaterialProperty.Transmission]),
+            new(MaterialProperty.Scattering, [MaterialProperty.Transmission, MaterialProperty.TransmissionDepth]),
+            new(MaterialProperty.Coat, [MaterialProperty.CoatThickness, MaterialProperty.CoatHeight, MaterialProperty.Height]),
+            new(MaterialProperty.CoatRoughness, [MaterialProperty.CoatSlopeVariance]),
+            new(MaterialProperty.CoatAnisotropy, [MaterialProperty.CoatSlopeCovariance, MaterialProperty.CoatSlopeVariance, MaterialProperty.CoatRoughness]) {
+                Adds = [MaterialProperty.CoatSlopeCovariance], Under = MaterialProperty.Coat,
             },
         }.ToFrozenDictionary(static fold => fold.Property);
 
-        private static readonly FrozenDictionary<material_property, Fold> s_joined = s_folds.Values.Where(static fold => !TextureProfile.Haze.Contains(fold.Property)).Select(static fold => fold.Property switch {
-            material_property.specular_roughness => Around(fold, material_property.joined_roughness),
-            material_property.anisotropy => Around(fold, material_property.joined_direction),
+        private static readonly FrozenDictionary<MaterialProperty, Fold> s_joined = s_folds.Values.Where(static fold => !TextureProfile.Haze.Contains(fold.Property)).Select(static fold => fold.Property switch {
+            MaterialProperty.SpecularRoughness => Around(fold, MaterialProperty.JoinedRoughness),
+            MaterialProperty.Anisotropy => Around(fold, MaterialProperty.JoinedDirection),
             _ => fold,
         }).ToFrozenDictionary(static fold => fold.Property);
 
         private readonly MaterialMaps _maps;
         private readonly string _stem;
         private readonly Folding _folding;
-        private readonly FrozenDictionary<material_property, Fold> _folds;
+        private readonly FrozenDictionary<MaterialProperty, Fold> _folds;
         private readonly material_texel _uniform;
-        private readonly FrozenDictionary<material_property, LaneRange> _ranges;
+        private readonly FrozenDictionary<MaterialProperty, LaneRange> _ranges;
         private readonly FrozenDictionary<int, Signal> _signals;
         private readonly Seq<Picture> _pictures;
 
-        private Composition(MaterialMaps maps, TextureProfile profile, string stem, Folding folding, FrozenDictionary<material_property, LaneRange> ranges) {
+        private Composition(MaterialMaps maps, TextureProfile profile, string stem, Folding folding, FrozenDictionary<MaterialProperty, LaneRange> ranges) {
             (_maps, _stem, _folding, _folds, _uniform, _ranges) = (maps, stem, folding, Folds(folding), folding.Folded(maps.Values.Texel), ranges);
             Option<MaterialExpression> chart = maps.Placement is MapPlacement.Unwrapped { UvMap: var map }
                 ? map.Map(static name => Apply("ND_geompropvalue_vector2", "surface_uv", Value(name))) : None;
@@ -157,60 +157,60 @@ public sealed record MaterialX : MaterialFormat {
         }
 
         internal static Composition Of(MaterialMaps maps, TextureProfile profile, string stem) {
-            bool merged = profile.Properties.Exists(static property => property is material_property.color);
-            bool parts = !merged && (!maps.Varies(material_property.conductor) || profile.Properties.Exists(static property => property is material_property.conductor));
-            bool tinted = !profile.Joins && maps.Matters(material_property.haze) && maps.Meets(FidelityCondition.Tinted, material_property.haze);
-            bool strength = profile.States(material_property.emission, 3);
-            LaneRange light = maps.Range(material_property.emission);
-            Folding folding = new(parts && (maps.Mixed || (tinted && maps.Reaches(material_property.conductor, 3))),
+            bool merged = profile.Properties.Exists(static property => property is MaterialProperty.Color);
+            bool parts = !merged && (!maps.Varies(MaterialProperty.Conductor) || profile.Properties.Exists(static property => property is MaterialProperty.Conductor));
+            bool tinted = !profile.Joins && maps.Matters(MaterialProperty.Haze) && maps.Meets(FidelityCondition.Tinted, MaterialProperty.Haze);
+            bool strength = profile.States(MaterialProperty.Emission, 3);
+            LaneRange light = maps.Range(MaterialProperty.Emission);
+            Folding folding = new(parts && (maps.Mixed || (tinted && maps.Reaches(MaterialProperty.Conductor, 3))),
                 merged, profile.Joins, Some(light.Most.W).Filter(_ => !strength && light.Varies(3)));
             Seq<Fold> measured = toSeq(Folds(folding).Values).Filter(fold => fold.Reads.Exists(maps.Matters))
-                + folding.White.Map(static _ => new Fold(material_property.emission, [])).ToSeq();
+                + folding.White.Map(static _ => new Fold(MaterialProperty.Emission, [])).ToSeq();
             return new Composition(maps, profile, stem, folding, measured.ToFrozenDictionary(static fold => fold.Property,
                 fold => maps.Range(fold.Property, fold.Reads, (texel, _) => folding.Folded(texel).Values(fold.Property))));
         }
 
         // --- [CHANNELS]
 
-        private static Fold Around(Fold fold, material_property joined)
-            => fold with { Reads = joined.Sources.Filter(source => source != fold.Property).Strict(), Adds = fold.Adds.Add(material_property.haze) };
+        private static Fold Around(Fold fold, MaterialProperty joined)
+            => fold with { Reads = joined.Sources.Filter(source => source != fold.Property).Strict(), Adds = fold.Adds.Add(MaterialProperty.Haze) };
 
-        private static FrozenDictionary<material_property, Fold> Folds(Folding folding) => folding.Joined ? s_joined : s_folds;
+        private static FrozenDictionary<MaterialProperty, Fold> Folds(Folding folding) => folding.Joined ? s_joined : s_folds;
 
-        private Seq<material_property> Sources(material_property property) => property.Sources + Optional(_folds.GetValueOrDefault(property)).Map(static fold => fold.Reads).ToSeq().Flatten();
+        private Seq<MaterialProperty> Sources(MaterialProperty property) => property.Sources + Optional(_folds.GetValueOrDefault(property)).Map(static fold => fold.Reads).ToSeq().Flatten();
 
-        private material_property Displaced => _maps.States(material_property.coat_height) ? material_property.coat_height : material_property.height;
+        private MaterialProperty Displaced => _maps.States(MaterialProperty.CoatHeight) ? MaterialProperty.CoatHeight : MaterialProperty.Height;
 
-        private bool Held(material_property property) => property switch {
-            material_property.conductor or material_property.edge_tint or material_property.conductor_weight => _folding.Split && _maps.Matters(property),
-            _ when TextureProfile.Haze.Contains(property) && (_folding.Joined || property is material_property.haze_within) => false,
-            material_property.height or material_property.coat_height => property == Displaced && (_maps.Varies(property) || _maps.Reaches(property)),
-            material_property.geometry_normal or material_property.geometry_coat_normal => property.Sources.Exists(_maps.Matters),
+        private bool Held(MaterialProperty property) => property switch {
+            MaterialProperty.Conductor or MaterialProperty.EdgeTint or MaterialProperty.ConductorWeight => _folding.Split && _maps.Matters(property),
+            _ when TextureProfile.Haze.Contains(property) && (_folding.Joined || property is MaterialProperty.HazeWithin) => false,
+            MaterialProperty.Height or MaterialProperty.CoatHeight => property == Displaced && (_maps.Varies(property) || _maps.Reaches(property)),
+            MaterialProperty.GeometryNormal or MaterialProperty.GeometryCoatNormal => property.Sources.Exists(_maps.Matters),
             _ => Optional(_folds.GetValueOrDefault(property)).Match(
                 Some: fold => fold.Under.ForAll(_maps.Matters) && (_maps.Matters(property) || fold.Adds.Exists(_maps.Matters)),
-                None: () => _maps.Matters(property)) || (property is material_property.@base && _maps.States(property)),
+                None: () => _maps.Matters(property)) || (property is MaterialProperty.Base && _maps.States(property)),
         };
 
-        private LaneRange Range(material_property property)
+        private LaneRange Range(MaterialProperty property)
             => _ranges.TryGetValue(property, out LaneRange? range) ? range
                 : property.Channel.Derived && !property.Sources.Exists(source => _maps.Varies(source)) ? new LaneRange(_uniform.Values(property), _uniform.Values(property)) : _maps.Range(property);
 
         private bool Varies(TextureLane lane) => Held(lane.Stored.Property) && Range(lane.Stored.Property).Varies(lane.Stored.Index);
 
-        internal bool Carries(material_property property)
+        internal bool Carries(MaterialProperty property)
             => !_maps.Varies(property) || Targets(property).Exists(target => _signals.Keys.Any(address => address >= (int)target && address < (int)target + target.Channel.Lanes));
 
-        private Seq<material_property> Targets(material_property property) => property switch {
-            material_property.slope => [material_property.geometry_normal],
-            material_property.coat_slope => [material_property.geometry_coat_normal],
-            material_property.height => [Displaced],
+        private Seq<MaterialProperty> Targets(MaterialProperty property) => property switch {
+            MaterialProperty.Slope => [MaterialProperty.GeometryNormal],
+            MaterialProperty.CoatSlope => [MaterialProperty.GeometryCoatNormal],
+            MaterialProperty.Height => [Displaced],
             _ => property.Cons(toSeq(_folds.Values).Filter(fold => fold.Reads.Exists(read => read == property)
-                && !(Colors(property) && fold.Property is material_property.@base or material_property.specular or material_property.subsurface)).Map(static fold => fold.Property)).Strict(),
+                && !(Colors(property) && fold.Property is MaterialProperty.Base or MaterialProperty.Specular or MaterialProperty.Subsurface)).Map(static fold => fold.Property)).Strict(),
         };
 
-        private bool Colors(material_property property) => property switch {
-            material_property.conductor or material_property.edge_tint or material_property.conductor_weight => _folding.Split,
-            material_property.haze => true,
+        private bool Colors(MaterialProperty property) => property switch {
+            MaterialProperty.Conductor or MaterialProperty.EdgeTint or MaterialProperty.ConductorWeight => _folding.Split,
+            MaterialProperty.Haze => true,
             _ => false,
         };
 
@@ -236,7 +236,7 @@ public sealed record MaterialX : MaterialFormat {
 
         // --- [SIGNALS]
 
-        private static bool IsNormal(material_property property) => property is material_property.geometry_normal or material_property.geometry_coat_normal;
+        private static bool IsNormal(MaterialProperty property) => property is MaterialProperty.GeometryNormal or MaterialProperty.GeometryCoatNormal;
 
         private static MaterialExpression Component(Signal signal) {
             string name = string.Create(CultureInfo.InvariantCulture, $"{signal.Picture.Name}_{signal.Component}");
@@ -245,11 +245,11 @@ public sealed record MaterialX : MaterialFormat {
             return signal.Lane.Inverted ? Apply("ND_invert_float", $"{name}_flip", held) : held;
         }
 
-        private Option<Signal> Found(material_property property, int index = 0) => Held(property) ? Optional(_signals.GetValueOrDefault((int)property + index)) : None;
+        private Option<Signal> Found(MaterialProperty property, int index = 0) => Held(property) ? Optional(_signals.GetValueOrDefault((int)property + index)) : None;
 
-        private Option<float> Constant(material_property property, int index = 0) => Held(property) ? Range(property).Constant(index) : None;
+        private Option<float> Constant(MaterialProperty property, int index = 0) => Held(property) ? Range(property).Constant(index) : None;
 
-        private Option<MaterialExpression> Scalar(material_property property, int index = 0)
+        private Option<MaterialExpression> Scalar(MaterialProperty property, int index = 0)
             => Found(property, index).Map(signal => signal.Range switch {
                 (0f, 1f) => Component(signal),
                 (-1f, 1f) when IsNormal(property) => Component(signal),
@@ -257,7 +257,7 @@ public sealed record MaterialX : MaterialFormat {
                     ("in", Component(signal)), ("outlow", Value(low)), ("outhigh", Value(high))),
             }) || Constant(property, index).Map(value => Value(IsNormal(property) ? (1f + value) / 2f : value));
 
-        private Option<(MaterialExpression Source, float Peak)> Whole(material_property property)
+        private Option<(MaterialExpression Source, float Peak)> Whole(MaterialProperty property)
             => from first in Found(property)
                let picture = first.Picture
                let type = IsNormal(property) ? "vector3" : "color3"
@@ -266,7 +266,7 @@ public sealed record MaterialX : MaterialFormat {
                        row.Signal.Lane.Address == (int)property + row.Index && !row.Signal.Lane.Inverted && row.Signal.Range == first.Range)
                select (string.Equals(picture.Type, type, StringComparison.Ordinal) ? picture.Source : Apply($"ND_convert_{picture.Type}_{type}", $"{picture.Name}_rgb", picture.Source), first.Range.High);
 
-        private Option<MaterialExpression> Triple(material_property property) {
+        private Option<MaterialExpression> Triple(MaterialProperty property) {
             string name = property.Channel.Exchange;
             Option<MaterialExpression> lanes = Whole(property).Map(whole => whole.Peak is 1f ? whole.Source : Apply("ND_multiply_color3FA", $"{name}_scaled", whole.Source, Value(whole.Peak)))
                 || (Scalar(property), Scalar(property, 1), Scalar(property, 2)).Apply((x, y, z) => (x.Number, y.Number, z.Number).Apply(static (r, g, b) => Value(r, g, b)).As()
@@ -279,31 +279,31 @@ public sealed record MaterialX : MaterialFormat {
         private static Seq<(string Port, MaterialExpression Value)> Given(string port, Option<MaterialExpression> value) => value.Map(held => (port, held)).ToSeq();
 
         private Seq<(string Port, MaterialExpression Value)> Common => [
-            .. toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Property is not (material_property.geometry_thin_walled or material_property.subsurface_radius))
+            .. toSeq(MaterialListing.Current.Channels).Filter(static channel => channel.Property is not (MaterialProperty.GeometryThinWalled or MaterialProperty.SubsurfaceRadius))
                 .Bind(channel => channel.Inputs.Map((name, index) => Given(name, index is 0 && channel.Lanes >= 3 ? Triple(channel.Property)
                     : Scalar(channel.Property, index * 3).Map(value => channel.Unit is parameter_unit.meter ? value.Distance() : value))).Flatten()),
-            .. Given("transmission_scatter", Triple(material_property.scattering)), .. Dispersion, .. Radius, .. Direction(material_property.coat_anisotropy, "coat"),
+            .. Given("transmission_scatter", Triple(MaterialProperty.Scattering)), .. Dispersion, .. Radius, .. Direction(MaterialProperty.CoatAnisotropy, "coat"),
         ];
 
         private Seq<(string Port, MaterialExpression Value)> Dispersion
-            => (Found(material_property.dispersion).Map(static signal => (Scale: Component(signal), Most: signal.Range.High))
-                || Constant(material_property.dispersion).Filter(static amount => amount > 0f).Map(static amount => (Scale: Value(1f), Most: amount)))
+            => (Found(MaterialProperty.Dispersion).Map(static signal => (Scale: Component(signal), Most: signal.Range.High))
+                || Constant(MaterialProperty.Dispersion).Filter(static amount => amount > 0f).Map(static amount => (Scale: Value(1f), Most: amount)))
                 .Map(static spread => Seq(("transmission_dispersion_scale", spread.Scale), ("transmission_dispersion_abbe_number", Value(1f / spread.Most)))).ToSeq().Flatten();
 
         private Seq<(string Port, MaterialExpression Value)> Radius {
             get {
-                Vector3 reach = Range(material_property.subsurface_radius).Most.AsVector3();
+                Vector3 reach = Range(MaterialProperty.SubsurfaceRadius).Most.AsVector3();
                 float longest = SurfaceModel.Largest(reach);
-                return (Whole(material_property.subsurface_radius)
-                    || Triple(material_property.subsurface_radius).Map(radius => (Source: radius.Constant.Match(
+                return (Whole(MaterialProperty.SubsurfaceRadius)
+                    || Triple(MaterialProperty.SubsurfaceRadius).Map(radius => (Source: radius.Constant.Match(
                         Some: _ => Value(longest > 0f ? reach / longest : Vector3.One), None: () => Apply("ND_divide_color3FA", "relative_radius", radius, Value(longest))), Peak: longest)))
-                    .Map(static radius => Seq((material_property.subsurface_radius.Channel.Exchange, radius.Source), ("subsurface_radius", Value(radius.Peak).Distance()))).ToSeq().Flatten();
+                    .Map(static radius => Seq((MaterialProperty.SubsurfaceRadius.Channel.Exchange, radius.Source), ("subsurface_radius", Value(radius.Peak).Distance()))).ToSeq().Flatten();
             }
         }
 
-        private Seq<(string Port, MaterialExpression Value)> Direction(material_property property, string name) {
-            (string width, string axis, material_property normal) = property is material_property.coat_anisotropy
-                ? ("coat_roughness_anisotropy", "geometry_coat_tangent", material_property.geometry_coat_normal) : ("specular_roughness_anisotropy", "geometry_tangent", material_property.geometry_normal);
+        private Seq<(string Port, MaterialExpression Value)> Direction(MaterialProperty property, string name) {
+            (string width, string axis, MaterialProperty normal) = property is MaterialProperty.CoatAnisotropy
+                ? ("coat_roughness_anisotropy", "geometry_coat_tangent", MaterialProperty.GeometryCoatNormal) : ("specular_roughness_anisotropy", "geometry_tangent", MaterialProperty.GeometryNormal);
             return (Scalar(property), Scalar(property, 1)).Apply((x, y) => Moment(x, y)).As().Filter(static pair => pair.Strength.Number != Some(0f)).Map(pair => Seq((width, pair.Strength), (axis,
                 Apply("ND_rotate3d_vector3", $"{name}_axis", Apply("ND_tangent_vector3", "tangent_world", Value("world")), pair.Degrees,
                     Triple(normal).IfNone(static () => Apply("ND_normal_vector3", "normal_world", Value("world"))))))).ToSeq().Flatten();
@@ -339,26 +339,26 @@ public sealed record MaterialX : MaterialFormat {
         internal XDocument Document {
             get {
                 Seq<(string Port, MaterialExpression Value)> common = Common;
-                Option<MaterialExpression> tint = Triple(material_property.haze).Filter(static color => color.Constant.Map(static value => value.AsVector3()) != Some(Vector3.One));
-                MaterialExpression surface = Mix("highlight", Scalar(material_property.haze, 3), broad => {
+                Option<MaterialExpression> tint = Triple(MaterialProperty.Haze).Filter(static color => color.Constant.Map(static value => value.AsVector3()) != Some(Vector3.One));
+                MaterialExpression surface = Mix("highlight", Scalar(MaterialProperty.Haze, 3), broad => {
                     string lobe = broad ? "haze" : "core";
                     Seq<(string Port, MaterialExpression Value)> highlight = broad ? [
-                        .. Given("specular_roughness", Scalar(material_property.haze_roughness)), .. Direction(material_property.haze_anisotropy, lobe),
-                        .. Given("specular_color", tint.Map(color => Tinted("specular", Triple(material_property.specular), color))),
-                    ] : Direction(material_property.anisotropy, lobe);
-                    return Mix($"{lobe}_material", Scalar(material_property.conductor, 3), metal => {
+                        .. Given("specular_roughness", Scalar(MaterialProperty.HazeRoughness)), .. Direction(MaterialProperty.HazeAnisotropy, lobe),
+                        .. Given("specular_color", tint.Map(color => Tinted("specular", Triple(MaterialProperty.Specular), color))),
+                    ] : Direction(MaterialProperty.Anisotropy, lobe);
+                    return Mix($"{lobe}_material", Scalar(MaterialProperty.Conductor, 3), metal => {
                         string layer = $"{lobe}_{(metal ? "metal" : "body")}";
                         Seq<(string Port, MaterialExpression Value)> substrate = (_folding.Split, metal) switch {
                             (false, _) => [],
                             (true, false) => [("base_metalness", Value(0f))],
                             (true, true) => [
                                 ("base_metalness", Value(1f)), ("base_weight", Value(1f)), .. Given("base_color", broad
-                                    ? tint.Map(color => Tinted("conductor", Triple(material_property.conductor), color)) || Triple(material_property.conductor) : Triple(material_property.conductor)),
-                                ("specular_weight", Scalar(material_property.conductor_weight).IfNone(static () => Value(1f))),
-                                ("specular_color", Triple(material_property.edge_tint).IfNone(static () => Value(Vector3.One))),
+                                    ? tint.Map(color => Tinted("conductor", Triple(MaterialProperty.Conductor), color)) || Triple(MaterialProperty.Conductor) : Triple(MaterialProperty.Conductor)),
+                                ("specular_weight", Scalar(MaterialProperty.ConductorWeight).IfNone(static () => Value(1f))),
+                                ("specular_color", Triple(MaterialProperty.EdgeTint).IfNone(static () => Value(Vector3.One))),
                             ],
                         };
-                        return Mix(layer, Scalar(material_property.geometry_thin_walled), thin => Named(Surface, $"{layer}_{(thin ? "sheet" : "solid")}",
+                        return Mix(layer, Scalar(MaterialProperty.GeometryThinWalled), thin => Named(Surface, $"{layer}_{(thin ? "sheet" : "solid")}",
                             (common + highlight + substrate).Add(("geometry_thin_walled", Value(thin))).Filter(static row => !row.Value.IsDefault(Surface, row.Port)).Strict()));
                     });
                 });

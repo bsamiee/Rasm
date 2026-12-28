@@ -78,12 +78,8 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
     private ResourceCache<(OutlineKey Key, SKColorF Color), SKPicture> Glyphs { get; } = new(Release, pool);
     private ResourceCache<(FontCollection Fonts, ArtKey Key, double Sample), Option<SKPicture>> ArtFrames { get; } = new(Release, pool);
     private ResourceCache<Seq<(Shadow Shadow, SKColorF Color)>, SKPaint> Casts { get; } = new(Release, pool);
-    private ResourceCache<(SKPoint From, SKPoint To, float Start, float End), SKPaint> Fades { get; } = new(Release, pool);
-    private ResourceCache<(float Alpha, Option<FillKey> Filter, Option<SKBlender> Blend), SKPaint> LayerPaints { get; } = new(Release, pool);
-    private ResourceCache<SKColorF, SKPaint> Tints { get; } = new(Release, pool);
     private ResourceCache<(SKColorF Color, Option<SKBlender> Blend, float Blur, Option<StrokeLine> Line), SKPaint> Solids { get; } = new(Release, pool);
     private ResourceCache<(LayoutNode.Text Layout, TextSelection Selection), (TextLayout Set, Inking Ink, TextLayout CaretSet)> Drafts { get; } = new(release: null, pool);
-    internal ResourceCache<(GlassStyle Style, bool Dark, uint SlopeId, SKRect Frame), Option<SKPaint>> GlassRims { get; } = new(Release, pool);
 
     // --- [LAYERS]
 
@@ -109,14 +105,11 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
         GC.KeepAlive(paint);
     }
 
-    internal void Group(ResourceLease resources, SKCanvas canvas, SKRect hint, float alpha = 1f, Option<(FillKey Key, SKImageFilter Filter)> filter = default,
-        Option<SKBlender> blend = default, bool isolate = false) {
-        Option<SKPaint> paint = alpha < 1f || filter.IsSome || blend.IsSome
-            ? Some(LayerPaints.GetOrAdd(resources, (alpha, filter.Map(static held => held.Key), blend), () => SkiaColors.Tagged(
-                new SKPaint { ImageFilter = filter.Map(static held => held.Filter).ValueUnsafe(), Blender = blend.ValueUnsafe() }, new SKColorF(0f, 0f, 0f, alpha))))
-            : None;
-        if (isolate || paint.IsSome)
-            Enter(canvas, hint, paint.ValueUnsafe(), filter.IsSome);
+    internal void Group(SKCanvas canvas, SKRect hint, float alpha = 1f, Option<SKImageFilter> filter = default, Option<SKBlender> blend = default, bool isolate = false) {
+        using SKPaint? paint = alpha < 1f || filter.IsSome || blend.IsSome
+            ? SkiaColors.Tagged(new SKPaint { ImageFilter = filter.ValueUnsafe(), Blender = blend.ValueUnsafe() }, new SKColorF(0f, 0f, 0f, alpha)) : null;
+        if (isolate || paint is not null)
+            Enter(canvas, hint, paint, filter.IsSome);
     }
 
     internal Option<SKPaint> Cast(ResourceLease resources, Seq<(Shadow Shadow, SKColorF Color)> stack)
@@ -133,17 +126,6 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
 
     // --- [PAINTS]
 
-    internal SKPaint FadeMask(ResourceLease resources, (SKPoint From, SKPoint To, float Start, float End) fade)
-        => Fades.GetOrAdd(resources, fade, () => SKShader.CreateLinearGradient(
-            fade.From, fade.To,
-            [fade.Start > 0f ? SKColors.Transparent : SKColors.Black, SKColors.Black, SKColors.Black, fade.End > 0f ? SKColors.Transparent : SKColors.Black],
-            [0f, fade.Start, 1f - fade.End, 1f], SKShaderTileMode.Clamp).Using(static shader => new SKPaint { Shader = shader, BlendMode = SKBlendMode.DstIn }));
-
-    internal Option<SKPaint> Tint(ResourceLease resources, Icon.Art source, Func<Option<SKColorF>> color)
-        => source.Tinted
-            ? color().Map(tint => Tints.GetOrAdd(resources, tint, () => tint.Tinting().Using(static filter => new SKPaint { ColorFilter = filter })))
-            : None;
-
     internal SKPaint Solid(ResourceLease resources, SKColorF color, Option<SKBlender> blend = default, float blur = 0f, Option<StrokeLine> line = default)
         => Solids.GetOrAdd(resources, (color, blend, blur, line), () => {
             using SKMaskFilter? softened = blur > 0f ? SKMaskFilter.CreateBlur(SKBlurStyle.Normal, blur) : null;
@@ -157,8 +139,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
             (TextLayout set, Inking ink) = Composed(written);
             return (set, ink, selection.Text.Length is 0 && written.Placeholder.IsSome ? Composed(written with { Placeholder = None }).Laid : set);
 
-            (TextLayout Laid, Inking Inking) Composed(View.Text text)
-                => Typesetting.Composed(layout.Typeset.Fonts, layout.Inner, text, Some(selection), layout.Typeset.Culture, layout.Typeset.Width);
+            (TextLayout Laid, Inking Inking) Composed(View.Text text) => Typesetting.Composed(layout.Typeset.Fonts, layout.Inner, text, Some(selection), layout.Typeset.Culture, layout.Typeset.Width);
         });
 
     internal Option<SKPicture> Glyph(ResourceLease resources, OutlineKey key, SKColorF color)
@@ -205,8 +186,7 @@ internal sealed class PaintCache(PaintDevice device, SKImageInfo target, SKSurfa
         return surface?.Snapshot();
     }
 
-    internal static float Tier(float density)
-        => density is > 0f and < float.PositiveInfinity ? MathF.ScaleB(1f, MathF.ILogB(density * (1f - Slack)) + 1) : 0f;
+    internal static float Tier(float density) => density is > 0f and < float.PositiveInfinity ? MathF.ScaleB(1f, MathF.ILogB(density * (1f - Slack)) + 1) : 0f;
 
     internal static (float Minimum, float Maximum) Scales(SKMatrix map, SKRect rect) {
         if (map is { Persp0: 0f, Persp1: 0f, Persp2: 1f })

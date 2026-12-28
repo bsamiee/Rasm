@@ -236,5 +236,5 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
     internal static Option<string> Formation(Effect effect, CultureInfo culture)
         => effect is Effect<ImageFormation> { State: var state } ? Some(Wording.Write(culture, "Picture.FormationSummary",
             ("transform", ImageFormation.Looks.Find(look => look.State.View == state.View).Map(static look => look.Name).IfNone(() => Item.Of(state.View).Name)),
-            ("device", $"{state.Shown(DisplayDevice.Srgb)}"))) : None;
+            ("device", Item.Of(state.Shown(DisplayDevice.Srgb)).Name))) : None;
 }

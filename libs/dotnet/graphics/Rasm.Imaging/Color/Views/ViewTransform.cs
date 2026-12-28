@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
@@ -15,7 +16,7 @@ namespace Rasm.Imaging.Color.Views;
 [SmartEnum<string>]
 public sealed partial class AgXLook {
     public static readonly AgXLook Punchy = new("punchy", [
-        .. (GradingTone.Neutral(GradingStyle.Log) with { Shadows = new GradingRgbmsw(0.2f, 0.2f, 0.2f, 0.35f, 0.4f, 0.3f) }).Graded(GradingStyle.Log).ToSeq(),
+        .. (ToneZones.Neutral(GradingStyle.Log) with { Shadows = new GradingRgbmsw(0.2f, 0.2f, 0.2f, 0.35f, 0.4f, 0.3f) }).Graded(GradingStyle.Log).ToSeq(),
         new ColorTransform.Cdl(Vector3.One, Vector3.Zero, new Vector3(1.0912f), 1f)]);
     public static readonly AgXLook Greyscale = new("greyscale", [LutSpace.Filmic.Back, ViewTransform.AgXGreyscale, LutSpace.Filmic.Into]);
     public static readonly AgXLook VeryHighContrast = new("very-high-contrast", Contrasted(1.57f, 0.9f));
@@ -54,7 +55,8 @@ public sealed partial class FilmicLook {
         ], curve.Map(static _ => DisplayDevice.Srgb.Encoding))).As();
 }
 
-public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut LimitingGamut) {
+[Description("What a picture is shown or was graded on. A display of its own peak, black or gamut starts from a named one")]
+public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut LimitingGamut) : INamedValues<DisplayDevice> {
     public static DisplayDevice Srgb { get; } = Of(ColorEncoding.Srgb);
     public static DisplayDevice DisplayP3 { get; } = Of(new(Gamut.DisplayP3, Transfer.Gamma.Srgb));
     public static DisplayDevice Rec1886 { get; } = Of(new(Gamut.StandardRgb, Transfer.Gamma.Rec1886));
@@ -63,18 +65,21 @@ public sealed record DisplayDevice(ColorEncoding Encoding, Luminance Peak, Gamut
     public static DisplayDevice Rec2100PqSdr { get; } = Of(new(Gamut.Rec2020, Transfer.Pq.Standard), Gamut.StandardRgb);
     public static DisplayDevice Rec2100HlgHdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.High));
     public static DisplayDevice Rec2100HlgSdr { get; } = Of(new(Gamut.Rec2020, Transfer.Hlg.Standard), Gamut.StandardRgb);
+    public static DisplayDevice Default => Srgb;
 
     [Description("Darkest it shows")]
     public Luminance Black { get; init; } = Luminance.FromNits(Encoding.Transfer.Range.MinLuminance);
 
-    private static readonly Seq<(DisplayDevice Device, string Name)> s_named = [
-        (Srgb, "sRGB"), (DisplayP3, "Display P3"), (Rec1886, "Rec. 1886"), (Rec2020, "Rec. 2020"),
-        (Rec2100PqHdr, "Rec. 2100 PQ"), (Rec2100PqSdr, "Rec. 2100 PQ, SDR"), (Rec2100HlgHdr, "Rec. 2100 HLG"), (Rec2100HlgSdr, "Rec. 2100 HLG, SDR"),
+    [Description("Times brighter than white in a standard picture it goes")]
+    public float Headroom => (float)(Peak.Nits.ToDouble() / DynamicRange.Standard.WhiteLuminance);
+
+    public static Seq<(string Name, DisplayDevice Value)> NamedValues { get; } = [
+        ("sRGB", Srgb), ("Display P3", DisplayP3), ("Rec. 1886", Rec1886), ("Rec. 2020", Rec2020),
+        ("Rec. 2100 PQ", Rec2100PqHdr), ("Rec. 2100 PQ, SDR", Rec2100PqSdr), ("Rec. 2100 HLG", Rec2100HlgHdr), ("Rec. 2100 HLG, SDR", Rec2100HlgSdr),
     ];
 
-    public static Seq<DisplayDevice> Items { get; } = s_named.Map(static row => row.Device).Strict();
-
-    public override string ToString() => s_named.Find(row => row.Device == this).Map(static row => row.Name).IfNone(() => Encoding.Gamut.Configuration.Rgb.Name);
+    static Option<string> INamedValues<DisplayDevice>.Described(DisplayDevice value)
+        => NamedValues.Exists(named => named.Value == value) ? None : Some(value.Encoding.Gamut.Configuration.Rgb.Name);
 
     public static DisplayDevice Of(ColorEncoding encoding, Option<Gamut> limitingGamut = default)
         => new(encoding, Luminance.FromNits(encoding.Transfer.Range.MaxLuminance), limitingGamut.IfNone(encoding.Gamut));

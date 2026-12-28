@@ -46,8 +46,7 @@ public closed record ColorValue {
     public Fraction Alpha { get; init; } = Fraction.MaxValue;
     public Option<ColorValue> Fallback { get; init; }
 
-    public Option<Unicolour> Literal
-        => Resolved(static value => value.Literal, static _ => None);
+    public Option<Unicolour> Literal => Resolved(static value => value.Literal, static _ => None);
 
     internal Option<Unicolour> Resolved(Func<ColorValue, Option<Unicolour>> read, Func<ColorValue, Option<Unicolour>> context,
         Func<Unicolour, Unicolour>? grounded = null, Option<Unicolour> missing = default)

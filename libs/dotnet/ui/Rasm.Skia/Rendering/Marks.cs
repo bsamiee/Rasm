@@ -26,7 +26,7 @@ internal sealed record MarkKey(Figure Figure, PlotFrame Frame, Pen Pen) {
             Figure.Path { Closed: false, Vertices.Count: 2 } path when path.Interpolation == Interpolation.Linear && Frame.Plane.Separable
                 => this with { Pen = Pen with { Icon = 0f, Spacing = 0f } },
             Figure.Region or Figure.Bars or Figure.Box => this with { Pen = Pen with { Icon = 0f, Spacing = 0f } },
-            Figure.Path or Figure.Curve or Figure.Graph => this with { Pen = Pen.Hit with { Device = SKMatrix.CreateScale(density, density) } },
+            Figure.Path or Figure.Curve => this with { Pen = Pen.Hit with { Device = SKMatrix.CreateScale(density, density) } },
         };
     }
 
@@ -100,7 +100,7 @@ internal static class Marks {
                         None: () => fraction => lead.Map(color => color.WithAlpha(color.Alpha * (float)fraction))));
                     return Levelled(pass, stops, pass.Cache.Levels.GetOrAdd(pass.Resources, geometry, () => Levels(field, geometry.Frame)));
                 }).Iter(picture => canvas.DrawPicture(picture)),
-            Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Bars or Figure.Box or Figure.Label
+            Figure.Path or Figure.Region or Figure.Curve or Figure.Grid or Figure.Bars or Figure.Box or Figure.Label
                 => Traced(canvas, pass, layout, context, key, geometry, lead),
         };
     }
@@ -144,13 +144,10 @@ internal static class Marks {
 
     // --- [SPRITES]
 
-    private static Seq<Sprite> Placed(Figure.Points points, PlotFrame frame, Pen pen)
-        => points.At.Map((at, index) => new Sprite(frame.Point(at), Degrees: 0f, points.Diameter(index, pen.Stroke, pen.Icon),
-            from values in points.Values
-            from value in values.At(index)
-            from range in values.Extent.Range
-            select ((Axis)range).Fraction(value),
-            points.OpacityAt(index)));
+    private static Seq<Sprite> Placed(Figure.Points points, PlotFrame frame, Pen pen) {
+        Seq<float> colors = toSeq(points.Fractions());
+        return points.At.Map((at, index) => new Sprite(frame.Point(at), Degrees: 0f, points.Diameter(index, pen.Stroke, pen.Icon), colors.At(index), points.OpacityAt(index)));
+    }
 
     private static Option<SKPicture> Sprites(PaintPass pass, LayoutNode layout, MarkKey geometry, SKColorF color, Option<Marker> marker, Seq<Sprite> placed) {
         double at = (from held in marker
@@ -192,7 +189,7 @@ internal static class Marks {
                 recording.Translate(held.Placed.At);
                 recording.RotateDegrees(held.Placed.Degrees);
                 recording.Translate(-size / 2f, -size / 2f);
-                pass.Cache.Group(pass.Resources, recording, SKRect.Create(size, size), tinted ? 1f : held.Color.Alpha);
+                pass.Cache.Group(recording, SKRect.Create(size, size), tinted ? 1f : held.Color.Alpha);
                 _ = Stamp(recording, size, held.Color);
             }));
 

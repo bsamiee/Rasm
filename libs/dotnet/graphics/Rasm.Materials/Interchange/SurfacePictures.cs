@@ -11,15 +11,15 @@ namespace Rasm.Materials.Interchange;
 
 internal enum LaneFit { Unit, Peak, Span }
 
-internal sealed record SurfacePicture(string Suffix, Seq<material_property> Sources, Func<material_exchange, Vector4> Pack) {
-    internal static Seq<material_property> Coated { get; } = [material_property.coat, material_property.coat_ior, material_property.coat_darkening];
-    internal static Seq<material_property> Substrate { get; } = [
-        material_property.@base, material_property.conductor, material_property.conductor_weight, material_property.subsurface, material_property.subsurface_scatter_anisotropy,
-        material_property.geometry_thin_walled, material_property.transmission, material_property.transmission_depth, material_property.haze, material_property.haze_within, .. Coated,
+internal sealed record SurfacePicture(string Suffix, Seq<MaterialProperty> Sources, Func<material_exchange, Vector4> Pack) {
+    internal static Seq<MaterialProperty> Coated { get; } = [MaterialProperty.Coat, MaterialProperty.CoatIor, MaterialProperty.CoatDarkening];
+    internal static Seq<MaterialProperty> Substrate { get; } = [
+        MaterialProperty.Base, MaterialProperty.Conductor, MaterialProperty.ConductorWeight, MaterialProperty.Subsurface, MaterialProperty.SubsurfaceScatterAnisotropy,
+        MaterialProperty.GeometryThinWalled, MaterialProperty.Transmission, MaterialProperty.TransmissionDepth, MaterialProperty.Haze, MaterialProperty.HazeWithin, .. Coated,
     ];
-    internal static Seq<material_property> Highlight { get; } = [
-        material_property.specular_roughness, material_property.slope_variance, material_property.anisotropy, material_property.slope_covariance, material_property.haze,
-        material_property.haze_roughness, material_property.haze_anisotropy, material_property.haze_within, material_property.coat, material_property.coat_roughness, material_property.coat_slope_variance,
+    internal static Seq<MaterialProperty> Highlight { get; } = [
+        MaterialProperty.SpecularRoughness, MaterialProperty.SlopeVariance, MaterialProperty.Anisotropy, MaterialProperty.SlopeCovariance, MaterialProperty.Haze,
+        MaterialProperty.HazeRoughness, MaterialProperty.HazeAnisotropy, MaterialProperty.HazeWithin, MaterialProperty.Coat, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance,
     ];
 
     internal bool Color { get; init; }
@@ -28,7 +28,7 @@ internal sealed record SurfacePicture(string Suffix, Seq<material_property> Sour
     internal LaneFit Colors { get; init; }
     internal LaneFit Second { get; init; }
 
-    internal static SurfacePicture Normal { get; } = new("normal", [material_property.slope], static point => Facing(point.slope)) { Whole = true };
+    internal static SurfacePicture Normal { get; } = new("normal", [MaterialProperty.Slope], static point => Facing(point.slope)) { Whole = true };
 
     internal static Vector4 Facing(Vector2 slope) => new((material_slope_normal(slope) * 0.5f) + new Vector3(0.5f), 1f);
 
@@ -82,7 +82,7 @@ internal static class MaterialPictures {
     internal static IO<byte[]> Held(Func<Stream, IO<Unit>> write) => IO.lift(static () => new MemoryStream()).Bind(stream => write(stream).Map(_ => stream.ToArray()));
 
     extension(MaterialMaps maps) {
-        internal IO<Unit> Write(Seq<material_property> sources, Func<material_texel, Vector4> lanes, bool color, OutputDepth depth, bool alpha, FileMetadata metadata, Stream stream) {
+        internal IO<Unit> Write(Seq<MaterialProperty> sources, Func<material_texel, Vector4> lanes, bool color, OutputDepth depth, bool alpha, FileMetadata metadata, Stream stream) {
             PixelContent content = color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
             Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
             return new PictureFile.Raster(maps.Stream(content, sources[0], sources.Tail, (texel, _) => encode(Vector4.Clamp(lanes(texel), Vector4.Zero, Vector4.One))), ImageFormat.Png, depth) { Alpha = alpha }

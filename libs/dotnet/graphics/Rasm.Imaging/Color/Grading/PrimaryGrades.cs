@@ -5,6 +5,7 @@ using System.Numerics;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Imaging.Effects;
+using UnitsNet.Units;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Color.Grading;
@@ -133,23 +134,24 @@ public sealed record ColorDecisionList(ColorTransform.Cdl Correction, LutInput I
             : Input.Space.Map(space => EffectResult.Graded(input, space.Around(context.Encoding, Correction)));
 }
 
-public sealed record ColorWheels(ColorTransform.Wheels Wheels) : IEffect<ColorWheels>, IDomains<ColorWheels> {
-    public static ColorWheels Default { get; } = new(new ColorTransform.Wheels(GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Unit, 0.333f, 0.55f, 0.45f));
+public sealed record ColorWheels(GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights) : IEffect<ColorWheels>, IDomains<ColorWheels> {
+    public static ColorWheels Default { get; } = new(GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Unit);
 
-    public static Seq<DomainRule<ColorWheels>> Domains { get; } = [
-        .. GradingRgbm.Within<ColorWheels>(Scale.Free.Within(0d, 4d) with { Usual = Some((0.5d, 1.5d)) },
-            static state => state.Wheels.Global, static state => state.Wheels.Shadows, static state => state.Wheels.Midtones, static state => state.Wheels.Highlights),
-        .. Seq<Expression<Func<ColorWheels, float>>>(
-                static state => state.Wheels.ShadowsEnd, static state => state.Wheels.HighlightsStart, static state => state.Wheels.HighlightsWidth)
-            .Map(static zone => DomainRule.Of(zone, static _ => Scale.Percent)),
-        .. DomainRule.Each(static (ColorWheels state) => state.Wheels, static _ => Scale.Free.Within(0d, 4d) with { Usual = Some((0d, 2d)) },
-            static wheels => wheels.ShadowSaturation, static wheels => wheels.MidtoneSaturation, static wheels => wheels.HighlightSaturation),
-    ];
+    public static Seq<DomainRule<ColorWheels>> Domains { get; } = GradingRgbm.Within<ColorWheels>(Scale.Free.Within(0d, 4d) with { Usual = Some((0.5d, 1.5d)) },
+        static state => state.Global, static state => state.Shadows, static state => state.Midtones, static state => state.Highlights);
+
+    [Description("Light where the shadows have faded into the midtones")]
+    [Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] public float ShadowsEnd { get; init; } = 0.333f;
+    [Description("Light where the highlights begin")]
+    [Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] public float HighlightsStart { get; init; } = 0.55f;
+    [Unit(RatioUnit.DecimalFraction), Range(0f, 1f)] public float HighlightsWidth { get; init; } = 0.45f;
+    [Range(0f, 4f), Usual(0d, 2d)] public float ShadowSaturation { get; init; } = 1f;
+    [Range(0f, 4f), Usual(0d, 2d)] public float MidtoneSaturation { get; init; } = 1f;
+    [Range(0f, 4f), Usual(0d, 2d)] public float HighlightSaturation { get; init; } = 1f;
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
-        => Wheels is { ShadowSaturation: 1f, MidtoneSaturation: 1f, HighlightSaturation: 1f }
-            && Seq(Wheels.Global, Wheels.Shadows, Wheels.Midtones, Wheels.Highlights).ForAll(static wheel => wheel.Product() == Vector3.One)
-                ? Option<EffectResult>.None : EffectResult.Graded(input, Wheels with { Working = context.Working });
+        => this is { ShadowSaturation: 1f, MidtoneSaturation: 1f, HighlightSaturation: 1f } && Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product() == Vector3.One)
+            ? Option<EffectResult>.None : EffectResult.Graded(input, new ColorTransform.Wheels(this, context.Working));
 }
 
 public sealed record PrimaryGrade(
@@ -194,7 +196,7 @@ public sealed record WhiteBalance(Wacton.Unicolour.Temperature White) : IEffect<
     public static Seq<DomainRule<WhiteBalance>> Domains { get; } = [
         DomainRule.Of(
             static (WhiteBalance state) => state.White.Cct,
-            static _ => new Scale(new Notation.Physical(UnitsNet.Units.TemperatureUnit.Kelvin)) { Curve = new ScaleCurve.Log(), Usual = Some((2500d, 10500d)) }.Within(1d, 40000d)),
+            static _ => new Scale(new Notation.Physical(TemperatureUnit.Kelvin)) { Curve = new ScaleCurve.Log(), Usual = Some((2500d, 10500d)) }.Within(1d, 40000d)),
         DomainRule.Of(static (WhiteBalance state) => state.White.Duv, static _ => Scale.Free.Within(-0.05d, 0.05d) with { Step = 0.0001d }),
     ];
 

@@ -49,10 +49,10 @@ public sealed class MaterialPainter : ISurfacePainter {
 
     private static readonly Seq<int> s_spacings = [1, 2, 4];
 
-    private static readonly FrozenSet<material_property> s_relief = [
-        material_property.height, material_property.coat_height, material_property.slope, material_property.slope_variance, material_property.slope_covariance,
-        material_property.coat_slope, material_property.coat_slope_variance, material_property.coat_slope_covariance, material_property.spread_slope,
-        material_property.sky, material_property.visibility, material_property.glint_density, material_property.glint_roughness,
+    private static readonly FrozenSet<MaterialProperty> s_relief = [
+        MaterialProperty.Height, MaterialProperty.CoatHeight, MaterialProperty.Slope, MaterialProperty.SlopeVariance, MaterialProperty.SlopeCovariance,
+        MaterialProperty.CoatSlope, MaterialProperty.CoatSlopeVariance, MaterialProperty.CoatSlopeCovariance, MaterialProperty.SpreadSlope,
+        MaterialProperty.Sky, MaterialProperty.Visibility, MaterialProperty.GlintDensity, MaterialProperty.GlintRoughness,
     ];
 
     private static readonly Seq<TextureLane> s_lit = material_texel.Stored
@@ -260,7 +260,7 @@ public sealed class MaterialPainter : ISurfacePainter {
                .Map(static target => (target.Lease.Detached(), Floats: target.Lanes.Map(static lane => (int)lane.Channel.Property + lane.Index).Strict())).Strict())
            from shown in look.Snapshot.Show(view.Mean, sample.Pixels.Location, sample.Spacing, maps)
            from kept in _varying.SwapIO(_ => s_lit.Filter(varying.Contains).Strict())
-           let translucent = view.Measure.Range(material_property.transmission).Exists(static range => range.Most.W > 0f) || view.Measure.Range(material_property.geometry_opacity).Exists(static range => range.Least.X < 1f)
+           let translucent = view.Measure.Range(MaterialProperty.Transmission).Exists(static range => range.Most.W > 0f) || view.Measure.Range(MaterialProperty.GeometryOpacity).Exists(static range => range.Least.X < 1f)
            from sorted in unless(translucent == subject.Translucent,
                Stated(prior => prior.Map(held => ReferenceEquals(held.Surfaces, subject.Surfaces) ? held with { Translucent = translucent } : held))).As()
            select varying.IsSubsetOf(lanes) ? sample.Spacing : 2 * sample.Spacing;

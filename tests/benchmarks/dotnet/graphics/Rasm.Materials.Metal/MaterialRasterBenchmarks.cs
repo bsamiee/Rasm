@@ -64,15 +64,15 @@ public class MaterialRasterBenchmarks {
         for (int move = 0; move < 2; move++) {
             float height = Below + Height(_moves);
             using MaterialPlanes planes = Moved();
-            LaneRange roughness = planes.Measure.Range(material_property.specular_roughness).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMeasure.Range)));
-            DigestValidator.RequireFiniteInRange(nameof(material_property.height), planes.Measure.Constants.Texel.height, height - 1e-6f, height + 1e-6f);
-            DigestValidator.Require(nameof(material_property.specular_roughness), roughness.Least.X is >= 0.25f and < 0.26f && roughness.Most.X is <= 0.75f and > 0.74f);
+            LaneRange roughness = planes.Measure.Range(MaterialProperty.SpecularRoughness).IfNone(static () => throw new InvalidOperationException(nameof(MaterialMeasure.Range)));
+            DigestValidator.RequireFiniteInRange(nameof(MaterialProperty.Height), planes.Measure.Constants.Texel.height, height - 1e-6f, height + 1e-6f);
+            DigestValidator.Require(nameof(MaterialProperty.SpecularRoughness), roughness.Least.X is >= 0.25f and < 0.26f && roughness.Most.X is <= 0.75f and > 0.74f);
         }
     }
 
     private MaterialPlanes Moved()
         => DigestValidator.Required(_design).Edit(MaterialEdit.Set("cover.height", Height(_moves++))).ThrowIfFail() switch {
-            var edited => DigestValidator.Required(_raster).Follow(edited, [material_property.specular_roughness, material_property.height]).Run(DigestValidator.Required(_scope))
+            var edited => DigestValidator.Required(_raster).Follow(edited, [MaterialProperty.SpecularRoughness, MaterialProperty.Height]).Run(DigestValidator.Required(_scope))
                 .IfNone(static () => throw new InvalidOperationException(nameof(MaterialRaster.Follow))),
         };
 

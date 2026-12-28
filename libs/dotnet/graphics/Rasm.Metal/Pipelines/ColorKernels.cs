@@ -74,10 +74,10 @@ internal static class ColorKernels {
             })),
             ColorTransform.RgbCurve curve => Call(KernelRecord.Of(bind => new Rgb_curve_parameters {
                 style = curve.Style.Parameters(), preserve_hue = curve.PreserveHue,
-                curves = bind(Knotted([Some(curve.Red), Some(curve.Green), Some(curve.Blue), Some(curve.Master)])),
+                curves = bind(Knotted([(curve.Red, None), (curve.Green, None), (curve.Blue, None), (curve.Master, None)])),
             })),
             ColorTransform.HueCurve curve => Call(KernelRecord.Of(bind => new Hue_curve_parameters {
-                style = curve.Style.Parameters(), luminance = curve.Working.Luminance, curves = bind(Knotted(s_hues.Map(kind => curve.Curves.Find(kind)))),
+                style = curve.Style.Parameters(), luminance = curve.Working.Luminance, curves = bind(Knotted(s_hues.Map(kind => (curve.Curves.Find(kind).IfNone([]), kind.Period)))),
             })),
             ColorTransform.HueRange range => [Selective(input, range)],
             ColorTransform.Moves moves => Carried(moves),
@@ -89,10 +89,10 @@ internal static class ColorKernels {
                 whites = Ink(selective.Inks.Whites), neutrals = Ink(selective.Inks.Neutrals), blacks = Ink(selective.Inks.Blacks),
                 luminance = selective.Working.Luminance, middle = Metering.MiddleGray, reach = selective.Inks.Reach, response = selective.Response, monochrome = selective.Monochrome,
             })),
-            ColorTransform.Wheels wheels => Call(KernelRecord.Of(new Wheels_parameters {
-                global = Wheel(wheels.Global), shadows = Wheel(wheels.Shadows), midtones = Wheel(wheels.Midtones), highlights = Wheel(wheels.Highlights),
-                shadows_end = wheels.ShadowsEnd, highlights_start = wheels.HighlightsStart, highlights_end = wheels.HighlightsStart + wheels.HighlightsWidth,
-                luminance = wheels.Working.Luminance, saturation = new Vector3(wheels.ShadowSaturation, wheels.MidtoneSaturation, wheels.HighlightSaturation),
+            ColorTransform.Wheels { Grade: var grade, Working: var working } => Call(KernelRecord.Of(new Wheels_parameters {
+                global = Wheel(grade.Global), shadows = Wheel(grade.Shadows), midtones = Wheel(grade.Midtones), highlights = Wheel(grade.Highlights),
+                shadows_end = grade.ShadowsEnd, highlights_start = grade.HighlightsStart, highlights_end = grade.HighlightsStart + grade.HighlightsWidth,
+                luminance = working.Luminance, saturation = new Vector3(grade.ShadowSaturation, grade.MidtoneSaturation, grade.HighlightSaturation),
             })),
             ColorTransform.Ramp ramp => Call(KernelRecord.Of(bind => {
                 (Picture colors, Fin<PixelFrame> opacity) = Ramped(ramp.Colors);
@@ -139,7 +139,7 @@ internal static class ColorKernels {
             colors,
             PixelFrame.Row([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))], new PixelContent.Values()))).ThrowIfFail())).Value;
 
-    private static unsafe (Fin<PixelFrame> Table, uint Count) Zones(GradingTone tone, Grading_style_code style) {
+    private static unsafe (Fin<PixelFrame> Table, uint Count) Zones(ToneZones tone, Grading_style_code style) {
         Vector4[] texels = new Vector4[InternalMetalTypes.imaging_tone_table_rows * InternalMetalTypes.imaging_tone_table_width];
         fixed (Vector4* written = texels) {
             uint count = ((delegate* unmanaged<imaging_tone_zones, Grading_style_code, Vector4*, uint>)BundledNativeLibrary.Export(nameof(InternalMetalTypes.imaging_tone_zones_table)))(
@@ -153,13 +153,9 @@ internal static class ColorKernels {
         static imaging_tone_zone Zone(GradingRgbmsw zone) => new() { red = zone.Red, green = zone.Green, blue = zone.Blue, master = zone.Master, start = zone.Start, width = zone.Width };
     }
 
-    private static Fin<PixelFrame> Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
-
-    private static Seq<Vector4> Knots(Option<CurveKnots> knots)
-        => knots.Match(
-            Some: static curve => new Vector4(curve.X.Length, curve.Period.IfNone(0f), curve.Period.IsSome ? 1f : 0f, 0f)
-                .Cons(toSeq(Range(0, curve.X.Length)).Map(knot => new Vector4(curve.X[knot], curve.Y[knot], curve.Slopes[knot], 0f))),
-            None: static () => Seq(Vector4.Zero));
+    private static Fin<PixelFrame> Knotted(Seq<(Arr<Vector3> Knots, Option<float> Period)> curves)
+        => Rows(curves.Map(static curve => new Vector4(curve.Knots.Length, curve.Period.IfNone(0f), curve.Period.IsSome ? 1f : 0f, 0f)
+            .Cons(toSeq(curve.Knots).Map(static knot => new Vector4(knot, 0f)))));
 
     private static Fin<PixelFrame> Rows(Seq<Seq<Vector4>> rows) {
         int width = rows.Map(static row => row.Count).Max(1);

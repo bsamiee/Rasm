@@ -39,6 +39,8 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         public Option<vector_change> Pending { get; init; }
     }
 
+    private delegate scheduling_status PictureCall(vector_picture* picture, void** error);
+
     private static readonly ConditionalWeakTable<MetalRenderer, ConditionalWeakTable<VectorView, VectorPicture>> s_drawn = [];
     private static readonly vector_change s_unchanged = new() { bounds = new Vector4(float.PositiveInfinity, float.PositiveInfinity, float.NegativeInfinity, float.NegativeInfinity) };
 
@@ -148,22 +150,24 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     private static Fin<Unit> Prepared(NativeResource picture, vector_view view, vector_picture_role role) {
         vector_view* shown = &view;
-        return picture.Retained(address => {
-            vector_preparation preparation = new() { picture = (vector_picture*)address, views = shown, view_count = 1, wanted = 1u << (int)role };
-            void* error = null;
-            return NativeMethods.vector_picture_prepare(&preparation, 1, &error).Answered(error, nameof(VectorView));
+        return Called(picture, nameof(VectorView), (address, error) => {
+            vector_preparation preparation = new() { picture = address, views = shown, view_count = 1, wanted = 1u << (int)role };
+            return NativeMethods.vector_picture_prepare(&preparation, 1, error);
         });
     }
+
+    private static Fin<Unit> Called(NativeResource picture, object subject, PictureCall call)
+        => picture.Retained(address => {
+            void* error = null;
+            return call((vector_picture*)address, &error).Answered(error, subject);
+        });
 
     private Fin<(Trace Trace, vector_change Change)> Exchanged(VectorRows rows, vector_drawing drawing, vector_view view) {
         vector_drawing* stated = &drawing;
         vector_change change = default;
         vector_change* changed = &change;
         return _traced.Match(
-            Some: held => held.Picture.Retained(address => {
-                void* error = null;
-                return NativeMethods.vector_picture_update((vector_picture*)address, stated, changed, &error).Answered(error, nameof(VectorDrawing));
-            }).Map(_ => held.Picture),
+            Some: held => Called(held.Picture, nameof(VectorDrawing), (address, error) => NativeMethods.vector_picture_update(address, stated, changed, error)).Map(_ => held.Picture),
             None: () => GraphicsSession.Of(renderer).Bind(session => session.Native.Retained(address => {
                 vector_picture* picture = null;
                 vector_picture** made = &picture;
@@ -206,10 +210,7 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
 
     private static Fin<Unit> Asked(NativeResource picture, vector_query query, IMTLBuffer points, IMTLBuffer hits) {
         vector_query* asked = &query;
-        return picture.Retained(address => {
-            void* error = null;
-            return NativeMethods.vector_picture_query((vector_picture*)address, asked, (void*)(nint)points.Handle, (void*)(nint)hits.Handle, commands: null, retained: null, &error).Answered(error, nameof(Hits));
-        });
+        return Called(picture, nameof(Hits), (address, error) => NativeMethods.vector_picture_query(address, asked, (void*)(nint)points.Handle, (void*)(nint)hits.Handle, commands: null, retained: null, error));
     }
 
     // --- [BLENDING]
@@ -227,15 +228,16 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
         scheduling_attachments* stated = &attachments;
         lock (_using)
             return from held in Held()
-                   from drawn in Place(held.Shown).Traverse(_ => Prepared(held.Picture, held.Shown, vector_picture_role.color).Bind(_ => held.Picture.Retained(address => {
-                   void* retained = null;
-                   void* error = null;
-                   scheduling_commands into = new() { current = (void*)(nint)encoder.Handle, attachments = stated };
-        Fin<Unit> blended = NativeMethods.vector_picture_draw((vector_picture*)address, results: null, &into, &retained, &error).Answered(error, nameof(PassAttachments));
-        ignore(Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)).Iter(owner => commands.Keep(owner)));
-        return blended;
-    }))).As()
+                   from drawn in Place(held.Shown).Traverse(_ => Prepared(held.Picture, held.Shown, vector_picture_role.color).Bind(_ => Called(held.Picture, nameof(PassAttachments), Drawn))).As()
                    select ignore(_traced = Some(held with { Pending = Some(s_unchanged) }));
+
+        scheduling_status Drawn(vector_picture* picture, void** error) {
+            void* retained = null;
+            scheduling_commands into = new() { current = (void*)(nint)encoder.Handle, attachments = stated };
+            scheduling_status status = NativeMethods.vector_picture_draw(picture, results: null, &into, &retained, error);
+            ignore(Optional(Runtime.GetNSObject<NSObject>((nint)retained, owns: true)).Iter(owner => commands.Keep(owner)));
+            return status;
+        }
     }
 
     public void Dispose() {

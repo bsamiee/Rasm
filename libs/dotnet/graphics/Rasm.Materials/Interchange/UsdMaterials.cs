@@ -33,7 +33,7 @@ public sealed record UsdMaterials : MaterialFormat {
 
     public override Seq<string> Written => [Package, Text, Either];
 
-    public override Seq<material_property> Properties => (FidelityTable.PreviewSurface.Stated + (OpenPbr ? FidelityTable.OpenPbr.Stated : [])).Distinct().Strict();
+    public override Seq<MaterialProperty> Properties => (FidelityTable.PreviewSurface.Stated + (OpenPbr ? FidelityTable.OpenPbr.Stated : [])).Distinct().Strict();
 
     public override Fin<Seq<PropertyFidelity>> Fidelity(MaterialMaps maps)
         => maps.Stored.Map(stored => FidelityTable.PreviewSurface.Rows(stored) + (OpenPbr ? FidelityTable.OpenPbr.Rows(stored) : []));
@@ -70,18 +70,18 @@ internal sealed class UsdAsset {
     private const float CentimetersPerMeter = 100f;
 
     private static readonly SurfacePicture s_body = new("preview_diffuse", SurfacePicture.Substrate, static point => new Vector4(point.matte * (1f - point.metalness), 1f)) { Color = true };
-    private static readonly SurfacePicture s_facing = new("preview_specular", [material_property.specular, material_property.specular_ior, .. SurfacePicture.Substrate],
+    private static readonly SurfacePicture s_facing = new("preview_specular", [MaterialProperty.Specular, MaterialProperty.SpecularIor, .. SurfacePicture.Substrate],
         static point => new Vector4(Vector3.Lerp(point.reflectance, point.metal, point.metalness), 1f)) { Color = true };
     private static readonly SurfacePicture s_color = new("preview_color", SurfacePicture.Substrate, static point => new Vector4(Vector3.Lerp(point.matte, point.metal, point.metalness), 1f)) { Color = true };
-    private static readonly SurfacePicture s_surface = new("preview_orm", [material_property.visibility, material_property.conductor, .. SurfacePicture.Highlight],
+    private static readonly SurfacePicture s_surface = new("preview_orm", [MaterialProperty.Visibility, MaterialProperty.Conductor, .. SurfacePicture.Highlight],
         static point => new Vector4(point.visibility, point.roughness, point.metalness, 1f));
-    private static readonly SurfacePicture s_light = new("preview_emissive", [material_property.emission, material_property.coat], static point => new Vector4(point.emission, 1f)) { Color = true, Colors = LaneFit.Peak };
-    private static readonly Func<float, SurfacePicture> s_coat = static index => new SurfacePicture(CoatSuffix, [.. SurfacePicture.Coated, material_property.coat_roughness, material_property.coat_slope_variance],
+    private static readonly SurfacePicture s_light = new("preview_emissive", [MaterialProperty.Emission, MaterialProperty.Coat], static point => new Vector4(point.emission, 1f)) { Color = true, Colors = LaneFit.Peak };
+    private static readonly Func<float, SurfacePicture> s_coat = static index => new SurfacePicture(CoatSuffix, [.. SurfacePicture.Coated, MaterialProperty.CoatRoughness, MaterialProperty.CoatSlopeVariance],
         point => new Vector4(surface_coat_cover(point.coat, point.coat_index, index), point.coat_roughness, 0f, 1f));
-    private static readonly SurfacePicture s_presence = new("preview_opacity", [material_property.geometry_opacity, material_property.transmission, material_property.conductor],
+    private static readonly SurfacePicture s_presence = new("preview_opacity", [MaterialProperty.GeometryOpacity, MaterialProperty.Transmission, MaterialProperty.Conductor],
         static point => new Vector4(point.opacity * (1f - (point.transmission * (1f - point.metalness))), 0f, 0f, 1f));
     private static readonly SurfacePicture s_normal = SurfacePicture.Normal with { Suffix = "preview_normal" };
-    private static readonly SurfacePicture s_relief = new("preview_height", [material_property.coat_height], static point => new Vector4(0f, point.height, 0f, 1f)) { Second = LaneFit.Span, Wide = true };
+    private static readonly SurfacePicture s_relief = new("preview_height", [MaterialProperty.CoatHeight], static point => new Vector4(0f, point.height, 0f, 1f)) { Second = LaneFit.Span, Wide = true };
 
     private static readonly Seq<(string MaterialX, string Usd)> s_types = [
         ("color3", "color3f"), ("color4", "color4f"), ("vector2", "float2"), ("vector3", "float3"), ("vector4", "float4"), ("integer", "int"), ("boolean", "bool"), ("filename", "asset"), ("string", "string"), ("float", "float"),
@@ -111,12 +111,12 @@ internal sealed class UsdAsset {
            select new UsdAsset(stem, chart, stored, mesh, graph);
 
     private static Seq<SurfacePicture> Pictures(MaterialMaps maps) {
-        bool coated = maps.Reaches(material_property.coat, 3);
+        bool coated = maps.Reaches(MaterialProperty.Coat, 3);
         return [
-            .. coated || maps.Mixed || maps.Matters(material_property.specular) || maps.Varies(material_property.specular_ior) ? Seq(s_body, s_facing) : [s_color], s_surface, s_normal, s_presence,
-            .. maps.Reaches(material_property.emission, 3) ? Seq(s_light) : [],
-            .. coated ? Seq(s_coat(maps.Range(material_property.specular_ior).Most.X)) : [],
-            .. maps.Varies(material_property.coat_height) ? Seq(s_relief) : [],
+            .. coated || maps.Mixed || maps.Matters(MaterialProperty.Specular) || maps.Varies(MaterialProperty.SpecularIor) ? Seq(s_body, s_facing) : [s_color], s_surface, s_normal, s_presence,
+            .. maps.Reaches(MaterialProperty.Emission, 3) ? Seq(s_light) : [],
+            .. coated ? Seq(s_coat(maps.Range(MaterialProperty.SpecularIor).Most.X)) : [],
+            .. maps.Varies(MaterialProperty.CoatHeight) ? Seq(s_relief) : [],
         ];
     }
 
@@ -164,9 +164,9 @@ internal sealed class UsdAsset {
     // --- [PREVIEW_SURFACE]
 
     private Seq<UsdPrim> PreviewNodes(string path) {
-        float index = _maps.Range(material_property.specular_ior).Most.X;
+        float index = _maps.Range(MaterialProperty.SpecularIor).Most.X;
         bool split = _pictures.ContainsKey(s_body.Suffix);
-        bool clear = _maps.Reaches(material_property.transmission, 3);
+        bool clear = _maps.Reaches(MaterialProperty.Transmission, 3);
         Seq<UsdAttribute> inputs = [
             .. Colored(split ? s_body.Suffix : s_color.Suffix, "diffuseColor"),
             .. split ? Colored(s_facing.Suffix, "specularColor") : Lane(s_surface.Suffix, "metallic", 2),

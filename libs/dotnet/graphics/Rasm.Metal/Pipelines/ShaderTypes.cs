@@ -183,8 +183,6 @@ public static partial class ShaderTypes {
 
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
-    internal static partial Color_match Parameters(this Matching.Region source);
-
     internal static partial Haze Parameters(this HazeRemoval source, Vector3 air);
 
     internal static partial Tone_equalization Parameters(this ToneEqualization source, float darkest, float range);

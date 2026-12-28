@@ -349,7 +349,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
         }.Drawn(Frame.Plane, ground).Grown();
 
         CueGrips Read(Seq<T> current) {
-            KeyedIndex<(T Item, Cue Cue)> source = current == _lane.Items ? _index : Timeline.Indexed(current);
+            KeyedIndex<(T Item, Cue Cue)> source = Keyed.Same(current, _lane.Items) ? _index : Timeline.Indexed(current);
             return ReferenceEquals(source, _index) ? shown : Gripped(source, Timeline.Visible(source, Frame));
         }
 
@@ -390,7 +390,7 @@ internal sealed record LaneTrack<T>(Timeline<T> Timeline, OutlineRow<Lane<T>> Ro
     }
 
     private Fin<Lane<T>> Reconciled(Lane<T> current, Seq<T> next) {
-        return current.Items == _lane.Items ? current with { Items = next } : Joined(Timeline.Indexed(current.Items), Timeline.Indexed(next));
+        return Keyed.Same(current.Items, _lane.Items) ? current with { Items = next } : Joined(Timeline.Indexed(current.Items), Timeline.Indexed(next));
 
         Fin<Lane<T>> Joined(KeyedIndex<(T Item, Cue Cue)> actual, KeyedIndex<(T Item, Cue Cue)> edited) {
             Seq<Key> affected = _index.Entries.Map(static entry => entry.Key).Distinct().Filter(key =>

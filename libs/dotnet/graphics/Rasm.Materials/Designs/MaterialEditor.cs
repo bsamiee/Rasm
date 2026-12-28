@@ -42,13 +42,13 @@ public static class MaterialEditor {
 
     public static Group<MaterialDesign> Of(MaterialGrouping grouping,
         [Description("How one lane of a property measured on the object at hand spreads over it. A curve that follows it is drawn over that, and a point can stand at a share of the surface")]
-        Func<material_property, int, Option<EmpiricalDistribution>>? spread = null)
+        Func<MaterialProperty, int, Option<EmpiricalDistribution>>? spread = null)
         => new() {
             Content = (snapshot, _) => snapshot.Targets.Head.Filter(static design => design.Library.IsSucc).ToSeq().Bind(design =>
                 grouping.Switch(new Rows(design, spread ?? s_even), stage: static rows => rows.Staged, subject: static rows => rows.Grouped)),
         };
 
-    private static readonly Func<material_property, int, Option<EmpiricalDistribution>> s_even = static (_, _) => None;
+    private static readonly Func<MaterialProperty, int, Option<EmpiricalDistribution>> s_even = static (_, _) => None;
 
     [Description("The one control at a path of a stage")]
     internal static Option<Field<MaterialDesign>> Field(MaterialStep step, string path)
@@ -70,7 +70,7 @@ public static class MaterialEditor {
 
     // --- [GROUPS]
 
-    private sealed record Rows(MaterialDesign Design, Func<material_property, int, Option<EmpiricalDistribution>> Spread) {
+    private sealed record Rows(MaterialDesign Design, Func<MaterialProperty, int, Option<EmpiricalDistribution>> Spread) {
         internal Seq<Row<MaterialDesign>> Staged
             => Shared.Cons(Seq((StageList.Formed, "Formed"), (StageList.Weathered, "Weathered")).Map<Row<MaterialDesign>>(list => Listed(list.Item1, list.Item2))
                 + Design.Steps.Choose(static step => step.Place.StartsWith("chains.", StringComparison.Ordinal) ? Some(step.Place.Split('.')[1]) : None).Distinct()
@@ -231,7 +231,7 @@ public static class MaterialEditor {
 
     // --- [CONTROLS]
 
-    private static Seq<Field<MaterialDesign>> Controls(MaterialStep step, MaterialPlace place, string title, Func<material_property, int, Option<EmpiricalDistribution>> spread) {
+    private static Seq<Field<MaterialDesign>> Controls(MaterialStep step, MaterialPlace place, string title, Func<MaterialProperty, int, Option<EmpiricalDistribution>> spread) {
         (string key, string path) = (step.Key, place.Path);
         string at = $"{key}.{path}";
         return place.Parameter switch {
@@ -333,7 +333,7 @@ public static class MaterialEditor {
     private static Option<long> Bits(MaterialDesign design, string key, string path) => design.Step(key).Bind(now => now.Lanes(path)).Bind(static lanes => lanes.Head).Map(static bits => (long)bits);
 
     [Description("Fields a control can follow, and the one it follows now where it reads another lane of it or reads it elsewhere")]
-    private static Seq<Driver> Drivers(MaterialStep step, string path, MaterialParameter parameter, Func<material_property, int, Option<EmpiricalDistribution>> spread) {
+    private static Seq<Driver> Drivers(MaterialStep step, string path, MaterialParameter parameter, Func<MaterialProperty, int, Option<EmpiricalDistribution>> spread) {
         field_reach reach = parameter is MaterialParameter.Valued { PerPiece: true } ? field_reach.piece : field_reach.texel;
         Seq<Driver> offered = step.Fields.Filter(field => field.Name.IsSome && !ReferenceEquals(field, step))
             .Map(field => Drive(field, FieldDriver.Of(field.Key, parameter.Lanes > 1 && field.Stage.Lanes > 1 ? field_lane.each : field_lane.x, reach), field.Title)).Strict();

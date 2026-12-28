@@ -166,13 +166,19 @@ internal static class Backdrops {
             .Iter(tint => canvas.DrawPaint(held.Pass.Cache.Solid(held.Pass.Resources, tint, Some(s_multiply))));
         _ = (from sheet in glass.Sheet from map in slope from normals in map.Shader(held.Target) select (Sheet: sheet, Normals: normals))
             .Iter(lit => lit.Normals.Using(normals => lit.Sheet.Lamps.Iter(lamp => Lit(canvas, held.Frame, lamp, lit.Sheet.Slope(corner), normals))));
-        bool dark = held.Layout.Cascade.Theme.Dark;
-        return slope.Filter(_ => glass.Sheet.ForAll(static sheet => sheet.Mirrors)).Bind(map => held.Pass.Cache.GlassRims.GetOrAdd(held.Pass.Resources, (glass.Style, dark, map.Source.UniqueId, held.Frame),
-            () => Rim(glass.Style, dark, map, held.Target))).Iter(paint => {
-                using CanvasScope clipped = new(canvas);
-                held.Pass.Outlined(held.Layout, held.Frame, -1f / scale).Iter(inset => inset.Clip(canvas, SKClipOperation.Difference));
-                canvas.DrawPaint(paint);
-            });
+        return slope.Filter(_ => glass.Sheet.ForAll(static sheet => sheet.Mirrors)).Bind(map => map.Shader(held.Target)).Iter(normals => {
+            (Vector2 side, Vector2 end) = held.Layout.Cascade.Theme.Dark ? glass.Style.Dark : glass.Style.Light;
+            using SKShader lit = normals;
+            using SKRuntimeEffectUniforms plain = new(s_rim);
+            using SKRuntimeEffectChildren children = new(s_rim) { ["slope"] = lit };
+            using SKShader rim = s_rim.ToShader(plain, children);
+            using SKRuntimeEffectUniforms curves = new(s_lightness) { ["side"] = (SKPoint)side, ["end"] = (SKPoint)end };
+            using SKBlender lightness = s_lightness.ToBlender(curves);
+            using SKPaint paint = new() { IsAntialias = true, Shader = rim, Blender = lightness };
+            using CanvasScope clipped = new(canvas);
+            held.Pass.Outlined(held.Layout, held.Frame, -1f / scale).Iter(inset => inset.Clip(canvas, SKClipOperation.Difference));
+            canvas.DrawPaint(paint);
+        });
     }
 
     private static void Lit(SKCanvas canvas, SKRect frame, Lamp lamp, float steepness, SKShader normals) {
@@ -198,17 +204,6 @@ internal static class Backdrops {
         canvas.DrawPaint(paint);
         return unit;
     }
-
-    private static Option<SKPaint> Rim(GlassStyle style, bool dark, Paint.Image map, PaintTarget target)
-        => map.Shader(target).Map(slope => slope.Using(lit => {
-            (Vector2 side, Vector2 end) = dark ? style.Dark : style.Light;
-            using SKRuntimeEffectUniforms plain = new(s_rim);
-            using SKRuntimeEffectChildren children = new(s_rim) { ["slope"] = lit };
-            using SKShader rim = s_rim.ToShader(plain, children);
-            using SKRuntimeEffectUniforms curves = new(s_lightness) { ["side"] = (SKPoint)side, ["end"] = (SKPoint)end };
-            using SKBlender lightness = s_lightness.ToBlender(curves);
-            return new SKPaint { IsAntialias = true, Shader = rim, Blender = lightness };
-        }));
 
     private static Option<Paint.Image> Sloped(FillContext held, Outline shape, float sigma, float density) {
         float margin = sigma + 2f / density;

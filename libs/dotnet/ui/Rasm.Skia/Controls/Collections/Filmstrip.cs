@@ -180,9 +180,9 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
 
     private (TrackPartition Partition, Option<double> PointExtent) Sampled(TrackPartition target, Seq<Key> keys, Option<Key> scope, SolvedTheme theme)
         => (from motion in Collection.Motion
-            where theme.Motion != MotionLevel.None && motion.Value.Count == target.Count && (!motion.Keys.IsEmpty ? motion.Keys == keys
+            where theme.Motion != MotionLevel.None && motion.Value.Count == target.Count && (!motion.Keys.IsEmpty ? Keyed.Same(motion.Keys, keys)
                 : scope == Some(motion.Target) || Collection.Key == Some(motion.Target) || Collection.Items.Key == motion.Target || keys.Exists(key => key == motion.Target)
-                    || (motion.Target is Key.Path path && path.Segments == keys))
+                    || (motion.Target is Key.Path path && Keyed.Same(path.Segments, keys)))
             select Collection.Clock.Map(motion.Sample).Map(static sample => (sample.Value, sample.PointExtent)).IfNone((motion.Value, motion.PointExtent)))
             .IfNone((target, None));
 

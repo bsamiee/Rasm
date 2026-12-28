@@ -81,7 +81,7 @@ public sealed record MaterialSupply(SurfaceTexture Texture,
     [Description("Finished for the surface as its maker leaves it, in place of measuring it: a scanned color lies on what the stages laid, and a height is the face itself. Object for the object alone, from which the first stage goes on: a height starts the relief, and its sky and convexity are joined with those of the relief")]
     public material_supply_basis Basis { get; init; }
 
-    public MaterialSupply(SurfaceTexture texture, material_property property) : this(texture, MaterialPlane.Every(property)) { }
+    public MaterialSupply(SurfaceTexture texture, MaterialProperty property) : this(texture, MaterialPlane.Every(property)) { }
 
     [Description("What was measured on an object, in a texture that holds its values")]
     public MaterialSupply(SurfaceTexture texture, MeasuredPlane plane) : this(texture, plane.Property)

@@ -52,8 +52,7 @@ public closed record Paint {
 
         internal override PaintInputs Inputs => _effect.Inputs;
 
-        internal override Option<SKShader> Shader(PaintTarget target)
-            => _effect.Bound(target, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
+        internal override Option<SKShader> Shader(PaintTarget target) => _effect.Bound(target, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
     }
 
     [Description("A hatch of a drafting practice, drawn with a pen on paper of 72 points to an inch. A drawing scale has been applied with HatchFill.At")]
@@ -134,7 +133,7 @@ public closed record Paint {
 
         internal override Option<SKShader> Shader(PaintTarget target) {
             Func<float, float, int, float, SKSizeI, SKShader> create = Turbulent ? SKShader.CreatePerlinNoiseTurbulence : SKShader.CreatePerlinNoiseFractalNoise;
-            return Placed(() => create(Frequency, VerticalFrequency.IfNone(Frequency), Octaves, Seed, Tile.IfNone(SKSizeI.Empty)),
+            return Placed(create(Frequency, VerticalFrequency.IfNone(Frequency), Octaves, Seed, Tile.IfNone(SKSizeI.Empty)),
                 SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
         }
     }
@@ -193,18 +192,8 @@ public closed record Paint {
             Some: held => ToMatrix(held).PostConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top)),
             None: () => ImageFit.Mapping(natural, frame));
 
-    internal static Option<SKShader> Placed(Func<SKShader?> create, SKMatrix matrix) {
-        SKShader? shader = null;
-        try {
-            shader = create();
-            SKShader? placed = shader is null || matrix.IsIdentity ? shader : shader.WithLocalMatrix(matrix);
-            if (ReferenceEquals(placed, shader))
-                shader = null;
-            return Optional(placed);
-        } finally {
-            shader?.Dispose();
-        }
-    }
+    internal static Option<SKShader> Placed(SKShader? shader, SKMatrix matrix)
+        => matrix.IsIdentity ? Optional(shader) : Optional(shader).Bind(held => held.Using(owned => Optional(owned.WithLocalMatrix(matrix))));
 }
 
 public closed record GradientShape {

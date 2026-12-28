@@ -14,7 +14,7 @@ public sealed class ViewTransformTests {
     [InlineData(99.99d)]
     [InlineData(10_000.01d)]
     public void DisplayPeaksOutsideTheRenderingRangeAreRefused(double nits)
-        => Expect.FailedReason(new ToneMapping.AcesOutput().Transform(Gamut.Acescg, DisplayDevice.Srgb with { Peak = Luminance.FromNits(nits) }), ImagingReason.Range);
+        => Expect.FailedReason(ToneMapping.AcesOutput.Transform(Gamut.Acescg, DisplayDevice.Srgb with { Peak = Luminance.FromNits(nits) }), ImagingReason.Range);
 
     [Fact]
     public void ARepeatedLegendColorStartsANewBandAfterAnInterveningColor() {
