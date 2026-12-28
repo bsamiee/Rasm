@@ -156,6 +156,13 @@
             "roughness": 0.2,
             "seed": 221
         },
+        "hatching": {
+            "source": "Iron cut both ways every 0.12 mm to hold gold, Cleveland 1919.421, CC0. Depth and shape of the cuts are estimates",
+            "base": "fresh_cut",
+            "tool": { "cut": { "feed": 0.00012, "nose": 5e-6, "flank": 0.9, "crossing": 1.2, "runout": 8e-6, "burr": 5e-6, "burr_width": 4e-5, "chatter_wavelength": 0.0035 }, "removal": 4e-5, "bridging": 100.0 },
+            "roughness": 0.3,
+            "seed": 401
+        },
         "engine_turn": { "base": "fresh_cut", "tool": { "grit": { "grooves": { "base": "wheel", "length": 0.012 }, "abundance": 2.5, "unevenness": 0.282, "pad": 0.0015, "lap": 0.4, "grades": 4 }, "lay": { "spot": 0.0095, "pitch": 0.0125, "wander": 0.035, "tilt": 0.0004 }, "bridging": 0.002 }, "seed": 231 },
         "angel_hair": {
             "source": "Polished to grit 320, then crossed at random by an orbital pad (finish guide of Stainless Structurals). Reach and bend of a stroke are assumed",
