@@ -436,7 +436,7 @@ struct Hatcher {
 
     static auto draw(Path_record& made, const Bent_line& line, const Interval& piece) -> void {
         made.verbs.push_back(vector_verb_move);
-        made.points.push_back(packed(line.at(piece.low)));
+        made.points.append_range(std::array{packed(line.at(piece.low))});
         follow(made, line, piece.low, piece.high);
     }
 
