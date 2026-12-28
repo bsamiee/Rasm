@@ -1,6 +1,5 @@
 using System.Runtime.Intrinsics;
 using Rasm.Geometry;
-using Rasm.Geometry.Curves;
 using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -44,27 +43,6 @@ public static class Coordinates {
 
     extension(KnotVector axis) {
         public Seq<double> HostKnots => axis.Knots.Skip(1).Take(axis.Knots.Count - 2).Strict();
-    }
-
-    extension(Curve curve) {
-        public Fin<ParametricCurve> ToParametric(double tolerance, Option<Plane> frame = default)
-            => curve is PolyCurve whole
-                ? toSeq(Enumerable.Range(0, whole.SegmentCount)).Traverse(at => Conversions.Required(whole.SegmentCurve(at), at).Bind(piece => piece.ToParametric(tolerance, frame))).As()
-                    .Bind(pieces => ParametricCurve.Joined.Validated(pieces, tolerance)).Map(static ParametricCurve (joined) => joined)
-                    .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, tolerance))
-                : curve.Spline(frame.Map(static held => Transform.PlaneToPlane(held, Plane.WorldXY)).IfNone(Transform.Identity));
-
-        private Fin<ParametricCurve> Spline(Transform local) {
-            using NurbsCurve? converted = curve is NurbsCurve ? null : curve.ToNurbsCurve();
-            return from nurbs in Conversions.Required(curve as NurbsCurve ?? converted)
-                   let controls = toSeq(nurbs.Points).Strict()
-                   from spline in (
-                       from axis in KnotVector.Validated(nurbs.Degree, [nurbs.Knots.SuperfluousKnot(start: true), .. nurbs.Knots, nurbs.Knots.SuperfluousKnot(start: false)])
-                       from net in ControlNet.Of([axis], controls.Map(control => (local * control.Location).ToVector3D()), controls.Map(static control => control.Weight))
-                       from made in ParametricCurve.Spline.Validated(net)
-                       select (ParametricCurve)made).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, curve.ObjectType))
-                   select spline;
-        }
     }
 
     extension(Transform xform) {

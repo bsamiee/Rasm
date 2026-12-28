@@ -34,7 +34,7 @@ internal static class ArchGeometry {
         IO<Curve> profile = Soffit(conditions, arch);
         return arch.Stilt > 0d
             ? Scopes.Acquired(profile).Bind(curve =>
-                new CurveChain { From = arch.Span.Start, To = arch.Span.End, PreserveDirection = true }.Run(conditions, [curve])).Bracket()
+                new CurveCombination.Chained { From = arch.Span.Start, To = arch.Span.End, PreserveDirection = true }.Single(conditions, [curve])).Bracket()
             : profile;
     }
 
@@ -47,16 +47,16 @@ internal static class ArchGeometry {
                 None: () => (from near in Scopes.Acquired(new CurveForm.Placed(struck.Half) { Scale = span }.Run(conditions, frame))
                              from opposite in IO.lift(struck.Half.Mirrored(Complex.Zero, Complex.ImaginaryOne))
                              from far in Scopes.Acquired(new CurveForm.Placed(opposite.Reversed()) { Scale = span }.Run(conditions, frame))
-                             from joined in new CurveChain { PreserveDirection = true }.Run(conditions, [near, far])
+                             from joined in new CurveCombination.Chained { PreserveDirection = true }.Single(conditions, [near, far])
                              select joined).Bracket()),
             ProfileLine.Level => Calls.Of<Curve>(() => new LineCurve(At(ArchProfile.Foot), At(-ArchProfile.Foot))),
             ProfileLine.Camber { Rise: var rise } => IO.lift(ParametricCurve.Spline.Conic(
                     new(ArchProfile.Foot.Real * span, 0d, 0d), new(0d, 2d * rise / (1d - 4d * rise * rise) * span, 0d), new(-ArchProfile.Foot.Real * span, 0d, 0d),
                     (1d - 4d * rise * rise) / 2d))
                 .Bind(segment => new CurveForm.Placed(segment).Run(conditions, frame)),
-            ProfileLine.Catenary { Rise: var rise } => new Catenary(frame.YAxis, new CatenaryShape.Through(At(new(0d, rise))))
+            ProfileLine.Catenary { Rise: var rise } => new Catenary.Through(frame.YAxis, At(new(0d, rise)))
                 .Single(conditions, (At(ArchProfile.Foot), At(-ArchProfile.Foot))),
-            ProfileLine.Parabola { Rise: var rise } => CurvePrimitive.ParabolaFromVertex
+            ProfileLine.Parabola { Rise: var rise } => CurveFit.ParabolaFromVertex
                 .Run(conditions, [At(ArchProfile.Foot), At(new(0d, rise)), At(-ArchProfile.Foot)]),
             ProfileLine.Ellipse { Rise: var rise } => new CurveForm.Placed(new CurveShape.EllipticArc(
                 new Ellipse(Rhino.Geometry.Plane.WorldXY, ArchProfile.Foot.Real, rise), new Interval(0d, double.Pi))) { Scale = span }.Run(conditions, frame),
@@ -176,7 +176,7 @@ internal static class ArchGeometry {
         Rhino.Geometry.Plane floor = new(arch.Span.Frame.Origin + arch.Inward * depth - arch.Up * (2d * conditions.Tolerances.Absolute), arch.Up);
         return (from head in Scopes.Acquired(Placed(roof, arch.Deep(depth)))
                 from sill in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(floor.ClosestPoint(head.PointAtEnd), floor.ClosestPoint(head.PointAtStart))))
-                from face in new CurveChain { Closed = true, PreserveDirection = true }.Run(conditions, [head, sill])
+                from face in new CurveCombination.Chained { Closed = true, PreserveDirection = true }.Single(conditions, [head, sill])
                 select face).Bracket();
     }
 
@@ -186,7 +186,7 @@ internal static class ArchGeometry {
         return parts switch {
             [var only] => only,
             _ => Scopes.Acquired(Scopes.Transfer(parts))
-                .Bind(rails => new CurveChain { PreserveDirection = true }.Run(conditions, rails)).Bracket(),
+                .Bind(rails => new CurveCombination.Chained { PreserveDirection = true }.Single(conditions, rails)).Bracket(),
         };
     }
 }

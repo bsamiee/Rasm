@@ -509,7 +509,7 @@ file sealed class RailFlow {
                ? (held[^1] with { Reached = held[^1].Reached - lengths.Total }).Cons(held).Add(held[0] with { Reached = held[0].Reached + lengths.Total })
                : held
            from turns in looped.Zip(looped.Tail).Traverse(static pair => Carried(pair.First.Frame, pair.Second.Frame.Origin, pair.Second.Frame.ZAxis)
-               .Map(carried => Alignment.Turn(carried, pair.Second.Frame))).As()
+               .Map(carried => Rail.Turn(carried, pair.Second.Frame))).As()
            select new RailFlow(path, lengths, looped, turns.Add(0d))));
 
     public Fin<Point3d> Flowed(RailFlow target, LawPlacement placement, Point3d point)
@@ -526,7 +526,7 @@ file sealed class RailFlow {
         int station = int.Max(_reached.BinarySearch(reached) switch { >= 0 and var exact => exact, var insert => ~insert - 1 }, 0);
         (Plane frame, double turn) = _stations[station];
         double span = _reached[int.Min(station + 1, _reached.Length - 1)] - _reached[station];
-        return Carried(frame, _path.PointAt(t), _path.TangentAt(t)).Map(carried => Alignment.Spun(carried, span switch {
+        return Carried(frame, _path.PointAt(t), _path.TangentAt(t)).Map(carried => Rail.Spun(carried, span switch {
             > 0d => turn * double.Clamp((reached - _reached[station]) / span, 0d, 1d),
             _ => 0d,
         }));

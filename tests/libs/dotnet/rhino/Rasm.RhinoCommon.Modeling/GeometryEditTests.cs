@@ -15,7 +15,7 @@ public sealed class GeometryEditTests {
         Assert.True(path.Append(new Line(Point3d.Origin, new Point3d(4, 0, 0))));
         Assert.True(path.Append(new Line(new Point3d(4, 0, 0), new Point3d(4, 6, 0))));
         Interval original = path.Domain;
-        EditSequence<Curve> edit = new(CurveCleanup.Reverse, new CurveEdit.Reparameterize(new Interval(5, 1)));
+        EditSequence<Curve> edit = new(CurveEdit.Reverse, new CurveEdit.Reparameterize(new Interval(5, 1)));
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(edit.Run(ModelGrid.Model, path), RhinoReason.Declined);
         Assert.Equal(Some(1), fault.Index);
         Assert.Equal(original, path.Domain);
@@ -30,7 +30,7 @@ public sealed class GeometryEditTests {
             using LineCurve source = new(origin, origin + width * Vector3d.XAxis);
             Transform turn = Transform.Rotation(double.Pi / 2d, Vector3d.ZAxis, Point3d.Origin);
             Transform slide = Transform.Translation(7, -2, 3);
-            GeometryEdit<Curve>[] edits = [CurveCleanup.Reverse, new Transformed<Curve>(turn), new Transformed<Curve>(slide)];
+            GeometryEdit<Curve>[] edits = [CurveEdit.Reverse, new Transformed<Curve>(turn), new Transformed<Curve>(slide)];
             EditSequence<Curve> sequence = new(toSeq(steps.Select(index => edits[index])));
             Point3d Expected(Point3d point)
                 => steps.Aggregate(point, static (at, step) => step switch {

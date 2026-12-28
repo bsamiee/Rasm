@@ -57,7 +57,7 @@ public sealed record RailOutlines(RailCuts Cuts) : IOperation<(Curve Inner, Curv
            from outlines in Scopes.Transfer(chosen.Map((span, index) => (First: cuts[span.From], Last: cuts[span.To], Span: span, Index: index))
                 .Map(row => (from inner in Scopes.Acquired(Between(rails.Inner, row.First.Inner, row.Last.Inner, backward: false))
                              from outer in Scopes.Acquired(Between(rails.Outer, row.Last.Outer, row.First.Outer, backward: aligned))
-                             from closed in new CurveChain { Closed = true, PreserveDirection = true }.Run(conditions, [inner, outer])
+                             from closed in new CurveCombination.Chained { Closed = true, PreserveDirection = true }.Single(conditions, [inner, outer])
                              select closed).Bracket().MapFail(error => Fault.Of(RhinoReason.Declined, row.Span, row.Index, error))))
            select new RailOutlineShapes(outlines) { Sources = chosen.Map(static span => Seq(span.From, span.To)).Strict(), Cuts = cuts };
 
@@ -67,7 +67,7 @@ public sealed record RailOutlines(RailCuts Cuts) : IOperation<(Curve Inner, Curv
                 when(reverse, Calls.Accepted(piece.Reverse)).As().Map(_ => piece)));
 
     private static IO<double> Crossing(Conditions conditions, Curve rail, Line cut, Point3d end, int index)
-        => new CurveCrossing.With(cut).Run(conditions, rail)
+        => new CurveCrossing(cut).Run(conditions, rail)
             .Bind(crossed => IO.lift(() => crossed.Nearest(rail, end).Map(static hit => hit.Parameter)
                 .MapFail(missing => Fault.Of(RhinoReason.Missing, cut, index, missing))));
 }

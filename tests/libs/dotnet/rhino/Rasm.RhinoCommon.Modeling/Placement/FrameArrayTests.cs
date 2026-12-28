@@ -88,7 +88,7 @@ public sealed class FrameArrayTests {
         Fin<Unit> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddBrep(sheet))
             let owner = Assert.IsType<Brep>(doc.Objects.FindGeometry(id))
-            let rail = new Rail(path) { Alignment = new Alignment.Surface(owner.Trims[0]) }
+            let rail = new Rail.Surface(path, owner.Trims[0])
             let work = morph
                 ? new Morph.Along(rail, rail, spacing) { Placement = placement }.Points(ModelGrid.Model, [mark.Location]).Map(unit)
                 : Scopes.Acquired(new Arrayed(new FrameArray.Along(rail, spacing), Plane.WorldXY) { Placement = placement }
@@ -114,7 +114,7 @@ public sealed class FrameArrayTests {
             Assert.NotNull(path);
             Assert.True(path.IsClosed);
             Spacing.Count spacing = new(96);
-            Seq<Station> stations = new FrameArray.Along(new Rail(path), spacing).Stations(ModelGrid.Model).ThrowIfFail();
+            Seq<Station> stations = new FrameArray.Along(path, spacing).Stations(ModelGrid.Model).ThrowIfFail();
 
             Assert.Equal(spacing.Stations, stations.Count);
             Assert.All(stations, (station, index) => {

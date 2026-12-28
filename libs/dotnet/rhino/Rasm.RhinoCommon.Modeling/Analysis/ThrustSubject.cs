@@ -65,7 +65,7 @@ public closed record ThrustSubject {
                     .Bind(_ => Upright(plane.Origin, Vector3d.CrossProduct(Vector3d.ZAxis, plane.ZAxis))),
                 None: () => Upright(masses[0].Centroid, masses[^1].Centroid - masses[0].Centroid)))
             from outlines in Calls.Each(solids.Blocks.Map((block, index) => Outline(conditions, frame, block, index)))
-            from shared in Calls.Each(outlines.Zip(outlines.Tail).Map((pair, index) => new CurveCrossing.With(pair.Second).Run(conditions, pair.First)
+            from shared in Calls.Each(outlines.Zip(outlines.Tail).Map((pair, index) => new CurveCrossing(pair.Second).Run(conditions, pair.First)
                 .Bind(found => IO.lift(() => Shared(conditions.Tolerances.Absolute, pair.First, found, index + 1)))))
             from first in Springing(conditions, outlines[0], shared[0], 0)
             from last in Springing(conditions, outlines[^1], shared[^1], outlines.Count - 1)
@@ -105,7 +105,7 @@ public closed record ThrustSubject {
 
     private static Fin<(Point3d First, Point3d Second)> Shared(double tolerance, Curve outline, CurveEvents found, int index)
         => from complete in Fault.Unless(found.Invalid.IsEmpty, RhinoReason.Invalid, found.Invalid, index)
-           let overlaps = toSeq(found.Events.OfType<CurveEvent.Overlap>()).Strict()
+           let overlaps = found.Events.Filter(static crossed => crossed.Overlaps).Strict()
            from longest in Optional(overlaps.MaxBy(static overlap => overlap.OnCurve.Start.DistanceToSquared(overlap.OnCurve.End)))
                .ToFin(Fault.Of(RhinoReason.Missing, found.Events.Count, index))
            let axis = new Line(longest.OnCurve.Start, longest.OnCurve.End)
@@ -117,7 +117,7 @@ public closed record ThrustSubject {
                .Map(_ => double.Max(reach, next.T1))).As()
            select (axis.PointAt(ordered[0].T0), axis.PointAt(end));
 
-    private static Fin<Interval> Bed(Curve outline, CurveEvent.Overlap overlap, Line axis, double tolerance, int index) {
+    private static Fin<Interval> Bed(Curve outline, CurveEvent overlap, Line axis, double tolerance, int index) {
         using Curve? piece = outline.Trim(overlap.Domain);
         (Point3d first, Point3d last) = overlap.OnCurve;
         (double from, double to) = (axis.ClosestParameter(first), axis.ClosestParameter(last));

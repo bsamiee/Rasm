@@ -10,23 +10,28 @@ namespace Rasm.RhinoCommon.Modeling.Placement;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class CurveFeature {
-    public static readonly CurveFeature Spans = new(static curve => Conversions.Required(curve.SpanVector()).Map(static divided => toSeq(divided)));
-    public static readonly CurveFeature Greville = new(static curve => {
+public closed record Spacing {
+
+    // --- [FEATURES]
+
+    public static Spacing CurvatureMaxima { get; } = new Plain(nameof(CurvatureMaxima), static curve =>
+        curve.MaxCurvaturePoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters));
+    public static Spacing Greville { get; } = new Plain(nameof(Greville), static curve => {
         using NurbsCurve? converted = curve is NurbsCurve ? null : curve.ToNurbsCurve();
         return curve is NurbsCurve nurbs ? toSeq(nurbs.GrevilleParameters())
             : Conversions.Required(converted).Bind(path => Calls.Each(toSeq(path.GrevilleParameters()), (greville, index) =>
                 Fault.Unless(curve.GetCurveParameterFromNurbsFormParameter(greville, out double t), RhinoReason.Declined, greville, index).Map(_ => t)));
     });
-    public static readonly CurveFeature Inflections = new(static curve => curve.InflectionPoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters));
-    public static readonly CurveFeature CurvatureMaxima = new(static curve => curve.MaxCurvaturePoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters));
+    public static Spacing Inflections { get; } = new Plain(nameof(Inflections), static curve =>
+        curve.InflectionPoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters));
+    public static Spacing Spans { get; } = new Plain(nameof(Spans), static curve => Conversions.Required(curve.SpanVector()).Map(static divided => toSeq(divided)));
 
-    [UseDelegateFromConstructor]
-    internal partial Fin<Seq<double>> On(Curve curve);
-}
+    private sealed record Plain(string Name, Func<Curve, Fin<Seq<double>>> Found) : Spacing {
+        public override string ToString() => Name;
+    }
 
-public closed record Spacing {
+    // --- [MEASURED]
+
     public sealed record Count([property: Range(1, int.MaxValue)] int Stations) : Spacing;
 
     public sealed record Distance([property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing {
@@ -42,8 +47,6 @@ public closed record Spacing {
     public sealed record Contour(Point3d From, Point3d To, [property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing;
 
     public sealed record Stations(CurveMeasure Measure, Seq<double> Values) : Spacing;
-
-    public sealed record At(CurveFeature Feature) : Spacing;
 
     public sealed record Extremes(Vector3d Direction) : Spacing;
 
@@ -80,7 +83,7 @@ public closed record Spacing {
             Chords chords => Walked(tolerances, piece, chords),
             Contour contour => Contoured(tolerances, piece, contour),
             Stations { Measure: var measure, Values: var values } => measure.Parameters(piece, values, span),
-            At { Feature: var feature } => feature.On(piece),
+            Plain plain => plain.Found(piece),
             Extremes extremes => toSeq(piece.ExtremeParameters(extremes.Direction)) switch {
                 { IsEmpty: true } when !piece.IsPeriodic => Fault.Of(RhinoReason.Missing, extremes.Direction),
                 var found => found,

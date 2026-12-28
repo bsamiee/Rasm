@@ -42,7 +42,7 @@ public sealed record LawPlacement {
 
     public Transform At(Plane basis, Plane frame, double t) {
         double scale = Scale.At(t);
-        return Transform.PlaneToPlane(basis, Alignment.Spun(frame, Twist.At(t)) with { Origin = frame.PointAt(OffsetX.At(t), OffsetY.At(t)) })
+        return Transform.PlaneToPlane(basis, Rail.Spun(frame, Twist.At(t)) with { Origin = frame.PointAt(OffsetX.At(t), OffsetY.At(t)) })
             * Transform.Scale(basis, scale, scale, 1d);
     }
 }

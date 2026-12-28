@@ -116,7 +116,7 @@ public closed record Sweep : IOperation<Seq<SurfaceSection>, Shapes<Brep>> {
                [] => Calls.Many(() => Brep.CreateFromSweep(rail.Path, shapes, Conversions.Unset(order.Start), Conversions.Unset(order.End), rail.Frame, rail.Up,
                    Closed, one.Blend, one.Miter, conditions.Tolerances.Absolute, fit.Mode, fit.Points, fit.Accuracy, one.RefitRail)),
                _ when !one.RefitRail || rail.Frame is SweepFrame.AlignWithSurface || order.Start.IsSome || order.End.IsSome =>
-                   IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, (stations, one.RefitRail, one.Rail.Alignment))),
+                   IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Unsupported, (stations, one.RefitRail, one.Rail))),
                _ => from sweeper in IO.lift(() => new SweepOneRail {
                    SweepTolerance = conditions.Tolerances.Absolute,
                    AngleToleranceRadians = conditions.Tolerances.Angle,

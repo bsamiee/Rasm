@@ -1,9 +1,14 @@
+using Rasm.Geometry.Curves;
+using Rasm.Geometry.Paths;
+using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
@@ -72,7 +77,7 @@ public sealed record CurvePoint(
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class CurvePoints {
+public static class CurveReading {
     extension(Curve curve) {
         internal IO<NurbsCurve> Nurbs => curve is NurbsCurve nurbs ? IO.pure(nurbs) : Scopes.Acquired(Calls.Of(curve.ToNurbsCurve));
 
@@ -114,6 +119,62 @@ public static class CurvePoints {
                let sample = new CurvePoint(t, new Point3d(jet[0]), direction, toSeq(jet).Tail.Strict())
                from station in order is 0 ? sample : Evaluated(curve, sample)
                select station;
+
+        // --- [PAIRS]
+
+        public Fin<((double Distance, double OnCurve, double OnOther) Farthest, (double Distance, double OnCurve, double OnOther) Nearest, bool SameDirection)>
+            Distances(Tolerances tolerances, Curve other)
+            => Fault.Unless(Curve.GetDistancesBetweenCurves(curve, other, tolerances.Absolute,
+                    out double farthest, out double farthestHere, out double farthestThere, out double nearest, out double nearestHere, out double nearestThere),
+                    RhinoReason.Declined, tolerances.Absolute)
+                .Map(_ => ((farthest, farthestHere, farthestThere), (nearest, nearestHere, nearestThere), Curve.DoDirectionsMatch(curve, other)));
+
+        public Fin<RegionContainment> Containment(Tolerances tolerances, Curve other, Plane plane)
+            => from planar in curve.Coplanar(tolerances, other, plane)
+               from closed in Calls.Each(Seq(curve, other), static (ring, index) => Fault.Unless(ring.IsClosed, RhinoReason.Mismatched, nameof(Curve.IsClosed), index))
+               select Curve.PlanarClosedCurveRelationship(curve, other, plane, tolerances.Absolute);
+
+        public Fin<bool> Collides(Tolerances tolerances, Curve other, Plane plane)
+            => curve.Coplanar(tolerances, other, plane).Map(_ => Curve.PlanarCurveCollision(curve, other, plane, tolerances.Absolute));
+
+        private Fin<Unit> Coplanar(Tolerances tolerances, Curve other, Plane plane)
+            => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane).Bind(_ => Calls.Each(Seq(curve, other), (held, index) =>
+                Fault.Unless(held.IsInPlane(plane, tolerances.Absolute), RhinoReason.Mismatched, plane, index)).Map(static _ => unit));
+
+        // --- [SHAPES]
+
+        public unsafe IO<Seq<Plane>> Mirrors(Tolerances tolerances)
+            => Calls.OnGeometry([curve], curve.Nurbs.Bind(nurbs => IO.lift(() => Native.Rows<Plane, Plane>(curve.ObjectType, static plane => plane, planes =>
+                ModelingNative.rhino_curve_symmetries_read((void*)Interop.NativeGeometryConstPointer(nurbs), tolerances.Absolute, tolerances.Angle, *planes), nurbs))).Bracket());
+
+        public IO<VectorSubpath> Subpath(Tolerances tolerances, Plane frame)
+            => Calls.OnGeometry([curve], (
+                from valid in IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame))
+                from flat in Scopes.Acquired(Calls.Of(() => Curve.ProjectToPlane(curve, frame)))
+                from parted in Scopes.Acquired(Calls.Maybe(() => flat.Simplify(
+                    CurveSimplifyOptions.SplitAtFullyMultipleKnots | CurveSimplifyOptions.RebuildLines | CurveSimplifyOptions.RebuildArcs, tolerances.Absolute, tolerances.Angle)))
+                from path in IO.lift(parted.IfNone(flat).ToParametric(tolerances.Absolute, frame)
+                    .Bind(shape => VectorSubpath.Of(shape, tolerances.Absolute).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, frame))))
+                select path).Bracket());
+
+        public Fin<ParametricCurve> ToParametric(double tolerance, Option<Plane> frame = default)
+            => curve is PolyCurve whole
+                ? toSeq(Enumerable.Range(0, whole.SegmentCount)).Traverse(at => Conversions.Required(whole.SegmentCurve(at), at).Bind(piece => piece.ToParametric(tolerance, frame))).As()
+                    .Bind(pieces => ParametricCurve.Joined.Validated(pieces, tolerance)).Map(static ParametricCurve (joined) => joined)
+                    .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, tolerance))
+                : curve.Spline(frame.Map(static held => Transform.PlaneToPlane(held, Plane.WorldXY)).IfNone(Transform.Identity));
+
+        private Fin<ParametricCurve> Spline(Transform local) {
+            using NurbsCurve? converted = curve is NurbsCurve ? null : curve.ToNurbsCurve();
+            return from nurbs in Conversions.Required(curve as NurbsCurve ?? converted)
+                   let controls = toSeq(nurbs.Points).Strict()
+                   from spline in (
+                       from axis in KnotVector.Validated(nurbs.Degree, [nurbs.Knots.SuperfluousKnot(start: true), .. nurbs.Knots, nurbs.Knots.SuperfluousKnot(start: false)])
+                       from net in ControlNet.Of([axis], controls.Map(control => (local * control.Location).ToVector3D()), controls.Map(static control => control.Weight))
+                       from made in ParametricCurve.Spline.Validated(net)
+                       select (ParametricCurve)made).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, curve.ObjectType))
+                   select spline;
+        }
     }
 
     private static Fin<CurvePoint> Evaluated(Curve curve, CurvePoint sample) {

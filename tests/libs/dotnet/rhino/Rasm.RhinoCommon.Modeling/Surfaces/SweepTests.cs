@@ -63,7 +63,7 @@ public sealed class SweepTests {
     public async Task ARoadlikeFrameCannotSubstituteWorldUpForAMissingDirection(double z) {
         using LineCurve path = new(Point3d.Origin, new Point3d(8, 0, 0));
         using LineCurve profile = new(Point3d.Origin, new Point3d(0, 2, 0));
-        Rail rail = new(path) { Alignment = new Alignment.Roadlike(new Vector3d(0, 0, z)) };
+        Rail rail = new Rail.Roadlike(path, new Vector3d(0, 0, z));
         _ = await Expect.FailReasonAsync(new Sweep.OnRail(rail).Run(ModelGrid.Model, [profile]), RhinoReason.Invalid);
     }
 
@@ -108,7 +108,7 @@ public sealed class SweepTests {
         Fin<Shapes<Brep>> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddBrep(box))
             let brep = Assert.IsType<Brep>(doc.Objects.FindGeometry(id))
-            let sweep = new Sweep.OnRail(new Rail(brep.Edges[0]))
+            let sweep = new Sweep.OnRail(brep.Edges[0])
             from started in Session.Detached(sweep.Run(ModelGrid.Model, [(profile, Plane.WorldXY, new Spacing.Count(2), new LawPlacement { Scale = scale })]))
             from outcome in IO.liftAsync(() => started)
             select outcome));
@@ -121,7 +121,7 @@ public sealed class SweepTests {
         using LineCurve path = new(new Line(Point3d.Origin, new Point3d(0, 0, 8)), 10d, 18d);
         using LineCurve upper = new(new Point3d(-3, 0, 6), new Point3d(3, 0, 6));
         using LineCurve lower = new(new Point3d(-2, 0, 2), new Point3d(2, 0, 2));
-        Sweep.OnRail sweep = new(new Rail(path));
+        Sweep.OnRail sweep = new(path);
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(sweep.Run(ModelGrid.Model, [(upper, 16d), (lower, 0.25d)]), RhinoReason.OutOfRange);
         Assert.Equal(Some(1), fault.Index);
     }
@@ -160,7 +160,7 @@ public sealed class SweepTests {
     public async Task ADrivingPatternThatPlacesNoSectionsRefusesTheSweep() {
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 8));
         using ArcCurve section = new(new Circle(2d));
-        _ = await Expect.FailReasonAsync(new Sweep.OnRail(new Rail(path)).Run(
+        _ = await Expect.FailReasonAsync(new Sweep.OnRail(path).Run(
             ModelGrid.Model, [(section, Plane.WorldXY, new Spacing.Stations(CurveMeasure.Parameter, []), new LawPlacement())]), RhinoReason.Missing);
     }
 

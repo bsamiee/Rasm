@@ -14,10 +14,10 @@ public sealed class CatenaryTests {
             double length = 2d * scale * double.Sinh(wide);
             Point3d apex = frame.Origin - scale * (double.Cosh(wide) - 1d) * frame.ZAxis;
             (Point3d Start, Point3d End) ends = (frame.PointAt(-halfSpan, 0d), frame.PointAt(halfSpan, 0d));
-            await Assert.AllAsync<CatenaryShape>([
-                new CatenaryShape.Parameter(scale), new CatenaryShape.Length(length), new CatenaryShape.Apex(apex), new CatenaryShape.Through(apex),
-            ], async shape => {
-                using Shapes<Curve> result = await RhinoHost.RunAsync(new Catenary(-frame.ZAxis, shape).Run(ModelGrid.Model, ends));
+            await Assert.AllAsync<Catenary>([
+                new Catenary.Parameter(-frame.ZAxis, scale), new Catenary.Length(-frame.ZAxis, length), new Catenary.Apex(-frame.ZAxis, apex), new Catenary.Through(-frame.ZAxis, apex),
+            ], async chain => {
+                using Shapes<Curve> result = await RhinoHost.RunAsync(chain.Run(ModelGrid.Model, ends));
                 Curve curve = Assert.Single(result.Values);
                 RhinoHost.PointsClose(ends.Start, curve.PointAtStart, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(ends.End, curve.PointAtEnd, ModelGrid.Model.Absolute);
