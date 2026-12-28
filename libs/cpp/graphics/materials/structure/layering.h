@@ -176,7 +176,7 @@ typedef struct material_cloud {
     float size PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Thickness of the largest cloud across the layers, 0 for none") USUAL(0.002F, 0.5F);
     float stretch PARAMETER(parameter_unit_one, 0.05F, 100.0F, "Length of a cloud along the layers over its thickness, below 1 for columns through them") USUAL(1.0F, 12.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 3.0F, "Standard deviation of the logarithm of the content between clouds");
-    float persistence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Strength each halving of a cloud keeps, soft clouds at 0 and wisps toward 1");
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of a cloud, 4 for soft ones and wisps toward 0") USUAL(0.3F, 1.0F);
 #ifdef __METAL_VERSION__
     auto drift(const struct Strata_point at, const uint field) const -> Dual<2>;
 
@@ -216,11 +216,13 @@ struct Strata_point {
     float3 origin = 0.0F;
     Dual<3> lift = 0.0F;
     float3 outward = 0.0F;
+    metal::float2x3 sides MEANING("Of the tile, along the beds, through them and along the strike") = metal::float2x3(0.0F);
 
     static auto framed(const material_attitude attitude, const Surface_location at, const float3 origin = 0.0F) -> Strata_point {
         const auto axes = attitude();
         const auto axis = [&](const int index) { return Dual<3>(metal::dot(at.point, axes[index]), axes[index]); };
-        return {axis(1), axis(0), axis(2), 0.0F, metal::float2x3(at.dx, at.dy), float3(metal::dot(origin, axes[1]), metal::dot(origin, axes[0]), metal::dot(origin, axes[2]))};
+        const auto turned = [&](const float3 step) { return float3(metal::dot(step, axes[1]), metal::dot(step, axes[0]), metal::dot(step, axes[2])); };
+        return {axis(1), axis(0), axis(2), 0.0F, metal::float2x3(at.dx, at.dy), turned(origin), 0.0F, 0.0F, metal::float2x3(turned(at.sides[0]), turned(at.sides[1]))};
     }
 
     auto position() const -> float3 { return origin + float3(along.value, depth.value, strike.value); }
@@ -237,7 +239,7 @@ struct Strata_point {
 
     auto location() const -> Surface_location {
         const metal::float3x3 axes(along.slope, depth.slope, strike.slope);
-        return {position(), pixel[0] * axes, pixel[1] * axes};
+        return {position(), pixel[0] * axes, pixel[1] * axes, metal::float3x3(0.0F), sides};
     }
 
     auto axes() const -> metal::float3x3 {
@@ -251,7 +253,7 @@ struct Strata_point {
     auto raised(const Dual<3> height, const float3 normal) const -> Strata_point {
         const auto rise = height.pulled_back(metal::float3x3(1.0F) - Dual<3>::outer(normal, normal));
         const auto moved = [&](const Dual<3> axis) { return axis + metal::dot(normal, axis.slope) * rise; };
-        return {moved(along), moved(depth), moved(strike), moved(bulge), pixel, origin, rise, normal};
+        return {moved(along), moved(depth), moved(strike), moved(bulge), pixel, origin, rise, normal, sides};
     }
 
     auto physical(const Dual<3> level) const -> Dual_vector<3, 3> {
@@ -262,19 +264,21 @@ struct Strata_point {
     template <typename Travel>
     auto displaced(const Travel travel) const -> Strata_point {
         const auto carried = [&](const Dual<3> axis) { return axis + dot(physical(axis.without_unresolved_variance()), travel); };
-        return {carried(along), carried(depth), carried(strike), carried(bulge), pixel, origin, lift, outward};
+        return {carried(along), carried(depth), carried(strike), carried(bulge), pixel, origin, lift, outward, sides};
     }
 
     auto turned(const float2 heading) const -> Strata_point {
+        const auto swung = [&](const float3 step) { return float3(metal::dot(step.xz, heading), step.y, step.z * heading.x - step.x * heading.y); };
         return {
             along * heading.x + strike * heading.y,
             depth,
             strike * heading.x - along * heading.y,
             bulge,
             pixel,
-            float3(metal::dot(origin.xz, heading), origin.y, origin.z * heading.x - origin.x * heading.y),
+            swung(origin),
             lift,
-            outward
+            outward,
+            metal::float2x3(swung(sides[0]), swung(sides[1]))
         };
     }
 
@@ -623,7 +627,7 @@ inline auto material_flow::operator()(const Surface_state held) const -> Surface
 
 // --- [DISPERSION]
 
-inline auto material_cloud::drift(const Strata_point at, const uint field) const -> Dual<2> { return ruggedness(at.location(), size * float3(stretch, 1.0F, stretch), persistence, field); }
+inline auto material_cloud::drift(const Strata_point at, const uint field) const -> Dual<2> { return rough(at.location(), size * float3(stretch, 1.0F, stretch), hurst, field); }
 
 inline auto material_cloud::density(const Strata_point at, const uint field) const -> Dual<2> {
     const auto drifting = [&] {

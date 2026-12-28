@@ -393,15 +393,35 @@ static inline packed_float2 shading_camera_image_point(const shading_camera_lens
 
 #ifndef __METAL_VERSION__
 
+MEANING(
+    "The view of a part of a picture, drawn this many pixels wide and high. The part is its first pixel and its size in pixels of the view, all 0 for the whole. Every pixel keeps its ray, so parts "
+    "drawn apart meet")
+
+static inline shading_camera_view shading_camera_part(const shading_camera_view view, const packed_float4 part, const uint32_t width, const uint32_t height) {
+    const shading_camera_lens lens = view.camera.lens;
+    const float across = part.z > 0.0F && part.w > 0.0F ? part.z : (float)lens.width;
+    const float down = part.z > 0.0F && part.w > 0.0F ? part.w : (float)lens.height;
+    const packed_float2 middle = {part.x + 0.5F * across, part.y + 0.5F * down};
+    shading_camera_view seen = view;
+    seen.camera.lens.width = width;
+    seen.camera.lens.height = height;
+    seen.camera.lens.center = shading_camera_plane(lens, middle);
+    seen.camera.lens.size.x = lens.size.x * (across / (float)lens.width);
+    seen.camera.lens.size.y = lens.size.y * (down / (float)lens.height);
+    seen.jitter.x = view.jitter.x * ((float)width / across);
+    seen.jitter.y = view.jitter.y * ((float)height / down);
+    return seen;
+}
+
 MEANING("Whether a lens can exist: it has pixels and a window, and its projection reaches the edge of its sweep")
 
 static inline bool shading_camera_exists(const shading_camera_lens lens) {
     const float half = 0.5F * lens.sweep;
     const bool window = lens.width > 0U && lens.height > 0U && lens.size.x > 0.0F && lens.size.y > 0.0F && lens.size.x - lens.size.x == 0.0F && lens.size.y - lens.size.y == 0.0F;
     const bool centered = lens.center.x - lens.center.x == 0.0F && lens.center.y - lens.center.y == 0.0F && lens.sweep >= 0.0F;
-    const bool round = lens.factor > 0.0F ? lens.factor * half < 1.5707963F : lens.factor * half >= -1.5707964F;
+    const bool round = (lens.factor > 0.0F && lens.factor * half < 1.5707963F) || (lens.factor <= 0.0F && lens.factor * half >= -1.5707964F);
     const bool wide = lens.panini.x >= 0.0F && shading_camera_panini_sees(lens, __builtin_cosf(half));
-    return window && centered && (lens.kind == shading_camera_projection_fisheye ? round : lens.kind != shading_camera_projection_panini || wide);
+    return window && centered && (lens.kind != shading_camera_projection_fisheye || round) && (lens.kind != shading_camera_projection_panini || wide);
 }
 
 MEANING("The same lens with a window in which this many pixels span an angle, centered on the axis")

@@ -52,10 +52,10 @@ public enum ImageQuantization: Sendable {
                     mixture <= Palette_limit.palette_limit_mixture.rawValue && (thresholds != nil || (dither.source != .threshold_code_screen && dither.source != .threshold_code_masks)), .parameters)
                 let record = settings.with { ($0.dither, $0.mixture) = (dither, mixture) }
                 let reads = [thresholds].compactMap(\.self)
-                try ImageGPU.requireDisjoint([entries.texture] + reads, from: target)
+                try RenderingError.requireDisjoint([entries.texture] + reads, from: target)
                 return [
                     ImageGPU.kernel(
-                        "palette_mapped", into: target, reading: [source, entries.texture], buffers: [.value(ImageGPU.attach(record, [(\.dither.thresholds, thresholds)]))], indirectReads: reads)
+                        "palette_mapped", into: target, reading: [source, entries.texture], buffers: [.value(Pass.attach(record, [(\.dither.thresholds, thresholds)]))], indirectReads: reads)
                 ]
             }
         }
@@ -65,14 +65,14 @@ public enum ImageQuantization: Sendable {
         _ source: any MTLTexture, by diffusion: Diffusion, _ settings: Quantized, palette: (any MTLTexture)? = nil, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .pixelFormat(.rgba16Float))
-        try ImageGPU.requireDisjoint([palette].compactMap(\.self), from: target)
+        try RenderingError.requireDisjoint([palette].compactMap(\.self), from: target)
         let (width, height) = (Int(Dither_tile.dither_tile_width.rawValue), Int(Dither_tile.dither_tile_height.rawValue))
         let groups = Pass.Grid.threadgroups(
             MTLSize(width: (target.width + width - 1) / width, height: (target.height + height - 1) / height, depth: 1),
             threadsPerThreadgroup: MTLSize(width: Int(Dither_tile.dither_tile_rows.rawValue), height: 1, depth: 1))
         let weights = diffusion.weights.texture
         let bytes = weights.height * Int(Dither_tile.dither_tile_span.rawValue) * 3 * MemoryLayout<Float>.stride
-        let record = ImageGPU.attach(settings.with { $0.dither.offset = diffusion.offset }, [(\.dither.weights, weights)])
+        let record = Pass.attach(settings.with { $0.dither.offset = diffusion.offset }, [(\.dither.weights, weights)])
         let argument = Pass.Argument.value(record, accesses: [PassResourceUsage(resource: weights, access: .read(stages: .dispatch))])
         let bindings = Pass.bindings([target, source, palette], buffers: [argument]).merging([.threadgroupMemory(0): .threadgroupMemory((bytes + 15) & ~15)]) { _, length in length }
         return [Pass("diffused", bindings: bindings, library: .imaging, grid: groups)]
@@ -118,33 +118,34 @@ extension Noise_mask_parameters: ImageKernel {
 
 // --- [DAMAGE] --------------------------------------------------------------------------
 
-extension Jpeg_parameters: ImageKernel {
-    public static let function = "imaging_jpeg"
+extension imaging_jpeg_save: ImageKernel {
+    public static let function = "imaging_jpeg_generation"
 
+    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require((1...100).contains(coding.quality), .parameters) }
+}
+
+extension Jpeg_parameters {
     public init(quality: Int32, color: Jpeg_color_code) {
         self.init()
         (self.quality, self.color) = (quality, color)
     }
 
-    public func validate(into _: any MTLTexture) throws(RenderingError) { try RenderingError.require((0...100).contains(quality), .parameters) }
-
     public func passes(from source: any MTLTexture, into target: any MTLTexture, generations: Int = 1, codedSize: SIMD2<Int>? = nil) throws(RenderingError) -> [Pass] {
-        let limit = Int(Jpeg_limit.jpeg_limit_generations.rawValue)
         try ImageGPU.match([source], target)
-        try RenderingError.require(1...limit ~= generations, .capacity(generations, limit: limit))
         let coded = codedSize ?? SIMD2(source.width, source.height)
-        try RenderingError.require(1...source.width ~= coded.x && 1...source.height ~= coded.y, .parameters)
+        try RenderingError.require(generations > 0 && 1...source.width ~= coded.x && 1...source.height ~= coded.y, .parameters)
         let isResampled = coded != SIMD2(source.width, source.height)
         let columns = try isResampled ? ImageGPU.surface(source, width: coded.x) : source
         let pictures = try (0..<min(2, generations - (isResampled ? 0 : 1))).map { _ throws(RenderingError) in try ImageGPU.surface(source, width: coded.x, height: coded.y) }
         let first = try isResampled ? ImageGPU.surface(source, width: coded.x, height: coded.y) : source
-        let reduced = isResampled ? [ImageGPU.kernel("cell_means", into: columns, reading: [source]), ImageGPU.kernel("cell_means", into: first, reading: [columns])] : []
+        let reduced = isResampled ? [ImageGPU.kernel("imaging_area_mean", into: columns, reading: [source]), ImageGPU.kernel("imaging_area_mean", into: first, reading: [columns])] : []
         let last = isResampled ? pictures[(generations - 1) % 2] : target
         let tile = MTLSize(width: Int(Jpeg_limit.jpeg_limit_tile_width.rawValue), height: Int(Jpeg_limit.jpeg_limit_tile_height.rawValue), depth: 1)
         let tiles = MTLSize(width: 1 + (coded.x - 1) / tile.width, height: 1 + (coded.y - 1) / tile.height, depth: 1)
+        let save = imaging_jpeg_save(coding: self, left: 0, top: 0)
         let coding = try (0..<generations).map { generation throws(RenderingError) in
             let output = generation == generations - 1 ? last : pictures[generation % 2]
-            return try ImageGPU.pass(self, into: output, matching: [generation == 0 ? first : pictures[(generation - 1) % 2]], grid: .threadgroups(tiles, threadsPerThreadgroup: tile))
+            return try ImageGPU.pass(save, into: output, matching: [generation == 0 ? first : pictures[(generation - 1) % 2]], grid: .threadgroups(tiles, threadsPerThreadgroup: tile))
         }
         return reduced + coding + (isResampled ? [ImageGPU.kernel("imaging_cubic_upsample", into: target, reading: [last])] : [])
     }

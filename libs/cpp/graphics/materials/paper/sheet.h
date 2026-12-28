@@ -21,6 +21,7 @@ typedef struct material_pulp {
     float floc PARAMETER(parameter_unit_meter, 0.0005F, 0.5F, "Longest distance between flocs, long for well dispersed pulp") USUAL(0.003F, 0.03F);
     float mottle PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the logarithm of absorption between flocs, high for recycled pulp") USUAL(0.0F, 0.2F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Further absorption of the fibers seen one by one, as a logarithm") USUAL(0.0F, 0.4F);
+    float lift PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of their thickness those fibers stand out of the face, low where the sheet dried against a smooth cylinder") USUAL(0.1F, 0.8F);
 } material_pulp;
 
 typedef struct material_mold {
@@ -170,7 +171,7 @@ inline auto material_paper::operator()(const Surface_state held) const -> Surfac
     return held.replaced(sheet, 1.0F, held.constituent)
         .with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::edge, &Surface_state::boundary_distance, &Surface_state::element>(
             open * (1.0F - sizing), mass * caliper, max(held.edge, rim), metal::min(held.boundary_distance, metal::max(-rim.value, 0.0F)), strewn.element)
-        .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned + web.height + strewn.rise);
+        .raised(gathered * (0.5F * caliper) + tooth(at, branch(seed, 1U)) - thinned + web.height * pulp.lift + strewn.rise);
 }
 
 #endif

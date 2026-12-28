@@ -216,12 +216,8 @@ auto opened(Preparing& preparing) -> std::expected<void, Failure> {
         plan = std::move(stated);
         finished = !names(plan_of(plan), vector_picture_role_counts);
         auto storing = storing_of(picture);
-        std::ranges::for_each(resources_of(plan_of(plan)) | std::views::filter([](const scheduling_resource& content) static { return content.source == scheduling_source_caller; }),
-            [&](const scheduling_resource& content) {
-                auto& bound = views.resources[content.role];
-                const auto options = content.role == vector_picture_role_counts ? MTLResourceStorageModeShared : MTLResourceStorageModePrivate;
-                bound.resource = bound.resource != nil ? bound.resource : static_cast<id<MTLResource>>(storing.room<std::byte>(content.bytes, options));
-            });
+        std::ranges::for_each(resources_of(plan_of(plan)) | std::views::filter([](const scheduling_resource& content) static { return content.role == vector_picture_role_counts; }),
+            [&](const scheduling_resource& content) { views.resources[content.role].resource = storing.room<std::byte>(content.bytes, MTLResourceStorageModeShared); });
         return storing.outcome;
     });
 }

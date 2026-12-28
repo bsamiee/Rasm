@@ -58,7 +58,7 @@ public:
 
     auto timing(std::uint64_t workload) const -> std::shared_ptr<Timing> { return timings_->timing(workload); }
 
-    auto cost(std::uint64_t workload) const -> Cost { return timings_->cost(workload); }
+    auto cost(std::uint64_t workload) const -> scheduling_cost { return timings_->cost(workload); }
 
     auto uses_buffer(std::size_t slot) const -> bool { return buffers_[slot]; }
 

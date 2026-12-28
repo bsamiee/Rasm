@@ -31,7 +31,7 @@ internal enum GeneratedLayer {
         }
         let drawing = try make(layer)
         try EffectLibrary.filter(Owner.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
-            try drawing + composite.passes(backdrop: input, layer: layer, into: output)
+            try drawing + [.plan(ImageComposite.plan([.init(picture: layer, composite: composite)], over: input, into: output))]
         }
     }
 

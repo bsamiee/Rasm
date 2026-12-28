@@ -1,5 +1,5 @@
 {
-    "material_constituent": { "crust": { "color": [0.42, 0.27, 0.16], "free_path": [0.00015, 7.5e-5, 3.75e-5], "roughness": 0.45, "ior": 1.5 } },
+    "material_constituent": { "crust": { "color": [0.42, 0.27, 0.16], "free_path": [0.0006, 0.0003, 0.00015], "roughness": 0.45, "ior": 1.5 } },
     "material_follicles": {
         "calf": { "base": "cattle", "groups": { "pitch": [0.00023, 0.00019] }, "radius": 2e-5, "source": "Follicles keep their number while the skin grows, so a calf is denser than grown cattle, doi 10.1071/AR9540745. Density authored" },
         "cattle": {

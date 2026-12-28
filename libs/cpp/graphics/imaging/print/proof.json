@@ -1,0 +1,18 @@
+{
+    "Scanned_picture": {
+        "moved_by_hand": {
+            "source": "Read by eye from pictures moved over a scanner, shaken, then swung, then held",
+            "scan": { "base": "flatbed", "split": 2e-4 },
+            "keys": [
+                { "travel": -0.13 },
+                { "travel": -0.12, "slip": [0.012, 0.0] },
+                { "travel": -0.108, "slip": [-0.01, 0.002] },
+                { "travel": -0.097, "slip": [0.011, 0.0] },
+                { "travel": -0.085, "slip": [-0.012, 0.003] },
+                { "travel": -0.04, "slip": [0.03, 0.02], "turn": 0.05 },
+                { "travel": 0.02, "slip": [-0.025, 0.045], "turn": -0.03 },
+                { "travel": 0.06, "slip": [-0.025, 0.045], "turn": -0.03 }
+            ]
+        }
+    }
+}

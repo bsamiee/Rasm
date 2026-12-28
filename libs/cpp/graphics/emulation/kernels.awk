@@ -71,6 +71,16 @@ function print_constant(text, name, value, at) {
     }
 }
 
+function read_as_lanes(member, name) {
+    if (member ~ /^ +[A-Za-z_][^()=]* ([xyzw][xyzw]+|[rgba][rgba]+) *;$/) {
+        name = member
+        gsub(/^ +| *;$/, "", name)
+        match(name, /[a-z]+$/)
+        member = member " auto get_" substr(name, RSTART) "() const -> const " substr(name, 1, RSTART - 2) "& { return " substr(name, RSTART) "; }"
+    }
+    return member
+}
+
 function follows_pass(text, words, count_of, at) {
     count_of = split(text, words, /[^A-Za-z0-9_]+/)
     for (at = 1; at <= count_of; ++at) {
@@ -108,9 +118,21 @@ declaring {
     next
 }
 
+# --- [MEMBERS] --------------------------------------------------------------------------
+
+{
+    opened = gsub(/\{/, "&") - gsub(/\}/, "&")
+    print record[nested] && opened == 0 ? read_as_lanes($0) : $0
+    nested += opened
+    if (opened > 0) {
+        opening = $0
+        gsub(/alignas\([^()]*\)|__attribute__\(\([^{]*\)\)/, "", opening)
+        record[nested] = opening ~ /^ *(typedef |template <[^>]*> *)?(struct|union|class) [^()]*\{$/
+    }
+}
+
 # --- [KERNELS] --------------------------------------------------------------------------
 
-{ print }
 
 /^#/ {
     marked = 1

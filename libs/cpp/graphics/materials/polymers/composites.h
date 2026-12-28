@@ -154,8 +154,6 @@ inline auto material_chips::operator()(const Surface_state held) const -> Surfac
 
 // --- [HONEYCOMB]
 
-static inline auto in_plane(const Surface_location at) -> Dual_vector<2, 2> { return {{{plane_axis(at, float2(1.0F, 0.0F)), plane_axis(at, float2(0.0F, 1.0F))}}}; }
-
 inline auto material_honeycomb::cells(const Pattern_period period) const -> Repeating_pattern {
     return repeating(shading_symmetry{}, metal::float2x2(float2(cell, 0.0F), cell * bearing(M_PI_F / 3.0F)), period);
 }
@@ -381,7 +379,7 @@ inline auto material_composite::spacings() const -> metal::array<Pattern_steps, 
         const auto stacked = [&](const Laid_ply ply, const Surface_state before) -> Surface_state {
             const Surface_state body = before.with<&Surface_state::surface, &Surface_state::constituent>(matrix, 0U);
             const float2 repeat = ply.index > 0U ? (tows + float2(chopped.chips.length, chopped.chips.width)) * unit_draws(before.element, 4U).xy : float2(0.0F);
-            const Surface_location seat{before.stock.point + float3(repeat, 0.0F), before.stock.dx, before.stock.dy, before.stock.curvature};
+            const Surface_location seat = before.stock.shifted(float3(repeat, 0.0F));
             const float load = fiber_volume * stack.depth;
             const Dual<2> above(seat.point.z, float2(seat.dx.z, seat.dy.z));
             const auto sheet = [&] {

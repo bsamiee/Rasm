@@ -18,6 +18,7 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/fields/lowering.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,7 +77,8 @@ static_assert(sizeof(imaging_canvas) == 16U && alignof(imaging_canvas) == 4U && 
 
 #pragma clang assume_nonnull begin
 
-typedef enum imaging_selection_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(open))) imaging_selection_role : uint32_t {
+    imaging_selection_role_picture MEANING("Picture the selection is made on. A field without a picture of its own reads its color at each pixel, as it does in a grade and a layer"),
     imaging_selection_role_matte MEANING("What is selected, from 0 to 1 in one lane. A grade, a blur, a sort and any number of layers read it"),
     imaging_selection_role_followed MEANING("First picture its fields read. The others take the roles after it, by their number in the chain")
 } imaging_selection_role;
@@ -86,7 +88,7 @@ typedef struct imaging_selection {
     const void* _Nullable fields MEANING("Chain whose first result is the selection, as field_graph_lower writes it with imaging_key_type as its first added type. Null selects everything");
 } imaging_selection;
 
-[[gnu::nothrow]] MEANING("Type of imaging_key, for the graph of the fields a selection joins") const struct field_type* imaging_key_type(void);
+[[gnu::nothrow]] MEANING("Type of imaging_key, for the graph of the fields a selection joins") const field_type* imaging_key_type(void);
 
 [[gnu::nothrow]] MEANING("Pass that prepares a selection as a matte, once for everything that follows it") size_t
     imaging_selection_plan(const imaging_selection* selection, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

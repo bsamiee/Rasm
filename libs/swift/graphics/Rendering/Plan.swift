@@ -115,8 +115,8 @@ extension Pass {
 
             public func states(of role: some RawRepresentable<UInt32>, at step: Int? = nil) -> (before: Resource?, current: Resource?) {
                 let pair = kept.withLock { kept in kept.pairs.values.first { pair in pair.places.contains { $0?.role == role.rawValue } } }
-                let current = step.map { $0 % 2 } ?? pair?.current
-                return (current.flatMap { pair?.places[1 - $0]?.resource }, current.flatMap { pair?.places[$0]?.resource })
+                let current = step.map { ($0 + 1) % 2 } ?? pair?.current
+                return (step == 0 ? nil : current.flatMap { pair?.places[1 - $0]?.resource }, current.flatMap { pair?.places[$0]?.resource })
             }
 
             public func removeAll() { kept.withLock { $0.pairs = [:] } }
@@ -295,7 +295,7 @@ extension TransientPool {
                     return given
                 case nil where resource.source == .next && !plan.making.contains(resource.role): return nil
                 case nil:
-                    try RenderingError.require(!needsContent, .requiredInput)
+                    try RenderingError.require(use.isWritten, .requiredInput)
                     return try resource.content.made(on: device)
                 }
             }
@@ -370,14 +370,16 @@ extension TransientPool {
                 command.allowsSpareArguments = true
                 return command
             }
-            return .render(descriptor: draw.descriptor(in: places, isEnding: isEnding), label: group[0].function) { commands }
+            var pass = Pass.render(descriptor: draw.descriptor(in: places, isEnding: isEnding), label: group[0].function) { commands }
+            pass.weight = group.reduce(0) { total, step in total + step.weight }
+            return pass
         case nil:
             let step = group[0]
             let origin: [Pass.Binding: Pass.Argument] = step.origin == .zero ? [:] : [.buffer(Int(grid_origin_slot)): .value(step.origin)]
             var pass = Pass(
                 step.function, bindings: try arguments(of: step, at: .main, in: places).merging(origin) { _, origin in origin }, library: library, constants: step.constants, linkage: step.linkage,
                 grid: try step.grid(in: places))
-            pass.allowsSpareArguments = true
+            (pass.allowsSpareArguments, pass.weight) = (true, step.weight)
             return pass
         }
     }
@@ -399,7 +401,8 @@ extension TransientPool {
             let shape = counted.map { buffer, offset in .indirect(arguments: buffer, offset: offset) } ?? Pass.MeshGrid.threadgroups(step.grid)
             return .mesh(
                 .mesh(draw.vertex, object: draw.object, fragment: step.function, library: library, constants: step.constants, linkage: step.linkage, blendModes: blends, writeMasks: masks), shape,
-                meshThreads: step.group ?? .one, objectBindings: try arguments(of: step, at: .object, in: places), meshBindings: inputs, fragmentBindings: outputs, state: state)
+                meshThreads: draw.object == nil ? step.group : nil, objectThreads: draw.object == nil ? nil : step.group, objectBindings: try arguments(of: step, at: .object, in: places),
+                meshBindings: inputs, fragmentBindings: outputs, state: state)
         }
     }
 

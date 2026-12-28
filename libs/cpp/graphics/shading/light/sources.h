@@ -31,10 +31,10 @@ typedef enum metal_light_shape : uint32_t { metal_light_shape_rectangle, metal_l
 
 typedef struct light_mask {
     metal_filtered_texture picture MEANING("Light each part lets pass, in color, as a window, a blind or leaves. Its rim goes on outside");
-    packed_float3 center MEANING("Where the middle of the picture stands, in meters");
+    packed_float3 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Where the middle of the picture stands, in meters");
     uint32_t repeats MEANING("1 to repeat the picture over the whole plane in place of its rim");
-    packed_float3 across MEANING("Half its width in meters. Its direction is the right of the picture");
-    packed_float3 up MEANING("Half its height in meters");
+    packed_float3 across PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Half its width in meters. Its direction is the right of the picture");
+    packed_float3 up PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Half its height in meters");
 } light_mask;
 
 typedef struct metal_light {
@@ -43,14 +43,15 @@ typedef struct metal_light {
     DEVICE_POINTER(light_mask) masks MEANING("Address of the first mask before it. All of them hide the same lamp, so a bar behind a leaf hides nothing twice");
     metal_light_shape shape;
     float focus PARAMETER(parameter_unit_one, 0.0F, 1024.0F, "Power of the cosine off the axis of a face. 0 shines evenly, as a softbox does") USUAL(0.0F, 16.0F);
-    packed_float3 center MEANING("Position in meters. Direction toward a distant light");
+    packed_float3 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Position in meters. Direction toward a distant light");
     float angular_radius PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Half the angle a distant light covers. 0.00465 for the sun") USUAL(0.0F, 0.1F);
-    packed_float3 across MEANING("Half the width of a face in meters, half the length of a tube, or the radius of a sphere. Its direction is the right of the picture");
+    packed_float3 across PARAMETER(
+        parameter_unit_meter, -INFINITY, INFINITY, "Half the width of a face in meters, half the length of a tube, or the radius of a sphere. Its direction is the right of the picture");
     uint32_t mask_count PARAMETER(parameter_unit_one, 0U, light_most_masks, "Masks before it, which lie in a row");
-    packed_float3 up MEANING("Half the height of a face in meters, or the radius of a tube. A face shines along across × up");
+    packed_float3 up PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Half the height of a face in meters, or the radius of a tube. A face shines along across × up");
     uint32_t reserved;
-    packed_float3 radiance MEANING("Light each point of the source sends into each direction, in W/(m² sr)");
-    uint32_t emitter MEANING("Place of its spectrum in the list of lamp_source that follows the lamps, counted from 1. 0 for a lamp known by its color alone");
+    packed_float3 radiance PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Light each point of the source sends into each direction");
+    uint32_t emitter ENTRY("emitters", "Place of its spectrum in the list of lamp_source that follows the lamps, counted from 1. 0 for a lamp known by its color alone");
 } metal_light;
 
 typedef struct metal_environment {
@@ -63,11 +64,11 @@ typedef struct metal_environment {
 } metal_environment;
 
 typedef struct metal_studio {
-    packed_float3 sky MEANING("Radiance from above, in W/(m² sr)");
+    packed_float3 sky PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Radiance from above");
     float ground PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the sky that comes from below");
-    packed_float3 horizon MEANING("Radiance of a glow along the horizon");
+    packed_float3 horizon PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Radiance of a glow along the horizon");
     float horizon_height PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Sine of the angle the glow stands above level");
-    packed_float3 softbox MEANING("Radiance of an upright strip of light");
+    packed_float3 softbox PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Radiance of an upright strip of light");
     float softbox_side PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Share of its direction the strip stands to the right");
     float horizon_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Sine over which the glow falls to a third") USUAL(0.02F, 0.5F);
     float softbox_width PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of direction over which the strip falls to a third") USUAL(0.02F, 0.5F);
@@ -107,7 +108,7 @@ struct Light_sample {
     float3 radiance;
     float distance;
     float density;
-    uint emitter = 0U;
+    float3 passed = float3(1.0F);
 
     static auto absent(const float3 direction) -> Light_sample { return {direction, float3(0.0F), INFINITY, 0.0F}; }
 };
@@ -430,8 +431,8 @@ struct Light {
         const float distance = metal::sqrt(squared);
         const float facing = -metal::dot(area(face), offset);
         const auto lit = [&] {
-            const float3 radiance = float3(held.radiance) * patterned(face, at) * masked(point, float3(0.0F), offset);
-            return Light_sample{offset / distance, radiance, distant() ? INFINITY : distance, squared * distance / facing, held.emitter};
+            const float3 passed = patterned(face, at) * masked(point, float3(0.0F), offset);
+            return Light_sample{offset / distance, float3(held.radiance) * passed, distant() ? INFINITY : distance, squared * distance / facing, passed};
         };
         return facing > 0.0F ? lit() : Light_sample::absent(safe_normalize(offset));
     }
@@ -548,6 +549,7 @@ struct Lamps {
     struct Choice {
         Light_sample light;
         float strength;
+        uint lamp;
     };
 
     Records held;
@@ -586,16 +588,16 @@ struct Lamps {
         });
         const auto drawn = [&] { return Light{held[chosen.lamp]}.sample(point, random.xy); };
         const Light_sample found = chosen.held > 0.0F ? drawn() : Light_sample::absent(float3(0.0F));
-        return {with<&Light_sample::density>(found, found.density * safe_div(chosen.held, chosen.total)), chosen.total};
+        return {with<&Light_sample::density>(found, found.density * safe_div(chosen.held, chosen.total)), chosen.total, chosen.lamp};
     }
 
     template <typename Transmission>
-    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const Transmission through) const -> float3 {
+    auto balanced(const float3 point, const float3 direction, const float2 interval, const float density, const float whole, const Transmission carried) const -> float3 {
         return fold(Steps<Most>(count), float3(0.0F), [&](const uint lamp, const float3 sum) {
             const Light_sample light = Light{held[lamp]}.found(point, direction);
             const auto weighed = [&] {
                 const float weight = whole > 0.0F ? safe_div(density, density + light.density * strength(lamp, point) / whole) : 1.0F;
-                return weight * light.radiance * through(light.distance - interval.x);
+                return weight * lamp_seen(lamp).lit(light.passed * carried(light.distance - interval.x), float4(0.0F));
             };
             return light.density > 0.0F && light.distance > interval.x && light.distance <= interval.y ? sum + weighed() : sum;
         });

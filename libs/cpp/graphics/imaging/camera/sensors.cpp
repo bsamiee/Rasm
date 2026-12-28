@@ -28,9 +28,9 @@ constexpr auto widest = 16384.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto rows_of(const imaging_sensor_capture& capture, const scheduling_request& request) -> double {
+auto rows_of(const imaging_sensor_capture& capture, std::uint32_t height) -> double {
     const auto held = std::max(std::round(1.0e+6 * double{capture.height} / double{capture.sensor.pitch}), 1.0);
-    return capture.rows > 0U ? capture.rows : std::min(held, double{request.height});
+    return capture.rows > 0U ? capture.rows : std::min(held, double{height});
 }
 
 auto carried(const imaging_sensor_capture& capture) -> std::expected<void, scheduling_refusal> {
@@ -44,25 +44,28 @@ auto carried(const imaging_sensor_capture& capture) -> std::expected<void, sched
 }
 
 auto planned(const imaging_sensor_capture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    const auto rows = [&] { return rows_of(stated, request); };
-    const auto columns = [&] { return std::max(std::round(rows() * double{request.width} / double{request.height}), 1.0); };
-    return carried(stated).and_then([&] { return within("rows", columns(), 1.0, widest); }).transform([&] {
+    const auto whole = stated.whole.y > 0U ? stated.whole : metal_grid_origin{request.width, request.height};
+    const auto sensels = [&](std::uint32_t pixels) { return static_cast<std::uint32_t>(std::round(rows_of(stated, whole.y) * double{pixels} / double{whole.y})); };
+    return carried(stated).and_then([&] { return within("rows", sensels(whole.x), 1.0, widest); }).transform([&] {
         Plan plan{request, imaging_sensor_role_picture};
         const auto supplied = [&](imaging_sensor_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
         auto capture = stated;
-        capture.rows = static_cast<std::uint32_t>(rows());
-        const auto width = static_cast<std::uint32_t>(columns());
+        capture.rows = sensels(whole.y);
+        capture.origin = {sensels(stated.origin.x), sensels(stated.origin.y)};
+        capture.whole = {sensels(whole.x), capture.rows};
+        const auto width = std::max(sensels(request.width), 1U);
+        const auto height = std::max(sensels(request.height), 1U);
         const auto layered = capture.sensor.filter == imaging_sensor_filter_layered;
         const auto picture = as_role(imaging_sensor_role_picture, plane(scheduling_format_any, request.width, request.height));
         const auto scene = supplied(imaging_sensor_role_scene);
         const auto smear =
             capture.sensor.smear > 0.0F ? plan.run({.function = "imaging_sensor_columns"}, plane(scheduling_format_rgba32_float, request.width, 1U), {.resources = {scene}}) : Resource::none;
         const auto raw = plan.run({.function = "imaging_sensor_expose"},
-            as_role(imaging_sensor_role_raw, plane(layered ? scheduling_format_rgba32_float : scheduling_format_r32_float, width, capture.rows)),
+            as_role(imaging_sensor_role_raw, plane(layered ? scheduling_format_rgba32_float : scheduling_format_r32_float, width, height)),
             {.resources = {scene, supplied(imaging_sensor_role_infrared), supplied(imaging_sensor_role_lamp), smear}, .records = {Record{capture}}});
         const auto develop = [&](const scheduling_resource& output) { return plan.run({.function = "imaging_sensor_develop"}, output, {.resources = {raw, scene}, .records = {Record{capture}}}); };
-        const auto developed = [&] { return develop(as_role(imaging_sensor_role_developed, plane(scheduling_format_rgba16_float, width, capture.rows))); };
-        (width == request.width && capture.rows == request.height) ? develop(picture) : plan.run({.function = "imaging_sensor_resolve"}, picture, {.resources = {developed()}});
+        const auto developed = [&] { return develop(as_role(imaging_sensor_role_developed, plane(scheduling_format_rgba16_float, width, height))); };
+        (width == request.width && height == request.height) ? develop(picture) : plan.run({.function = "imaging_sensor_resolve"}, picture, {.resources = {developed()}});
         return plan;
     });
 }

@@ -59,7 +59,7 @@ typedef struct material_pressed_fibers {
     float skin PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth over which the one falls toward the other, to 1/e") USUAL(0.0005F, 0.004F);
     float bundle PARAMETER(parameter_unit_meter, 0.0001F, 0.05F, "Width of the widest bundle of fibers") USUAL(0.0003F, 0.003F);
     float flatness PARAMETER(parameter_unit_one, 1.0F, 100.0F, "Width of a bundle over its height, as the press laid them flat") USUAL(1.0F, 8.0F);
-    float persistence PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Contrast each halving of their width keeps") USUAL(0.4F, 0.8F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Hurst exponent of the contrast between bundles, 1 where it drifts smoothly, 0.4 for a ragged one and 4 for bundles of one size alone") USUAL(0.3F, 1.0F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of density between bundles") USUAL(0.02F, 0.3F);
     float fuzz PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height cut fibers stand up where the body is loosest") USUAL(0.0F, 0.0002F);
 } material_pressed_fibers;
@@ -201,7 +201,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const Dual<2> inside = max(min(below, ply.ply.thickness - below), 0.0F);
     const Dual<2> skinned = fibers.skin > 0.0F ? exp(inside * (-1.0F / fibers.skin)) : Dual<2>();
     const Dual<2> density = fibers.core_density + (fibers.face_density - fibers.core_density) * skinned;
-    const Dual<2> matted = ruggedness(at, float3(1.0F, 1.0F, 1.0F / fibers.flatness) * fibers.bundle, fibers.persistence, branch(start.element, 5U));
+    const Dual<2> matted = rough(at, float3(1.0F, 1.0F, 1.0F / fibers.flatness) * fibers.bundle, fibers.hurst, branch(start.element, 5U));
     const Dual<2> solid = saturate(density * (1.0F + fibers.contrast * matted) * (1.0F / wall_density));
     const float3 toned = reflectance_scaled(float3(fibers.body.color), float3(metal::exp(fibers.contrast * matted.value) * safe_div(density.value, fibers.face_density, 1.0F)));
     const float3 sawn = toned * (1.0F - end_shade * random * (1.0F - upright) * (1.0F - solid.value));

@@ -2,7 +2,7 @@
 
 #include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/embedded.h"
+#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/solids.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/parameter.h"
@@ -66,7 +66,6 @@ typedef struct ROLE(wear, 0.3F) material_ice_candling {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/fields/cellular.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
@@ -108,7 +107,6 @@ inline auto material_ice_growth::frame() const -> metal::float3x3 {
     constexpr float level = 0x1p-7F;
     const Surface_location at = held.stock;
     const float body = held.surface.thickness;
-    const float index = held.surface.ior;
     const auto risen = [&] {
         const float pixel = at.footprint();
         const metal::float3x3 frame = growth.frame();
@@ -119,7 +117,7 @@ inline auto material_ice_growth::frame() const -> metal::float3x3 {
         const float3 across = metal::cross(pole, heading);
         const float drawn_out = 1.0F + stretch;
         const float across_view = metal::length(float2(way.z, turned * drawn_out));
-        const float along_view = metal::length(float2(way.z * drawn_out, turned));
+        const Gas_wall wall{held.surface.ior, metal::length(float2(way.z * drawn_out, turned))};
         const float largest = 0.5F * diameter * metal::exp2(spread) * (1.0F + raggedness);
 
         const float2 start = (at.point * frame).xy;
@@ -150,9 +148,7 @@ inline auto material_ice_growth::frame() const -> metal::float3x3 {
                 };
                 const auto lit = [&] {
                     const Dual<2> rim = rim_of();
-                    const float inside = metal::clamp(rim.value, 0.0F, 0.999F);
-                    const float mirrored = air_gap_reflectance(along_view * inside * metal::rsqrt(1.0F - inside * inside), index);
-                    return found.behind(float3(1.0F), shape_coverage(rim - 1.0F).value * (1.0F - (1.0F - frosting) * (1.0F - mirrored)), below);
+                    return found.behind(float3(1.0F), metal::mix(wall.turned(rim), shape_coverage(rim - 1.0F).value, frosting), below);
                 };
                 return below > 0.0F && below < body ? lit() : found;
             });
@@ -166,7 +162,10 @@ inline auto material_ice_growth::frame() const -> metal::float3x3 {
         const float ratio = diameter / spacing;
         const float filled = -expm1(-M_PI_4_F * passed * across_view * ratio * ratio * widened);
         const float middle = metal::clamp((0.5F * (shallowest + deepest) - front) / metal::max(way.z, level), 0.0F, 0.5F * body);
-        return Embedded_body{}.over(drawn, seen).behind(float3(1.0F), (1.0F - seen) * filled * frosting, middle).seen_in(held, uint(material_solid_constituent_inclusion));
+        return Embedded_body{}
+            .over(drawn, seen)
+            .behind(float3(1.0F), (1.0F - seen) * filled * metal::mix(wall.turned(), 1.0F, frosting), middle)
+            .seen_in(held, uint(material_solid_constituent_inclusion));
     };
     return layers > 0U && metal::min3(spacing, diameter, body) > 0.0F ? risen() : held;
 }

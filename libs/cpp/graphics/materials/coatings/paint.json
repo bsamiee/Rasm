@@ -1,14 +1,14 @@
 {
     "material_runs": { "drips": { "spacing": 0.03, "length": 0.045, "width": 0.0055, "rise": 0.0009, "trail": 0.3, "spread": 1.5, "fall": 1.5708, "hold": 8e-5 } },
     "material_coating": {
-        "lacquer": { "film": { "thickness": 5e-5, "leveling": 0.004, "cling": 0.6, "roughness": 0.04, "ior": 1.5 }, "strokes": { "stipple": [0.006, 0.006], "relief": 1.5e-6, "persistence": 0.574, "seed": 16 }, "seed": 16 },
+        "lacquer": { "film": { "thickness": 5e-5, "leveling": 0.004, "cling": 0.6, "roughness": 0.04, "ior": 1.5 }, "strokes": { "stipple": [0.006, 0.006], "relief": 1.5e-6, "hurst": 0.8, "seed": 16 }, "seed": 16 },
         "varnish": { "film": { "thickness": 0.00012, "leveling": 0.005, "cling": 0.35, "roughness": 0.12, "ior": 1.52 }, "pigments": { "colorants": [{ "pigment": { "color": [0.55, 0.2, 0.03], "scattering": 100.0 }, "share": 0.5 }] }, "strokes": "brush", "seed": 17 },
         "checked_varnish": { "base": "varnish", "cracks": { "base": "stained_crazing", "network": { "walls": { "amplitude": 0.000269, "wavelength": 0.006 }, "spacing": 0.006, "length": 0.012, "aperture": 9e-5, "finest": 0.0021, "turn": 0.6, "seed": 101 } }, "cracks_depth": 7e-5 },
         "dipped_enamel": { "base": "white_enamel", "film": { "drainage": 0.003, "gathering": 0.25 }, "runs": { "base": "drips", "width": 0.0032, "rise": 0.00035 } },
         "whitewash": {
             "film": { "thickness": 0.0003, "cling": 0.1, "roughness": 0.9, "ior": 1.5 },
             "pigments": { "colorants": [{ "name": "lime", "pigment": "pigment_lime", "share": 0.4 }], "chalking": 0.9 },
-            "strokes": { "base": "brush", "bead": 0.0002, "load": 0.45, "stipple": [0.014, 0.01], "relief": 0.00025, "persistence": 0.6, "peaking": 0.3 },
+            "strokes": { "base": "brush", "bead": 0.0002, "load": 0.45, "stipple": [0.014, 0.01], "relief": 0.00025, "hurst": 0.74, "peaking": 0.3 },
             "loss": { "fronts": { "preference": { "edge": 2.0, "reach": 0.004, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.09, "delay": 3.0, "speed": 0.012, "speed_spread": 1.5, "raggedness": 0.6, "generations": 5 }, "seed": 18 }, "refuge": 1.5, "age": 1.4 },
             "seed": 18
         },
@@ -206,7 +206,7 @@
                             { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.1 }
                         ]
                     },
-                    "strokes": { "stipple": [0.0032, 0.0032], "relief": 1.2e-5, "persistence": 0.574, "peaking": -0.4, "seed": 41 },
+                    "strokes": { "stipple": [0.0032, 0.0032], "relief": 1.2e-5, "hurst": 0.8, "peaking": -0.4, "seed": 41 },
                     "seed": 41
                 }
             ]
@@ -222,7 +222,7 @@
                             { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.1 }
                         ]
                     },
-                    "strokes": { "stipple": [0.0009, 0.0009], "relief": 4e-5, "persistence": 0.574, "peaking": 0.8, "seed": 42 },
+                    "strokes": { "stipple": [0.0009, 0.0009], "relief": 4e-5, "hurst": 0.8, "peaking": 0.8, "seed": 42 },
                     "seed": 42
                 }
             ]
@@ -245,7 +245,7 @@
                     "name": "clear",
                     "film": { "thickness": 5e-5, "leveling": 0.004, "cling": 0.6, "roughness": 0.04, "ior": 1.5 },
                     "pigments": { "colorants": [{ "pigment": { "color": [0.012, 0.03, 0.3], "scattering": 2000.0 }, "share": 0.2 }] },
-                    "strokes": { "stipple": [0.006, 0.006], "relief": 1.5e-6, "persistence": 0.574, "seed": 16 },
+                    "strokes": { "stipple": [0.006, 0.006], "relief": 1.5e-6, "hurst": 0.8, "seed": 16 },
                     "seed": 44
                 }
             ]
@@ -322,7 +322,7 @@
                         ],
                         "chalking": 0.15
                     },
-                    "strokes": { "base": "trowel", "bead": 0.0001, "stipple": [0.008, 0.006], "relief": 0.00012, "persistence": 0.62 },
+                    "strokes": { "base": "trowel", "bead": 0.0001, "stipple": [0.008, 0.006], "relief": 0.00012, "hurst": 0.69 },
                     "loss": { "fronts": "damp_plaster", "refuge": 0.2, "age": 0.24 },
                     "seed": 56
                 },

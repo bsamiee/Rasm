@@ -260,7 +260,7 @@ template <typename Tap>
     const float4 color = fold(Steps<glitch_limit_smear>(taps), float4(0.0F), [&](const uint index, const float4 held) { return held + channels(1.0F - smear * (float(index) + 0.5F) / taps); }) / taps;
     const auto bent = [&] {
         constexpr float3 range(1.0F, 0.5F, 0.5F);
-        const float2 weights = float3(light.rgb).rb;
+        const float2 weights = light.shares().rb;
         const float4 straight = unpremultiply(color);
         const float3 signal = jpeg::split(straight.rgb, weights);
         const float3 magnitude = metal::abs(signal);

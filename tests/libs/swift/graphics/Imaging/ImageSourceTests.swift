@@ -31,13 +31,6 @@ private func levels(of image: CGImage) throws -> [UInt8] {
     return [(left, top), (right, top), (left, bottom), (right, bottom)].map { x, y in UInt8((Double(pixels[x, y].x) / 85).rounded()) * 85 }
 }
 
-private func locatedMetadata() -> CGImageMetadata {
-    let metadata = CGImageMetadataCreateMutable()
-    CGImageMetadataSetValueWithPath(metadata, nil, "exif:GPSLatitude" as CFString, "52,30N" as CFString)
-    CGImageMetadataSetValueWithPath(metadata, nil, "dc:title" as CFString, "Bridge" as CFString)
-    return metadata
-}
-
 private func tags(of source: ImageSource) async throws -> [String?] {
     let metadata = try #require(try await source.revision().metadata)
     return ["exif:GPSLatitude", "dc:title"].map { path in CGImageMetadataCopyStringValueWithPath(metadata, nil, path as CFString) as String? }
@@ -66,6 +59,16 @@ struct ImageSourceTests {
         let thumbnail = try await source.decode(maximumPixelDimension: 4)
         expectNoDifference([thumbnail.width, thumbnail.height], [4, 2])
         await #expect(throws: RenderingError.unmet(.parameters)) { _ = try await source.decode(maximumPixelDimension: 0) }
+    }
+
+    @Test(.temporaryFolder, arguments: [(.primary, [8]), (.index(1), [6]), (.all, [8, 6])] as [(ImageSource.Frames, [Int])]) func aCopyOfAFileHoldsTheFramesItIsAskedFor(
+        frames: ImageSource.Frames, widths: [Int]
+    ) async throws {
+        let url = try TemporaryFolder.current.url.appending(path: "copy.tiff")
+        try file(widths: [8, 6]).writeOriginal(to: url, as: .tiff, frames: frames)
+        let copy = ImageSource.file(url)
+        expectNoDifference(try copy.properties().frameCount, widths.count)
+        expectNoDifference(try widths.indices.map { index in try copy.properties(at: index).pixelWidth }, widths)
     }
 
     // --- [REFUSALS]
@@ -117,7 +120,7 @@ struct ImageSourceTests {
     // --- [METADATA]
 
     @Test(.temporaryFolder) func rewritingTagsLeavesThePixelsAsTheyWereStored() async throws {
-        let original = try ImageSource.data(quarters.image().encoded(as: .init(type: .jpeg, metadata: .replace(locatedMetadata()))))
+        let original = try ImageSource.data(quarters.image().encoded(as: .init(type: .jpeg, metadata: .replace(.ofBridge(at: "52,30N")))))
         let folder = try TemporaryFolder.current.url
         let (turned, bare) = (folder.appending(path: "turned.jpg"), folder.appending(path: "bare.jpg"))
         try original.rewrite(to: turned, .capture(orientation: .right))
@@ -132,7 +135,7 @@ struct ImageSourceTests {
     }
 
     @Test(.temporaryFolder) func anExportLeavesOutTheLocationAloneAndFitsTheSizeItIsAskedFor() async throws {
-        let revision = try RasterRevision(CIImage(cgImage: quarters.image()), metadata: locatedMetadata())
+        let revision = try RasterRevision(CIImage(cgImage: quarters.image()), metadata: .ofBridge(at: "52,30N"))
         let url = try TemporaryFolder.current.url.appending(path: "shared.jpg")
         try await revision.export(to: url, as: .init(longestSide: 32, metadata: .preserve(location: false)), context: CIContext(options: [.useSoftwareRenderer: true]))
         let shared = try await ImageSource.file(url).decode(maximumPixelDimension: 64)

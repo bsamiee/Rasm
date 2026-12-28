@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <ranges>
@@ -27,7 +28,7 @@
 #include "loss.h"
 #include "materials.h"
 #include "records.hpp"
-#include "spacings.hpp"
+#include "spacings.h"
 #include "stage.h"
 
 #pragma clang assume_nonnull begin
@@ -138,7 +139,8 @@ struct Program {
         return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return borrowed(got<field_picture_slot>(node.made.at(slot.at)).texture); });
     }) | std::views::join | std::ranges::to<std::vector>()};
     std::vector<std::uint32_t> absent{surfaces.nodes | std::views::transform([this](const Node& node) { return absent_parts(*library, node); }) | std::ranges::to<std::vector>()};
-    mutable Kept_spacings spacings{};
+    mutable std::mutex spacings_guard{};
+    mutable std::shared_ptr<const std::vector<material_spacing>> spacings{};
 
     auto width() const -> float {
         constexpr auto unstated = 1.0F;

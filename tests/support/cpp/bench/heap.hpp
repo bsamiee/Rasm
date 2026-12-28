@@ -34,8 +34,8 @@ struct Heap_recorder {
 };
 
 struct Heap_change {
-    std::size_t taken;
-    std::size_t released;
+    std::size_t taken{};
+    std::size_t released{};
     bool sized{true};
 };
 

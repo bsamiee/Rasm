@@ -28,7 +28,7 @@ internal import ShadingLayout
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source] + [regions].compactMap(\.self), target)
         let reads = [coverage].compactMap(\.self)
-        try ImageGPU.requireDisjoint(reads, from: target)
+        try RenderingError.requireDisjoint(reads, from: target)
         let stretch = 1 + eccentricity
         let peak = coverage == nil ? radius : max(radius, abs(radius * least))
         try RenderingError.require(
@@ -41,7 +41,7 @@ internal import ShadingLayout
         let isDirect = halvings == 0 && impasto == 0
         let tensor = try ImageGPU.surface(picture)
         let structure = try [ImageGPU.kernel("imaging_structure_tensor", into: tensor, reading: [picture])] + ImageConvolution.smooth(Double(uniformity * ratio), in: tensor)
-        let settings = ImageGPU.attach(
+        let settings = Pass.attach(
             Kuwahara_sectors_parameters(radius: .init(coverage: .init(), value: radius * ratio, least: least), sharpness: sharpness, eccentricity: eccentricity, finish: isDirect ? finish : .init()),
             [(\.radius.coverage, coverage)])
         let paint = isDirect ? target : try ImageGPU.surface(picture)

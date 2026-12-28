@@ -62,7 +62,7 @@ struct Gpu_workload {
 
 struct Bench_context {
     test::metal::Compute_harness harness;
-    test::metal::Pipeline_inspector inspector{};
+    test::metal::Pipeline_inspector inspector;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -95,7 +95,7 @@ auto settle(Gpu_submission auto&& submit) -> std::expected<double, std::string> 
 
 auto record_gpu_context() -> void;
 
-auto open_context(std::function<std::chrono::steady_clock::time_point()> clock, const std::filesystem::path& metallib = test::metal::companion_library())
+auto open_context(std::function<std::chrono::steady_clock::time_point()> clock, std::filesystem::path (*scratch)(), const std::filesystem::path& metallib = test::metal::companion_library())
     -> std::expected<std::shared_ptr<Bench_context>, std::string>;
 
 auto extent_of(const benchmark::State& state) -> Extent;

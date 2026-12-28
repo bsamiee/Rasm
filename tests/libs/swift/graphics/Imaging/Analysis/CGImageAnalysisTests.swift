@@ -83,6 +83,24 @@ struct CGImageAnalysisTests {
         expectNoDifference([scaled.width, scaled.height, scaled.bitsPerComponent], [64, 16, depth])
         let pixels = try Raster(scaled)
         expectNoDifference([(4, 2), (60, 2), (4, 13), (60, 13)].map { x, y in pixels[x, y].x > 127 }, [true, false, false, false])
+        expectNoDifference(pixels.values.count { pixel in pixel.w < 254 }, 0)
         await #expect(throws: RenderingError.unmet(.parameters)) { _ = try await image.scaled(longestSide: 0) }
+    }
+
+    @Test func aSmallerPictureStatesTheHeadroomOfTheLargeOneAndKeepsItsHighlights() async throws {
+        let space = try #require(CGColorSpace(name: CGColorSpace.extendedLinearDisplayP3))
+        let pixels = [SIMD4<Float16>](repeating: SIMD4(2, 2, 2, 1), count: 8 * 4)
+        let bytes = pixels.withUnsafeBytes { bytes in unsafe Data(bytes) }
+        let provider = try #require(CGDataProvider(data: bytes as CFData))
+        let bright = try #require(
+            unsafe CGImage(
+                headroom: 4, width: 8, height: 4, bitsPerComponent: 16, bitsPerPixel: 64, bytesPerRow: 64, space: space,
+                bitmapInfo: .init(alpha: .premultipliedLast, component: .float, byteOrder: .order16Little), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent))
+        let scaled = try await bright.scaled(longestSide: 4, using: context)
+        expectNoDifference([scaled.width, scaled.height, scaled.bitsPerComponent], [4, 2, 16])
+        expectNoDifference(scaled.contentHeadroom, 4)
+        let shown = try await context.floatPixels(of: CIImage(cgImage: scaled), in: CGRect(x: 0, y: 0, width: 4, height: 2), colorSpace: space)
+        let expected = [SIMD4<Float>](repeating: SIMD4(2, 2, 2, 1), count: 8)
+        expectNoDifference(zip(shown, expected).map { pixel, target in pixel.snapped(to: target, within: 0.01) }, expected)
     }
 }

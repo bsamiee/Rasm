@@ -53,6 +53,16 @@ private func frame(_ format: OSType) throws -> sending CVPixelBuffer {
         expectNoDifference(try drawn.raster(.rgba16)[0, 0].snapped(to: expected, within: 0.01), expected)
     }
 
+    @Test func aPictureComesBackFromAProgramWithItsPlacesAndColors() async throws {
+        let picture = Raster<SIMD4<UInt8>>(width: 5, height: 3) { x, y in SIMD4(UInt8(50 * x), UInt8(100 * y), 60, 255) }
+        let renderer = try Renderer(device: GPU.current.device)
+        let shown = try await renderer.image(from: picture.image()) { source, queue throws(RenderingError) in
+            let output = try queue.makeTexture(width: source.texture.width, height: source.texture.height)
+            return (ImageTexture(output, colorSpace: source.colorSpace, orientation: source.orientation, alpha: source.alpha), [.copy(from: source.texture, to: output)])
+        }
+        try Raster(shown).expect(matches: picture, within: 1)
+    }
+
     // --- [VIDEO]
 
     @Test(arguments: frames) func everyPlaneOfASurfaceIsATexture(format: OSType, planes: [MTLPixelFormat], widths: [Int]) throws {

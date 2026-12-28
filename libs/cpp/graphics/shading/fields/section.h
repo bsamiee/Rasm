@@ -25,54 +25,27 @@ static_assert(sizeof(field_section_corner) == 12U && alignof(field_section_corne
 struct Crowned_shape {
     float fullness MEANING("Power by which it falls from its crown at 0 to its foot at 1: 1 a ridge, 2 round, more flatter with steeper sides");
     bool level MEANING("It stays level before its crown, in place of falling to a second foot at -1");
-    float fillet MEANING("Share of the fall that curves back out at its foot");
-    float fall;
-    float flare;
 
-    explicit Crowned_shape(const float power, const bool plain = false, const float curved = 0.0F)
-        : fullness(power),
-          level(plain),
-          fillet(curved),
-          fall(2.0F * metal::powr(1.0F - curved, 1.0F - power) / (2.0F * (1.0F - curved) + power * curved)),
-          flare(safe_div(power, curved * (2.0F * (1.0F - curved) + power * curved))) {}
+    auto away(const float x) const -> float { return level ? metal::saturate(x) : metal::min(metal::abs(x), 1.0F); }
 
-    struct Part {
-        float body;
-        float left;
-        float fallen;
-        float side;
-        bool curving;
-    };
-
-    auto part(const float x) const -> Part {
-        const float whole = 1.0F - fillet;
-        const float away = level ? metal::saturate(x) : metal::min(metal::abs(x), 1.0F);
-        const float body = metal::min(away, whole);
-        return {body, metal::min(1.0F - away, fillet), fall * metal::powr(body, fullness), x < 0.0F ? -1.0F : 1.0F, away > whole};
-    }
-
-    auto feature() const -> float { return metal::min(fillet > 0.0F ? metal::min(fillet, 1.0F - fillet) : 1.0F, 1.0F / metal::max(fullness, 1.0F)); }
+    auto feature() const -> float { return 1.0F / metal::max(fullness, 1.0F); }
 
     auto integral(const float x) const -> float4 {
-        const auto [body, left, fallen, side, curving] = part(x);
-        const float flared = flare * left;
-        const float area = body * (1.0F - fallen / (fullness + 1.0F)) + flare * (fillet * fillet * fillet - left * left * left) / 3.0F;
-        const float energy = body * (1.0F - fallen * (2.0F / (fullness + 1.0F) - fallen / (2.0F * fullness + 1.0F))) + 0.2F * flare * flare * (metal::powr(fillet, 5.0F) - metal::powr(left, 5.0F));
-        const float rate = curving ? -2.0F * flared : -fullness * safe_div(fallen, body);
-        return float4(level && x < 0.0F ? float2(x) : side * float2(area, energy), curving ? flared * left : 1.0F - fallen, metal::abs(x) < 1.0F ? side * rate : 0.0F);
+        const float place = away(x);
+        const float side = x < 0.0F ? -1.0F : 1.0F;
+        const float fallen = metal::powr(place, fullness);
+        const float2 under = place * float2(1.0F - fallen / (fullness + 1.0F), 1.0F - fallen * (2.0F / (fullness + 1.0F) - fallen / (2.0F * fullness + 1.0F)));
+        return float4(level && x < 0.0F ? float2(x) : side * under, 1.0F - fallen, metal::abs(x) < 1.0F ? -side * fullness * safe_div(fallen, place) : 0.0F);
     }
 
     auto steepness(const float x) const -> float {
-        const auto [body, left, fallen, side, curving] = part(x);
-        const float foot = 4.0F / 3.0F * flare * flare * (fillet * fillet * fillet - left * left * left);
-        return side * (fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0x1p-4F) * safe_div(fallen * fallen, body) + foot);
+        const float fallen = metal::powr(away(x), fullness);
+        return (x < 0.0F ? -1.0F : 1.0F) * fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0x1p-4F) * safe_div(fallen * fallen, away(x));
     }
 
     auto bend(const float x) const -> float {
         constexpr float nearest = 0x1p-10F;
-        const Part own = part(x);
-        const float body = fullness * (1.0F - fullness) * fall * metal::powr(metal::max(own.body, nearest), fullness - 2.0F);
-        return x > (level ? 0.0F : -1.0F) && x < 1.0F ? (own.curving ? 2.0F * flare : body) : 0.0F;
+        return x > (level ? 0.0F : -1.0F) && x < 1.0F ? fullness * (1.0F - fullness) * metal::powr(metal::max(away(x), nearest), fullness - 2.0F) : 0.0F;
     }
 };
 
@@ -198,7 +171,7 @@ struct Drawn_section {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto crowned(const float fullness, const bool level = false, const float fillet = 0.0F) -> Profile<Crowned_shape> { return {Crowned_shape(fullness, level, fillet)}; }
+static inline auto crowned(const float fullness, const bool level = false) -> Profile<Crowned_shape> { return {{fullness, level}}; }
 
 template <typename Corners>
 static inline auto drawn_section(const Corners corners, const uint count, const float fillet = 0.0F) -> Drawn_section<Corners> {

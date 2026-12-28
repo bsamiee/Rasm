@@ -35,11 +35,11 @@ struct Level_axis {
 
 auto axis_of(double size, double wanted, bool repeats) -> Level_axis {
     const auto texels = std::max(repeats ? std::round(size / wanted) : std::ceil(size / wanted - rounding), 1.0);
-    return {.texel = static_cast<float>(repeats ? size / texels : wanted), .pages = static_cast<std::uint32_t>(std::ceil(texels / material_page_side))};
+    return {.texel = static_cast<float>(repeats ? size / texels : wanted), .pages = static_cast<std::uint32_t>(std::ceil(texels / static_cast<double>(material_page_side)))};
 }
 
 auto level_of(const material_domain& domain, std::uint32_t level, std::uint32_t before) -> Material_level {
-    const double finest = domain.placement.texel;
+    const auto finest = static_cast<double>(domain.placement.texel);
     const auto wanted = std::ldexp(finest, static_cast<int>(level));
     const auto across = axis_of(finest * domain.width, wanted, domain.across == metal_wrap_mode_code_periodic);
     const auto down = axis_of(finest * domain.height, wanted, domain.down == metal_wrap_mode_code_periodic);
@@ -151,7 +151,7 @@ auto Page_slots::take(const std::set<Page>& needed, std::uint64_t turn) -> std::
 
 auto Page_slots::listing(const Page_levels& levels, const std::set<Page>& needed, std::span<const std::uint32_t> objects) const -> Page_listing {
     constexpr Run none{.first = 1U, .last = 0U};
-    const auto joined = [](Run held, std::uint32_t at) static { return held.count() == 0U ? Run{.first = at, .last = at} : Run{.first = std::min(held.first, at), .last = std::max(held.last, at)}; };
+    const auto joined = [](Run run, std::uint32_t at) static { return run.count() == 0U ? Run{.first = at, .last = at} : Run{.first = std::min(run.first, at), .last = std::max(run.last, at)}; };
     const auto listed = [&](Page_listing made, std::uint32_t object, std::uint32_t level) {
         const auto own = std::ranges::subrange(needed.lower_bound({.object = object, .level = level}), needed.lower_bound({.object = object, .level = level + 1U}));
         const auto across = std::ranges::fold_left(own | std::views::transform(&Page::x), none, joined);
@@ -163,7 +163,7 @@ auto Page_slots::listing(const Page_levels& levels, const std::set<Page>& needed
         return made;
     };
     return std::ranges::fold_left(objects, Page_listing{}, [&](Page_listing made, std::uint32_t object) {
-        return std::ranges::fold_left(std::views::indices(levels.table.levels), std::move(made), [&](Page_listing held, std::uint32_t level) { return listed(std::move(held), object, level); });
+        return std::ranges::fold_left(std::views::indices(levels.table.levels), std::move(made), [&](Page_listing begun, std::uint32_t level) { return listed(std::move(begun), object, level); });
     });
 }
 

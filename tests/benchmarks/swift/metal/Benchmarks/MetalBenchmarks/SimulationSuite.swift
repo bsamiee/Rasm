@@ -53,16 +53,20 @@ internal func registerSimulation() {
     }
 
     [160, 640].forEach { pixelsPerSecond in
-        registerMetalWorkload("FieldSimulation.wave", tags: ["pixelsPerSecond": "\(pixelsPerSecond)"], at: fieldResolution) { resolution async throws(RenderingError) in
+        registerMetalWorkload("Waves.field", tags: ["pixelsPerSecond": "\(pixelsPerSecond)"], at: fieldResolution) { resolution async throws(RenderingError) in
             let output = try resolution.output()
             let elevations = try resolution.textures(on: output.device, scalarR16Texture)
             let session = ComputeEffectSession(device: output.device)
-            let wave = FieldSimulation.Wave(speed: Float(pixelsPerSecond) / Float(resolution.height), damping: 0.15)
-            return Workload(into: output) { _, graph throws(RenderingError) in
-                try FieldSimulation.wave(wave, deltaTime: 1 / 60, initialElevation: elevations[0], forcing: elevations[1], gradient: output, session: session, into: &graph)
+            let waves = Waves(
+                speed: Float(pixelsPerSecond) / Float(resolution.height), damping: 0.15, raised: .picture(.texture(elevations[0])), pushed: .picture(.texture(elevations[1])),
+                space: SimulationSpace(cells: resolution.width))
+            return Workload(into: output) { step, graph throws(RenderingError) in
+                let frame = EffectFrame(covering: output, context: EffectContext(time: Double(step) / 60))
+                let slope = try waves.field(.slope, of: EffectTextures(destination: output, session: session), in: frame, into: &graph)
+                try graph.encode(Pass.fields([FieldTarget(slope, into: output)], over: FieldBox(SIMD2(Float(output.width), Float(output.height)))).passes)
             } answer: { _, picture in
-                let steepness = picture.mean { texel in simd_abs(texel) }
-                return [Claim("mean slope across", steepness.x, in: 1e-5...0.02), Claim("mean slope down", steepness.y, in: 1e-5...0.02)]
+                let steepness = picture.mean { texel in simd_abs(texel) } / Float(resolution.height)
+                return [Claim("mean slope across, in heights a cell", steepness.x, in: 1e-5...0.02), Claim("mean slope down, in heights a cell", steepness.y, in: 1e-5...0.02)]
             }
         }
     }

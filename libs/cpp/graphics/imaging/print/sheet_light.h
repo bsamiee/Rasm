@@ -10,7 +10,7 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Sheet_light {
-    packed_float3 toward MEANING("Direction to the lamp over the sheet, right, down and toward the viewer");
+    packed_float3 toward PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Direction to the lamp over the sheet, right, down and toward the viewer") LANES("right", "down", "near");
     float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes from all sides");
     float spread PARAMETER(parameter_unit_radian, 0.0F, 1.0F, "Angle the lamp takes in as the sheet sees it, which softens the shadows of folds and lips") USUAL(0.005F, 0.3F);
     float polarized PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the mirrored light a crossed filter takes away, 1 leaving no highlight");

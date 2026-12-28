@@ -24,7 +24,6 @@ Tags:
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
     - { Name: Lut_interpolation_code, EnumKind: CFClosedEnum }
     - { Name: Color_planes_limit, EnumKind: CFClosedEnum }
-    - { Name: Lower_segment_code, EnumKind: CFClosedEnum }
     - { Name: Dither_tile, EnumKind: CFClosedEnum }
     - { Name: Palette_limit, EnumKind: CFClosedEnum }
     - { Name: Code_curve_code, EnumKind: CFClosedEnum }
@@ -244,32 +243,26 @@ Globals:
     - { Name: print_process_screen_print_on_dark, SwiftName: Print_process.screenPrintOnDark }
     - { Name: print_plates_screen_print_on_dark, SwiftName: Print_plate.screenPrintOnDark }
     - { Name: plate_marks_sheetfed, SwiftName: Plate_marks.sheetfed }
-    - { Name: paper_sheet_flat, SwiftName: Paper_sheet.flat }
-    - { Name: paper_sheet_folded, SwiftName: Paper_sheet.folded }
-    - { Name: paper_sheet_crumpled, SwiftName: Paper_sheet.crumpled }
-    - { Name: paper_sheet_torn, SwiftName: Paper_sheet.torn }
-    - { Name: paper_sheet_burned, SwiftName: Paper_sheet.burned }
-    - { Name: paper_sheet_aged, SwiftName: Paper_sheet.aged }
-    - { Name: paper_sheet_pasted, SwiftName: Paper_sheet.pasted }
-    - { Name: paper_sheet_corrugated, SwiftName: Paper_sheet.corrugated }
-    - { Name: paper_sheet_rained_on, SwiftName: Paper_sheet.rainedOn }
-    - { Name: paper_sheet_intaglio, SwiftName: Paper_sheet.intaglio }
-    - { Name: paper_folds_quarter, SwiftName: Sheet_crease.quarter }
-    - { Name: paper_folds_half, SwiftName: Sheet_crease.half }
-    - { Name: paper_curls_dog_ear, SwiftName: Paper_curl.dogEar }
-    - { Name: paper_rips_corner, SwiftName: Paper_rip.corner }
-    - { Name: paper_fastener_clear_tape, SwiftName: Paper_fastener.clearTape }
-    - { Name: paper_fastener_masking_tape, SwiftName: Paper_fastener.maskingTape }
-    - { Name: paper_fastener_staple, SwiftName: Paper_fastener.staple }
-    - { Name: paper_fastener_pin, SwiftName: Paper_fastener.pin }
-    - { Name: paper_fastener_paste, SwiftName: Paper_fastener.paste }
-    - { Name: scan_flatbed, SwiftName: Imaging_scan.flatbed }
-    - { Name: scan_book, SwiftName: Imaging_scan.book }
-    - { Name: scan_dragged, SwiftName: Imaging_scan.dragged }
-    - { Name: page_photograph_book, SwiftName: Imaging_page_photograph.book }
-    - { Name: page_photograph_sheet, SwiftName: Imaging_page_photograph.sheet }
-    - { Name: photocopier_office, SwiftName: Photocopier.office }
-    - { Name: photocopier_worn, SwiftName: Photocopier.worn }
+    - { Name: Paper_sheet_flat, SwiftName: Paper_sheet.flat }
+    - { Name: Paper_sheet_folded, SwiftName: Paper_sheet.folded }
+    - { Name: Paper_sheet_crumpled, SwiftName: Paper_sheet.crumpled }
+    - { Name: Paper_sheet_torn, SwiftName: Paper_sheet.torn }
+    - { Name: Paper_sheet_burned, SwiftName: Paper_sheet.burned }
+    - { Name: Paper_sheet_aged, SwiftName: Paper_sheet.aged }
+    - { Name: Paper_sheet_pasted, SwiftName: Paper_sheet.pasted }
+    - { Name: Paper_sheet_freshly_pasted, SwiftName: Paper_sheet.freshlyPasted }
+    - { Name: Paper_sheet_corrugated, SwiftName: Paper_sheet.corrugated }
+    - { Name: Paper_sheet_rained_on, SwiftName: Paper_sheet.rainedOn }
+    - { Name: Paper_sheet_intaglio, SwiftName: Paper_sheet.intaglio }
+    - { Name: Paper_sheet_dog_eared, SwiftName: Paper_sheet.dogEared }
+    - { Name: Imaging_scan_flatbed, SwiftName: Imaging_scan.flatbed }
+    - { Name: Imaging_scan_book, SwiftName: Imaging_scan.book }
+    - { Name: Imaging_scan_dragged, SwiftName: Imaging_scan.dragged }
+    - { Name: Imaging_scan_open_lid, SwiftName: Imaging_scan.openLid }
+    - { Name: Imaging_page_photograph_book, SwiftName: Imaging_page_photograph.book }
+    - { Name: Imaging_page_photograph_sheet, SwiftName: Imaging_page_photograph.sheet }
+    - { Name: Photocopier_office, SwiftName: Photocopier.office }
+    - { Name: Photocopier_worn, SwiftName: Photocopier.worn }
     - { Name: display_view_front, SwiftName: Display_view.front }
     - { Name: display_primaries_rec709, SwiftName: Display_primaries.rec709 }
     - { Name: display_primaries_p3, SwiftName: Display_primaries.p3 }

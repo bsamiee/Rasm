@@ -15,6 +15,20 @@ namespace shading {
 
 constexpr constant float3 brightener_light(0.05F, 0.0F, 1.0F);
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Stacked_light {
+    Band_spectrum reflected MEANING("Light a stack of layers turns back toward its last one") = 0.0F;
+    Band_spectrum transmitted MEANING("Light that crosses all of them, from either side") = 1.0F;
+
+    auto under(const Pigment layer) const -> Stacked_light {
+        const Band_spectrum passed = layer.absorption.mapped(layer.scattering, [](const float4 absorbed, const float4 scattered) { return kubelka_munk_transmittance(absorbed, scattered); });
+        return {layer.over(reflected), transmitted * passed / (Band_spectrum(1.0F) - layer.over(0.0F) * reflected)};
+    }
+
+    auto sheet() const -> Sheet { return {reflected.color(), transmitted.color()}; }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LAYERS]
@@ -24,10 +38,7 @@ static inline auto laid_over(const Sheet above, const Sheet below) -> Sheet {
     return {above.reflected + above.transmitted * entering * below.reflected, entering * below.transmitted};
 }
 
-static inline auto layer_light(const Pigment layer) -> Sheet {
-    const Band_spectrum passed = layer.absorption.mapped(layer.scattering, [](const float4 absorbed, const float4 scattered) { return kubelka_munk_transmittance(absorbed, scattered); });
-    return {layer.over(0.0F).color(), passed.color()};
-}
+static inline auto layer_light(const Pigment layer) -> Sheet { return Stacked_light{}.under(layer).sheet(); }
 
 static inline auto layer_of(const Sheet light, const float4 metamerism = 0.0F) -> Pigment {
     constexpr float darkest = 0x1p-13F;
@@ -75,6 +86,10 @@ static inline auto sheet_light(const thread metal_surface_properties& surface) -
     return passed > 0.0F ? sheet() : body();
 }
 
+[[gnu::always_inline]] static inline auto lit_through(const thread metal_surface_properties& surface, const Stacked_light light) -> metal_surface_properties {
+    return with<&metal_surface_properties::metamerism>(lit_through(surface, light.sheet()), light.reflected.metamerism());
+}
+
 template <typename Change>
 [[gnu::always_inline]] static inline auto repigmented(const thread metal_surface_properties& surface, const Change change) -> metal_surface_properties {
     const auto changed = [&](const float3 color, const float4 metamerism) { return change(Pigment::from(Band_spectrum::reflecting(color, metamerism))); };
@@ -89,10 +104,7 @@ template <typename Change>
             face.metamerism());
     };
     const Sheet light = sheet_light(surface);
-    const auto sheet = [&] {
-        const Pigment layer = change(layer_of(light, surface.metamerism));
-        return with<&metal_surface_properties::metamerism>(lit_through(surface, layer_light(layer)), layer.over(0.0F).metamerism());
-    };
+    const auto sheet = [&] { return lit_through(surface, Stacked_light{}.under(change(layer_of(light, surface.metamerism)))); };
     return with<&metal_surface_properties::fuzz>(
         metal::any(light.transmitted > 0.0F) ? sheet() : body(), surface.fuzz.a > 0.0F ? float4(changed(surface.fuzz.rgb, 0.0F).opaque().color(), surface.fuzz.a) : surface.fuzz);
 }

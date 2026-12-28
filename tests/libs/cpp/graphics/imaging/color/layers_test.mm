@@ -337,13 +337,33 @@ TEST_CASE("A key on the canvas sees what the layers below laid, and a ramp on a 
         layers.front().picture.handle = 1U;
         layers.back().picture.handle = 2U;
         layers.back().fields = chain;
-        const imaging_layers stack{.layers = layers.data(), .layer_count = layers.size(), .fields = chains.data(), .field_count = chains.size(), .canvas = {}};
+        const imaging_layers stack{.layers = layers.data(), .layer_count = layers.size(), .fields = chains.data(), .field_count = chains.size(), .canvas = {}, .onto = 0U};
         const auto pixels =
             stage.picture(imaging_layers_plan, stack, imaging_layers_role_picture, {{imaging_layers_role_ground, ground}, {imaging_layers_role_laid, glow}, {imaging_layers_role_laid + 1U, title}});
         std::ranges::for_each(std::views::indices(pixels.size()), [&](std::size_t x) {
             CAPTURE(x);
             CHECK_THAT(pixels[x], Catch::Matchers::RangeEquals(expected[x] ? ink : x < 2U ? lamp : dark, test::Tolerance{1e-6}));
         });
+    }
+}
+
+TEST_CASE("Layers laid onto a picture keep what it held beside them, where a new picture starts clear", "[gpu][color]") {
+    constexpr std::array page{0.5F, 0.25F, 0.125F, 1.0F};
+    constexpr std::array ink{1.0F, 0.0F, 0.0F, 1.0F};
+    const auto onto = GENERATE(0U, 1U);
+    CAPTURE(onto);
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{3U, 1U};
+        const auto title = stage.plane({.width = 1U, .height = 1U}, [&](std::uint32_t, std::uint32_t) { return ink; });
+        const auto finished = stage.plane([&](std::uint32_t, std::uint32_t) { return page; });
+        auto layer = pane(layer_of(nil, blending_mode_code_normal), {.rows = {{1, 0}, {0, 1}, {-1.5F, -0.5F}}});
+        layer.picture.handle = 1U;
+        const imaging_layers stack{.layers = &layer, .layer_count = 1U, .fields = nullptr, .field_count = 0U, .canvas = {}, .onto = onto};
+        stage.run(imaging_layers_plan, stack, {.role = imaging_layers_role_picture, .object = finished}, {{imaging_layers_role_laid, title}});
+        std::array<std::array<float, 4>, 3> texels{};
+        [finished getBytes:texels.data() bytesPerRow:sizeof(texels) fromRegion:MTLRegionMake2D(0U, 0U, texels.size(), 1U) mipmapLevel:0U];
+        const auto beside = onto != 0U ? page : std::array<float, 4>{};
+        CHECK(texels == std::array{beside, ink, beside});
     }
 }
 

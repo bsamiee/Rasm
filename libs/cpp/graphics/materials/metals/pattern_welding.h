@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/layering.h"
+#include "graphics/materials/structure/tool_marks.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -42,7 +43,6 @@ typedef struct ROLE(finish, 0.08F) material_pattern_weld {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -169,8 +169,10 @@ inline auto material_pattern_weld::operator()(const Surface_state held) const ->
     const float4 conductor = held.surface.conductor;
     const auto dark = with<&metal_surface_properties::conductor, &metal_surface_properties::roughness>(
         held.surface, float4(conductor.rgb * float3(darkened), conductor.a), metal::max(roughness, held.surface.roughness));
-    const Band_spectrum kept = mix(Band_spectrum(1.0F), Band_spectrum::reflecting(darkened), seen.share.value);
-    return held.replaced(dark, seen.share, held.constituent + 1U).raised(seen.share * -etch).with<&Surface_state::conductor, &Surface_state::element>(held.conductor * kept, seen.key);
+    const Dual<2> sunk = seen.share * -etch;
+    const Worked_relief before = Worked_relief::found(held);
+    const Surface_state marked = before.marked(before.height + sunk, 0.0F, 0.0F, etch, laminated ? billet.laminae.thickness : billet.beds.thickness).left(held);
+    return marked.replaced(dark, seen.share, held.constituent + 1U).raised(sunk).with<&Surface_state::element>(seen.key);
 }
 
 #endif

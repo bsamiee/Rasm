@@ -57,7 +57,7 @@ public enum MediaEffect: Sendable {
         public func draw(in frame: EffectFrame) -> EffectDraw {
             var fitted = tube
             fitted.screen.face.size.x = fitted.screen.face.size.y * Float(frame.bounds.size.width / max(frame.bounds.size.height, .leastNormalMagnitude))
-            return EffectDraw(MediaFunction.phosphor, UInt32.zero, payload: Data(elements: [shader_tube_display(view: seen(at: frame.context.time), tube: fitted)]), reach: frame.bounds.size)
+            return EffectDraw(MediaFunction.phosphor, effect_picture_tube(view: seen(at: frame.context.time)), payload: Data(elements: [fitted]), reach: frame.bounds.size)
         }
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -256,9 +256,9 @@ public enum MediaEffect: Sendable {
 
         public var authoredColors: Set<Color> { [grout] }
 
-        private func record(shortSide: Float, pixel: Float) -> EffectsLayout.shader_mosaic {
+        private func record(shortSide: Float, pixel: Float) -> effect_mosaic {
             let share = shortSide / 1080
-            return EffectsLayout.shader_mosaic(
+            return effect_mosaic(
                 block: max(pixel, Float(blockSize) * share), finish: Mosaic_finish(grout: Float(max(0, groutWidth)) * share, bevel: Float(max(0, bevel)) * share, light: light.direction * 0.65))
         }
 
@@ -294,7 +294,7 @@ public enum MediaEffect: Sendable {
         }
 
         public func draw(in frame: EffectFrame) -> EffectDraw {
-            let record = shader_glyph_mosaic(
+            let record = effect_glyph_mosaic(
                 pitch: pitch(shortSide: frame.bounds.size.shortSide, pixel: Float(frame.context.pixelLength)), follow: unit(followEdges), tinted: foregroundTint == nil ? 0 : 1)
             let atlas = MediaEffect.glyphs.map { Image(decorative: $0, scale: 1) }
             return EffectDraw(MediaFunction.glyphs, record, colors: colors(in: frame.context), images: [atlas], reach: frame.bounds.size.cellReach(record.pitch, follow: record.follow))

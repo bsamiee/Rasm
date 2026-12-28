@@ -29,7 +29,7 @@ extension hatch_family {
 
 extension viewport_mark {
     public init(_ family: hatch_family, ink: SIMD4<Float>, on material: UInt32 = viewport_every_surface, cut: UInt32 = viewport_every_surface) {
-        self.init(family: family, ink: ink, material: material, cut: cut)
+        self.init(family: family, ink: ink, material: material, cut: cut, lines: (0, 0), repeats: (0, 0))
     }
 
     public static func hatch(angle: Float, wander: Float, width: Float, crossingFrom onset: Float, over softness: Float, ink: SIMD4<Float>) -> [Self] {

@@ -1,4 +1,5 @@
-public import Synchronization
+internal import Concurrency
+package import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -13,16 +14,25 @@ public import Synchronization
 
     @unsafe private var cell: UnsafeMutablePointer<Atomic<Value>> { unsafe UnsafeMutablePointer(bitPattern: place).unsafelyUnwrapped }
 
-    package var value: Value {
-        get { unsafe cell.pointee.load(ordering: .relaxed) }
-        set { unsafe cell.pointee.store(newValue, ordering: .relaxed) }
-    }
-
     @unsafe package var address: UnsafeMutablePointer<Value> { unsafe UnsafeMutableRawPointer(cell).assumingMemoryBound(to: Value.self) }
 
     deinit {
         unsafe cell.deinitialize(count: 1)
         unsafe cell.deallocate()
+    }
+}
+
+extension AtomicCell where Value.AtomicRepresentation == UInt32.AtomicRepresentation {
+    package var value: Value {
+        get { unsafe cell.pointee.load(ordering: .relaxed) }
+        set { unsafe cell.pointee.store(newValue, ordering: .relaxed) }
+    }
+}
+
+extension AtomicCell where Value.AtomicRepresentation == UInt64.AtomicRepresentation {
+    package var value: Value {
+        get { unsafe cell.pointee.load(ordering: .relaxed) }
+        set { unsafe cell.pointee.store(newValue, ordering: .relaxed) }
     }
 }
 

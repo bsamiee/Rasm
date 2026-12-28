@@ -138,7 +138,7 @@ public struct ImagePrint: Sendable {
     // --- [SHOP]
 
     public func overprints(into chart: any MTLTexture) throws(RenderingError) -> Pass {
-        try ImageGPU.requireDisjoint(reads, from: chart)
+        try RenderingError.requireDisjoint(reads, from: chart)
         return ImageGPU.kernel("imaging_overprint_chart", into: chart, reading: [inks], buffers: [Self.record(process, plates)])
     }
 
@@ -171,7 +171,7 @@ public struct ImagePrint: Sendable {
         from source: any MTLTexture, onto sheet: Sheet = Sheet(), reflectance: any MTLTexture, heightSlopeCoverage: any MTLTexture, inkTransmissionRoughness: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([heightSlopeCoverage, inkTransmissionRoughness], reflectance)
-        try ImageGPU.requireDisjoint([heightSlopeCoverage], from: inkTransmissionRoughness)
+        try RenderingError.requireDisjoint([heightSlopeCoverage], from: inkTransmissionRoughness)
         let plates = try plates(from: source, onto: sheet, matching: reflectance)
         let (lamp, lighting) = try lit(by: sheet.lamp, matching: reflectance)
         return plates.passes + [
@@ -184,7 +184,7 @@ public struct ImagePrint: Sendable {
 
     public func plates(from source: any MTLTexture, onto sheet: Sheet = Sheet(), matching target: any MTLTexture) throws(RenderingError) -> Plates {
         try ImageGPU.match([source], target, sampling: [sheet.relief, sheet.bends].compactMap(\.self))
-        try ImageGPU.requireDisjoint(reads, from: target)
+        try RenderingError.requireDisjoint(reads, from: target)
         let record = Self.record(placed(on: target), plates)
         func planes(_ count: Int) throws(RenderingError) -> any MTLTexture { try Self.planes(target, width: target.width, height: target.height, count: count, format: .rgba16Float) }
         func kernel(_ function: String, into image: any MTLTexture, reading inputs: [(any MTLTexture)?]) -> Pass {

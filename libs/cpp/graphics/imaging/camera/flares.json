@@ -23,6 +23,29 @@
                 [0.74, 0.32, 0.92, 1.0],
                 [1.0, 0.58, 0.22, 1.0]
             ]
+        },
+        "anamorphic": {
+            "title": "Anamorphic",
+            "source": "Auto-Panatar 40 mm at T4, lens library of ShareGrid. Places and lengths read from a still, light estimated",
+            "flare": { "reflected": 1.0, "elements": 7 },
+            "elements": [
+                { "shape": "glow", "copies": 1, "light": [1.6, 1.8, 2.0], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.05, "softness": 0.02 },
+                { "shape": "streak", "copies": 1, "light": [0.03, 0.08, 0.24], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [0.43, 0.0], "size": 0.07, "width": 0.01, "falloff": 0.5, "fullness": 5.0, "taper": 0.0, "lamps": 1.0 },
+                { "shape": "streak", "copies": 1, "light": [0.08, 0.16, 0.26], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [0.655, 0.0], "size": 0.075, "width": 0.01, "falloff": 0.5, "fullness": 5.0, "taper": 0.0, "lamps": 1.0 },
+                { "shape": "streak", "copies": 1, "light": [0.1, 0.18, 0.28], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [1.07, 0.0], "size": 0.23, "width": 0.01, "falloff": 0.5, "fullness": 5.0, "taper": 0.0, "lamps": 1.0 },
+                { "shape": "streak", "copies": 1, "light": [0.02, 0.08, 0.2], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [1.38, 0.0], "size": 0.54, "width": 0.01, "falloff": 0.5, "fullness": 5.0, "taper": 0.0, "lamps": 1.0 },
+                { "shape": "streak", "copies": 1, "light": [0.06, 0.14, 0.2], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [0.695, 0.1], "size": 0.065, "width": 0.01, "falloff": 0.5, "fullness": 1.0, "taper": 1.0, "lamps": 1.0 },
+                { "shape": "streak", "copies": 1, "light": [0.05, 0.12, 0.2], "first": 1.0, "last": 1.0, "spacing": 1.0, "offset": [1.04, 0.09], "size": 0.2, "width": 0.01, "falloff": 0.5, "fullness": 1.0, "taper": 1.0, "lamps": 1.0 }
+            ]
+        },
+        "phone": {
+            "title": "Phone against the sun",
+            "source": "Blahnik and Voelker, Zeiss 2016, figure 1.12. Spacing and light estimated",
+            "flare": { "reflected": 1.0, "elements": 2 },
+            "elements": [
+                { "shape": "glow", "copies": 1, "light": [1.6, 1.8, 2.0], "first": 1.0, "last": 1.0, "spacing": 1.0, "size": 0.05, "softness": 0.02 },
+                { "shape": "opening", "copies": 49, "light": [0.12, 0.02, 0.04], "first": 1.0, "last": 1.0, "spacing": 1.0, "pitch": 0.12, "growth": 0.8, "size": 0.012, "softness": 0.01 }
+            ]
         }
     }
 }

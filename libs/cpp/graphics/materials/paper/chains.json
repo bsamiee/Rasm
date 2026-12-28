@@ -80,7 +80,7 @@
             "stages": [
                 {
                     "stage": "material_mounting",
-                    "base": "pasted",
+                    "base": "loose",
                     "on": [
                         { "stage": "material_paper", "base": "kraft", "pulp": { "color": [0.36, 0.24, 0.14] }, "seed": 7 },
                         { "stage": "material_corrugation", "base": "medium_c" }

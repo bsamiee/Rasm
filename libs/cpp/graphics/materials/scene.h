@@ -8,6 +8,7 @@
 #include "graphics/scheduling/pace.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/light/sources.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -27,18 +28,21 @@ typedef struct material_lighting material_lighting;
 
 typedef struct material_scene material_scene;
 
+ROWS(metal_light);
+
+ROWS(light_mask);
+
+ROWS(lamp_emitter);
+
 typedef struct material_light_rig {
-    const metal_light* _Nullable lights MEANING(
+    metal_light_rows lights MEANING(
         "Lights with positions in units of size. The handles of their picture and profile hold MTLTextures, and masks is the place of their first one in the list below, counted from 0");
-    size_t light_count;
-    const light_mask* _Nullable masks MEANING("Windows, blinds and leaves the lights shine through, with places in units of size and MTLTextures in the handles of their pictures");
-    size_t mask_count;
-    const lamp_emitter* _Nullable emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
-    size_t emitter_count;
+    light_mask_rows masks MEANING("Windows, blinds and leaves the lights shine through, with places in units of size and MTLTextures in the handles of their pictures");
+    lamp_emitter_rows emitters MEANING("Spectra the lights name by their place in this list, counted from 1");
     void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, null for the backdrop");
     metal_studio backdrop MEANING("Surroundings without a panorama");
-    metal_packed_quaternion turn MEANING("Rotation from the scene to the panorama, all 0 for none");
-    packed_float3 gain MEANING("Factor on the radiance of the surroundings");
+    metal_packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the panorama, all 0 for none");
+    packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance of the surroundings") USUAL(0.0F, 4.0F);
     float size PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Meters one unit of a light's position and size spans. 0 fits the rig to the scene it lights, around its middle");
     uint32_t side MEANING("Texels along each edge of the sampled map, a power of 2, 0 for 512");
     uint32_t filtered_side MEANING("Texels along each edge of its sharpest filtered level, a power of 2 of at least 32, 0 for 128");
@@ -92,8 +96,8 @@ typedef struct material_bounds {
 // --- [SHOTS]
 
 typedef struct material_view {
-    packed_float3 toward MEANING("Direction from the middle of the scene to the camera, of any length");
-    packed_float3 up MEANING("Direction that points up in the picture, all 0 for +z, or for +y where the camera looks along z");
+    packed_float3 toward PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction from the middle of the scene to the camera, of any length");
+    packed_float3 up PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Direction that points up in the picture, all 0 for +z, or for +y where the camera looks along z");
     float distance PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Radii of the scene from its middle to the camera, which stays outside them. 0 for a picture without perspective") USUAL(1.5F, 10.0F);
     float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Part of what frames the whole scene that the picture shows around its middle, 0 for all of it") USUAL(0.05F, 1.0F);
 } material_view;
@@ -104,25 +108,31 @@ typedef enum __attribute__((enum_extensibility(closed))) material_method : uint3
     material_method_denoised MEANING("A few paths rebuilt by MetalFX at the size of the picture")
 } material_method;
 
-typedef struct material_shot {
-    shading_camera_view view MEANING("Camera, coding of its depth plane and shift. The size of the picture replaces that of the lens");
+typedef struct material_sampling {
     material_method method;
-    uint32_t centered MEANING("1 to send every ray through the shifted middle of its pixel, as an outside temporal scaler asks. 0 spreads them over the pixel");
     float scale PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Side of the traced picture over the side of a denoised one, 0 for 1. No smaller than the device can enlarge") USUAL(0.33F, 1.0F);
-    uint32_t restarts MEANING("1 to forget what the texture holds, as for one whose pixels came from elsewhere");
     uint32_t samples PARAMETER(parameter_unit_one, 1.0F, 65536.0F, "Samples of every pixel this call adds, one for each dispatch");
     uint32_t bounces PARAMETER(parameter_unit_one, 0.0F, material_most_bounces, "Surfaces a path meets after the first") USUAL(2.0F, 16.0F);
     uint32_t scatterings PARAMETER(parameter_unit_one, 1.0F, material_most_scatterings, "Scattering events along a path before diffusion takes over") USUAL(8.0F, 24.0F);
-    uint32_t seed;
-    float brightest MEANING("Most light one bounced path may add, in W/(m² sr). Infinity removes nothing");
+    uint32_t seed SEED("Another number draws other grain");
+    float brightest PARAMETER(parameter_unit_watt_per_square_meter_steradian, 0.0F, INFINITY, "Most light one bounced path may add. Infinity removes nothing") USUAL(1.0F, 100.0F);
     float white_luminance PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Luminance of a radiance of 1") USUAL(1.0F, 1000.0F);
     float exterior_ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Refractive index around the shapes");
+} material_sampling;
+
+typedef struct material_shot {
+    shading_camera_view view MEANING("Camera, coding of its depth plane and shift. The size of the picture replaces that of the lens");
+    material_sampling sampling;
+    uint32_t centered MEANING("1 to send every ray through the shifted middle of its pixel, as an outside temporal scaler asks. 0 spreads them over the pixel");
+    uint32_t restarts MEANING("1 to forget what the texture holds, as for one whose pixels came from elsewhere");
 } material_shot;
 
 typedef struct material_picture {
     void* radiance MEANING("Linear light with coverage in alpha, in any storage. Traced light gathers in 32-bit float and shaded light in 16 or 32-bit float, both read and written by shaders. A "
                            "denoised picture takes a "
                            "format MetalFX writes");
+    void* _Nullable reflected MEANING("Part of the radiance mirrored by the surface shown or by a pane before it, which moves with its image. Gathered as the radiance is, in a texture of the same "
+                                      "kind. A denoised picture has none");
     void* _Nullable normals MEANING(
         "Shading normal in the scene. This and every plane below is null where nobody reads it. All but the identities show the first surface that is no clear pane, through the middle of each pixel, "
         "and are drawn as the picture starts anew");
@@ -143,32 +153,6 @@ typedef struct material_picture {
 
 // --- [PRESETS]
 
-PRESET metal_light material_lights_photographic[] = {
-    {.shape = metal_light_shape_rectangle,
-        .center = {-1.5F, 1.0F, 0.75F},
-        .across = {-0.0970725F, -0.1456088F, 0.0F},
-        .up = {-0.0559299F, 0.0372866F, -0.1615752F},
-        .radiance = {161.1F, 161.1F, 161.1F}},
-    {.shape = metal_light_shape_rectangle,
-        .center = {1.2F, 1.3F, 1.5F},
-        .across = {-0.5878428F, 0.5426241F, 0.0F},
-        .up = {0.3509128F, 0.3801555F, -0.6101983F},
-        .radiance = {1.7407F, 1.7407F, 1.7407F}}
-};
-
-PRESET material_light_rig material_light_rig_photographic = {
-    .lights = material_lights_photographic, .light_count = sizeof(material_lights_photographic) / sizeof(metal_light), .backdrop = metal_studio_photographic, .gain = {1.0F, 1.0F, 1.0F}
-};
-
-PRESET metal_light material_lights_sunlit[] = {{.shape = metal_light_shape_distant, .center = {-0.5F, 0.5F, 0.7071F}, .angular_radius = 0.00465F, .radiance = {40930.0F, 38310.0F, 35070.0F}}};
-
-PRESET material_light_rig material_light_rig_sunlit = {
-    .lights = material_lights_sunlit,
-    .light_count = sizeof(material_lights_sunlit) / sizeof(metal_light),
-    .backdrop = {.sky = {0.183F, 0.225F, 0.276F}, .ground = 0.2F, .horizon_width = 0.1F, .softbox_width = 0.1F},
-    .gain = {1.0F, 1.0F, 1.0F}
-};
-
 PRESET material_view material_view_face = {.toward = {0.0F, 0.0F, 1.0F}, .share = 1.0F};
 
 PRESET material_view material_view_grazing = {.toward = {-0.27F, -0.75F, 0.6F}, .distance = 2.5F, .share = 1.0F};
@@ -177,7 +161,9 @@ PRESET material_view material_view_close = {.toward = {0.0F, 0.0F, 1.0F}, .share
 
 PRESET material_view material_view_corner = {.toward = {-0.56F, -0.7F, 0.45F}, .distance = 6.0F, .share = 1.0F};
 
-PRESET material_shot material_shot_quick = {.method = material_method_traced, .samples = 48U, .bounces = 8U, .scatterings = 32U, .brightest = 10.0F, .white_luminance = 1.0F, .exterior_ior = 1.0F};
+PRESET material_sampling material_sampling_quick = {
+    .method = material_method_traced, .samples = 48U, .bounces = 8U, .scatterings = 32U, .brightest = 10.0F, .white_luminance = 1.0F, .exterior_ior = 1.0F
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -186,17 +172,15 @@ PRESET material_shot material_shot_quick = {.method = material_method_traced, .s
     OPERATION(lighting_create, \
         material_status, \
         (material_library * library, const material_light_rig* _Nullable rig, material_lighting* _Nullable* _Nonnull lighting, const material_error* _Nullable* _Nullable error), \
-        MEANING("Null lights as a photographer does, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. A refusal names its place, as " \
+        MEANING("Null takes the usual rig, the first look the listing gives a rig, at the size of the scene. The lighting retains its textures and makes the levels of any that has one alone. A " \
+                "refusal names its place, as " \
                 "lights[2].masks")) \
     OPERATION(lighting_edit, \
         material_status, \
         (material_lighting * lighting, const material_light_rig* _Nullable rig, const material_error* _Nullable* _Nullable error), \
         MEANING("Takes the rig as it is now. The map of the surroundings stays while the panorama, the backdrop and both sides do, and so do the levels of every texture it holds, so a moved lamp " \
                 "costs nothing on the GPU. A picture under way keeps the rig it began with, and a failure leaves the lighting as it was")) \
-    OPERATION(lighting_rig_read, \
-        material_light_rig, \
-        (const material_lighting* _Nullable lighting), \
-        MEANING("Rig a lighting stands at, whose lists live until its next edit. Null gives the photographic one")) \
+    OPERATION(lighting_rig_read, material_light_rig, (const material_lighting* lighting), MEANING("Rig a lighting stands at, whose lists live until its next edit")) \
     OPERATION(lighting_environment_read, \
         metal_environment, \
         (const material_lighting* lighting, void* _Nullable* _Nullable radiance, void* _Nullable* _Nullable filtered), \
@@ -230,7 +214,7 @@ PRESET material_shot material_shot_quick = {.method = material_method_traced, .s
     OPERATION(scene_render, \
         material_status, \
         (material_scene * scene, \
-            const material_lighting* _Nullable lighting MEANING("Null for the photographic rig"), \
+            const material_lighting* _Nullable lighting MEANING("Null for the usual rig"), \
             const material_shot* shots MEANING("Pictures side by side from the left, each of one width"), \
             size_t count, \
             const material_picture* picture, \

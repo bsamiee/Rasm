@@ -26,8 +26,8 @@ namespace {
 
 constexpr std::uint32_t side = 128U;
 
-auto way_at(float across) -> std::array<field_branch_station, 2> {
-    return {{{.position = {.x = across, .y = 40, .z = 0}}, {.position = {.x = across, .y = -40, .z = 0}, .distance = 80, .parent = 1U}}};
+auto way_at(float across, float length = 80) -> std::array<field_branch_station, 2> {
+    return {{{.position = {.x = across, .y = 0.5F * length, .z = 0}}, {.position = {.x = across, .y = -0.5F * length, .z = 0}, .distance = length, .parent = 1U}}};
 }
 
 auto bare_bolt(std::span<const field_branch_station> way) -> effect_lightning {
@@ -72,6 +72,19 @@ TEST_CASE("A bolt thinner than a pixel sends the same light wherever between two
         const auto row = std::span{drawn}.subspan(std::size_t{side} * (side / 2U), side);
         const auto sent = std::ranges::fold_left(row, 0.0, [](double held, const std::array<float, 4>& texel) static { return held + double{texel[0]}; });
         CHECK_THAT(sent, WithinRel(double{bolt.light} * double{bolt.channel.width}, 1e-3));
+    }
+}
+
+TEST_CASE("A spark smaller than a pixel sends the light of its whole face and no more", "[gpu][lightning]") {
+    @autoreleasepool {
+        const auto length = GENERATE(0.01F, 0.3F, 3.0F);
+        CAPTURE(length);
+        const auto way = way_at(0.3F, length);
+        const auto bolt = bare_bolt(way);
+        const test::metal::Operation_stage stage{side, side};
+        const auto drawn = stage.picture(effect_lightning_plan, bolt, effect_lightning_role_picture);
+        const auto sent = std::ranges::fold_left(drawn, 0.0, [](double held, const std::array<float, 4>& texel) static { return held + double{texel[0]}; });
+        CHECK_THAT(sent, WithinRel(double{bolt.light} * double{bolt.channel.width} * double{length}, 1e-3));
     }
 }
 

@@ -54,7 +54,9 @@ extension metal_iris_parameters {
     fileprivate var isUsable: Bool { circumradius.isFinite && circumradius > 0 && squeeze.isFinite && squeeze > 0 && blades <= iris_most_blades }
 }
 
-extension Lens_pupil { fileprivate var isUsable: Bool { iris.isUsable && axial_color.isFinite && spherical.isFinite && coma.isFinite && astigmatism.isFinite && (0...1).contains(barrel) && swirl.isFinite } }
+extension Lens_pupil {
+    fileprivate var isUsable: Bool { iris.isUsable && axial_color.isFinite && spherical.isFinite && coma.isFinite && astigmatism.isFinite && (0...1).contains(barrel) && swirl.isFinite }
+}
 
 extension Defocus_gather { fileprivate var reach: Float { limit * pupil.iris.maximumRadius * channel_scale.max() } }
 
@@ -112,7 +114,7 @@ public enum ImageOptics: Sendable {
         _ source: any MTLTexture, radius: any MTLTexture, settings: Defocus_gather, into target: any MTLTexture, minimum: (any MTLTexture)? = nil, smoothedMagnitudes: (any MTLTexture)? = nil,
         depth: (any MTLTexture)? = nil, signedRadii: Bool = true, levels provided: DefocusLevels? = nil
     ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.requireMatchingExtent([source, radius] + [smoothedMagnitudes, depth].compactMap(\.self), target)
+        try RenderingError.requireMatchingExtent([source, radius] + [smoothedMagnitudes, depth].compactMap(\.self), target)
         try RenderingError.require(
             settings.limit.isFinite && settings.limit >= 0 && settings.pupil.isUsable && settings.highlights.isFinite && settings.highlights >= 0
                 && (0..<4).allSatisfy { settings.channel_scale[$0].isFinite && settings.channel_scale[$0] >= 0 }, .parameters)
@@ -135,8 +137,8 @@ public enum ImageOptics: Sendable {
                 }
             let reads = [source, radius, nearest.texture]
             let indirect = depth.map { [$0] } ?? []
-            try ImageGPU.requireDisjoint(reads.compactMap(\.self) + indirect, from: target)
-            let record = ImageGPU.attach(settings, [(\.depth, depth)])
+            try RenderingError.requireDisjoint(reads.compactMap(\.self) + indirect, from: target)
+            let record = Pass.attach(settings, [(\.depth, depth)])
             let function = near == nil ? "defocus_gather" : "defocus_layers"
             return nearest.passes + [ImageGPU.kernel(function, into: target, alsoWriting: [near].compactMap(\.self), reading: reads, buffers: [.value(record)], indirectReads: indirect)]
         }
@@ -181,7 +183,7 @@ public enum ImageOptics: Sendable {
     }
 
     public static func exposure(_ meter: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        try ImageGPU.requireDisjoint([meter], from: target)
+        try RenderingError.requireDisjoint([meter], from: target)
         try RenderingError.require(target.pixelFormat == .r16Float, .pixelFormat(.r16Float))
         try RenderingError.require(target.width == 1 && target.height == 1, .parameters)
         return [ImageGPU.kernel("present_copy", into: target, reading: [meter])]

@@ -88,7 +88,7 @@
     "material_zoning": {
         "agate": {
             "layers": { "beds": { "thickness": 0.0012, "variation": 0.9, "correlation": 0.3, "extent": 60.0, "pinching": 0.6, "gradation": 0.2, "doublings": 5 }, "attitude": { "strike": -1.5708 }, "curvature": 9.0 },
-            "content": { "grading": { "contrast": 1.8, "coherence": 0.4 }, "clouds": { "size": 0.004, "stretch": 6.0, "contrast": 0.8, "persistence": 0.66 } },
+            "content": { "grading": { "contrast": 1.8, "coherence": 0.4 }, "clouds": { "size": 0.004, "stretch": 6.0, "contrast": 0.8, "hurst": 0.6 } },
             "second": { "absorption": [60.0, 190.0, 420.0], "scattering": [500.0, 540.0, 600.0], "ior": 1.54 },
             "share": 0.6
         },
@@ -114,7 +114,7 @@
                     "beds": { "thickness": 0.003, "variation": 0.8, "correlation": 0.3, "extent": 15.0, "pinching": 1.4, "gradation": 0.8, "doublings": 4 },
                     "attitude": { "strike": -0.8708, "lean": 0.3708 }
                 },
-                "content": { "grading": { "contrast": 1.1, "coherence": 0.4 }, "clouds": { "size": 0.011, "stretch": 2.5, "contrast": 1.5, "persistence": 0.707 } },
+                "content": { "grading": { "contrast": 1.1, "coherence": 0.4 }, "clouds": { "size": 0.011, "stretch": 2.5, "contrast": 1.5, "hurst": 0.5 } },
                 "second": { "absorption": [330.0, 62.0, 300.0], "scattering": [380.0, 430.0, 480.0], "ior": 1.62 },
                 "share": 1.2
             },
@@ -134,7 +134,7 @@
                     "beds": { "thickness": 0.004, "variation": 1.1, "correlation": 0.35, "extent": 30.0, "pinching": 1.4, "gradation": 0.6, "doublings": 4 },
                     "attitude": { "strike": -1.1708, "lean": 0.1708 }
                 },
-                "content": { "grading": { "contrast": 2.0, "coherence": 0.3 }, "clouds": { "size": 0.008, "stretch": 5.0, "contrast": 1.8, "persistence": 0.785 } },
+                "content": { "grading": { "contrast": 2.0, "coherence": 0.3 }, "clouds": { "size": 0.008, "stretch": 5.0, "contrast": 1.8, "hurst": 0.35 } },
                 "second": { "absorption": [30.0, 72.0, 170.0], "scattering": [520.0, 560.0, 620.0], "ior": 1.523 },
                 "share": 0.5
             },

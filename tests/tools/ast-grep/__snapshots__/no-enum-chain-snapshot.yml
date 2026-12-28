@@ -92,3 +92,49 @@ snapshots:
               style: secondary
               start: 73
               end: 107
+    "#pragma once\n#ifdef __METAL_VERSION__\nnamespace film { static inline auto level(const film_stage stage) -> int { return stage == film_stage_first ? 1 : stage == film_stage_second ? 2 : 3; } }\n#endif":
+        labels:
+            - source: "stage == film_stage_first ? 1 : stage == film_stage_second ? 2 : 3"
+              style: primary
+              start: 120
+              end: 186
+            - source: ==
+              style: secondary
+              start: 126
+              end: 128
+            - source: film_stage_first
+              style: secondary
+              start: 129
+              end: 145
+            - source: stage
+              style: secondary
+              start: 120
+              end: 125
+            - source: film_stage_first
+              style: secondary
+              start: 129
+              end: 145
+            - source: stage == film_stage_first
+              style: secondary
+              start: 120
+              end: 145
+            - source: ==
+              style: secondary
+              start: 158
+              end: 160
+            - source: film_stage_second
+              style: secondary
+              start: 161
+              end: 178
+            - source: stage
+              style: secondary
+              start: 152
+              end: 157
+            - source: stage == film_stage_second
+              style: secondary
+              start: 152
+              end: 178
+            - source: "stage == film_stage_second ? 2 : 3"
+              style: secondary
+              start: 152
+              end: 186

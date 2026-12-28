@@ -177,9 +177,9 @@ static inline auto slope_field(const Surface_location at, const Dual<2> relief) 
     const Dual<2> shade = 1.0F - around.visibility.field() * held.local_visibility;
     const float cornered = metal::exp(-safe_div(held.corner_distance, preference.reach, INFINITY));
     const Dual<2> exposure = metal::dot(float2(bend.x, metal::max(bend.y, cornered)), float2(preference.edge, preference.pit)) + preference.shade * shade
-                             + preference.runoff * (shading::removed_share(runoff * closeness) + metal::min(around.rain, 2.0F) - 1.0F);
-    const Dual<2> soaked = max(max(shading::removed_share(around.water * closeness), held.moisture.field()), metal::min(around.splash, 1.0F));
-    const Dual<2> fed = max(shading::removed_share(around.loose * closeness), held.deposit);
+                             + preference.runoff * (metal::min(around.rain, 2.0F) - 1.0F - expm1(runoff * -closeness));
+    const Dual<2> soaked = max(max(-expm1(around.water * -closeness), held.moisture.field()), metal::min(around.splash, 1.0F));
+    const Dual<2> fed = max(-expm1(around.loose * -closeness), held.deposit);
     const Dual<2> pull = border.mapped(near, near * closeness, near * closeness * closeness) + soaked * preference.moisture + fed * preference.soil + exposure
                          + (metal::any(float3(preference.facing) != 0.0F) ? facing() : Dual<2>());
     const Dual<2> thriving = exp(max(min(pull, strongest), -strongest));

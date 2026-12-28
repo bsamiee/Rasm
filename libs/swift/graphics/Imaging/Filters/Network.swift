@@ -79,7 +79,7 @@ public struct ImageNetwork: Sendable {
     public func passes(from guides: [any MTLTexture], into targets: [any MTLTexture]) throws(RenderingError) -> [Pass] {
         try RenderingError.require(!targets.isEmpty && targets.count == layers.last?.targets && layers.allSatisfy { $0.guides <= guides.count }, .parameters)
         let (target, slots) = (targets[0], Int(neural_pictures))
-        try ImageGPU.requireMatchingExtent(targets, target, sampling: guides)
+        try RenderingError.requireMatchingExtent(targets, target, sampling: guides)
         try RenderingError.require(!guides.contains { guide in targets.contains { target in StorageIdentity.overlaps(guide, target) } }, .disjointStorage)
         let group = MTLSize(width: Int(neural_group_width), height: Int(neural_group_height), depth: 1)
         let grid = Pass.Grid.threadgroups(MTLSize(width: 1 + (target.width - 1) / group.width, height: 1 + (target.height - 1) / group.height, depth: 1), threadsPerThreadgroup: group)
@@ -115,8 +115,8 @@ public struct ImageNetwork: Sendable {
         let lattice = try target.device.texture(layout)
         let views = (0..<slices).compactMap { lattice.makeTextureView(pixelFormat: .rgba16Float, textureType: .type2D, levels: 0..<1, slices: $0..<($0 + 1)) }
         let parameters = Affine_grid(
-            light: .init(grade.luminance), range: .init(x: grade.range.lowerBound, y: grade.range.upperBound),
-            stops: .init(x: grade.stops.lowerBound, y: grade.stops.upperBound), strength: grade.strength)
+            light: .init(grade.luminance), range: .init(x: grade.range.lowerBound, y: grade.range.upperBound), stops: .init(x: grade.stops.lowerBound, y: grade.stops.upperBound),
+            strength: grade.strength)
         return try passes(from: [thumbnail], into: views) + [ImageGPU.kernel("imaging_bilateral_grid", into: target, reading: [source, lattice], buffers: [.value(parameters)])]
     }
 }

@@ -33,7 +33,7 @@ typedef struct material_porosity {
 
 typedef struct material_stratum {
     uint32_t name WORD("Name of the kind, as crust, shrub or mud. Its beds stay where they are when the list is reordered");
-    float share PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Part of the rock its beds take against the other kinds") SHARE("beds");
+    float share SHARE("Part of the rock its beds take against the other kinds");
     float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Usual thickness of its beds, which it takes from the rhythm of the rock, 0 for beds of any thickness") USUAL(0.002F, 0.3F);
     packed_float3 content PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume shares of the second, third and fourth mineral, the first taking what they leave");
     float lamination PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Contrast of its laminae over the one its minerals state, 0 for a bed without them");

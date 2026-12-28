@@ -1,8 +1,8 @@
 {
     "shading_ornament_design": {
-        "eightfold_acute": {
-            "title": "Eight-pointed stars, acute",
-            "source": "Bonner, Islamic Geometric Patterns, 2017",
+        "octagon_stars": {
+            "title": "Stars in octagons and squares",
+            "source": "Kaplan 2005, cs.uwaterloo.ca/~csk/publications/Papers/kaplan_2005.pdf",
             "form": "shading_ornament_form_contact",
             "corners": [
                 { "place": [1.2071068, 0.5] },
@@ -22,9 +22,9 @@
             "along": [2.4142136, 0.0],
             "up": [0.0, 2.4142136]
         },
-        "eightfold_median": {
-            "title": "Eight-pointed stars, median",
-            "source": "Bonner, Islamic Geometric Patterns, 2017",
+        "octagon_lattice": {
+            "title": "Crossed squares in octagons",
+            "source": "Kaplan 2005, cs.uwaterloo.ca/~csk/publications/Papers/kaplan_2005.pdf",
             "form": "shading_ornament_form_contact",
             "corners": [
                 { "place": [1.2071068, 0.5] },
@@ -44,9 +44,9 @@
             "along": [2.4142136, 0.0],
             "up": [0.0, 2.4142136]
         },
-        "eightfold_two_point": {
-            "title": "Eight-pointed stars on two points a side",
-            "source": "Bonner, Islamic Geometric Patterns, 2017",
+        "octagon_two_point": {
+            "title": "Octagons met at two points a side",
+            "source": "Kaplan 2005, cs.uwaterloo.ca/~csk/publications/Papers/kaplan_2005.pdf",
             "form": "shading_ornament_form_contact",
             "corners": [
                 { "place": [1.2071068, 0.5] },
@@ -67,9 +67,9 @@
             "up": [0.0, 2.4142136],
             "split": 0.14
         },
-        "twelvefold_triangles": {
+        "dodecagon_triangle_stars": {
             "title": "Twelve-pointed stars between triangles",
-            "source": "Hankin, The Drawing of Geometric Patterns in Saracenic Art, 1925",
+            "source": "Kaplan 2005, cs.uwaterloo.ca/~csk/publications/Papers/kaplan_2005.pdf",
             "form": "shading_ornament_form_contact",
             "corners": [
                 { "place": [1.8660254, 0.5] },
@@ -95,9 +95,9 @@
             "along": [3.7320508, 0.0],
             "up": [1.8660254, 3.2320508]
         },
-        "twelvefold_hexagons": {
+        "dodecagon_hexagon_stars": {
             "title": "Twelve-pointed stars between hexagons",
-            "source": "Kaplan, Islamic Star Patterns from Polygons in Contact, 2005",
+            "source": "Kaplan 2005, cs.uwaterloo.ca/~csk/publications/Papers/kaplan_2005.pdf",
             "form": "shading_ornament_form_contact",
             "corners": [
                 { "place": [1.8660254, 0.5] },
@@ -141,18 +141,16 @@
             "along": [4.7320508, 0.0],
             "up": [2.3660254, 4.0980762]
         },
-        "sixfold": {
+        "hexagon_stars": {
             "title": "Six-pointed stars",
-            "source": "Hankin, The Drawing of Geometric Patterns in Saracenic Art, 1925",
             "form": "shading_ornament_form_contact",
             "corners": [{ "place": [0.8660254, 0.5] }, { "place": [0.0, 1.0] }, { "place": [-0.8660254, 0.5] }, { "place": [-0.8660254, -0.5] }, { "place": [0.0, -1.0] }, { "place": [0.8660254, -0.5] }],
             "tiles": [{ "corners": 6 }],
             "along": [1.7320508, 0.0],
             "up": [0.8660254, 1.5]
         },
-        "sixfold_triangles": {
+        "hexagon_triangle_stars": {
             "title": "Six-pointed stars between triangles",
-            "source": "Kaplan, Islamic Star Patterns from Polygons in Contact, 2005",
             "form": "shading_ornament_form_contact",
             "corners": [
                 { "place": [1.0, 0.0] },
@@ -174,7 +172,7 @@
         },
         "tenfold_acute": {
             "title": "Ten-pointed stars, acute",
-            "source": "Bonner, Islamic Geometric Patterns, 2017",
+            "source": "Bonner 2003, archive.bridgesmathart.org/2003/bridges2003-1.pdf",
             "form": "shading_ornament_form_contact",
             "corners": [
                 { "place": [1.5388418, 0.5] },
@@ -198,9 +196,9 @@
             "along": [3.0776835, 0.0],
             "up": [0.9510565, 2.927051]
         },
-        "tenfold_median": {
-            "title": "Ten-pointed stars, median",
-            "source": "Lu and Steinhardt, Science 315, 2007",
+        "tenfold_middle": {
+            "title": "Ten-pointed stars, middle",
+            "source": "Bonner 2003, archive.bridgesmathart.org/2003/bridges2003-1.pdf",
             "form": "shading_ornament_form_contact",
             "corners": [
                 { "place": [1.5388418, 0.5] },
@@ -226,7 +224,7 @@
         },
         "tenfold_obtuse": {
             "title": "Ten-pointed stars, obtuse",
-            "source": "Bonner, Islamic Geometric Patterns, 2017",
+            "source": "Bonner 2003, archive.bridgesmathart.org/2003/bridges2003-1.pdf",
             "form": "shading_ornament_form_contact",
             "corners": [
                 { "place": [1.5388418, 0.5] },
@@ -252,7 +250,6 @@
         },
         "rosette_sixteen": {
             "title": "Rosette of sixteen",
-            "source": "Hankin, The Drawing of Geometric Patterns in Saracenic Art, 1925",
             "form": "shading_ornament_form_contact",
             "corners": [
                 { "place": [1.0054679, 0.2] },
@@ -489,7 +486,6 @@
         },
         "truchet": {
             "title": "Truchet tiles",
-            "source": "Smith and Boucher, The Tiling Patterns of Sebastien Truchet, Leonardo 20, 1987",
             "form": "shading_ornament_form_joins",
             "corners": [{ "place": [0.0, 0.0] }, { "place": [1.0, 0.0] }, { "place": [1.0, 1.0] }, { "place": [0.0, 1.0] }],
             "tiles": [{ "corners": 4 }],
@@ -534,15 +530,15 @@
         "path": { "width": 0.12, "gap": 0.03, "weave": 1, "dip": 0, "crown": 2, "rim": 1, "beads": 3, "contrast": 0.24, "second": 0.2 }
     },
     "field_ornament": {
-        "eightfold_acute": { "design": "eightfold_acute", "strap": "interlace", "size": 1, "place": { "basis": "field_basis_site" } },
-        "eightfold_median": { "design": "eightfold_median", "strap": { "base": "interlace", "contact": 0.7853982 }, "size": 1, "place": { "basis": "field_basis_site" } },
-        "eightfold_two_point": { "design": "eightfold_two_point", "strap": { "base": "interlace", "contact": 1.0471976 }, "size": 1, "place": { "basis": "field_basis_site" } },
-        "twelvefold_triangles": { "design": "twelvefold_triangles", "strap": { "base": "interlace", "contact": 1.0471976 }, "size": 1, "place": { "basis": "field_basis_site" } },
-        "twelvefold_hexagons": { "design": "twelvefold_hexagons", "strap": { "base": "interlace", "contact": 1.0471976 }, "size": 1, "place": { "basis": "field_basis_site" } },
-        "sixfold": { "design": "sixfold", "strap": { "base": "interlace", "contact": 1.0471976 }, "size": 1, "place": { "basis": "field_basis_site" } },
-        "sixfold_triangles": { "design": "sixfold_triangles", "strap": { "base": "interlace", "contact": 1.0471976 }, "size": 1, "place": { "basis": "field_basis_site" } },
+        "octagon_stars": { "design": "octagon_stars", "strap": "interlace", "size": 1, "place": { "basis": "field_basis_site" } },
+        "octagon_lattice": { "design": "octagon_lattice", "strap": { "base": "interlace", "contact": 0.7853982 }, "size": 1, "place": { "basis": "field_basis_site" } },
+        "octagon_two_point": { "design": "octagon_two_point", "strap": { "base": "interlace", "contact": 0.7853982 }, "size": 1, "place": { "basis": "field_basis_site" } },
+        "dodecagon_triangle_stars": { "design": "dodecagon_triangle_stars", "strap": { "base": "interlace", "contact": 1.0471976 }, "size": 1, "place": { "basis": "field_basis_site" } },
+        "dodecagon_hexagon_stars": { "design": "dodecagon_hexagon_stars", "strap": { "base": "interlace", "contact": 1.0471976 }, "size": 1, "place": { "basis": "field_basis_site" } },
+        "hexagon_stars": { "design": "hexagon_stars", "strap": { "base": "interlace", "contact": 1.0471976 }, "size": 1, "place": { "basis": "field_basis_site" } },
+        "hexagon_triangle_stars": { "design": "hexagon_triangle_stars", "strap": { "base": "interlace", "contact": 1.0471976 }, "size": 1, "place": { "basis": "field_basis_site" } },
         "tenfold_acute": { "design": "tenfold_acute", "strap": { "base": "interlace", "contact": 1.2566371 }, "size": 1, "place": { "basis": "field_basis_site" } },
-        "tenfold_median": { "design": "tenfold_median", "strap": { "base": "interlace", "contact": 0.9424778 }, "size": 1, "place": { "basis": "field_basis_site" } },
+        "tenfold_middle": { "design": "tenfold_middle", "strap": { "base": "interlace", "contact": 0.9424778 }, "size": 1, "place": { "basis": "field_basis_site" } },
         "tenfold_obtuse": { "design": "tenfold_obtuse", "strap": { "base": "interlace", "contact": 0.6283185 }, "size": 1, "place": { "basis": "field_basis_site" } },
         "rosette_sixteen": { "design": "rosette_sixteen", "strap": { "base": "interlace", "contact": 0.9773844, "width": 0.06, "gap": 0.015 }, "size": 1, "place": { "basis": "field_basis_site" } },
         "plait_two": { "design": "plait_two", "strap": "cord", "size": 1, "place": { "basis": "field_basis_site" } },

@@ -5,7 +5,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/field.h"
-#include "graphics/shading/fields/gathering.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/random/hash.h"
 #endif
 
@@ -70,7 +70,7 @@ inline auto material_identity::operator()(const Field_site, const Read read) con
     const auto drawn = [&] {
         const uint owner = mixed_word(mixed_word(held.object.object) + held.object.instance);
         const float4 draw = unit_draws(own, seed, uint(source), owner);
-        const float rank = gathered_draw(draw.x, float3(held.unit.center).xy, float2(reach), coherence, float2(held.unit.period), branch(seed, 1U));
+        const float rank = correlated_draw(draw.x, float3(held.unit.center).xy, float2(reach), coherence, float2(held.unit.period), branch(seed, 1U));
         return float4(rank, normal_quantile(rank), draw.y, draw.z);
     };
     return Field_sample(named != 0U ? float4(float(own == named), 0.0F, 0.0F, 0.0F) : drawn());

@@ -52,7 +52,7 @@ struct Tracing {
 
 class Resizing {
 public:
-    explicit Resizing(const void* _Nullable block) noexcept { hold(malloc_size(block)); }
+    explicit Resizing(std::size_t size) noexcept { hold(size); }
 
     Resizing(Resizing&&) = delete;
     auto operator=(Resizing&&) -> Resizing& = delete;
@@ -103,7 +103,7 @@ static void logged(std::uint32_t type, std::uintptr_t, std::uintptr_t old, std::
     const bool allocates = (type & allocation) != 0U;
     const bool frees = (type & deallocation) != 0U && old != 0U;
     const auto interval = allocates && made == 0U ? std::nullopt : bench::open_interval();
-    std::ranges::for_each(interval, [=](std::uint64_t open) noexcept {
+    std::ranges::for_each(interval, [made, old, allocates, frees](std::uint64_t open) noexcept {
         const bench::Saved_errno saved;
         const auto size_of = [](std::uintptr_t block) static noexcept { return malloc_size(std::bit_cast<const void*>(block)); };
         const auto taken = allocates ? size_of(made) : 0UZ;
@@ -115,7 +115,7 @@ static void logged(std::uint32_t type, std::uintptr_t, std::uintptr_t old, std::
 
 template <auto Function, std::size_t Block = 0UZ>
 auto resize(auto... arguments) noexcept(noexcept(Function(arguments...))) -> decltype(Function(arguments...)) {
-    const Resizing held{arguments...[Block]};
+    const Resizing held{malloc_size(arguments...[Block])};
     return Function(arguments...);
 }
 

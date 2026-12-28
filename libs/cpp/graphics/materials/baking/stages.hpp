@@ -20,9 +20,8 @@
 #include "formings.hpp"
 #include "graphics/materials/library.hpp"
 #include "graphics/scheduling/queue.hpp"
-#include "placement.hpp"
+#include "steps.hpp"
 #include "surveys.hpp"
-#include "windows.hpp"
 
 #pragma clang assume_nonnull begin
 

@@ -10,7 +10,7 @@ typedef struct imaging_shutter {
     float opening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that time the blades take to open, 0 for an electronic shutter");
     float closing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that time the blades take to close");
     float phase PARAMETER(parameter_unit_one, -1.0e+6F, 1.0e+6F, "Exposures from the pictured moment to the middle of the exposure, -0.5 to end on it") USUAL(-0.5F, 0.5F);
-    packed_float2 readout PARAMETER(parameter_unit_second, -60.0F, 60.0F, "Time from the first column and row to the last, 0 where all are read at once") USUAL(0.0F, 0.03F);
+    packed_float2 readout LANES("across", "down") PARAMETER(parameter_unit_second, -60.0F, 60.0F, "Time from the first column and row to the last, 0 where all are read at once") USUAL(0.0F, 0.03F);
 } imaging_shutter;
 
 typedef struct imaging_exposure {

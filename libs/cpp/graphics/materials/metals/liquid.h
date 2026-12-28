@@ -49,7 +49,6 @@ typedef struct ROLE(finish, 0.3F) material_pool {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
@@ -150,9 +149,8 @@ inline auto material_pool::operator()(const Surface_state held) const -> Surface
             held.surface, roughness, float2(0.0F), float4(held.surface.haze.rgb, 0.0F), 0.0F, held.surface.opacity * shape_coverage(shore).value);
     const auto frozen = with<&metal_surface_properties::roughness>(liquid, set_roughness);
     const auto filmed = with<&metal_surface_properties::conductor, &metal_surface_properties::roughness>(liquid, float4(conductor.rgb * float3(skin_tint), conductor.a), skin_roughness);
-    const Band_spectrum kept = skinned.value > 0.0F ? mix(Band_spectrum(1.0F), Band_spectrum::reflecting(skin_tint), skinned.value) : Band_spectrum(1.0F);
-    return held.with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::height, &Surface_state::coat, &Surface_state::edge>(
-        phase_mixed(phase_mixed(liquid, frozen, solid.value), filmed, skinned.value), held.conductor * kept, face, face, rimmed ? max(-abs(shore), held.edge) : held.edge);
+    return held.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat, &Surface_state::recess, &Surface_state::recess_extent, &Surface_state::edge>(
+        phase_mixed(phase_mixed(liquid, frozen, solid.value), filmed, skinned.value), face, face, Dual<2>(), float2(0.0F), rimmed ? max(-abs(shore), held.edge) : held.edge);
 }
 
 #endif

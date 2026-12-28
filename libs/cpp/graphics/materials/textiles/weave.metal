@@ -10,3 +10,4 @@ MATERIAL_STAGE(material_hairs);
 MATERIAL_STAGE(material_knit);
 MATERIAL_SPACINGS(material_knit);
 MATERIAL_STAGE(material_weave);
+MATERIAL_SPACINGS(material_weave);

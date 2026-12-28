@@ -33,7 +33,7 @@
                                        : surface_steps(positions, texel.pixel, positions.read(texel.pixel), same_chart(charts, texel.pixel));
     };
     const auto flat = [&] { return planar(float3(shading::sample_position(continued_pixel(region, texel.pixel)) * region.texel, 0.0F), region.texel); };
-    const Surface_location place = places != nullptr ? places[texel.index] : placed(metal::is_null_texture(positions) ? flat() : stated(), region);
+    const Surface_location place = tiled(places != nullptr ? places[texel.index] : placed(metal::is_null_texture(positions) ? flat() : stated(), region), region);
     const Raster_place seat = raster_place(texel.pixel % extent_of(region), place, region);
     const uint2 raster = seat.texel(region.domain, extent_of(region));
     const auto rise = [&] { return seat.seen(image_duals(relief, region.domain, seat.at)[0]); };

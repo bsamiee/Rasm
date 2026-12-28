@@ -13,6 +13,8 @@
         "drying_behind": { "base": "years", "quantity": "drying_behind" },
         "drying_season": { "base": "years", "quantity": "drying_season" },
         "rain": { "base": "years", "quantity": "rain" },
+        "past": { "base": "years", "quantity": "past" },
+        "washed": { "base": "years", "quantity": "washed" },
         "storms": { "base": "years", "quantity": "storms" },
         "rains": { "base": "years", "quantity": "rains" },
         "frosts": { "base": "years", "quantity": "frosts" },
