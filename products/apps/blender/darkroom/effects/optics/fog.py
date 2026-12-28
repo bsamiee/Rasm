@@ -13,7 +13,8 @@ from rasm.compositing.effects.installation import CompositorEffect, depth_precis
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.filters import antialiased, blurred
 from rasm.compositing.operations.motion import Clock
-from rasm.compositing.operations.optics import camera_object, to_camera_space
+from rasm.compositing.operations.optics import camera_object, to_camera_space, view_ray
+from rasm.compositing.operations.procedural import TextureBasis
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha, vector_math
@@ -24,9 +25,6 @@ from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.cameras.settings import camera_type
-
-from ..operations.optics import view_ray
-from ..operations.textures import TextureBasis
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

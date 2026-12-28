@@ -15,7 +15,7 @@ from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import Border, folded, FrameSpace, shorter
 from rasm.compositing.operations.emission import Tint
 from rasm.compositing.operations.motion import Clock, hashed
-from rasm.compositing.operations.procedural import Perlin
+from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.operations.shapes import (
     angular,
     Bounded,
@@ -37,6 +37,7 @@ from rasm.compositing.operations.shapes import (
     triangle,
     turned,
 )
+from rasm.compositing.operations.waves import Oscillation
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.textures import MapRange, Noise
@@ -50,8 +51,6 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
 from ..operations.emission import OptionalEmission, SpectrumKind
-from ..operations.textures import TextureBasis
-from ..operations.waves import Oscillation
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

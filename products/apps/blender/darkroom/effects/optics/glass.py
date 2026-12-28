@@ -12,6 +12,7 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.filters import blurred, gradient
 from rasm.compositing.operations.motion import Clock, hashed, origin
+from rasm.compositing.operations.warping import WarpSampling
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
@@ -22,8 +23,6 @@ from rasm.rasters.sampling.integration import placement, Population
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
-
-from ..operations.warping import WarpSampling
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

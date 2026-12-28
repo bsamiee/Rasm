@@ -12,7 +12,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import Border, extended, shorter
-from rasm.compositing.operations.optics import camera_info, seen, to_camera_space
+from rasm.compositing.operations.optics import camera_info, projected, to_camera_space
 from rasm.compositing.operations.shapes import turned
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
@@ -108,7 +108,7 @@ class Panorama(CompositorRecord, frozen=True, kw_only=True):
         turn = combine_xyz(-math("ARCTAN2", -up["Z"], vector_math("LENGTH", combine_xyz(up["X"], up["Y"]))), 0.0, -math("ARCTAN2", up["X"], up["Y"]))
         level = Expr.of(bpy.types.FunctionNodeEulerToRotation, turn, socket_type=bpy.types.NodeSocketRotation)
         leveled = Expr.of(bpy.types.FunctionNodeRotateVector, ray, level, socket_type=bpy.types.NodeSocketVector) if self.projection.upright else ray
-        return Ok(extended(inputs.color, seen(leveled, camera_info("Projection Matrix"), coverage), self.extension, clipped=True))
+        return Ok(extended(inputs.color, projected(leveled, camera_info("Projection Matrix"), coverage), self.extension, clipped=True))
 
     requested = staticmethod(precise)
 

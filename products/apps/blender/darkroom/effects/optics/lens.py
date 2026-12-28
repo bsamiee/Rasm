@@ -25,7 +25,7 @@ from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.operations.coordinates import Border, extended, shorter
 from rasm.compositing.operations.filters import blurred, bokeh_blurred, iris_convolved
 from rasm.compositing.operations.masks import edge, MaskOutline
-from rasm.compositing.operations.optics import chief_ray, confusion, radial
+from rasm.compositing.operations.optics import chief_ray, confusion, Iris, lens_mapped
 from rasm.compositing.operations.shapes import box, ellipse, turned
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.structs import context_member
@@ -45,8 +45,6 @@ from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
 from rasm.render.resolution.overscan import FrameSize
 from rasm.render.resolution.regions import Whole
-
-from ..operations.optics import Iris
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -156,7 +154,7 @@ class LensDistortion(CompositorRecord, frozen=True, kw_only=True):
         """Samples the picture through the lens map or its inverse."""
         frame = inputs.space
         lens = Radial.fitted(self.distortion, self.fit, shorter(frame.extent), array_api, aspect=1.0)
-        positions = menu_switch(self.direction, {DistortionDirection.DISTORT: radial(frame, lens.to_rectilinear), DistortionDirection.UNDISTORT: radial(frame, lens.to_lens)})
+        positions = menu_switch(self.direction, {DistortionDirection.DISTORT: lens_mapped(frame, lens.to_rectilinear), DistortionDirection.UNDISTORT: lens_mapped(frame, lens.to_lens)})
         return Ok(extended(inputs.color, frame.covered(positions), self.extension, clipped=False))
 
     def st_map(self, camera: Raster) -> Outcome[StMap]:
@@ -203,7 +201,7 @@ class ChromaticAberration(CompositorRecord, frozen=True, kw_only=True):
 
         def bent(factor: float) -> Expr:
             lens = Radial(distortion=math("MULTIPLY", self.dispersion, factor), scale=1.0, aspect=1.0)
-            return extended(inputs.color, frame.covered(radial(frame, lens.to_rectilinear)), self.extension, clipped=False)
+            return extended(inputs.color, frame.covered(lens_mapped(frame, lens.to_rectilinear)), self.extension, clipped=False)
 
         samples = tuple((bent(factor), weight) for factor, weight in self.spectrum)
         (first, *colors), (alpha, *alphas) = (vector_math("MULTIPLY", sample, weight) for sample, weight in samples), (sample["Alpha"] / self.samples for sample, _ in samples)

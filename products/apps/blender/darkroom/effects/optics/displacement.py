@@ -18,7 +18,9 @@ from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.filters import blurred, gradient
 from rasm.compositing.operations.masks import luminance
 from rasm.compositing.operations.motion import Clock, hashed
-from rasm.compositing.operations.procedural import Perlin
+from rasm.compositing.operations.procedural import Perlin, TextureBasis
+from rasm.compositing.operations.warping import WarpSampling
+from rasm.compositing.operations.waves import Oscillation
 from rasm.compositing.panels.fields import FilePath
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.image_data.settings import ImageSettings
@@ -35,9 +37,6 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
 from ..grade.exposure import LATER, later
-from ..operations.textures import TextureBasis
-from ..operations.warping import WarpSampling
-from ..operations.waves import Oscillation
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

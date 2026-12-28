@@ -1,37 +1,21 @@
-"""Signed distance fields and periodic profiles over the compositor frame."""
+"""Signed distance fields and gradients over the compositor frame."""
 
-from collections.abc import Callable
 from enum import Enum
 import functools
 from itertools import starmap
 from math import pi, tau
-from typing import Final, get_args, Self, TYPE_CHECKING
+from typing import Self, TYPE_CHECKING
 
 import bpy
 from expression import Option, option
 import msgspec
 
 from rasm.compositing.operations.coordinates import FrameSpace
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.nodes.expressions import array_api
-from rasm.nodes.expressions.conditions import compare, menu_switches, switch, where
+from rasm.nodes.expressions.conditions import compare, switch, where
 from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
-from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.interfaces.sockets import Socket
-from rasm.rasters.arithmetic import periodic, WaveProfile
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-WAVE_PROFILE: Final = Descriptor.of(bpy.types.ShaderNodeTexWave, ("wave_profile",), bpy.types.EnumProperty).prop
-PROFILE_SOCKET: Final = Socket(
-    key="profile", kind=bpy.types.NodeSocketMenu, description="Periodic profile of each cycle", default_value=WAVE_PROFILE.enum_items[WAVE_PROFILE.default].name, items=MenuItems.of(WAVE_PROFILE).items
-)
-STEPS_SOCKET: Final = Socket(key="steps", kind=bpy.types.NodeSocketInt, description="Levels each cycle holds past its first, continuous at 0 and a square wave at 1 over Saw", min_value=0)
-PROFILE: Final = Interface(inputs=(PROFILE_SOCKET, STEPS_SOCKET))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -210,7 +194,7 @@ def coverage(distance: Input[float], width: Option[Input[float]], softness: Inpu
     return width.map(lambda bound: math("MINIMUM", ramp, math("MULTIPLY_ADD", growth, 2.0, bound) / span)).default_value(ramp)
 
 
-# --- [PROFILES]
+# --- [GRADIENTS]
 
 
 def linear(local: Expr, length: Input[float], sweep: Input[float]) -> Expr:
@@ -240,18 +224,9 @@ def rectangular(local: Expr, width: Input[float], height: Input[float]) -> Expr:
     return math("MAXIMUM", folded_pt["X"], folded_pt["Y"])
 
 
-def profiled(read: Callable[[Socket], Expr], cycles: tuple[Expr, *tuple[Expr, ...]]) -> tuple[Expr, ...]:
-    """Periodic profiles in [0, 1] at cycle coordinates, one period per unit, through one Menu Switch over `PROFILE`."""
-    steps = read(STEPS_SOCKET)
-    items = {item.identifier: MenuItem(name=item.name, description=item.description) for item in WAVE_PROFILE.enum_items}
-    waves = menu_switches(read(PROFILE_SOCKET), {items[profile]: tuple(periodic(profile, cycle, array_api) for cycle in cycles) for profile in get_args(WaveProfile.__value__)})
-    return tuple(switch(steps, wave, math("MINIMUM", math("FLOOR", wave * (steps + 1.0)) / steps, 1.0)) for wave in waves)
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
-    "PROFILE",
     "Bounded",
     "Join",
     "angular",
@@ -266,7 +241,6 @@ __all__ = [
     "line",
     "linear",
     "polygon",
-    "profiled",
     "radial",
     "rectangular",
     "stroke",

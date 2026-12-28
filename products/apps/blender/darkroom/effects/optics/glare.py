@@ -22,6 +22,7 @@ from rasm.compositing.effects.records import CompositorRecord, Prepared, Stage, 
 from rasm.compositing.operations import filters
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.filters import bloomed, convolved, Highlights, iris_convolved, streaked
+from rasm.compositing.operations.optics import Iris
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals
@@ -46,8 +47,6 @@ from rasm.rasters.sampling.noise import Specks
 from rasm.records.faults import Outcome, typed
 from rasm.records.fields import NonNegative, Unit
 from rasm.records.hashes import content_hash
-
-from ..operations.optics import Iris
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

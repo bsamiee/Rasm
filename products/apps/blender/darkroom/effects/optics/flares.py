@@ -19,8 +19,8 @@ from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.emission import Gradient, Tint
 from rasm.compositing.operations.filters import blurred, glare, Highlights, statistic
 from rasm.compositing.operations.motion import Clock, hashed
-from rasm.compositing.operations.optics import Sighted
-from rasm.compositing.operations.procedural import Perlin
+from rasm.compositing.operations.optics import Iris, ProjectedPoint
+from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.operations.shapes import coverage
 from rasm.datablocks.ids.references import IdName
 from rasm.datablocks.rna.enums import DescribedEnum
@@ -39,8 +39,6 @@ from rasm.render.cameras.settings import camera_type
 from rasm.render.view_layers.passes import PassRequest
 
 from ..operations.emission import Emission, SpectrumKind
-from ..operations.optics import Iris
-from ..operations.textures import TextureBasis
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -67,7 +65,7 @@ class LightSource(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the source's frame fractions, whether it lies ahead of the camera, and the pixels with a surface in front of it."""
         kinds = menu_switch(self.kind, dict.fromkeys(SourceKind, 0.0))
         placed, distant = (kinds.at(MenuItem.of(kind).name, bpy.types.NodeSocketBool) for kind in (SourceKind.FRAME_POSITION, SourceKind.SUN))
-        sighted = Sighted.of(self.object, distant)
+        sighted = ProjectedPoint.of(self.object, distant)
         occluded = switch(placed, (inputs.layer("Depth", bpy.types.NodeSocketFloat) < sighted.depth) * self.occlusion, 0.0)
         return switch(placed, sighted.position, self.position), switch(placed, sighted.ahead, 1.0), occluded
 
