@@ -360,12 +360,12 @@ TEST_CASE_METHOD(Frame, "Failure after the depth buffer was cleared restores the
     pipeline.driver.AddLight(original);
     ON_Light replacement;
     replacement.SetLocation(ON_3dPoint{7.0, 11.0, 13.0});
-    ON_SimpleArray<ON_Geometry*> lights;
-    lights.Append(&replacement);
+    const std::array<const ON_Light*, 1U> lights{&replacement};
     const auto initial = state.buffers;
     const auto& failure = state.failure.emplace();
     change.projection = &changed;
-    change.lights = &lights;
+    change.lights = lights.data();
+    change.light_count = lights.size();
     check_refusal(rhino_status_failed);
     REQUIRE(failure.clears == 1U);
     CHECK_THAT(failure.camera.DistanceTo(changed.CameraLocation()), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
