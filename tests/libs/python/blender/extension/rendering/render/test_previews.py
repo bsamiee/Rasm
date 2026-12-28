@@ -46,9 +46,9 @@ def test_a_fingerprint_changes_with_every_edit_and_returns_once_it_is_taken_back
         edit(0.25)
         assert settled(content_fingerprint(subject)) == original
 
-    earlier, whole = settled(content_fingerprint(item, before_modifier=Some(bevel.name))), settled(content_fingerprint(item))
+    earlier, whole = settled(content_fingerprint(item, before_modifier=bevel.name)), settled(content_fingerprint(item))
     shell.thickness = 0.5
-    assert settled(content_fingerprint(item, before_modifier=Some(bevel.name))) == earlier
+    assert settled(content_fingerprint(item, before_modifier=bevel.name)) == earlier
     assert settled(content_fingerprint(item)) != whole
 
     image.source = "SEQUENCE"
