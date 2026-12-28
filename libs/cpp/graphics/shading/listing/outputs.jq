@@ -93,7 +93,7 @@ def schema: . as $book
 
 # --- [CONSTANTS]
 
-def literal($member): if $member.kind == "choice" then .[0] as $value | first($member.cases[] | select(.value == $value) | .symbol) // "(\($member.type))\($value)"
+def literal($member): if $member.kind == "choice" then .[0] as $value | first($member.cases[] | select(.value == $value) | .symbol) // "static_cast<\($member.type)>(\($value))"
     elif $member.scalar == "float32" then map(tojson | if test("[.e]") then "\(.)F" else "\(.).0F" end) else map(tojson) end
     | if type == "string" then . elif $member.lanes == 1 then .[0] else "{\(join(", "))}" end;
 
