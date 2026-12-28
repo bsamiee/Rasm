@@ -13,14 +13,6 @@
 
 typedef enum __attribute__((enum_extensibility(closed))) Print_limit { print_limit_reach = 4U, print_limit_footprint = 16U } Print_limit;
 
-typedef enum __attribute__((enum_extensibility(closed))) Diffusion_tile {
-    diffusion_tile_rows = 32U,
-    diffusion_tile_apron = 16U,
-    diffusion_tile_height = diffusion_tile_rows - diffusion_tile_apron,
-    diffusion_tile_width = 64U,
-    diffusion_tile_span = diffusion_tile_width + 2U * diffusion_tile_apron
-} Diffusion_tile;
-
 typedef enum __attribute__((enum_extensibility(closed))) Screen_tile { screen_tile_side = 256U, screen_tile_fields = 8U } Screen_tile;
 
 enum { screen_constant_upright = 1 };
@@ -117,15 +109,6 @@ typedef struct SUBJECT(pattern) Print_screen {
         parameter_unit_one, 0.0F, 1.0F, "Share of the tone that rows, and marks in a row along the form, take by moving closer. 0 for an even ruling, 1 along a row for dots of one size that slide");
 } Print_screen;
 
-typedef struct SUBJECT(pattern) Plate_diffusion {
-    float jitter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Random part of the threshold, which breaks up worms") USUAL(0.0F, 0.4F);
-    float clustering PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Pull of a printed dot on its neighbors, which joins single dots into grains");
-    uint32_t seed SEED("Random part of the thresholds");
-    int32_t first_column SUPPLIED("Dot of the whole sheet the first texel holds. Whole tiles apart, two windows diffuse alike");
-    int32_t first_row SUPPLIED("Row of that dot");
-    uint32_t sizes PARAMETER(parameter_unit_one, 1.0F, 15.0F, "Sizes of dot the device lays down");
-} Plate_diffusion;
-
 typedef struct SUBJECT(pattern) Print_raster {
     packed_float2 resolution LANES("across", "down") PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Addressable dots along an inch, 0 without a print head") USUAL(72.0F, 1200.0F);
     float dot PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Width of the mark one dot leaves");
@@ -140,7 +123,6 @@ typedef struct SUBJECT(pattern) Print_raster {
 
 static_assert(sizeof(Screen_mark) == 48U && sizeof(Screen_lattice) == 12U && sizeof(Screen_sequence) == 16U && sizeof(Screen_grain) == 24U);
 static_assert(sizeof(Print_screen) == 188U && alignof(Print_screen) == 4U && __builtin_offsetof(Print_screen, wave) == 48U && __builtin_offsetof(Print_screen, grain) == 144U);
-static_assert(sizeof(Plate_diffusion) == 24U && alignof(Plate_diffusion) == 4U);
 static_assert(sizeof(Print_raster) == 40U && alignof(Print_raster) == 4U);
 static_assert(__builtin_offsetof(Print_raster, band) == 28U && __builtin_offsetof(Print_raster, seed) == 36U);
 

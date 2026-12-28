@@ -2,46 +2,32 @@ public import ImagingLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public struct ErrorDiffusion: Equatable, Sendable {
-    fileprivate let weights: [Float]
-    fileprivate let columns: Int
-    fileprivate let offset: Int32
-
-    public init(_ rows: [[Float]], offset: Int32) throws(RenderingError) {
-        let columns = rows.first?.count ?? 0
-        try RenderingError.require(columns > 0 && rows.allSatisfy { row in row.count == columns }, .parameters)
-        self.weights = rows.flatMap(\.self)
-        self.columns = columns
-        self.offset = offset
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Dither_parameters {
     public init(_ source: Threshold_code, period: UInt32 = 0, frames: UInt32 = 1, doublings: UInt32 = 3, cell: Float = 1) {
-        self.init(thresholds: .init(), offset: 0, period: period, frames: frames, doublings: doublings, source: source, cell: cell)
+        self.init(thresholds: .init(), period: period, frames: frames, doublings: doublings, source: source, cell: cell, first_column: 0, first_row: 0)
+    }
+}
+
+extension imaging_error_diffusion {
+    public init(_ rows: [[Float]], offset: UInt32, jitter: Float = 0, clustering: Float = 0, seed: UInt32 = 0) throws(RenderingError) {
+        let (columns, shares) = (rows.first?.count ?? 0, rows.flatMap(\.self))
+        self.init()
+        try RenderingError.require(rows.allSatisfy { row in row.count == columns } && shares.count * MemoryLayout<Float>.stride <= MemoryLayout.size(ofValue: weights), .parameters)
+        withUnsafeMutableBytes(of: &weights) { held in shares.withUnsafeBytes { bytes in unsafe held.copyMemory(from: bytes) } }
+        (self.columns, self.offset, self.jitter, self.clustering, self.seed) = (UInt32(columns), offset, jitter, clustering, seed)
     }
 }
 
 extension Quantized {
     public func plan(
         of scene: any MTLTexture, palette: (any MTLTexture)? = nil, thresholds: (any MTLTexture)? = nil, making mask: (side: UInt32, values: imaging_noise_mask)? = nil,
-        passing errors: ErrorDiffusion? = nil, into picture: any MTLTexture
+        passing errors: imaging_error_diffusion = .init(), into picture: any MTLTexture
     ) -> Pass.Plan {
-        let rounding = with { record in record.dither.offset = errors?.offset ?? record.dither.offset }
-        let weights = errors?.weights ?? []
-        let reading: [imaging_dither_role: Pass.Plan.Resource?] = [.scene: .texture(scene), .palette: palette.map { .texture($0) }, .thresholds: thresholds.map { .texture($0) }]
-        return Pass.Plan(reading: reading, writing: [.picture: .texture(picture)], library: .imaging) { request, storage, size, refusal in
-            unsafe weights.withUnsafeBufferPointer { weights in
-                unsafe withUnsafePointer(
-                    to: imaging_dither(
-                        rounding: rounding, weights: weights.baseAddress, weight_count: weights.count, columns: UInt32(errors?.columns ?? 0), mask_side: mask?.side ?? 0, mask: mask?.values ?? .init())
-                ) { dither in unsafe imaging_dither_plan(dither, request, storage, size, refusal) }
-            }
-        }
+        Pass.Plan(
+            imaging_dither_plan, imaging_dither(rounding: self, errors: errors, mask: mask?.values ?? .init(), mask_side: mask?.side ?? 0),
+            reading: [imaging_dither_role.scene: .texture(scene), .palette: palette.map { .texture($0) }, .thresholds: thresholds.map { .texture($0) }], writing: [.picture: .texture(picture)], library: .imaging)
     }
 }
 
