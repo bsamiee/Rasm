@@ -14,13 +14,22 @@ struct Group_vertex {
     uint group [[flat]];
 };
 
-struct Clear_layer {
-    auto sample(const float2) const -> float4 { return float4(0.0F); }
+struct Placed_layer {
+    metal::texture2d<float> picture;
+    float4 rectangle;
+    float share;
+
+    auto sample(const float2 at) const -> float4 {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        return share > 0.0F ? share * picture.sample(linear, (at - rectangle.xy) / rectangle.zw) : float4(0.0F);
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::always_inline]] static inline auto softened(const Layer_site<Clear_layer>, const float2, const metal::float2x2) -> float4 { return float4(0.0F); }
+[[gnu::always_inline]] static inline auto softened(const Layer_site<Placed_layer> at, const float2 place, const metal::float2x2 spread) -> float4 {
+    return at.layer.share > 0.0F ? gathered(at, place, spread) : float4(0.0F);
+}
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -41,6 +50,7 @@ struct Clear_layer {
 
 [[fragment]] auto effect_layer_fragment(const Group_vertex in [[stage_in]],
     const metal::texture2d<half> image [[texture(0)]],
+    const metal::texture2d<float> picture [[texture(1)]],
     constant effect_layer_canvas& canvas [[buffer(0)]],
     const device effect_layer_group* const groups [[buffer(1)]],
     const device uchar* const bodies [[buffer(2)]],
@@ -49,5 +59,7 @@ struct Clear_layer {
     const device auto* const record = reinterpret_cast<const device effect_layer_body*>(bodies + group.body);
     const effect_layer_body body = *record;
     const Site site{group.rectangle, in.point, canvas.pixel, canvas.encoding, image, float4(0.0F), colors + group.first_color, step_after<effect_layer_body>(record)};
-    return group.opacity * stored(site, drawn(body, Layer_site<Clear_layer>{site, {}}));
+    const auto held = [&] { return edge_of(body.outline, site, site.items<effect_layer_region>(), body.regions).contour.area(float2(site.pixel)); };
+    const Placed_layer layer{picture, group.rectangle, metal::is_null_texture(picture) ? 0.0F : held()};
+    return group.opacity * stored(site, drawn(body, Layer_site<Placed_layer>{site, layer}));
 }
