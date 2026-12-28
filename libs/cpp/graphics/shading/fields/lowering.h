@@ -28,13 +28,15 @@ typedef enum __attribute__((enum_extensibility(closed))) field_member_kind : uin
     field_member_kind_authored MEANING("A list the making of its type reads and no shader does, left out of the chain"),
     field_member_kind_made MEANING("A list as ROWS declares it, which the making of its type fills from what the author wrote"),
     field_member_kind_basis MEANING("A field_basis, the frame its point is taken in"),
-    field_member_kind_surface MEANING("Number of the surface it reads, which the host resolves, 0 for the one that what follows it stands on")
+    field_member_kind_surface MEANING("Number of the surface it reads, which the host resolves, 0 for the one that what follows it stands on"),
+    field_member_kind_laid MEANING("A length, a size or a direction a pattern is laid out by. One that follows a field is read once, for the piece where the pattern or the field is of the piece and for the "
+                                   "whole elsewhere, as a pattern counted in lengths that change slides the farther it runs from its origin")
 } field_member_kind;
 
 typedef struct field_member {
     field_member_kind kind;
     uint32_t offset MEANING("Place of the member in its record");
-    uint32_t size MEANING("Bytes of one row of a list");
+    uint32_t size MEANING("Bytes of one row of a list, or of what lays a pattern out");
 } field_member;
 
 typedef struct field_type {

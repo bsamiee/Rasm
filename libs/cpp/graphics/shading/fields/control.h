@@ -53,7 +53,7 @@ static_assert(sizeof(field_knot) == 20U && sizeof(field_knot_rows) == 16U && siz
 
 typedef enum __attribute__((enum_extensibility(closed))) field_reach : uint32_t {
     field_reach_texel,
-    field_reach_piece MEANING("Once for a whole piece, at its middle and over its size"),
+    field_reach_piece MEANING("Once for a whole piece, at its middle and over its size, and once for the whole surface where there are none"),
     field_reach_element MEANING("Once for each element of a scatter, at its place"),
     field_reach_strand MEANING("Along a strand, by the distance from its start"),
     field_reach_surface MEANING("Once for the whole surface, at its middle and over its size, as a material reads a pattern that runs on across every piece")

@@ -981,6 +981,7 @@ struct Record_decoder {
 
 struct Writer {
     std::reference_wrapper<const Numbering> numbering;
+    std::string_view stage;
     bool limited{true};
     Record_bytes made{};
 
@@ -1050,8 +1051,27 @@ struct Writer {
         const auto followed = [&](const Follower& follower) -> std::expected<void, Refusal> {
             const auto spot = parameter.lanes == follower.lanes ? place : indexed(place, follower.first);
             const auto field = joined(spot, "field");
-            const bool once = (parameter.flags & (material_parameter_flags_piece | material_parameter_flags_surface)) != 0U;
-            const bool whole = ((parameter.flags | row.flags) & material_parameter_flags_surface) != 0U || follower.reach == field_reach_surface;
+            const auto offset = at.offset - row.start + follower.first * word;
+            const bool marked = (parameter.flags & (material_parameter_flags_piece | material_parameter_flags_surface)) != 0U;
+            const bool once = marked || (row.list == 0U && lays_out(stage, offset));
+            const bool whole = follower.reach == field_reach_surface || (marked && ((parameter.flags | row.flags) & material_parameter_flags_surface) != 0U);
+            const auto fitting = [&](std::uint32_t number) -> std::expected<std::uint32_t, Refusal> {
+                const auto laid = numbering.get().fields();
+                const auto reads = reads_of(laid, number);
+                const auto refuse = [&](std::string_view needs, std::uint32_t reader, std::string_view reading) {
+                    return refused(material_refusal_unfit, spot, std::format("{}, and {} reads {}", needs, laid[reader - 1U].place, reading));
+                };
+                const auto measure = follower.response.measure;
+                return at.list != 0U && (number == 0U || laid[number - 1U].stage != constant_field)
+                           ? refused(material_refusal_unfit, field, "varies over the surface. One list serves the whole surface, so its controls follow a field_value")
+                       : whole && reads.reader != 0U ? refuse("takes one number for the whole surface", reads.reader, "the surface or its pieces")
+                       : once && reads.uneven != 0U  ? refuse("takes one number for a whole piece", reads.uneven, "what changes inside one. Follow the field that formed it")
+                       : measure == field_measure_piece
+                           ? refused(material_refusal_unfit, spot, "has a knot at a share of the pieces, which no bake counts yet")
+                       : measure == field_measure_area && reads.reader != 0U
+                           ? refuse("has a knot at a share of the surface, measured before there is one", reads.reader, "the surface or its pieces")
+                           : std::expected<std::uint32_t, Refusal>{number};
+            };
             const auto keep = [&](std::uint32_t number) {
                 return knots(follower.response, parameter, follower.lanes, joined(spot, "knots")).transform([&](const std::vector<field_knot>& rows) {
                     const auto bytes = std::as_bytes(std::span{rows});
@@ -1065,10 +1085,10 @@ struct Writer {
                                     .measure = follower.response.measure},
                             .field = number,
                             .lane = follower.lane,
-                            .reach = !once   ? follower.reach
-                                     : whole ? field_reach_surface
-                                             : field_reach_piece,
-                            .offset = static_cast<std::uint32_t>(at.offset - row.start + follower.first * word),
+                            .reach = whole  ? field_reach_surface
+                                     : once ? field_reach_piece
+                                            : follower.reach,
+                            .offset = static_cast<std::uint32_t>(offset),
                             .lanes = follower.lanes,
                             .scalar = parameter.scalar,
                             .rows = row.list,
@@ -1077,9 +1097,7 @@ struct Writer {
                 });
             };
             return at.list != 0U && row.list == 0U ? refused(material_refusal_unfit, spot, "lies in a list inside a list, where no control follows a field")
-                   : at.list != 0U && !numbering.get().even(follower.source)
-                       ? refused(material_refusal_unfit, field, "varies over the surface. One list serves the whole surface, so its controls follow a field_value")
-                       : numbering.get().field(follower.source, field).and_then(keep);
+                                                   : numbering.get().field(follower.source, field).and_then(fitting).and_then(keep);
         };
         return !held.name.empty() ? named()
                                   : each(std::views::indices(parameter.lanes), lane).and_then([&] { return each(limited ? std::span{held.followers} : std::span<const Follower>{}, followed); });
@@ -1132,7 +1150,13 @@ struct Writer {
                 return !slot.path.empty() || slot.texture != nullptr || reads_picture(definition.name, made.at(at)) ? bind() : accepted();
             };
             const auto guide = [&](const Guide& slot) {
-                return field(slot.source, joined(spot, "field")).and_then([&](std::uint32_t number) {
+                const auto bare = [&](std::uint32_t number) -> std::expected<std::uint32_t, Refusal> {
+                    const auto laid = numbering.get().fields();
+                    const auto reader = reads_of(laid, number).reader;
+                    return reader != 0U ? refused(material_refusal_unfit, spot, std::format("is drawn before there is a surface, and {} reads one or its pieces", laid[reader - 1U].place))
+                                        : std::expected<std::uint32_t, Refusal>{number};
+                };
+                return field(slot.source, joined(spot, "field")).and_then(bare).and_then([&](std::uint32_t number) {
                     const auto side = [&](std::size_t axis) { return static_cast<float>(slot.extent[axis]); };
                     put(made.at(own), material_guide{.field = number, .lane = slot.lane, .extent = {.x = side(0U), .y = side(1U)}});
                     return answer(slot.response, parameter, joined(spot, "knots"), {.list = own.list, .offset = own.offset + __builtin_offsetof(material_guide, response)});
@@ -1248,7 +1272,7 @@ struct Preset_fields {
         return {
             .field = [this](const Source& held, const std::string& place) { return number(held, place); },
             .surface = [](const std::string&, const std::string&) static { return std::expected<std::uint32_t, Refusal>{0U}; },
-            .even = [](const Source& held) static { return !held.own.empty() && held.own.front().record.definition->name == "field_value"; },
+            .fields = [this] { return std::span<const Node>{nodes}; },
         };
     }
 };
@@ -1663,7 +1687,7 @@ auto blank(const Definition& definition) -> Record {
 
 auto node_of(const Catalog& catalog, const Record& record, const std::string& place, const Numbering& numbering) -> std::expected<Node, Refusal> {
     const auto written = [&](const Record& held, bool limited) {
-        Writer writer{.numbering = numbering, .limited = limited};
+        Writer writer{.numbering = numbering, .stage = held.definition->name, .limited = limited};
         writer.made.record.resize(held.definition->size);
         return writer.record(held, place, {}, {}, nullptr).transform([&] { return std::move(writer.made); });
     };

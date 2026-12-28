@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <array>
 #include <format>
-#include <functional>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -20,6 +19,7 @@
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/field.h"
 #include "graphics/shading/fields/preparation.h"
+#include "texel.h"
 
 #pragma clang assume_nonnull begin
 
@@ -70,21 +70,9 @@ constexpr std::array surface_field_types{SURFACE_FIELDS(SURFACE_FIELD_TYPE)};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-auto united(const std::vector<std::uint32_t>& one, const std::vector<std::uint32_t>& other) -> std::vector<std::uint32_t> {
-    std::vector<std::uint32_t> both{};
-    std::ranges::set_union(one, other, std::back_inserter(both));
-    return both;
-}
-
-struct Surface_reads {
-    bool following{};
-    std::vector<std::uint32_t> named{};
-    std::vector<std::uint32_t> measured{};
-
-    auto joined(const Surface_reads& other) const -> Surface_reads {
-        return {.following = following || other.following, .named = united(named, other.named), .measured = united(measured, other.measured)};
-    }
-};
+#define SURFACE_FIELD_KIND(type) type,
+enum class Surface_field : std::uint32_t { SURFACE_FIELDS(SURFACE_FIELD_KIND) };
+#undef SURFACE_FIELD_KIND
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -146,35 +134,81 @@ auto accepted(const field_lowered& answer) -> std::expected<field_lowered, field
 
 // --- [READING]
 
+auto varies_inside_a_piece(Surface_field kind, std::span<const std::byte> record) -> bool {
+    const auto property = [&] { return got<material_reading>(record).property; };
+    const auto whole = [&] {
+        constexpr std::array given{material_property_heat, material_property_age, material_property_projection};
+        return material_property_is_identity(property()) || std::ranges::contains(given, property());
+    };
+    switch (kind) {
+    case Surface_field::material_reading:
+        return !whole();
+    case Surface_field::material_facing:
+    case Surface_field::material_edge:
+        return true;
+    case Surface_field::material_setting:
+        return got<material_setting>(record).quantity == material_setting_quantity_light;
+    case Surface_field::material_identity:
+    case Surface_field::material_shelter:
+    case Surface_field::material_curvature:
+    case Surface_field::material_piece_side:
+    case Surface_field::material_patches:
+    case Surface_field::material_vine_reading:
+    case Surface_field::material_wheel_paths:
+        return false;
+    }
+    __builtin_verbose_trap("fields", "a field that reads a surface is of a kind no case names");
+}
+
+auto merged(const Surface_reads& one, const Surface_reads& other) -> Surface_reads {
+    const auto united = [](const std::vector<std::uint32_t>& held, const std::vector<std::uint32_t>& more) static {
+        std::vector<std::uint32_t> both{};
+        std::ranges::set_union(held, more, std::back_inserter(both));
+        return both;
+    };
+    return {
+        .reader = one.reader != 0U ? one.reader : other.reader,
+        .uneven = one.uneven != 0U ? one.uneven : other.uneven,
+        .following = one.following || other.following,
+        .named = united(one.named, other.named),
+        .measured = united(one.measured, other.measured),
+    };
+}
+
 auto reads_of(std::span<const Surface_reads> earlier, const field_node& node) -> Surface_reads {
     const auto& type = type_of(node.type);
-    const bool measures = std::equal_to{}(type.members, surface_field_members<material_shelter>.data()) || std::equal_to{}(type.members, surface_field_members<material_curvature>.data());
-    const auto member = [&](Surface_reads held, const field_member& read) -> Surface_reads {
-        const auto number = got<std::uint32_t>(borrowed(static_cast<const std::byte*>(node.record), type.size).subspan(read.offset));
+    const auto record = borrowed(static_cast<const std::byte*>(node.record), type.size);
+    const auto number = static_cast<std::uint32_t>(earlier.size()) + 1U;
+    const auto kind = node.type >= field_kind_added ? std::optional{static_cast<Surface_field>(node.type - field_kind_added)} : std::nullopt;
+    const bool measures = kind == Surface_field::material_shelter || kind == Surface_field::material_curvature;
+    const auto member = [&](const Surface_reads& held, const field_member& read) -> Surface_reads {
+        const auto stated = got<std::uint32_t>(record.subspan(read.offset));
+        const bool in_piece = stated == field_basis_stock || stated == field_basis_piece;
         switch (read.kind) {
         case field_member_kind_field:
-            return number != 0U ? held.joined(earlier[number - 1U]) : held;
+            return stated != 0U ? merged(held, earlier[stated - 1U]) : held;
         case field_member_kind_basis:
-            return held.joined({.following = number == field_basis_stock || number == field_basis_piece});
+            return merged(held, {.reader = in_piece ? number : 0U, .following = in_piece});
         case field_member_kind_surface:
-            return held.joined({.following = number == 0U, .named = std::vector<std::uint32_t>(number != 0U ? 1U : 0U, number)});
+            return merged(held, {.reader = number, .following = stated == 0U, .named = std::vector<std::uint32_t>(stated != 0U ? 1U : 0U, stated)});
         case field_member_kind_picture:
         case field_member_kind_rows:
         case field_member_kind_authored:
         case field_member_kind_made:
+        case field_member_kind_laid:
             return held;
         }
         __builtin_verbose_trap("fields", "a member of a field is of a kind no case names");
     };
-    const Surface_reads itself{.measured = std::vector<std::uint32_t>(measures ? 1U : 0U, static_cast<std::uint32_t>(earlier.size()) + 1U)};
+    const Surface_reads itself{.uneven = kind && varies_inside_a_piece(*kind, record) ? number : 0U, .measured = std::vector<std::uint32_t>(measures ? 1U : 0U, number)};
     const auto own = std::ranges::fold_left(borrowed(type.members, type.member_count), itself, member);
-    return std::ranges::fold_left(controls_of(node), own, [&](const Surface_reads& held, const field_control& control) { return held.joined(earlier[control.field - 1U]); });
+    return std::ranges::fold_left(controls_of(node), own, [&](const Surface_reads& held, const field_control& control) { return merged(held, earlier[control.field - 1U]); });
 }
 
 auto reads_of(std::span<const field_node> fields) -> std::vector<Surface_reads> {
     std::vector<Surface_reads> reads{};
     reads.reserve(fields.size());
-    std::ranges::for_each(fields, [&](const field_node& node) { reads.push_back(reads_of(reads, node)); });
+    std::ranges::for_each(fields, [&](const field_node& node) { reads.push_back(node.type != field_kind_none ? reads_of(reads, node) : Surface_reads{}); });
     return reads;
 }
 
@@ -263,6 +297,18 @@ auto reads_picture(std::string_view stage, std::span<const std::byte> record) ->
     return std::ranges::none_of(shared_types(), [&](const field_type& type) { return type.name == stage && type.pictured != nullptr && type.pictured(record.data()) == 0U; });
 }
 
+auto reads_of(std::span<const Node> fields, std::uint32_t number) -> Surface_reads {
+    const auto described = fields | std::views::take(number) | std::views::transform([](const Node& node) static {
+        return material_node{.stage = node.stage.c_str(), .record = node.made.record.data(), .controls = node.made.controls.data(), .control_count = node.made.controls.size()};
+    }) | std::ranges::to<std::vector>();
+    return described.empty() ? Surface_reads{} : reads_of(field_nodes(described)).back();
+}
+
+auto lays_out(std::string_view stage, std::size_t offset) -> bool {
+    const auto lays = [&](const field_member& held) { return held.kind == field_member_kind_laid && offset - held.offset < held.size; };
+    return std::ranges::any_of(shared_types(), [&](const field_type& type) { return type.name == stage && std::ranges::any_of(borrowed(type.members, type.member_count), lays); });
+}
+
 auto graph_of(std::span<const field_node> fields, std::span<const field_measurement> measurements) -> field_graph {
     return {
         .fields = fields.data(),
@@ -285,10 +331,6 @@ auto plan_fields(std::span<const field_node> fields, std::span<const material_no
     const auto asked = graph_of(fields, measurements);
     return accepted(lowered(asked, {}, {})).and_then([&](const field_lowered&) {
         Planner planner{.fields = asked, .reads = reads_of(fields), .plan = {.shares = shares}};
-        planner.plan.surfaced = std::views::enumerate(planner.reads)
-                                | std::views::filter([](const auto& numbered) static { return std::get<1>(numbered).following || !std::get<1>(numbered).named.empty(); })
-                                | std::views::transform([](const auto& numbered) static { return static_cast<std::uint32_t>(std::get<0>(numbered)) + 1U; })
-                                | std::ranges::to<std::vector>();
         return each(stages, [&](const material_node& node) { return planner.add(node); }).transform([&] { return std::move(planner.plan); });
     });
 }
