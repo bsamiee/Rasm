@@ -1,7 +1,7 @@
 {
     "chains": {
         "satin_finish": {
-            "synonyms": ["No. 4 finish", "2J finish", "brushed finish"],
+            "synonyms": ["No. 4 finish", "2J finish", "brushed finish", "satin", "brushed", "belt-ground"],
             "source": "BSSA, 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, simulated at 0.5",
             "width": 0.2,
             "stages": [
@@ -10,7 +10,7 @@
             ]
         },
         "hairline_finish": {
-            "synonyms": ["HL finish", "long grain finish"],
+            "synonyms": ["HL finish", "long grain finish", "hairline", "long grain"],
             "source": "BSSA, 2J brushed or dull polished, Ra 0.2 to 1.5 um. Simulated at 0.33",
             "width": 0.2,
             "stages": [
@@ -19,7 +19,7 @@
             ]
         },
         "crosshatched_finish": {
-            "synonyms": ["cross-brushed finish"],
+            "synonyms": ["cross-brushed finish", "crosshatched", "cross-brushed"],
             "source": "One pad crossed at 90 degrees. The second strokes cover as much as they leave of the first, 42 percent each",
             "width": 0.2,
             "stages": [
@@ -36,7 +36,7 @@
             ]
         },
         "hand_rubbed_finish": {
-            "synonyms": ["hand sanded finish", "sanded sheet"],
+            "synonyms": ["hand sanded finish", "sanded sheet", "hand rubbed", "hand sanded"],
             "width": 0.3,
             "stages": [
                 { "stage": "material_metal_finish", "base": "hand_rub", "waves": ["sheet"], "tool": { "removal": 4e-6 }, "name": "first" },
@@ -45,7 +45,7 @@
             ]
         },
         "angel_hair_finish": {
-            "synonyms": ["swirl finish", "random orbital finish", "vibration finish"],
+            "synonyms": ["swirl finish", "random orbital finish", "vibration finish", "angel hair", "swirl", "random orbital"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "angel_hair", "waves": ["sheet"], "tool": { "removal": 5e-6 }, "name": "first" },
@@ -55,7 +55,7 @@
             ]
         },
         "hammered_finish": {
-            "synonyms": ["beaten finish"],
+            "synonyms": ["beaten finish", "hammered", "beaten"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "hammer", "name": "hammer" },
@@ -63,7 +63,7 @@
             ]
         },
         "planished_finish": {
-            "synonyms": ["smoothed hammer finish"],
+            "synonyms": ["smoothed hammer finish", "planished", "smoothed"],
             "width": 0.1,
             "stages": [
                 { "stage": "material_metal_finish", "base": "planish", "name": "hammer" },
@@ -71,7 +71,7 @@
             ]
         },
         "raised_finish": {
-            "synonyms": ["smoothed hammer marks", "raised vessel"],
+            "synonyms": ["smoothed hammer marks", "raised vessel", "raised"],
             "source": "Cleveland Museum of Art 2015.7, a gold beaker of Peru, 900 to 1100: no mark of the hammer on its plain rim, and slow waves in the wall. Sizes assumed",
             "width": 0.1,
             "stages": [
@@ -80,7 +80,7 @@
             ]
         },
         "scuffed_finish": {
-            "synonyms": ["worn polish"],
+            "synonyms": ["worn polish", "scuffed", "handled"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "clouded_polish", "name": "buff" },
@@ -88,7 +88,7 @@
             ]
         },
         "engine_turned_finish": {
-            "synonyms": ["perlage", "jeweled finish", "spotted finish"],
+            "synonyms": ["perlage", "jeweled finish", "spotted finish", "engine-turned", "jeweled", "spotted"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "belt_180", "tool": { "removal": 1.2e-5, "bridging": 0.1 }, "name": "ground" },
@@ -96,7 +96,7 @@
             ]
         },
         "knurled_finish": {
-            "synonyms": ["diamond knurl"],
+            "synonyms": ["diamond knurl", "knurled"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "knurl_blank", "name": "lathe" },
@@ -104,7 +104,7 @@
             ]
         },
         "plateau_honed_finish": {
-            "synonyms": ["honed cylinder bore"],
+            "synonyms": ["honed cylinder bore", "honed", "plateau-honed"],
             "source": "ASME B46.1, honing with a cross hatch, Ra 0.05 to 0.4 um. A plateau hone, simulated at 0.28",
             "width": 0.05,
             "stages": [
@@ -113,7 +113,7 @@
             ]
         },
         "rotary_ground_finish": {
-            "synonyms": ["Blanchard ground finish"],
+            "synonyms": ["Blanchard ground finish", "rotary ground", "Blanchard ground"],
             "source": "ASME B46.1, grinding, Ra 0.1 to 1.6 um. A segmented wheel crossing back over its own arcs, simulated at 0.36",
             "width": 0.2,
             "stages": [
@@ -122,7 +122,7 @@
             ]
         },
         "guilloche_finish": {
-            "synonyms": ["guilloche", "engine turning"],
+            "synonyms": ["guilloche", "engine turning", "engine-turned"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "buff", "tool": { "removal": 5e-6, "bridging": 0.1 }, "name": "lap" },
@@ -130,7 +130,7 @@
             ]
         },
         "macro_etched_finish": {
-            "synonyms": ["ferric etch", "etched grain"],
+            "synonyms": ["ferric etch", "etched grain", "etched", "macro-etched"],
             "width": 0.03,
             "stages": [
                 { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet"], "name": "buff" },
@@ -139,7 +139,7 @@
             ]
         },
         "sand_cast_skin": {
-            "synonyms": ["as-cast finish"],
+            "synonyms": ["as-cast finish", "cast", "sand-cast"],
             "width": 0.2,
             "stages": [
                 { "stage": "material_metal_finish", "base": "sand_skin", "name": "skin" },
@@ -147,7 +147,7 @@
             ]
         },
         "pitted_cast_skin": {
-            "synonyms": ["blown casting"],
+            "synonyms": ["blown casting", "pitted cast"],
             "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 13 beside the pores",
             "width": 0.2,
             "stages": [
@@ -156,7 +156,7 @@
             ]
         },
         "fettled_casting": {
-            "synonyms": ["ground casting", "deflashed casting"],
+            "synonyms": ["ground casting", "deflashed casting", "fettled"],
             "width": 0.3,
             "stages": [
                 { "stage": "material_raised_seam", "base": "flash", "spacing": 0.24, "center": [-0.0195, 0.0461], "direction": 0.4, "seed": 34 },
@@ -248,7 +248,7 @@
             ]
         },
         "nielloed_engraving": {
-            "synonyms": ["niello", "blackened silver engraving"],
+            "synonyms": ["niello", "blackened silver engraving", "nielloed"],
             "source": "Fibula of the 500s, Cleveland 2007.226, CC0: strokes 0.3 to 0.6 mm wide, blue-gray with a soft sheen beside matt silver. The flourish is the one of the graver, a third as wide",
             "width": 0.06,
             "stages": [
@@ -362,7 +362,7 @@
                 { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": "pan_rows" } }
             ]
         },
-        "corrugated_sheets": { "synonyms": ["corrugated iron sheets"], "width": 2.0, "stages": [{ "stage": "material_units", "base": "corrugated_sheets" }, { "stage": "material_profile", "base": "corrugated" }, { "chain": "crest_screws" }] },
+        "corrugated_sheets": { "synonyms": ["corrugated iron sheets", "corrugated iron", "corrugated roof", "wriggly tin", "tin roof"], "width": 2.0, "stages": [{ "stage": "material_units", "base": "corrugated_sheets" }, { "stage": "material_profile", "base": "corrugated" }, { "chain": "crest_screws" }] },
         "broad_corrugated_sheets": {
             "synonyms": ["Custom Orb"],
             "source": "Lysaght Custom Orb: 762 mm of cover over 10 corrugations. The 1.2 m between supports is an estimate",
@@ -374,7 +374,11 @@
                 { "stage": "material_stamping", "base": "hex_heads", "shapes": { "rows": { "base": "crest_rows", "spacing": [1.2, 0.2286], "margin": [0.6, 0.0381] } } }
             ]
         },
-        "trapezoidal_sheets": { "synonyms": ["R-panel", "box profile sheets"], "width": 2.0, "stages": [{ "stage": "material_units", "base": "sheets", "size": [0.9144, 6.096], "lap": [0.0005, 7.5e-5] }, { "stage": "material_profile", "base": "trapezoidal" }, { "chain": "pan_screws" }] },
+        "trapezoidal_sheets": {
+            "synonyms": ["R-panel", "box profile sheets", "trapezoidal roof", "box profile roof", "ribbed roof sheet"],
+            "width": 2.0,
+            "stages": [{ "stage": "material_units", "base": "sheets", "size": [0.9144, 6.096], "lap": [0.0005, 7.5e-5] }, { "stage": "material_profile", "base": "trapezoidal" }, { "chain": "pan_screws" }]
+        },
         "fluted_sheets": {
             "synonyms": ["narrow ribbed cladding"],
             "width": 1.2,
@@ -386,7 +390,7 @@
             ]
         },
         "standing_seam_trays": {
-            "synonyms": ["standing seam"],
+            "synonyms": ["standing seam", "standing seam roof", "seamed roof"],
             "width": 2.0,
             "stages": [
                 { "stage": "material_units", "base": "sheets", "size": [0.43, 8.0] },

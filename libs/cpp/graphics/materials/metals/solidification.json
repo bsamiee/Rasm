@@ -9,7 +9,7 @@
         "coarse": { "base": "cast", "habit": { "size": 0.008, "raggedness": 0.2 }, "growth": { "seed": 5 } },
         "pickled": {
             "source": "Waterworth, Huddersfield 2006, eprints.hud.ac.uk/385: grains of 9.1 um (4.5 to 12.3) and grooves 0.7 um wide (0.4 to 1.0) on 2B stainless. Depth as a V from their void volume of 0.049 um3/um2",
-            "synonyms": ["2D finish", "dull pickled stainless"],
+            "synonyms": ["2D finish", "dull pickled stainless", "2D", "2B"],
             "base": "annealed",
             "habit": { "size": 9.1e-6, "spread": 0.3 },
             "growth": { "seed": 8 },
@@ -61,9 +61,10 @@
     "material_pool": {
         "mercury": { "depth": 0.0035, "capillary": 0.0019, "wavelength": 0.06, "steepness": 0.03, "turning": 3.1416, "waves": 6.0, "shortening": 1.5, "roughness": 0.01 },
         "mercury_pool": { "base": "mercury", "extent": [0.024, 0.018], "corner": 0.009, "wavelength": 0.018, "time": 0.125 },
-        "iron": { "depth": 0.02, "capillary": 0.0052, "wavelength": 0.12, "steepness": 0.08, "turning": 3.1416, "waves": 7.0, "shortening": 1.5, "roughness": 0.06, "shrinkage": 0.035, "set_roughness": 0.4, "seed": 2 },
-        "chrome": { "synonyms": ["molten chrome"], "depth": 0.008, "capillary": 0.004, "wavelength": 0.18, "steepness": 0.16, "turning": 1.2, "waves": 8.0, "shortening": 1.4, "roughness": 0.02, "seed": 1 },
+        "iron": { "synonyms": ["molten iron", "liquid iron"], "depth": 0.02, "capillary": 0.0052, "wavelength": 0.12, "steepness": 0.08, "turning": 3.1416, "waves": 7.0, "shortening": 1.5, "roughness": 0.06, "shrinkage": 0.035, "set_roughness": 0.4, "seed": 2 },
+        "chrome": { "synonyms": ["molten chrome", "liquid chrome"], "depth": 0.008, "capillary": 0.004, "wavelength": 0.18, "steepness": 0.16, "turning": 1.2, "waves": 8.0, "shortening": 1.4, "roughness": 0.02, "seed": 1 },
         "skinned_aluminum": {
+            "synonyms": ["molten aluminum", "aluminum melt", "dross on aluminum"],
             "source": "Capillary length from 0.87 N/m and 2375 kg/m3. Volume lost in setting 6.6%",
             "depth": 0.012,
             "capillary": 0.0061,
@@ -83,6 +84,7 @@
             "seed": 3
         },
         "setting_zinc": {
+            "synonyms": ["freezing zinc", "zinc ingot"],
             "source": "Capillary length from 0.78 N/m and 6570 kg/m3. Volume lost in setting 4.5%",
             "extent": [0.09, 0.06],
             "corner": 0.02,

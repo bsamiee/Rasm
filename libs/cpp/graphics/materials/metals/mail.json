@@ -24,7 +24,7 @@
         "butted": { "source": "Links of 1.6 mm wire wound on an 8 mm rod and pressed shut, four through one", "links": [{ "name": "ring", "base": "butted_ring" }], "answer": [0.5, 0.5], "cell": [0.0114, 0.0074], "tolerance": 0.0001, "slack": 0.04, "irregularity": 0.006, "coil": 6.0, "seed": 3 },
         "riveted": {
             "source": "Gauntlet, England, 1500s, Cleveland Museum of Art 1921.1255, CC0: links 6 mm across of 0.9 mm wire, laps 3 by 1.9 mm, most at the left end. Read off the scan to about 10%, pitches of 6.2 and 5 mm closed up by 4% so links clear each other",
-            "synonyms": ["chainmail", "hauberk"],
+            "synonyms": ["chainmail", "hauberk", "hauberk mail"],
             "base": "butted",
             "links": [{ "name": "ring", "base": "riveted_ring" }],
             "cell": [0.00605, 0.00478],
