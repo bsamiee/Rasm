@@ -234,7 +234,7 @@ public sealed record EffectVariation {
     private static Fin<CoverageLayer> Rescaled(CoverageLayer layer, float start, float end) {
         float before = At(layer, Fraction.MinValue);
         float after = At(layer, Fraction.MaxValue);
-        return ToneCurve.Validated(layer.Response.Knots.Map(knot => {
+        return layer.Response.With(layer.Response.Knots.Map(knot => {
             float current = (float)(layer.Inverted ? knot.Y.Complement : knot.Y);
             float progress = before.Equals(after) ? (float)knot.X : (current - before) / (after - before);
             Fraction next = Fraction.Clamped(float.Lerp(start, end, progress));

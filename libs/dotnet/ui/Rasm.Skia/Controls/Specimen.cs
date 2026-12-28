@@ -36,7 +36,7 @@ namespace Rasm.Skia.Controls;
 
 public sealed record Specimen(
     bool Switch, double Amount, (double Low, double High) Span, UnitPoint At, UnitLine Line, UnitRect Region, Gear Gear,
-    Option<double> Optional, HashSet<Gear> Gears, Unicolour Color, ColorRamp Ramp, ToneCurve Curve, string Text,
+    Option<double> Optional, HashSet<Gear> Gears, Unicolour Color, ColorRamp Ramp, ResponseCurve Curve, string Text,
     FileInfo File, LocalDate Date, Shortcut Chord, Seq<string> Items) {
     private static readonly Key s_root = new Key.Named(nameof(Specimen));
 
@@ -54,7 +54,7 @@ public sealed record Specimen(
             Gears: [Gear.Fine, Gear.Coarse],
             Color: Colourmaps.Viridis.Map(Fraction.Half),
             Ramp: new ColorRamp.Mapped(Colourmaps.Viridis),
-            Curve: ToneCurve.Identity,
+            Curve: ResponseCurve.Identity,
             Text: nameof(Specimen),
             File: new FileInfo(typeof(Specimen).Assembly.Location switch {
                 { Length: > 0 } location => location,

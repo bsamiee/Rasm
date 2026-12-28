@@ -45,7 +45,7 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
     public static Coverage Banks { get; } = new(
         CoverageSource.Ramp.Default,
         new CoverageLayer(CoverageSource.Clouds.Default) {
-            Response = ToneCurve.Validated([
+            Response = ResponseCurve.Validated([
                 new UnitPoint(Fraction.Clamped(0.42f), Fraction.MinValue), new UnitPoint(Fraction.Half, Fraction.Half), new UnitPoint(Fraction.Clamped(0.58f), Fraction.MaxValue),
             ]).ThrowIfFail(),
         });
@@ -173,13 +173,13 @@ public sealed record CoverageLayer(CoverageSource Source) {
 
     [Description("How this layer joins the layers above it")] public MaskOperation Operation { get; init; } = MaskOperation.Multiply;
     public bool Inverted { get; init; }
-    [Description("Curve the coverage passes through")] public ToneCurve Response { get; init; } = ToneCurve.Identity;
+    [Description("Curve the coverage passes through")] public ResponseCurve Response { get; init; } = ResponseCurve.Identity;
 
     public static implicit operator CoverageLayer(CoverageSource source) => new(source);
 
     internal Fin<Option<Mask>> Mask(Picture input, EffectContext context)
         => from found in Source.Plane(input, context with { Stream = s_stream })
-           from shaped in found.Traverse(plane => Response == ToneCurve.Identity ? plane : Curve.Map(Picture (curve) => new Picture.Point(plane, curve))).As()
+           from shaped in found.Traverse(plane => Response == ResponseCurve.Identity ? plane : Curve.Map(Picture (curve) => new Picture.Point(plane, curve))).As()
            select shaped.Map(plane => new Mask(Operation, new MaskKey.Lightness(context.Working), Some(plane), Inverted));
 
     private Fin<ColorTransform.ChannelCurve> Curve

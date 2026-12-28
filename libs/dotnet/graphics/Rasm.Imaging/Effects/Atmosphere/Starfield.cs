@@ -88,7 +88,7 @@ public sealed record Starfield : IEffect<Starfield>, IDomains<Starfield> {
             ScaleX = ShortSideLength.Create(0.4f),
             ScaleY = ShortSideLength.Create(0.4f),
         })) {
-            Response = ToneCurve.Validated([
+            Response = ResponseCurve.Validated([
                 new UnitPoint(Fraction.Clamped(0.3f), Fraction.MinValue), new UnitPoint(Fraction.Half, Fraction.Clamped(0.4f)),
                 new UnitPoint(Fraction.Clamped(0.7f), Fraction.MaxValue),
             ]).ThrowIfFail(),

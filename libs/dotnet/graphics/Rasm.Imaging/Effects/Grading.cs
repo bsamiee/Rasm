@@ -182,7 +182,8 @@ public sealed record HueCurveGrade(GradingHueCurve Curves) : IEffect<HueCurveGra
     public Fin<HueCurveGrade> Pinned(HueCurveKind curve, HueRange around)
         => from pins in Seq(-0.5f, 0f, 0.5f).Traverse(side => Fraction.Validated(Euclid.Modulus(around.Center.X + side * around.Width.X, 1f))).As()
            let tone = Curves.Curves[curve]
-           from knots in ToneCurve.Validated(toSeq((tone.Knots + pins.Map(at => new UnitPoint(at, tone.At(at)))).DistinctBy(static knot => knot.X).OrderBy(static knot => knot.X)))
+           let added = pins.Distinct().Filter(at => !tone.Knots.Exists(knot => knot.X == at)).Map(at => new UnitPoint(at, tone.At(at)))
+           from knots in tone.With(toSeq((tone.Knots + added).OrderBy(static knot => knot.X)))
            select this with { Curves = Curves.Reshaped(curve, knots) };
 
     public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context) => EffectResult.Graded(input, Curves.Graded(GradingStyle.Linear, context.Working));

@@ -1,5 +1,4 @@
 using System.Numerics;
-using MathNet.Numerics.Interpolation;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 
@@ -11,22 +10,22 @@ public sealed record CurveKnots(Arr<float> X, Arr<float> Y, Arr<float> Slopes, O
 
 public sealed record CurveFrame(Vector2 Low, Vector2 High);
 
-public sealed record GradingRgbCurve(ToneCurve Red, ToneCurve Green, ToneCurve Blue, ToneCurve Master) {
+public sealed record GradingRgbCurve(ResponseCurve Red, ResponseCurve Green, ResponseCurve Blue, ResponseCurve Master) {
     public Option<CurveFrame> Frame { get; init; }
 
     public static GradingRgbCurve Neutral(GradingStyle style) {
-        ToneCurve diagonal = HueCurveKind.LumLum.Neutral(HueCurveKind.LumLum.Frame(style));
+        ResponseCurve diagonal = HueCurveKind.LumLum.Neutral(HueCurveKind.LumLum.Frame(style));
         return new(diagonal, diagonal, diagonal, diagonal);
     }
 
     public Option<ColorTransform> Graded(GradingStyle style, float preserveHue) {
         HueCurveKind kind = HueCurveKind.LumLum;
         CurveFrame frame = Frame.IfNone(() => kind.Frame(style));
-        Seq<ToneCurve> channels = Seq(Red, Green, Blue, Master).Distinct();
+        Seq<ResponseCurve> channels = Seq(Red, Green, Blue, Master).Distinct();
         return channels.ForAll(curve => kind.IsIdentity(curve, frame)) ? None : Some(Fitted());
 
         ColorTransform Fitted() {
-            HashMap<ToneCurve, CurveKnots> curves = toHashMap(channels.Map(curve => (curve, kind.Fit(curve, frame))));
+            HashMap<ResponseCurve, CurveKnots> curves = toHashMap(channels.Map(curve => (curve, kind.Fit(curve, frame))));
             return new ColorTransform.RgbCurve(style, curves[Red], curves[Green], curves[Blue], curves[Master], preserveHue);
         }
     }
@@ -53,23 +52,29 @@ public sealed partial class HueCurveKind {
     [UseDelegateFromConstructor]
     public partial CurveFrame Frame(GradingStyle style);
 
-    internal ToneCurve Neutral(CurveFrame frame) => ToneCurve.Validated((Periodic ? Fraction.Partition(7).Init : Fraction.Partition(3)).Map(at => new UnitPoint(at, Level(at, frame)))).ThrowIfFail();
+    internal ResponseCurve Neutral(CurveFrame frame)
+        => ResponseCurve.Validated((Periodic ? Fraction.Partition(7).Init : Fraction.Partition(3)).Map(at => new UnitPoint(at, Level(at, frame)))).ThrowIfFail();
 
-    internal bool IsIdentity(ToneCurve curve, CurveFrame frame) => curve.Knots.ForAll(knot => knot.Y == Level(knot.X, frame));
+    internal bool IsIdentity(ResponseCurve curve, CurveFrame frame)
+        => (_slope is 0f || curve.Blend != ResponseBlend.Step) && curve.Knots.ForAll(knot => knot.Y == Level(knot.X, frame));
 
-    internal CurveKnots Fit(ToneCurve curve, CurveFrame frame) {
+    internal CurveKnots Fit(ResponseCurve curve, CurveFrame frame) {
         Vector2 turn = new(1f, _slope);
-        Seq<Vector2> mapped = curve.Knots.Map(knot => frame.Low + (frame.High - frame.Low) * knot.Vector);
-        Seq<Vector2> points = Periodic
-            ? toSeq(mapped.Map(point => point - turn * float.Floor(point.X)).DistinctBy(static point => point.X).OrderBy(static point => point.X))
-            : mapped;
-        Seq<Vector2> knots = Periodic ? points.Last.Map(last => last - turn).ToSeq() + points + points.Head.Map(first => first + turn).ToSeq() : points;
-        Arr<float> axis = [.. knots.Map(static knot => knot.X)];
-        Arr<float> levels = [.. knots.Map(static knot => knot.Y)];
-        double[] x = [.. axis.Select(static value => (double)value)];
-        double[] y = [.. levels.Select(static value => (double)value)];
-        IInterpolation spline = x.Length > 2 ? CubicSpline.InterpolatePchipSorted(x, y) : LinearSpline.InterpolateSorted(x, y);
-        return new(axis, levels, [.. x.Select(value => (float)spline.Differentiate(Periodic ? value - double.Floor(value) : value))], Periodic ? Some(_slope) : None);
+        Seq<Vector2> mapped = curve.Knots.Map(knot => frame.Low + (frame.High - frame.Low) * knot.Vector).Strict();
+        Seq<Vector2> points = Periodic ? Wrapped() : mapped;
+        Seq<CurveSpan> spans = new Response<double>((Periodic ? points.Map(point => point - turn) + points + points.Map(point => point + turn) : points)
+            .Map(static point => new Knot<double>(point.X, point.Y))) { Blend = curve.Blend }.Spans
+            .Filter(span => !Periodic || (span.From.At >= (points[^1] - turn).X && span.To.At <= (points[0] + turn).X)).Strict();
+        Seq<(double X, double Y, double Slope)> ending = Periodic ? [] : Seq(((double)points[^1].X, (double)points[^1].Y, spans.Last.Map(static last => last.Arriving).IfNone(0d)));
+        Seq<(double X, double Y, double Slope)> knots = (spans.Bind(static span =>
+            Seq((span.From.At, span.From.Value, span.Leaving), (span.To.At, span.To.Value, span.Arriving))) + ending).Distinct().Strict();
+        return new([.. knots.Map(static knot => (float)knot.X)], [.. knots.Map(static knot => (float)knot.Y)], [.. knots.Map(static knot => (float)knot.Slope)],
+            Periodic ? Some(_slope) : None);
+
+        Seq<Vector2> Wrapped()
+            => toSeq(mapped.Map(point => (Whole: float.Floor(point.X), Point: point - turn * float.Floor(point.X)))
+                    .GroupBy(static held => held.Point.X).OrderBy(static phase => phase.Key))
+                .Bind(static phase => toSeq(phase).Filter(held => held.Whole.Equals(phase.First().Whole))).Map(static held => held.Point).Strict();
     }
 
     private Fraction Level(Fraction at, CurveFrame frame) => Fraction.Clamped((_slope * float.Lerp(frame.Low.X, frame.High.X, (float)at) + _level - frame.Low.Y) / (frame.High.Y - frame.Low.Y));
@@ -78,12 +83,12 @@ public sealed partial class HueCurveKind {
 [ComplexValueObject]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class GradingHueCurve {
-    public HashMap<HueCurveKind, ToneCurve> Curves { get; }
+    public HashMap<HueCurveKind, ResponseCurve> Curves { get; }
     public HashMap<HueCurveKind, CurveFrame> Frames { get; }
 
     public static GradingHueCurve Neutral(GradingStyle style) => new(toHashMap(HueCurveKind.Items.Select(kind => (kind, kind.Neutral(kind.Frame(style))))), HashMap<HueCurveKind, CurveFrame>());
 
-    public GradingHueCurve Reshaped(HueCurveKind kind, ToneCurve curve) => new(Curves.SetItem(kind, curve), Frames);
+    public GradingHueCurve Reshaped(HueCurveKind kind, ResponseCurve curve) => new(Curves.SetItem(kind, curve), Frames);
 
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working)
         => Curves.Map((kind, curve) => (Curve: curve, Frame: Frames.Find(kind).IfNone(() => kind.Frame(style)))).Filter(static (kind, held) => !kind.IsIdentity(held.Curve, held.Frame)) switch {
@@ -91,7 +96,7 @@ public sealed partial class GradingHueCurve {
             var shaped => Some<ColorTransform>(new ColorTransform.HueCurve(style, working, shaped.Map(static (kind, held) => kind.Fit(held.Curve, held.Frame)))),
         };
 
-    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref HashMap<HueCurveKind, ToneCurve> curves, ref HashMap<HueCurveKind, CurveFrame> frames)
+    static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref HashMap<HueCurveKind, ResponseCurve> curves, ref HashMap<HueCurveKind, CurveFrame> frames)
         => validationError = toSeq(HueCurveKind.Items.Except(curves.Keys)) switch {
             [_, ..] and var missing => Fault.Of(ImagingReason.Missing, missing),
             _ => frames.Values.FirstOrDefault(static frame => !Vector2.AllWhereAllBitsSet(Vector2.IsFinite(frame.High - frame.Low) & Vector2.GreaterThan(frame.High, frame.Low)))

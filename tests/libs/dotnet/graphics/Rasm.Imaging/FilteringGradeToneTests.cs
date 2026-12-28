@@ -176,8 +176,8 @@ public sealed class FilteringGradeToneTests {
     // --- [GRADES]
 
     [Fact]
-    public void APeriodicHueEditCarriesItsHarmonicSlopeThroughTheRedSeam() {
-        ToneCurve shifted = ToneCurve.Validated([
+    public void APeriodicHueEditCarriesItsMonotoneSlopeThroughTheRedSeam() {
+        ResponseCurve shifted = ResponseCurve.Validated([
             UnitPoint.Clamped(new(0f, 0.1f)), UnitPoint.Clamped(new(0.25f, 0.3f)), UnitPoint.Clamped(new(0.5f, 0.5f)), UnitPoint.Clamped(new(0.75f, 0.55f)),
         ]).ThrowIfFail();
         GradingHueCurve edited = GradingHueCurve.Neutral(GradingStyle.Linear).Reshaped(HueCurveKind.HueHue, shifted);
@@ -186,8 +186,8 @@ public sealed class FilteringGradeToneTests {
 
         Expect.Close([-0.25f, 0f, 0.25f, 0.5f, 0.75f, 1f], knots.X.AsSpan(), 1e-6f);
         Expect.Close([-0.4f, -0.3f, 0.1f, 0.5f, 0.6f, 0.7f], knots.Y.AsSpan(), 1e-6f);
-        Assert.Equal(0.64f, knots.Slopes[1], 1e-5f);
-        Assert.Equal(0.64f, knots.Slopes[^1], 1e-5f);
+        Assert.Equal(0.8f, knots.Slopes[1], 1e-5f);
+        Assert.Equal(0.8f, knots.Slopes[^1], 1e-5f);
     }
 
     [Theory]

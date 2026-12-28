@@ -107,7 +107,7 @@ public sealed record StarGlare : IEffect<StarGlare>, IDomains<StarGlare> {
             new CoverageLayer(new CoverageSource.Scattered(new Scatter(ShortSideLength.Create(0.06f), ShortSideLength.Create(0.06f)) {
                 Density = 0.8f, Life = NodaTime.Duration.FromSeconds(1.2d),
             })) {
-                Response = ToneCurve.Validated([new UnitPoint(Fraction.MinValue, Fraction.Clamped(0.4f)), new UnitPoint(Fraction.MaxValue, Fraction.MaxValue)]).ThrowIfFail(),
+                Response = ResponseCurve.Validated([new UnitPoint(Fraction.MinValue, Fraction.Clamped(0.4f)), new UnitPoint(Fraction.MaxValue, Fraction.MaxValue)]).ThrowIfFail(),
             }),
         Radius = ShortSideLength.Create(0.003f),
         Recovery = 5f,

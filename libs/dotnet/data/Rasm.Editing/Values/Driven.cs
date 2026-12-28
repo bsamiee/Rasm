@@ -47,7 +47,7 @@ public sealed record Response<T>(params Seq<Knot<T>> Knots) : IInterpolated<Resp
             Seq<Seq<double>> numbers = span.Map(knot => channels.Read(knot.Value).Strict()).Strict();
             return numbers.ForAll(held => held.Count == numbers[1].Count)
                 ? channels.Written(span[1].Value, numbers[1].Map((_, lane) =>
-                    Blend.Between(Lane(0, lane), Lane(1, lane), Lane(2, lane), Lane(3, lane), driver)).Strict()).ToOption()
+                    Blend.Span(Lane(0, lane), Lane(1, lane), Lane(2, lane), Lane(3, lane)).At(driver)).Strict()).ToOption()
                 : None;
 
             Knot<double> Lane(int place, int lane) => new(span[place].At, numbers[place][lane]);
@@ -201,6 +201,14 @@ public static class DrivenValues {
                 Domain<Driven<T>>.Text { Rules: var rules } => new Domain<T>.Text(rules),
                 Domain<Driven<T>>.File { Rules: var rules } => new Domain<T>.File(rules),
             };
+    }
+
+    extension(Response<double> response) {
+        public Seq<CurveSpan> Spans
+            => response.Knots.Zip(response.Knots.Tail).Map((pair, at) => (From: pair.First, To: pair.Second, At: at))
+                .Filter(static span => span.To.At > span.From.At)
+                .Map(span => response.Blend.Span(response.Knots[int.Max(0, span.At - 1)], span.From, span.To, response.Knots[int.Min(span.At + 2, response.Knots.Count - 1)]))
+                .Strict();
     }
 
     extension<T>(Bound<Driven<T>> bound) where T : notnull {

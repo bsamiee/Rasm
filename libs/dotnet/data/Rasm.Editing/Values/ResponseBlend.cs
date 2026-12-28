@@ -7,6 +7,17 @@ namespace Rasm.Editing.Values;
 
 public sealed record Knot<T>(double At, T Value) where T : notnull;
 
+public sealed record CurveSpan(Knot<double> From, Knot<double> To, double Leaving, double Arriving) {
+    public double At(double at) {
+        double run = To.At - From.At;
+        double steepness = (To.Value - From.Value) / run;
+        double bend = (3d * steepness - 2d * Leaving - Arriving) / run;
+        double twist = (Leaving + Arriving - 2d * steepness) / (run * run);
+        double reach = at - From.At;
+        return From.Value + reach * (Leaving + reach * (bend + reach * twist));
+    }
+}
+
 [SmartEnum<string>]
 public sealed partial class ResponseBlend {
     private static readonly (Func<double, double> Mixed, Func<double, double> Seen) s_light = (identity, identity);
@@ -14,7 +25,7 @@ public sealed partial class ResponseBlend {
 
     public static readonly ResponseBlend Smooth = new("smooth", ColourSpace.RgbLinear, s_light, Curved);
     public static readonly ResponseBlend Linear = new("linear", ColourSpace.RgbLinear, s_light, Straight);
-    public static readonly ResponseBlend Step = new("step", ColourSpace.RgbLinear, s_light, static (_, from, _, _, _) => from.Value);
+    public static readonly ResponseBlend Step = new("step", ColourSpace.RgbLinear, s_light, static (_, from, to, _) => new CurveSpan(from, to with { Value = from.Value }, 0d, 0d));
     public static readonly ResponseBlend Pigment = new("pigment", ColourSpace.RgbLinear, s_paint, Straight);
     public static readonly ResponseBlend Perceptual = new("perceptual", ColourSpace.Oklab, s_light, Straight);
 
@@ -22,7 +33,7 @@ public sealed partial class ResponseBlend {
     private readonly (Func<double, double> Mixed, Func<double, double> Seen) _medium;
 
     [UseDelegateFromConstructor]
-    internal partial double Between(Knot<double> before, Knot<double> from, Knot<double> to, Knot<double> after, double at);
+    internal partial CurveSpan Span(Knot<double> before, Knot<double> from, Knot<double> to, Knot<double> after);
 
     internal Numbers<Unicolour> Colors(Configuration shared) {
         return new(Read, (_, numbers) => numbers is [var first, var second, var third, var alpha]
@@ -37,18 +48,15 @@ public sealed partial class ResponseBlend {
 
     // --- [CURVES]
 
-    private static double Straight(Knot<double> before, Knot<double> from, Knot<double> to, Knot<double> after, double at)
-        => double.Lerp(from.Value, to.Value, (at - from.At) / (to.At - from.At));
+    private static CurveSpan Straight(Knot<double> before, Knot<double> from, Knot<double> to, Knot<double> after) {
+        double steepness = (to.Value - from.Value) / (to.At - from.At);
+        return new(from, to, steepness, steepness);
+    }
 
-    private static double Curved(Knot<double> before, Knot<double> from, Knot<double> to, Knot<double> after, double at) {
+    private static CurveSpan Curved(Knot<double> before, Knot<double> from, Knot<double> to, Knot<double> after) {
         double run = to.At - from.At;
         double steepness = (to.Value - from.Value) / run;
-        double entering = Joined(from.At - before.At, from.Value - before.Value);
-        double leaving = Joined(after.At - to.At, after.Value - to.Value);
-        double bend = (3d * steepness - 2d * entering - leaving) / run;
-        double twist = (entering + leaving - 2d * steepness) / (run * run);
-        double reach = at - from.At;
-        return from.Value + reach * (entering + reach * (bend + reach * twist));
+        return new(from, to, Joined(from.At - before.At, from.Value - before.Value), Joined(after.At - to.At, after.Value - to.Value));
 
         double Joined(double width, double rise) {
             double other = rise / width;

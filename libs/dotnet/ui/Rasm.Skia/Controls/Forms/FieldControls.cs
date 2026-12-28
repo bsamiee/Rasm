@@ -257,7 +257,7 @@ internal sealed record FieldControls {
             { Domain: Domain<T>.Offered } => Offered(new Chosen<T>.One(bound), bound, form, arrangement, face),
             Bound<Unicolour> color => new ColorPicker(color) { Form = form.IfNone(ControlKind.Bar) },
             Bound<ColorRamp> ramp => new GradientEditor(ramp),
-            Bound<ToneCurve> curve => new CurveEditor(curve) { Form = form.IfNone(ControlKind.Bar) },
+            Bound<ResponseCurve> curve => new CurveEditor(curve) { Form = form.IfNone(ControlKind.Bar) },
             _ when numeric.IsSome => form.IfNone(ControlKind.Bar).SwitchPartially(
                 bound,
                 @default: static (held, kind) => (View)new Slider<T>(held) { Form = kind },

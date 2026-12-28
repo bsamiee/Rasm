@@ -334,7 +334,7 @@ public sealed record ContourStroke {
 }
 
 public sealed record OutlineTaper(UnitsNet.Length Near, [property: Range(1, int.MaxValue)] int Samples = 257) {
-    public ToneCurve Profile { get; init; } = ToneCurve.Identity;
+    public ResponseCurve Profile { get; init; } = ResponseCurve.Identity;
 }
 
 [SmartEnum<string>]
