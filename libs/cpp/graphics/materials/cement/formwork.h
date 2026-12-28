@@ -16,6 +16,7 @@
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/structure/constituents.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
@@ -75,13 +76,14 @@ typedef struct SUBJECT(pattern) material_ties {
 #ifdef __METAL_VERSION__
     auto spacings() const -> metal::array<shading_pattern_steps, 1> { return {{fixings.steps()}}; }
 
-    auto laid() const -> bool { return metal::all(float2(fixings.spacing) > 0.0F) && radius > 0.0F; }
-
-    auto nearest(const Surface_state held) const -> struct Fixing;
-
     auto rim(const Surface_state& held) const -> Dual<2>;
 
     auto operator()(const Surface_state held) const -> Surface_state;
+
+private:
+    auto laid() const -> bool { return metal::all(float2(fixings.spacing) > 0.0F) && radius > 0.0F; }
+
+    [[gnu::always_inline]] auto nearest(const Surface_state& held) const -> Fixing { return fixings.on(held.site, held.period, held.object).nearest(); }
 #endif
 } material_ties;
 
@@ -130,7 +132,7 @@ struct Lift {
     uint key MEANING("That lift");
     int course MEANING("Its place up the wall, the same in every repeat of a tile");
 
-    auto fraction() const -> Dual<2> { return saturate(above / (above + below)); }
+    auto fraction() const -> Dual<2> { return saturate(safe_div(above, above + below)); }
 
     auto visibility(const Surface_location at) const -> Dual<2> { return frequency_clamp(safe_div(at.footprint(), above + below)); }
 
@@ -164,12 +166,13 @@ inline auto material_lifts::laid(const Surface_location& at, const Pattern_perio
         const float strayed = variation * (unit_draws(int4(name, 0, 0, 0), seed).x - 0.5F);
         return undulation(at * float3(1.0F, 0.0F, 0.0F), reach, branch(seed, as_type<uint>(name))) * swell + (index + strayed) * pitch;
     };
-    const float guess = metal::floor(level.value / pitch);
+    const float guess = metal::floor(safe_div(level.value, pitch));
     const Dual<2> lower = top(guess);
     const Dual<2> upper = top(guess + 1.0F);
     const auto layer = [&](const float index, const Dual<2> bottom, const Dual<2> ceiling) {
-        const uint4 words = hashed(int4(named(index), 1, 0, 0), seed);
-        return Lift{ceiling - level, level - bottom, normal_quantile(unit_draws(words).x), words.y, named(index)};
+        const int course = named(index);
+        const uint4 words = hashed(int4(course, 1, 0, 0), seed);
+        return Lift{ceiling - level, level - bottom, normal_quantile(unit_draws(words).x), words.y, course};
     };
     return level.value < lower.value ? layer(guess - 1.0F, top(guess - 1.0F), lower) : level.value > upper.value ? layer(guess + 1.0F, upper, top(guess + 2.0F)) : layer(guess, lower, upper);
 }
@@ -213,8 +216,6 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
             const uint key = lining.unit.own.element;
             const float standard = key != 0U ? normal_quantile(unit_draws(key, seed, sheets).x) : 0.0F;
 
-            // --- [LEAKS]
-
             const auto near = [&](const Dual<2> distance) __attribute__((always_inline)) { return exp(max(distance, 0.0F) / -metal::max(leakage, finest_relief)); };
             const Dual<2> beside = divided ? near(-lining.edge) : Dual<2>();
             const Dual<2> bored = metal::isfinite(tied.value) ? near(tied) : Dual<2>();
@@ -222,14 +223,10 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
             const Dual<2> lost = max(parted * beside, bored);
             const Dual<2> drunk = lining.pores * (thirst * lognormal(variety, standard) / metal::max(uses, 1.0F));
 
-            // --- [TEARS]
-
             const Dual<2> weakness = variety * standard + prying * max(beside, bored);
             const Dual<2> torn = with<&material_patches::seed>(tears, branch(tears.seed, key))(lining.unit.within, weakness);
             const Dual<2> fallen = max(torn * depth, lost * washout);
             const Dual<2> broken = saturate(fallen / finest_relief);
-
-            // --- [CAST_FACE]
 
             const Dual<2> plane = (divided ? lining.bed : Dual<2>()) - lining.leveled.field();
             const Dual<2> level = -mix(plane, lining.coat, (1.0F - broken) * transfer) - film;
@@ -244,7 +241,7 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
                 const Dual<2> standing = joint.recess < 0.0F ? parted * crumbled : parted;
                 return pointed(wall, joint.bedded(wall).raised((1.0F - standing) * joint.recess));
             };
-            const thread shading_surface_properties& sheet = lining.surface;
+            const shading_surface_properties& sheet = lining.surface;
             const float shine = 1.0F - metal::mix(sheet.roughness, sheet.coat_roughness, sheet.coat.a);
             return {
                 .state = broken_off((divided ? closed() : wall).with<&Surface_state::bed>(Dual<2>(-INFINITY)), Chipped{fallen, broken}),
@@ -276,8 +273,6 @@ inline auto material_lift_joints::operator()(const Field_site& at, const Read re
 
 // --- [TIES]
 
-[[gnu::always_inline]] inline auto material_ties::nearest(const Surface_state held) const -> Fixing { return fixings.on(held.site, held.period, held.object).nearest(); }
-
 inline auto material_ties::rim(const Surface_state& held) const -> Dual<2> { return laid() ? nearest(held).distance() - radius : Dual<2>(INFINITY); }
 
 [[gnu::always_inline]] inline auto material_ties::operator()(const Surface_state held) const -> Surface_state {
@@ -294,8 +289,7 @@ inline auto material_ties::rim(const Surface_state& held) const -> Dual<2> { ret
         const Dual<2> rise = -max(hole, torn.loss);
         const Dual<2> filled = unit_draws(uint2(tie.key.x, 0U)).x < plugged ? min(mouth, shape_coverage(rise - plug_rise)) : Dual<2>();
         const Surface_state open = held.with<&Surface_state::wear>(metal::max(held.wear, torn.share.value)).raised(mix(rise, plug_rise, filled));
-        const auto closed = [&] { return blended(open, plug.formed(open.with<&Surface_state::constituent>(2U + uint(material_particle_kinds))).surface(), filled); };
-        return filled.value > 0.0F ? closed() : open;
+        return filled.value > 0.0F ? blended(open, plug.formed(open.with<&Surface_state::constituent>(2U + uint(material_particle_kinds))).surface(), filled) : open;
     };
     return laid() ? bored() : held;
 }

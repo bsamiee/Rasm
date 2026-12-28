@@ -54,47 +54,51 @@ inline auto material_printed_wall::spacings() const -> metal::array<shading_patt
 }
 
 [[gnu::always_inline]] inline auto material_printed_wall::operator()(const Surface_state substrate) const -> Surface_state {
-    const Surface_location at = substrate.site;
-    const Pattern_period period = substrate.period;
-    const Dual<2> travel = plane_axis(at, float2(1.0F, 0.0F));
-    const auto closed = [&](const float span) { return Lattice_repeat::fitted(period, float2(span, beads.height)); };
-    const material_lifts courses = with<&material_lifts::height>(beads, closed(0.0F).pitch.y);
-    const Lift bead = courses.laid(at, period);
-    const uint key = branch(seed, bead.key);
-    const float4 draw = unit_draws(key);
-    const Dual<2> seen = bead.visibility(at);
-    const Dual<2> place = bead.fraction();
-    const Dual<2> mean = Dual<2>(fullness / (fullness + 1.0F)) + hidden(place, 4.0F * fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0.5F), seen.value);
-    const Dual<2> across = 2.0F * place - 1.0F;
-    const Dual<2> profile = mix(mean, seen.value > 0.0F ? crowned(fullness)(across + sag * (1.0F - squared(across))) : Dual<2>(), seen);
-    const auto beat = [&](const float span, const float phase) __attribute__((always_inline)) {
-        const Dual<2> turns = travel * (1.0F / span) + phase;
-        return cospi(2.0F * turns) * frequency_clamp(length(gradient(turns.without_unresolved_variance())));
-    };
-    const auto restarted = [&] {
-        const float length = closed(run).pitch.x;
-        const float2 ends(metal::min(0.5F, splice / length), metal::min3(0.5F, splice / length, courses.height / length));
-        const Dual<2> through = travel / length + stagger * draw.x;
-        const float risen = metal::max(bulge / length, 0x1p-10F);
-        const float2 radius = ends * ends / risen;
-        const auto corners = [=](const uint index) {
-            return index == 0U ? field_section_corner{} : index == 1U ? field_section_corner{ends.x, risen, radius.x} : field_section_corner{1.0F - ends.y, risen, radius.y};
+    const Surface_state body = substrate >> paste;
+    const auto printed = [&]() __attribute__((always_inline)) {
+        const Surface_location at = substrate.site;
+        const Pattern_period period = substrate.period;
+        const Dual<2> travel = plane_axis(at, float2(1.0F, 0.0F));
+        const auto closed = [&](const float span) { return Lattice_repeat::fitted(period, float2(span, beads.height)); };
+        const material_lifts courses = with<&material_lifts::height>(beads, closed(0.0F).pitch.y);
+        const Lift bead = courses.laid(at, period);
+        const uint key = branch(seed, bead.key);
+        const float4 draw = unit_draws(key);
+        const Dual<2> seen = bead.visibility(at);
+        const Dual<2> place = bead.fraction();
+        const Dual<2> mean = Dual<2>(fullness / (fullness + 1.0F)) + hidden(place, 4.0F * fullness * fullness / metal::max(2.0F * fullness - 1.0F, 0.5F), seen.value);
+        const Dual<2> across = 2.0F * place - 1.0F;
+        const Dual<2> profile = mix(mean, seen.value > 0.0F ? crowned(fullness)(across + sag * (1.0F - squared(across))) : Dual<2>(), seen);
+        const auto beat = [&](const float span, const float phase) __attribute__((always_inline)) {
+            const Dual<2> turns = travel * (1.0F / span) + phase;
+            return cospi(2.0F * turns) * frequency_clamp(length(gradient(turns.without_unresolved_variance())));
         };
-        return mix(Dual<2>(1.0F - 0.5F * (ends.x + ends.y)), drawn_section(corners, 3U)(through, 1.0F) / risen, seen);
+        const auto restarted = [&] {
+            const float length = closed(run).pitch.x;
+            const float2 ends(metal::min(0.5F, splice / length), metal::min3(0.5F, splice / length, courses.height / length));
+            const Dual<2> through = travel / length + stagger * draw.x;
+            const float risen = metal::max(bulge / length, 0x1p-10F);
+            const float2 radius = ends * ends / risen;
+            const auto corners = [=](const uint index) {
+                return index == 0U ? field_section_corner{} : index == 1U ? field_section_corner{ends.x, risen, radius.x} : field_section_corner{1.0F - ends.y, risen, radius.y};
+            };
+            return mix(Dual<2>(1.0F - 0.5F * (ends.x + ends.y)), drawn_section(corners, 3U)(through, 1.0F) / risen, seen);
+        };
+        const Dual<2> feed = run * splice > 0.0F ? restarted() : Dual<2>(1.0F);
+        const Dual<2> strayed = stray * seen.value > 0.0F ? undulation(at, courses.reach, branch(key, 1U)) * stray : Dual<2>();
+        const Dual<2> pumped = pulse * surge > 0.0F ? beat(closed(pulse).pitch.x, draw.y) * surge : Dual<2>();
+        const auto swinging = [&]() __attribute__((always_inline)) {
+            const Lattice_repeat swing = closed(wavelength);
+            const float led = swing.count.y > 0.0F ? metal::rint(shift * swing.count.y) / swing.count.y : shift;
+            return beat(swing.pitch.x, float(bead.course) * -led) * weave;
+        };
+        const Dual<2> swung = wavelength * weave > 0.0F ? swinging() : Dual<2>();
+        const Dual<2> back = draw.z < waits ? exp(-max(bead.above, 0.0F) * safe_div(2.0F, courses.seam)) * courses.seam * seen : Dual<2>();
+        const Surface_state skin = body >> with<&material_lifts::seam>(courses, 0.0F);
+        const Dual<2> relief = (profile * (bulge + (strayed + pumped) * seen) + drag(at, branch(seed, 2U))) * feed + swung * seen - back;
+        return skin.with<&Surface_state::element>(key).raised(relief);
     };
-    const Dual<2> feed = run * splice > 0.0F ? restarted() : Dual<2>(1.0F);
-    const Dual<2> strayed = stray * seen.value > 0.0F ? undulation(at, courses.reach, branch(key, 1U)) * stray : Dual<2>();
-    const Dual<2> pumped = pulse * surge > 0.0F ? beat(closed(pulse).pitch.x, draw.y) * surge : Dual<2>();
-    const auto swinging = [&]() __attribute__((always_inline)) {
-        const Lattice_repeat swing = closed(wavelength);
-        const float led = swing.count.y > 0.0F ? metal::rint(shift * swing.count.y) / swing.count.y : shift;
-        return beat(swing.pitch.x, float(bead.course) * -led) * weave;
-    };
-    const Dual<2> swung = wavelength * weave > 0.0F ? swinging() : Dual<2>();
-    const Dual<2> back = draw.z < waits ? exp(-max(bead.above, 0.0F) * safe_div(2.0F, courses.seam)) * courses.seam * seen : Dual<2>();
-    const Surface_state skin = substrate >> paste >> with<&material_lifts::seam>(courses, 0.0F);
-    const Dual<2> relief = (profile * (bulge + (strayed + pumped) * seen) + drag(at, branch(seed, 2U))) * feed + swung * seen - back;
-    return skin.with<&Surface_state::element>(key).raised(relief);
+    return beads.height > 0.0F ? printed() : body;
 }
 
 #endif

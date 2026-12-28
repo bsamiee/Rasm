@@ -13,10 +13,11 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/layouts/joints.h"
-#include "graphics/shading/fields/shapes.h"
+#include "graphics/materials/layouts/zones.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -144,7 +145,6 @@ struct Terrazzo_floor {
     const uint pointing = slabs && !divided ? row_where(mixes, [&](const uint at) { return at > paving && mixes.first[at].matrix.body.stated() && mixes.first[at].fits(own); }) : mixes.count;
 
     const auto parted = [](const Surface_state& bed) __attribute__((always_inline)) { return bed.with<&Surface_state::pieces>(bed.pieces.parted(bed.unit.piece(bed.edge))); };
-    const auto jointed = [&](const Surface_state& piece) { return material_joint{}.bedded(piece); };
     const auto dated = [&](const uint mix, const Dual<2> edge, const Surface_state face) __attribute__((always_inline)) {
         const float age = mix < mixes.count ? mixes.first[mix].age : 0.0F;
         return face.with<&Surface_state::edge, &Surface_state::age>(edge, age > 0.0F ? metal::min(age, held.age) : held.age);
@@ -155,7 +155,7 @@ struct Terrazzo_floor {
             return beside.chips.hardness(beside.matrix.body.resistance(held.hardness).value);
         };
         const material_terrazzo_strip bar = strips.first[strip];
-        return dated(mix, piece.edge, bar.standing(jointed(piece), mix < mixes.count ? firm() : held.hardness.value));
+        return dated(mix, piece.edge, bar.standing(material_joint{}.bedded(piece), mix < mixes.count ? firm() : held.hardness.value));
     };
 
     const Terrazzo_floor figured = fold(
@@ -168,7 +168,7 @@ struct Terrazzo_floor {
                 const bool bent = strip < strips.count;
                 const Surface_state piece = mixed.drawn(held, own, bent ? mixed.outline : 0.0F);
                 const Dual<2> inside = unit_coverage(piece.edge);
-                const Dual<2> reached = shape_coverage(piece.edge - piece.gap);
+                const Dual<2> reached = bent ? unit_coverage(piece.edge - piece.gap) : inside;
                 const Terrazzo_floor made =
                     before
                         .joined(
@@ -190,7 +190,7 @@ struct Terrazzo_floor {
         return mix < mixes.count ? poured() : panel;
     };
     const Terrazzo_floor paved = figured.joined(figured.bare * area, [&]() __attribute__((always_inline)) { return laid(paving, divided || slabs ? parted(panel) : panel); });
-    const Surface_state whole = paved.joined(joint, [&]() __attribute__((always_inline)) { return divided ? barred(divider, paving, panel) : laid(pointing, jointed(panel)); }).face;
+    const Surface_state whole = paved.joined(joint, [&]() __attribute__((always_inline)) { return divided ? barred(divider, paving, panel) : laid(pointing, material_joint{}.bedded(panel)); }).face;
     const bool open = joint.value > Terrazzo_floor::least && !divided && pointing >= mixes.count;
     return pierced(recessed(whole.with<&Surface_state::gap_depth>(open ? panel.gap_depth : 0.0F)));
 }

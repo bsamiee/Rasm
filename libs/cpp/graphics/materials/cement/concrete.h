@@ -76,7 +76,7 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
         const float stated = capillaries(water_stated, hydration_stated);
         const float open = capillaries(ratio, hydration);
         const float3 color = kubelka_munk_reflectance(kubelka_munk_ratio(float3(body.solved().color)) * (gel_scattering + stated), float3(gel_scattering + open));
-        const float hardness = densest * gel_volume * hydration / (cement_volume * hydration + ratio);
+        const float hardness = safe_div(densest * gel_volume * hydration, cement_volume * hydration + ratio);
         const auto paste = with<&material_constituent::color, &material_constituent::absorption, &material_constituent::scattering, &material_constituent::roughness, &material_constituent::hardness>(
             body, tinted(color, tint), float3(0.0F), float3(0.0F), metal::saturate(body.roughness * (1.0F + open - stated)), hardness);
         return with<&material_matrix::body, &material_matrix::porosity>(matrix, paste, open);
@@ -89,15 +89,11 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
     constexpr float halving = 12.0F;
     constexpr float held_air = 0.11F;
 
-    // --- [FORMING]
-
     const Formed_face face = form.pressed(held, ties.rim(held));
     const bool layered = lifts.height > 0.0F;
     const Lift lift = layered ? lifts.laid(held.site, held.period) : Lift{};
     const Dual<2> worn = max(held.surroundings.worn, 0.0F);
     const Dual<2> skin = 1.0F - saturate((worn + face.state.unit.break_depth.field() + exposure.recess) / metal::max(matrix.skin.thickness, finest_relief));
-
-    // --- [BODY]
 
     const float risen = layered ? lifts.tone * lift.visibility(held.site).value * lift.standard + lift.gathered(lifts, held.site) : 0.0F;
     const uint pour = layered ? lift.key : face.draw;
@@ -110,14 +106,15 @@ typedef struct ROLE(substance, 1.5F) SUBJECT(form) material_concrete {
         .aggregate = aggregate,
         .exposure = with<&material_exposure::debonding>(exposure, face.state.unit.sawn == 0U ? exposure.debonding * face.state.unit.broken.value : 0.0F)
     };
+    const float radius = 0.5F * air.grading.coarsest();
     const auto trapped = [&]() __attribute__((always_inline)) -> Matrix_face {
         const float left = metal::mix(1.0F, metal::exp2(-aggregate.packing.effort / halving), 1.0F - held_air);
         const float volume = metal::min(air.volume * left * lognormal(form.variety, face.draw != 0U ? face.standard : lift.standard), 0.9F);
         const Packed hole = with<&material_packing::volume, &material_packing::seed>(air, volume, branch(air.seed, face.draw)).pores(face.state.stock);
-        const Dual<2> near = saturate(1.0F - worn / (0.5F * air.grading.coarsest()));
+        const Dual<2> near = saturate(1.0F - worn / radius);
         return {.bubbles = hole.occupied_share() * near, .sunk = hole.front.relief * near};
     };
-    const Matrix_face cast = air.volume > 0.0F ? trapped() : Matrix_face{};
+    const Matrix_face cast = air.volume > 0.0F && radius > 0.0F ? trapped() : Matrix_face{};
     const Surface_state wall = form.marked(poured.cast(face.state, cast), held, skin * (1.0F - cast.bubbles)).with<&Surface_state::lot>(mixed ? batch.name : face.state.lot);
     return pierced(wall >> with<&material_lifts::tone, &material_lifts::bleed>(lifts, 0.0F, 0.0F) >> ties);
 }
