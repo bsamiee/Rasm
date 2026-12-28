@@ -245,7 +245,7 @@ class Frame(_Framing, frozen=True, kw_only=True, omit_defaults=True):
         known = (text for text, factor in (*names, *sizes) if text and factor not in omitted)
         cadence = moving and Factor.CADENCE not in omitted, f"{self.time:g} s, {self.rate:g} fps"
         speed = moving and self.slowdown != 1.0 and Factor.SPEED not in omitted, f"{self.slowdown:.3g} times slower than life"
-        details = cadence, speed, (moving, f"frame {self.index}"), (self.gray, "in black and white"), (self.crop, f"crop {self.crop}")
+        details = cadence, speed, (moving, f"frame {self.index}"), (self.gray is not None, "in black and white"), (self.crop, f"crop {self.crop}")
         return ", ".join((f"{self.columns} by {self.rows} px", *known, *(text for applies, text in details if applies)))
 
     @property

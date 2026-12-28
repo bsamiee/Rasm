@@ -156,8 +156,8 @@ def _design(catalog: Catalog, document: Mapping[str, object], place: Place, /) -
 def _material(catalog: Catalog, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:
     variants: Mapping[str, Mapping[str, object]]
     match document:
-        case {"variants": Mapping() as edits} as row:
-            variants = {str(name): {**row, "variants": {str(name): change}} for name, change in edits.items()}
+        case Mapping() if isinstance(edits := document.get("variants"), Mapping):
+            variants = {str(name): {**document, "variants": {str(name): change}} for name, change in edits.items()}
         case _:
             variants = {}
 
