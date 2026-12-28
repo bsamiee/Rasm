@@ -163,6 +163,7 @@ auto shop_of(Print_proof proof, const scheduling_request& request) -> Shop {
     };
     const auto worn = [&](Print_plate plate) {
         plate.press.wear *= static_cast<float>(proof.impression) / wearing_sheets;
+        plate.screen.ruling = screen_ruling(plate.screen);
         return plate;
     };
     auto plates = laid(proof.plates) | std::views::transform(worn) | std::ranges::to<std::vector>();

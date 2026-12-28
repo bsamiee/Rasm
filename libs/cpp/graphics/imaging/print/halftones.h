@@ -191,7 +191,7 @@ typedef struct SUBJECT(variation) Screen_wander {
 } Screen_wander;
 
 typedef struct SUBJECT(pattern) Print_screen {
-    float ruling PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand. For drops an inch over the size that carries most of their ink") USUAL(30.0F, 200.0F);
+    float ruling PARAMETER(parameter_unit_one, 0.0F, 10000.0F, "Marks along an inch, 0 for a plate cut by hand. For drops an inch over the size that carries most of their ink, which a print works out from them") USUAL(30.0F, 200.0F);
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows of marks, from the form where they follow it") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 phase PARAMETER(parameter_unit_one, -INFINITY, INFINITY, "Shift of the screen in marks") USUAL(-0.5F, 0.5F);
     Screen_layout layout MEANING("Straight rows, rings around the center, rays from it, or rows along the form");
@@ -286,6 +286,11 @@ static inline packed_float2 screen_wave(const Print_screen screen, const uint32_
     const float up = across ? rows : which == 0U ? -lean : rows - lean;
     const packed_float2 wave = {along * __builtin_cosf(turn) - up * __builtin_sinf(turn), along * __builtin_sinf(turn) + up * __builtin_cosf(turn)};
     return wave;
+}
+
+MEANING("Marks along an inch as a print draws them, which for drops follow from their size") static inline float screen_ruling(const Print_screen screen) {
+    const float spread = screen.drops.size_spread;
+    return screen.drops.size > 0.0F ? 0.0254F / (screen.drops.size * __builtin_expf(spread * __builtin_fminf(2.0F * spread, 2.5F))) : screen.ruling;
 }
 
 MEANING("Meters from repeat to repeat of the figure two screens make where both print. Under two pitches the eye finds none, and two screens of one ruling and angle have one without "
