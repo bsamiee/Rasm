@@ -11,7 +11,8 @@
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct Light_weights {
-    packed_float3 rgb PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Shares of red, green and blue in light, which follow the primaries the picture is stored in") LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
+    packed_float3 rgb PARAMETER(parameter_unit_one, -__FLT_MAX__, __FLT_MAX__, "Shares of red, green and blue in light, which follow the primaries the picture is stored in")
+        LANES("red", "green", "blue") USUAL(0.0F, 1.0F);
 
 #ifdef __METAL_VERSION__
     auto shares() const -> float3 { return float3(rgb); }
