@@ -48,9 +48,10 @@ internal static class FolderLocks {
 
     internal static IO<T> Locked<T>(FolderPath folder, FolderAddress address, IO<T> body)
         => Serialized(folder.To(),
-            (from lockPath in IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
-             from value in StageLock.WaitAcquire(lockPath, unlinkOnDispose: address.Owner is FolderOwner.Caller).Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result))
-             select value).Ensuring(Vacated(address, folder)));
+            IO.lift(FilePath.From(Path.Join(folder.To(), FolderAddress.Lock)))
+                .Bind(lockPath => StageLock.WaitAcquire(lockPath, unlinkOnDispose: address.Owner is FolderOwner.Caller)
+                    .Using(_ => body, static (lease, result) => Released(IO.lift(lease.Dispose), result)))
+                .Ensuring(Vacated(address, folder)));
 
     internal static IO<Unit> Vacated(FolderAddress address, FolderPath folder)
         => address.Owner switch {
