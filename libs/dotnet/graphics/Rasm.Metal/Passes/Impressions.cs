@@ -149,7 +149,7 @@ internal static unsafe class Impressions {
             return from held in scope.Scratch(extent, half ? 4 * planes : 1, half ? MPSImageFeatureChannelFormat.Float16 : MPSImageFeatureChannelFormat.Float32)
                    from trimmed in scope.Stream.Blit(blit => toSeq(Range(0, planes)).Iter(plane =>
                        blit.CopyFromTexture(made, (nuint)plane, 0, corner, size, held.Texture, (nuint)plane, 0, new MTLOrigin(0, 0, 0))))
-                   from placed in scope.Dispatch(new KernelRecord(planes > 1 ? ShaderFunction.PresentCopyArray : ShaderFunction.PresentCopy) with {
+                   from placed in scope.Dispatch(new KernelRecord(planes > 1 ? ShaderFunction.ImagingPresentCopyArray : ShaderFunction.ImagingPresentCopy) with {
                        Grid = KernelGrid.Threads(extent.Width, extent.Height, planes),
                    }, destination, [Some<MPSImage>(held)])
                    select placed;

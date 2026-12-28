@@ -129,12 +129,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 destination = new metal_pixel_encoding { alpha = metal_pixel_alpha.premultiplied },
             })),
             _ => color.Match(
-                Some: conversion => Dispatched(KernelRecord.Of(conversion).Called(layered ? ShaderFunction.PresentConvertArray : ShaderFunction.PresentConvert) with { Constants = Alpha(conversion) }),
-                None: () => Dispatched(new KernelRecord(layered ? ShaderFunction.PresentCopyArray : ShaderFunction.PresentCopy))),
+                Some: conversion => Dispatched(KernelRecord.Of(conversion).Called(layered ? ShaderFunction.ImagingPresentConvertArray : ShaderFunction.ImagingPresentConvert) with { Constants = Alpha(conversion) }),
+                None: () => Dispatched(new KernelRecord(layered ? ShaderFunction.ImagingPresentCopyArray : ShaderFunction.ImagingPresentCopy))),
         };
 
         IO<Unit> Drawn(Present_color conversion) {
-            KernelRecord step = KernelRecord.Stitched([KernelRecord.Of(conversion).Called(ShaderFunction.PixelConversion)]) with { Constants = Alpha(conversion) };
+            KernelRecord step = KernelRecord.Stitched([KernelRecord.Of(conversion).Called(ShaderFunction.ImagingPresentStep)]) with { Constants = Alpha(conversion) };
             return step.Draw(this, target, source, coverage: Some(new MTLRegion(origin, size)));
         }
 

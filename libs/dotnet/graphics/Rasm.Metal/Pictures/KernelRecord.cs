@@ -49,6 +49,7 @@ internal sealed record ArgumentSlots(Action<nint, nuint, nuint> Bytes, Action<IM
 
 internal sealed record KernelRecord(Assembly Library, string Function, BoundRecord<KernelSource> Record) {
     private const int InlineBytes = 4096;
+    private const string StepPrefix = "imaging_";
 
     private static readonly FrozenDictionary<ShaderFunction, string> s_names = Enum.GetValues<ShaderFunction>()
         .ToFrozenDictionary(identity, static function => JsonNamingPolicy.SnakeCaseLower.ConvertName(function.ToString()));
@@ -64,6 +65,8 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     internal Seq<(Assembly Library, string Function)> Steps { get; init; } = [];
     internal Option<KernelGrid> Grid { get; init; }
     internal int GroupBytes { get; init; }
+
+    private string StepName => Library != Shaders || Function.StartsWith(StepPrefix, StringComparison.Ordinal) ? Function : string.Concat(StepPrefix, Function);
 
     internal string Name => Steps.IsEmpty ? Function : string.Join(' ', Steps.Map(static step => step.Function));
 
@@ -89,7 +92,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
     internal static KernelBuffer Rows<T>(params ReadOnlySpan<T> rows) where T : unmanaged => new BoundRecord<KernelSource>(MemoryMarshal.AsBytes(rows).ToArray(), []);
 
     internal static KernelRecord Stitched(Seq<KernelRecord> steps)
-        => new KernelRecord(ShaderFunction.ColorProgram).Followed(steps) with { Steps = steps.Map(static step => (step.Library, step.Function)).Strict() };
+        => new KernelRecord(ShaderFunction.ImagingColorProgram).Followed(steps) with { Steps = steps.Map(static step => (step.Library, step.StepName)).Strict() };
 
     internal static PixelKernel Kernel(ShaderFunction function) => new(Shaders, s_names[function]);
 
@@ -176,7 +179,7 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
         MTLRegion covered = coverage.IfNone(new MTLRegion(default, destination.DispatchSize));
         WorkKey work = Work([source]);
         Seq<IMTLTexture> tables = handles.Map(static handle => handle.Texture).Distinct().Strict();
-        return (from pipeline in use(stream.Pipelines.Drawing(Called(ShaderFunction.ColorProgramFragment), destination.PixelFormat))
+        return (from pipeline in use(stream.Pipelines.Drawing(Called(ShaderFunction.ImagingColorProgramDrawn), destination.PixelFormat))
                 from argument in Argument(destination.Device, Arguments([], handles)[0], 0)
                 from drawn in stream.Regions(work, (nuint)covered.Size.Width, (nuint)covered.Size.Height, new MTLSize(1, 1, 1)).IterM(piece => Drawn(piece, pipeline.Value, argument))
                 select drawn).Bracket();

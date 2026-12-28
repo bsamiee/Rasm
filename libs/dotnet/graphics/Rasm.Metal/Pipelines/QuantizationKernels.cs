@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
@@ -13,6 +14,8 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class QuantizationKernels {
+    private const long SamplesPerColor = 64;
+
     private static readonly ConditionalWeakTable<DitherPattern.Ordered, Fin<PixelFrame>> s_screens = [];
 
     // --- [STEPS]
@@ -27,7 +30,7 @@ internal static class QuantizationKernels {
                     DitherPattern.Diffusion => default,
                 },
             },
-        }).Called(ShaderFunction.Quantized);
+        }).Called(ShaderFunction.ImagingQuantized);
 
     // --- [PASSES]
 
@@ -51,7 +54,7 @@ internal static class QuantizationKernels {
            from found in scope.Record(nameof(Planners.imaging_measurement_plan), pins => new imaging_measurement {
                rows = pins.Of<Imaging_measured>(new[] { Statistics.Colors(Statistics.Whole(extent), None, stored: true) with { coverage = 1u } }), row_count = 1,
                palette = pins.Of<imaging_palette>(new[] {
-                   new imaging_palette { count = (uint)count, turns = 20u, samples = uint.CreateSaturating(count * (long)Palette_limit.cluster_samples) },
+                   new imaging_palette { count = (uint)count, turns = 20u, samples = uint.CreateSaturating(count * SamplesPerColor) },
                }),
            }, (imaging_measurement_role.entries, entries), [(imaging_measurement_role.picture, input)], size: extent)
            select (MPSImage)entries;

@@ -24,8 +24,8 @@ internal static class Restoration {
                 deband = new() { radius = deband.Radius, threshold = deband.Threshold, dither = deband.Dither, step = deband.Stored }, output = deband.Curve.Parameters(deband.Working),
             }).Called(ShaderFunction.ImagingDeband), [deband.Picture]),
             Finishing.Antialiasing edges => Work.Draw(edges, extent, Smoothed),
-            Finishing.EncodeGain encode => KernelRecord.Dispatch(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate),
-            Finishing.DecodeGain decode => KernelRecord.Dispatch(Gains(decode.Map).Parameters(decode.Weight, decode.Map.PerChannel ? 3u : 1u), decode.Standard, decode.Gain),
+            Finishing.EncodeGain encode => Mapped(Gains(encode.Map, encode.Gamut.Luminance), encode.Standard, encode.Alternate),
+            Finishing.DecodeGain decode => Mapped(Gains(decode.Map, Vector3.One) with { weight = decode.Weight, applied = 1u }, decode.Standard, decode.Gain),
         };
 
     private static IO<Unit> Smoothed(CommandScope scope, Finishing.Antialiasing edges, MPSImage destination)
@@ -33,10 +33,13 @@ internal static class Restoration {
             light = new Light_weights { rgb = edges.Luminance }, threshold = edges.Threshold, search = (uint)edges.Search, encoded = edges.Encoded.Flag,
         }, (imaging_antialiasing_role.smooth, destination), [(imaging_antialiasing_role.picture, edges.Picture), (imaging_antialiasing_role.kept, edges.Protection)]);
 
-    private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {
+    private static Work.Kernel Mapped(imaging_gain_map map, Picture standard, Picture other)
+        => KernelRecord.Dispatch(KernelRecord.Of(map).Called(ShaderFunction.ImagingGainMapped), standard, other);
+
+    private static imaging_gain_map Gains(GainMap map, Vector3 luminance) {
         Vector3 Lanes(Vector3 values) => map.PerChannel ? values : new Vector3(values.X);
         return new() {
-            minimum = Lanes(map.MinimumLogGain), maximum = Lanes(map.MaximumLogGain), gamma = Lanes(map.Gamma), standard_offset = Lanes(map.StandardOffset),
+            least = Lanes(map.MinimumLogGain), greatest = Lanes(map.MaximumLogGain), gamma = Lanes(map.Gamma), standard_offset = Lanes(map.StandardOffset),
             alternate_offset = Lanes(map.AlternateOffset), luminance = map.PerChannel ? Vector3.Zero : luminance,
         };
     }

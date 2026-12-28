@@ -58,8 +58,8 @@ internal static class ProceduralKernels {
             ProceduralField.Peaks peaks => new Work.Kernel(
                 KernelRecord.Of(new Peak_key { light = new Light_weights { rgb = peaks.Working.Luminance }, stops = peaks.Stops, within = peaks.Within }).Called(ShaderFunction.ImagingPeakKey),
                 [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
-            ProceduralField.DepthMeters depth => new Work.Kernel(KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.DepthMeters), [depth.Distances]),
-            ProceduralField.UnitNormals normals => new Work.Kernel(new KernelRecord(ShaderFunction.UnitNormals), [normals.Sums]),
+            ProceduralField.DepthMeters depth => new Work.FusedChain(depth.Distances, [KernelRecord.Of(new shading_camera_depth { scale = depth.Meters }).Called(ShaderFunction.ImagingDepth)]),
+            ProceduralField.UnitNormals normals => new Work.FusedChain(normals.Sums, [new KernelRecord(ShaderFunction.ImagingNormals)]),
             ProceduralField.ReferencePicture { Lighting: var lighting } =>
                 from table in Picture.Table([.. lighting.Highlights.Bind(static lamp => Seq(
                     new Vector4(lamp.CenterAcross, lamp.CenterUp, lamp.Sharpness, lamp.Intensity), new Vector4(lamp.Gel.Light, 0f))), Vector4.Zero])

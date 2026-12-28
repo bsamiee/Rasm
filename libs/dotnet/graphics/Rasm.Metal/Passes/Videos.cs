@@ -81,7 +81,7 @@ internal static class Codecs {
                 (imaging_codec_role.picture, coded.Picture), (imaging_codec_role.motion, coded.Motion.Map(static held => held.Vectors)),
                 (imaging_codec_role.drag, coded.Drag.Map(static held => held.Vectors)), (imaging_codec_role.older, older),
             ], keeps: true)
-            from placed in scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), shown, [kept])
+            from placed in scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), shown, [kept])
             select placed).Bracket();
 
     private static IO<Option<MPSImage>> Stacked(CommandScope scope, Seq<Picture> pictures, PixelExtent extent)
@@ -90,7 +90,7 @@ internal static class Codecs {
             [var only] => Stacked(scope, [only, only], extent),
             _ => from stack in scope.Scratch(extent, 4 * pictures.Count, MPSImageFeatureChannelFormat.Float16)
                  from planes in scope.Slices(stack)
-                 from drawn in pictures.Zip(planes).IterM(row => scope.Image(row.First).Bind(image => scope.Dispatch(new KernelRecord(ShaderFunction.PresentCopy), row.Second, [image])))
+                 from drawn in pictures.Zip(planes).IterM(row => scope.Image(row.First).Bind(image => scope.Dispatch(new KernelRecord(ShaderFunction.ImagingPresentCopy), row.Second, [image])))
                  select Some<MPSImage>(stack),
         };
 

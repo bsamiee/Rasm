@@ -13,9 +13,9 @@ namespace Rasm.Metal.Pipelines;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class PixelKernels {
-    internal static KernelRecord Unpremultiply { get; } = new(ShaderFunction.Unpremultiply);
+    internal static KernelRecord Unpremultiply { get; } = new(ShaderFunction.ImagingUnpremultiplied);
 
-    internal static KernelRecord Premultiply { get; } = new(ShaderFunction.Premultiply);
+    internal static KernelRecord Premultiply { get; } = new(ShaderFunction.ImagingPremultiplied);
 
     internal static Fin<KernelRecord> Positional(PositionalOperation operation, Picture input)
         => operation switch {
@@ -33,7 +33,7 @@ internal static class PixelKernels {
                     high = gain.High,
                     floor = gain.Floor,
                 };
-            }),
+            }).Called(ShaderFunction.ImagingDifferenceShown),
             PositionalOperation.Overlay overlay =>
                 from levels in Fault.Unless(overlay.Spacing is >= 0f and < float.PositiveInfinity && overlay.Reference.ForAll(static light => light is > 0f and < float.PositiveInfinity),
                     ImagingReason.Range, (overlay.Spacing, overlay.Reference))
@@ -91,11 +91,11 @@ internal static class PixelKernels {
             PositionalOperation.Channels channels => KernelRecord.Of(bind => new Channels_parameters {
                 source = bind(channels.Source), red = channels.Red.Code(), green = channels.Green.Code(), blue = channels.Blue.Code(), alpha = channels.Alpha.Code(),
             }),
-            PositionalOperation.Alpha { Convention: var held } => held.Map(straight: Unpremultiply, associated: Premultiply, opaque: new KernelRecord(ShaderFunction.Opaque)),
+            PositionalOperation.Alpha { Convention: var held } => held.Map(straight: Unpremultiply, associated: Premultiply, opaque: new KernelRecord(ShaderFunction.ImagingOpaque)),
             PositionalOperation.EdgeSource edge => KernelRecord.Of(new imaging_edge_source {
                 measure = edge.Channel.Measure, light = edge.Channel == EdgeChannel.Luma ? new Light_weights { rgb = edge.Working.Luminance } : default,
             }),
-            PositionalOperation.Reciprocal => new KernelRecord(ShaderFunction.Reciprocal),
+            PositionalOperation.Reciprocal => new KernelRecord(ShaderFunction.ImagingReciprocal),
         };
 
     internal static metal_scatter_parameters Scattering(PointScatter scatter, Func<Picture, metal_table_texture> bind)
