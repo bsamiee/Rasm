@@ -22,7 +22,6 @@ typedef struct ROLE(finish, 0.5F) material_cover_glass {
 
 #include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
