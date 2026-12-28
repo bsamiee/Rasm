@@ -182,7 +182,7 @@ internal static class ToneScope {
                 }.Styled(arrangement: new Arrangement.Frames()).Drawn(exposure => Expanded(workspace, levels, exposure, size)),
                 None: () => Row.Show<Workspace>(workspace.View.Scope.Title(LocalText.Culture),
                     _ => Status(workspace.Picture, LocalText.Culture) with { Width = PanelInterface.Fixed(size.Width), Height = PanelInterface.Fixed(size.Height) })),
-            Row.Change(Wording.Write(LocalText.Culture, "Pill.Done"), static (Workspace state) => state.Tooled(None)),
+            Overlays.Done(LocalText.Culture),
         ];
 
     internal static Seq<View> ClippingRows(PictureReading picture, CultureInfo culture, bool compact = false)

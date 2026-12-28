@@ -119,7 +119,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                 new Flex(PhysicalAxis.Vertical,
                     new Text(name) { Role = TypeRole.Title },
                     new Text(Wording.Write(culture, "Layers.Order", ("count", effects.Count))) { Role = TypeRole.Note }) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal),
-                Row.Change<Workspace>(Wording.Write(culture, "Pill.Done"), static workspace => workspace.Tooled(None)).Button(snapshot)) {
+                Overlays.Done(culture).Button(snapshot)) {
                 Align = UnitPoint.Center, Gap = Gap.Inner,
             }.Stretched(PhysicalAxis.Horizontal),
             cards) { Gap = Gap.Group }.Grown();
