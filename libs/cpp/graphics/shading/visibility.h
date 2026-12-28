@@ -86,6 +86,30 @@ struct Blocker {
 
 struct Dark {};
 
+struct Depth_shade {
+    shading_camera_view view;
+    metal::texture2d<float, metal::access::read> surfaces;
+    float bias;
+
+    auto operator()(const float3 point) const -> float {
+        const auto compared = [&] {
+            const Projected at = camera_pixel(view, float4(point, 1.0F));
+            const float2 foot = at.point - 0.5F;
+            const float2 phase = metal::fract(foot);
+            const auto lit = [&](const uint corner) {
+                const uint2 offset(corner & 1U, corner >> 1U);
+                const int2 texel = int2(metal::floor(foot)) + int2(offset);
+                const float2 share = metal::mix(1.0F - phase, phase, float2(offset));
+                const bool inside = metal::all(texel >= 0 && texel < int2(texture_extent(surfaces)));
+                return share.x * share.y * float(!inside || at.depth <= view.depth(surfaces.read(uint2(texel)).r) + bias);
+            };
+            const auto summed = [&](const auto... corner) { return (... + lit(corner)); };
+            return present(at.point) ? summed(0U, 1U, 2U, 3U) : 1.0F;
+        };
+        return metal::is_null_texture(surfaces) ? 1.0F : compared();
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [SURFACES]

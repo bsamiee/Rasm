@@ -358,18 +358,24 @@ struct Masks {
         });
     }
 
-    auto passed(const float3 point, const float3 covered, const float3 offset) const -> float3 {
+    auto passed(const float3 point, const float3 covered, const float3 offset, const float3 half_run = float3(0.0F)) const -> float3 {
         const auto through = [&](const uint index, const float3 kept) {
             const light_mask mask = held[index];
             const Crossing crossing = crossed(mask, point, covered, offset);
+            const auto place = [&](const float3 step) { return crossed(mask, point + step, covered, endless ? offset : offset - step).place; };
+            const float2 travel = metal::any(half_run != 0.0F) ? place(half_run) - place(-half_run) : float2(0.0F);
             const auto pictured = [&] {
-                constexpr metal::sampler around(metal::filter::linear, metal::mip_filter::linear, metal::address::repeat);
-                const float level = 0.5F * metal::log2(metal::max(crossing.texels, 1.0F));
-                return mask.repeats != 0U ? mask.picture.sample(around, crossing.place, metal::level(level)).rgb : filtered_radiance(mask.picture, crossing.place, level);
+                constexpr metal::sampler around(metal::filter::linear, metal::mip_filter::linear, metal::address::repeat, metal::max_anisotropy(16));
+                constexpr metal::sampler rimmed(metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge, metal::max_anisotropy(16));
+                const float2 size(texture_extent(mask.picture));
+                const float texel = metal::sqrt(metal::max(crossing.texels, 1.0F));
+                const float2 heading = metal::any(travel != 0.0F) ? metal::normalize(travel * size) : float2(1.0F, 0.0F);
+                const metal::gradient2d steps((metal::length(travel * size) + texel) * heading / size, texel * float2(-heading.y, heading.x) / size);
+                return (mask.repeats != 0U ? mask.picture.sample(around, crossing.place, steps) : mask.picture.sample(rimmed, crossing.place, steps)).rgb;
             };
             const auto carded = [&] {
-                const float2 inside = 0.5F - metal::abs(crossing.place - 0.5F);
-                const float2 covering = metal::saturate(inside * (card_texels / metal::max(metal::sqrt(crossing.texels), FLT_EPSILON)) + 0.5F);
+                const float2 width = metal::max(metal::abs(travel) + metal::sqrt(crossing.texels) / card_texels, FLT_EPSILON);
+                const float2 covering = metal::saturate((metal::min(crossing.place + 0.5F * width, 1.0F) - metal::max(crossing.place - 0.5F * width, 0.0F)) / width);
                 return float3(1.0F - covering.x * covering.y);
             };
             return !crossing.between ? kept : kept * (metal::is_null_texture(mask.picture) ? carded() : pictured());
@@ -496,6 +502,13 @@ struct Light {
     }
 
     auto sample(const float3 point, const float2 random) const -> Light_sample { return shone(point, seen_from(point), spot(random)); }
+
+    auto sample(const float3 point, const float2 random, const float3 middle, const float3 half_run) const -> Light_sample {
+        const Face face = seen_from(middle);
+        const Light_sample open = Light{with<&metal_light::mask_count>(held, 0U)}.sample(point, random);
+        const float3 through = open.density > 0.0F ? masks().passed(middle, area(face), face.middle, half_run) : float3(1.0F);
+        return with<&Light_sample::radiance, &Light_sample::passed>(open, open.radiance * through, open.passed * through);
+    }
 
     auto found(const float3 point, const float3 direction) const -> Light_sample {
         const Face face = seen_from(point);

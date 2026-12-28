@@ -72,18 +72,18 @@ auto filled(packed_float3 corner, packed_float3 size, const metal_medium_coeffic
     return volume;
 }
 
-auto sun(packed_float3 toward, float irradiance) -> effect_volume_lamp {
+auto sun(packed_float3 toward, float irradiance) -> metal_light {
     constexpr auto radius = 0.00465F;
     const auto radiance = irradiance / (std::numbers::pi_v<float> * std::pow(std::sin(radius), 2.0F));
-    effect_volume_lamp lamp{};
-    lamp.light.shape = metal_light_shape_distant;
-    lamp.light.center = toward;
-    lamp.light.angular_radius = radius;
-    lamp.light.radiance = {.x = radiance, .y = radiance, .z = radiance};
+    metal_light lamp{};
+    lamp.shape = metal_light_shape_distant;
+    lamp.center = toward;
+    lamp.angular_radius = radius;
+    lamp.radiance = {.x = radiance, .y = radiance, .z = radiance};
     return lamp;
 }
 
-auto scene_of(const shading_camera_view& camera, std::span<const effect_volume> volumes, std::span<const effect_volume_lamp> lamps) -> effect_volume_scene {
+auto scene_of(const shading_camera_view& camera, std::span<const effect_volume> volumes, std::span<const metal_light> lamps) -> effect_volume_scene {
     effect_volume_scene scene{};
     scene.view.camera = camera;
     scene.view.march = {.samples = 24, .octaves = 0, .growth = 1, .cutoff = 0};
@@ -93,7 +93,7 @@ auto scene_of(const shading_camera_view& camera, std::span<const effect_volume> 
     scene.view.cells = 8;
     scene.view.slices = 1;
     scene.view.pixels = 1;
-    scene.view.slice_growth = 1;
+    scene.view.froxels.growth = 1;
     scene.volumes = volumes.data();
     scene.volume_count = static_cast<std::uint32_t>(volumes.size());
     scene.lamps = lamps.data();
@@ -215,7 +215,7 @@ TEST_CASE("Froxels hold the fog up to each slice as the picture sees it", "[gpu]
         const std::array volumes{filled(bank_corner, bank_size, fog)};
         const std::array lamps{sun({.x = 0, .y = 1, .z = 0}, 2)};
         auto scene = scene_of(looking({}, {2, 2}, side, side), volumes, lamps);
-        scene.view.reach = 10;
+        scene.view.froxels.reach = 10;
         scene.view.slices = slices;
         scene.view.pixels = pixels;
         const auto seen = [&](effect_volume_role role) {
@@ -233,8 +233,8 @@ TEST_CASE("Froxels hold the fog up to each slice as the picture sees it", "[gpu]
         const auto light = seen(effect_volume_role_froxel_light);
         const auto transmission = seen(effect_volume_role_froxel_transmission);
         const auto froxels = effect_volume_froxels(&scene);
-        CHECK(froxels.reach == scene.view.reach);
-        CHECK(froxels.growth == scene.view.slice_growth);
+        CHECK(froxels.reach == scene.view.froxels.reach);
+        CHECK(froxels.growth == scene.view.froxels.growth);
         std::ranges::for_each(std::views::cartesian_product(std::views::indices(light.size()), std::views::indices(3UZ)), [&](const auto& place) {
             const auto [at, index] = place;
             CAPTURE(at, index);
@@ -253,11 +253,12 @@ TEST_CASE("A blind over the fog takes the sun out of what lies below it and leav
         constexpr test::metal::Picture_size drawn{.width = 64U, .height = 4U};
         const test::metal::Operation_stage stage{side, side};
         const std::array volumes{filled(bank_corner, bank_size, fog)};
-        std::array lamps{sun({.x = 0, .y = 1, .z = 0}, 2)};
-        lamps[0].shade = 1;
-        lamps[0].view = looking({}, {4, 40}, drawn.width, drawn.height);
-        lamps[0].view.camera.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 0, -1, 0}, {0, 1, 0, 0}, {0, 20, -5.5F, 1}}};
-        const auto scene = scene_of(looking({}, {2, 2}, side, side), volumes, lamps);
+        const std::array lamps{sun({.x = 0, .y = 1, .z = 0}, 2)};
+        effect_volume_shade shade{.view = looking({}, {4, 40}, drawn.width, drawn.height), .lamp = 0U, .bias = 0};
+        shade.view.camera.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 0, -1, 0}, {0, 1, 0, 0}, {0, 20, -5.5F, 1}}};
+        auto scene = scene_of(looking({}, {2, 2}, side, side), volumes, lamps);
+        scene.shades = &shade;
+        scene.shade_count = 1U;
         const auto blind =
             stage.plane(drawn, [](std::uint32_t column, std::uint32_t) static -> std::array<float, 4> { return {column < drawn.width / 2 ? 1 : std::numeric_limits<float>::infinity(), 0, 0, 0}; });
         const auto light = stage.picture(effect_volume_plan, scene, effect_volume_role_light, {{.role = effect_volume_role_shade, .object = blind}});
@@ -266,6 +267,33 @@ TEST_CASE("A blind over the fog takes the sun out of what lies below it and leav
             CAPTURE(at, index);
             const auto expected = bank_seen(5, 19 + (2 * (static_cast<double>(at / side) + 0.5) / side), 2, index);
             CHECK_THAT(double{light[at].at(index)}, WithinRel(at % side < side / 2 ? 0 : expected.light, 1e-3));
+        });
+    }
+}
+
+TEST_CASE("Bars across the sun cut shafts that every pixel sees alike, in steps longer than a bar", "[gpu][volumes]") {
+    @autoreleasepool {
+        constexpr auto bars = 8U;
+        constexpr test::metal::Picture_size drawn{.width = 4U, .height = 8U * bars};
+        const test::metal::Operation_stage stage{side, side};
+        const std::array volumes{filled(bank_corner, bank_size, fog)};
+        const std::array lamps{sun({.x = 0, .y = 1, .z = 0}, 2)};
+        const light_mask window{.picture = {.handle = 1U}, .center = {.x = 0, .y = 10, .z = -5.5F}, .repeats = 0U, .across = {.x = 20, .y = 0, .z = 0}, .up = {.x = 0, .y = 0, .z = 2.5F}};
+        auto scene = scene_of(looking({}, {2, 2}, side, side), volumes, lamps);
+        scene.view.march.samples = 5U;
+        scene.masks = &window;
+        scene.mask_count = 1U;
+        const auto barred = stage.plane(drawn, [](std::uint32_t, std::uint32_t row) static -> std::array<float, 4> {
+            const auto passed = row * bars / drawn.height % 2U == 0U ? 1.0F : 0.0F;
+            return {passed, passed, passed, 1};
+        });
+        const auto light = stage.picture(effect_volume_plan, scene, effect_volume_role_light, {{.role = effect_volume_role_lamp, .object = barred}});
+        std::ranges::for_each(std::views::cartesian_product(std::views::indices(light.size()), std::views::indices(3UZ)), [&](const auto& place) {
+            const auto [at, index] = place;
+            CAPTURE(at, index);
+            const auto seen = [&](std::uint32_t edge) { return bank_seen(5.0 * edge / bars, 19 + (2 * (static_cast<double>(at / side) + 0.5) / side), 2, index).light; };
+            const auto expected = std::ranges::fold_left(std::views::indices(bars / 2U), 0.0, [&](double held, std::uint32_t bar) { return held + seen((2U * bar) + 1U) - seen(2U * bar); });
+            CHECK_THAT(double{light[at].at(index)}, WithinRel(expected, 0.05));
         });
     }
 }
@@ -335,6 +363,36 @@ TEST_CASE("A flame gives the light its fuel gives, alone or in haze, and lights 
     }
 }
 
+TEST_CASE("Candles smaller than a pixel keep the light they give up close, one or a whole bank", "[gpu][volumes]") {
+    @autoreleasepool {
+        const auto candles = GENERATE(1U, 24U);
+        CAPTURE(candles);
+        const auto given = [&](std::uint32_t count, float window, std::uint32_t pixels) {
+            const auto bank = std::views::indices(count) | std::views::transform([](std::uint32_t index) static {
+                effect_volume candle{};
+                candle.form = effect_volume_form_flame;
+                candle.place.origin = {.x = (0.08F * static_cast<float>(index % 6U)) - 0.2F, .y = 0.05F * static_cast<float>(index / 6U), .z = -0.09F * static_cast<float>(index / 6U)};
+                candle.flame = still_flame();
+                candle.flame.seed.seed = static_cast<std::int32_t>(index);
+                candle.fire.bands[0] = {.center = 0.555F, .spread = 0.005F, .energy = 1000};
+                candle.fire.hottest = 2000;
+                candle.fire.brightness = 1;
+                return candle;
+            }) | std::ranges::to<std::vector>();
+            auto scene = scene_of(looking({.x = 0, .y = 0.1F, .z = 1}, {window, window}, pixels, pixels), bank, {});
+            scene.view.march.samples = 64;
+            scene.view.cells = 32;
+            const auto light = test::metal::Operation_stage{pixels, pixels}.picture(effect_volume_plan, scene, effect_volume_role_light);
+            const auto area = std::pow(double{window} / pixels, 2.0);
+            return std::ranges::fold_left(light, 0.0, [&](double held, const std::array<float, 4>& texel) { return held + (area * double{texel[1]}); });
+        };
+        const auto near = given(1U, 0.6F, 512U);
+        REQUIRE(near > 0.0);
+        CHECK_THAT(given(candles, 0.6F, 8U), WithinRel(candles * near, 0.05));
+        CHECK_THAT(given(candles, 0.8F, 64U), WithinRel(candles * near, 0.05));
+    }
+}
+
 TEST_CASE("A sheet of smoke keeps its matter in any number of steps, and gathers it where it turns edge-on", "[gpu][volumes]") {
     @autoreleasepool {
         constexpr std::uint32_t pixels = 64U;
@@ -377,7 +435,7 @@ TEST_CASE("Froxels average over the frames of a stream and start anew at a cut",
         const auto drawn = [&](float irradiance) {
             const std::array lamps{sun({.x = 0, .y = 1, .z = 0}, irradiance)};
             auto scene = scene_of(looking({}, {2, 2}, side, side), volumes, lamps);
-            scene.view.reach = 10;
+            scene.view.froxels.reach = 10;
             scene.view.pixels = side;
             scene.accumulation = {
                 .interval = 1,
@@ -408,7 +466,7 @@ TEST_CASE("Froxels average over the frames of a stream and start anew at a cut",
 TEST_CASE("A lamp that names a picture nobody gave is refused by its row", "[volumes]") {
     const std::array volumes{filled(bank_corner, bank_size, fog)};
     std::array lamps{sun({.x = 0, .y = 1, .z = 0}, 2), sun({.x = 0, .y = 1, .z = 0}, 2)};
-    lamps[1].picture = 3;
+    lamps[1].picture.handle = 3;
     const auto scene = scene_of(looking({}, {2, 2}, side, side), volumes, lamps);
     const scheduling_request request{.width = side, .height = side};
     scheduling_refusal refusal{};

@@ -2,8 +2,8 @@
 
 #include "fire.h"
 #include "froxels.h"
-#include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/light/media.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -17,7 +17,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { volume_stored_grids = effect_volume_most_grids + effect_volume_most, volume_levels = 4U, volume_level_cells = 8U };
+enum { volume_most_crossed = effect_volume_most_filled + 8, volume_stored_grids = effect_volume_most_grids + effect_volume_most_filled, volume_levels = 4U, volume_level_cells = 8U };
 
 #ifdef __METAL_VERSION__
 constexpr constant float3 flame_foot(0.5F, 0.0F, 0.5F);
@@ -54,8 +54,20 @@ struct Volume_box {
 
     auto point(const float3 share) const -> float3 { return float3(corner) + share.x * edge(0U) + share.y * edge(1U) + share.z * edge(2U); }
 
-    auto crossed(const Ray sight) const -> shading::Ray_interval { return shading::box_interval(share(sight.origin), along(sight.direction), float3(0.0F), float3(1.0F)); }
+    auto block(const float3 cells) const -> float3 { return float3(metal::length(edge(0U)), metal::length(edge(1U)), metal::length(edge(2U))) / cells; }
+
+    auto middle(const float3 cell, const float3 cells) const -> float3 { return point((cell + 0.5F) / cells); }
+
+    auto crossed(const Ray sight, const float margin = 0.0F) const -> shading::Ray_interval {
+        const float3 beside = margin * float3(metal::length(float3(axes[0])), metal::length(float3(axes[1])), metal::length(float3(axes[2])));
+        return shading::box_interval(share(sight.origin), along(sight.direction), -beside, 1.0F + beside);
+    }
 #endif
+};
+
+struct Volume_places {
+    uint32_t cells MEANING("Place of its cells of light among those of the volumes that are filled, counted from 1. 0 for a flame");
+    uint32_t fire MEANING("Place of its fire among those measured, counted from 1. Flames that differ by place and seed alone share one. 0 for matter that does not burn");
 };
 
 struct Volume_matter {
@@ -68,16 +80,20 @@ struct Volume_matter {
     packed_float3 scattering;
     packed_float3 emission;
     metal_phase_parameters phase;
-    uint32_t level;
-    uint32_t reserved;
+    Volume_places places;
     effect_volume stated;
+#ifdef __METAL_VERSION__
+    auto flaming() const -> bool { return stated.form == effect_volume_form_flame; }
+
+    auto noise() const -> uint { return stated.variation > 0.0F ? uint(effect_volume_most_grids) + places.cells : 0U; }
+#endif
 };
 
 struct Volume_emitter {
     packed_float3 power;
-    float spread;
+    float spread MEANING("Mean square of its distance from the middle");
     packed_float3 center;
-    float reserved;
+    float rise MEANING("Mean square of that distance along the second axis of its box");
 };
 
 struct Volume_fire {
@@ -87,9 +103,10 @@ struct Volume_fire {
 
 struct Volume_frame {
     effect_volume_view view;
-    effect_froxels froxels;
     uint32_t volumes;
     uint32_t lamps;
+    uint32_t masks;
+    uint32_t shades;
     uint32_t distant;
     uint32_t burning;
     packed_float3 sun;
@@ -112,39 +129,56 @@ static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && si
 // --- [SIGHT]
 
 struct Volume_spans {
-    struct Stretch {
-        float last;
-        float share;
-    };
-
-    metal::array<shading::Ray_interval, effect_volume_most> held;
+    metal::array<shading::Ray_interval, volume_most_crossed> held;
+    metal::array<uint, volume_most_crossed> rows;
     uint count;
+
+    static constexpr constant float focus = 0.0F;
+
+    [[gnu::always_inline]] auto joined(const uint row, const shading::Ray_interval span) const -> Volume_spans {
+        const auto longer = [&] {
+            Volume_spans next = *this;
+            next.held[count] = span;
+            next.rows[count] = row;
+            next.count = count + 1U;
+            return next;
+        };
+        return span.length() > 0.0F && count < uint(volume_most_crossed) ? longer() : *this;
+    }
 
     template <typename Step, typename State>
     auto over(const State start, const Step step) const -> State {
-        return fold(Steps<effect_volume_most>(count), start, [&](const uint index, const State state) { return held[index].last > held[index].first ? step(held[index], state) : state; });
+        return fold(Steps<volume_most_crossed>(count), start, [&](const uint index, const State state) { return step(held[index], state); });
     }
 
-    auto entered(const float place) const -> float {
-        return over(float(INFINITY), [&](const shading::Ray_interval span, const float nearest) { return place < span.last ? metal::min(nearest, metal::max(span.first, place)) : nearest; });
+    auto length() const -> float { return float(count); }
+
+    auto reached(const float place) const -> float {
+        return over(0.0F, [&](const shading::Ray_interval span, const float before) { return before + metal::saturate((place - span.first) / span.length()); });
     }
 
-    auto stretch(const float place) const -> Stretch {
-        return over(Stretch{INFINITY, 0.0F}, [&](const shading::Ray_interval span, const Stretch before) {
-            const bool inside = span.first <= place && place < span.last;
-            const float edge = inside ? span.last : span.first > place ? span.first : INFINITY;
-            return Stretch{metal::min(before.last, edge), before.share + (inside ? 1.0F / metal::max(span.length(), FLT_MIN) : 0.0F)};
+    auto at(const float shared) const -> float {
+        struct Between {
+            float2 below;
+            float2 above;
+        };
+
+        const Between around = over(Between{float2(-INFINITY, 0.0F), float2(INFINITY, 0.0F)}, [&](const shading::Ray_interval span, const Between before) {
+            return unrolled<0, 2>(before, [&](const int end, const Between held) {
+                const float edge = end == 0 ? span.first : span.last;
+                const float2 met(edge, reached(edge));
+                const bool passed = met.y <= shared;
+                return Between{passed && edge > held.below.x ? met : held.below, !passed && edge < held.above.x ? met : held.above};
+            });
         });
+        const float2 step = around.above - around.below;
+        return metal::isfinite(around.above.x) ? metal::fma((shared - around.below.y) / step.y, step.x, around.below.x) : around.below.x;
     }
 
-    auto crossed() const -> float {
-        return over(0.0F, [](const shading::Ray_interval, const float before) { return before + 1.0F; });
-    }
-
-    auto within(const float from, const float to) const -> Volume_spans {
-        Volume_spans clipped = *this;
-        each(Steps<effect_volume_most>(count), [&](const uint index) { clipped.held[index] = {metal::max(held[index].first, from), metal::min(held[index].last, to)}; });
-        return clipped;
+    [[gnu::always_inline]] auto within(const float from, const float to) const -> Volume_spans {
+        return fold(Steps<volume_most_crossed>(count), Volume_spans{}, [&](const uint index, const Volume_spans clipped) __attribute__((always_inline)) {
+            return clipped.joined(rows[index], {metal::max(held[index].first, from), metal::min(held[index].last, to)});
+        });
     }
 };
 
@@ -190,13 +224,14 @@ Grid_reads(const thread Grids&) -> Grid_reads<Grids>;
 
 struct Mixed_phase {
     const device Volume_matter* matter;
-    metal::array<float, effect_volume_most> shares;
+    metal::array<uint, volume_most_crossed> rows;
+    metal::array<float, volume_most_crossed> shares;
     uint count;
 
     template <typename Value>
     auto mean(const Value value) const -> float {
-        return fold(Steps<effect_volume_most>(count), 0.0F, [&](const uint index, const float held) {
-            return shares[index] > 0.0F ? held + shares[index] * value(metal_phase_parameters(matter[index].phase)) : held;
+        return fold(Steps<volume_most_crossed>(count), 0.0F, [&](const uint index, const float held) {
+            return shares[index] > 0.0F ? held + shares[index] * value(metal_phase_parameters(matter[rows[index]].phase)) : held;
         });
     }
 
@@ -212,7 +247,7 @@ struct Mixed_phase {
 struct Volume_mixture {
     shading::Medium<> medium;
     Mixed_phase phase;
-    uint densest;
+    uint densest MEANING("Row of the filled volume that scatters most there, counted from 1. 0 for none");
 };
 
 template <typename Read>
@@ -223,6 +258,12 @@ struct Volumes {
     float2 footprint;
     float3 up;
     Read read;
+
+    // --- [FOOTPRINT]
+
+    auto pixel(const float place) const -> float { return metal::fma(footprint.y, place, footprint.x); }
+
+    auto speck(const uint index, const float place) const -> float { return matter[index].flaming() ? metal::smoothstep(0.25F, 0.75F, pixel(place) / matter[index].stated.flame.width) : 0.0F; }
 
     // --- [FIELDS]
 
@@ -244,17 +285,18 @@ struct Volumes {
     auto folded(const device Volume_matter& held, const Ray sight, const float first, const float width, const bool fine) const -> float {
         const float3 from = held.box.share(sight.origin + sight.direction * first);
         const float3 to = held.box.share(sight.origin + sight.direction * (first + width));
-        const float3 cell = 1.0F / read.cells(held.level);
+        const uint noise = held.noise();
+        const float3 cell = 1.0F / read.cells(noise);
         const float3 middle = 0.5F * (from + to);
         const float3 rise = unrolled<0, 3>(float3(0.0F), [&](const int axis, float3 before) {
             const float3 step = metal::select(float3(0.0F), cell, int3(0, 1, 2) == axis);
-            before[axis] = (read(held.level, middle + step).x - read(held.level, middle - step).x) / (2.0F * cell[axis] * held.stated.size[axis]);
+            before[axis] = (read(noise, middle + step).x - read(noise, middle - step).x) / (2.0F * cell[axis] * held.stated.size[axis]);
             return before;
         });
-        const auto level = [&](const float3 share) { return fine ? read.smooth(held.level, share) : read(held.level, share).x; };
+        const auto level = [&](const float3 share) { return fine ? read.smooth(noise, share) : read(noise, share).x; };
         const float2 ends(level(from), level(to));
         const float stated = 0.5F * held.stated.sheet;
-        const float drawn = metal::max(stated, 0.5F * metal::fma(footprint.y, first + width, footprint.x));
+        const float drawn = metal::max(stated, 0.5F * pixel(first + width));
         const float reach = metal::max(metal::length(rise) * drawn, FLT_EPSILON);
         const Steps<effect_volume_most_layers> layers(metal::max(held.stated.layers, 1U));
         return stated / drawn * fold(layers, 0.0F, [&](const uint layer, const float before) {
@@ -275,10 +317,10 @@ struct Volumes {
             const float risen = own.falloff > 0.0F ? metal::exp(-own.falloff * height) : 1.0F;
             const float stored = own.density.picture.slot != 0U ? metal::max(value(held.density, own.density, point), 0.0F) : 1.0F;
             const auto swung = [&] {
-                const float level = own.sheet > 0.0F ? folded(held, sight, first, width, fine) : read(held.level, share).x;
+                const float level = own.sheet > 0.0F ? folded(held, sight, first, width, fine) : read(held.noise(), share).x;
                 return modulated(level, own.variation * (own.calm > 0.0F ? metal::smoothstep(0.0F, own.calm, height) : 1.0F));
             };
-            return own.amount * faded * risen * stored * (held.level != 0U ? swung() : 1.0F);
+            return own.amount * faded * risen * stored * (own.variation > 0.0F ? swung() : 1.0F);
         };
         return edge >= 0.0F ? filled() : 0.0F;
     }
@@ -303,17 +345,18 @@ struct Volumes {
         const device Volume_matter& held = matter[index];
         const effect_flame flame = held.stated.flame;
         const auto standing = [&](const float place) { return (held.box.share(sight.origin + sight.direction * place) - flame_foot) * float3(held.stated.size); };
-        return burning_sheet(flame, standing(first), standing(first + width), metal::fma(footprint.y, first + width, footprint.x), held.stated.air);
+        return burning_sheet(flame, standing(first), standing(first + width), pixel(first + width), held.stated.air);
     }
 
     auto between(const uint index, const Ray sight, const float first, const float width, const float place) const -> shading::Medium<> {
         const device Volume_matter& held = matter[index];
         const float3 point = sight.origin + sight.direction * place;
-        const Fire_glow fire{glow, index * uint(effect_fire_rows), held.stated.fire.hottest};
+        const Fire_glow fire{glow, (held.places.fire - 1U) * uint(effect_fire_rows), held.stated.fire.hottest};
         const auto flaming = [&] {
             const Burning_sheet sheet = burned(index, sight, first, width);
             const auto medium = stained(held, point);
-            return with<&shading::Medium<>::emission>(medium * sheet.soot, sheet.soot * fire.soot(sheet.temperatures) + sheet.burning * fire.reaction());
+            const float drawn = 1.0F - speck(index, first);
+            return with<&shading::Medium<>::emission>(medium * (drawn * sheet.soot), drawn * (sheet.soot * fire.soot(sheet.temperatures) + sheet.burning * fire.reaction()));
         };
         const auto filled = [&] {
             const float level = density(held, sight, first, width, place, true);
@@ -323,37 +366,44 @@ struct Volumes {
             const auto medium = level > 0.0F ? stained(held, point) * level : shading::Medium<>{};
             return with<&shading::Medium<>::emission>(medium, medium.emission + glowing + reacting);
         };
-        return held.stated.form == effect_volume_form_flame ? flaming() : filled();
+        return held.flaming() ? flaming() : filled();
     }
 
-    auto mixed(const Volume_spans spans, const Ray sight, const float first, const float width, const float place) const -> Volume_mixture {
+    [[gnu::always_inline]] auto mixed(const thread Volume_spans& spans, const Ray sight, const float first, const float width, const float draw) const -> Volume_mixture {
         struct Summed {
-            Volume_mixture mixture;
+            shading::Medium<> medium;
+            metal::array<float, volume_most_crossed> scattered;
             float strongest;
+            uint densest;
         };
 
-        const Summed summed = fold(Steps<effect_volume_most>(count), Summed{{{}, {matter, {}, count}, 0U}, 0.0F}, [&](const uint index, Summed held) {
-            const auto [near, far] = spans.held[index];
+        const Summed summed = fold(Steps<volume_most_crossed>(spans.count), Summed{}, [&](const uint index, Summed held) __attribute__((always_inline)) {
+            const uint row = spans.rows[index];
+            const float near = metal::max(first, spans.held[index].first);
+            const float inside = metal::min(first + width, spans.held[index].last) - near;
             const auto added = [&] {
-                const shading::Medium<> own = between(index, sight, first, width, place);
+                const shading::Medium<> own = between(row, sight, near, inside, metal::fma(inside, draw, near)) * (inside / width);
                 const float scattered = shading::channel_mean(own.scattering);
-                held.mixture.medium = held.mixture.medium + own;
-                held.mixture.phase.shares[index] = scattered;
-                held.mixture.densest = scattered > held.strongest ? index : held.mixture.densest;
-                held.strongest = metal::max(held.strongest, scattered);
+                const bool denser = scattered > held.strongest && !matter[row].flaming();
+                held.medium = held.medium + own;
+                held.scattered[index] = scattered;
+                held.densest = denser ? row + 1U : held.densest;
+                held.strongest = denser ? scattered : held.strongest;
                 return held;
             };
-            return place >= near && place <= far ? added() : held;
+            return inside > 0.0F ? added() : held;
         });
-        const float whole = shading::channel_mean(summed.mixture.medium.scattering);
-        Volume_mixture mixture = summed.mixture;
-        each(Steps<effect_volume_most>(count), [&](const uint index) { mixture.phase.shares[index] = safe_div(mixture.phase.shares[index], whole); });
+        const float whole = shading::channel_mean(summed.medium.scattering);
+        Volume_mixture mixture{summed.medium, {matter, spans.rows, summed.scattered, spans.count}, summed.densest};
+        each(Steps<volume_most_crossed>(spans.count), [&](const uint index) { mixture.phase.shares[index] = safe_div(mixture.phase.shares[index], whole); });
         return mixture;
     }
 
-    auto standing(const float3 point) const -> Volume_mixture {
+    [[gnu::always_inline]] auto standing(const float3 point) const -> Volume_mixture {
+        constexpr float brief = 1.0e-4F;
         const Ray here{point, float3(0.0F, 0.0F, 1.0F)};
-        return mixed(spans(here, INFINITY), here, 0.0F, 0.0F, 0.0F);
+        const Volume_spans around = spans(here, INFINITY);
+        return mixed(around, here, 0.0F, brief, 0.5F);
     }
 
     auto slowest() const -> float {
@@ -366,13 +416,13 @@ struct Volumes {
 
     // --- [RAYS]
 
-    auto spans(const Ray sight, const float farthest) const -> Volume_spans {
-        Volume_spans held{{}, count};
-        each(Steps<effect_volume_most>(count), [&](const uint index) {
-            const auto [first, last] = matter[index].box.crossed(sight);
-            held.held[index] = {first, metal::min(last, farthest)};
+    [[gnu::always_inline]] auto spans(const Ray sight, const float farthest) const -> Volume_spans {
+        return fold(Steps<effect_volume_most>(count), Volume_spans{}, [&](const uint index, const Volume_spans held) __attribute__((always_inline)) {
+            const device Volume_matter& own = matter[index];
+            const float away = metal::distance(own.box.point(float3(0.5F)), sight.origin);
+            const auto [first, last] = own.box.crossed(sight, own.flaming() ? pixel(away) : 0.0F);
+            return speck(index, away) < 1.0F ? held.joined(index, {first, metal::min(last, farthest)}) : held;
         });
-        return held;
     }
 
     auto depth(const float3 point, const float3 toward, const float distance, const uint samples, const float growth, const float offset) const -> float3 {
@@ -383,7 +433,7 @@ struct Volumes {
                 const device Volume_matter& own = matter[index];
                 const float3 at = point + toward * place;
                 const float from = metal::fma(-offset, width, place);
-                const float level = own.stated.form == effect_volume_form_flame ? burned(index, sight, from, width).soot : density(own, sight, from, width, place, false);
+                const float level = own.flaming() ? burned(index, sight, from, width).soot : density(own, sight, from, width, place, false);
                 return level > 0.0F ? stained(own, at) * level : shading::Medium<>{};
             };
             return held + shading::optical_depth(shading::Ray_path{{first, metal::min(last, distance)}}, Steps<effect_volume_most_shadow_samples>(samples), growth, offset, media);
@@ -393,40 +443,5 @@ struct Volumes {
 
 template <typename Read>
 Volumes(const device Volume_matter*, uint, metal_table_texture, float2, float3, Read) -> Volumes<Read>;
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <uint Most, typename Mixture, typename Source>
-[[gnu::always_inline]] static inline auto marched_through(
-    const shading::Traversal<> held, const Volume_spans spans, const uint samples, const metal_march_parameters march, const float2 draws, const Mixture mixture, const Source source)
-    -> shading::Traversal<> {
-    struct Walk {
-        shading::Traversal<> held;
-        float place;
-        float travelled;
-    };
-
-    constexpr float resolved = 1.0e-5F;
-    const float crossed = spans.crossed();
-    const auto stepped = [&](const uint index, const Walk at, const float first) {
-        const auto stretch = spans.stretch(first);
-        const float wanted = crossed * shading::step_edge(metal::min(float(index + 1U) / float(samples), 1.0F), march.growth);
-        const float last = metal::min(first + metal::max(wanted - at.travelled, resolved * crossed) / stretch.share, stretch.last);
-        const auto taken = [&] {
-            const float width = last - first;
-            const float place = metal::fma(width, draws.x, first);
-            const Volume_mixture here = mixture(first, width, place);
-            const auto lit = [&](const auto, const auto segment) { return source(here, segment); };
-            return Walk{at.held.through(here.medium, first, place, width, golden_sequence(index, draws.y), lit), last, at.travelled + width * stretch.share};
-        };
-        return last > first ? taken() : at;
-    };
-    const auto advanced = [&](const uint index, const Walk at) {
-        const float first = spans.entered(at.place);
-        return metal::isfinite(first) ? stepped(index, at, first) : Walk{at.held, at.place, crossed};
-    };
-    const auto continuing = [&, open = shading::unfinished(march.cutoff)](const Walk at) { return at.travelled < (1.0F - resolved) * crossed && open(at.held); };
-    return fold(Steps<Most>(crossed > 0.0F ? samples + 2U * spans.count : 0U), Walk{held, 0.0F, 0.0F}, advanced, continuing).held;
-}
 
 #endif

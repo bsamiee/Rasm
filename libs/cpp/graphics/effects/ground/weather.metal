@@ -1,10 +1,10 @@
 #include "graphics/effects/scene.h"
-#include "graphics/effects/volumes/shade.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/sheets.h"
 #include "graphics/shading/textures.h"
+#include "graphics/shading/visibility.h"
 #include "weather.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -66,7 +66,7 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
         const auto sheltered = [&] {
             constexpr uint taps = 4U;
             constexpr float farthest = 20.0F;
-            const Depth_shade above{frame.shelter, shelter, 0.02F};
+            const shading::Depth_shade above{frame.shelter, shelter, 0.02F};
             const shading_camera_depth coding = frame.shelter.depth;
             const Projected below = camera_pixel(frame.shelter, float4(point, 1.0F));
             const float2 place = below.point / extent_of(frame.shelter.camera.lens);

@@ -12,14 +12,14 @@
             "hottest": 2400.0,
             "brightness": 1.0
         },
-        "wax": { "base": "gas", "source": "https://www.sciencedirect.com/science/article/abs/pii/S0894177716303053", "synonyms": ["candle", "paraffin"], "hottest": 2400.0 },
+        "wax": { "base": "gas", "source": "https://www.sciencedirect.com/science/article/abs/pii/S0894177716303053", "synonyms": ["candle", "paraffin"] },
         "wood": {
             "base": "gas",
             "bands": [
-                { "center": 0.431, "spread": 0.004, "energy": 700.0 },
-                { "center": 0.516, "spread": 0.008, "energy": 400.0 },
-                { "center": 0.589, "spread": 0.001, "energy": 1500.0 },
-                { "center": 0.42, "spread": 0.07, "energy": 2500.0 }
+                { "center": 0.431, "spread": 0.004, "energy": 200.0 },
+                { "center": 0.516, "spread": 0.008, "energy": 100.0 },
+                { "center": 0.589, "spread": 0.001, "energy": 150.0 },
+                { "center": 0.42, "spread": 0.07, "energy": 800.0 }
             ],
             "hottest": 2000.0
         },
@@ -28,76 +28,45 @@
             "synonyms": ["methanol", "ethanol", "spirit lamp"],
             "bands": [
                 { "center": 0.431, "spread": 0.004, "energy": 150.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 },
                 { "center": 0.42, "spread": 0.06, "energy": 1800.0 }
             ],
             "hottest": 2300.0
         },
-        "hydrogen": {
-            "base": "alcohol",
-            "bands": [
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 },
-                { "center": 0.45, "spread": 0.06, "energy": 250.0 }
-            ],
-            "hottest": 2500.0
-        },
-        "sodium": {
-            "base": "gas",
-            "source": "https://en.wikipedia.org/wiki/Pyrotechnic_colorant",
-            "synonyms": ["yellow", "salt"],
-            "bands": [
-                { "center": 0.589, "spread": 0.001, "energy": 40000.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 }
-            ],
-            "hottest": 2600.0
-        },
+        "hydrogen": { "base": "alcohol", "bands": [{ "center": 0.45, "spread": 0.06, "energy": 250.0 }], "hottest": 2500.0 },
+        "sodium": { "base": "gas", "source": "https://en.wikipedia.org/wiki/Pyrotechnic_colorant", "synonyms": ["yellow", "salt"], "bands": [{ "center": 0.589, "spread": 0.001, "energy": 40000.0 }], "hottest": 2600.0 },
         "calcium": {
             "base": "sodium",
-            "source": "https://en.wikipedia.org/wiki/Pyrotechnic_colorant",
             "synonyms": ["orange"],
             "bands": [
                 { "center": 0.595, "spread": 0.003, "energy": 18000.0 },
                 { "center": 0.6055, "spread": 0.002, "energy": 14000.0 },
-                { "center": 0.622, "spread": 0.004, "energy": 9000.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 }
+                { "center": 0.622, "spread": 0.004, "energy": 9000.0 }
             ]
         },
         "strontium": {
             "base": "sodium",
-            "source": "https://en.wikipedia.org/wiki/Pyrotechnic_colorant",
             "synonyms": ["red", "flare"],
             "bands": [
                 { "center": 0.6065, "spread": 0.005, "energy": 9000.0 },
                 { "center": 0.631, "spread": 0.004, "energy": 22000.0 },
-                { "center": 0.643, "spread": 0.003, "energy": 18000.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 }
+                { "center": 0.643, "spread": 0.003, "energy": 18000.0 }
             ]
         },
         "barium": {
             "base": "sodium",
-            "source": "https://en.wikipedia.org/wiki/Pyrotechnic_colorant",
             "synonyms": ["green"],
             "bands": [
                 { "center": 0.513, "spread": 0.002, "energy": 12000.0 },
                 { "center": 0.526, "spread": 0.002, "energy": 14000.0 },
-                { "center": 0.5315, "spread": 0.002, "energy": 9000.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 }
+                { "center": 0.5315, "spread": 0.002, "energy": 9000.0 }
             ]
         },
         "copper": {
             "base": "sodium",
-            "source": "https://en.wikipedia.org/wiki/Pyrotechnic_colorant",
             "synonyms": ["blue"],
             "bands": [
                 { "center": 0.43, "spread": 0.014, "energy": 16000.0 },
-                { "center": 0.488, "spread": 0.012, "energy": 9000.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 },
-                { "center": 0.55, "spread": 0.01, "energy": 0.0 }
+                { "center": 0.488, "spread": 0.012, "energy": 9000.0 }
             ]
         }
     },
@@ -116,14 +85,14 @@
             "turbulence": 0.03,
             "sway": 0.02,
             "sheet": 0.2,
-            "soot": 0.003,
+            "soot": 0.0105,
             "clear": 0.22,
-            "burning": 4.0,
-            "temperature": 2100.0,
+            "burning": 1.9,
+            "temperature": 2000.0,
             "cooling": 0.12,
             "source": "https://www.sciencedirect.com/science/article/abs/pii/S0894177716303053"
         },
-        "lighter": { "base": "candle", "width": 0.007, "height": 0.028, "root": 0.08, "turbulence": 0.06, "soot": 0.002, "clear": 0.3, "burning": 6.0 },
+        "lighter": { "base": "candle", "width": 0.007, "height": 0.028, "root": 0.08, "turbulence": 0.06, "soot": 0.012, "clear": 0.3, "burning": 3.5 },
         "gas_jet": { "base": "candle", "synonyms": ["burner", "stove"], "width": 0.006, "height": 0.03, "root": 0.05, "turbulence": 0.08, "sheet": 0.12, "soot": 0.0, "clear": 1.0, "burning": 14.0, "temperature": 2200.0, "cooling": 0.0 },
         "torch": {
             "base": "candle",
@@ -137,7 +106,7 @@
             "sheet": 0.18,
             "soot": 0.0025,
             "clear": 0.08,
-            "burning": 0.6,
+            "burning": 0.16,
             "temperature": 1850.0,
             "cooling": 0.25
         },
