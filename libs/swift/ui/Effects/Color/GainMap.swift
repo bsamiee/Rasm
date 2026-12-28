@@ -46,8 +46,7 @@ internal import simd
     private var fault: RenderingError? {
         let isFinite = [minimumLogGain, maximumLogGain, gamma, standardOffset, hdrOffset].allSatisfy(\.isFinite)
         let isOrdered = (0..<3).allSatisfy { lane in
-            minimumLogGain[lane] >= -126 && maximumLogGain[lane] <= 126 && minimumLogGain[lane] <= maximumLogGain[lane] && gamma[lane] > 0 && (1 / gamma[lane]).isFinite && standardOffset[lane] >= 0
-                && hdrOffset[lane] >= 0
+            minimumLogGain[lane] >= -126 && maximumLogGain[lane] <= 126 && minimumLogGain[lane] <= maximumLogGain[lane] && gamma[lane] > 0 && (1 / gamma[lane]).isFinite
         }
         return switch (isFinite && isOrdered, headroom.lowerBound >= 1 && headroom.upperBound.isFinite && headroom.lowerBound < headroom.upperBound) {
         case (false, _): .unmet(.gainRange)
@@ -82,7 +81,8 @@ internal import simd
 
     public func encodeGain(standard: any MTLTexture, hdr: any MTLTexture, in gamut: Gamut = .sRGB, to gain: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) {
         try refuseFault()
-        try graph.encode(record(in: gamut).plan(of: standard, with: hdr, into: gain))
+        let (base, alternate) = isHDRBase ? (hdr, standard) : (standard, hdr)
+        try graph.encode(record(in: gamut).plan(of: base, with: alternate, into: gain))
     }
 
     private func refuseFault() throws(RenderingError) {

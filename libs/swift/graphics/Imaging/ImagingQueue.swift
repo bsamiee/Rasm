@@ -279,7 +279,7 @@ private func metalFormat(_ stated: MTLPixelFormat?, for fourCC: OSType, plane: I
     }
 }
 
-private func metalFormat(for fourCC: OSType, plane: Int) -> MTLPixelFormat? {
+func metalFormat(for fourCC: OSType, plane: Int) -> MTLPixelFormat? {
     switch (fourCC, plane) {
     case (kCVPixelFormatType_32BGRA, 0): .bgra8Unorm
     case (kCVPixelFormatType_ARGB2101010LEPacked, 0): .bgr10a2Unorm
