@@ -472,7 +472,7 @@ template <typename Finish>
     const float astray = metal::length(float3(metal::sqrt(1.0F - alignment), metal::sin(metal::abs(orientation) + 0.5F * crossing), 0.2F * curvature_spread * sides.x));
     const float one = varied(length_spread) * varied(metal::max(width_spread, depth_spread)) - places;
     const float unseen = (1.0F - held) * (1.0F - frequency_clamp(guide.footprint()[0].value / sides.y));
-    const Shot_noise number = shot_noise(guide, sides, covering, one * safe_div(unseen, left.value * left.value), branch(seed, 2U), astray);
+    const Shot_noise number = shot_noise(guide, sides, one / covering * safe_div(unseen, left.value * left.value), branch(seed, 2U), astray);
     const float2 strayed = heading + number.aside * metal::sqrt(0.5F * (1.0F - metal::length_squared(heading)));
     const float2 turned = strayed / metal::max(metal::length(strayed), 1.0F);
     const float aspect = depth / width;

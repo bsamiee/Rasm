@@ -63,11 +63,13 @@ inline auto material_foxing::operator()(const Surface_state held) const -> Surfa
             const bool grown = mark.draw.y < clustering.accepted(at.shifted(float3(local * -mark.radius, 0.0F)).widened(0.0F), 2.0F * mark.radius, crowds);
             return grown ? sum + doses * float2(rust, cloud * metal::mix(cloud, 1.0F, softest)) : sum;
         };
+        const float ceiling = clustering.ceiling();
+        const float kept = clustering.crowd(at, crowds).content.value / ceiling;
+        const Boolean_model law{.size = size, .least = least, .spacing = spacing * metal::rsqrt(ceiling), .stray = raggedness, .kept = kept};
         const auto thinned = [&](const float2 sum, const float2 drawn, const Boolean_level level) {
-            const float2 mean = level.share * float2(2.0F * rusted - edge / (1.0F - edge), (2.0F + softest) / 6.0F) * (clustering.crowd(at, crowds).content.value / clustering.ceiling());
+            const float2 mean = level.share * float2(2.0F * rusted - edge / (1.0F - edge), (2.0F + softest) / 6.0F) * law.kept;
             return sum + metal::mix(mean, drawn, level.seen);
         };
-        const Boolean_model law{.size = size, .least = least, .spacing = spacing * metal::rsqrt(clustering.ceiling()), .stray = raggedness};
         const float2 doses = boolean_fold<2>(law, at, branch(seed, 2U), float2(0.0F), marked, thinned) * float2(rusting, browning);
         const Band_spectrum matter = Pigment::from(float3(core)).absorption * doses.x + Pigment::from(float3(halo)).absorption * doses.y;
         return redyed(held, [&](const Band_spectrum own) { return own + matter; });

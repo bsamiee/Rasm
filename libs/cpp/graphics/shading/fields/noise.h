@@ -1005,15 +1005,14 @@ static inline auto undulation(const Surface_location at, const float3 pitch, con
 
 // --- [SHOT_NOISE]
 
-MEANING("What strewn elements a pixel cannot tell apart add up to there. The place decides it, closing on its tile, and it settles to the mean as their number grows. Extent holds the sides of one, "
-        "crowd how many lie over a point, one the variance of what each adds over its mean squared, 1 where all are alike, and fan how far they stray from the first axis over their length") template <int
+MEANING("What strewn elements a pixel cannot tell apart add up to there. The place decides it, closing on its tile, and it settles to the mean as the pixel holds more of them. Extent is the sides of "
+        "one, variance that of what lies over a point over its mean squared, 1 over their number where all are alike, and fan how far they stray from the first axis over their length") template <int
         L>
 static inline auto shot_noise(const metal::vec<float, L> point,
     const metal::matrix<float, 2, L> steps,
     const metal::float2x2 sides,
     const metal::vec<float, L> extent,
-    const float crowd,
-    const float one,
+    const float variance,
     const uint seed,
     const float fan = 1.0F) -> Shot_noise {
     constexpr float most = 4.0F;
@@ -1023,9 +1022,8 @@ static inline auto shot_noise(const metal::vec<float, L> point,
     const auto right = steps[0] / extent;
     const auto down = steps[1] / extent;
     const float met = metal::dot(right, down);
-    const float number = crowd * metal::sqrt((1.0F + metal::length_squared(right)) * (1.0F + metal::length_squared(down)) - met * met);
+    const float left = metal::min(variance * metal::rsqrt((1.0F + metal::length_squared(right)) * (1.0F + metal::length_squared(down)) - met * met), most);
     const auto strayed = [&]() -> Shot_noise {
-        const float variance = metal::min(one / number, most);
         const float narrow = unrolled<1, L>(extent[0], [&](const int axis, const float least) { return metal::min(least, extent[axis]); });
         const float octave = metal::max(metal::log2(grain * noise_footprint(steps) / narrow), 0.0F);
         const float finer = metal::floor(octave);
@@ -1038,16 +1036,16 @@ static inline auto shot_noise(const metal::vec<float, L> point,
         };
         const float blend = 0.5F * metal::smoothstep(0.0F, 1.0F, octave - finer);
         const float3 strays = drawn(finer) * metal::cospi(blend) + drawn(finer + 1.0F) * metal::sinpi(blend);
-        return {lognormal(lognormal_deviation(metal::sqrt(variance)), strays.x), metal::sqrt(variance) * strays.yz, variance};
+        return {lognormal(lognormal_deviation(metal::sqrt(left)), strays.x), metal::sqrt(left) * strays.yz, left};
     };
-    return metal::min(one, number) > 0.0F ? strayed() : Shot_noise{};
+    return left > 0.0F ? strayed() : Shot_noise{};
 }
 
 MEANING("The same for strands along a guide, round one that closes the rings it turns in") static inline auto shot_noise(
-    const Strand_guide guide, const float2 extent, const float crowd, const float one, const uint seed, const float fan) -> Shot_noise {
+    const Strand_guide guide, const float2 extent, const float variance, const uint seed, const float fan) -> Shot_noise {
     const float turn = guide.closed ? math_tau * metal::exp2(metal::rint(metal::log2(metal::max(guide.across.value, extent.y)))) : 1.0F;
     const metal::float2x2 sides = guide.closed ? metal::float2x2(float2(turn, 0.0F), float2(0.0F)) : guide.tile;
-    return shot_noise(float2(guide.along.value * turn, guide.across.value), metal::transpose(guide.metric()), sides, extent, crowd, one, seed, fan);
+    return shot_noise(float2(guide.along.value * turn, guide.across.value), metal::transpose(guide.metric()), sides, extent, variance, seed, fan);
 }
 
 // --- [NOISE_FIELDS]
