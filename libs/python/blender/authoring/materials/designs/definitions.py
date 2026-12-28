@@ -110,7 +110,7 @@ def shared_definitions(listing: Callable[[], Outcome[Listing]], /) -> Generator[
         built[kind] = type(kind)(kind.__name__, (kind,), {"__module__": kind.__module__, "__annotations__": fields, "listing": staticmethod(listing)})
     offers: list[_Offer] = getattr(_registered_tree(), "offers", [])
     offer = _Offer(tuple(built.values()))
-    setattr(built[DesignTree], "offers", offers)
+    built[DesignTree].offers = offers
     if offers:
         offers[-1].held.close()
     offers.append(offer)
