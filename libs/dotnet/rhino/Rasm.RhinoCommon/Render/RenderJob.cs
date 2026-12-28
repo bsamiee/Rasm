@@ -141,14 +141,14 @@ public sealed unsafe record RenderJob {
         internal Seq<Step<RenderSettings>> Steps { get; init; }
         internal bool Closes { get; init; }
 
-        internal Fin<(CameraView Camera, Seq<RenderTile> Tiles)> Cut(RenderTiles tiles)
+        internal Fin<(CameraView Camera, Seq<PictureTile> Tiles)> Cut(PictureTiles tiles)
             => Camera.ToFin(Fault.Of(RhinoReason.Missing, nameof(CameraView))).Bind(camera => tiles.Of(camera.Pixels).Map(cut => (camera, cut)));
 
-        internal Fin<Placement> Of(RenderTile tile, Size picture, float gamma)
-            => Camera.Traverse(camera => camera.Cropped(tile.Rendered)).As().Map(cropped => new Placement(view => Placed(view).Bind(whole => whole.Cropped(tile.Rendered))) {
+        internal Fin<Placement> Of(PictureTile tile, Size picture, float gamma)
+            => Camera.Traverse(camera => camera.Cropped(tile.Drawn)).As().Map(cropped => new Placement(view => Placed(view).Bind(whole => whole.Cropped(tile.Drawn))) {
                 Camera = cropped,
-                Pixels = Some(tile.Rendered.Size),
-                Steps = [new RenderSize.Fixed(tile.Rendered.Size).Chosen, tile.Backdrop(picture, gamma)],
+                Pixels = Some(tile.Drawn.Size),
+                Steps = [new RenderSize.Fixed(tile.Drawn.Size).Chosen, Backdrop(tile, picture, gamma)],
                 Closes = true,
             });
     }
@@ -235,7 +235,7 @@ public sealed unsafe record RenderJob {
     public Option<CameraView> Camera { get; init; }
     public Option<RenderSize> Size { get; init; }
     [Range(0d, 1d)] public double Overscan { get; init; }
-    public Option<RenderTiles> Tiles { get; init; }
+    public Option<PictureTiles> Tiles { get; init; }
     public Seq<Step<RenderSettings>> Settings { get; init; }
 
     public bool Closes {
@@ -263,7 +263,7 @@ public sealed unsafe record RenderJob {
 
     public Fin<Size> Largest(Size picture)
         => Tiles.Match(Some: tiles => tiles.Of(picture).Map(static cut => cut.Fold(new Size(1, 1), static (largest, tile) =>
-                new Size(int.Max(largest.Width, tile.Rendered.Width), int.Max(largest.Height, tile.Rendered.Height)))),
+                new Size(int.Max(largest.Width, tile.Drawn.Width), int.Max(largest.Height, tile.Drawn.Height)))),
             None: Fin<Size> () => picture);
 
     private Fin<Unit> Framing => Fault.Unless(Overscan is >= 0d and <= 1d && ((Overscan is 0d && Tiles.IsNone) || Start is RenderStart.Full), RhinoReason.OutOfRange, (Start, Overscan, Tiles));
@@ -381,7 +381,7 @@ public sealed unsafe record RenderJob {
         return RenderSettingsSource.Within(doc, steps, placement.Camera.Match(Some: camera => camera.Within(doc, target, rendered), None: () => rendered));
     }
 
-    private IO<T> Joined<T>(RhinoDoc doc, Invocation invocation, Placement whole, (CameraView Camera, Seq<RenderTile> Tiles) picture,
+    private IO<T> Joined<T>(RhinoDoc doc, Invocation invocation, Placement whole, (CameraView Camera, Seq<PictureTile> Tiles) picture,
         Option<FolderPath> kept, Func<RenderedView, IO<T>> work) {
         Size size = picture.Camera.Pixels;
         return (from view in Viewed(doc, moves: true)
@@ -390,20 +390,41 @@ public sealed unsafe record RenderJob {
                     IO.lift(static () => FolderPath.From(Directory.CreateTempSubdirectory().FullName)), static scratch => IO.lift(() => Directory.Delete(scratch.To(), recursive: true))))
                 from files in picture.Tiles.Map((tile, index) => (Tile: tile, Index: index)).MapM(row => Finished(view, gamma, folder, row.Tile, row.Index).Map(path => (row.Tile, Path: path)))
                 from frames in files.MapM(static row => use(FrameFile.Open(row.Path)).Bind(frame =>
-                    IO.lift(Fault.Unless(frame.Size == row.Tile.Rendered.Size, RhinoReason.Mismatched, (row.Path, frame.Size)).Map(_ => (row.Tile, (IRenderedFrame)frame)))))
+                    IO.lift(Fault.Unless(frame.Size == row.Tile.Drawn.Size, RhinoReason.Mismatched, (row.Path, frame.Size)).Map(_ => (row.Tile, (IRenderedFrame)frame)))))
                 from joined in IO.lift(TiledFrame.Of(size, frames))
                 from previous in IO.lift(() => PreviousCamera.Traverse(earlier => whole.Placed(earlier.In(picture.Camera.Unit))).As())
                 from value in work(new RenderedView(joined, doc, picture.Camera) { Time = Time, PreviousCamera = previous, Window = whole.Window })
                 select value).Bracket();
 
-        IO<FilePath> Finished(RenderView view, float gamma, FolderPath folder, RenderTile tile, int index)
-            => from path in IO.lift(tile.File(folder, size))
+        IO<FilePath> Finished(RenderView view, float gamma, FolderPath folder, PictureTile tile, int index)
+            => from path in IO.lift(TileFile(folder, tile, size))
                from done in IO.lift(() => File.Exists(path.To()))
                from written in unless(done, IO.lift(whole.Of(tile, size, gamma)).Bind(placement =>
                    Placed(doc, invocation with { Tile = Some((index, picture.Tiles.Count)) }, view, placement, session =>
                        FilePublication.WritePath(path, target => session.Frame.Write(new FrameSave.Frame(), target), durability: Durability.Content)))).As()
                select path;
     }
+
+    // --- [TILES]
+
+    private static Fin<FilePath> TileFile(FolderPath folder, PictureTile tile, Size picture)
+        => NamePart.From($"{picture.Width}x{picture.Height} {tile.Drawn.Width}x{tile.Drawn.Height}+{tile.Drawn.X}+{tile.Drawn.Y}").Map(name => folder[name, new FrameSave.Frame().Extension]);
+
+    internal static Step<RenderSettings> Backdrop(PictureTile tile, Size picture, float gamma)
+        => Step.Write<RenderSettings>(settings => IO.lift(() => Backed(settings, tile.Drawn, picture, gamma)));
+
+    private static Fin<Unit> Backed(RenderSettings settings, Rectangle drawn, Size picture, float gamma) {
+        Color4f top = Color4f.ApplyGamma(new Color4f(settings.BackgroundColorTop), gamma);
+        Color4f bottom = Color4f.ApplyGamma(new Color4f(settings.BackgroundColorBottom), gamma);
+        return settings switch { { TransparentBackground: true } or { BackgroundStyle: BackgroundStyle.SolidColor or BackgroundStyle.Environment } => unit,
+            { BackgroundStyle: BackgroundStyle.Gradient } => ignore((settings.BackgroundColorTop, settings.BackgroundColorBottom) = (Between(drawn.Top), Between(drawn.Bottom))),
+            _ => Fault.Of(RhinoReason.Unsupported, settings.BackgroundStyle),
+        };
+
+        Color Between(int row) => Color4f.ApplyGamma(top.BlendTo((float)row / picture.Height, bottom), 1f / gamma).AsSystemColor();
+    }
+
+    // --- [SESSIONS]
 
     private IO<T> Rendered<T>(RhinoDoc doc, Invocation invocation, Placement placement, Func<RenderSession, IO<T>> finished) {
         IO<T> start = Start.Within(doc, placement.Camera, opened => (

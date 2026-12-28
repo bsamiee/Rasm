@@ -7,6 +7,7 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
 using Rhino.Display;
@@ -36,7 +37,7 @@ public sealed class ViewTile {
     private readonly DisplayModeDescription? _draft;
     private readonly Rectangle _drawn;
 
-    internal ViewTile(ViewportCapture capture, RhinoDoc doc, Guid viewport, ViewInfo view, DisplayModeDescription? draft, CameraView camera, (Rectangle Area, Rectangle Drawn) part)
+    internal ViewTile(ViewportCapture capture, RhinoDoc doc, Guid viewport, ViewInfo view, DisplayModeDescription? draft, CameraView camera, PictureTile part)
         => (_capture, _document, _viewport, _view, _draft, Camera, Area, _drawn) = (capture, doc.RuntimeSerialNumber, viewport, view, draft, camera, part.Area, part.Drawn);
 
     public Size FrameSize => _capture.Camera.Pixels;
