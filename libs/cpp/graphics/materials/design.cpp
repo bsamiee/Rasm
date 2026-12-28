@@ -52,11 +52,9 @@ struct Spot {
     std::size_t used;
 };
 
-struct Listed_rows {
-    Node* node;
-    const material_parameter* parameter;
-    Address at;
-    std::string place;
+struct Opened {
+    std::reference_wrapper<Node> node;
+    Record record;
 };
 
 struct Change {
@@ -921,43 +919,32 @@ struct Editor {
     }
 
     static auto carry(Record& held, const Record& other, const Source& field, const std::string& place) -> std::expected<void, Refusal> {
-        return each(std::views::indices(held.values.size()), [&](std::size_t index) {
-            const auto& parameter = held.definition->parameters[index];
-            const auto at = joined(place, parameter.name);
-            auto& own = held.values[index];
-            const auto* const ends = std::get_if<std::vector<Control>>(&other.values[index].held);
-            const auto* const parts = std::get_if<std::vector<Record>>(&other.values[index].held);
-            const auto numbers = [&](std::vector<Control>& controls) {
-                return each(std::views::indices(controls.size()), [&](std::size_t entry) -> std::expected<void, Refusal> {
-                    auto& control = controls[entry];
-                    const auto& end = (*ends)[entry];
-                    const bool same = std::ranges::equal(control.lanes, end.lanes, [](double one, double two) static { return std::is_eq(one <=> two); });
-                    const bool plain = parameter.case_count == 0U && control.followers.empty() && end.followers.empty() && control.name == end.name;
-                    const auto follow = [&] {
-                        const auto whole = [&](std::array<double, 4U> value, float level) { return Knot{.at = level, .value = value}; };
-                        control.followers = {
-                            {.source = field, .response = {.knots = {whole(control.lanes, 0.0F), whole(end.lanes, 1.0F)}, .blend = field_blend_linear}, .lane = field_lane_x, .lanes = parameter.lanes}
-                        };
-                        own.stated = true;
-                        return accepted();
+        return each_pair(held, other, place, [&](const std::string& at, const material_parameter& parameter, Value& own, const Value& there) -> std::expected<void, Refusal> {
+            const auto* const ends = std::get_if<std::vector<Control>>(&there.held);
+            const auto* const parts = std::get_if<std::vector<Record>>(&there.held);
+            const auto* const picture = std::get_if<Picture>(&there.held);
+            const auto number = [&](const auto& pair) -> std::expected<void, Refusal> {
+                const auto& [control, end] = pair;
+                const bool same = control.name == end.name && std::ranges::equal(control.lanes, end.lanes, [](double one, double two) static { return std::is_eq(one <=> two); });
+                const bool plain = parameter.case_count == 0U && control.followers.empty() && end.followers.empty() && control.name == end.name;
+                const auto follow = [&] {
+                    control.followers = {
+                        {.source = field,
+                            .response = {.knots = {{.at = 0.0F, .value = control.lanes}, {.at = 1.0F, .value = end.lanes}}, .blend = field_blend_linear},
+                            .lane = field_lane_x,
+                            .lanes = parameter.lanes}
                     };
-                    return same && control.name == end.name ? accepted()
-                           : plain                          ? follow()
-                                                            : refused(material_refusal_unfit, at, "differs from the variant by more than a number, so no field carries one into the other");
-                });
+                    own.stated = true;
+                    return accepted();
+                };
+                return same ? accepted() : plain ? follow() : refused(material_refusal_unfit, at, "differs from the variant by more than a number, so no field carries one into the other");
             };
-            const auto records = [&](std::vector<Record>& rows) {
-                return rows.size() != parts->size() ? refused(material_refusal_unfit, at, std::format("holds {} entries and the variant {}", rows.size(), parts->size()))
-                                                    : each(std::views::indices(rows.size()), [&](std::size_t entry) { return carry(rows[entry], (*parts)[entry], field, indexed(at, entry)); });
-            };
-            auto* const controls = std::get_if<std::vector<Control>>(&own.held);
-            auto* const rows = std::get_if<std::vector<Record>>(&own.held);
-            const auto* const mine = std::get_if<Picture>(&own.held);
-            const auto* const theirs = std::get_if<Picture>(&other.values[index].held);
-            return controls != nullptr                             ? numbers(*controls)
-                   : rows != nullptr                               ? records(*rows)
-                   : mine != nullptr && mine->path != theirs->path ? refused(material_refusal_unfit, at, "shows another picture in the variant, so no field carries one into the other")
-                                                                   : accepted();
+            const auto rows = parts != nullptr ? std::get<std::vector<Record>>(own.held).size() : 0UZ;
+            return ends != nullptr                             ? each(std::views::zip(std::get<std::vector<Control>>(own.held), *ends), number)
+                   : parts != nullptr && rows != parts->size() ? refused(material_refusal_unfit, at, std::format("holds {} entries and the variant {}", rows, parts->size()))
+                   : picture != nullptr && picture->path != std::get<Picture>(own.held).path
+                       ? refused(material_refusal_unfit, at, "shows another picture in the variant, so no field carries one into the other")
+                       : accepted();
         });
     }
 
@@ -1039,70 +1026,6 @@ struct Editor {
     }
 };
 
-// --- [GIVEN]
-
-auto lists_of(const Catalog& catalog, Node& node) -> std::vector<Listed_rows> {
-    return parts_of(*catalog.record(node.stage), node.made, {}, node.place)
-           | std::views::transform([&](const Part& part) {
-                 return part.definition->parameters | std::views::filter([](const material_parameter& held) static {
-                     return held.kind == material_parameter_kind_rows;
-                 }) | std::views::transform([&](const material_parameter& held) {
-                     return Listed_rows{.node = &node, .parameter = &held, .at = {.list = part.at.list, .offset = part.at.offset + held.offset}, .place = joined(part.place, held.name)};
-                 }) | std::ranges::to<std::vector>();
-             })
-           | std::views::join
-           | std::ranges::to<std::vector>();
-}
-
-auto succeeding(Record_bytes before, Record_bytes next) -> Record_bytes {
-    const auto follow = [&](std::vector<field_control>& controls, std::vector<std::size_t>& targets) {
-        std::ranges::for_each(targets | std::views::filter([](std::size_t target) static { return target != 0U; }), [&](std::size_t& target) {
-            next.lists.push_back(std::move(before.lists[target - 1U]));
-            target = next.lists.size();
-        });
-        return std::pair{std::move(controls), std::move(targets)};
-    };
-    std::ranges::for_each(std::views::zip(before.pictures, next.pictures), [&](const auto& pair) {
-        const auto& [prior, later] = pair;
-        auto slot = got<field_picture_slot>(next.at(later.at));
-        slot.texture = slot.texture != nullptr ? slot.texture : got<field_picture_slot>(before.at(prior.at)).texture;
-        put(next.at(later.at), slot);
-    });
-    std::tie(next.controls, next.control_lists) = follow(before.controls, before.control_lists);
-    std::tie(next.held, next.held_lists) = follow(before.held, before.held_lists);
-    next.linked();
-    return next;
-}
-
-auto supply_rows(Record_bytes& held, const Address& at, Record_bytes rows, std::size_t count) -> void {
-    const auto known_list = held.list_at(at);
-    const auto target = known_list != 0U ? known_list : held.lists.size() + 1U;
-    const auto keep = [](auto& own, auto& beside, auto stays) static {
-        const auto kept_rows = std::views::zip(own, beside)
-                               | std::views::filter([&](const auto& pair) { return stays(std::get<0>(pair)); })
-                               | std::ranges::to<std::vector<std::pair<std::ranges::range_value_t<decltype(own)>, std::ranges::range_value_t<decltype(beside)>>>>();
-        own.assign_range(kept_rows | std::views::keys);
-        beside.assign_range(kept_rows | std::views::values);
-    };
-    const auto stays = [&](const field_control& control) { return at.list != 0U || control.rows != at.offset + 1U; };
-    held.links.insert(held.links.end(), known_list != 0U ? 0U : 1U, List_link{.block = at.list, .offset = at.offset, .target = target});
-    held.lists.resize(std::max(held.lists.size(), target));
-    held.lists[target - 1U] = std::move(rows.record);
-    keep(held.pictures, held.texts, [&](const Picture_slot& slot) { return slot.at.list != target; });
-    keep(held.controls, held.control_lists, stays);
-    keep(held.held, held.held_lists, stays);
-    std::erase_if(held.links, [&](const List_link& known) { return known.block == target; });
-    const auto base = held.lists.size();
-    const auto block = [&](std::size_t list) { return list == 0U ? target : base + list; };
-    held.lists.append_range(rows.lists | std::views::as_rvalue);
-    held.texts.append_range(rows.texts | std::views::as_rvalue);
-    held.links.append_range(rows.links | std::views::transform([&](const List_link& known) { return List_link{.block = block(known.block), .offset = known.offset, .target = base + known.target}; }));
-    held.pictures.append_range(
-        rows.pictures | std::views::transform([&](const Picture_slot& known) { return Picture_slot{.place = known.place, .at = {.list = block(known.at.list), .offset = known.at.offset}}; }));
-    put(held.at({.list = at.list, .offset = at.offset + sizeof(void*)}), static_cast<std::uint32_t>(count));
-    held.linked();
-}
-
 // --- [CHANGES]
 
 auto differences(const glz::generic& one, const glz::generic& other, const std::string& place, std::vector<std::string>& made) -> void {
@@ -1140,83 +1063,117 @@ constexpr auto kept = [](material_design* _Nullable* _Nonnull into) static { ret
 
 auto built(const Catalog& catalog, const Document& document) -> std::expected<Built, Refusal> { return Builder{.catalog = catalog, .document = document}.build(); }
 
+auto textured(Built made, std::span<void* _Nullable const> textures) -> Built {
+    auto slots = std::views::concat(made.nodes, made.fields)
+                 | std::views::transform([](Node& node) static { return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return node.made.at(slot.at); }); })
+                 | std::views::join;
+    std::ranges::for_each(std::views::zip(slots, textures), [](const auto& pair) static {
+        const auto& [record, given] = pair;
+        auto slot = got<field_picture_slot>(record);
+        slot.texture = given != nullptr ? given : slot.texture;
+        put(record, slot);
+    });
+    return made;
+}
+
 auto bound(const material_design& design, std::span<void* _Nullable const> textures, std::size_t count) -> std::expected<Built, Refusal> {
-    const auto place = [&](std::vector<Node>& nodes, std::size_t first) {
-        auto index = first;
-        return each(nodes, [&](Node& node) {
-            return each(node.made.pictures, [&](const Picture_slot& held) -> std::expected<void, Refusal> {
-                auto slot = got<field_picture_slot>(node.made.at(held.at));
-                void* const given = index < textures.size() ? textures[index] : nullptr;
-                slot.texture = given != nullptr ? given : slot.texture;
-                put(node.made.at(held.at), slot);
-                ++index;
-                return slot.texture != nullptr ? accepted() : refused(material_refusal_absent, held.place, std::format("has no texture for \"{}\"", slot.path));
-            });
+    const auto& images = design.graph.images;
+    const auto shows = [](const Node& node) static {
+        return each(node.made.pictures, [&](const Picture_slot& held) -> std::expected<void, Refusal> {
+            const auto slot = got<field_picture_slot>(node.made.at(held.at));
+            return slot.texture != nullptr ? accepted() : refused(material_refusal_absent, held.place, std::format("has no texture for \"{}\"", slot.path));
         });
     };
-    const auto& images = design.graph.images;
     return textures.size() != count || (count != 0U && count != images.size())
                ? refused(material_refusal_malformed, {}, std::format("was given {} textures for {} images", count, images.size()))
-               : built(*design.catalog, design.document).and_then([&](Built made) {
-                     const auto before = static_cast<std::size_t>(std::ranges::fold_left(made.nodes, 0UZ, [](std::size_t held, const Node& node) static { return held + node.made.pictures.size(); }));
-                     return place(made.nodes, 0U).and_then([&] { return place(made.fields, before); }).transform([&] { return std::move(made); });
+               : built(*design.catalog, design.document).transform([&](Built made) { return textured(std::move(made), textures); }).and_then([&](Built made) {
+                     return each(std::views::concat(made.nodes, made.fields), shows).transform([&] { return std::move(made); });
                  });
 }
 
-auto composed(const Catalog& catalog, Built made, std::span<const material_node> given) -> std::expected<Built, Refusal> {
-    const auto numbers = std::views::indices(given.size()) | std::views::transform([](std::size_t index) static { return std::to_string(index + 1U); }) | std::ranges::to<std::vector>();
+auto composed(const Catalog& catalog, const Graph& graph, std::span<const material_node> given) -> std::expected<Built, Refusal> {
     const auto place_in = [](const material_node& node) static { return std::string{node.place != nullptr ? node.place : ""}; };
-    const auto entry = [&](const Source& held) -> const material_node& { return given[static_cast<std::size_t>(std::ranges::find(numbers, held.name) - numbers.begin())]; };
+    const auto numbers = std::views::indices(graph.fields.size()) | std::views::transform([](std::size_t index) static { return indexed({}, index); }) | std::ranges::to<std::vector>();
+    const auto names = given | std::views::transform([&](const material_node& node) {
+        const auto place = place_in(node);
+        const auto known = std::ranges::find(graph.fields, place, &Node::place);
+        return known != graph.fields.end() ? indexed({}, static_cast<std::size_t>(known - graph.fields.begin())) : std::format("\"{}\"", place);
+    }) | std::ranges::to<std::vector>();
     const Numbering numbering{
-        .field = [&](const Source& held, const std::string& place) -> std::expected<std::uint32_t, Refusal> {
-            const auto known = std::ranges::find(made.fields, place_in(entry(held)), &Node::place);
-            return known != made.fields.end() ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(known - made.fields.begin() + 1)}
-                                              : refused(material_refusal_unfit, place, std::format("follows \"{}\", no field of the design", place_in(entry(held))));
+        .field = [](const Source& held, const std::string& place) static -> std::expected<std::uint32_t, Refusal> {
+            const auto index = index_of(held.name);
+            return index ? std::expected<std::uint32_t, Refusal>{static_cast<std::uint32_t>(*index) + 1U}
+                         : refused(material_refusal_unfit, place, std::format("follows {}, no field of the design", held.name));
         },
         .surface = [](const std::string&, const std::string&) static { return std::expected<std::uint32_t, Refusal>{0U}; },
-        .even = [&](const Source& held) { return std::string_view{entry(held).stage} == constant_field; },
+        .even =
+            [&](const Source& held) {
+                const auto index = index_of(held.name);
+                return index && graph.fields[*index].stage == constant_field;
+            },
     };
-    const Importer reader{.catalog = catalog, .added = numbers};
-    const auto replace = [&](Node& held, const material_node& node, const std::string& place) {
-        return reader.step(node, place).and_then([&](const Step& step) {
-            return step.record.definition->name != held.stage
-                       ? refused(material_refusal_unfit, place, std::format("is a {}, and a {} was given", held.stage, node.stage))
-                       : node_of(catalog, step.record, place, numbering).transform([&](Node next) { held.made = succeeding(std::move(held.made), std::move(next.made)); });
+    const Importer standing{.catalog = catalog, .added = numbers};
+    const Importer reader{.catalog = catalog, .added = names};
+    const auto concerned = [&](const auto& pair) {
+        const Node& held = std::get<0>(pair);
+        const auto lists = [&](std::string_view part) {
+            return holds(*catalog.record(held.stage), [=](const material_parameter& parameter) { return parameter.kind == material_parameter_kind_rows && parameter.part == part; });
+        };
+        return std::ranges::any_of(given, [&](const material_node& node) { return place_in(node).empty() ? lists(node.stage) : place_in(node).starts_with(held.place); });
+    };
+    const auto open = [&](const auto& pair) {
+        const auto& [held, stated] = pair;
+        return standing.step(stated, held.place).transform([&](Step step) { return Opened{.node = held, .record = std::move(step.record)}; });
+    };
+    const auto succeed = [&](Record& held, const material_node& node, const std::string& place) {
+        const auto keep = [](const std::string&, const material_parameter&, Value& next, const Value& before) static {
+            std::ranges::for_each(borrowed(std::get_if<std::vector<Control>>(&before.held)), [&](const std::vector<Control>& controls) {
+                std::ranges::for_each(std::views::zip(std::get<std::vector<Control>>(next.held), controls), [](const auto& pair) static { std::get<0>(pair).followers = std::get<1>(pair).followers; });
+            });
+            std::ranges::for_each(borrowed(std::get_if<Picture>(&before.held)), [&](const Picture& picture) {
+                auto& slot = std::get<Picture>(next.held);
+                slot.texture = slot.texture != nullptr ? slot.texture : picture.texture;
+            });
+            return accepted();
+        };
+        return reader.step(node, place).and_then([&](Step next) {
+            return next.record.definition != held.definition ? refused(material_refusal_unfit, place, std::format("is a {}, and a {} was given", held.definition->name, node.stage))
+                                                             : each_pair(next.record, held, place, keep).transform([&] { held = std::move(next.record); });
         });
     };
-    const auto supply = [&](const material_node& node, const std::string& place) -> std::expected<void, Refusal> {
-        const auto wanted = [&](const Listed_rows& held) { return place.empty() ? std::string_view{held.parameter->part} == node.stage : held.place == place; };
-        const auto lists = std::views::concat(made.nodes, made.fields)
-                           | std::views::transform([&](Node& held) { return lists_of(catalog, held); })
-                           | std::views::join
-                           | std::views::filter(wanted)
-                           | std::ranges::to<std::vector>();
-        const auto part = catalog.record(node.stage);
-        const auto stride = part ? part->size : 1UZ;
+    const auto give = [&](std::vector<Opened>& opened, const material_node& node) -> std::expected<void, Refusal> {
+        const auto place = place_in(node);
+        const auto field = std::ranges::find_if(opened, [&](const Opened& held) { return held.record.definition->role == material_role_field && held.node.get().place == place; });
+        std::vector<std::pair<const material_parameter*, Value*>> lists{};
+        std::ranges::for_each(opened, [&](Opened& held) {
+            each_value(held.record, [&](const std::string& at, const material_parameter& parameter, Value& value) {
+                const bool wanted = parameter.kind == material_parameter_kind_rows && (place.empty() ? parameter.part == std::string_view{node.stage} : joined(held.node.get().place, at) == place);
+                lists.insert(lists.end(), wanted ? 1U : 0U, std::pair{&parameter, &value});
+            });
+        });
+        const auto stride = catalog.record(node.stage).transform([](const Definition& part) static { return part.size; }).value_or(1UZ);
         const auto fill = [&] {
             const auto bytes = viewed(static_cast<const std::byte*>(node.record), node.size);
             return data::outcomes::traverse(std::views::indices(bytes.size() / stride), [&](std::size_t index) {
                 return reader.step({.stage = node.stage, .record = bytes.subspan(index * stride).data(), .size = stride}, indexed(place, index)).transform([](Step step) static {
                     return std::move(step.record);
                 });
-            }).and_then([&](const std::vector<Record>& rows) {
-                  return rows_of(rows, place, numbering);
-              }).transform([&](const Record_bytes& rows) { std::ranges::for_each(lists, [&](const Listed_rows& held) { supply_rows(held.node->made, held.at, rows, bytes.size() / stride); }); });
+            }).transform([&](const std::vector<Record>& rows) { std::ranges::for_each(lists, [&](const auto& held) { held.second->held = rows; }); });
         };
-        const bool supplied = lists.empty() || place.empty() || (lists.front().parameter->flags & material_parameter_flags_supplied) != 0U;
-        return lists.empty()
+        const auto* const list = lists.empty() ? nullptr : lists.front().first;
+        return field != opened.end() ? succeed(field->record, node, place)
+               : list == nullptr
                    ? refused(material_refusal_absent, place, place.empty() ? std::format("was given rows of {}, which no list of it holds", node.stage) : "names no field and no list of the design")
-               : !supplied ? refused(material_refusal_unfit, place, "is no list its caller supplies")
-               : std::string_view{lists.front().parameter->part} != node.stage
-                   ? refused(material_refusal_unfit, place, std::format("lists {}, and {} was given", lists.front().parameter->part, node.stage))
+               : !place.empty() && (list->flags & material_parameter_flags_supplied) == 0U ? refused(material_refusal_unfit, place, "is no list its caller supplies")
+               : list->part != std::string_view{node.stage}                                ? refused(material_refusal_unfit, place, std::format("lists {}, and {} was given", list->part, node.stage))
                : node.size % stride != 0U ? refused(material_refusal_malformed, place, std::format("holds {} bytes, no whole number of {}", node.size, node.stage))
                                           : fill();
     };
-    return each(given, [&](const material_node& node) -> std::expected<void, Refusal> {
-        const auto place = place_in(node);
-        const auto held = std::ranges::find(made.fields, place, &Node::place);
-        return held != made.fields.end() ? replace(*held, node, place) : supply(node, place);
-    }).transform([&] { return std::move(made); });
+    Built made{.nodes = graph.nodes, .fields = graph.fields, .formed = graph.graph.formed};
+    const auto close = [&](const Opened& held) { return node_of(catalog, held.record, held.node.get().place, numbering).transform([&](Node next) { held.node.get().made = std::move(next.made); }); };
+    return data::outcomes::traverse(std::views::zip(std::views::concat(made.nodes, made.fields), graph.described) | std::views::filter(concerned), open)
+        .and_then([&](std::vector<Opened> opened) { return each(given, [&](const material_node& node) { return give(opened, node); }).and_then([&] { return each(opened, close); }); })
+        .transform([&] { return std::move(made); });
 }
 
 }

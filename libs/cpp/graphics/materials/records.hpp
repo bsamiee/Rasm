@@ -231,8 +231,6 @@ auto blank(const Definition& definition) -> Record;
 
 auto node_of(const Catalog& catalog, const Record& record, const std::string& place, const Numbering& numbering) -> std::expected<Node, Refusal>;
 
-auto rows_of(std::span<const Record> rows, const std::string& place, const Numbering& numbering) -> std::expected<Record_bytes, Refusal>;
-
 auto json_of(const Step& step) -> glz::generic;
 
 auto json_of(const field_control& control, const Source& source) -> glz::generic;
@@ -244,6 +242,12 @@ auto text_of(const glz::generic& value) -> std::string;
 auto each_step(Step& step, const std::function<void(Step&)>& visit) -> void;
 
 auto each_source(Step& step, const std::function<void(Source&)>& visit) -> void;
+
+auto each_value(Record& record, const std::function<void(const std::string&, const material_parameter&, Value&)>& visit) -> void;
+
+auto each_pair(
+    Record& held, const Record& other, const std::string& place, const std::function<std::expected<void, Refusal>(const std::string&, const material_parameter&, Value&, const Value&)>& visit)
+    -> std::expected<void, Refusal>;
 
 auto each_control(Record& record, const std::function<void(const std::string&, const material_parameter&, Control&)>& visit) -> void;
 

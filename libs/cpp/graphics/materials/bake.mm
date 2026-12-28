@@ -26,7 +26,6 @@ using graphics::materials::Built;
 using graphics::materials::Definition;
 using graphics::materials::Environment;
 using graphics::materials::Forming_task;
-using graphics::materials::got;
 using graphics::materials::holds_guide;
 using graphics::materials::Host_object;
 using graphics::materials::independent;
@@ -36,11 +35,9 @@ using graphics::materials::Node;
 using graphics::materials::Output;
 using graphics::materials::owner_of;
 using graphics::materials::parts_of;
-using graphics::materials::Picture_slot;
 using graphics::materials::Plane;
 using graphics::materials::Program;
 using graphics::materials::Progress;
-using graphics::materials::put;
 using graphics::materials::Range_request;
 using graphics::materials::Recorder;
 using graphics::materials::Seams;
@@ -67,21 +64,6 @@ constexpr auto usual_memory = 0.25F;
 constexpr Texels largest_piece{.x = 2048, .y = 2048};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [INSTANCES]
-
-auto shown(Built made, std::span<void* _Nullable const> textures) -> Built {
-    auto slots = std::views::concat(made.nodes, made.fields)
-                 | std::views::transform([](Node& node) static { return node.made.pictures | std::views::transform([&node](const Picture_slot& slot) { return node.made.at(slot.at); }); })
-                 | std::views::join;
-    std::ranges::for_each(std::views::zip(slots, textures), [](const auto& pair) static {
-        const auto& [record, given] = pair;
-        auto slot = got<field_picture_slot>(record);
-        slot.texture = given != nullptr ? given : slot.texture;
-        put(record, slot);
-    });
-    return made;
-}
 
 // --- [VALIDATION]
 
@@ -125,9 +107,9 @@ auto graphics::materials::instanced(const std::shared_ptr<const Program>& progra
         });
     };
     const auto made = [&] {
-        return graphics::materials::composed(*library.catalog, {.nodes = surfaces.nodes, .fields = surfaces.fields, .formed = surfaces.graph.formed}, given)
+        return graphics::materials::composed(*library.catalog, surfaces, given)
             .transform_error([](Failure held) static { return held; })
-            .transform([&](Built built) { return shown(std::move(built), textures); })
+            .transform([&](Built built) { return graphics::materials::textured(std::move(built), textures); })
             .and_then(read);
     };
     return textures.empty() && given.empty() ? std::expected<std::shared_ptr<const Program>, Failure>{program}

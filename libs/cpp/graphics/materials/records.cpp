@@ -1652,15 +1652,6 @@ auto node_of(const Catalog& catalog, const Record& record, const std::string& pl
     });
 }
 
-auto rows_of(std::span<const Record> rows, const std::string& place, const Numbering& numbering) -> std::expected<Record_bytes, Refusal> {
-    const auto stride = rows.empty() ? 0UZ : rows.front().definition->size;
-    Writer writer{.numbering = numbering};
-    writer.made.record.resize(rows.size() * stride);
-    return each(std::views::indices(rows.size()), [&](std::size_t index) { return writer.record(rows[index], indexed(place, index), {.offset = index * stride}, {}, nullptr); }).transform([&] {
-        return std::move(writer.made);
-    });
-}
-
 auto json_of(const Step& step) -> glz::generic {
     glz::generic::object_t made{};
     const auto& record = step.record;
@@ -1721,10 +1712,29 @@ auto each_source(Step& step, const std::function<void(Source&)>& visit) -> void 
     std::ranges::for_each(step.handed | std::views::values, visit);
 }
 
+auto each_value(Record& record, const std::function<void(const std::string&, const material_parameter&, Value&)>& visit) -> void {
+    std::ranges::for_each(values_in(record), [&](const auto& held) { visit(held.seat.place, held.parameter, held.value); });
+}
+
+auto each_pair(
+    Record& held, const Record& other, const std::string& place, const std::function<std::expected<void, Refusal>(const std::string&, const material_parameter&, Value&, const Value&)>& visit)
+    -> std::expected<void, Refusal> {
+    return each(std::views::zip(held.definition->parameters, held.values, other.values), [&](const auto& row) {
+        const auto& [parameter, mine, theirs] = row;
+        const auto at = joined(place, parameter.name);
+        return visit(at, parameter, mine, theirs).and_then([&] {
+            auto* const rows = std::get_if<std::vector<Record>>(&mine.held);
+            const auto* const others = std::get_if<std::vector<Record>>(&theirs.held);
+            return each(std::views::indices(rows != nullptr ? std::min(rows->size(), others->size()) : 0UZ),
+                [&](std::size_t index) { return each_pair((*rows)[index], (*others)[index], is_list(parameter) ? indexed(at, index) : at, visit); });
+        });
+    });
+}
+
 auto each_control(Record& record, const std::function<void(const std::string&, const material_parameter&, Control&)>& visit) -> void {
-    std::ranges::for_each(values_in(record), [&](const auto& held) {
-        std::ranges::for_each(borrowed(std::get_if<std::vector<Control>>(&held.value.get().held)),
-            [&](std::vector<Control>& controls) { std::ranges::for_each(controls, [&](Control& control) { visit(held.seat.place, held.parameter, control); }); });
+    each_value(record, [&](const std::string& place, const material_parameter& parameter, Value& value) {
+        std::ranges::for_each(borrowed(std::get_if<std::vector<Control>>(&value.held)),
+            [&](std::vector<Control>& controls) { std::ranges::for_each(controls, [&](Control& control) { visit(place, parameter, control); }); });
     });
 }
 
