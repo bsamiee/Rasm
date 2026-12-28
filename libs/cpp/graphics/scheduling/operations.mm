@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "outcome.hpp"
 #include "plan.hpp"
@@ -724,7 +725,7 @@ auto Queue::Lowering::share() -> std::expected<void, Failure> {
             });
         };
         const auto open = [&] { return requests.empty() ? std::expected<Transients, Failure>{} : Transients::open(memory_, requests); };
-        return (known ? std::expected<Transients, Failure>{*std::move(known)} : open()).transform(place);
+        return data::outcomes::present(std::move(known), open).transform(place);
     });
 }
 

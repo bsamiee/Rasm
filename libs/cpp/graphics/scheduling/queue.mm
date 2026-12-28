@@ -19,6 +19,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/overloaded.hpp"
+#include "data/outcomes/requirements.hpp"
 #include "data/outcomes/traversal.hpp"
 #include "encoding.hpp"
 #include "pace.hpp"
@@ -30,6 +31,7 @@ namespace graphics::scheduling {
 
 using data::outcomes::borrowed;
 using data::outcomes::each;
+using data::outcomes::require;
 
 namespace {
 
@@ -205,7 +207,7 @@ private:
             landed_ = std::fmax(landed_, portion.first);
             until_ = portion.last;
             const bool ready = std::ranges::all_of(kernels, [&](const Kernel& kernel) { return pipelines.known(kernel).has_value(); });
-            return (ready ? std::expected<void, Failure>{} : submit())
+            return require(ready, [&] { return submit(); })
                 .and_then([&] { return pipelines.ready(kernels, borrowed(submission_.cancelled)); })
                 .and_then([&] { return state_->works(steps); })
                 .and_then([&](const std::vector<Work>& works) {
@@ -250,7 +252,7 @@ private:
             });
         };
         const auto grown = [&] { return data::outcomes::iterate(simd_min(work.least, work.extent), next).transform([](simd_ulong3) static {}); };
-        return known(work.timing->read()) ? std::expected<void, Failure>{} : grown();
+        return require(known(work.timing->read()), grown);
     }
 
     auto enqueue(const Work& work) -> std::expected<void, Failure> {
@@ -293,7 +295,7 @@ private:
             const auto account = [&] {
                 slot.workloads.add(work.timing, amount);
                 frame_->completes += charge.portion * amount / work.amount(work.extent);
-                return probing ? submit(true) : std::expected<void, Failure>{};
+                return require(!probing, [&] { return submit(true); });
             };
             return split && scheduling_cost_permits(cost, amount, budget) == 0U ? split()
                    : full                                                       ? submit().and_then(again)
@@ -305,7 +307,7 @@ private:
     auto apart(const Charge& charge) -> std::expected<void, Failure> {
         return submit()
             .and_then([&] { return begin(); })
-            .and_then([&] { return crowded(charge) ? drain() : std::expected<void, Failure>{}; })
+            .and_then([&] { return require(!crowded(charge), [&] { return drain(); }); })
             .and_then([&] { return charge.work.get().encode(*frame_->slot, charge.accesses, {}, charge.work.get().extent); })
             .and_then([&] {
                 frame_->completes += charge.portion;
