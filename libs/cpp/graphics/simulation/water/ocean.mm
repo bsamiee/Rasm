@@ -143,39 +143,39 @@ auto Foam::stepped(Step& step, const Scene& scene, const State& before) const ->
     });
 }
 
-}
-
 // --- [INTERFACE]
 
-auto simulation_ocean_create(simulation_world* world, const simulation_ocean_sea* sea, uint32_t side, simulation_ocean** ocean, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_ocean_create(simulation_world* world, const simulation_ocean_sea* sea, uint32_t side, simulation_ocean** ocean, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return created(*world, Ocean{side}, *sea, ocean); });
 }
 
-auto simulation_ocean_edit(simulation_ocean* ocean, const simulation_ocean_sea* sea, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_ocean_edit(simulation_ocean* ocean, const simulation_ocean_sea* sea, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return ocean->held.edit(*sea); });
 }
 
-auto simulation_ocean_planes_read(const simulation_ocean* ocean, const simulation_frame* frame, simulation_ocean_planes* planes, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_ocean_planes_read(const simulation_ocean* ocean, const simulation_frame* frame, simulation_ocean_planes* planes, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
         return ocean->held.state(*frame).transform([&](const Ocean::State& state) { *planes = {.waves = state.waves, .motion = state.motion, .bands = state.bands, .time = frame->held->time()}; });
     });
 }
 
-auto simulation_ocean_destroy(simulation_ocean* _Nullable ocean) noexcept -> void { std::default_delete<simulation_ocean>{}(ocean); }
+extern "C" auto simulation_ocean_destroy(simulation_ocean* _Nullable ocean) noexcept -> void { std::default_delete<simulation_ocean>{}(ocean); }
 
-auto simulation_foams_create(simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams** foams, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_foams_create(simulation_world* world, const simulation_foam_scene* scene, uint32_t side, simulation_foams** foams, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return created(*world, Foam{side}, *scene, foams); });
 }
 
-auto simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene* scene, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene* scene, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return foams->held.edit(*scene); });
 }
 
-auto simulation_foams_planes_read(const simulation_foams* foams, const simulation_frame* frame, simulation_foam_planes* planes, void** error) noexcept -> scheduling_status {
+extern "C" auto simulation_foams_planes_read(const simulation_foams* foams, const simulation_frame* frame, simulation_foam_planes* planes, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
         return foams->held.state(*frame).transform(
             [&](const Foam::State& state) { *planes = {.age = static_cast<id<MTLTexture>>(state.frames.resource(simulation_foam_role_age)), .window = state.window}; });
     });
 }
 
-auto simulation_foams_destroy(simulation_foams* _Nullable foams) noexcept -> void { std::default_delete<simulation_foams>{}(foams); }
+extern "C" auto simulation_foams_destroy(simulation_foams* _Nullable foams) noexcept -> void { std::default_delete<simulation_foams>{}(foams); }
+
+}
