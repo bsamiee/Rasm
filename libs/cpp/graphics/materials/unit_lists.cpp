@@ -83,6 +83,26 @@ auto named(const material_design& design, std::size_t node, std::span<const Part
     }) | std::ranges::to<std::vector>();
 }
 
+// --- [SEARCHES]
+
+auto reason_of(material_unit_listing listing) -> std::string_view {
+    switch (listing) {
+    case material_unit_listing_whole:
+        return {};
+    case material_unit_listing_undivided:
+        return "the stage lays one undivided piece";
+    case material_unit_listing_turned:
+        return "a pattern laid at an angle is not listed yet";
+    case material_unit_listing_arched:
+        return "a pattern with an arch in it is not listed yet";
+    case material_unit_listing_drawn:
+        return "random ashlar and setts in fans are not listed yet";
+    case material_unit_listing_crossed:
+        return "units that are no rectangles are listed without the edges of a wall only";
+    }
+    __builtin_verbose_trap("material_unit_listing", "the listing is no enumerator");
+}
+
 // --- [FACES]
 
 auto extent_of(const Set_units& found, const material_set_unit& unit, std::size_t lane) -> std::pair<float, float> {
@@ -154,6 +174,7 @@ auto landed(Layout_record record, material_landing along, material_landing up) -
 // --- [SEARCHES]
 
 auto searches(const material_unit_request& request, const material_unit_measure& measure) -> std::expected<std::vector<Unit_search>, Failure> {
+    const auto unlisted = reason_of(measure.listing);
     const auto smallest = std::bit_cast<std::array<float, 3U>>(measure.smallest);
     const auto from = std::bit_cast<std::array<float, 3U>>(measure.low);
     const auto to = std::bit_cast<std::array<float, 3U>>(measure.high);
@@ -196,7 +217,7 @@ auto searches(const material_unit_request& request, const material_unit_measure&
                          .rows = rows,
                      }};
     };
-    return traverse(std::views::indices(regions.size()), searched);
+    return unlisted.empty() ? traverse(std::views::indices(regions.size()), searched) : failure(Cause::unsupported, std::string{unlisted});
 }
 
 auto expected_units(std::span<const Unit_search> searches) -> material_unit_totals {
