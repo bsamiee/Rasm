@@ -63,7 +63,6 @@ struct Library : std::enable_shared_from_this<Library> {
     auto loss_of(std::string_view stage) const -> material_loss;
 
 private:
-    auto measured_loss(const std::string& stage) const -> material_loss;
     auto found_losses() const -> std::map<std::string, material_loss, std::less<>>;
 };
 
@@ -118,7 +117,7 @@ inline constexpr std::string_view weathering_stage = "material_weathering";
 inline constexpr std::string_view contribution_record = "material_contribution";
 inline constexpr std::string_view adjustment_stage = "material_adjustment";
 
-inline auto lost_kernel(const std::string& stage) -> std::string { return stage + "_lost"; }
+inline auto lost_kernel(const std::string& stage, material_loss kind) -> std::string { return stage + (kind == material_loss_broken ? "_moved" : "_lost"); }
 
 inline constexpr auto absent_constant = 2U;
 

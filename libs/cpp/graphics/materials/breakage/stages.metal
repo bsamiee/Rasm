@@ -6,6 +6,6 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 MATERIAL_LOSS(material_chipping);
-MATERIAL_LOSS(material_fractures, &material_fractures::star);
+MATERIAL_BREAK(material_fractures, &material_fractures::star);
 MATERIAL_LOSS(material_rind);
-MATERIAL_LOSS(material_shrinkage);
+MATERIAL_BREAK(material_shrinkage);

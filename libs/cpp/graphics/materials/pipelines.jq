@@ -9,7 +9,7 @@ def stage:
 
 def entry:
     if .kind == "SPAN" or .kind == "SPACINGS" then {name: "\(.name)_\(.kind | ascii_downcase)"}
-    elif .kind == "LOSS" then {name: (.name, "\(.name)_lost"), constants: stage}
+    elif .kind == "LOSS" or .kind == "BREAK" then {name: (.name, (.name + (if .kind == "BREAK" then "_moved" else "_lost" end))), constants: stage}
     elif .name == "material_fields" or .name == "material_fields_plane" then empty
     elif .name == "material_layer" or .name == "material_mixture" then
         range(3) as $mode | {name, label: "\(.name)_\($mode)", constants: (stage + [constant(7; "ConstantUInt"; $mode)])}
@@ -21,7 +21,7 @@ def entry:
 # --- [PIPELINES] -----------------------------------------------------------------------
 
 def declaration:
-    capture("^MATERIAL_(?<kind>STAGE|LOSS|SPAN|SPACINGS)\\((?<name>material_\\w+)"),
+    capture("^MATERIAL_(?<kind>STAGE|LOSS|BREAK|SPAN|SPACINGS)\\((?<name>material_\\w+)"),
     capture("^(?:\\[\\[kernel\\]\\] void |\\[\\[host_name\\(\"|INSTANTIATE\\(\")(?<name>material_\\w+)");
 
 def descriptor:

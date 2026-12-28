@@ -50,14 +50,13 @@ struct Surface_state;
 #define JOIN \
     static constexpr constant uint surfaces = 2U; \
     auto operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const->Surface_state;
-#define LOSS(moved, ...) \
+#define LOSS(...) \
     static constexpr constant uint surfaces = 1U; \
-    static constexpr constant bool moves = moved; \
     auto lost(const Surface_state held) const -> Surface_loss; \
     auto operator()(const Surface_state held, __VA_ARGS__) const->Surface_state;
-#define WEAR LOSS(false, const Dual<2> taken)
-#define MARKS LOSS(false, const Local_loss taken)
-#define BREAK LOSS(true, const Surface_state found, const Local_loss taken)
+#define WEAR LOSS(const Dual<2> taken)
+#define MARKS LOSS(const Local_loss taken)
+#define BREAK LOSS(const Surface_state found, const Local_loss taken)
 #else
 #define STAGE
 #define JOIN

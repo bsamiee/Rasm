@@ -86,18 +86,6 @@ auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::s
     return at != NSNotFound && at < bindings.count ? static_cast<id<MTLBufferBinding>>(bindings[at]).bufferDataSize : 0U;
 }
 
-auto Library::measured_loss(const std::string& stage) const -> material_loss {
-    constexpr auto places = 5U;
-    const auto kernel = lost_kernel(stage);
-    NSString* const name = @(kernel.c_str());
-    const id<MTLLibrary> holder = queue->library(kernel);
-    NSArray<id<MTLBinding>>* const bindings = [holder reflectionForFunctionWithName:name].bindings;
-    const auto at = [bindings indexOfObjectPassingTest:^BOOL(id<MTLBinding> held, NSUInteger, BOOL*) {
-        return held.used && held.type == MTLBindingTypeBuffer && held.index == places;
-    }];
-    return holder == nil ? material_loss_none : bindings != nil && at != NSNotFound ? material_loss_broken : material_loss_worn;
-}
-
 // --- [TEXTURES]
 
 auto pixel_type(MTLPixelFormat format) -> MTLDataType { return imaging_pixel_format_layout(format, MTLBlitOptionNone).sampled; }

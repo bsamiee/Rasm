@@ -71,7 +71,11 @@ auto Library::loss_of(std::string_view stage) const -> material_loss {
 }
 
 auto Library::found_losses() const -> std::map<std::string, material_loss, std::less<>> {
-    return catalog->records | std::views::transform([this](const Definition& stage) { return std::pair{stage.name, measured_loss(stage.name)}; }) | std::views::filter([](const auto& found) static {
+    const auto kind = [this](const Definition& stage) {
+        const auto offers = [&](material_loss loss) { return queue->library(lost_kernel(stage.name, loss)) != nil; };
+        return offers(material_loss_broken) ? material_loss_broken : offers(material_loss_worn) ? material_loss_worn : material_loss_none;
+    };
+    return catalog->records | std::views::transform([&](const Definition& stage) { return std::pair{stage.name, kind(stage)}; }) | std::views::filter([](const auto& found) static {
         return found.second != material_loss_none;
     }) | std::ranges::to<std::map<std::string, material_loss, std::less<>>>();
 }
@@ -156,7 +160,7 @@ auto prepare(const Library& library, std::span<const Node> nodes, std::span<cons
     const auto varied = [](const Node& node) static { return !node.made.controls.empty(); };
     const auto kernel = [&](std::string name, const Node& node) { return stage_kernel(std::move(name), varied(node), losing, stage_parts(library, node)); };
     auto made = nodes | std::views::transform([&](const Node& node) { return kernel(node.stage, node); }) | std::ranges::to<std::vector>();
-    made.append_range(nodes | std::views::filter(loses) | std::views::transform([&](const Node& node) { return kernel(lost_kernel(node.stage), node); }));
+    made.append_range(nodes | std::views::filter(loses) | std::views::transform([&](const Node& node) { return kernel(lost_kernel(node.stage, library.loss_of(node.stage)), node); }));
     return library.queue->prepare(made);
 }
 

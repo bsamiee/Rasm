@@ -29,7 +29,7 @@ MATERIAL_STAGE(material_spacer);
 
 // --- [BREAKAGE]
 
-MATERIAL_LOSS(material_impact, &material_impact::hairs);
+MATERIAL_BREAK(material_impact, &material_impact::hairs);
 
 // --- [ICE]
 

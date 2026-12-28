@@ -216,15 +216,6 @@ struct Stage_history {
     }
 };
 
-template <typename Event>
-[[gnu::always_inline]] static inline auto finished(const Event& event, const Surface_state& held, const Stage_history past) -> Surface_state {
-    if constexpr (Event::moves) {
-        return event(held, past.found(), past.taken());
-    } else {
-        return event(held, past.taken());
-    }
-}
-
 template <typename Join>
 [[gnu::always_inline]] static inline auto broadened(const Join&, const Surface_state, const Surface_state second, const Surface_state, const Surface_state, const long) -> Surface_state {
     return second;

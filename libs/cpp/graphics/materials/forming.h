@@ -87,8 +87,8 @@ struct Stage_controls {
         });
     }
 
-    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") auto apply(
-        thread Stage& own, const uint moved, const float step) const -> void {
+    MEANING("Writes what its fields say here into a copy of the record, the controls of one of them moved on by a step of it") auto apply(thread Stage& own, const uint moved, const float step) const
+        -> void {
         thread uchar* const bytes = reinterpret_cast<thread uchar*>(&own);
         each(controls(), [&](const uint index) {
             const field_control control = following->controls.first[index];
@@ -330,7 +330,7 @@ static inline auto formed_following(const Stage_controls<Stage> controls, device
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template <bool Loses, typename Stage, auto... Part>
+template <material_loss Loss, typename Stage, auto... Part>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
     constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
     constant material_region& region [[buffer(2)]],
@@ -347,8 +347,10 @@ template <bool Loses, typename Stage, auto... Part>
         const Dual<2> bed = state[index].bed;
         const Surface_state held = remembers ? past().given(state[index]) : state[index];
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
-            if constexpr (Loses) {
-                return finished(own, held, past());
+            if constexpr (Loss == material_loss_broken) {
+                return own(held, past().found(), past().taken());
+            } else if constexpr (Loss == material_loss_worn) {
+                return own(held, past().taken());
             } else if constexpr (Stage::surfaces == 2U) {
                 const bool spans = remembers ? history.second_level != nullptr : false;
                 const auto evened = [&]() __attribute__((always_inline)) { return broadened(own, held, second[index], history.level[index], history.second_level[index], 0); };
@@ -368,14 +370,14 @@ template <bool Loses, typename Stage, auto... Part>
             state[index].formed_by = changed ? region.node : held.formed_by;
         };
         region.node != 0U && Stage::surfaces == 1U ? identify() : void();
-        Loses || sets_overburden ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
+        Loss != material_loss_none || sets_overburden ? void() : bury(ground, bed, held.surroundings.loose, state[index]);
         remembers ? past().settle(stock, ground, held.stock, state[index]) : void();
     };
     const bool skips = remembers ? past().skipped() : false;
     skips ? void() : run();
 }
 
-template <typename Stage, auto... Part>
+template <material_loss Loss, typename Stage, auto... Part>
 [[kernel]] void material_lost(const device Stage& record [[buffer(0)]],
     constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
     constant material_region& region [[buffer(2)]],
@@ -390,7 +392,7 @@ template <typename Stage, auto... Part>
             clear_absent_parts<Part...>(own);
             const Surface_loss loss = own.lost(held);
             const auto begun = [&] {
-                Stage::moves ? void(places[index] = loss.site) : void();
+                Loss == material_loss_broken ? void(places[index] = loss.site) : void();
                 return material_stored_loss::of(loss.depth, loss.coverage, loss.narrowed);
             };
             return round > 0U ? material_stored_loss::of(taken.field() + level.mapped(0.0F, (loss.depth.value - taken.depth.x) / step), taken.coverage, taken.narrowed) : begun();
@@ -445,34 +447,23 @@ template <typename Record>
 #define MATERIAL_SPAN(record) INSTANTIATE(#record "_span", kernel, material_stated_span, record)
 
 #define MATERIAL_STAGE_NAME(stage, ...) #stage
-#define MATERIAL_STAGE(...) INSTANTIATE(MATERIAL_STAGE_NAME(__VA_ARGS__, ), kernel, material_formed, false, __VA_ARGS__)
+#define MATERIAL_STAGE(...) INSTANTIATE(MATERIAL_STAGE_NAME(__VA_ARGS__, ), kernel, material_formed, material_loss_none, __VA_ARGS__)
 
-#if __has_include(<metal_kernels>)
-template <typename Stage>
-[[kernel]] void material_loss_kind(device material_loss& kind [[buffer(0)]]) {
-    kind = Stage::moves ? material_loss_broken : material_loss_worn;
-}
-
-#define MATERIAL_LOSS_KIND(stage, ...) \
-    ; \
-    INSTANTIATE(#stage "_loss", kernel, material_loss_kind, stage)
-#else
-#define MATERIAL_LOSS_KIND(...)
-#endif
-
-#define MATERIAL_LOSS(...) \
-    INSTANTIATE(MATERIAL_STAGE_NAME(__VA_ARGS__, ), kernel, material_formed, true, __VA_ARGS__); \
-    INSTANTIATE(MATERIAL_STAGE_NAME(__VA_ARGS__, ) "_lost", kernel, material_lost, __VA_ARGS__) \
-    MATERIAL_LOSS_KIND(__VA_ARGS__, )
+#define MATERIAL_EVENT(kind, suffix, ...) \
+    INSTANTIATE(MATERIAL_STAGE_NAME(__VA_ARGS__, ), kernel, material_formed, kind, __VA_ARGS__); \
+    INSTANTIATE(MATERIAL_STAGE_NAME(__VA_ARGS__, ) suffix, kernel, material_lost, kind, __VA_ARGS__)
 
 #else
 
 #define MATERIAL_STAGE(stage, ...) typedef stage material_formed_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
 
-#define MATERIAL_LOSS(stage, ...) typedef stage material_lost_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
+#define MATERIAL_EVENT(kind, suffix, stage, ...) typedef stage material_lost_##stage __VA_OPT__(ANNOTATED("parts", #__VA_ARGS__))
 
 #define MATERIAL_SPACINGS(record)
 
 #define MATERIAL_SPAN(record)
 
 #endif
+
+#define MATERIAL_LOSS(...) MATERIAL_EVENT(material_loss_worn, "_lost", __VA_ARGS__)
+#define MATERIAL_BREAK(...) MATERIAL_EVENT(material_loss_broken, "_moved", __VA_ARGS__)

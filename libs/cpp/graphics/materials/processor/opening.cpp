@@ -29,7 +29,6 @@
 #include "graphics/materials/catalog.hxx"
 #include "graphics/materials/library.h"
 #include "graphics/materials/library.hxx"
-#include "graphics/materials/loss.h"
 #include "graphics/materials/stage.h"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.hxx"
@@ -136,16 +135,6 @@ auto Library::stride(const std::string& kernel, NSUInteger slot) const -> std::s
     }();
     const auto* const found = std::ranges::find_if(layouts, [&](const Layout& layout) { return layout.kernel == kernel && layout.slot == slot; });
     return found != layouts.end() ? found->size : 0U;
-}
-
-auto Library::measured_loss(const std::string& stage) const -> material_loss {
-    auto kind = material_loss_none;
-    emulation::Bindings bindings{};
-    bindings.buffers.front() = &kind;
-    const auto kernel = stage + "_loss";
-    const auto holder = queue->library(kernel);
-    const auto told = holder != nil ? holder.object()->kernel(kernel) : std::nullopt;
-    return told && emulation::run(*told, bindings) ? kind : material_loss_none;
 }
 
 // --- [TEXTURES]
