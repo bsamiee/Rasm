@@ -1,16 +1,12 @@
 internal import AsyncAlgorithms
 internal import Concurrency
-internal import CoreGraphics
 public import Foundation
-internal import ImageIO
 internal import Imaging
 public import MaterialsLayout
 @unsafe @preconcurrency internal import Metal
 internal import OrderedCollections
 public import Rendering
 internal import ShadingLayout
-internal import UniformTypeIdentifiers
-internal import zlib
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -20,82 +16,41 @@ struct PropertyBand {
     let values: [material_property: [SIMD4<Float>]]
 }
 
-private struct PackedPicture {
+private struct PackedPicture: Sendable {
     private struct Source {
         let property: material_property
         let index: Int
         let gain: Float
         let offset: Float
-        let isEncoded: Bool
     }
 
-    let file: TextureProfile.File
-    let ranges: [ClosedRange<Float>]
+    let file: PictureFile
     private let sources: [Source]
     private let white: Float?
-    private let size: (width: Int, height: Int)
-    private var samples: [UInt16]
 
-    init(_ file: TextureProfile.File, reading properties: [material_property], in ranges: [ClosedRange<Float>], white: Float?, width: Int, height: Int) {
-        (self.file, self.ranges, self.white, size) = (file, ranges, white, (width, height))
-        sources = (Array(file.lanes.indices) + (file.lanes.count == 2 ? [1] : [])).map { index in
-            let (lane, range) = (file.lanes[index], ranges[index])
+    init(_ stated: TextureProfile.File, named name: String, reading properties: [material_property], in ranges: [ClosedRange<Float>], white: Float?, stating text: [(String, String)]) {
+        sources = (Array(stated.lanes.indices) + (stated.lanes.count == 2 ? [1] : [])).map { index in
+            let (lane, range) = (stated.lanes[index], ranges[index])
             let span = range.upperBound - range.lowerBound
             let gain = span > 0 ? (lane.isInverted ? -1 : 1) / span : 0
-            return Source(
-                property: properties[index], index: lane.index, gain: gain, offset: (lane.isInverted ? 1 : 0) - range.lowerBound * gain, isEncoded: file.isColor && index < 3)
+            return Source(property: properties[index], index: lane.index, gain: gain, offset: (lane.isInverted ? 1 : 0) - range.lowerBound * gain)
         }
-        samples = Array(repeating: 0, count: width * height * sources.count)
+        self.white = white
+        file = PictureFile(name: name, lanes: sources.count, isDeep: stated.depth == .sixteen, isColor: stated.isColor, text: OrderedDictionary(text) { first, _ in first })
     }
 
-    mutating func take(_ band: PropertyBand) {
-        let (count, full) = (sources.count, Float(file.depth == .sixteen ? UInt16.max : UInt16(UInt8.max)))
-        let start = band.lines.lowerBound * band.width * count
-        sources.enumerated().forEach { place, source in
-            let values = band.values[source.property] ?? []
-            values.indices.forEach { texel in
-                let light = source.property == .emission && source.index < 3 ? white.map { white in white > 0 ? values[texel].w / white : 0 } ?? 1 : 1
-                let share = min(max(values[texel][source.index] * light * source.gain + source.offset, 0), 1)
-                let shown = source.isEncoded ? share.encodedSRGB : share
-                samples[start + texel * count + place] = UInt16((shown * full).rounded())
-            }
-        }
-    }
-
-    func encoded(stating fields: [(String, String)], texel: Float) throws(RenderingError) -> Data {
-        let isDeep = file.depth == .sixteen
-        let pixels = isDeep ? samples.withUnsafeBytes { bytes in unsafe Data(bytes) } : Data(samples.map(UInt8.init(truncatingIfNeeded:)))
-        return try PackedRaster(pixels: pixels, width: size.width, height: size.height, channels: sources.count, bits: isDeep ? 16 : 8, isColor: file.isColor).png(stating: fields, texel: texel)
-    }
-}
-
-struct PackedRaster {
-    let pixels: Data
-    let width: Int
-    let height: Int
-    let channels: Int
-    let bits: Int
-    let isColor: Bool
-
-    func png(stating fields: [(String, String)], texel: Float) throws(RenderingError) -> Data {
-        let alpha: CGImageAlphaInfo = channels == 4 ? .last : .none
-        let order: CGImageByteOrderInfo = bits == 16 ? .order16Little : .orderDefault
-        let space = isColor ? CGColorSpace(name: CGColorSpace.sRGB) : channels == 1 ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB()
-        let image = space.flatMap { space in
-            CGDataProvider(data: pixels as CFData).flatMap { provider in
-                unsafe CGImage(
-                    width: width, height: height, bitsPerComponent: bits, bitsPerPixel: channels * bits, bytesPerRow: width * channels * bits / 8, space: space,
-                    bitmapInfo: CGBitmapInfo(rawValue: alpha.rawValue | order.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-            }
-        }
-        let written = NSMutableData()
-        switch (image, CGImageDestinationCreateWithData(written, UTType.png.identifier as CFString, 1, nil)) {
-        case (let image?, let destination?):
-            CGImageDestinationAddImage(destination, image, nil)
-            try RenderingError.require(CGImageDestinationFinalize(destination), .parameters)
-            return (written as Data).stating(fields, pixelsPerMeter: texel > 0 ? UInt32(clamping: Int((1 / texel).rounded())) : 0)
-        case (nil, _), (_, nil): throw .unwritten(nil)
-        }
+    func samples(of band: PropertyBand) -> [UInt16] {
+        let planes = sources.map { source in band.values[source.property] ?? [] }
+        return file.samples(
+            (0..<band.lines.count * band.width).map { texel in
+                var value = SIMD4<Float>.zero
+                sources.indices.forEach { place in
+                    let (source, held) = (sources[place], planes[place][texel])
+                    let light = source.property == .emission && source.index < 3 ? white.map { white in white > 0 ? held.w / white : 0 } ?? 1 : 1
+                    value[place] = held[source.index] * light * source.gain + source.offset
+                }
+                return value
+            })
     }
 }
 
@@ -111,15 +66,18 @@ extension MaterialBake {
         let isRaised = profile.holds(.height, lane: 0) && !profile.holds(.coat_height, lane: 0)
         let white = profile.holds(.emission, lane: 0) && !profile.holds(.emission, lane: 3) ? found.range(.emission, lane: 3).upperBound : nil
         func read(_ property: material_property) -> material_property { isRaised && property == .height ? .coat_height : property }
-        var pictures = profile.files.map { file in
-            let ranges = file.lanes.enumerated().map { place, lane in found.limits(of: lane, isColor: file.isColor && place < 3) ?? found.range(read(lane.property), lane: lane.index) }
-            return PackedPicture(file, reading: file.lanes.map { lane in read(lane.property) }, in: ranges, white: white, width: domain.width, height: domain.height)
-        }
-        try await bands(of: profile.properties.map(read), progress: progress) { band in pictures.indices.forEach { index in pictures[index].take(band) } }
         let constants = found.fields(over: domain, white: white)
-        return try pictures.map { picture throws(RenderingError) in
-            let data = try picture.encoded(stating: constants + found.fields(of: picture.file, in: picture.ranges), texel: domain.placement.texel)
-            return try data.written(to: folder.appending(component: "\(stem)_\(picture.file.suffix).png"))
+        let pictures = profile.files.map { file in
+            let ranges = file.lanes.enumerated().map { place, lane in found.limits(of: lane, isColor: file.isColor && place < 3) ?? found.range(read(lane.property), lane: lane.index) }
+            return PackedPicture(
+                file, named: "\(stem)_\(file.suffix).png", reading: file.lanes.map { lane in read(lane.property) }, in: ranges, white: white, stating: constants + found.fields(of: file, in: ranges))
+        }
+        return try await deliver(to: folder) { staging async throws(RenderingError) in
+            let writers = try pictures.map { picture throws(RenderingError) in try picture.file.opened(in: staging, over: domain) }
+            try await bands(of: profile.properties.map(read), progress: progress) { band async throws(RenderingError) in
+                _ = try await pictures.indices.concurrentMap { index async throws(RenderingError) in try await writers[index].append(pictures[index].samples(of: band)) }
+            }
+            return pictures.map(\.file.name)
         }
     }
 
@@ -166,9 +124,9 @@ extension MaterialBake {
     }
 
     func bands(
-        of properties: some Collection<material_property>, progress: (@Sendable (Double) async -> Void)? = nil, _ body: (PropertyBand) throws(RenderingError) -> Void
+        of properties: some Collection<material_property>, progress: (@Sendable (Double) async -> Void)? = nil, _ body: (PropertyBand) async throws(RenderingError) -> Void
     ) async throws(RenderingError) {
-        try await bands(over: 0..<domain.height, progress: progress) { lines async throws(RenderingError) in try body(try await band(lines, of: properties)) }
+        try await bands(over: 0..<domain.height, progress: progress) { lines async throws(RenderingError) in try await body(try await band(lines, of: properties)) }
     }
 
     func bands(
@@ -243,7 +201,8 @@ extension MaterialFindings {
         let texel = domain.placement.texel
         return [("material:texel", "{\(whole.joined(separator: ","))}")] + (parts.isEmpty ? [] : [("material:components", "{\(parts.joined(separator: ","))}")])
             + (texel > 0 ? [("material:texel-meters", "\(Double(texel))")] : [])
-            + [("material:uaddressmode", domain.across.address), ("material:vaddressmode", domain.down.address)] + (white.map { white in [("material:emission_luminance", white.json)] } ?? [])
+            + [("material:uaddressmode", domain.across.address), ("material:vaddressmode", domain.down.address)] + (domain.positions == nil ? [] : [("material:texcoord", "")])
+            + (white.map { white in [("material:emission_luminance", white.json)] } ?? [])
     }
 
     fileprivate func fields(of file: TextureProfile.File, in ranges: [ClosedRange<Float>]) -> [(String, String)] {
@@ -266,27 +225,3 @@ extension metal_wrap_mode_code {
         }
     }
 }
-
-// --- [PNG] -----------------------------------------------------------------------------
-
-extension Data {
-    func written(to url: URL) throws(RenderingError) -> URL {
-        try RenderingError.bridging(as: RenderingError.unwritten) { try write(to: url, options: .atomic) }
-        return url
-    }
-
-    fileprivate func stating(_ fields: [(String, String)], pixelsPerMeter density: UInt32) -> Data {
-        let header = 33
-        let scale = density == 0 ? Data() : Self.chunk("pHYs", density.bytes + density.bytes + [1])
-        let texts = fields.map { key, text in Self.chunk("tEXt", Array(key.utf8) + [0] + Array(text.utf8)) }
-        return texts.reduce(prefix(header) + scale) { held, chunk in held + chunk } + dropFirst(header)
-    }
-
-    private static func chunk(_ type: String, _ content: [UInt8]) -> Data {
-        let body = Array(type.utf8) + content
-        let check = unsafe crc32(0, body, uInt(body.count))
-        return Data(UInt32(content.count).bytes + body + UInt32(truncatingIfNeeded: check).bytes)
-    }
-}
-
-extension UInt32 { fileprivate var bytes: [UInt8] { Swift.withUnsafeBytes(of: bigEndian) { bytes in unsafe Array(bytes) } } }
