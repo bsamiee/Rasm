@@ -56,6 +56,16 @@ using data::outcomes::One_of;
 using data::outcomes::Overloaded;
 using graphics::scheduling::Cause;
 
+template <>
+struct glz::from<glz::JSON, packed_float2> {
+    template <auto Opts>
+    static void op(packed_float2& held, glz::is_context auto&& context, auto&& at, auto end) {
+        std::array<float, 2> lanes{};
+        glz::from<glz::JSON, std::array<float, 2>>::template op<Opts>(lanes, context, at, end);
+        held = {lanes[0], lanes[1]};
+    }
+};
+
 namespace graphics::materials {
 
 struct Told_error : material_error {
@@ -620,9 +630,9 @@ auto fitted(const glz::generic& value, const std::string& place) -> std::expecte
         };
         return !storage.empty() && write(storage) == storage.size() ? std::expected<glz::generic, Refusal>{drawn()} : refused(material_refusal_unfit, place, "cannot draw this scroll");
     };
-    return fault ? refused(material_refusal_unfit, place, glz::format_error(fault, description))
-                 : contour(
-                       design.region, place + ".region", [&](const vector_paths& panel) { return contour(design.leaf, place + ".leaf", [&](const vector_paths& leaf) { return made(panel, leaf); }); });
+    return fault ? refused(material_refusal_unfit, place, glz::format_error(fault, description)) : contour(design.region, place + ".region", [&](const vector_paths& panel) {
+        return contour(design.leaf, place + ".leaf", [&](const vector_paths& leaf) { return made(panel, leaf); });
+    });
 }
 
 auto spelled(const Definition& part, const glz::generic& value, const std::string& place) -> std::optional<std::expected<glz::generic, Refusal>> {

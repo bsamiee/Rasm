@@ -36,7 +36,7 @@ typedef struct SUBJECT(pattern) vector_scroll {
     float shrink PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Largest radius of a daughter curl and size of its leaves as shares of the parent");
     float taper PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the stem width kept from one rank to the next");
     float balance PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Stop when the largest gap is at most this many times the median gap. 0 fills down to the clearance");
-    float axis PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Stem direction through the widest gap, clipped at the outline. Zero starts with a curl. A guide takes precedence")[2];
+    packed_float2 axis PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Stem direction through the widest gap, clipped at the outline. Zero starts with a curl. A guide takes precedence");
     uint32_t ranks MEANING("Number of ranks to draw, starting with the guide or the first curl");
     vector_scroll_order order;
 } vector_scroll;

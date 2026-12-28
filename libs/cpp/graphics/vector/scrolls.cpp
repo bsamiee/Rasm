@@ -424,7 +424,7 @@ struct Scroll {
         const auto box = bounds.grown(boundary.empty() ? double{design.reach} : 0.0);
         const auto filled = [&] {
             Room room{boundary, stems, box, design};
-            const simd_double2 axis{double{design.axis[0]}, double{design.axis[1]}};
+            const simd_double2 axis{double{design.axis.x}, double{design.axis.y}};
             const auto line = stems.empty() && simd_length_squared(axis) > 0.0 ? room.chord(axis) : std::nullopt;
             const auto cross = [&](const std::array<packed_float2, 2>& ends) {
                 Path_record path{};
