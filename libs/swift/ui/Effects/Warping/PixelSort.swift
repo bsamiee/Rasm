@@ -25,14 +25,6 @@ internal import simd
             case .motion(let vectors, _): vectors.isWhole ? .zero : nil
             }
         }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            switch (lhs, rhs) {
-            case (.line(let left), .line(let right)): left == right
-            case (.motion(let left, let first), .motion(let right, let second)): left == right && identical(first, second)
-            case (.line, _), (.motion, _): false
-            }
-        }
     }
 
     private final class Runs: Sendable {

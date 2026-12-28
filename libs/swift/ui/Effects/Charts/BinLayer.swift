@@ -27,9 +27,9 @@ internal import ShadingLayout
     public var cells: ChartCells = ChartCells()
 }
 
-extension chart_crowding: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension chart_crowding: NativeRecord {}
 
-extension chart_edge: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension chart_edge: NativeRecord {}
 
 struct BinnedRows {
     let lattice: chart_lattice

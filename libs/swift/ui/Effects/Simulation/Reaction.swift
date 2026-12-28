@@ -49,12 +49,6 @@ public import SwiftUI
     public var drivers: EffectDriver { .clock }
     public var authoredColors: Set<Color> { Set([primaryColor, secondaryColor].compactMap(\.self)) }
 
-    public static func == (left: Self, right: Self) -> Bool {
-        identical(left.parameters, right.parameters) && (left.spots, left.raised, left.quieted, left.starts) == (right.spots, right.raised, right.quieted, right.starts)
-            && (left.rates, left.pace, left.grain, left.walls) == (right.rates, right.pace, right.grain, right.walls)
-            && (left.space, left.opacity, left.primaryColor, left.secondaryColor, left.clock, left.id) == (right.space, right.opacity, right.primaryColor, right.secondaryColor, right.clock, right.id)
-    }
-
     public func hash(into hasher: inout Hasher) {
         withUnsafeBytes(of: parameters) { bytes in unsafe hasher.combine(bytes: bytes) }
         hasher.combine(id)
@@ -192,3 +186,7 @@ public import SwiftUI
         return try fitted.grid(in: frame)
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension simulation_reaction_parameters: NativeRecord {}

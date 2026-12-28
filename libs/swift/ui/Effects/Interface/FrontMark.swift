@@ -2,6 +2,7 @@ public import CoreGraphics
 public import EffectsLayout
 internal import Foundation
 internal import MemberwiseInit
+public import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -101,7 +102,7 @@ extension SurfaceEffect where Self == FrontMark {
     }
 }
 
-extension effect_transition_wipe: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension effect_transition_wipe: NativeRecord {}
 
 extension WipePath {
     init(_ course: FrontMark.Course, in frame: EffectFrame) {

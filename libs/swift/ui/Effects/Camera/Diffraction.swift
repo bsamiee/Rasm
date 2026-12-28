@@ -24,10 +24,6 @@ public import SwiftUI
     public var share: Float = 1
     public var threshold: Float = 0
 
-    public static func == (lhs: Self, rhs: Self) -> Bool {
-        (lhs.size, lhs.reach, lhs.share, lhs.threshold) == (rhs.size, rhs.reach, rhs.share, rhs.threshold) && identical(lhs.look, rhs.look) && identical(lhs.closing, rhs.closing)
-    }
-
     private var spreading: Float { min(max(share, 0), 1) }
 
     private func star(over height: Double, in frame: EffectFrame) -> imaging_diffraction {

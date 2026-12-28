@@ -48,8 +48,6 @@ extension Warp {
         public var share: Varying = 1
 
         public func maps(in frame: EffectFrame) -> [WarpMap] { poles.isEmpty ? [] : [WarpMap(poles)] }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.share == rhs.share && lhs.poles.elementsEqual(rhs.poles, by: identical) }
     }
 
     @MemberwiseInit(.public) public struct Brush: WarpStep {
@@ -81,8 +79,6 @@ extension Warp {
                 return Laid(offsets: try planes.laid(strokes, over: picture, into: &graph), share: share)
             }
         }
-
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.share == rhs.share && lhs.strokes.elementsEqual(rhs.strokes, by: identical) }
     }
 
     @MemberwiseInit(.public) public struct Drag: WarpStep {
@@ -305,10 +301,6 @@ extension Warp {
         public var farthest: EffectLength? = nil
         public var border: Border = .open
         public var share: Varying = 1
-
-        public static func == (lhs: Self, rhs: Self) -> Bool {
-            lhs.vectors == rhs.vectors && identical(lhs.field, rhs.field) && (lhs.seconds, lhs.farthest) == (rhs.seconds, rhs.farthest) && (lhs.border, lhs.share) == (rhs.border, rhs.share)
-        }
 
         private func carried(_ texels: [SIMD4<Float>], columns: Int, in frame: EffectFrame) -> WarpMap {
             let extent = frame.bounds.size.extent

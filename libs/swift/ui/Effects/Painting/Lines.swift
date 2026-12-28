@@ -130,9 +130,7 @@ extension HatchedLines {
     }
 }
 
-extension Hatch_layer {
-    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
-
+extension Hatch_layer: NativeRecord {
     fileprivate func spaced(_ spacing: Float) -> Self {
         var layer = self
         layer.spacing = spacing

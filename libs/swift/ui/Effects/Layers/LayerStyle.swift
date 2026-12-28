@@ -4,12 +4,13 @@ internal import Foundation
 public import Imaging
 internal import Interface
 internal import MemberwiseInit
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct LayerStyle: Equatable, Sendable {
+@MemberwiseInit(.public) public struct LayerStyle: Editable, Equatable, Sendable {
     public enum Ink: Equatable, Sendable {
         case even(LayerColor)
         case regions([LayerColor])
@@ -87,20 +88,9 @@ extension LayerStyle {
     public static func stroke(_ line: RegionLine, color: Color? = nil, opacity: Float = 1) -> Self {
         Self(style: .over, ink: .even(LayerColor(color, or: \.border)), opacity: opacity, line: line)
     }
-
-    public func with(_ edit: (inout Self) -> Void) -> Self {
-        var style = self
-        edit(&style)
-        return style
-    }
-
-    public static func == (left: Self, right: Self) -> Bool {
-        left.ink == right.ink && left.opacity == right.opacity && left.line == right.line && left.curve == right.curve && left.mode == right.mode && left.space == right.space
-            && identical(left.style, right.style)
-    }
 }
 
-extension effect_layer_style {
+extension effect_layer_style: NativeRecord {
     fileprivate static let over: Self = {
         var style = Self()
         (style.falloff, style.side) = (1, effect_layer_style_side_over)

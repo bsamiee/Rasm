@@ -9,7 +9,7 @@ internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol RenderedTransition: Sendable { func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) }
+public protocol RenderedTransition: Editable, Sendable { func encode(_ pair: TransitionPair, into graph: inout PassGraph) throws(RenderingError) }
 
 @MemberwiseInit(.public) public struct TransitionMaps: Sendable {
     public var motion: (any MTLTexture)? = nil
@@ -30,12 +30,6 @@ public struct TransitionPair: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension RenderedTransition {
-    public func with(_ edit: (inout Self) -> Void) -> Self {
-        var copy = self
-        edit(&copy)
-        return copy
-    }
-
     public func encode(
         from source: any MTLTexture, progress: Double, rate: Double? = nil, into output: any MTLTexture, graph: inout PassGraph, to destination: (any MTLTexture)? = nil,
         reading maps: TransitionMaps = TransitionMaps(), pixels: (source: metal_pixel_encoding?, destination: metal_pixel_encoding?, output: metal_pixel_encoding?) = (nil, nil, nil),

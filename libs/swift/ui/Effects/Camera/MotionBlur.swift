@@ -16,8 +16,6 @@ public import SwiftUI
         public var seconds: Float
         public var reach: EffectLength? = nil
         public var readout: SIMD2<Float> = .zero
-
-        public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.field, rhs.field) && (lhs.seconds, lhs.reach, lhs.readout) == (rhs.seconds, rhs.reach, rhs.readout) }
     }
 
     public var travel: EffectLength = 0

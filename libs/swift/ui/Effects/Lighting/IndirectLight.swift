@@ -15,10 +15,6 @@ public import SwiftUI
     public var falloff: CGFloat = 0.08
     public var gain: Float = 0.65
 
-    public static func == (left: Self, right: Self) -> Bool {
-        left.reach == right.reach && left.falloff == right.falloff && left.gain == right.gain && identical(left.light, right.light)
-    }
-
     private func light(in frame: EffectFrame, over pixel: CGFloat) -> effect_indirect_light {
         var sent = light
         (sent.reach, sent.falloff) = (Float(max(frame.points(reach), 0) / Double(pixel)), Float(max(0, falloff * pixel)))
@@ -59,3 +55,5 @@ extension SurfaceEffect where Self == IndirectLight {
     public static var neonLight: Self { Self(light: .neon, reach: .share(1), falloff: 0.002, gain: 1) }
     public static var bouncedLight: Self { Self(light: .bounce, reach: 14, gain: 1) }
 }
+
+extension effect_indirect_light: NativeRecord {}

@@ -1,76 +1,48 @@
-internal import Algorithms
+public import CoreGraphics
 internal import Containers
-internal import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import Synchronization
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct OrnamentDesign: Hashable, Sendable {
-    public struct Tile: Hashable, Sendable {
-        public let corners: [SIMD2<Float>]
-        public let kind: UInt32
-        public let skip: UInt32
-
-        public init(_ corners: [SIMD2<Float>], kind: UInt32 = 0, skip: UInt32 = 0) { (self.corners, self.kind, self.skip) = (corners, kind, skip) }
-    }
-
-    public struct Join: Hashable, Sendable {
-        public let sides: SIMD2<UInt32>
-        public let choice: UInt32
-        public let bulge: Float
-        public let level: Float
-
-        public init(_ from: UInt32, _ to: UInt32, choice: UInt32 = 0, bulge: Float = 0, level: Float = 0) { (sides, self.choice, self.bulge, self.level) = (SIMD2(from, to), choice, bulge, level) }
-    }
-
-    public struct Arc: Hashable, Sendable {
-        public let from: SIMD2<Float>
-        public let to: SIMD2<Float>
-        public let bulge: Float
-        public let widths: SIMD2<Float>
-
-        public init(_ from: SIMD2<Float>, _ to: SIMD2<Float>, bulge: Float = 0, widths: SIMD2<Float> = .zero) { (self.from, self.to, self.bulge, self.widths) = (from, to, bulge, widths) }
-    }
-
-    public var form: shading_ornament_form
-    public var tiles: [Tile] = []
-    public var joins: [Join] = []
-    public var arcs: [Arc] = []
-    public var along: SIMD2<Float> = .zero
-    public var up: SIMD2<Float> = .zero
-    public var turns: UInt32 = 1
-    public var mirror: Angle? = nil
-    public var glide: SIMD2<Float> = .zero
-    public var choosing: shading_ornament_choosing = .tile
-    public var second: UInt32 = 0
-    public var drawing: [[UInt32]] = []
-    public var isSingle: Bool = false
-    public var split: Float = 0
-}
-
 @MemberwiseInit(.public) public struct Ornament: BackgroundEffect, FiniteSurfaceEffect {
+    public struct Pattern: Hashable, Sendable {
+        public let field: Field
+
+        public init(_ look: field_ornament, _ members: FieldMember<field_ornament>...) { unsafe field = Field(AuthoredRecord(look, members)) }
+
+        private init(_ field: Field) { self.field = field }
+
+        public func setting<Value: BitwiseCopyable>(_ member: KeyPath<field_ornament, Value>, to value: Value) -> Self { unsafe Self(Field(field.record.setting(member, to: value))) }
+
+        public var strap: shading_ornament_strap { field.record.bytes.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: field_ornament.self).strap } }
+    }
+
     @MemberwiseInit(.public) public struct Pulse: Equatable, Sendable {
         public var origin: SIMD2<Float>
         public var time: Double
         public var strength: Float = 1
     }
 
-    public var design: OrnamentDesign = .girih
-    public var strap: shading_ornament_strap = .girih
+    public var pattern: Pattern = unsafe Pattern(.fineStars)
     public var size: EffectLength = 64
     public var origin: UnitPoint = .topLeading
-    public var turn: Angle = .zero
-    public var ground: Color = .black
-    public var active: Color = .cyan
-    public var upper: Color = .orange.opacity(0.82)
-    public var lower: Color = .teal.opacity(0.7)
+    public var transform: CGAffineTransform = .identity
+    public var ground: LayerColor = .stated(.black)
+    public var active: LayerColor = .stated(.cyan)
+    public var upper: LayerColor = .stated(.orange.opacity(0.82))
+    public var lower: LayerColor = .stated(.teal.opacity(0.7))
+    public var behind: Float = 0
+    public var kinds: Float = 0
+    public var spread: Float = 0
+    public var softness: EffectLength = 0
     public var lip: Float = 0.22
     public var lipLight: Float = 0
     public var beadsPerSecond: Double = 0
@@ -83,128 +55,64 @@ internal import Synchronization
     public var facets: Int = 0
 
     public var drivers: EffectDriver {
-        let moves = !pulses.isEmpty || (beadsPerSecond != 0 && strap.beads > 0)
+        let moves = !pulses.isEmpty || (beadsPerSecond != 0 && pattern.strap.beads > 0)
         return EffectDriver(moves ? [.clock] : []).union(pointerStrength > 0 ? .hover : [])
     }
-    public var authoredColors: Set<Color> { [ground, active, upper, lower] }
+    public var authoredColors: Set<Color> { [ground, active, upper, lower].reduce([]) { held, color in held.union(color.authored) } }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let side = max(frame.points(size), 1)
         let extent = frame.bounds.size
         let strength = pointerStrength * Float(frame.context.interaction.presence)
-        let place = frame.context.interaction.normalizedLocation
-        let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(place.x), Float(place.y)), time: frame.context.time - Double(max(attack, 0)), strength: strength)] : []
+        let pointed = frame.context.interaction.normalizedLocation
+        let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(pointed.x), Float(pointed.y)), time: frame.context.time - Double(max(attack, 0)), strength: strength)] : []
         let live = pulses.filter { pulse in window(of: pulse, in: frame)?.contains(frame.context.time) == true }
         let waves = (pointer + live).suffix(Int(effect_background_most_waves)).map { pulse in
             effect_background_wave(
                 origin: pulse.origin * SIMD2(Float(extent.width), Float(extent.height)), elapsed: Float(frame.context.time - pulse.time), strength: max(pulse.strength, 0))
         }
-        var look = strap
-        look.phase = strap.phase + Float(frame.context.cycle(beadsPerSecond))
+        let rows = pattern.rows
+        let laid = CGAffineTransform(scaleX: side, y: -side).concatenating(transform)
+            .concatenating(CGAffineTransform(translationX: origin.x * extent.width, y: origin.y * extent.height)).inverted()
+        let (near, repeats) = rows.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shading_ornament_rows.self) }.nearest(SIMD2(laid.tx, laid.ty))
+        var strap = pattern.strap
+        strap.phase += Float(frame.context.cycle(beadsPerSecond))
         let record = effect_background_ornament(
-            strap: look, origin: SIMD2(Float(origin.x * extent.width), Float(origin.y * extent.height)), size: Float(side), turn: Float(turn.radians), lip: lip.unit, lip_light: max(lipLight, 0),
-            resting: resting.unit, attack: max(attack, 0), decay: decay.positive, speed: (tilesPerSecond * Float(side)).positive, facets: UInt32(min(max(facets, 0), 64)), waves: UInt32(waves.count))
-        return EffectDraw(
-            record, payload: Data(elements: waves) + design.rows(for: strap), colors: [ground, active, upper, lower].map(frame.context.resolveRGBA))
+            strap: strap, frame: metal_packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind.unit, kinds: kinds.unit,
+            spread: spread.unit, edge: Float(max(frame.points(softness), 0)), lip: lip.unit, lip_light: max(lipLight, 0), resting: resting.unit, attack: max(attack, 0), decay: decay.positive,
+            speed: (tilesPerSecond * Float(side)).positive, facets: UInt32(min(max(facets, 0), 64)), waves: UInt32(waves.count))
+        return EffectDraw(record, payload: Data(elements: waves) + rows, colors: [ground, active, upper, lower].map { color in color.stored(in: frame.context) })
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [DESIGNS]
-
-extension OrnamentDesign {
-    public static let presets: [(name: String, title: String, design: Self)] = unsafe shading_ornament_design.presets.map { preset in unsafe (preset.name, preset.title, Self(preset.value)) }
-    public static let girih = unsafe Self(.hexagonStars)
-    public static let hexagons = unsafe Self(.hexagon)
-    public static let triangles = unsafe Self(.triangle)
-    public static let truchet = unsafe Self(.truchet)
-
-    public init(_ design: shading_ornament_design) {
-        let corners = unsafe UnsafeBufferPointer(start: design.corners.first, count: Int(design.corners.count)).map(\.place)
-        let shapes = unsafe Array(UnsafeBufferPointer(start: design.tiles.first, count: Int(design.tiles.count)))
-        let starts = shapes.reductions(0) { start, shape in start + Int(shape.corners) }
-        let choices = unsafe UnsafeBufferPointer(start: design.choices.first, count: Int(design.choices.count)).map(\.choice)
-        unsafe self.init(
-            form: design.form, tiles: zip(shapes, starts).map { shape, start in Tile(Array(corners[start..<(start + Int(shape.corners))]), kind: shape.kind, skip: shape.skip) },
-            joins: UnsafeBufferPointer(start: design.joins.first, count: Int(design.joins.count)).map { join in Join(join.from, join.to, choice: join.choice, bulge: join.bulge, level: join.level) },
-            arcs: UnsafeBufferPointer(start: design.arcs.first, count: Int(design.arcs.count)).map { arc in Arc(arc.from, arc.to, bulge: arc.bulge, widths: arc.widths) },
-            along: design.along, up: design.up, turns: max(design.symmetry.turns, 1), mirror: design.symmetry.mirrored > 0 ? .radians(Double(design.symmetry.axis)) : nil, glide: design.symmetry.glide,
-            choosing: design.choosing, second: design.second, drawing: choices.chunks(ofCount: max(Int(design.columns), 1)).map(Array.init), isSingle: design.single > 0, split: design.split)
-    }
-}
-
-extension shading_ornament_strap {
-    public static let girih = Self(
-        contact: .pi / 6, width: 0.085, swell: 0, inner: 0, outer: 0, gap: 0.045, weave: 0.8, dip: 0, crown: 2, rim: 0, inlay: 0, cords: 0, beads: 0, phase: 0, contrast: 0, wander: 0, wander_reach: 1,
-        raggedness: 0, second: 0, seed: 0)
-    public static let truchet = girih.with { strap in (strap.width, strap.gap, strap.weave, strap.beads, strap.contrast, strap.second) = (0.115, 0.03, 1, 3, 0.48, 0.2) }
-
-    public func with(_ edit: (inout Self) -> Void) -> Self {
-        var copy = self
-        edit(&copy)
-        return copy
-    }
-
-    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
-}
+extension shading_ornament_strap: NativeRecord {}
 
 extension SurfaceEffect where Self == Ornament {
-    public static var truchet: Self { Self(design: .truchet, strap: .truchet, size: 44, upper: .orange, lower: .orange, lipLight: 0.15, beadsPerSecond: 0.48) }
-    public static var hexPulse: Self { Self(design: .hexagons, strap: .girih.with { strap in (strap.width, strap.gap, strap.weave) = (0.04, 0, 0) }, size: 26, active: .cyan, upper: .black, lower: .black, resting: 0.06, facets: 6) }
+    public static var truchet: Self { unsafe Self(pattern: .init(.truchet), size: 44, upper: .stated(.orange), lower: .stated(.orange), lipLight: 0.15, beadsPerSecond: 0.48) }
+    public static var hexPulse: Self {
+        unsafe Self(
+            pattern: .init(.hexagon).setting(\.strap.width, to: 0.04), size: 26, active: .stated(.cyan), upper: .stated(.black), lower: .stated(.black), resting: 0.06, facets: 6)
+    }
 }
 
 // --- [ROWS]
 
-extension OrnamentDesign {
-    private struct Key: Hashable {
-        let design: OrnamentDesign
-        let strap: Data
-    }
+extension Ornament.Pattern {
+    private static let made = Mutex(BoundedCache<Self, Data>(capacity: 64, costLimit: 16 << 20) { _, rows in (cost: rows.count, pinned: false) })
 
-    private static let made = Mutex(BoundedCache<Key, Data>(capacity: 64, costLimit: 16 << 20) { _, rows in (cost: rows.count, pinned: false) })
-
-    internal func rows(for strap: shading_ornament_strap) -> Data {
-        let still = strap.with { look in (look.phase, look.contrast) = (0, 0) }
-        return Self.made.withLock { cache in cache.value(forKey: Key(design: self, strap: Data(elements: [still]))) { built(for: still) } }
-    }
-
-    private func built(for strap: shading_ornament_strap) -> Data {
-        let corners = tiles.flatMap(\.corners).map { corner in shading_ornament_corner(place: corner) }
-        let shapes = tiles.map { tile in shading_ornament_tile(corners: UInt32(tile.corners.count), kind: tile.kind, skip: tile.skip) }
-        let bands = joins.map { join in shading_ornament_join(from: join.sides.x, to: join.sides.y, choice: join.choice, bulge: join.bulge, level: join.level) }
-        let lines = arcs.map { arc in shading_ornament_arc(from: arc.from, to: arc.to, bulge: arc.bulge, widths: arc.widths) }
-        let listed = drawing.flatMap { row in row.map { choice in shading_ornament_choice(choice: choice) } }
-        let symmetry = shading_symmetry(turns: max(turns, 1), mirrored: mirror == nil ? 0 : 1, axis: Float(mirror?.radians ?? 0), glide: glide, reversing: 0)
-        return corners.withUnsafeBufferPointer { corners in
-            shapes.withUnsafeBufferPointer { shapes in
-                bands.withUnsafeBufferPointer { bands in
-                    lines.withUnsafeBufferPointer { lines in
-                        listed.withUnsafeBufferPointer { listed in
-                            unsafe Self.rows(
-                                of: shading_ornament_design(
-                                    corners: .init(first: corners.baseAddress, count: UInt32(corners.count), offset: 0), tiles: .init(first: shapes.baseAddress, count: UInt32(shapes.count), offset: 0),
-                                    joins: .init(first: bands.baseAddress, count: UInt32(bands.count), offset: 0), arcs: .init(first: lines.baseAddress, count: UInt32(lines.count), offset: 0),
-                                    choices: .init(first: listed.baseAddress, count: UInt32(listed.count), offset: 0), symmetry: symmetry, along: along, up: up, give: .zero, form: form,
-                                    choosing: drawing.isEmpty ? choosing : .listed, columns: UInt32(drawing.first?.count ?? 0), second: second, single: isSingle ? 1 : 0, split: split), strap: strap)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private static func rows(of design: shading_ornament_design, strap: shading_ornament_strap) -> Data {
-        unsafe withUnsafePointer(to: design) { design in unsafe withUnsafePointer(to: strap) { strap in unsafe Data(ornament: { block in unsafe shading_ornament_build(design, strap, block) }) } }
+    fileprivate var rows: Data {
+        Self.made.withLock { cache in cache.value(forKey: self) { unsafe field.made(by: field_ornament_made) ?? Data(elements: [shading_ornament_rows()]) } }
     }
 }
 
-extension Data {
-    internal init(ornament make: (UnsafeMutableRawPointer?) -> field_made) {
-        let needed = unsafe make(nil)
-        var rows = needed.reason == 0 ? Data(count: needed.bytes) : Data(elements: [shading_ornament_rows()])
-        _ = needed.reason == 0 ? rows.withUnsafeMutableBytes { bytes in unsafe bytes.baseAddress.map { start in unsafe make(start) } } : nil
-        self = rows
+extension shading_ornament_rows {
+    fileprivate func nearest(_ place: SIMD2<Double>) -> (place: SIMD2<Float>, repeats: (Int32, Int32)) {
+        let steps = simd_double2x2(SIMD2(along), SIMD2(up))
+        let turns = simd_mul(steps.inverse, place).rounded(.down)
+        let whole = SIMD2(open & 1 != 0 || !turns.x.isFinite ? 0 : turns.x, open & 2 != 0 || !turns.y.isFinite ? 0 : turns.y)
+        return (SIMD2(place - simd_mul(steps, whole)), (Int32(clamping: Int(whole.x)), Int32(clamping: Int(whole.y))))
     }
 }
 
@@ -220,5 +128,7 @@ extension Ornament {
         return origin.x.isFinite && origin.y.isFinite && pulse.strength.isFinite && pulse.strength > 0 && pulse.time.isFinite && end.isFinite && end > pulse.time ? pulse.time..<end : nil
     }
 
-    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { beadsPerSecond != 0 && strap.beads > 0 ? nil : pulses.compactMap { pulse in window(of: pulse, in: frame) } }
+    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? {
+        beadsPerSecond != 0 && pattern.strap.beads > 0 ? nil : pulses.compactMap { pulse in window(of: pulse, in: frame) }
+    }
 }

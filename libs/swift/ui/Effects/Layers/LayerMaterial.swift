@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
@@ -19,8 +20,6 @@ internal import simd
 // --- [SUBSTANCES]
 
 extension LayerMaterial {
-    public static func == (left: Self, right: Self) -> Bool { left.color == right.color && left.colorShare == right.colorShare && left.glints == right.glints && identical(left.surface, right.surface) }
-
     public static func library(_ surface: metal_surface_properties, pointsPerMeter: CGFloat) -> Self { Self(surface: effect_layer_material(surface, Float(pointsPerMeter))) }
 
     public static func glass(
@@ -128,3 +127,5 @@ extension metal_refractive_index {
         return (yellow, yellow > 1 ? (blue - red) / (yellow - 1) : 0)
     }
 }
+
+extension metal_surface_properties: NativeRecord {}

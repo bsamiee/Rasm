@@ -28,28 +28,20 @@ public import ShadingLayout
     public var ranks: Int = 256
 }
 
-extension hatch_family {
+extension hatch_family: NativeRecord {
     public static let lines = Self(
         angle: 0, origin: .zero, spacing: 1, shift: 0, pen: 0, wander: 0, wave: 2,
         marks: Stroke_marks(length: 0, width: 1, onset: 0, full: 1, breaking: 0, jitter: 0, shortening: 0, thinning: 0, unevenness: 0, leaning: 0, pressure: .zero, taper: .zero), dashes: 0,
         lengths: (0, 0, 0, 0, 0, 0))
 
     public static let dots = Self.lines.with { family in (family.dashes, family.lengths) = (2, (0, -1, 0, 0, 0, 0)) }
-
-    public func with(_ change: (inout Self) -> Void) -> Self {
-        var changed = self
-        change(&changed)
-        return changed
-    }
 }
 
 func held(_ value: Float, in range: ClosedRange<Float>) -> Float { min(max(value, range.lowerBound), range.upperBound) }
 
-extension value_scale: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension value_scale: NativeRecord {}
 
-extension hatch_family: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
-
-extension chart_isolines: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension chart_isolines: NativeRecord {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

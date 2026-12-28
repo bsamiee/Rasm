@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
@@ -94,4 +95,4 @@ extension LayerBacking {
     }
 }
 
-extension effect_layer_section { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension effect_layer_section: NativeRecord {}

@@ -4,7 +4,7 @@ public import Rendering
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension imaging_kuwahara {
+extension imaging_kuwahara: NativeRecord {
     public init(radius: Float, sharpness: Float = 8, eccentricity: Float = 1, uniformity: Float = 0.0031, least: Float = 0, hold: Float = 0, across changes: ClosedRange<Float> = 0.015...0.15) {
         self.init(
             radius: radius, least: least, sharpness: sharpness, eccentricity: eccentricity, uniformity: uniformity, hold: hold, faintest: changes.lowerBound, strongest: changes.upperBound, labeled: 0)

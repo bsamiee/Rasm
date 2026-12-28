@@ -1,12 +1,13 @@
 internal import Foundation
 public import ImagingLayout
+public import Rendering
 public import SwiftUI
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [OPENING]
 
-extension Lens_pupil: @retroactive Equatable {
+extension Lens_pupil: NativeRecord {
     public init(
         blades: Int, rotation: Angle = .zero, roundness: Float = 0.35, obstruction: Float = 0, squeeze: Float = 1, skew: Angle = .zero, play: Float = 0, seed: UInt32 = 0, axialColor: Float = 0,
         spherical: Float = 0, coma: Float = 0, astigmatism: Float = 0, barrel: Float = 0, swirl: Angle = .zero
@@ -17,8 +18,6 @@ extension Lens_pupil: @retroactive Equatable {
         self.init(iris: iris, axial_color: axialColor, spherical: spherical, coma: coma, astigmatism: astigmatism, barrel: barrel, swirl: Float(swirl.radians))
     }
 
-    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
-
     public func closed(to fNumber: Float = 1, as closing: imaging_iris_closing = .init()) -> Self {
         var closed = self
         closed.iris = imaging_iris_closed(iris, closing, fNumber)
@@ -28,7 +27,7 @@ extension Lens_pupil: @retroactive Equatable {
 
 // --- [FOCUS]
 
-extension Lens_focus: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension Lens_focus: NativeRecord {}
 
 extension Lens_focus: @retroactive Animatable {
     public var animatableData: AnimatableValues<Float, Float, Float, Float, Float, Float, Float> {

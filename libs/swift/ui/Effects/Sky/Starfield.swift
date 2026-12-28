@@ -2,7 +2,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Interface
 internal import MemberwiseInit
-internal import Rendering
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 internal import simd
@@ -187,7 +187,7 @@ extension metal_cluster_parameters {
     public static let open = Self(core: 0.4, falloff: 1, flattening: 0.4, segregation: 0, knots: 0.35, knot_radius: 0.22, edge: 0.5, knot_count: 4)
 }
 
-extension metal_cluster_parameters { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension metal_cluster_parameters: NativeRecord {}
 
 extension SurfaceEffect where Self == Starfield {
     public static var starCluster: Self {

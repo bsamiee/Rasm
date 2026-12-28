@@ -7,7 +7,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol ParticleRecord: BitwiseCopyable {
+public protocol ParticleRecord: NativeRecord {
     associatedtype Kind: RawRepresentable<UInt32>
 
     static var kind: Kind { get }
@@ -211,4 +211,4 @@ extension simulation_particle_birth {
     internal var longest: Double { life.isFinite ? Double(life) * exp2(2 * Double(life_spread)) : 0 }
 }
 
-extension simulation_medium { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension simulation_medium: NativeRecord {}

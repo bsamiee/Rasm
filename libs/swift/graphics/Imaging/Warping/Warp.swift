@@ -6,12 +6,12 @@ public import ShadingLayout
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public protocol WarpRecord: BitwiseCopyable, Sendable {
+public protocol WarpRecord: NativeRecord, Sendable {
     static var kind: warp_map_code { get }
     var map: Warp_map { get set }
 }
 
-public protocol WarpRow: BitwiseCopyable, Sendable { static var kind: warp_map_code { get } }
+public protocol WarpRow: NativeRecord, Sendable { static var kind: warp_map_code { get } }
 
 public struct ImageWarp: FieldFollower, Sendable {
     public struct Map: Sendable {
@@ -119,6 +119,7 @@ extension ImageWarp.Map {
     }
 }
 
+extension motion_field: NativeRecord {}
 extension Warp_homography: WarpRecord { public static var kind: warp_map_code { .homography } }
 extension Warp_lens: WarpRecord { public static var kind: warp_map_code { .lens } }
 extension Warp_polar: WarpRecord { public static var kind: warp_map_code { .polar } }

@@ -1,6 +1,7 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import MemberwiseInit
+public import Rendering
 public import ShadingLayout
 public import SwiftUI
 
@@ -76,14 +77,17 @@ extension LayerFace {
             flow: Float(max(flow, 0)), bare: min(max(bare, 0), 1), passing: life > 0 ? passing : .zero, age: 0, lives: 0, round: 0, seed: seed)
         return Self(beading: beading, livesPerSecond: life > 0 ? 1 / life : 0)
     }
-
-    public static func == (left: Self, right: Self) -> Bool {
-        left.ribs == right.ribs && left.foldsPerSecond == right.foldsPerSecond && left.changesPerSecond == right.changesPerSecond && left.livesPerSecond == right.livesPerSecond
-            && identical(left.swell, right.swell) && identical(left.brushing, right.brushing) && identical(left.relief, right.relief) && identical(left.beading, right.beading)
-    }
 }
 
-extension field_section_corner: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+extension field_section_corner: NativeRecord {}
+
+extension effect_layer_swell: NativeRecord {}
+
+extension effect_layer_brushing: NativeRecord {}
+
+extension effect_layer_relief: NativeRecord {}
+
+extension effect_layer_beading: NativeRecord {}
 
 // --- [RECORDS]
 

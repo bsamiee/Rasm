@@ -211,20 +211,20 @@ extension Film_frame {
 
 // --- [EQUALITY]
 
-extension Film_damage: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_damage: NativeRecord {}
 
-extension Film_event: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_event: NativeRecord {}
 
-extension Film_gate: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_gate: NativeRecord {}
 
-extension Film_gauge: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_gauge: NativeRecord {}
 
-extension Film_marks: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_marks: NativeRecord {}
 
-extension Film_point: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_point: NativeRecord {}
 
-extension Film_stage: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Film_stage: NativeRecord {}
 
-extension Light_leak: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension Light_leak: NativeRecord {}
 
-extension imaging_film_stop: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
+extension imaging_film_stop: NativeRecord {}
