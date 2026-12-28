@@ -73,7 +73,7 @@ typedef struct LANES("length", "share") field_ramp {
 #endif
 } field_ramp;
 
-static_assert(sizeof(field_ramp) == 36U && alignof(field_ramp) == 4U;
+static_assert(sizeof(field_ramp) == 36U && alignof(field_ramp) == 4U);
 
 // --- [COMBINATIONS]
 
@@ -106,7 +106,7 @@ typedef struct field_combination {
     float softness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Width, in the unit of the fields, over which a comparison turns and a least or a greatest rounds its corner") SUBJECT(pattern);
 #ifdef __METAL_VERSION__
     template <typename Read>
-    auto operator()(Field_site at, Read read) const->Field_sample;
+    auto operator()(Field_site at, Read read) const -> Field_sample;
     auto rates(float4 a, float4 b, float4 hidden) const -> struct Joined_rates;
 #endif
 } field_combination;
