@@ -6,14 +6,6 @@
 #include "graphics/shading/fields/control.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-#ifdef __METAL_VERSION__
-#define SCALAR(function) metal::function
-#else
-#define SCALAR(function) __builtin_##function##f
-#endif
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef enum __attribute__((enum_extensibility(closed))) value_transfer : uint32_t {
@@ -153,10 +145,12 @@ MEANING("The scale with its range cut into a number of equal bands") static inli
     return banded;
 }
 
+MEANING("A share held between 0 and 1") static inline float value_scale_clipped(const float share) { return SCALAR(fmin)(SCALAR(fmax)(share, 0.0F), 1.0F); }
+
 MEANING("Band between two edges, named by the number of the edge below it") static inline value_band value_scale_band_at(const value_scale scale, const float number) {
     const float origin = value_scale_coordinate(scale, scale.origin);
-    const float below = SCALAR(fmin)(SCALAR(fmax)(value_scale_share_at(scale, origin + number * scale.interval), 0.0F), 1.0F);
-    const float above = SCALAR(fmin)(SCALAR(fmax)(value_scale_share_at(scale, origin + (number + 1.0F) * scale.interval), 0.0F), 1.0F);
+    const float below = value_scale_clipped(value_scale_share_at(scale, origin + number * scale.interval));
+    const float above = value_scale_clipped(value_scale_share_at(scale, origin + (number + 1.0F) * scale.interval));
     const value_band band = {SCALAR(fmin)(below, above), SCALAR(fmax)(below, above), 0.5F * (below + above)};
     return band;
 }
@@ -333,5 +327,3 @@ struct Value_colors {
 };
 
 #endif
-
-#undef SCALAR
