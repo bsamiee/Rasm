@@ -10,8 +10,8 @@ internal import SwiftUI
 // --- [FIXTURES] ------------------------------------------------------------------------
 
 private let mosaics = [
-    EffectCase(MediaEffect.Mosaic(), answer: changes(light: 0.95...1.05, detail: 0...0.05, touched: 0.95...1, balance: 0.9...1.1)),
-    EffectCase(MediaEffect.ASCIIMosaic(), answer: changes(light: 0.05...1.2, detail: 0.02...4, touched: 0.95...1, balance: nil))
+    EffectCase(Mosaic(), answer: changes(light: 0.95...1.05, detail: 0...0.05, touched: 0.95...1, balance: 0.9...1.1)),
+    EffectCase(GlyphMosaic(), answer: changes(light: 0.05...1.2, detail: 0.02...4, touched: 0.95...1, balance: nil))
 ]
 
 private let brush = EffectCase(Kuwahara(), answer: changes(detail: 0.01...0.6))

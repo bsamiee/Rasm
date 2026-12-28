@@ -9,7 +9,7 @@ internal import Testing
 // --- [TESTS] ---------------------------------------------------------------------------
 
 @Suite(.gpu) struct EffectFlashesTests {
-    @Test(arguments: [Lightning(), MediaEffect.BlockGlitch(), Lightning().limited(mix: 0.5), ImageEffectChain([ColorGradeEffect.Blend(), Lightning()])] as [any ComputeEffect])
+    @Test(arguments: [Lightning(), BlockGlitch(), Lightning().limited(mix: 0.5), ImageEffectChain([ColorGradeEffect.Blend(), Lightning()])] as [any ComputeEffect])
     func anEffectWithoutFlashesShowsOnePictureAtAnyTime(_ effect: any ComputeEffect) async throws {
         let source = try GPU.current.device.texture(.rgba16, 96, 64) { x, y in SIMD4<Float16>(Float16(x) / 96, Float16(y) / 64, 0.5, 1) }
         func pictures(of effect: any ComputeEffect) async throws -> [Raster<SIMD4<Float16>>] {

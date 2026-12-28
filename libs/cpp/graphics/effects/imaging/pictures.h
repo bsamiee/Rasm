@@ -333,22 +333,21 @@ template <typename Layer>
 
 // --- [FAULTS]
 
-template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const thread Glitch& record, const Layer_site<Layer> at) -> float4 {
-    const shading_color_encoding codes{shading_color_primaries_rec709, shading_color_transfer_srgb};
+template <typename Layer, typename Element>
+[[gnu::always_inline]] static inline auto drawn(const thread Glitch& record, const Layer_site<Layer> at, const Effect_elements<Element> elements) -> float4 {
     const Site site = at;
-    const bool coded = site.encoding.transfer != shading_color_transfer_linear;
+    const shading_color_encoding codes{site.encoding.primaries, shading_color_transfer_srgb};
+    const Glitch glitch = with<&Glitch::light>(record, Light_weights{packed_float3(luminance_weights(gamut_of(site.encoding)))});
     const float2 extent = site.extent() / site.pixel;
-    const device shader_coverage* const follows = site.items<shader_coverage>();
-    const shader_scatter blocks{.density = follows[0], .size = follows[1], .gain = follows[2], .attractor = follows[3], .elements = record.blocks};
-    const auto read = scatter_reader(blocks, site, [&](const float2 sample) { return at.clamped(sample); }, site.middle(), site.pixel * record.scale(extent));
-    const auto tap = [&](const float2 point) {
-        const float3 place = wrapped_point(record.wrap, record.wrap, point, extent, 0.5F * extent);
-        const float4 color = at.clamped(site.bounds.xy + site.pixel * place.xy) * place.z;
-        return coded ? color : display_encoded(color, codes);
+    const float2 point = site.centered() / site.pixel;
+    const auto read = element_scatter<&Glitch::blocks>(elements, site.middle(), site.pixel * glitch.scale(extent));
+    const auto field = shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
+    const auto drag = [&](const float2 place) { return field(place + 0.5F * extent, 1.0F); };
+    const auto tap = [&](const float2 place) {
+        const float3 wrapped = wrapped_point(glitch.wrap, glitch.wrap, place, extent, 0.5F * extent);
+        return convert_display_encoding(at.clamped(site.bounds.xy + site.pixel * wrapped.xy) * wrapped.z, site.encoding, codes);
     };
-    const float4 shown = record(site.centered() / site.pixel, extent, read, tap);
-    return coded ? shown : display_decoded(shown, codes);
+    return convert_display_encoding(glitch.shown(point, extent, glitch.place(point, extent, read, drag), tap), codes, site.encoding);
 }
 
 #endif

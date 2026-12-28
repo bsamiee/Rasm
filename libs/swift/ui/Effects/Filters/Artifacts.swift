@@ -10,14 +10,23 @@ internal enum PictureFunction: String, EffectFunction {
     case deband = "effect_deband"
     case antialias = "effect_antialias"
     case hatching = "effect_hatching"
+    case glitch = "effect_glitch"
+    case mosaic = "effect_mosaic"
+    case glyphs = "effect_glyph_mosaic"
 
     var name: String { "\(rawValue)_view" }
-    var textureName: String? { rawValue }
+
+    var textureName: String? {
+        switch self {
+        case .gainMap, .deband, .antialias, .hatching, .glitch: rawValue
+        case .mosaic, .glyphs: nil
+        }
+    }
 
     var usage: Shader.UsageType {
         switch self {
         case .gainMap, .hatching: .colorEffect
-        case .deband, .antialias: .layerEffect
+        case .deband, .antialias, .glitch, .mosaic, .glyphs: .layerEffect
         }
     }
 }

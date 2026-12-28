@@ -10,9 +10,9 @@
 
 INSTANTIATE_VIEW(effect_grade);
 INSTANTIATE_VIEW(effect_display);
-INSTANTIATE_NAMED_VIEW("mosaic", effect_mosaic);
-INSTANTIATE_NAMED_VIEW("glyph_mosaic", effect_glyph_mosaic);
-INSTANTIATE_NAMED_VIEW("glitch", Glitch);
+INSTANTIATE_VIEW(effect_mosaic);
+INSTANTIATE_VIEW(effect_glyph_mosaic);
+INSTANTIATE_NAMED_VIEW("effect_glitch_view", Glitch);
 INSTANTIATE_NAMED_VIEW("effect_gain_decode_view", Gain_decode);
 INSTANTIATE_NAMED_VIEW("effect_deband_view", Deband);
 INSTANTIATE_NAMED_VIEW("effect_antialias_view", Antialias);
