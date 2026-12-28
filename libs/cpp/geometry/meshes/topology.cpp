@@ -1,7 +1,6 @@
 #include <oneapi/tbb/parallel_sort.h>
 
 #include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -45,14 +44,14 @@ struct Meeting {
 };
 
 struct Exit {
-    float length;
-    std::uint32_t side;
+    float length{};
+    std::uint32_t side{};
     Eigen::Vector3f weights;
 };
 
 struct Passage {
     std::optional<Entry> at;
-    std::uint32_t left;
+    std::uint32_t left{};
 };
 
 struct Sliver {

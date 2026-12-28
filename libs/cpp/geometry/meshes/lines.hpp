@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-#include "lines.h"
+#include "lines.h" // IWYU pragma: export
 #include "scene.hpp"
 
 namespace geometry::meshes {

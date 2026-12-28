@@ -6,6 +6,7 @@
 #include <Eigen/Core>
 #include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
+#include <Eigen/QR>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -19,7 +20,6 @@
 #include <optional>
 #include <ranges>
 #include <span>
-#include <utility>
 #include <vector>
 
 #include "atlas.hpp"
@@ -104,8 +104,8 @@ auto shape_bend(const Shape& shape, std::uint32_t triangle) -> Eigen::Matrix3f {
         Eigen::Matrix<double, 6, 1> turns;
         std::ranges::for_each(std::views::indices(3U), [&](std::uint32_t corner) {
             const Eigen::Vector2d side = plane.transpose() * shape.side(triangle, corner).cast<double>();
-            steps.block<2, 3>(2U * corner, 0) << side.x(), side.y(), 0.0, 0.0, side.x(), side.y();
-            turns.segment<2>(2U * corner) = plane.transpose() * (shape.corner_normal(triangle, (corner + 1U) % 3U) - shape.corner_normal(triangle, corner)).cast<double>();
+            steps.block<2, 3>(2Z * corner, 0) << side.x(), side.y(), 0.0, 0.0, side.x(), side.y();
+            turns.segment<2>(2Z * corner) = plane.transpose() * (shape.corner_normal(triangle, (corner + 1U) % 3U) - shape.corner_normal(triangle, corner)).cast<double>();
         });
         const Eigen::Vector3d form = steps.colPivHouseholderQr().solve(turns);
         Eigen::Matrix2d crossed;
@@ -267,7 +267,7 @@ auto exact(const Clusters& clusters, const Ball& ball, std::uint32_t triangle) -
     });
 }
 
-inline constexpr auto within = [](this const auto& self, const Clusters& clusters, const Ball& ball, const Cluster& cluster) -> Bending {
+constexpr auto within = [](this const auto& self, const Clusters& clusters, const Ball& ball, const Cluster& cluster) -> Bending {
     constexpr auto fine_share = 1.0F / 12.0F;
     const float extent = cluster.bounds.sizes().norm();
     const auto whole = [&] {
@@ -292,7 +292,7 @@ inline constexpr auto within = [](this const auto& self, const Clusters& cluster
                                                : self(clusters, ball, *cluster.children[0]) + self(clusters, ball, *cluster.children[1]);
 };
 
-inline constexpr auto flat = [](this const auto& self, const Ball& ball, const Cluster& cluster) -> bool {
+constexpr auto flat = [](this const auto& self, const Ball& ball, const Cluster& cluster) -> bool {
     constexpr auto level = 2.0e-3F;
     return cluster.apart(ball) || (cluster.turn(ball) + cluster.spread <= level && cluster.whole.bend.norm() * ball.radius <= level * cluster.whole.area)
            || (cluster.children[0] != nullptr && self(ball, *cluster.children[0]) && self(ball, *cluster.children[1]));
