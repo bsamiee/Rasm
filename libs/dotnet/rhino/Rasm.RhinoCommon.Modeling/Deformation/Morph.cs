@@ -18,9 +18,10 @@ namespace Rasm.RhinoCommon.Modeling.Deformation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record BendExtent {
-    public sealed record ThroughPoint : BendExtent;
+    public static BendExtent ThroughPoint { get; } = new Plain(nameof(ThroughPoint));
+    public static BendExtent Spine { get; } = new Plain(nameof(Spine));
 
-    public sealed record Spine : BendExtent;
+    private sealed record Plain(string Name) : BendExtent { public override string ToString() => Name; }
 
     public sealed record Angle(double Radians) : BendExtent;
 }
@@ -33,18 +34,14 @@ public enum PieceFit { Stretched, Sized, Rigid }
 
 public closed record Morph {
     public sealed record Bend(Line Axis, Point3d Through) : Morph {
-        public BendExtent Extent { get; init; } = new BendExtent.ThroughPoint();
+        public BendExtent Extent { get; init; } = BendExtent.ThroughPoint;
 
         public bool Symmetric { get; init; }
 
         public bool Attenuated { get; init; } = true;
 
         internal (Option<double> Angle, bool Straight) Arc
-            => Extent switch {
-                BendExtent.ThroughPoint => (None, false),
-                BendExtent.Spine => (None, true),
-                BendExtent.Angle { Radians: var radians } => (Some(radians), true),
-            };
+            => (Extent is BendExtent.Angle { Radians: var radians } ? Some(radians) : None, Extent != BendExtent.ThroughPoint);
     }
 
     public sealed record Flow(Curve Base, Curve Target) : Morph {
