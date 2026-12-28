@@ -1,15 +1,15 @@
 """Points, lines and triangles kept as arrays until a canvas first draws them."""
 
 from functools import cache
-from typing import Literal, Self
+from typing import Self
 from weakref import WeakKeyDictionary
 
 import gpu
-from gpu_extras.batch import batch_for_shader
 import msgspec
 import numpy
 from numpy.typing import ArrayLike, NDArray
 
+from rasm.addons.drawing.shaders import floats, Primitive
 from rasm.addons.drawing.state import Blend
 from rasm.addons.theme import Color
 
@@ -19,7 +19,7 @@ from rasm.addons.theme import Color
 class Geometry(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True):
     """Points, lines or triangles in a plane or in space. The GPU copy is made at the first draw and released with the geometry or with the drawings that use it."""
 
-    primitive: Literal["POINTS", "LINES", "LINE_STRIP", "TRIS"]
+    primitive: Primitive
     positions: NDArray[numpy.float32]
     colors: NDArray[numpy.float32]
     indices: NDArray[numpy.uint32] | None
@@ -28,16 +28,9 @@ class Geometry(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True
 
     @classmethod
     def of(
-        cls,
-        primitive: Literal["POINTS", "LINES", "LINE_STRIP", "TRIS"],
-        positions: ArrayLike,
-        color: Color | NDArray[numpy.float32] = (1.0, 1.0, 1.0, 1.0),
-        *,
-        indices: ArrayLike | None = None,
-        width: float = 1.0,
-        blend: Blend = "ALPHA",
+        cls, primitive: Primitive, positions: ArrayLike, color: Color | NDArray[numpy.float32] = (1.0, 1.0, 1.0, 1.0), *, indices: ArrayLike | None = None, width: float = 1.0, blend: Blend = "ALPHA"
     ) -> Self:
-        """Copies vertex positions of two or three numbers, a display color for all of them or one each, and a line or point width in interface pixels."""
+        """Copies vertex positions of two or three numbers, a display color for all of them or one each, which lines and triangles fade between, and a line or point width in interface pixels."""
         points = numpy.array(positions, dtype=numpy.float32, order="C")
         points = points.reshape(-1, points.shape[-1] if points.ndim > 1 else 2)
         colors = numpy.array(color, dtype=numpy.float32, order="C").reshape(-1, 4)
@@ -49,70 +42,43 @@ class Geometry(msgspec.Struct, frozen=True, kw_only=True, eq=False, weakref=True
         return cls(primitive=primitive, positions=points, colors=colors, indices=elements, width=width, blend=blend)
 
     @property
-    def color(self) -> Color | None:
-        """The color every vertex shares, absent when each has its own."""
-        if len(self.colors) != 1:
-            return None
-        red, green, blue, alpha = map(float, self.colors[0])
-        return red, green, blue, alpha
-
-    @property
     def vertices(self) -> NDArray[numpy.uint32]:
         """Position indices in drawing order."""
         return numpy.arange(len(self.positions), dtype=numpy.uint32) if self.indices is None else self.indices.ravel()
-
-
-class DrawnGeometry(msgspec.Struct, frozen=True, eq=False):
-    """GPU copy of a geometry, with the edge vectors its coverage is judged by when it lies in a plane."""
-
-    data: gpu.types.GPUBatch | gpu.types.GPUStorageBuf
-    count: int
-    edges: NDArray[numpy.float32] | None
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @cache
-def uploads() -> WeakKeyDictionary[Geometry, DrawnGeometry]:
-    """Returns the GPU copies of the geometry still in use."""
+def uploads() -> WeakKeyDictionary[Geometry, tuple[gpu.types.GPUStorageBuf, int]]:
+    """Returns the GPU copies of the geometry still in use, each with its number of points, lines or triangles."""
     return WeakKeyDictionary()
 
 
-def on_gpu(geometry: Geometry, /) -> DrawnGeometry | None:
-    """Returns the GPU copy of a geometry, making it once, and nothing for one without vertices."""
+def on_gpu(geometry: Geometry, /) -> tuple[gpu.types.GPUStorageBuf, int] | None:
+    """Returns the GPU copy of a geometry and how many shapes it holds, making it once, and nothing for one without a whole shape."""
     copies = uploads()
     if (held := copies.get(geometry)) is not None:
         return held
+
     order = geometry.vertices
-    return copies.setdefault(geometry, _uploaded(geometry, order)) if order.size else None
+    match geometry.primitive:
+        case "POINTS":
+            count = order.size
+        case "LINES":
+            count = order.size // 2
+        case "LINE_STRIP":
+            count = order.size - 1
+        case "TRIS":
+            count = order.size // 3
+    if count < 1:
+        return None
 
-
-def _uploaded(geometry: Geometry, order: NDArray[numpy.uint32], /) -> DrawnGeometry:
-    primitive, points = geometry.primitive, geometry.positions
-    colors = numpy.broadcast_to(geometry.colors, (len(points), 4))
-    corners = points[order]
-    if primitive == "POINTS":
-        records = numpy.zeros((order.size, 8), dtype=numpy.float32)
-        records[:, : points.shape[1]], records[:, 4:] = corners, colors[order]
-        return DrawnGeometry(gpu.types.GPUStorageBuf(_buffer(records)), order.size, None)
-
-    indexed = geometry.indices is not None and primitive != "LINE_STRIP"
-    values = {"pos": points if indexed else corners} | ({} if geometry.color is not None else {"color": colors if indexed else colors[order]})
-    names = ("UNIFORM_COLOR", "FLAT_COLOR") if primitive == "TRIS" else ("POLYLINE_UNIFORM_COLOR", "POLYLINE_FLAT_COLOR")
-    batch = batch_for_shader(
-        gpu.shader.from_builtin(names[geometry.color is None]),
-        primitive,
-        {name: _buffer(numpy.ascontiguousarray(held)) for name, held in values.items()},
-        indices=memoryview(geometry.indices) if indexed else None,
-    )
-    planar = points.shape[1] == 2
-    edges = numpy.diff(corners.reshape(-1, 3, 2), axis=1) if planar and primitive == "TRIS" else numpy.diff(corners, axis=0)[:: 1 if primitive == "LINE_STRIP" else 2] if planar else None
-    return DrawnGeometry(batch, order.size, edges)
-
-
-def _buffer(values: NDArray[numpy.float32], /) -> gpu.types.Buffer:
-    return gpu.types.Buffer("FLOAT", values.shape, memoryview(values))
+    points = geometry.positions
+    records = numpy.zeros((order.size, 8), dtype=numpy.float32)
+    records[:, : points.shape[1]], records[:, 4:] = points[order], numpy.broadcast_to(geometry.colors, (len(points), 4))[order]
+    return copies.setdefault(geometry, (gpu.types.GPUStorageBuf(floats(records)), count))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

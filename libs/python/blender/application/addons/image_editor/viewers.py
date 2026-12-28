@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
 from rasm.addons.drawing.canvas import Canvas
+from rasm.addons.drawing.shaders import Shader
 from rasm.addons.drawing.textures import uploaded
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
@@ -34,6 +35,7 @@ if TYPE_CHECKING:
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+_MASK: Final = Shader(fragment="void main() { fragColor = vec4(to_framebuffer(ink.rgb), 1.0) * (ink.a * texture(image, uv).r); }", uniforms={"ink": "VEC4"}, textures=("image",))
 _IMAGE_SURFACE: Final = Equals(descriptor=Descriptor.of(bpy.types.Area, ("ui_type",), bpy.types.EnumProperty), accepted=("IMAGE_EDITOR", "RENDER_VIEWER"))
 RENDER_VIEWER: Final[Condition] = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
 
@@ -145,16 +147,16 @@ def image_aspect(context: bpy.types.Context) -> Outcome[float]:
 
 def mask_texture(plane: NDArray[numpy.float32]) -> Outcome[gpu.types.GPUTexture]:
     """Uploads rows of coverage from 0 to 1, top row first, for `draw_masks` to tint."""
-    return uploaded(numpy.broadcast_to(plane[..., None], (*plane.shape, 4)))
+    return uploaded(plane[..., None])
 
 
 def draw_masks(masks: tuple[tuple[gpu.types.GPUTexture, Color], ...], canvas: Canvas, /) -> None:
     """Draws each mask in its color over the shown image, in an overlay with draw type `POST_VIEW`."""
     match canvas.space:
         case bpy.types.SpaceImageEditor(zoom=zoom):
-            for texture, (red, green, blue, alpha) in masks:
+            for texture, color in masks:
                 texture.filter_mode(min(zoom) < 1.0)
-                canvas.image(texture, Rect(0.0, 0.0, 1.0, 1.0), tint=(red * alpha, green * alpha, blue * alpha, alpha))
+                canvas.shade(_MASK, Rect(0.0, 0.0, 1.0, 1.0), image=texture, ink=color)
         case _:
             return
 

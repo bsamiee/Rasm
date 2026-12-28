@@ -1,8 +1,8 @@
 """Draw shapes, text and images over one region of an editor."""
 
 from collections.abc import Callable, Generator, Sequence
-from contextlib import contextmanager, ExitStack, nullcontext
-from functools import cached_property, partial, reduce
+from contextlib import contextmanager, nullcontext
+from functools import cached_property, reduce
 import math
 from typing import Final, Literal, Self
 
@@ -14,23 +14,20 @@ import mathutils
 import msgspec
 import numpy
 from numpy.typing import NDArray
-from uniseg.graphemecluster import grapheme_cluster_boundaries
 
 from rasm.addons.drawing.framebuffer import read_pixels
 from rasm.addons.drawing.geometry import Geometry, on_gpu, uploads
-from rasm.addons.drawing.shaders import box_program, point_program, PROGRAM_CACHES, releasing, shaded, Shader
-from rasm.addons.drawing.state import Blend, blended, limited_fill, mapped, matrices, UNCLIPPED
-from rasm.addons.drawing.text import TextStyle, typeset, WIDGET_TEXT
+from rasm.addons.drawing.shaders import box_program, floats, geometry_program, PROGRAM_CACHES, releasing, shaded, Shader
+from rasm.addons.drawing.state import Blend, blended, mapped, matrices
+from rasm.addons.drawing.text import line_heights, set_lines, Shadow, TextStyle, typeset, WIDGET_TEXT
 from rasm.addons.drawing.textures import image_texture, TexelEncoding
 from rasm.addons.rectangles import Rect
 from rasm.addons.screens.areas import view_rect
-from rasm.addons.theme import Checker, Color, Metrics, overlaps, shaded_color, Theme, widget_colors
+from rasm.addons.theme import Checker, CLEAR, Color, Metrics, overlaps, shaded_color, Theme, widget_colors
 from rasm.records.faults import Outcome
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-_CLIPPED_BLOCK: Final = frozenset({"UNIFORM_COLOR", "FLAT_COLOR"})
-_CLIPPED_LINES: Final = frozenset({"POLYLINE_UNIFORM_COLOR"})
 _CHECKER: Final = Shader(
     fragment="""
 void main() {
@@ -44,13 +41,19 @@ _GRADIENT: Final = Shader(
     fragment="void main() { fragColor = mix(vec4(to_framebuffer(lowColor.rgb) * lowColor.a, lowColor.a), vec4(to_framebuffer(highColor.rgb) * highColor.a, highColor.a), uv.y); }",
     uniforms={"lowColor": "VEC4", "highColor": "VEC4"},
 )
-_DISPLAY_IMAGE: Final = Shader(fragment="void main() { vec4 texel = texture(image, uv) * tint; fragColor = vec4(to_framebuffer(texel.rgb), texel.a); }", uniforms={"tint": "VEC4"}, textures=("image",))
-_LINEAR_IMAGE: Final = Shader(
+_IMAGE: Final = Shader(
     fragment="""
 void main() {
     vec4 texel = texture(image, uv);
-    vec3 light = max(vec3(dot(texel.rgb, redRow.rgb), dot(texel.rgb, greenRow.rgb), dot(texel.rgb, blueRow.rgb)), vec3(0.0));
-    fragColor = vec4(to_framebuffer(mix(light * 12.92, 1.055 * pow(light, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), light))), texel.a * redRow.a);
+    bool straight = greenRow.a > 0.0;
+    vec3 color = straight || texel.a <= 0.0 ? texel.rgb : texel.rgb / texel.a;
+    color = vec3(dot(color, redRow.rgb), dot(color, greenRow.rgb), dot(color, blueRow.rgb));
+    if (blueRow.a > 0.0) {
+        vec3 light = max(color, vec3(0.0));
+        color = mix(light * 12.92, 1.055 * pow(light, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), light));
+    }
+    float opacity = texel.a * redRow.a;
+    fragColor = vec4(to_framebuffer(color) * (straight || texel.a > 0.0 ? opacity : redRow.a), opacity);
 }
 """,
     uniforms={"redRow": "VEC4", "greenRow": "VEC4", "blueRow": "VEC4"},
@@ -130,19 +133,19 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Colors the user's theme gives this region."""
         return Theme(space=self.space.type, region=self.region.type, preferences=self.metrics.preferences)
 
+    @cached_property
+    def _shadow(self) -> Shadow | None:
+        return Shadow.of(self.metrics)
+
     # --- [SCOPES]
 
     @contextmanager
     def drawn(self) -> Generator[Self]:
         """Scopes matrices and blending to a drawing in the region's pixels. An overlay has entered it before it draws."""
-        with matrices(), blended("ALPHA"), ExitStack() as stack:
-            match self.pointer, self.clipping:
-                case Some(), _:
-                    gpu.matrix.translate((self.region.x, self.region.y))
-                case _, Some():
-                    stack.callback(UNCLIPPED)
-                case _:
-                    pass
+        with matrices(), blended("ALPHA"):
+            gpu.state.clip_distances_set(0)
+            if self.pointer.is_some():
+                gpu.matrix.translate((self.region.x, self.region.y))
             yield self
 
     def clipped[T](self, rect: Rect, draw: Callable[[], T], /, *, in_view: bool = False) -> T | None:
@@ -166,62 +169,57 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [SHAPES]
 
     def draw(self, geometry: Geometry, /, *, within: Rect | None = None, color: Color | None = None, width: float | None = None) -> None:
-        """Draws points, lines or triangles, their unit square fitted to `within`, in one color and width in place of their own when given. Flat shapes too many and too large to blend in one GPU command raise."""
-        held = on_gpu(geometry)
-        if held is None:
+        """Draws points, lines or triangles, their unit square fitted to `within`, in one color and width in place of their own when given."""
+        if (held := on_gpu(geometry)) is None:
             return
-        ink = geometry.color if color is None else color
-        size = geometry.width if width is None else width
+        vertices, count = held
+        program, quad = geometry_program(geometry.primitive, clipped=self.clipping.is_some())
         with nullcontext() if within is None else mapped(within), blended(geometry.blend):
-            match held.data:
-                case gpu.types.GPUStorageBuf() as points:
-                    self._points(points, held.count, size * self.metrics.pixel_size, ink)
-                case batch:
-                    if held.edges is not None:
-                        limited_fill(self._coverage(geometry, held.edges, self.metrics.line(size)))
-                    if geometry.primitive == "TRIS":
-                        shader, clip = self._builtin("FLAT_COLOR" if ink is None else "UNIFORM_COLOR")
-                    else:
-                        shader, clip = self._builtin("POLYLINE_FLAT_COLOR" if ink is None else "POLYLINE_UNIFORM_COLOR")
-                        shader.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
-                        shader.uniform_float("lineWidth", self.metrics.line(size))
-                        shader.uniform_bool("lineSmooth", (True,))
-                    if ink is not None:
-                        shader.uniform_float("color", ink)
-                    clip()
-                    batch.draw(shader)
+            program.storage_block("vertices", vertices)
+            program.uniform_float("ink", CLEAR if color is None else color)
+            program.uniform_bool("oneInk", (color is not None,))
+            program.uniform_float("viewportSize", gpu.state.viewport_get()[2:])
+            program.uniform_float("thickness", self.metrics.line(geometry.width if width is None else width))
+            planes = self.clipping.map(_local_planes).to_optional()
+            if planes is not None:
+                program.uniform_block("clipping", planes)
+            quad.draw_instanced(program, instance_count=count)
 
     def boxes(self, *items: RoundedRect | Widget) -> None:
-        """Draws boxes and widgets in order, then the widgets' text over all of them."""
+        """Draws boxes and widgets in order, then the widgets' text over all of them, cut to fit its box."""
         if not items:
             return
         metrics = self.metrics
 
-        def prepared(item: RoundedRect | Widget) -> tuple[RoundedRect, Color | None]:
+        def looked(widget: Widget) -> tuple[Color, Color | None, Color, float, Color]:
+            role = widget.role
+            fill, edge, ink = widget_colors(role, selected=widget.selected, hovered=widget.hovered)
+            low, high = (role.shadetop, role.shadedown) if widget.selected else (role.shadedown, role.shadetop)
+            base, peak = (shaded_color(fill, low), shaded_color(fill, high)) if role.show_shaded else (fill, None)
+            return base, peak, edge, role.roundness * metrics.unit, ink
+
+        def boxed(item: RoundedRect | Widget) -> RoundedRect:
             match item:
                 case RoundedRect():
-                    return item, None
+                    return item
                 case Widget(rect=rect, role=role, selected=selected, hovered=hovered):
-                    fill, edge, ink = widget_colors(role, selected=selected, hovered=hovered)
-                    low, high = (role.shadetop, role.shadedown) if selected else (role.shadedown, role.shadetop)
-                    base, peak = (shaded_color(fill, low), shaded_color(fill, high)) if role.show_shaded else (fill, None)
-                    return RoundedRect(rect=rect, fill=base, top=peak, edge=edge, radius=role.roundness * metrics.unit), ink
+                    base, peak, edge, radius, _ = looks[role, selected, hovered]
+                    return RoundedRect(rect=rect, fill=base, top=peak, edge=edge, radius=radius)
 
         def record(box: RoundedRect) -> tuple[float, ...]:
             rect, line = box.rect, metrics.line(box.edge_width) if box.edge_width > 0.0 else 0.0
             return rect.x, rect.y, rect.width, rect.height, *box.fill, *(box.fill if box.top is None else box.top), *box.edge, max(0.0, box.radius), line, 0.0, 0.0
 
-        frames = tuple(map(prepared, items))
-        shader, quad, storage = box_program()
-        records = storage.upload(numpy.asarray(tuple(record(box) for box, _ in frames), dtype=numpy.float32))
+        widgets = tuple(item for item in items if isinstance(item, Widget))
+        looks = {key: looked(widget) for key, widget in {(item.role, item.selected, item.hovered): item for item in widgets}.items()}
+        program, quad = box_program()
+        records = gpu.types.GPUStorageBuf(floats(numpy.asarray(tuple(record(boxed(item)) for item in items), dtype=numpy.float32)))
         with blended("ALPHA_PREMULT"):
-            UNCLIPPED()
-            shader.bind()
-            shader.storage_block("boxes", records)
-            quad.draw_instanced(shader, instance_count=len(items))
-        for item, (_, ink) in zip(items, frames, strict=True):
-            if isinstance(item, Widget):
-                self.text(item.text, item.rect.center, color=ink, anchor=(0.5, 0.5))
+            program.storage_block("boxes", records)
+            quad.draw_instanced(program, instance_count=len(items))
+        with self._typeset(WIDGET_TEXT):
+            for item in widgets:
+                self._placed(item.text, item.rect.center, looks[item.role, item.selected, item.hovered][-1], WIDGET_TEXT, (0.5, 0.5), item.rect.width)
 
     def checkered(self, rect: Rect, checker: Checker | None = None) -> None:
         """Draws the theme's transparency checker, or another one."""
@@ -245,39 +243,46 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     def image(
         source: gpu.types.GPUTexture | bpy.types.Image, rect: Rect, *, blend: Blend = "ALPHA_PREMULT", tint: Color = (1.0, 1.0, 1.0, 1.0), encoding: TexelEncoding = TexelEncoding.DISPLAY
     ) -> None:
-        """Draws a texture whose texels are in `encoding`, or an image in the encoding Blender gives it, without a view transform. An image without pixels draws nothing."""
+        """Draws a texture whose texels are in `encoding`, or an image in the encoding Blender gives it, without a view transform. `tint` multiplies the texels, and an image Blender cannot load draws nothing."""
         for texture, texels in ((source, encoding),) if isinstance(source, gpu.types.GPUTexture) else image_texture(source).to_list():
-            match texels:
-                case TexelEncoding.DISPLAY:
-                    shaded(_DISPLAY_IMAGE, rect, blend=blend, image=texture, tint=tint)
-                case _:
-                    primaries = tuple(map(mathutils.Color, ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))))
-                    red, green, blue = primaries if texels is TexelEncoding.LINEAR_REC709 else (primary.from_scene_linear_to_rec709_linear() for primary in primaries)
-                    rows = ((red.r, green.r, blue.r), (red.g, green.g, blue.g), (red.b, green.b, blue.b))
-                    red_row, green_row, blue_row = ((of_red * tint[0], of_green * tint[1], of_blue * tint[2], tint[3]) for of_red, of_green, of_blue in rows)
-                    shaded(_LINEAR_IMAGE, rect, blend=blend, image=texture, redRow=red_row, greenRow=green_row, blueRow=blue_row)
+            primaries = tuple(map(mathutils.Color, ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))))
+            red, green, blue = (primary.from_scene_linear_to_rec709_linear() for primary in primaries) if TexelEncoding.SCENE_LINEAR in texels else primaries
+            marks = tint[3], float(TexelEncoding.STRAIGHT_ALPHA in texels), float(bool(texels & (TexelEncoding.SCENE_LINEAR | TexelEncoding.LINEAR_REC709)))
+            rows = ((red.r, green.r, blue.r), (red.g, green.g, blue.g), (red.b, green.b, blue.b))
+            red_row, green_row, blue_row = ((of_red * tint[0], of_green * tint[1], of_blue * tint[2], mark) for (of_red, of_green, of_blue), mark in zip(rows, marks, strict=True))
+            shaded(_IMAGE, rect, blend=blend, image=texture, redRow=red_row, greenRow=green_row, blueRow=blue_row)
 
     # --- [TEXT]
 
     def text_size(self, text: str, style: TextStyle = WIDGET_TEXT) -> tuple[float, float]:
-        """Returns the width and height text takes in a style."""
-        with typeset(self.metrics, style):
-            return blf.dimensions(style.font, text)
+        """Returns the width text takes in a style, and its height from the first line's capitals to the last baseline."""
+        with self._typeset(style):
+            lines = set_lines(text, style)
+            capital, pitch = line_heights(style.font, len(lines))
+            return max(width for _, width in lines), capital + pitch * (len(lines) - 1)
 
     def text(self, text: str, at: tuple[float, float], /, *, color: Color | None = None, style: TextStyle = WIDGET_TEXT, anchor: tuple[float, float] = (0.0, 0.0), width: float | None = None) -> None:
-        """Draws text in the region's text color or another, `anchor` being the shares of its width and height left and below the point, cut at a character with an ellipsis when wider than `width`."""
+        """Draws text in the region's text color or another, right-to-left scripts included, `anchor` being the shares of its size left and below the point, each line cut at a character with an ellipsis when wider than `width`."""
+        with self._typeset(style):
+            self._placed(text, at, self.theme.text if color is None else color, style, anchor, width)
+
+    @contextmanager
+    def _typeset(self, style: TextStyle) -> Generator[None]:
+        with blended("ALPHA"), typeset(self.metrics, style, self._shadow):
+            yield
+
+    @staticmethod
+    def _placed(text: str, at: tuple[float, float], color: Color, style: TextStyle, anchor: tuple[float, float], width: float | None) -> None:
         font, (x, y), (across, up) = style.font, at, anchor
-        with blended("ALPHA"), typeset(self.metrics, style):
-            size = (0.0, 0.0) if width is None and anchor == (0.0, 0.0) else blf.dimensions(font, text)
-            if width is not None and size[0] > width:
-                candidates = (f"{text[:end]}…" for end in reversed(tuple(grapheme_cluster_boundaries(text))) if end < len(text))
-                text, size = next(((candidate, fitted) for candidate in candidates if (fitted := blf.dimensions(font, candidate))[0] <= width), ("", (0.0, 0.0)))
-            reach, rise = size[0] * across, size[1] * up
-            cosine, sine = math.cos(style.rotation), math.sin(style.rotation)
-            blf.color(font, *(self.theme.text if color is None else color))
-            blf.position(font, x - reach * cosine + rise * sine, y - reach * sine - rise * cosine, 0.0)
-            UNCLIPPED()
-            blf.draw(font, text)
+        lines = set_lines(text, style, width)
+        capital, pitch = line_heights(font, len(lines))
+        cosine, sine = math.cos(style.rotation), math.sin(style.rotation)
+        lift = pitch * (len(lines) - 1)
+        blf.color(font, *color)
+        for index, (line, extent) in enumerate(lines):
+            over, above = -extent * across, lift - index * pitch - (capital + lift) * up
+            blf.position(font, x + over * cosine - above * sine, y + over * sine + above * cosine, 0.0)
+            blf.draw(font, line)
 
     # --- [PIXELS]
 
@@ -285,52 +290,14 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Copies what is drawn under a rectangle, or its depth, with the top row first."""
         return read_pixels(self._framebuffer_rect(rect), depth=depth, slot=slot, channels=channels, data=data)
 
-    # --- [PROGRAMS]
 
-    def _builtin(self, name: str) -> tuple[gpu.types.GPUShader, Callable[[], None]]:
-        """Returns a built-in shader and the step clipping it to the 3D View's planes, which runs right before its draw."""
-        block = name in _CLIPPED_BLOCK
-        match self.clipping:
-            case Some(view) if block or name in _CLIPPED_LINES:
-                shader = gpu.shader.from_builtin(name, config="CLIPPED")
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
-                def clip() -> None:
-                    if block:
-                        self._clip_buffer.map(partial(shader.uniform_block, "clip_planes"))
-                    matrix = view.view_matrix.inverted() @ gpu.matrix.get_model_view_matrix()
-                    shader.uniform_float("ClipModelMatrix" if block else "ModelMatrix", tuple(value for column in matrix.transposed()[:] for value in column[:]))
-                    gpu.state.clip_distances_set(len(view.clip_planes))
 
-                return shader, clip
-            case _:
-                return gpu.shader.from_builtin(name), UNCLIPPED
-
-    @cached_property
-    def _clip_buffer(self) -> Option[gpu.types.GPUUniformBuf]:
-        def uploaded(view: bpy.types.RegionView3D) -> gpu.types.GPUUniformBuf:
-            values = numpy.concatenate((numpy.identity(4, numpy.float32).ravel(), numpy.asarray(view.clip_planes, numpy.float32).ravel()))
-            return gpu.types.GPUUniformBuf(gpu.types.Buffer("FLOAT", values.shape, memoryview(values)))
-
-        return self.clipping.map(uploaded)
-
-    @staticmethod
-    def _points(records: gpu.types.GPUStorageBuf, count: int, side: float, ink: Color | None) -> None:
-        viewport = gpu.state.viewport_get()[2:]
-        limited_fill(numpy.minimum(side, viewport).prod(), copies=count)
-        shader, quad = point_program()
-        UNCLIPPED()
-        shader.uniform_float("viewportSize", viewport)
-        shader.uniform_float("pointSize", side)
-        shader.uniform_float("pointColor", ink or (0.0, 0.0, 0.0, 0.0))
-        shader.uniform_bool("oneColor", (ink is not None,))
-        shader.storage_block("samples", records)
-        quad.draw_instanced(shader, instance_count=count)
-
-    @staticmethod
-    def _coverage(geometry: Geometry, edges: NDArray[numpy.float32], line: float) -> NDArray[numpy.float64]:
-        """Returns the device pixels each flat triangle or line segment covers under the active matrices."""
-        drawn = edges @ (numpy.asarray(gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix())[:2, :2].T * numpy.divide(gpu.state.viewport_get()[2:], 2.0))
-        return numpy.asarray(abs(numpy.linalg.det(drawn)) / 2.0 if geometry.primitive == "TRIS" else numpy.linalg.norm(drawn, axis=-1) * line, dtype=numpy.float64)
+def _local_planes(view: bpy.types.RegionView3D, /) -> gpu.types.GPUUniformBuf:
+    """Returns the clip planes of a 3D View in the coordinates now drawn in."""
+    to_world = numpy.asarray(view.view_matrix.inverted() @ gpu.matrix.get_model_view_matrix(), dtype=numpy.float32)
+    return gpu.types.GPUUniformBuf(floats(numpy.ascontiguousarray(numpy.asarray(view.clip_planes, dtype=numpy.float32) @ to_world)))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

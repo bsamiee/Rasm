@@ -1,11 +1,12 @@
 """Image pixels on the GPU, uploaded, shared with Blender, or kept by key."""
 
 from collections import OrderedDict
-from collections.abc import Hashable
-from enum import auto, Enum
+from collections.abc import Hashable, Mapping
+from enum import auto, Flag
 from functools import partial
 from itertools import islice
-from typing import Literal
+from types import MappingProxyType
+from typing import Final, Literal
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
@@ -17,15 +18,20 @@ from numpy.typing import NDArray
 from rasm.datablocks.errors import BlenderReason, bpy_call
 from rasm.records.faults import Fault, Outcome
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_CHANNELS: Final[Mapping[str, int]] = MappingProxyType({"RGBA16F": 4, "R16F": 1})
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class TexelEncoding(Enum):
-    """What the numbers in a texture stand for: colors ready for the display or plain data, linear light in Rec.709, or linear light in the file's own working space."""
+class TexelEncoding(Flag):
+    """What the numbers in a texture stand for: colors ready for the display or plain data, linear light in Rec.709, or linear light in the file's own working space, each with its color multiplied by alpha unless alpha is straight."""
 
-    DISPLAY = auto()
+    DISPLAY = 0
     LINEAR_REC709 = auto()
     SCENE_LINEAR = auto()
+    STRAIGHT_ALPHA = auto()
 
 
 class TextureCache[M]:
@@ -40,7 +46,7 @@ class TextureCache[M]:
     @property
     def memory(self) -> int:
         """Bytes the held pixels take, mip levels left out."""
-        return sum(texture.width * texture.height for texture, _ in self.held.values()) * 4 * numpy.dtype(numpy.float16).itemsize
+        return sum(texture.width * texture.height * _CHANNELS[texture.format] for texture, _ in self.held.values()) * numpy.dtype(numpy.float16).itemsize
 
     def shown(self, key: Hashable) -> Option[tuple[gpu.types.GPUTexture, M]]:
         """Returns the texture of a key and marks it most recent."""
@@ -51,7 +57,7 @@ class TextureCache[M]:
         return Some(entry)
 
     def stored(self, key: Hashable, plane: NDArray[numpy.float32], limit: int, kept: frozenset[Hashable], *, metadata: M) -> Outcome[tuple[gpu.types.GPUTexture, M]]:
-        """Uploads RGBA rows, highlights above 1 included, then drops the oldest textures past `limit` that `kept` leaves out."""
+        """Uploads rows of one channel or RGBA, highlights above 1 included, then drops the oldest textures past `limit` that `kept` leaves out."""
 
         def published(texture: gpu.types.GPUTexture) -> tuple[gpu.types.GPUTexture, M]:
             entry = self.held[key] = texture, metadata
@@ -73,13 +79,12 @@ class TextureCache[M]:
 
 
 def image_texture(image: bpy.types.Image, /) -> Option[tuple[gpu.types.GPUTexture, TexelEncoding]]:
-    """Returns the texture Blender draws an image from, with the encoding of its texels, Nothing for an image without pixels or a background run."""
-    if bpy.app.background or not image.has_data:
+    """Returns the texture Blender draws an image from, loading it when nothing has yet, with the encoding of its texels, Nothing for an image Blender cannot load or a background run."""
+    if bpy.app.background or not all(image.size):
         return NOTHING
-    try:
-        texture = gpu.texture.from_image(image)
-    except (AttributeError, RuntimeError, ValueError):
-        return NOTHING
+
+    alpha, generated = image.alpha_mode, image.type == "UV_TEST"
+    associated = (generated or alpha != "STRAIGHT") if image.is_float else (not generated and alpha == "PREMUL")
     match image.colorspace_settings.is_data, bpy.data.colorspace.working_space_interop_id:
         case True, _:
             encoding = TexelEncoding.DISPLAY
@@ -87,22 +92,22 @@ def image_texture(image: bpy.types.Image, /) -> Option[tuple[gpu.types.GPUTextur
             encoding = TexelEncoding.LINEAR_REC709
         case _:
             encoding = TexelEncoding.SCENE_LINEAR
-    return Some((texture, encoding)).filter(lambda held: held[0].width > 0 and held[0].height > 0)
+    return bpy_call(image, gpu.texture.from_image, image).to_option().map(lambda texture: (texture, encoding if associated else encoding | TexelEncoding.STRAIGHT_ALPHA))
 
 
 def uploaded(
     plane: NDArray[numpy.float32] | NDArray[numpy.uint8], /, *, existing: gpu.types.GPUTexture | None = None, float_format: Literal["RGBA16F", "RGBA32F"] = "RGBA16F"
 ) -> Outcome[gpu.types.GPUTexture]:
-    """Uploads RGBA rows, top row first. Bytes go into `existing` when it has their size."""
+    """Uploads rows of RGBA, or of one channel in half floats, top row first. RGBA bytes go into `existing` when it has their size."""
 
     def transfer() -> gpu.types.GPUTexture:
-        height, width, _ = plane.shape
+        height, width, channels = plane.shape
         size = width, height
-        rgba = numpy.ascontiguousarray(plane[::-1]).reshape(height, width, 4)
-        if rgba.dtype != numpy.uint8:
-            return gpu.types.GPUTexture(size, format=float_format, data=gpu.types.Buffer("FLOAT", rgba.shape, memoryview(rgba)))
+        rows = numpy.ascontiguousarray(plane[::-1])
+        if rows.dtype != numpy.uint8:
+            return gpu.types.GPUTexture(size, format="R16F" if channels == 1 else float_format, data=gpu.types.Buffer("FLOAT", rows.shape, memoryview(rows)))
 
-        data = gpu.types.Buffer("UBYTE", rgba.shape, memoryview(rgba))
+        data = gpu.types.Buffer("UBYTE", rows.shape, memoryview(rows))
         if existing is not None and (existing.format, existing.width, existing.height) == ("RGBA8", *size) and catch(existing.update, exception=ValueError)(data).is_ok():
             return existing
         texture = gpu.types.GPUTexture(size)

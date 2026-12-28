@@ -1,4 +1,4 @@
-"""Fragment shaders over a rectangle, and the programs behind boxes and points."""
+"""Fragment shaders over a rectangle, and the programs behind boxes, points, lines and triangles."""
 
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager, ExitStack
@@ -12,50 +12,66 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.addons.drawing.state import Blend, blended, mapped, UNCLIPPED
+from rasm.addons.drawing.state import Blend, blended, mapped
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.rectangles import Rect
 
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_PLACEMENTS: Final[Mapping[str, str]] = MappingProxyType({
+    "POINTS": """
+    GeometryVertex mark = vertices[gpu_InstanceIndex];
+    vec4 placed = ModelViewProjectionMatrix * vec4(mark.position.xyz, 1.0);
+    placed.xy += (pos * 2.0 - 1.0) * thickness / viewportSize * placed.w;
+    vec3 origin = mark.position.xyz;
+    vec4 own = mark.color;
+    edge = 0.0;
+""",
+    **{
+        primitive: f"""
+    int first = int(gpu_InstanceIndex) * {stride};
+    GeometryVertex start = vertices[first];
+    GeometryVertex stop = vertices[first + 1];
+    vec4 head = ModelViewProjectionMatrix * vec4(start.position.xyz, 1.0);
+    vec4 tail = ModelViewProjectionMatrix * vec4(stop.position.xyz, 1.0);
+    vec4 ahead = in_front(head, tail);
+    vec4 behind = in_front(tail, head);
+    vec2 along = (behind.xy / behind.w - ahead.xy / ahead.w) * viewportSize;
+    along = length(along) > 0.0 ? normalize(along) : vec2(1.0, 0.0);
+    bool ending = pos.x > 0.5;
+    vec4 placed = ending ? behind : ahead;
+    edge = (pos.y - 0.5) * (thickness + 1.0);
+    placed.xy += vec2(-along.y, along.x) * edge * 2.0 / viewportSize * placed.w;
+    vec3 origin = ending ? stop.position.xyz : start.position.xyz;
+    vec4 own = ending ? stop.color : start.color;
+"""
+        for primitive, stride in (("LINES", 2), ("LINE_STRIP", 1))
+    },
+    "TRIS": """
+    GeometryVertex mark = vertices[int(gpu_InstanceIndex) * 3 + min(int(pos.x + 2.0 * pos.y), 2)];
+    vec4 placed = ModelViewProjectionMatrix * vec4(mark.position.xyz, 1.0);
+    vec3 origin = mark.position.xyz;
+    vec4 own = mark.color;
+    edge = 0.0;
+""",
+})
+
 # --- [TYPES] ----------------------------------------------------------------------------
+
+type Primitive = Literal["POINTS", "LINES", "LINE_STRIP", "TRIS"]
 
 
 class Shader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """GLSL fragment shader over a rectangle, compiled at its first draw and released with the drawings that use it.
 
     `void main()` writes `fragColor`. `uv` runs from (0, 0) at the lower left corner to (1, 1) at the upper right.
-    `to_framebuffer(rgb)` takes display colors to the encoding of the framebuffer drawn into, and `pixel_units(uv)` returns the size of a device pixel in `uv`.
+    `to_framebuffer(rgb)` takes display colors to the encoding of the framebuffer drawn into, before their alpha multiplies them, and `pixel_units(uv)` returns the size of a device pixel in `uv`.
     Uniforms and textures are declared here by name and passed by name at each draw. Hold one as a module value, as each instance compiles once.
     """
 
     fragment: str
     uniforms: Mapping[str, Literal["BOOL", "FLOAT", "VEC2", "VEC3", "VEC4", "MAT3", "MAT4", "INT", "IVEC2", "IVEC3", "IVEC4"]] = MappingProxyType({})
     textures: tuple[str, ...] = ()
-
-
-class BoxStorage:
-    """Storage buffer of box records, grown when a draw holds more boxes than any before."""
-
-    __slots__ = ("_held",)
-
-    def __init__(self) -> None:
-        """Starts empty until the first box draws."""
-        self._held: tuple[gpu.types.Buffer, gpu.types.GPUStorageBuf] | None = None
-
-    def upload(self, rows: NDArray[numpy.float32]) -> gpu.types.GPUStorageBuf:
-        """Writes one record per row."""
-        count, stride = rows.shape
-        match self._held:
-            case staging, buffer if count <= staging.dimensions[0]:
-                numpy.asarray(staging, dtype=numpy.float32)[:count] = rows
-                buffer.update(staging)
-                return buffer
-            case _:
-                capacity = max(16, 1 << (count - 1).bit_length())
-                staging = gpu.types.Buffer("FLOAT", (capacity, stride))
-                numpy.asarray(staging, dtype=numpy.float32)[:count] = rows
-                buffer = gpu.types.GPUStorageBuf(staging)
-                self._held = staging, buffer
-                return buffer
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -72,7 +88,7 @@ def shaded(shader: Shader, rect: Rect, /, *, blend: Blend, **values: float | Seq
                 case gpu.types.GPUTexture():
                     program.uniform_sampler(name, value)
                 case _:
-                    numbers = value if isinstance(value, Sequence) else (value,)
+                    numbers = (value,) if isinstance(value, float | int) else value
                     match shader.uniforms[name]:
                         case "BOOL":
                             program.uniform_bool(name, tuple(map(bool, numbers)))
@@ -80,7 +96,6 @@ def shaded(shader: Shader, rect: Rect, /, *, blend: Blend, **values: float | Seq
                             program.uniform_int(name, tuple(map(int, numbers)))
                         case _:
                             program.uniform_float(name, value)
-        UNCLIPPED()
         quad.draw(program)
 
 
@@ -124,8 +139,13 @@ vec2 pixel_units(vec2 interpolated) {
 # --- [INSTANCES]
 
 
+def floats(values: NDArray[numpy.float32], /) -> gpu.types.Buffer:
+    """Wraps a contiguous array for the GPU without copying it."""
+    return gpu.types.Buffer("FLOAT", values.shape, memoryview(values))
+
+
 @cache
-def box_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch, BoxStorage]:
+def box_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
     """Builds the program drawing a rounded box per storage record."""
     stage = gpu.types.GPUStageInterfaceInfo("rounded_box")
     stage.smooth("VEC2", "local")
@@ -149,31 +169,44 @@ void main() {
     fragColor = vec4(to_framebuffer(box.edge.rgb) * rim + to_framebuffer(fill.rgb) * body, rim + body) * inside;
 }
 """
-    return *_quad_program(info, stage, vertex, fragment), BoxStorage()
+    return _quad_program(info, stage, vertex, fragment)
 
 
 @cache
-def point_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
-    """Builds the program drawing a square of device pixels per storage record, in the record's color or in one color for all."""
-    stage = gpu.types.GPUStageInterfaceInfo("pixel_points")
-    stage.flat("VEC4", "ink")
+def geometry_program(primitive: Primitive, /, *, clipped: bool) -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
+    """Builds the program drawing one point, line or triangle per instance from storage records, cut at six planes of a 3D View when `clipped`."""
+    stage = gpu.types.GPUStageInterfaceInfo("geometry_shapes")
+    stage.smooth("VEC4", "shade")
+    stage.no_perspective("FLOAT", "edge")
     info = gpu.types.GPUShaderCreateInfo()
-    info.typedef_source("struct Sample { vec4 position; vec4 color; };")
-    info.storage_buf(0, "Sample", "samples[]", qualifiers={"READ"})
-    info.push_constant("VEC4", "pointColor")
+    planes, measured, cut = "", "", ""
+    if clipped:
+        stage.smooth("VEC3", "firstPlanes")
+        stage.smooth("VEC3", "lastPlanes")
+        planes = "struct ClipPlanes { vec4 planes[6]; };"
+        info.uniform_buf(0, "ClipPlanes", "clipping")
+        measured = "\n".join(f"{side}[{axis}] = dot(clipping.planes[{first + axis}], vec4(origin, 1.0));" for side, first in (("firstPlanes", 0), ("lastPlanes", 3)) for axis in range(3))
+        cut = "if (min(min(min(firstPlanes.x, firstPlanes.y), firstPlanes.z), min(min(lastPlanes.x, lastPlanes.y), lastPlanes.z)) < 0.0) { discard; }"
+    info.typedef_source(f"struct GeometryVertex {{ vec4 position; vec4 color; }};\n{planes}")
+    info.storage_buf(0, "GeometryVertex", "vertices[]", qualifiers={"READ"})
+    info.push_constant("VEC4", "ink")
     info.push_constant("VEC2", "viewportSize")
-    info.push_constant("FLOAT", "pointSize")
-    info.push_constant("BOOL", "oneColor")
-    vertex = """
-void main() {
-    Sample mark = samples[gpu_InstanceIndex];
-    vec4 clip = ModelViewProjectionMatrix * vec4(mark.position.xyz, 1.0);
-    clip.xy += (pos * 2.0 - 1.0) * pointSize / viewportSize * clip.w;
-    gl_Position = clip;
-    ink = oneColor ? pointColor : mark.color;
-}
+    info.push_constant("FLOAT", "thickness")
+    info.push_constant("BOOL", "oneInk")
+    vertex = f"""
+vec4 in_front(vec4 end, vec4 other) {{
+    float fall = other.z - end.z + other.w - end.w;
+    return end.z < -end.w && fall != 0.0 ? end + (other - end) * ((-end.z - end.w) / fall) : end;
+}}
+void main() {{
+{_PLACEMENTS[primitive]}
+    gl_Position = placed;
+    shade = oneInk ? ink : own;
+{measured}
+}}
 """
-    return _quad_program(info, stage, vertex, "void main() { fragColor = vec4(to_framebuffer(ink.rgb), ink.a); }")
+    coverage = "clamp((thickness + 1.0) * 0.5 - abs(edge), 0.0, 1.0)" if primitive in {"LINES", "LINE_STRIP"} else "1.0"
+    return _quad_program(info, stage, vertex, f"void main() {{ {cut} fragColor = vec4(to_framebuffer(shade.rgb), shade.a * {coverage}); }}")
 
 
 # --- [LIFETIMES]
@@ -195,7 +228,7 @@ def releasing(*clears: Callable[[], None]) -> Resource[None]:
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-PROGRAM_CACHES: Final = (_compiled.cache_clear, box_program.cache_clear, point_program.cache_clear)
+PROGRAM_CACHES: Final = (_compiled.cache_clear, box_program.cache_clear, geometry_program.cache_clear)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
