@@ -18,7 +18,6 @@
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>

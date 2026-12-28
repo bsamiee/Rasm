@@ -3,7 +3,7 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Arc chains, curves, splines, fields and transforms of Rasm.Geometry</Description>
+        <Description>Arc chains, curves, splines, fields, transforms and rigid block statics</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

@@ -10,7 +10,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Rasm.Metal;
-using Rasm.Metal.Denoising;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;

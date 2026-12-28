@@ -6,7 +6,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
 using Xunit;
 
-namespace Rasm.Metal.Denoising.Tests;
+namespace Rasm.Metal.Tests.Reconstruction;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

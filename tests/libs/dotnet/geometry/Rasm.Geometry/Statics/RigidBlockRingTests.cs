@@ -2,10 +2,11 @@ using System.Numerics;
 using CsCheck;
 using MathNet.Numerics;
 using Rasm.Geometry.Curves;
+using Rasm.Geometry.Statics;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Geometry.Statics.Tests;
+namespace Rasm.Geometry.Tests.Statics;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -1,5 +1,4 @@
 using System.Runtime.CompilerServices;
-using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -35,7 +34,7 @@ public static class Transitions {
 
     private static unsafe float Seconds(effect_transition_scene scene, PixelExtent extent)
         => scene.wipe.speed > 0f
-            ? ((delegate* unmanaged<effect_transition_scene*, float, float, float>)BundledNativeLibrary.Export(nameof(Planners.effect_transition_duration)))(&scene, extent.Width, extent.Height)
+            ? ((delegate* unmanaged<effect_transition_scene*, float, float, float>)NativeMethods.Export(nameof(Planners.effect_transition_duration)))(&scene, extent.Width, extent.Height)
             : scene.timing.seconds;
 
     extension(Picture first) {

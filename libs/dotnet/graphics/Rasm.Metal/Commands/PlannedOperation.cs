@@ -46,11 +46,12 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
     internal Seq<uint> Beside { get; private init; }
     internal Seq<uint> Prepared { get; private init; }
     internal Seq<PlannedSource> Reached { get; init; }
+    internal Option<string> ShaderResource { get; init; }
     internal Assembly Library { get; init; } = typeof(PlannedOperation).Assembly;
 
     internal static unsafe PlannedOperation Of<T, TRole>(string planner, Func<PinnedMemory, T> record, Seq<TRole> written, Seq<(TRole Role, PlannedSource Source)> read = default)
         where T : unmanaged where TRole : unmanaged, Enum
-        => new(planner, BundledNativeLibrary.Export(planner), pins => (nint)pins.Of<T>(new[] { record(pins) }), written.Map(Number).Strict(), read.Map(static row => (Number(row.Role), row.Source)).Strict());
+        => new(planner, NativeMethods.Export(planner), pins => (nint)pins.Of<T>(new[] { record(pins) }), written.Map(Number).Strict(), read.Map(static row => (Number(row.Role), row.Source)).Strict());
 
     internal static PlannedOperation Of<T, TRole>(string planner, Func<PinnedMemory, T> record, TRole written, Seq<(TRole Role, PlannedSource Source)> read = default)
         where T : unmanaged where TRole : unmanaged, Enum => Of(planner, record, Seq(written), read);
@@ -72,6 +73,7 @@ internal sealed record PlannedOperation(object Name, nint Planner, Func<PinnedMe
             PinnedMemory pins = new();
             return (Record(pins), pins);
         }) {
+            ShaderResource = ShaderResource,
             Reads = Read.Choose(static row => Resource(row.Source).Map(resource => (row.Role, resource))).Strict(), Reached = Reached.Choose(Resource).Strict(), Writes = Written, Version = version, Kept = Kept,
             Mipmapped = Read.Filter(static row => row.Source is PictureCopies { Mipmapped: true }).Map(static row => row.Role).Strict(),
         }, outputs);

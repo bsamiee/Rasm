@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.Versioning;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Imaging;
@@ -15,6 +16,7 @@ namespace Rasm.Skia.Charts.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SupportedOSPlatform("macos26.0")]
 public sealed class ChartBuffers(TexturePool pool) : IDisposable {
     private readonly Dictionary<object, BufferLease> _held = [];
 

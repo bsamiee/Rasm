@@ -6,7 +6,6 @@ using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
-using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Display.Modes;

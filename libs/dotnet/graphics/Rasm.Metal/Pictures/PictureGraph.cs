@@ -225,7 +225,8 @@ internal sealed class PictureGraph {
                 .Bind(record => run.Stated.Reads.FoldM(record, HashRead).As())
                 .Bind(read => run.Stated.Outputs.FoldM(read, HashOutput).As()),
             Work.Planned { Plan: var plan, Stated: var run } => plan.Reads.FoldM(
-                    (Digest: new XxHash128().Integer(8).Integer(PictureDigest.s_library(plan.Library)).Integer((long)plan.Planner).Integer(plan.Size.Width).Integer(plan.Size.Height)
+                    (Digest: new XxHash128().Integer(8).Integer(PictureDigest.s_library(plan.Library)).Optional(plan.ShaderResource, static (hash, name) => hash.Text(name))
+                        .Integer((long)plan.Planner).Integer(plan.Size.Width).Integer(plan.Size.Height)
                         .Integer(plan.Version.IfNone(() => (UInt128)(uint)RuntimeHelpers.GetHashCode(plan)))
                         .Rows(plan.Writes, static (written, role) => written.Integer(role)).Rows(plan.Mipmapped, static (written, role) => written.Integer(role)), Edges: Seq<UInt128>()),
                     (read, given) => HashRead((read.Digest.Integer(given.Role), read.Edges), given.Resource)).As()

@@ -581,7 +581,7 @@ Upgrade:
 2. Move a new LLVM major through the `sysroot` row of `.config/nix/shells.nix`
 3. Raise `cmake_minimum_required` and each toolchain's `cmake_policy(VERSION)` together when the tree reads a newer CMake feature
 4. Update `oidn` through its `version` and `SHA512`, and rebase its patches
-5. Refresh `_StockOidnSha256` in `Rasm.Metal.Denoising.Tests.csproj` for the stock macOS archive of the new `oidn` version
+5. Refresh `_StockOidnSha256` in `Rasm.Metal.Tests.csproj` for the stock macOS archive of the new `oidn` version
 6. Update the `benchmark` overlay through its `REF`, `SHA512` and `version-date` together
 7. Remove the `benchmark` overlay once the registry holds its crash fix and [macOS thread CPU timing](https://github.com/google/benchmark/pull/2341)
 

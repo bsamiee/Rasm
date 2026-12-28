@@ -1,5 +1,5 @@
+using System.Collections.Concurrent;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 
@@ -8,18 +8,15 @@ namespace Rasm.ClangSharp;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class BundledNativeLibrary {
-    private static readonly ConditionalWeakTable<Assembly, Lazy<nint>> s_bundled = [];
+    private static readonly ConcurrentDictionary<string, Lazy<nint>> s_images = new(StringComparer.Ordinal);
 
-    public static nint Export(string function)
-        => s_bundled.TryGetValue(typeof(BundledNativeLibrary).Assembly, out Lazy<nint>? image)
-            ? NativeLibrary.GetExport(image.Value, function)
-            : throw new DllNotFoundException(function);
+    static BundledNativeLibrary()
+        => NativeLibrary.SetDllImportResolver(typeof(BundledNativeLibrary).Assembly, static (name, _, _) => s_images.TryGetValue(name, out Lazy<nint>? image) ? image.Value : 0);
 
-    public static void Register(Assembly assembly, string library, bool shared = false) {
-        Lazy<nint> image = new(() => Located(assembly, library, shared));
-        s_bundled.Add(assembly, image);
-        NativeLibrary.SetDllImportResolver(assembly, (name, _, _) => string.Equals(name, library, StringComparison.Ordinal) ? image.Value : 0);
-    }
+    public static nint Export(string library, string function) => NativeLibrary.GetExport(s_images[library].Value, function);
+
+    public static void Register(string library, bool shared = false)
+        => s_images.TryAdd(library, new(() => Located(typeof(BundledNativeLibrary).Assembly, library, shared)));
 
     public static nint Located(Assembly assembly, string library, bool shared = false)
         => assembly.Location switch {

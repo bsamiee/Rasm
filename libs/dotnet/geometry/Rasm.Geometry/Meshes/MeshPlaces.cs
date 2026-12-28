@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Drawing;
+using System.IO.Hashing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.ClangSharp;
@@ -122,4 +123,16 @@ public unsafe closed record MeshPlaces {
             (at, cancelled, share, rows) => drainage.Native.Retained(held => NativeMethods.mesh_drainage_measure(
                 (mesh_drainage*)held, at, error, cancelled, share, First(rows.Runoff), First(rows.Arriving), First(rows.Unsheltered), First(rows.Splash))), progress)
             .Map(static rows => new MeshWater(rows.Runoff, rows.Arriving, rows.Unsheltered, rows.Splash));
+}
+
+// --- [PARAMETERS] ----------------------------------------------------------------------
+
+public static class MeshParameters {
+    extension(NonCryptographicHashAlgorithm hash) {
+        public void Append(MeshOpenness openness) => hash.Append(MemoryMarshal.AsBytes<mesh_openness>([openness.Parameters()]));
+
+        public void Append(MeshThickness thickness) => hash.Append(MemoryMarshal.AsBytes<mesh_thickness>([thickness.Parameters()]));
+
+        public void Append(MeshRain rain) => hash.Append(MemoryMarshal.AsBytes<mesh_rain>([rain.Parameters()]));
+    }
 }

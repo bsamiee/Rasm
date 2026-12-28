@@ -6,6 +6,8 @@
         <Version>0.1.0</Version>
         <Description>Find, design, compare and form procedural materials made of stages, and read and write their maps as EXR, MaterialX, glTF, USD and packed texture sets</Description>
         <InterfaceLibrary>rasm-materials-processor</InterfaceLibrary>
+        <IsRidAgnostic>false</IsRidAgnostic>
+        <MetalLibrary>rasm-materials</MetalLibrary>
         <MaterialLooks>rasm-materials-looks</MaterialLooks>
         <_LooksDirectory>$(NativeOutputRoot)$(NativePreset)/$(MaterialLooks)/</_LooksDirectory>
         <RecordForm>Records</RecordForm>
@@ -15,9 +17,11 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
+        <PackageReference Include="BitFaster.Caching" />
         <PackageReference Include="CommunityToolkit.HighPerformance" />
         <PackageReference Include="K4os.Compression.LZ4" />
         <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="NodaTime" />
         <PackageReference Include="SharpGLTF.Core" />
@@ -33,19 +37,21 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="../../geometry/Rasm.Geometry.Meshes/Rasm.Geometry.Meshes.csproj" />
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
+        <ProjectReference Include="../Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Friends">
-        <InternalsVisibleTo Include="Rasm.Materials.Metal" />
+        <InternalsVisibleTo Include="$(AssemblyName).Metal.Tests" />
     </ItemGroup>
 
-    <ItemGroup Label="Native Library">
-        <NativeLibrary Update="$(InterfaceLibrary)" NxImplicitDependency="rasm-materials" />
+    <ItemGroup Label="Native Libraries">
+        <NativeLibrary Update="$(InterfaceLibrary)" NxImplicitDependency="$(MetalLibrary)" />
+        <NativeLibrary Include="$(MetalLibrary)" RuntimeIdentifiers="$(MacOSRuntimeIdentifier)" />
+        <AssemblyMetadata Include="pipeline archive" Value="$(MetalLibrary).mtl4archive" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">

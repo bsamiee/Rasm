@@ -224,13 +224,13 @@ public sealed record FluidScene {
 }
 
 public sealed record FluidResolution(UnitsNet.Length Cell) {
-    [Range(1, NativeMethods.simulation_most_refinement)] public uint Refinement { get; init; } = 1u;
+    [Range(1, SimulationNative.simulation_most_refinement)] public uint Refinement { get; init; } = 1u;
 
     [Range(0.1d, 10d)] public float Courant { get; init; } = 2f;
 
-    [Range(1, NativeMethods.simulation_most_steps)] public uint Steps { get; init; } = 8u;
+    [Range(1, SimulationNative.simulation_most_steps)] public uint Steps { get; init; } = 8u;
 
-    [Range(1, NativeMethods.simulation_most_cycles)] public uint Cycles { get; init; } = 4u;
+    [Range(1, SimulationNative.simulation_most_cycles)] public uint Cycles { get; init; } = 4u;
 
     public PressureSolver Solver { get; init; }
 

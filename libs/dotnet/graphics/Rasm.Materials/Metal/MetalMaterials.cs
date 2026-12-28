@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
@@ -15,6 +16,7 @@ namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SupportedOSPlatform("macos26.0")]
 public sealed unsafe class MetalMaterials : MaterialLibrary {
     private static readonly Lazy<nint> s_interface = new(static () => {
         const string library = "rasm-materials";

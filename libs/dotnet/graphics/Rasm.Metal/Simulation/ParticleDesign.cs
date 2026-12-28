@@ -124,9 +124,9 @@ public sealed record ParticleDesign {
 
     public uint Seed { get; init; }
 
-    [MaxLength(ParticleTypes.simulation_particle_source_limit)] public Seq<ParticleSource> Sources { get; init; }
+    public Seq<ParticleSource> Sources { get; init; }
 
-    [MaxLength(ParticleTypes.simulation_particle_row_limit)] public Seq<ParticleForce> Forces { get; init; }
+    public Seq<ParticleForce> Forces { get; init; }
 
     public static Field Reading(ParticleQuantity quantity, uint seed = 0u) => Field.Of(new simulation_particle_reading { quantity = quantity, seed = seed });
 
@@ -149,7 +149,7 @@ public sealed record ParticleDesign {
 // --- [VIEW]
 
 public sealed record ParticleView(Camera Camera) {
-    [MaxLength(ParticleTypes.simulation_particle_source_limit)] public Seq<ParticleLook> Looks { get; init; } = [ParticleLook.Dust];
+    public Seq<ParticleLook> Looks { get; init; } = [ParticleLook.Dust];
 
     public Option<Camera> Opened { get; init; }
     public Option<EffectLamp.Distant> Sun { get; init; }
@@ -174,7 +174,7 @@ public sealed record ParticleView(Camera Camera) {
         };
 
     private unsafe KernelPlan Shown(BoundFields fields, Seq<FollowingRecord> looks, LivingParticles living, Solver<ParticleDesign> particles, NodaTime.Duration interval) {
-        return new KernelPlan(typeof(ParticleView).Assembly, BundledNativeLibrary.Export(nameof(NativeMethods.simulation_particle_sprites_plan)), Camera.Lens.Extent, () => {
+        return new KernelPlan(typeof(ParticleView).Assembly, SimulationNative.Export(nameof(SimulationNative.simulation_particle_sprites_plan)), Camera.Lens.Extent, () => {
             PinnedMemory pins = new();
             try {
                 return (Drawing(pins), pins);
@@ -183,6 +183,7 @@ public sealed record ParticleView(Camera Camera) {
                 throw;
             }
         }) {
+            ShaderResource = SimulationLibrary.ShaderResource,
             Reads = [
                 ((uint)simulation_particle_sprites_role.particles, living.Particles), ((uint)simulation_particle_sprites_role.homes, living.Homes),
                 ((uint)simulation_particle_sprites_role.order, living.Order), ((uint)simulation_particle_sprites_role.store, living.Store),
@@ -211,9 +212,9 @@ public sealed record ParticleView(Camera Camera) {
         Seq<IMTLTexture> Pictures() {
             using (PinnedMemory pins = new()) {
                 nint address = Drawing(pins);
-                field_picture_slot[] slots = new field_picture_slot[NativeMethods.simulation_particles_picture_limit];
+                field_picture_slot[] slots = new field_picture_slot[SimulationNative.simulation_particles_picture_limit];
                 fixed (field_picture_slot* first = slots) {
-                    int count = (int)NativeMethods.simulation_particle_sprites_pictures_read((simulation_particle_drawing*)address, first, (nuint)slots.Length);
+                    int count = (int)SimulationNative.simulation_particle_sprites_pictures_read((simulation_particle_drawing*)address, first, (nuint)slots.Length);
                     return toSeq(slots.Take(count)).Choose(slot => fields.Bound.Find(held => (nint)held.Texture.Handle == (nint)slot.texture).Map(static held => held.Texture)).Strict();
                 }
             }

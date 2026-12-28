@@ -9,7 +9,7 @@ using Rasm.Materials.Forming;
 using Rasm.Storage.Digests;
 using Rasm.Traversals;
 
-namespace Rasm.Materials.Meshes;
+namespace Rasm.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -31,12 +31,14 @@ public sealed record SurfaceMeasures(params Seq<MaterialProperty> Properties) {
 
     public UnitsNet.Length Detail { get; init; }
 
-    public UInt128 Digest => ContentKeys.Of(nameof(SurfaceMeasures), hash => hash
-        .Bytes(MemoryMarshal.AsBytes<float>([Up.X, Up.Y, Up.Z, (float)Reach.Meters, (float)Gap.Meters, (float)Crease.Radians, (float)Detail.Meters]))
-        .Bytes(MemoryMarshal.AsBytes<float>([.. Radii.IfNone([]).Map(static radius => (float)radius.Meters)]))
-        .Bytes(MemoryMarshal.AsBytes<mesh_openness>([Sky.Parameters()]))
-        .Bytes(MemoryMarshal.AsBytes<mesh_thickness>([Depth.Parameters()]))
-        .Bytes(MemoryMarshal.AsBytes<mesh_rain>([Rain.Parameters()])));
+    public UInt128 Digest => ContentKeys.Of(nameof(SurfaceMeasures), hash => {
+        hash.Vector(Up).Single((float)Reach.Meters).Single((float)Gap.Meters).Single((float)Crease.Radians).Single((float)Detail.Meters)
+            .Optional(Radii, static (key, rows) => key.Rows(rows, static (value, radius) => value.Single((float)radius.Meters)));
+        hash.Append(Sky);
+        hash.Append(Depth);
+        hash.Append(Rain);
+        return hash;
+    });
 
     public static Seq<MaterialProperty> Reads(MaterialDesign design)
         => (s_weathering + design.Fields.Choose(static field => field.Record<material_reading>()).Map(static reading => reading.property)

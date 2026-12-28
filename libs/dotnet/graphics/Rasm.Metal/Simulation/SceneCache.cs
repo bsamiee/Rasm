@@ -65,7 +65,7 @@ public sealed class SceneCache(MetalRenderer renderer, int capacity, ulong histo
 
         unsafe effect_water_window Region(effect_water_bands bands, uint side, NodaTime.Duration time) {
             simulation_foam rings = water.Foam.Record;
-            return NativeMethods.simulation_foam_window(&rings, &bands, side, water.Moment(time).TotalSeconds);
+            return SimulationNative.simulation_foam_window(&rings, &bands, side, water.Moment(time).TotalSeconds);
         }
     }
 

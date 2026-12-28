@@ -4,26 +4,41 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Read, transform and write SVG path data, trace, measure, offset and cross curves, evaluate splines in one to three dimensions, combine and sample signed distance fields, and hold triangle meshes with their normals and coordinates</Description>
+        <InterfaceLibrary>rasm-meshes</InterfaceLibrary>
+        <RecordForm>Records;Parameters</RecordForm>
+        <Description>Read, transform and write SVG path data, trace, measure, offset and cross curves, evaluate splines in one to three dimensions, combine and sample signed distance fields, measure triangle meshes and solve rigid block statics</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="Highs.Native" />
         <PackageReference Include="HyperJet" />
         <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="NetTopologySuite" />
         <PackageReference Include="PolyType" />
+        <PackageReference Include="System.IO.Hashing" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="UnitsNet" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
         <BindingHeader Include="$(NativeSources)meshes/body.h" MethodClassName="MeshTypes" Access="Public" Namespace="$(RootNamespace).Meshes" />
+        <BindingHeader Include="$(NativeSources)meshes/*.h" Exclude="$(NativeSources)meshes/body.h" Namespace="$(RootNamespace).Meshes" LibraryPath="$(InterfaceLibrary)" />
+        <BindingAccess Include="mesh_continuation;mesh_edge;mesh_line_point;mesh_raster;mesh_segment;mesh_site" Access="Public" />
+        <BindingRemap Include="System.Drawing.Rectangle" Declaration="mesh_window" MethodClassName="NativeMethods" />
+    </ItemGroup>
+
+    <ItemGroup Label="Typed Records">
+        <RecordHeader Include="$(NativeSources)meshes/drainage.h;$(NativeSources)meshes/lines.h;$(NativeSources)meshes/openness.h;$(NativeSources)meshes/scene.h" Namespace="$(RootNamespace).Meshes" />
+        <RecordEnumeration Include="$(RootNamespace).Meshes.MeshEdgeKind" Declaration="mesh_edge_kind" />
+        <RecordEnumeration Include="$(RootNamespace).Meshes.MeshSpace" Declaration="mesh_space" />
     </ItemGroup>
 </Project>

@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
-using Rasm.ClangSharp;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
@@ -159,7 +158,7 @@ internal static class ColorKernels {
     private static unsafe (Picture Table, uint Count) Zones(ToneZones tone, GradingStyleCode style) {
         Vector4[] texels = new Vector4[InternalMetalTypes.imaging_tone_table_rows * InternalMetalTypes.imaging_tone_table_width];
         fixed (Vector4* written = texels) {
-            uint count = ((delegate* unmanaged<imaging_tone_zones, GradingStyleCode, Vector4*, uint>)BundledNativeLibrary.Export(nameof(Planners.imaging_tone_zones_table)))(
+            uint count = ((delegate* unmanaged<imaging_tone_zones, GradingStyleCode, Vector4*, uint>)NativeMethods.Export(nameof(Planners.imaging_tone_zones_table)))(
                 tone.Parameters(), style, written);
             return (Picture.Table(texels, InternalMetalTypes.imaging_tone_table_width).ThrowIfFail(), count);
         }
@@ -189,7 +188,7 @@ internal static class ColorKernels {
     }
 
     private static unsafe imaging_aces_rendering Rendered((float Peak, Gamut Limit) display)
-        => ((delegate* unmanaged<float, shading_color_gamut, imaging_aces_rendering>)BundledNativeLibrary.Export(nameof(Planners.imaging_aces_rendering_for)))(display.Peak, display.Limit.Parameters());
+        => ((delegate* unmanaged<float, shading_color_gamut, imaging_aces_rendering>)NativeMethods.Export(nameof(Planners.imaging_aces_rendering_for)))(display.Peak, display.Limit.Parameters());
 
     internal static packed_float3x3 Packed(this Matrix4x4 rows) => new() { c0 = rows.X.AsVector3(), c1 = rows.Y.AsVector3(), c2 = rows.Z.AsVector3() };
 

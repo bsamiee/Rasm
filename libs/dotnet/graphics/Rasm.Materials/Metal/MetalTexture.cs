@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Metal;
 using Rasm.Materials.Forming;
@@ -8,6 +9,7 @@ namespace Rasm.Materials.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[SupportedOSPlatform("macos26.0")]
 public sealed class MetalTexture(TextureLease lease) : SurfaceTexture(lease.Shape.Extent) {
     public TextureLease Lease => lease;
 
@@ -24,6 +26,7 @@ public sealed class MetalTexture(TextureLease lease) : SurfaceTexture(lease.Shap
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[SupportedOSPlatform("macos26.0")]
 public static class MaterialRasterCommands {
     extension(MaterialRaster raster) {
         public IO<Unit> Encode(IMTLCommandBuffer commands, MaterialWindow window)

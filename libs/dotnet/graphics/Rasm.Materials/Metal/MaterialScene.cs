@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.Versioning;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
@@ -21,8 +22,10 @@ namespace Rasm.Materials.Metal;
 
 // --- [MATERIALS]
 
+[SupportedOSPlatform("macos26.0")]
 public readonly union MaterialFormation(MaterialDesign, MaterialProgram);
 
+[SupportedOSPlatform("macos26.0")]
 public closed record SceneMaterial {
     public sealed record Formed(MaterialFormation Formation) : SceneMaterial {
         public Vector2 CornerMeters { get; init; }
@@ -64,6 +67,7 @@ public closed record SceneMaterial {
 
 // --- [SHAPES]
 
+[SupportedOSPlatform("macos26.0")]
 public sealed record Fiber(
     float Roughness,
     float Spread,
@@ -77,6 +81,7 @@ public sealed record Fiber(
     internal shading_surface_fiber Parameters => new() { roughness = Roughness, spread = Spread, ior = Ior, tilt = (float)Tilt.Radians };
 }
 
+[SupportedOSPlatform("macos26.0")]
 public closed record SceneForm {
     public sealed record Plane : SceneForm {
         public UnitsNet.Length Thickness { get; init; }
@@ -125,6 +130,7 @@ public closed record SceneForm {
     }
 }
 
+[SupportedOSPlatform("macos26.0")]
 public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materials) {
     internal sealed record Contents(
         Option<MeshBody> Mesh, Option<SceneForm.Positions> Positions, Option<ReadOnlyMemory<material_strand_point>> Strands,
@@ -191,6 +197,7 @@ public sealed record SceneShape(SceneForm Form, params Seq<SceneMaterial> Materi
 
 // --- [CAMERAS]
 
+[SupportedOSPlatform("macos26.0")]
 public sealed record SceneFraming(Vector3 Toward) {
     public static SceneFraming Face { get; } = Of(NativeMethods.material_view_face);
     public static SceneFraming Grazing { get; } = Of(NativeMethods.material_view_grazing);
@@ -206,10 +213,12 @@ public sealed record SceneFraming(Vector3 Toward) {
     internal material_view Parameters => new() { toward = Toward, up = Up.IfNone(Vector3.Zero), distance = Distance, share = Share };
 }
 
+[SupportedOSPlatform("macos26.0")]
 public readonly union SceneCamera(SceneFraming, Camera);
 
 // --- [SAMPLING]
 
+[SupportedOSPlatform("macos26.0")]
 public closed record SceneMethod {
     public sealed record Shaded : SceneMethod {
         public bool Sharp { get; init; }
@@ -225,6 +234,7 @@ public closed record SceneMethod {
     public sealed record Surfaces : SceneMethod;
 }
 
+[SupportedOSPlatform("macos26.0")]
 public sealed record SceneSampling {
     private readonly material_sampling _held = NativeMethods.material_sampling_quick;
 
@@ -259,6 +269,7 @@ public sealed record SceneSampling {
 
 // --- [SCENES]
 
+[SupportedOSPlatform("macos26.0")]
 public sealed record MaterialScene(params Seq<SceneShape> Shapes) {
     public SceneLighting Light { get; init; } = SceneLighting.Photographic;
     public Seq<SceneCamera> Cameras { get; init; } = [SceneFraming.Face];

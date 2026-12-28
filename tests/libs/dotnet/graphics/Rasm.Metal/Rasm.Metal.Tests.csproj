@@ -3,11 +3,16 @@
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup>
-        <Description>Pictures, their passes and their presentation on an Apple silicon GPU</Description>
+        <Description>Pictures, denoising, passes and presentation on an Apple silicon GPU</Description>
 
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
         <TestHost>metal</TestHost>
+
+        <_StockOidnManifest>$(RepositoryRoot).config/cmake/ports/oidn/vcpkg.json</_StockOidnManifest>
+        <_StockOidnVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(_StockOidnManifest)')), '"version"\s*:\s*"([^"]+)"').Groups[1].Value)</_StockOidnVersion>
+        <_StockOidnRelease>oidn-$(_StockOidnVersion).arm64.macos</_StockOidnRelease>
+        <_StockOidnSha256>98e0aca8e7ab69e9f4f0191582a500fd8b0d9085d68662f18ab6469e934a6efd</_StockOidnSha256>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -33,4 +38,24 @@
         <Compile Include="../../../../support/dotnet/Imaging/EffectSamples.cs" />
         <Compile Include="../../../../support/dotnet/Imaging/TextureSamples.cs" />
     </ItemGroup>
+
+    <ItemGroup Label="Stock Open Image Denoise" Condition="'$(TargetPlatformIdentifier)' == 'macOS'">
+        <UpToDateCheckInput Include="$(_StockOidnManifest)" />
+        <FetchedFile Include="https://github.com/RenderKit/oidn/releases/download/v$(_StockOidnVersion)/$(_StockOidnRelease).tar.gz" Sha256="$(_StockOidnSha256)" />
+        <_StockOidnLibrary Include="libOpenImageDenoise;libOpenImageDenoise_core;libOpenImageDenoise_device_metal" />
+        <_StockOidnArchiveMember Include="include/OpenImageDenoise/config.h;include/OpenImageDenoise/oidn.h;@(_StockOidnLibrary->'lib/%(Identity).$(_StockOidnVersion).dylib')" />
+        <_StockOidnExtractedFile Include="@(_StockOidnArchiveMember->'$(IntermediateOutputPath)stock-oidn/%(Identity)')" />
+        <BindingHeader Include="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise/oidn.h" IncludeDirectory="$(IntermediateOutputPath)stock-oidn/include/OpenImageDenoise" MethodClassName="StockOidnApi" LibraryPath="libOpenImageDenoise.2.dylib" LibraryScope="System" />
+        <BundleResource Include="@(_StockOidnExtractedFile->WithMetadataValue('Extension', '.dylib'))" LogicalName="stock-oidn/lib/%(Filename)%(Extension)" />
+        <BundleResource Update="$(IntermediateOutputPath)stock-oidn/lib/libOpenImageDenoise.$(_StockOidnVersion).dylib" LogicalName="stock-oidn/lib/libOpenImageDenoise.2.dylib" />
+        <FileWrites Include="@(_StockOidnExtractedFile)" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ExtractStockOidn" BeforeTargets="PrepareBindingSets;_CollectBundleResources" Condition="'$(TargetPlatformIdentifier)' == 'macOS' and '$(DesignTimeBuild)' != 'true'" DependsOnTargets="FetchFiles"
+        Inputs="$(MSBuildProjectFullPath);$(_StockOidnManifest);$(_FetchedStore)$(_StockOidnSha256)" Outputs="@(_StockOidnExtractedFile)">
+        <MakeDir Directories="$(IntermediateOutputPath)stock-oidn" />
+        <Exec Command="tar -xmf &quot;$(_FetchedStore)$(_StockOidnSha256)&quot; --strip-components 1 -C &quot;$(IntermediateOutputPath)stock-oidn&quot; @(_StockOidnArchiveMember->'$(_StockOidnRelease)/%(Identity)', ' ')" />
+    </Target>
 </Project>

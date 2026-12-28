@@ -52,7 +52,7 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     internal static Fin<HashMap<uint, IMTLResource>> Record(MetalRenderer renderer, CommandStream commands, PlannedOperation operation, PixelExtent size, Seq<PlannedResource> resources,
         Seq<IMTLResource> reached = default, Option<GraphicsStream> kept = default)
-        => Of(renderer).Bind(session => Shaders(renderer, operation.Library).Bind(shaders => {
+        => Of(renderer).Bind(session => session.Shaders(renderer, operation.Library, operation.ShaderResource).Bind(shaders => {
             using PlannedCall call = new(operation, operation.Size.IfNone(size), resources) { Reached = reached, Stream = kept, Shaders = shaders };
             return session.Record(commands, call, operation.Name);
         }));
@@ -110,13 +110,13 @@ internal sealed unsafe class GraphicsSession : IDisposable {
 
     // --- [PARTS]
 
-    internal static Fin<Option<GraphicsShaders>> Shaders(MetalRenderer renderer, Assembly library)
-        => library == typeof(GraphicsSession).Assembly ? Option<GraphicsShaders>.None
-            : Of(renderer).Bind(session => renderer.Opened((renderer.Pipelines, library), _ => session.Shaders(library))).Map(static shaders => Some(shaders));
+    private Fin<Option<GraphicsShaders>> Shaders(MetalRenderer renderer, Assembly library, Option<string> resource)
+        => library == typeof(GraphicsSession).Assembly && resource.IsNone ? Option<GraphicsShaders>.None
+            : renderer.Opened((renderer.Pipelines, library, resource), _ => Shaders(library, resource)).Map(static shaders => Some(shaders));
 
-    private Fin<GraphicsShaders> Shaders(Assembly library)
+    private Fin<GraphicsShaders> Shaders(Assembly library, Option<string> resource)
         => Try.lift(() => Native.Retained(session => {
-            using UnmanagedMemoryStream bytes = NativeCall.Shaders(library);
+            using UnmanagedMemoryStream bytes = resource.Match(Some: name => NativeCall.Shaders(library, name), None: () => NativeCall.Shaders(library));
             scheduling_shaders source = new() { bytes = bytes.PositionPointer, size = (nuint)bytes.Length };
             graphics_shaders* shaders = null;
             graphics_shaders** made = &shaders;

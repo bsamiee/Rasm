@@ -3,9 +3,8 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Metal Library" Condition="'$(InterfaceLibrary)' != '' and '$(SupportedPlatforms)' == 'macOS' and '$(EmbedMetalLibrary)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">
-        <EmbeddedResource Include="$(NativeOutputRoot)$(NativePreset)/$(InterfaceLibrary)/$(InterfaceLibrary).metallib" LogicalName="$(AssemblyName).metallib" WithCulture="false" />
-        <AssemblyMetadata Include="pipeline archive" Value="$(InterfaceLibrary).mtl4archive" />
+    <ItemGroup Label="Metal Library" Condition="'$(MetalLibrary)' != '' and $([MSBuild]::IsOSPlatform('OSX'))">
+        <EmbeddedResource Include="$(NativeOutputRoot)$(NativePreset)/$(MetalLibrary)/$(MetalLibrary).metallib" LogicalName="$([MSBuild]::ValueOrDefault('$(MetalResource)', '$(AssemblyName)')).metallib" WithCulture="false" />
     </ItemGroup>
 
     <ItemGroup Label="Image Records">

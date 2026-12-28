@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.Versioning;
 using Metal;
 using ObjCRuntime;
 using Rasm.ClangSharp;
@@ -21,6 +22,7 @@ namespace Rasm.Materials.Metal;
 
 // --- [LAMPS]
 
+[SupportedOSPlatform("macos26.0")]
 public sealed record SceneLamp(EffectLamp Lamp) {
     public Option<Picture> Picture { get; init; }
     public Option<Picture> Profile { get; init; }
@@ -29,6 +31,7 @@ public sealed record SceneLamp(EffectLamp Lamp) {
     public static implicit operator SceneLamp(EffectLamp lamp) => new(lamp);
 }
 
+[SupportedOSPlatform("macos26.0")]
 public sealed record SceneMask(LampMask Mask) {
     public Option<Picture> Picture { get; init; }
 
@@ -37,6 +40,7 @@ public sealed record SceneMask(LampMask Mask) {
 
 // --- [SURROUNDINGS]
 
+[SupportedOSPlatform("macos26.0")]
 public closed record SceneSurroundings {
     public sealed record Backdrop(Studio Light) : SceneSurroundings {
         public static Backdrop Even(Vector3 radiance) => new(LightingSetup.Unlit.Room with { Sky = radiance, Ground = 1f });
@@ -55,6 +59,7 @@ public closed record SceneSurroundings {
     }
 }
 
+[SupportedOSPlatform("macos26.0")]
 public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<SceneLamp> Lamps) {
     public static Seq<Preset<SceneLighting>> Presets { get; } = LightingSetup.Presets.Map(static preset => preset.Map(static setup => Of(setup))).Strict();
 
@@ -105,6 +110,7 @@ public sealed record SceneLighting(SceneSurroundings Surroundings, params Seq<Sc
         };
 }
 
+[SupportedOSPlatform("macos26.0")]
 internal sealed unsafe class NativeLighting : IDisposable {
     private delegate Fin<T> RigCall<T>(material_light_sources* rig);
 

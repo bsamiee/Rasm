@@ -365,7 +365,7 @@ internal sealed class CommandScope {
             return address;
         }, plan.Writes, plan.Reads.Map(read => (read.Role, read.Resource is Picture picture && plan.Mipmapped.Exists(role => role == read.Role)
             ? new PlannedSource(PictureCopies.WithMipmaps(Some(picture))) : new PlannedSource(read.Resource))).Strict()) {
-            Library = plan.Library, Kept = plan.Kept, Reached = plan.Reached.Map(static read => new PlannedSource(read)).Strict(),
+            Library = plan.Library, ShaderResource = plan.ShaderResource, Kept = plan.Kept, Reached = plan.Reached.Map(static read => new PlannedSource(read)).Strict(),
         };
         return outputs is [KernelOutput.Picture { Channels: 4, Extent: { IsSome: true } sized }]
             ? Produced(node, sized.IfNone(plan.Size), destination => Record(operation, plan.Size, destination).Map(static _ => unit)).Map(static image => new Made(image))

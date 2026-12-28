@@ -85,8 +85,8 @@ internal static unsafe class NativeCall {
             return call(stop, done);
     }
 
-    internal static UnmanagedMemoryStream Shaders(Assembly assembly) {
-        string name = $"{assembly.GetName().Name}.metallib";
+    internal static UnmanagedMemoryStream Shaders(Assembly assembly, string? resource = null) {
+        string name = $"{resource ?? assembly.GetName().Name}.metallib";
         return assembly.GetManifestResourceStream(name) as UnmanagedMemoryStream ?? throw new MissingManifestResourceException(name);
     }
 }

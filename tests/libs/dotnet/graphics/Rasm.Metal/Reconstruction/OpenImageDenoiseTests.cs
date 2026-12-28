@@ -10,11 +10,11 @@ using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 
-namespace Rasm.Metal.Denoising.Tests;
+namespace Rasm.Metal.Tests.Reconstruction;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class OpenImageDenoiseTests(TestHost host) {
+public sealed class OpenImageDenoiseTests(DenoisingHost host) : IClassFixture<DenoisingHost> {
     private static readonly PixelExtent s_extent = PixelExtent.Validated(61, 37).ThrowIfFail();
 
     private static readonly Vector4[] s_albedo = PixelSamples.Create(s_extent.Width, s_extent.Height, static sample =>

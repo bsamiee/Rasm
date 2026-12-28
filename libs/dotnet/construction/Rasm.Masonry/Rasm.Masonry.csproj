@@ -20,7 +20,6 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="../../geometry/Rasm.Geometry.Statics/Rasm.Geometry.Statics.csproj" />
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
     </ItemGroup>
 </Project>

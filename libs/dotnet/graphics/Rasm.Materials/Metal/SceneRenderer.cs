@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.Versioning;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Metal;
@@ -27,6 +28,7 @@ namespace Rasm.Materials.Metal;
 
 // --- [PICTURES]
 
+[SupportedOSPlatform("macos26.0")]
 public sealed record ScenePicture(IMTLTexture Radiance) {
     public static Seq<PlaneRole> Drawn { get; } = [
         PlaneRole.Normal, PlaneRole.DiffuseAlbedo, PlaneRole.SpecularAlbedo, PlaneRole.Roughness, PlaneRole.Depth, PlaneRole.Motion, PlaneRole.SpecularHitDistance, PlaneRole.Reactive, PlaneRole.ObjectId,
@@ -63,8 +65,10 @@ public sealed record ScenePicture(IMTLTexture Radiance) {
     }
 }
 
+[SupportedOSPlatform("macos26.0")]
 public readonly union SceneTarget(PixelExtent, ScenePicture);
 
+[SupportedOSPlatform("macos26.0")]
 public sealed class SceneFrame : IDisposable {
     private readonly MetalRenderer _renderer;
 
@@ -92,6 +96,7 @@ public sealed class SceneFrame : IDisposable {
 
 // --- [RENDERING]
 
+[SupportedOSPlatform("macos26.0")]
 public sealed class SceneRenderer : IDisposable {
     private const int LeastKept = 3;
     private const int Lightings = 4;
@@ -150,6 +155,7 @@ public sealed class SceneRenderer : IDisposable {
     }
 }
 
+[SupportedOSPlatform("macos26.0")]
 internal sealed record SceneRequest(MetalRenderer Renderer, MaterialScene Scene, SceneTarget Target, SceneSampling Sampling, WorkPace Pace) {
     internal Option<NativeLighting> Lighting { get; init; }
 
@@ -158,6 +164,7 @@ internal sealed record SceneRequest(MetalRenderer Renderer, MaterialScene Scene,
     internal int Steps { get; init; } = int.MaxValue;
 }
 
+[SupportedOSPlatform("macos26.0")]
 internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO<PixelFrame>> opened) : IDisposable {
     private sealed record Standing(NativeScene Native, MaterialScene Scene, HashMap<SceneShape.Contents, ulong> Contents, Seq<MaterialProgram> Used,
         HashMap<MaterialDesign, MaterialProgram> Programs, HashMap<MeshBody, PinnedMesh> Meshes, HashMap<SceneForm.Positions, TextureLease> Sheets) {
@@ -334,6 +341,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
     }
 }
 
+[SupportedOSPlatform("macos26.0")]
 internal sealed unsafe class NativeScene : IDisposable {
     private readonly MaterialLibrary _library;
     private readonly NativeResource _native;

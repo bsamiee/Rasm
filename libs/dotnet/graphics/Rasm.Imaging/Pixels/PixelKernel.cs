@@ -243,6 +243,8 @@ public sealed record KernelPlan(
     nint Planner,
     PixelExtent Size,
     Func<(nint Address, IDisposable Owner)> Record) {
+    public Option<string> ShaderResource { get; init; }
+
     public Seq<(uint Role, KernelResource Resource)> Reads { get; init; } = [];
 
     public Seq<uint> Mipmapped { get; init; } = [];
@@ -264,7 +266,7 @@ public sealed class KernelRun(KernelWork work, params Seq<KernelOutput> outputs)
 
     public Seq<KernelResource> Reads => Work switch { PixelKernel kernel => kernel.Reads, KernelPlan plan => plan.Reads.Map(static read => read.Resource) + plan.Reached };
 
-    public object Function => Work switch { PixelKernel kernel => (kernel.Library, kernel.Entry), KernelPlan plan => (plan.Library, plan.Planner) };
+    public object Function => Work switch { PixelKernel kernel => (kernel.Library, kernel.Entry), KernelPlan plan => (plan.Library, plan.ShaderResource, plan.Planner) };
 
     public Option<KernelGrid> Grid { get; init; }
     public int GroupBytes { get; init; }
