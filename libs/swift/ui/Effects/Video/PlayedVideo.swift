@@ -11,7 +11,7 @@ internal import ShadingLayout
     private static let driving: [imaging_video_role] = [.first_drive, .second_drive, .third_drive, .fourth_drive]
 
     public var path: Video_path = .vhs
-    public var display: imaging_display = .television27Inch
+    public var display: imaging_display = .television_27Inch
     public var view: Display_view? = nil
     public var yearsPerPicture: Float = 0
     public var later: (any MTLTexture)? = nil
