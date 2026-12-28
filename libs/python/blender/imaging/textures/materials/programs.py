@@ -378,25 +378,38 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """
         return self._over(domain, domain.given, options, LifoQueue())
 
+    def _spacing(self, domain: Tile | Atlas, /) -> tuple[float, Mapping[str, object]]:
+        native, (rows, columns) = self.library.native, domain.shape
+        match domain:
+            case Tile():
+                usual = native.read("material_program_domain_read", self.native, domain.span or 0.0, columns, rows)
+                overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
+                texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
+            case Atlas():
+                texel, edges = domain.texel, {"across": "clamp", "down": "clamp", "padding": domain.padding}
+        return texel, edges
+
+    def _supplies(self, given: tuple[Supply, ...], /) -> Outcome[tuple[Mapping[str, object], ...]]:
+        def supplied(held: Supply, /) -> Outcome[Mapping[str, object]]:
+            def stated(textures: Mapping[str, Texture], channels: tuple[Channel, ...], /) -> Mapping[str, object]:
+                lanes = tuple({"property": term.property, "lane": lane} for term in channels for lane in range(1 if term.transform is Transform.IDENTITY else term.lanes))
+                return {"texture": textures["plane"], "lanes": lanes, "radius": held.radius, "basis": held.basis}
+
+            return combined(self.library.held(held, {"plane": held.plane}), accumulated(map(self.library.listing.channel, held.properties))).map(stated)
+
+        return accumulated(map(supplied, given))
+
     def _over(self, domain: Tile | Atlas, given: tuple[Supply, ...], options: RasterOptions, idle: LifoQueue[_Bake], /) -> Outcome[Raster]:
         """Lays the design over a domain, going on with an idle bake that lies on it the same way."""
         native, (rows, columns), pictures = self.library.native, domain.shape, options.get("pictures", {})
 
-        def laid(planes: Mapping[str, Texture], shown: Mapping[str, Texture], supplied: tuple[Texture, ...], lanes: tuple[tuple[Channel, ...], ...], /) -> Outcome[Raster]:
-            match domain:
-                case Tile():
-                    usual = native.read("material_program_domain_read", self.native, domain.span or 0.0, columns, rows)
-                    overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
-                    texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
-                case Atlas():
-                    texel, edges = domain.texel, {"across": "clamp", "down": "clamp", "padding": domain.padding}
+        def laid(planes: Mapping[str, Texture], shown: Mapping[str, Texture], supplies: tuple[Mapping[str, object], ...], /) -> Outcome[Raster]:
+            texel, edges = self._spacing(domain)
             record = native.records.record
             placement = {"origin": options.get("origin", (0.0, 0.0)), "texel": texel, "turn": options.get("turn", (0.0, 0.0, 0.0, 1.0))}
             lying = {"placement": placement, "width": columns, "height": rows, **edges, "slot": options.get("slot", 0)}
             texels = {name: planes[name] for name in domain.planes if name != "slots" or "slot" in options}
             worn = {"textures": tuple(map(shown.get, self.places)), **{name: number for name, number in options.items() if name in {"object", "instance", "face"}}}
-            stated = (tuple({"property": held.property, "lane": lane} for held in channels for lane in range(1 if held.transform is Transform.IDENTITY else held.lanes)) for channels in lanes)
-            supplies = tuple({"texture": texture, "lanes": held, "radius": supply.radius, "basis": supply.basis} for supply, texture, held in zip(given, supplied, stated, strict=True))
             around = {"supplies": supplies, "passes": options.get("passes", {})}
 
             def baked(instance: ctypes.Structure, area: ctypes.Structure, environment: ctypes.Structure, pace: ctypes.Structure, /) -> Outcome[Raster]:
@@ -422,9 +435,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def uploaded() -> Outcome[Raster]:
             shown = keyed((place, self.library.uploaded(plane)) for place, plane in pictures.items())
-            supplied = accumulated(self.library.held(held, {"plane": held.plane}).map(lambda made: made["plane"]) for held in given)
-            lanes = accumulated(accumulated(map(self.library.listing.channel, held.properties)) for held in given)
-            return combined(self.library.held(domain, domain.planes), shown, supplied, lanes).bind(laid)
+            return combined(self.library.held(domain, domain.planes), shown, self._supplies(given)).bind(laid)
 
         strays = ((name, plane.shape[:2]) for name, plane in domain.planes.items() if plane.shape[:2] != domain.shape)
         known = (
@@ -576,6 +587,46 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             return Closing(patterns=tuple(map(pattern, patterns)), widths=widths, heights=heights)
 
         return native.call("material_program_spacings_read", self.name, self.native, ctypes.byref(laid), ctypes.byref(count)).map(told)
+
+    def identities(
+        self, point: tuple[float, float, float], domain: Tile, /, *, origin: tuple[float, float, float] = (0.0, 0.0, 0.0), turn: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 1.0)
+    ) -> Outcome[dict[str, int]]:
+        """Finds the stage and every other identity at a material point in meters. The plane prepares relief and wear at the pitch and placement of the surface.
+
+        Returns:
+            Whole keys, split lanes joined by the sampler, or a fault where the surface cannot be formed.
+        """
+        native, (rows, columns) = self.library.native, domain.shape
+        texel, edges = self._spacing(domain)
+        area = {"width": columns, "height": rows, "placement": {"origin": origin, "texel": texel, "turn": turn}, **edges}
+        channels = {channel.name: channel.property for channel in self.library.listing.properties if channel.transform is Transform.IDENTITY}
+        opened = self._supplies(domain.given).bind(
+            lambda supplies: native.create("material_sampler_create", self.name, self.native, instance=None, domain=area, environment={"supplies": supplies}, memory=0, pace={})
+        )
+        places = self.library.uploaded(numpy.array([[(*point, 1.0)]], numpy.float32))
+        steps = self.library.uploaded(numpy.array([[(texel, 0.0, 0.0, texel)]], numpy.float32))
+        outputs = self.library.device.bind(lambda device: keyed((name, device.create((1, 1, 1), numpy.uint32)) for name in channels))
+
+        def sampled(sampler: Handle, positions: Texture, spread: Texture, into: Mapping[str, Texture], /) -> Outcome[dict[str, int]]:
+            planes = tuple({"texture": texture, "lanes": ({"property": channels[name]},), "lane_count": 1} for name, texture in into.items())
+            read = native.call(
+                "material_sampler_write",
+                self.name,
+                sampler,
+                points={"places": positions, "steps": spread},
+                planes=planes,
+                plane_count=len(planes),
+                rows=None,
+                row_mask=0,
+                parts=0,
+                cancelled=None,
+                share=None,
+                measure=None,
+                mean=None,
+            )
+            return read.map(lambda _: {name: int(texture.read().item()) for name, texture in into.items()})
+
+        return combined(opened, places, steps, outputs).bind(sampled)
 
     def sample(self, points: Plane, channel: str, /, *, footprint: float) -> Outcome[Plane]:
         """Evaluates one property at `(count, 3)` points in meters, each covering `footprint` meters.

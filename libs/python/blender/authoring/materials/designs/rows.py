@@ -31,6 +31,7 @@ from rasm.materials.designs.commands import (
     move_design_stage,
     open_material_design,
     paint_design_picture,
+    pick_design_stage,
     release_design_control,
     remove_design_stage,
     save_material_design,
@@ -74,6 +75,7 @@ class DesignRows(msgspec.Struct, frozen=True):
             open_material_design,
             save_material_design,
             edit_material_design,
+            pick_design_stage,
             bake_materials,
             export_material_textures,
             export_material_atlas,
@@ -165,6 +167,7 @@ def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyS
     press(row, add_design_step, "New Design" if tree is None else "Add Step")
     if design is not None and tree is not None:
         press(row, edit_material_design, "Edit Nodes")
+        press(row, pick_design_stage, "Pick Stage")
         worn, data = design.material, None if context.active_object is None else context.active_object.data
         if tree.is_linked or tree.users > 1 or worn.users - worn.use_fake_user > 1 or (data is not None and data.users > 1):
             press(layout, vary_material_design, "Vary on This Object")

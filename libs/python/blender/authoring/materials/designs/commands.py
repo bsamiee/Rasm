@@ -1,36 +1,43 @@
 """Commands that build a design step by step, join shared ones, connect controls to fields, and open and save design files."""
 
+from collections.abc import Iterator
 from contextlib import ExitStack
 from functools import partial
 from typing import Annotated, Final, override
 
 import bpy
 from expression import Error, Ok
+from mathutils import Matrix, Vector
 import numpy
 
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.files import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
-from rasm.addons.screens.areas import AreaQuery
+from rasm.addons.screens.areas import AreaQuery, EditorArea
 from rasm.addons.screens.node_editor import NodeEditor
+from rasm.addons.screens.quads import PickPoint
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Condition
 from rasm.datablocks.rna.descriptors import member_values
 from rasm.datablocks.rna.structs import BpyStruct
+from rasm.datablocks.rna.values import length_scale
+from rasm.materials.baking.positions import slot_materials
 from rasm.materials.designs.definitions import LIBRARY, Offered, offered_listing
 from rasm.materials.designs.live import worn_designs
 from rasm.materials.designs.materials import active_item, MaterialDesign
 from rasm.materials.designs.nodes import GroupNode, MaterialDesignSlot, StageNode
 from rasm.materials.designs.sources import Receiver
 from rasm.materials.designs.trees import design_trees, DesignTree
+from rasm.nodes.trees.editing import select_node
 from rasm.records.faults import combined, Fault, Outcome, present, Reason
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.listing import Listing, Role, stated
+from rasm.textures.materials.programs import Tile
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -310,8 +317,82 @@ def enter_design_group(call: Call) -> None:
 @Operator.of(condition=Offered(), icon="NODETREE")
 def edit_material_design(call: Call) -> Outcome[OperatorResult]:
     """Shows the nodes of the active material's design in the largest node editor, or in the largest editor where none is open."""
-    editor = AreaQuery(space=bpy.types.SpaceNodeEditor).largest().or_else_with(lambda _: AreaQuery().largest(where=lambda at: at.area != call.context.area))
-    return _tree(call.context).bind(lambda held: editor.bind(lambda at: NodeEditor.open(at, held))).bind(lambda shown: shown.frame()).map(lambda _: Finished())
+    return _tree(call.context).bind(lambda tree: _opened(call.context, tree)).map(lambda _: Finished())
+
+
+def _opened(context: bpy.types.Context, tree: DesignTree, node: StageNode | None = None, /) -> Outcome[None]:
+    editor = AreaQuery(space=bpy.types.SpaceNodeEditor).largest().or_else_with(lambda _: AreaQuery().largest(where=lambda at: at.area != context.area))
+    shown = editor.bind(lambda at: NodeEditor.open(at, tree))
+    return shown.bind(lambda space: space.frame() if node is None else select_node(node).bind(lambda _: space.frame(selected=True)))
+
+
+def _revealed(context: bpy.types.Context, tree: DesignTree, identities: dict[str, int], /) -> Outcome[OperatorResult]:
+    """Follows the same order as the design's program, each shared design once per place it is laid."""
+    wirings = tree.nested
+
+    def steps(held: DesignTree, /) -> Iterator[tuple[DesignTree, StageNode]]:
+        for node in wirings[held].steps:
+            if isinstance(node, StageNode):
+                yield held, node
+            elif isinstance(node.node_tree, DesignTree):
+                yield from steps(node.node_tree)
+
+    picked = next((pair for index, pair in enumerate(steps(tree), 1) if index == identities["stage"]), None)
+    if picked is None:
+        return Error(Fault.of(Reason.ABSENT, tree, member="visible stage at this point"))
+    owner, stage = picked
+    keys = (f"{label(name)} {value}" for name, value in identities.items() if value and name != "stage")
+    report = " · ".join((stage.label or stage.draw_label(), *keys))
+    return _opened(context, owner, stage).map(lambda _: Finished(reports=(("INFO", report),)))
+
+
+@Operator.of(PickPoint, condition=Offered(), icon="EYEDROPPER", cursor_pending="EYEDROPPER", seed=lambda _call, event: {"x": event.mouse_x, "y": event.mouse_y})
+def pick_design_stage(call: Call[PickPoint]) -> Outcome[OperatorResult]:
+    """Click a surface in a 3D View to open the stage showing there and read its piece, lot and substance."""
+    context, x, y = call.context, call.properties.x, call.properties.y
+    window, scene = context.window, context.scene
+    if window is None or scene is None:
+        return Error(Fault.of(Reason.ABSENT, context, member="scene in a window"))
+    rays = (
+        EditorArea(window=window, area=view.area, region=region).ray((x - region.x, y - region.y))
+        for view in AreaQuery(space=bpy.types.SpaceView3D).areas((window,))
+        for region in view.area.regions
+        if region.type == "WINDOW" and region.x <= x < region.x + region.width and region.y <= y < region.y + region.height
+    )
+    ray = next((line for found in rays for line in found.to_list()), None)
+    if ray is None:
+        return Error(Fault.of(Reason.ABSENT, window, member="3D View under the pointer"))
+    graph = context.evaluated_depsgraph_get()
+    hit, location, _, face, item, matrix = scene.ray_cast(graph, *ray)
+    if not hit or item is None:
+        return Error(Fault.of(Reason.ABSENT, scene, member="surface under the pointer"))
+    evaluated = item.evaluated_get(graph)
+    mesh = evaluated.data
+    if not isinstance(mesh, bpy.types.Mesh) or not 0 <= face < len(mesh.polygons):
+        return Error(Fault.of(Reason.ABSENT, item, member="evaluated mesh face"))
+    materials, index = slot_materials(evaluated, mesh), mesh.polygons[face].material_index
+    held = MaterialDesign.held(materials[index] if index < len(materials) else None)
+    if held is None:
+        return Error(Fault.of(Reason.ABSENT, item, member="design on the selected face"))
+    unit = length_scale(scene)
+    axes = Matrix.LocRotScale(matrix.translation[:], matrix.to_quaternion(), None).inverted() if held.space == "OBJECT" else Matrix.Identity(4)
+    receiver = Receiver(item=item, frame=numpy.diag((unit, unit, unit, 1.0)) @ numpy.asarray(axes), unit=unit)
+    turn = held.rotation.to_quaternion()
+    point = (turn @ (axes @ location) + held.origin) * unit
+    bounds = numpy.array([tuple(axes @ matrix @ Vector(corner)) for corner in evaluated.bound_box], numpy.float64)
+    origin = (turn @ Vector(bounds.min(axis=0).tolist()) + held.origin) * unit
+    settings = held.settings(unit)
+    rows, columns = settings.shape
+    span = numpy.ptp(bounds, axis=0) * unit
+    pitch = settings.pitch if settings.pitch is not None else float(numpy.max(span / (columns, rows, max(columns, rows))))
+    domain = Tile(settings.shape, pitch=pitch, across="clamp", down="clamp")
+
+    def read(tree: DesignTree, library: MaterialLibrary, /) -> Outcome[OperatorResult]:
+        formed = tree.design(library, receiver).bind(Design.program)
+        keys = formed.bind(lambda program: program.identities((point.x, point.y, point.z), domain, origin=(origin.x, origin.y, origin.z), turn=(turn.x, turn.y, turn.z, turn.w)))
+        return keys.bind(partial(_revealed, context, tree))
+
+    return combined(held.required, LIBRARY[call.addon]()).bind(read)
 
 
 # --- [FILES]
