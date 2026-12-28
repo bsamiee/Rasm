@@ -200,6 +200,15 @@ static inline packed_float2 shading_camera_plane(const shading_camera_lens lens,
     return point;
 }
 
+MEANING("Point on the ideal image plane, to the right and up, before lens distortion") static inline packed_float2 shading_camera_unprojected(
+    const shading_camera_lens lens, const packed_float2 pixel) {
+    const packed_float2 plane = shading_camera_plane(lens, pixel);
+    const packed_float2 bent = {plane.x, -plane.y};
+    const packed_float2 bare = shading_camera_undistorted(lens.distortion, bent);
+    const packed_float2 point = {bare.x, -bare.y};
+    return point;
+}
+
 static inline bool shading_camera_sees(const shading_camera_lens lens, const float ahead) { return lens.sweep <= 0.0F || lens.sweep >= 6.2831855F || ahead >= PRECISE(cos)(0.5F * lens.sweep); }
 
 static inline float shading_camera_panini_rise(const shading_camera_lens lens, const float cosine) {
@@ -263,7 +272,7 @@ static inline packed_float2 shading_camera_point(const shading_camera_lens lens,
     case shading_camera_projection_cylindrical: {
         const float turn = PRECISE(atan2)(view.x, -view.z);
         const float aside = turn - lens.center.x;
-        const float whole = aside > 3.1415927F ? 6.2831855F : aside < -3.1415927F ? -6.2831855F : 0.0F;
+        const float whole = 6.2831855F * __builtin_rintf(aside / 6.2831855F);
         const packed_float2 round = {turn - whole, lens.kind == shading_camera_projection_equirectangular ? PRECISE(atan2)(view.y, level) : view.y / level};
         return round;
     }
@@ -283,20 +292,20 @@ static inline packed_float2 shading_camera_point(const shading_camera_lens lens,
     return view.z < 0.0F ? flat : none;
 }
 
-MEANING("Unit direction in view space, right, up and backward, in which the lens sees a pixel. No number for a pixel it does not see") static inline packed_float3 shading_camera_direction(
-    const shading_camera_lens lens, const packed_float2 pixel) {
+static inline packed_float3 shading_camera_unit_heading(const shading_camera_lens lens, const packed_float2 point) {
 #ifdef __METAL_VERSION__
 #pragma METAL fp math_mode(safe)
 #endif
-    const packed_float2 plane = shading_camera_plane(lens, pixel);
-    const packed_float2 bent = {plane.x, -plane.y};
-    const packed_float2 bare = shading_camera_undistorted(lens.distortion, bent);
-    const packed_float2 point = {bare.x, -bare.y};
     const packed_float3 heading = shading_camera_heading(lens, point);
     const float length = PRECISE(sqrt)(heading.x * heading.x + heading.y * heading.y + heading.z * heading.z);
     const packed_float3 direction = {heading.x / length, heading.y / length, heading.z / length};
     const packed_float3 none = {UNSEEN, UNSEEN, UNSEEN};
     return point.x - point.x == 0.0F && point.y - point.y == 0.0F && length > 0.0F && shading_camera_sees(lens, -direction.z) ? direction : none;
+}
+
+MEANING("Unit direction in view space, right, up and backward, in which the lens sees a pixel. No number for a pixel it does not see") static inline packed_float3 shading_camera_direction(
+    const shading_camera_lens lens, const packed_float2 pixel) {
+    return shading_camera_unit_heading(lens, shading_camera_unprojected(lens, pixel));
 }
 
 MEANING("Pixel in which the lens shows a point of view space, or a direction of any length. No number for one it does not see") static inline packed_float2 shading_camera_image_point(
@@ -375,9 +384,8 @@ shading_camera_straightened(const shading_camera_lens lens, const float whole) {
                              : 1.0F)
                 * STATIC_CAST(float, lens.height)
         };
-        const packed_float2 plane = shading_camera_plane(lens, pixel);
-        const packed_float2 bent = {plane.x, -plane.y};
-        const packed_float2 at = shading_camera_undistorted(lens.distortion, bent);
+        const packed_float2 plane = shading_camera_unprojected(lens, pixel);
+        const packed_float2 at = {plane.x, -plane.y};
         low.x = side == 0U && at.x > low.x ? at.x : low.x;
         high.x = side == 1U && at.x < high.x ? at.x : high.x;
         low.y = side == 2U && at.y > low.y ? at.y : low.y;
@@ -530,8 +538,8 @@ static inline auto view_depth(const shading_camera_lens lens, const float3 view)
 }
 
 static inline auto view_ray(const shading_camera_lens lens, const float2 pixel) -> Ray {
-    const float2 plane = float2(shading_camera_plane(lens, packed_float2(pixel)));
-    return {lens.kind == shading_camera_projection_orthographic ? float3(plane, 0.0F) : float3(0.0F), direction(lens, pixel)};
+    const packed_float2 plane = shading_camera_unprojected(lens, packed_float2(pixel));
+    return {lens.kind == shading_camera_projection_orthographic ? float3(float2(plane), 0.0F) : float3(0.0F), float3(shading_camera_unit_heading(lens, plane))};
 }
 
 static inline auto view_point(const shading_camera_lens lens, const float2 pixel, const float depth) -> float3 {
@@ -568,7 +576,8 @@ world_ray(const shading_camera_pose camera, const float2 pixel, const float2 ope
     return {present(image_point(camera.lens, view), !distant || camera.lens.kind != shading_camera_projection_orthographic), distant ? INFINITY : view_depth(camera.lens, view)};
 }
 
-static inline auto pixel_footprint(const shading_camera_pose camera, const Ray sight, const float2 pixel) -> float2 {
+template <typename Camera>
+static inline auto pixel_footprint(const Camera& camera, const Ray sight, const float2 pixel) -> float2 {
     const auto span = [&](const float2 offset) {
         const Ray beside = world_ray(camera, pixel + offset);
         return float2(metal::length_squared(beside.origin - sight.origin), metal::length_squared(beside.direction - sight.direction));

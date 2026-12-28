@@ -382,7 +382,7 @@ effect_volume_sprites(device metal::atomic<float>* const light [[buffer(0)]],
         const float2 pixel(sprite.place);
         const Ray sight = world_ray(camera, pixel);
         const float3 point = world_point(camera, pixel, sprite.depth);
-        const float2 footprint = pixel_footprint(camera.camera, sight, pixel);
+        const float2 footprint = pixel_footprint(camera, sight, pixel);
         const float width = metal::fma(footprint.y, metal::distance(sight.origin, point), footprint.x);
         const float3 sent = float3(sprite.light) * (effect_sprite_area(sprite) * width * width);
         const uint3 cells(extent);

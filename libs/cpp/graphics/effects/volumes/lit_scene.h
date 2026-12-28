@@ -184,8 +184,8 @@ MEANING("Greatest angle by which air of this refractivity turns a ray, twice the
 MEANING("Pixel whose light arrives along a ray that turned by these angles to the right and up. A parallel view sees it at the distance of its backdrop") static inline packed_float2
 effect_volume_bent(const shading_camera_lens lens, const float backdrop, const packed_float2 pixel, const packed_float2 turn) {
     const bool parallel = lens.kind == shading_camera_projection_orthographic;
-    const packed_float2 plane = shading_camera_plane(lens, pixel);
-    const packed_float3 heading = shading_camera_direction(lens, pixel);
+    const packed_float2 plane = shading_camera_unprojected(lens, pixel);
+    const packed_float3 heading = shading_camera_unit_heading(lens, plane);
     const packed_float3 strayed = {parallel ? plane.x + backdrop * turn.x : heading.x + turn.x, parallel ? plane.y + backdrop * turn.y : heading.y + turn.y, heading.z};
     return shading_camera_image_point(lens, strayed);
 }

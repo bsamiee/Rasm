@@ -257,7 +257,7 @@ Scattering_response(Response) -> Scattering_response<Response>;
 
 // --- [CAMERA]
 
-auto pixel_footprint(const shading_camera_pose camera, const float2 pixel, const Patch patch) -> metal::float2x2 {
+auto pixel_footprint(constant shading_camera_view& camera, const float2 pixel, const Patch& patch) -> metal::float2x2 {
     const float3 normal = patch.plane.geometric_normal();
     const auto axes = patch.plane.dual_basis(normal);
     const auto covered = [&](const float3 outward) {
@@ -712,14 +712,15 @@ auto opening_at(const device material_tables& tables, const thread Hit& hit, con
     return {left, shadows ? !metal::any(left > 0.0F) : unit_draws(draw, hit.instance, hit.part, hit.primitive).x < opacity()};
 }
 
-[[gnu::always_inline]] auto flashing(const Flakes flakes, const shading_camera_pose camera, const float2 pixel, const thread Shading_point& met) -> Shading_point {
+[[gnu::always_inline]] auto flashing(const Flakes flakes, constant shading_camera_view& camera, const float2 pixel, const thread Shading_point& met) -> Shading_point {
     const float area = metal::length(metal::cross(met.patch.plane.across, met.patch.plane.down));
     const Glints glints{met.patch.place, pixel_footprint(camera, pixel, met.patch), flakes.thinned(area)};
     return with<&Shading_point::texel>(met, with<&Lit_surface::glints>(met.texel, glints));
 }
 
 [[gnu::always_inline]] auto shown_point(
-    const Formed_rows formed, const device material_tables& tables, const uint index, const shading_camera_pose camera, const uint2 pixel, const Patch patch, const float3 toward) -> Shading_point {
+    const Formed_rows formed, const device material_tables& tables, const uint index, constant shading_camera_view& camera, const uint2 pixel, const Patch patch, const float3 toward)
+    -> Shading_point {
     const device material_part& part = tables.parts[index];
     const auto here = [&]() __attribute__((always_inline)) {
         const material_texel texel = formed.texel(part, pixel);
@@ -1066,7 +1067,7 @@ struct Scene {
                                   with<&Lit_surface::surface, &Lit_surface::base_slope_covariance, &Lit_surface::coat_slope_covariance>(met.texel, diffuse_exit_surface(), float3(0.0F), float3(0.0F)))
                             : met;
         };
-        const Shading_point at = path.bounce == 0U ? flashing(flakes_at(part, met.patch.place), view->view.camera, sample_position(pixel), met) : continued();
+        const Shading_point at = path.bounce == 0U ? flashing(flakes_at(part, met.patch.place), view->view, sample_position(pixel), met) : continued();
         const uint first = 3U * path.bounce + 1U;
         const metal::float3x4 random(draws(first), draws(first + 1U), draws(first + 2U));
         const Passage passage = at.texel.passage(emerging ? at.texel.frame[2] : -float3(path.direction), view->exterior_ior);
@@ -1550,11 +1551,11 @@ template <bool Traces>
     const auto shown = [&]() __attribute__((always_inline)) {
         const float2 apart = metal::abs(camera_pixel(view.view, float4(patch.point, 1.0F)).point - sample_position(pixel));
         const Formed_rows seen = with<&Formed_rows::held>(formed, metal::all(apart <= 1.0F) ? formed.held : 0UL);
-        return hit.missed() ? Shading_point{} : shown_point(seen, tables, hit.part, view.view.camera, pixel, patch, -ray.direction);
+        return hit.missed() ? Shading_point{} : shown_point(seen, tables, hit.part, view.view, pixel, patch, -ray.direction);
     };
     const auto pointed = [&] {
         const float3 corner = hit.missed() ? float3(0.0F) : float3(corners[hit.part]);
-        const metal::float2x2 footprint = pixel_footprint(view.view.camera, sample_position(pixel), patch);
+        const metal::float2x2 footprint = pixel_footprint(view.view, sample_position(pixel), patch);
         const float4 step(footprint[0], footprint[1]);
         const bool seen = corner.z > 0.0F && !hit.strand && present(step) && metal::determinant(footprint) != 0.0F;
         places.write(float4(corner.xy + patch.place, 0.0F, float(seen)), pixel);

@@ -70,7 +70,7 @@
     const float2 at = shading::sample_position(pixel);
     const Ray view = world_ray(camera, at);
     const float3 sun(sight.bodies[0].direction);
-    const Cloud_decks clouds = Cloud_decks::around(rows, march.count, medium.radius, march.reach, sun, view.direction, pixel_footprint(camera.camera, view, at - float2(camera.jitter)));
+    const Cloud_decks clouds = Cloud_decks::around(rows, march.count, medium.radius, march.reach, sun, view.direction, pixel_footprint(camera, view, at));
     const Cloud_shades shades{rows, march.count, march.bodies, medium.radius, march.reach, stored};
     const Atmosphere atmosphere{&medium, depths, scattered};
     const float2 draws = sample_sequence(pixel, march.frame, 0U)(0U).square;
@@ -190,7 +190,7 @@
         const auto prior = [&] {
             const Ray before = world_ray(camera, projected.point);
             const float travelled = metal::dot(old - before.origin, before.direction);
-            const float2 span = pixel_footprint(camera.camera, before, projected.point - float2(camera.jitter));
+            const float2 span = pixel_footprint(camera, before, projected.point);
             const float width = metal::fma(travelled, span.y, span.x);
             const auto agreement = [&](const uint2 texel) {
                 const float2 held = previous_moments.read(texel).xy;

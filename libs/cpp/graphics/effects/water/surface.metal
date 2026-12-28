@@ -294,7 +294,7 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
     const bool stands = !metal::is_null_texture(depth);
     const Scene_picture picture{water.view, water.whole, water.level - look.depth, depth, light, beyond};
     const Ray sight = picture.ray(at);
-    const float2 spread = pixel_footprint(water.view.camera, sight, at - float2(water.view.jitter));
+    const float2 spread = pixel_footprint(picture.view, sight, at);
     const float standing = picture.distance(sight, at);
     const Water_surface surface{waves, water.bands, ripples, water.ripples};
     const Crossing<float3> meeting = water_met(surface, water, sight, spread, stands ? standing : INFINITY);
