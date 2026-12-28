@@ -61,7 +61,7 @@ internal closed record Change(string Place) {
             Node node => Stated(material_edit_kind.node, pins.Of<material_node>(new[] { Record(node) }), 1),
             Laid { Part: var part } => Stated(material_edit_kind.design, (void*)part.Bound.Map(static held => (nint)held.Native).IfFail(0), 1),
             Named { Kind: var kind, Name: var name } => Stated(kind, pins.Text(name), 1),
-            Bare { Kind: var kind } => Stated(kind, null, 0),
+            Bare { Kind: var kind } => Stated(kind, value: null, count: 0),
         };
 
         material_edit Stated(material_edit_kind kind, void* value, int count) => new() { place = pins.Text(Place), value = value, count = (nuint)count, kind = kind };

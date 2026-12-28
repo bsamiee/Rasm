@@ -23,5 +23,6 @@
         <ProjectReference Include="../Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../Rasm.Materials/Rasm.Materials.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 </Project>

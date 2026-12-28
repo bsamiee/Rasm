@@ -80,7 +80,7 @@ public sealed partial class DisplayChoice {
         if (s_raised.Value == next) return;
         _ = s_raised.Swap(_ => next);
         foreach (EventHandler handler in Delegate.EnumerateInvocationList(Raised))
-            _ = IO.lift(() => handler(null, EventArgs.Empty)).RunSafe().IfFail(static error => Trace.TraceError(error.ToString()));
+            _ = IO.lift(() => handler(sender: null, EventArgs.Empty)).RunSafe().IfFail(static error => Trace.TraceError(error.ToString()));
     }
 
     // --- [MACOS]

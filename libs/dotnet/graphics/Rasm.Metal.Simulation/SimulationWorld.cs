@@ -190,8 +190,10 @@ public sealed unsafe class SimulationFrame : IDisposable {
     private readonly NativeResource _frame;
     private readonly NodaTime.Duration _interval;
 
-    internal SimulationFrame(SimulationLibrary library, nint frame, NodaTime.Duration interval)
-        => (_frame, _interval) = (new NativeResource(frame, static address => NativeMethods.simulation_frame_destroy((simulation_frame*)address), library.Native), interval);
+    internal SimulationFrame(SimulationLibrary library, nint frame, NodaTime.Duration interval) {
+        _frame = new(frame, static address => NativeMethods.simulation_frame_destroy((simulation_frame*)address), library.Native);
+        _interval = interval;
+    }
 
     public NodaTime.Duration Time => _frame.Retained(static frame => NodaTime.Duration.FromSeconds(NativeMethods.simulation_frame_time_read((simulation_frame*)frame)));
 
@@ -280,8 +282,10 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
 
     internal scheduling_pace Pace { get; }
 
-    private SimulationLibrary(simulation_library* library, scheduling_pace pace)
-        => (Native, Pace) = (new NativeResource((nint)library, static address => NativeMethods.simulation_library_destroy((simulation_library*)address)), pace);
+    private SimulationLibrary(simulation_library* library, scheduling_pace pace) {
+        Native = new((nint)library, static address => NativeMethods.simulation_library_destroy((simulation_library*)address));
+        Pace = pace;
+    }
 
     // --- [OPENING]
 
@@ -307,7 +311,7 @@ internal sealed unsafe class SimulationLibrary : IDisposable {
             memory = new scheduling_memory { room = (delegate* unmanaged[Cdecl]<void*, ulong, ulong>)function, context = (void*)context },
         };
         scheduling_opening* stated = &opening;
-        return NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest).Answered(null, typeof(NativeMethods))
+        return NativeMethods.simulation_interface_verify(NativeMethods.InterfaceDigest).Answered(error: null, typeof(NativeMethods))
             .Bind(_ => Made((library, error) => NativeMethods.simulation_library_open(Pointer(queue), first, (nuint)sources.Length, stated, (simulation_library**)library, error), renderer.Device.Name))
             .Map(library => new SimulationLibrary((simulation_library*)library, renderer.Pace.Parameters));
 

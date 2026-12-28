@@ -268,7 +268,7 @@ internal sealed class GltfAsset {
         primitive.SetIndexAccessor(indices);
         Node node = root.UseScene(0).CreateNode(_name);
         node.Mesh = primitive.LogicalParent;
-        node.LocalTransform = new SharpGLTF.Transforms.AffineTransform(null, null, new Vector3((float)mesh.Origin.X, (float)mesh.Origin.Y, (float)mesh.Origin.Z));
+        node.LocalTransform = new SharpGLTF.Transforms.AffineTransform(scale: null, rotation: null, new Vector3((float)mesh.Origin.X, (float)mesh.Origin.Y, (float)mesh.Origin.Z));
 
         static byte[] Bytes<T>(ReadOnlyMemory<T> values) where T : unmanaged => MemoryMarshal.AsBytes(values.Span).ToArray();
     }

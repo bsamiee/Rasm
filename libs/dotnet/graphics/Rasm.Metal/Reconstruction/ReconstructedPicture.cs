@@ -171,7 +171,7 @@ internal static unsafe class ReconstructedPicture {
                        interval = between.IsSome ? &interval : null,
                    };
                    void* error = null;
-                   return NativeMethods.reconstruction_scaler_encode((reconstruction_scaler*)scaler, &frame, (void*)(nint)stream.RootCommandBuffer.Handle, null, &error)
+                   return NativeMethods.reconstruction_scaler_encode((reconstruction_scaler*)scaler, &frame, (void*)(nint)stream.RootCommandBuffer.Handle, resources: null, &error)
                        .Answered(error, pass.Method.GetType().Name);
                });
 
