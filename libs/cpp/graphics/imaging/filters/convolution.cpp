@@ -421,7 +421,8 @@ auto planned(const imaging_deconvolution& stated, const scheduling_request& requ
                 return plan.run({.function = "imaging_deconvolution_unclipped"}, light, {.resources = {picture, spread}, .records = {record}, .reach = {Reach{}, Reach{}}});
             });
         };
-        restored(settings.rounds > 1U && std::isfinite(settings.clipping) ? unclipped() : picture, as_role(imaging_deconvolution_role_restored, any));
+        plan.deliver(
+            imaging_deconvolution_role_restored, restored(settings.rounds > 1U && std::isfinite(settings.clipping) ? unclipped() : picture, as_role(imaging_deconvolution_role_restored, any)));
         return plan;
     });
 }
