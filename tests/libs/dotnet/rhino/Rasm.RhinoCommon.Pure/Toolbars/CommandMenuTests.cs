@@ -2,13 +2,31 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.Testing;
+using Rhino;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Toolbars;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class MenuExtensionTests {
+public sealed class CommandMenuTests {
+    private static Seq<CommandItem<int>> Lines(MenuEntry<int> entry) => entry.Children.IsEmpty ? entry.Item.ToSeq() : entry.Children.Bind(Lines);
+
+    [Fact]
+    public Task ADisabledMenuBlocksItsPrimaryAndNestedChoicesBeforeTheyCanReadADocument() {
+        Condition<Option<RhinoDoc>> closed = new(static _ => IO.pure(value: false));
+        Condition<Option<RhinoDoc>> unread = new(static _ => throw new InvalidOperationException("The menu around this choice is disabled."));
+        CommandItem<int> menu = new("Render", 1) {
+            Groups = [[new("Modes") { Groups = [[new("Fast", 2), new("Full", 3)]], Exclusive = true, Enabled = Some(unread) }]],
+            Enabled = Some(closed),
+        };
+
+        Seq<CommandItem<int>> commands = MenuEntry.Projected(Guid.Empty, [[menu]]).Bind(Lines);
+        Assert.Equal(Seq(1, 2, 3), commands.Choose(static item => item.Action));
+        return Assert.AllAsync(commands, static async item =>
+            Assert.False((await item.Read(None).RunAsync(TestContext.Current.CancellationToken)).Enabled));
+    }
+
     [Fact]
     public void AChoiceNarrowsItsMembersToTheSupportedPlatformsAndKeepsRadioMarksInsideItsSubmenu() {
         CommandItem<Macro> both = new("Edges", new Macro("ShowEdges"));
@@ -21,8 +39,7 @@ public sealed class MenuExtensionTests {
             static row => Assert.True(row.Item.IsNone),
             static row => {
                 MenuEntry<Macro> entry = Assert.Single(row.Children);
-                Assert.Equal(row.Id, entry.Menu);
-                Assert.True(entry.Exclusive);
+                Assert.Equal((row.Id, true), (entry.Menu, entry.Exclusive));
                 Assert.Equal(Some(HostPlatforms.Mac), entry.Item.Map(static item => item.Presentation.Platforms));
                 Assert.Equal(Some("ShowEdges"), entry.Item.Bind(static item => item.Action).Map(static macro => macro.Command));
             });

@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Http.Headers;
+using Microsoft.Extensions.Time.Testing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.UI.Notices;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.UI.Notices;
@@ -9,62 +11,43 @@ namespace Rasm.RhinoCommon.Pure.Tests.UI.Notices;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class PushMessageTests {
-    private static readonly PushTopic s_topic = new(new Uri("https://push.example"), "studio");
-    private static readonly PushMessage s_message = new("Finished", "3 of 3 ready");
-
-    [Fact]
-    public async Task ABusyServerIsAskedAgainOnlyAfterTheWaitItNames() {
-        Skipping clock = new();
-        Atom<Seq<TimeSpan>> asked = Atom(Seq<TimeSpan>());
-        using HttpClient client = new(new Server(() => asked.Swap(times => times.Add(clock.Elapsed)).Count is 1 ? Busy(HttpStatusCode.TooManyRequests) : new HttpResponseMessage(HttpStatusCode.OK)));
-
-        _ = await s_topic.Send(s_message, clock, client).RunAsync(TestContext.Current.CancellationToken);
-
-        Assert.Equal(Seq(TimeSpan.Zero, TimeSpan.FromSeconds(20)), asked.Value);
-    }
-
-    [Fact]
-    public async Task AServerThatStaysBusyIsGivenUpWithinTheMinuteAndARefusalAtOnce() {
-        (Error Reason, int Sent) busy = await RefusedAsync(HttpStatusCode.ServiceUnavailable);
-        (Error Reason, int Sent) refused = await RefusedAsync(HttpStatusCode.Forbidden);
-
-        Assert.Equal((3, 1), (busy.Sent, refused.Sent));
-        Assert.True(busy.Reason.Only(RhinoReason.Declined));
-        Assert.True(refused.Reason.Only(RhinoReason.Declined));
-    }
-
-    // --- [FIXTURES]
-
-    private static async Task<(Error Reason, int Sent)> RefusedAsync(HttpStatusCode status) {
-        Atom<int> sent = Atom(0);
-        using HttpClient client = new(new Server(() => {
-            _ = sent.Swap(static count => count + 1);
-            return Busy(status);
-        }));
-        Fin<Unit> result = await s_topic.Send(s_message, new Skipping(), client).Try().runFin.As().RunAsync(TestContext.Current.CancellationToken);
-        return (result.Match(Succ: static _ => Errors.None, Fail: static error => error), sent.Value);
-    }
-
-    private static HttpResponseMessage Busy(HttpStatusCode status) => new(status) { Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(20)) } };
-
     private sealed class Server(Func<HttpResponseMessage> answer) : HttpMessageHandler {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => Task.FromResult(answer());
     }
 
-    private sealed class Skipping : TimeProvider {
-        private long _ticks;
-
-        internal TimeSpan Elapsed => TimeSpan.FromTicks(Interlocked.Read(ref _ticks));
-
-        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
-
-        public override long GetTimestamp() => Interlocked.Read(ref _ticks);
-
-        public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch + Elapsed;
-
+    private sealed class SkippingClock : FakeTimeProvider {
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
-            _ = Interlocked.Add(ref _ticks, dueTime.Ticks);
-            return TimeProvider.System.CreateTimer(callback, state, TimeSpan.Zero, period);
+            ITimer timer = base.CreateTimer(callback, state, dueTime, period);
+            Advance(dueTime);
+            return timer;
         }
+    }
+
+    private static async Task<(Fin<Unit> Result, Seq<TimeSpan> Asked)> SentAsync(Func<int, HttpStatusCode> answer) {
+        SkippingClock clock = new();
+        Atom<Seq<TimeSpan>> asked = Atom(Seq<TimeSpan>());
+        using HttpClient client = new(new Server(() => new HttpResponseMessage(answer(asked.Swap(times => times.Add(clock.GetUtcNow() - clock.Start)).Count)) {
+            Headers = { RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromSeconds(20)) },
+        }));
+        Fin<Unit> result = await Expect.RunSafeAsync(new PushTopic(new Uri("https://push.example"), "studio").Send(new PushMessage("Finished", "3 of 3 ready"), clock, client));
+        return (result, asked.Value);
+    }
+
+    [Fact]
+    public async Task ABusyServerIsAskedAgainOnlyAfterTheWaitItNames() {
+        (Fin<Unit> result, Seq<TimeSpan> asked) = await SentAsync(static attempt => attempt is 1 ? HttpStatusCode.TooManyRequests : HttpStatusCode.OK);
+
+        Assert.True(result.IsSucc);
+        Assert.Equal(Seq(TimeSpan.Zero, TimeSpan.FromSeconds(20)), asked);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.ServiceUnavailable, 3)]
+    [InlineData(HttpStatusCode.Forbidden, 1)]
+    public async Task AServerThatStaysBusyIsGivenUpWithinTheMinuteAndARefusalAtOnce(HttpStatusCode status, int sent) {
+        (Fin<Unit> result, Seq<TimeSpan> asked) = await SentAsync(_ => status);
+
+        Expect.FailedReason(result, RhinoReason.Declined);
+        Assert.Equal(sent, asked.Count);
     }
 }
