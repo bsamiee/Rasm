@@ -97,6 +97,17 @@ public sealed record PagePrint {
     private (UnitsNet.Length X, UnitsNet.Length Y) Corner
         => Page.Map(page => ((Paper.Width - Reduced.ToPaper(page.Width)) / 2, (Paper.Height - Reduced.ToPaper(page.Height)) / 2)).IfNone((UnitsNet.Length.Zero, UnitsNet.Length.Zero));
 
+    [Description("Where the page lies on the paper")]
+    public SheetBounds Extent
+        => Page.Map(page => OnPaper(new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, page.Width, page.Height)))
+            .IfNone(() => new SheetBounds(UnitsNet.Length.Zero, UnitsNet.Length.Zero, Paper.Width, Paper.Height));
+
+    [Description("Where an area of the page lies on the paper, at the size it is printed")]
+    public SheetBounds OnPaper(SheetBounds area) {
+        (UnitsNet.Length x, UnitsNet.Length y) = Corner;
+        return new(x + Reduced.ToPaper(area.Left), y + Reduced.ToPaper(area.Bottom), x + Reduced.ToPaper(area.Right), y + Reduced.ToPaper(area.Top));
+    }
+
     private (UnitsNet.Length X, UnitsNet.Length Y) Inked((UnitsNet.Length X, UnitsNet.Length Y) place) {
         ((UnitsNet.Length x, UnitsNet.Length y), (UnitsNet.Length across, UnitsNet.Length up)) = (Corner, Paper.Printable.Center);
         return (across + (x + Reduced.ToPaper(place.X) - across) / Paper.Stretch.Across, up + (y + Reduced.ToPaper(place.Y) - up) / Paper.Stretch.Up);
