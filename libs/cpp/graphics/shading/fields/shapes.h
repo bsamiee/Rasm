@@ -115,7 +115,7 @@ typedef struct LANES("ring", "glow", "distance", "seconds") SUBJECT(form) field_
     field_basis basis;
     uint32_t clock FIELD("Field whose seconds they are timed by, counted from 1, 0 for the time of the picture");
     float speed PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Length a ring travels a second, 0 to answer everywhere at once") SUBJECT(motion);
-    float wavelength PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from crest to crest, 0 for one swell without rings") SUBJECT(pattern);
+    float wavelength PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance from crest to crest, 0 for one swell without rings") SUBJECT(pattern) PER_PIECE;
     float attack PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time a place takes to rise once the front reaches it") USUAL(0.0F, 1.0F) SUBJECT(motion);
     float decay PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which it then falls to a third") USUAL(0.05F, 3.0F) SUBJECT(motion);
     float fading PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Distance over which a ring falls to a third on its way, 0 to keep its height") SUBJECT(pattern);

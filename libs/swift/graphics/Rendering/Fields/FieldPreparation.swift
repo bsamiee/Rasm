@@ -24,9 +24,10 @@ internal import simd
         let steps = (across / Float(cells.x), down / Float(cells.y), inward / Float(cells.z))
         let middle = corner + 0.5 * (steps.0 + steps.1 + steps.2)
         let repeats = period / simd_max(self.extent, SIMD2(repeating: .leastNormalMagnitude))
-        let start = extent == self.extent ? corner : .zero
+        let isOwn = extent == self.extent
         return field_grid(
-            origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent, corner: SIMD2(start.x, start.y),
+            origin: packed(middle), across: packed(steps.0), down: packed(steps.1), inward: packed(steps.2), extent: extent,
+            corner: isOwn ? SIMD2(corner.x, corner.y) : .zero, along: isOwn ? SIMD2(across.x, across.y) : .zero,
             right: packed(across * repeats.x), below: packed(down * repeats.y), stretch: 1, time: Float(time), shutter: Float(max(0, shutter)), block: 0)
     }
 

@@ -6,6 +6,7 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -118,14 +119,13 @@ auto controls_of(const auto& node) -> std::span<const field_control> { return bo
 
 // --- [LOWERING]
 
-auto lowered(const field_graph& fields, std::span<const field_control> controls, std::span<const std::uint32_t> results) -> field_lowered {
+auto lowered(const field_graph& fields, std::span<const field_control> controls, std::span<const std::uint32_t> results, const field_storage* _Nullable storage = nullptr) -> field_lowered {
     auto asked = fields;
     asked.controls = controls.data();
     asked.control_count = controls.size();
     asked.results = results.data();
     asked.result_count = results.size();
-    const field_storage storage{};
-    return field_graph_lower(&asked, &storage);
+    return field_graph_lower(&asked, storage);
 }
 
 auto accepted(const field_lowered& answer) -> std::expected<field_lowered, field_lowered> {
@@ -143,14 +143,14 @@ auto varies_inside_a_piece(Surface_field kind, std::span<const std::byte> record
     switch (kind) {
     case Surface_field::material_reading:
         return !whole();
+    case Surface_field::material_shelter:
+    case Surface_field::material_curvature:
     case Surface_field::material_facing:
     case Surface_field::material_edge:
         return true;
     case Surface_field::material_setting:
         return got<material_setting>(record).quantity == material_setting_quantity_light;
     case Surface_field::material_identity:
-    case Surface_field::material_shelter:
-    case Surface_field::material_curvature:
     case Surface_field::material_piece_side:
     case Surface_field::material_patches:
     case Surface_field::material_vine_reading:
@@ -212,10 +212,10 @@ auto reads_of(std::span<const field_node> fields) -> std::vector<Surface_reads> 
     return reads;
 }
 
-auto nodes_of(std::span<const Node> fields) -> std::vector<field_node> {
-    return field_nodes(fields | std::views::transform([](const Node& node) static {
+auto described(std::span<const Node> nodes) -> std::vector<material_node> {
+    return nodes | std::views::transform([](const Node& node) static {
         return material_node{.stage = node.stage.c_str(), .record = node.made.record.data(), .controls = node.made.controls.data(), .control_count = node.made.controls.size()};
-    }) | std::ranges::to<std::vector>());
+    }) | std::ranges::to<std::vector>();
 }
 
 auto shares_of(std::span<const field_node> fields, std::span<const material_node> stages) -> std::vector<Field_share> {
@@ -230,6 +230,43 @@ auto shares_of(std::span<const field_node> fields, std::span<const material_node
     std::ranges::sort(shares);
     shares.erase(std::ranges::unique(shares).begin(), shares.end());
     return shares;
+}
+
+auto unmeasured(std::span<const Field_share> shares) -> std::vector<field_measurement> {
+    static constexpr field_distribution nothing{};
+    return shares
+           | std::views::transform([](const Field_share& share) static { return field_measurement{.field = share.field, .measure = share.measure, .distribution = &nothing}; })
+           | std::ranges::to<std::vector>();
+}
+
+auto reason_of(const field_lowered& answer) -> std::string {
+    switch (answer.refusal) {
+    case field_refusal_none:
+        return "is accepted";
+    case field_refusal_type:
+        return "is of a type no shader evaluates";
+    case field_refusal_order:
+        return "reads a field or a row that does not stand before it";
+    case field_refusal_steps:
+        return std::format("needs more than the {} steps one chain holds. Give a field before it as a picture", std::to_underlying(field_steps_limit));
+    case field_refusal_places:
+        return std::format("needs more than {} earlier results at once. Give one of them as a picture", std::to_underlying(field_places));
+    case field_refusal_record:
+        return std::format("cannot be laid out for a shader. Entry {} is refused for reason {}", answer.entry, answer.reason);
+    case field_refusal_list:
+        return std::format("varies, and a control in row {} of a list follows it. A list serves the whole surface, so its controls follow a field_value", answer.part);
+    case field_refusal_distribution:
+        return "has a knot at a share of the surface and was not measured";
+    case field_refusal_picture:
+        return "reads one of its figures from a picture, and has none or a volume";
+    case field_refusal_visits:
+        return "asks a point to visit more places than a scatter does, and elements past that would go missing. A wider spacing, smaller elements or fewer layers pass";
+    case field_refusal_capacity:
+        return "does not fit the room it measured itself";
+    case field_refusal_memory:
+        return "ran out of memory";
+    }
+    __builtin_verbose_trap("fields", "a refusal is of a kind no case names");
 }
 
 // --- [PLANNING]
@@ -274,7 +311,7 @@ struct Planner {
                 return std::move(stage);
             };
             return accepted(lowered(fields, std::span{&control, 1UZ}, {})).transform([&](const field_lowered& alone) {
-                return alone.bytes == 0U ? settle() : follow(std::move(stage), control, node.before);
+                return alone.steps == 0U ? settle() : follow(std::move(stage), control, node.before);
             });
         };
         return fold(controls_of(node), Followed_stage{}, place).transform([&](Followed_stage&& stage) { plan.stages.push_back(std::move(stage)); });
@@ -303,17 +340,9 @@ auto reads_picture(std::string_view stage, std::span<const std::byte> record) ->
     return std::ranges::none_of(shared_types(), [&](const field_type& type) { return type.name == stage && type.pictured != nullptr && type.pictured(record.data()) == 0U; });
 }
 
-auto reads_of(std::span<const Node> fields, std::uint32_t number) -> Surface_reads {
-    const auto described = nodes_of(fields.first(number));
-    return described.empty() ? Surface_reads{} : reads_of(described).back();
-}
+auto reads_of(std::span<const Node> fields, std::uint32_t number) -> Surface_reads { return number != 0U ? reads_of(field_nodes(described(fields.first(number)))).back() : Surface_reads{}; }
 
-auto varies(std::span<const Node> fields, std::uint32_t number) -> bool { return number == 0U || varies(nodes_of(fields.first(number)), field_control{.field = number, .lanes = 1U}); }
-
-auto lays_out(std::string_view stage, std::size_t offset) -> bool {
-    const auto lays = [&](const field_member& held) { return held.kind == field_member_kind_laid && offset - held.offset < held.size; };
-    return std::ranges::any_of(shared_types(), [&](const field_type& type) { return type.name == stage && std::ranges::any_of(borrowed(type.members, type.member_count), lays); });
-}
+auto varies(std::span<const Node> fields, std::uint32_t number) -> bool { return number == 0U || varies(field_nodes(described(fields.first(number))), field_control{.field = number, .lanes = 1U}); }
 
 auto graph_of(std::span<const field_node> fields, std::span<const field_measurement> measurements) -> field_graph {
     return {
@@ -326,19 +355,59 @@ auto graph_of(std::span<const field_node> fields, std::span<const field_measurem
     };
 }
 
-auto varies(std::span<const field_node> fields, const field_control& control) -> bool { return lowered(graph_of(fields), std::span{&control, 1UZ}, {}).bytes != 0U; }
+auto varies(std::span<const field_node> fields, const field_control& control) -> bool { return lowered(graph_of(fields), std::span{&control, 1UZ}, {}).steps != 0U; }
 
 auto plan_fields(std::span<const field_node> fields, std::span<const material_node> stages) -> std::expected<Field_plan, field_lowered> {
     const auto shares = shares_of(fields, stages);
-    const field_distribution unmeasured{};
-    const auto measurements = shares
-                              | std::views::transform([&](const Field_share& share) { return field_measurement{.field = share.field, .measure = share.measure, .distribution = &unmeasured}; })
-                              | std::ranges::to<std::vector>();
+    const auto measurements = unmeasured(shares);
     const auto asked = graph_of(fields, measurements);
     return accepted(lowered(asked, {}, {})).and_then([&](const field_lowered&) {
         Planner planner{.fields = asked, .reads = reads_of(fields), .plan = {.shares = shares}};
         return each(stages, [&](const material_node& node) { return planner.add(node); }).transform([&] { return std::move(planner.plan); });
     });
+}
+
+auto guides_in(const Definition& definition, const Record_bytes& record) -> std::vector<Address> {
+    const auto guides = [&](const Part& part) {
+        return part.definition->parameters
+               | std::views::filter([](const material_parameter& held) static { return held.kind == material_parameter_kind_guide; })
+               | std::views::transform([&part](const material_parameter& held) {
+                     return std::views::indices(std::max(held.count, 1U))
+                            | std::views::transform([&](std::size_t entry) { return Address{.list = part.at.list, .offset = part.at.offset + held.offset + entry * sizeof(material_guide)}; })
+                            | std::ranges::to<std::vector>();
+                 })
+               | std::views::join
+               | std::views::filter([&](const Address& at) { return got<material_guide>(record.at(at)).field != 0U; })
+               | std::ranges::to<std::vector>();
+    };
+    return parts_of(definition, record, {}, {}) | std::views::transform(guides) | std::views::join | std::ranges::to<std::vector>();
+}
+
+auto field_failure(std::span<const Node> fields, const field_lowered& answer) -> Failure {
+    const auto place = answer.field != 0U ? fields[answer.field - 1U].place : std::string{"a field"};
+    return {.cause = answer.refusal == field_refusal_memory ? Cause::out_of_memory : Cause::invalid, .message = std::format("{} {}", place, reason_of(answer)), .place = place};
+}
+
+auto lowerable(const Catalog& catalog, std::span<const Node> stages, std::span<const Node> fields) -> std::expected<void, Failure> {
+    const auto nodes = field_nodes(described(fields));
+    const auto formed = described(stages);
+    const auto measurements = unmeasured(shares_of(nodes, formed));
+    const auto asked = graph_of(nodes, measurements);
+    const auto fits = [&](std::span<const std::uint32_t> results) -> std::expected<void, field_lowered> {
+        const field_storage nothing{};
+        const auto answer = lowered(asked, {}, results, &nothing);
+        return answer.refusal == field_refusal_picture ? std::expected<void, field_lowered>{} : accepted(answer).transform([](const field_lowered&) static {});
+    };
+    const auto guided = [&](const Node& node) {
+        return each(guides_in(*catalog.record(node.stage), node.made), [&](const Address& at) {
+            const auto field = got<material_guide>(node.made.at(at)).field;
+            return fits(std::span{&field, 1UZ});
+        });
+    };
+    return plan_fields(nodes, formed)
+        .and_then([&](const Field_plan& plan) { return each(plan.evaluations, [&](const Field_evaluation& held) { return fits(held.results); }); })
+        .and_then([&] { return each(stages, guided); })
+        .transform_error([&](const field_lowered& answer) { return field_failure(fields, answer); });
 }
 
 auto settled(std::span<const field_node> fields, std::span<const field_control> controls, Record_bytes record) -> Record_bytes {
@@ -371,7 +440,7 @@ auto with_made_lists(const Definition& definition, Record_bytes record, const st
     });
 }
 
-auto followed_record(const Followed_stage& stage, std::span<const std::uint64_t> samples, std::size_t stride, std::span<const field_measurement> measurements) -> Record_bytes {
+auto followed_record(const Followed_stage& stage, std::span<const Field_samples> samples, std::span<const field_measurement> measurements) -> Record_bytes {
     const auto placed = [&](const field_control& control) {
         const auto held = std::ranges::find_if(
             measurements, [&](const field_measurement& measured) { return measured.field == stage.followed[control.field - 1U].field && measured.measure == control.response.measure; });
@@ -383,7 +452,8 @@ auto followed_record(const Followed_stage& stage, std::span<const std::uint64_t>
     auto controls = stage.controls;
     std::ranges::for_each(controls, [](field_control& control) static { control.response.measure = field_measure_value; });
     const auto followed = stage.followed | std::views::transform([&](const Followed_result& entry) {
-        return material_followed{.samples = samples[entry.evaluation] + (entry.result - 1U) * stride, .lane = entry.lane, .reserved = 0U};
+        const auto& held = samples[entry.evaluation];
+        return material_followed{.samples = held.address + (entry.result - 1U) * held.stride, .lane = entry.lane, .each = held.each};
     }) | std::ranges::to<std::vector>();
     const std::array whole{material_following{
         .controls = {.first = nullptr, .count = static_cast<std::uint32_t>(stage.controls.size()), .offset = 0U},

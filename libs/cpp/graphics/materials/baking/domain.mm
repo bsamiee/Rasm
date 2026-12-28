@@ -226,6 +226,7 @@ auto Domain::region(const Tile& tile, std::uint32_t stride, metal_grid_origin co
         .face = owner.face,
         .mapped = tile.first,
         .measured = relief,
+        .solid = bounds.positions != nullptr ? 1U : 0U,
     };
 }
 

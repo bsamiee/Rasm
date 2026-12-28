@@ -69,10 +69,10 @@ typedef enum metal_noise_limit : uint32_t { metal_noise_limit_stages = 4U, metal
 typedef struct SUBJECT(pattern) metal_octaves_parameters {
     float detail PARAMETER(parameter_unit_one, 0.0F, metal_octaves_limit_count - 1U, "Octaves over the first, the last of them faded in by its fraction") USUAL(0.0F, 8.0F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of an octave over the one below it") USUAL(0.3F, 0.7F);
-    float lacunarity PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Frequency of an octave over the one below it") USUAL(1.8F, 2.2F);
+    float lacunarity PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Frequency of an octave over the one below it") USUAL(1.8F, 2.2F) PER_PIECE;
     float damping PARAMETER(parameter_unit_one, 0.0F, 100.0F, "How far steep ground below flattens an octave, which leaves ridges crisp and valleys smooth") USUAL(0.0F, 2.0F);
     float advection PARAMETER(parameter_unit_one, -10.0F, 10.0F, "How far an octave slides along the slope below it") USUAL(-0.5F, 0.5F);
-    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of an octave against the one below it") USUAL(-3.1415927F, 3.1415927F);
+    float turn PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Turn of an octave against the one below it") USUAL(-3.1415927F, 3.1415927F) PER_PIECE;
 } metal_octaves_parameters;
 
 typedef struct SUBJECT(pattern) metal_perlin_parameters {
@@ -111,7 +111,7 @@ typedef struct SUBJECT(pattern) metal_wave_noise_parameters {
     metal_wave_type_code type;
     metal_wave_profile_code profile;
     float phase PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Place along a wave at which the pattern starts") USUAL(-3.1416F, 3.1416F);
-    float detail_scale PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Frequency of the noise that bends the waves, over theirs") USUAL(0.0F, 4.0F);
+    float detail_scale PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Frequency of the noise that bends the waves, over theirs") USUAL(0.0F, 4.0F) PER_PIECE;
 } metal_wave_noise_parameters;
 
 typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_noise {
@@ -120,7 +120,7 @@ typedef struct LANES("level", "rank", "phase", "draw") SUBJECT(pattern) field_no
         0.0F,
         INFINITY,
         "Distance from one swell, cell or wave to the next along each axis of its place, 0 to leave an axis out so the pattern runs on along it. Where the place repeats it is fitted to close at the "
-        "edge") SUBJECT(pattern);
+        "edge") SUBJECT(pattern) PER_PIECE;
     packed_float3 drift PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Length it travels a second along each axis") SUBJECT(motion);
     float evolution PARAMETER(parameter_unit_hertz, 0.0F, INFINITY, "Times a second it turns into another pattern, 0 to keep one") USUAL(0.0F, 4.0F) SUBJECT(motion);
     float period PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time in which its patterns come back to the first, 0 for never") USUAL(0.0F, 30.0F) SUBJECT(motion);

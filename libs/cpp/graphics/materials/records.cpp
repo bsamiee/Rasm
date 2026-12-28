@@ -1014,7 +1014,6 @@ struct Record_decoder {
 
 struct Writer {
     std::reference_wrapper<const Numbering> numbering;
-    std::string_view stage;
     bool limited{true};
     Record_bytes made{};
     std::vector<const Control*> unlisted{};
@@ -1089,9 +1088,9 @@ struct Writer {
             const auto spot = parameter.lanes == follower.lanes ? place : indexed(place, follower.first);
             const auto field = joined(spot, "field");
             const auto offset = at.offset - row.start + follower.first * word;
-            const bool marked = (parameter.flags & (material_parameter_flags_piece | material_parameter_flags_surface)) != 0U;
-            const bool once = marked || (row.list == 0U && lays_out(stage, offset));
-            const bool whole = follower.reach == field_reach_surface || (marked && ((parameter.flags | row.flags) & material_parameter_flags_surface) != 0U);
+            const bool once = (parameter.flags & (material_parameter_flags_piece | material_parameter_flags_surface)) != 0U;
+            const bool whole = follower.reach == field_reach_surface || (once && ((parameter.flags | row.flags) & material_parameter_flags_surface) != 0U);
+            const auto reach = whole ? field_reach_surface : once ? field_reach_piece : follower.reach;
             const auto fitting = [&](std::uint32_t number) -> std::expected<std::uint32_t, Refusal> {
                 const auto laid = numbering.get().fields();
                 const auto reads = reads_of(laid, number);
@@ -1102,7 +1101,7 @@ struct Writer {
                 return at.list != 0U && varies(laid, number)
                            ? refused(material_refusal_unfit, field, "varies over the surface. One list serves the whole surface, so its controls follow what is the same all over")
                        : whole && reads.reader != 0U                         ? refuse("takes one number for the whole surface", reads.reader, "the surface or its pieces")
-                       : once && reads.uneven != 0U                          ? refuse("takes one number for a whole piece", reads.uneven, "what changes inside one. Follow the field that formed it")
+                       : reach == field_reach_piece && reads.uneven != 0U    ? refuse("takes one number for a whole piece", reads.uneven, "what changes inside one. Follow the field that formed it")
                        : measure == field_measure_piece                      ? refused(material_refusal_unfit, spot, "has a knot at a share of the pieces, which no bake counts yet")
                        : measure == field_measure_area && reads.reader != 0U ? refuse("has a knot at a share of the surface, measured before there is one", reads.reader, "the surface or its pieces")
                                                                              : std::expected<std::uint32_t, Refusal>{number};
@@ -1120,9 +1119,7 @@ struct Writer {
                                     .measure = follower.response.measure},
                             .field = number,
                             .lane = follower.lane,
-                            .reach = whole  ? field_reach_surface
-                                     : once ? field_reach_piece
-                                            : follower.reach,
+                            .reach = reach,
                             .offset = static_cast<std::uint32_t>(offset),
                             .lanes = follower.lanes,
                             .scalar = parameter.scalar,
@@ -1727,7 +1724,7 @@ auto blank(const Definition& definition) -> Record {
 
 auto node_of(const Catalog& catalog, const Record& record, const std::string& place, const Numbering& numbering) -> std::expected<Node, Refusal> {
     const auto written = [&](const Record& held, bool limited) {
-        Writer writer{.numbering = numbering, .stage = held.definition->name, .limited = limited};
+        Writer writer{.numbering = numbering, .limited = limited};
         writer.made.record.resize(held.definition->size);
         return writer.record(held, place, {}, {}, nullptr).transform([&] { return std::move(writer); });
     };

@@ -399,9 +399,7 @@ auto stated_fields(const Graph& graph) -> std::vector<field_node> { return field
 auto followed_stages(const Graph& graph) -> std::expected<std::vector<Followed_stage>, Failure> {
     return plan_fields(stated_fields(graph), data::outcomes::borrowed(graph.graph.nodes, graph.graph.count))
         .transform([](Field_plan plan) static { return std::move(plan.stages); })
-        .transform_error([&](const field_lowered& answer) {
-            return Failure{.cause = Cause::invalid, .message = answer.field != 0U ? graph.fields[answer.field - 1U].place + " cannot be evaluated" : "a field of the design cannot be evaluated"};
-        });
+        .transform_error([&](const field_lowered& answer) { return field_failure(graph.fields, answer); });
 }
 
 auto named(const material_design& design, std::size_t node, std::span<const Part> parts, std::string_view record) -> std::vector<const char* _Nullable> {

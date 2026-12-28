@@ -51,6 +51,8 @@ typedef struct Material_region {
     metal_grid_origin mapped MEANING("Place of the first texel in the maps measured around it");
     Relief_domain measured MEANING("Domain of those maps, which can end before the wall does");
     float spanned MEANING("Meters of relief the surface is formed without, by steps as wide as half of it, 0 for the steps of a texel");
+    uint32_t solid MEANING("1 where positions state an object, which has no flat whole");
+    uint32_t reserved;
 } Material_region;
 
 typedef struct Material_supply {
@@ -63,7 +65,7 @@ typedef struct Material_supply {
     float bias[material_supply_lanes];
 } Material_supply;
 
-static_assert(sizeof(Material_region) == 184U && __builtin_offsetof(Material_region, rows) == 96U);
+static_assert(sizeof(Material_region) == 192U && __builtin_offsetof(Material_region, rows) == 96U);
 static_assert(sizeof(Material_supply) == 64U);
 
 #ifdef __METAL_VERSION__

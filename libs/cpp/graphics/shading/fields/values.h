@@ -66,7 +66,7 @@ typedef struct LANES("length", "share") field_ramp {
     field_repeat past MEANING("What follows past its ends") SUBJECT(pattern);
     field_basis basis;
     packed_float3 start PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it starts at, in the lengths of its basis") SUBJECT(pattern);
-    packed_float3 end PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it reaches its whole length at") SUBJECT(pattern);
+    packed_float3 end PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Place it reaches its whole length at") SUBJECT(pattern) PER_PIECE;
     uint32_t along FIELD("Field whose first lane it measures in place of the way from its start, so that any field repeats at its length, counted from 1, 0 for that way");
 #ifdef __METAL_VERSION__
     template <typename Read>

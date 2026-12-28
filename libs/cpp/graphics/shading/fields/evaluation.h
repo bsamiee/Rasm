@@ -72,16 +72,20 @@ struct Field_textures {
     const device Texture_picture* pictures;
     float2 size;
     float2 corner MEANING("Place of the first corner of the whole its fields are laid on") = 0.0F;
+    float2 along MEANING("Way the width of that whole runs") = float2(1.0F, 0.0F);
 
-    static auto behind(const device void* const chain, const float2 extent, const float2 corner = 0.0F) -> Field_textures {
+    static auto behind(const device void* const chain, const float2 extent, const float2 corner = 0.0F, const float2 along = float2(1.0F, 0.0F)) -> Field_textures {
         const device uchar* const first = static_cast<const device uchar*>(chain);
-        return {reinterpret_cast<const device Texture_picture*>(first + static_cast<const device field_chain_header*>(chain)->bytes), extent, corner};
+        return {reinterpret_cast<const device Texture_picture*>(first + static_cast<const device field_chain_header*>(chain)->bytes), extent, corner, along};
     }
 
     auto extent() const -> float2 { return size; }
 
+    auto sides() const -> metal::float2x2 { return metal::float2x2(size.x * along, size.y * float2(-along.y, along.x)); }
+
     MEANING("The middle of that whole, by steps as wide as its sides") [[gnu::always_inline]] auto whole(const Field_site at) const -> Field_site {
-        return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, float3(corner + 0.5F * size, 0.0F), float3(size.x, 0.0F, 0.0F), float3(0.0F, size.y, 0.0F));
+        const metal::float2x2 step = sides();
+        return with<&Field_site::point, &Field_site::dx, &Field_site::dy>(at, float3(corner + 0.5F * (step[0] + step[1]), 0.0F), float3(step[0], 0.0F), float3(step[1], 0.0F));
     }
 
     template <typename Held>
@@ -98,16 +102,20 @@ struct Field_textures {
 
     auto placed(const Field_site at, const field_basis basis) const -> Field_site {
         const float2 whole = metal::max(size, FLT_MIN);
-        const auto shown = [&](const float3 origin, const float3 share) { return Field_site(with<&Field_site::point>(at, at.point - origin).location() * share, at.time, at.shutter); };
+        const auto shown = [&](const float2 origin, const float3 share) {
+            const Surface_location from = with<&Field_site::point>(at, at.point - float3(origin, 0.0F)).location();
+            const auto straight = [&] { return metal::float3x3(float3(along.x, -along.y, 0.0F), float3(along.y, along.x, 0.0F), float3(0.0F, 0.0F, 1.0F)) * from; };
+            return Field_site((along.y != 0.0F || along.x < 0.0F ? straight() : from) * share, at.time, at.shutter);
+        };
         switch (basis) {
         case field_basis_site:
         case field_basis_stock:
         case field_basis_piece:
             return at;
         case field_basis_frame:
-            return shown(float3(corner, 0.0F), float3(1.0F / whole, 1.0F));
+            return shown(corner, float3(1.0F / whole, 1.0F));
         case field_basis_side:
-            return shown(float3(corner + 0.5F * size, 0.0F), float3(1.0F / metal::min(whole.x, whole.y)));
+            return shown(corner + 0.5F * (sides()[0] + sides()[1]), float3(1.0F / metal::min(whole.x, whole.y)));
         }
     }
 };
@@ -142,12 +150,7 @@ struct Field_reading {
 
     // --- [RESULTS]
 
-    auto linked() const -> bool { return (step().flags & field_step_flags_linked) != 0U; }
-
-    auto reach() const -> field_reach {
-        const uint flags = uint(step().flags);
-        return (flags & field_step_flags_whole) != 0U ? field_reach_surface : (flags & field_step_flags_piece) != 0U ? field_reach_piece : field_reach_texel;
-    }
+    auto linked() const -> bool { return step().linked != 0U; }
 
     auto before(const uint place) const -> Field_sample { return place != 0U ? held[place - 1U] : Field_sample(); }
 
@@ -271,7 +274,7 @@ template <typename State, typename Host, typename Take, typename... Type>
     const device uchar* const first = static_cast<const device uchar*>(chain);
     const uint steps = types.form != field_chain_form_none && chain != nullptr ? static_cast<const device field_chain_header*>(chain)->steps : 0U;
     return fold_chain<field_steps_limit>(first + sizeof(field_chain_header), steps, start, [&](const device uchar* const record, const State state) __attribute__((always_inline)) {
-        const field_reach reach = Field_reading<Host>{held, record, host}.reach();
+        const field_reach reach = field_reach(reinterpret_cast<const device field_step*>(record)->reach);
         const Sited_host<Host> own = reach != field_reach_texel ? sited_once(host, at, reach) : Sited_host<Host>{host, at};
         const Field_reading<Host> read{held, record, own.host};
         const Field_sample found = read.template chosen_from<1U, Type...>(own.at);

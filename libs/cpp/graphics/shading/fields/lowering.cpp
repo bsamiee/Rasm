@@ -758,12 +758,10 @@ struct Lowering {
             start,
             field_step{
                 .stride = static_cast<std::uint32_t>(bytes.size() - start),
-                .type = static_cast<std::uint16_t>(kind),
+                .type = static_cast<std::uint8_t>(kind),
+                .reach = static_cast<std::uint8_t>(once),
                 .place = places[reading],
-                .flags = static_cast<field_step_flags>((linked ? field_step_flags_linked : field_step_flags_none)
-                                                       | (asked                        ? field_step_flags_none
-                                                           : once == field_reach_piece ? field_step_flags_piece
-                                                                                       : field_step_flags_whole)),
+                .linked = linked ? std::uint8_t{1U} : std::uint8_t{0U},
                 .own = static_cast<std::uint16_t>(own.size()),
                 .followers = static_cast<std::uint16_t>(followers.size()),
                 .result = result != results.end() ? static_cast<std::uint32_t>(std::ranges::distance(results.begin(), result)) + 1U : 0U
@@ -846,7 +844,8 @@ auto store_answers(const field_storage& storage, const std::vector<Followed>& ev
         [&](const Followed& found) { store(room(found), found.control, answer(found, *plans[found.control.field - 1UZ].constant)); });
 }
 
-auto lowered(const field_graph& graph, const field_storage& storage) -> field_lowered {
+auto lowered(const field_graph& graph, const field_storage* _Nullable stated) -> field_lowered {
+    const field_storage storage = stated != nullptr ? *stated : field_storage{};
     const auto results = borrowed(graph.results, graph.result_count) | std::views::transform([](std::uint32_t number) { return number - 1UZ; });
     std::vector<Planned> plans;
     std::ranges::for_each(std::views::indices(graph.field_count), [&](std::size_t index) { plans.push_back(planned(graph, plans, index)); });
@@ -889,11 +888,9 @@ auto lowered(const field_graph& graph, const field_storage& storage) -> field_lo
     const auto fault = broken ? broken : earliest(varying | std::views::transform(fault_of));
     const auto crowded = order.size() > field_steps_limit ? std::optional{Refused{.cause = field_refusal_steps, .field = readings.field(order.back()) + 1UZ}} : places.refused;
     const auto stopped = fault ? fault : crowded;
-    const auto chained = [&] {
-        const Chain chain = Lowering{.graph = graph, .readings = readings, .roots = varying, .places = places.of}.chained(order);
-        return chain.refused ? refusal(*chain.refused) : written(chain);
-    };
-    return stopped ? refusal(*stopped) : chained();
+    const auto chained = [&] { return stated != nullptr ? Lowering{.graph = graph, .readings = readings, .roots = varying, .places = places.of}.chained(order) : Chain{}; };
+    const auto laid = [&](const Chain& chain) { return chain.refused ? refusal(*chain.refused) : written(chain); };
+    return stopped ? refusal(*stopped) : laid(chained());
 }
 
 template <typename Refuse, typename Work>
@@ -909,11 +906,11 @@ auto contained(Refuse refuse, Work work) noexcept -> std::invoke_result_t<Work> 
 
 auto field_kind_type(const field_kind kind) noexcept -> const field_type* { return &kinds[std::to_underlying(kind) - 1U]; }
 
-auto field_graph_lower(const field_graph* const graph, const field_storage* const storage) noexcept -> field_lowered {
+auto field_graph_lower(const field_graph* const graph, const field_storage* _Nullable const storage) noexcept -> field_lowered {
     return contained([] { return refusal({.cause = field_refusal_memory, .field = 0UZ}); },
         [&] {
             const auto fault = refused(*graph);
-            return fault ? refusal(*fault) : lowered(*graph, *storage);
+            return fault ? refusal(*fault) : lowered(*graph, storage);
         });
 }
 
