@@ -117,7 +117,9 @@ auto glitch(const benchmark::State&) -> Work {
             .wrap = metal_wrap_mode_code_periodic
         }),
         .picture = imaging_glitch_role_torn,
-        .given = {{.role = imaging_glitch_role_picture, .texel = [](std::uint32_t x, std::uint32_t y) static { return texel_of(static_cast<float>(x % 256U) / 255.0F, static_cast<float>(y % 256U) / 255.0F, 0.5F); }}},
+        .given =
+            {{.role = imaging_glitch_role_picture,
+                .texel = [](std::uint32_t x, std::uint32_t y) static { return texel_of(static_cast<float>(x % 256U) / 255.0F, static_cast<float>(y % 256U) / 255.0F, 0.5F); }}},
         .holds = [](std::span<const Texel> texels) static { return std::ranges::all_of(texels, [](const Texel& texel) static { return std::isfinite(float{texel.lanes[0]}); }); }
     };
 }
