@@ -63,17 +63,23 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
            select rendered;
 }
 
-internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0) {
+internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0)
+    : IDomains<ReferenceChoice> {
+    public static Seq<DomainRule<ReferenceChoice>> Domains { get; } = [
+        DomainRule.Of(static (ReferenceChoice choice) => choice.Preset, static _ => ReferencePreset.Items),
+        DomainRule.Of(static (ReferenceChoice choice) => choice.Distribution, static _ => ReferenceDistribution.Items),
+    ];
+
     internal IO<PixelFrame> Rendered(PixelExtent extent)
         => MetalRenderer.Default.Bind(renderer => renderer.Rendered(new Picture.Generated(extent, new ProceduralField.ReferenceScene(
-                Distribution.Map(distribution => distribution.Rolled(Seed)).IfNone(Preset.Lighting), Seed)), extent))
+                Distribution.Map(distribution => distribution.Ranges.Drawn(Seed)).IfNone(Preset.Lighting), Seed)), extent))
             .Map(static frame => frame.As(frame.Content.Encoded(ColorMetadata.LinearSrgb.Encoding)));
 
     internal FileMetadata Described(FileMetadata metadata)
         => metadata with {
             Fields = Distribution.Match(
-            Some: distribution => metadata.Fields.Add(nameof(ReferenceDistribution), distribution.Key),
-            None: () => metadata.Fields.Add(nameof(ReferencePreset), Preset.Key)).Add(nameof(Seed), Seed.ToString(CultureInfo.InvariantCulture))
+            Some: distribution => metadata.Fields.Add(nameof(ReferenceDistribution), distribution.ToString()),
+            None: () => metadata.Fields.Add(nameof(ReferencePreset), Preset.ToString())).Add(nameof(Seed), Seed.ToString(CultureInfo.InvariantCulture))
         };
 }
 
@@ -213,7 +219,7 @@ internal closed record OutputExport {
     public static Seq<CommandDefinition> Commands { get; } = [
         Asked("DarkroomExportLut", "Export.LutPrompt", Lut.Default.Table, static table => new Lut(table)),
         Asked("DarkroomExportStMap", "Export.StMapPrompt", new StMap(), static map => map),
-        Asked("DarkroomExportReference", "Export.ReferencePrompt", new ReferenceChoice(ReferencePreset.Softbox), static choice => new Reference(choice)),
+        Asked("DarkroomExportReference", "Export.ReferencePrompt", new ReferenceChoice(ReferencePreset.Default), static choice => new Reference(choice)),
         Asked("DarkroomFalseColorLegend", "Export.LegendPrompt", new LegendChoice(), static choice => new Legend(choice)),
     ];
 
