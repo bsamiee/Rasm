@@ -49,6 +49,7 @@ internal static class PrintRows {
             .Map(error => (Path: file.Destination, Error: error));
         Option<Error> error = failure.Map(static held => held.Error);
         Seq<LayerKey> layers = preview.Map(stack => target.IncludedLayers(stack, Some(file.Channels.IfNone([])))).IfNone([]);
+        bool beside = workspace.View.OutputProof.Exists(proof => proof is OutputProof.Beside held && held.Files.Exists(id => id == file.Identity));
         return new Item<Seq<PlannedFile.Print>>(file.DisplayName) {
             Picture = from stack in preview
                       from cover in target.Cover(stack, layers)
@@ -64,7 +65,8 @@ internal static class PrintRows {
                     : held.Error.Message).ToSeq(),
             ])),
             Progress = status.Indicator(error),
-            Actions = status.Actions<Seq<PlannedFile.Print>>(workspace, plan, error, Some(file)),
+            Actions = status.Actions<Seq<PlannedFile.Print>>(workspace, plan, error, Some(file)).Add(Row.Run<Seq<PlannedFile.Print>>(
+                Wording.Write(LocalText.Culture, beside ? "Files.Proof.TakeOut" : "Files.Proof.Compare"), _ => OutputProof.Beside.Toggle(workspace, plan, file))),
         };
     }
 

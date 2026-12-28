@@ -12,7 +12,8 @@ using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Metal;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Frames;
+using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
@@ -21,9 +22,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Content;
-using Rasm.RhinoCommon.Render.Effects;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing.Values;
@@ -266,7 +265,7 @@ public sealed class FrameSource : IRenderedFrame {
                (int)(((long)Window.Right * size.Width + extent.Width - 1) / extent.Width), (int)(((long)Window.Bottom * size.Height + extent.Height - 1) / extent.Height)), Owners);
 
     internal static IO<PixelFrame> Scaled(PixelFrame frame, PixelExtent size, Sampling sampling)
-        => frame.Size == size ? IO.pure(frame) : PassEncoder.Rendered(StackRun.Scaled(PixelPass.Of(frame), frame.Size, size, sampling), size)
+        => frame.Size == size ? IO.pure(frame) : MetalRenderer.Rendered(StackRun.Scaled(PixelPass.Of(frame), frame.Size, size, sampling), size)
             .Map(rendered => rendered.As(rendered.Content.Encoded(frame.Content.Encoding)));
 
     // --- [PATCHES]
@@ -310,7 +309,7 @@ public sealed class FrameSource : IRenderedFrame {
         => from tile in mask.Traverse(matte => {
             PixelPass incoming = PixelPass.Of(patch.As(prior.Content));
             PixelPass original = new PixelPass.Filtered(PixelPass.Of(prior), new ImageFilter.Crop(area));
-            return PassEncoder.Rendered(BlendingMode.Normal.Mixed(original, incoming, 1f, [matte]).IfNone(incoming), patch.Size);
+            return MetalRenderer.Rendered(BlendingMode.Normal.Mixed(original, incoming, 1f, [matte]).IfNone(incoming), patch.Size);
         }).As()
            select new PixelFrame(prior.Origin, prior.Size, prior.Extent, prior.Content, pixels => {
                prior.Block.CopyTo(pixels);

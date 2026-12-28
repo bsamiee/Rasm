@@ -12,7 +12,6 @@
         <RunWithOpen>false</RunWithOpen>
         <EnableDiagnostics>true</EnableDiagnostics>
         <DynamicRegistrationSupported Condition="'$(TestHost)' == 'appkit'">false</DynamicRegistrationSupported>
-        <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
         <ValidateXcodeVersion>false</ValidateXcodeVersion>
         <MacOSHostTargets>$(MSBuildThisFileDirectory)MacOSHost.targets</MacOSHostTargets>
     </PropertyGroup>

@@ -1,0 +1,105 @@
+#pragma once
+
+#include <algorithm>
+#include <bit>
+#include <concepts>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <span>
+#include <utility>
+#include <vector>
+
+#include "attachments.h"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/identities.h"
+#include "rhino/viewport/displays.hpp"
+#include "rhino/widgets/drawing/evaluations.hpp"
+#include "rhino/widgets/drawing/formats.hpp"
+#include "rhino/widgets/drawing/model.hpp"
+
+namespace rhino::widgets::hosts {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct Focused_input {
+    bool focused;
+    bool entering;
+};
+
+struct Idle_work {
+    Idle_work() = default;
+    Idle_work(const Idle_work&) = delete;
+    auto operator=(const Idle_work&) -> Idle_work& = delete;
+    Idle_work(Idle_work&&) = delete;
+    auto operator=(Idle_work&&) -> Idle_work& = delete;
+    virtual ~Idle_work();
+
+    virtual auto perform(drawing::Clock::time_point now) -> bool = 0;
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [VIEWPORTS]
+
+inline constexpr auto serial_of = [](const CRhinoViewport& viewport) static { return viewport.RuntimeSerialNumber(); };
+
+inline auto covers(unsigned int document, const CRhinoViewport& viewport) -> bool { return document == CRhinoDoc::NullRuntimeSerialNumber || document == viewport.DocumentRuntimeSerialNumber(); }
+
+inline auto covers(const CRhinoObject& object, const CRhinoViewport& viewport) -> bool {
+    return object.DocumentRuntimeSerialNumber() == viewport.DocumentRuntimeSerialNumber() && object.IsVisible() && object.IsActiveInViewport(viewport);
+}
+
+// --- [HOSTS]
+
+inline auto object_ids(std::span<const rhino_uuid> ids) -> ON_UuidList {
+    ON_UuidList objects;
+    objects.Reserve(ids.size());
+    std::ranges::for_each(ids, [&](const rhino_uuid& id) { objects.AddUuid(std::bit_cast<ON_UUID>(id)); });
+    objects.Compact();
+    return objects;
+}
+
+auto when_idle(const ON_UUID& product, std::unique_ptr<Idle_work> work) -> void;
+
+template <typename Work>
+    requires std::invocable<Work&, drawing::Clock::time_point> && std::same_as<std::invoke_result_t<Work&, drawing::Clock::time_point>, bool>
+auto when_idle(const ON_UUID& product, Work work) -> void {
+    struct Pending final : Idle_work {
+        explicit Pending(Work operation)
+            : work{std::move(operation)} {}
+
+        auto perform(drawing::Clock::time_point now) -> bool override { return std::invoke(work, now); }
+
+        Work work;
+    };
+
+    when_idle(product, std::make_unique<Pending>(std::move(work)));
+}
+
+auto add(State& state, rhino_handle list, const rhino_host& host, drawing::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
+
+auto add_conduit(drawing::Scene& display, rhino_handle list, const rhino_conduit& spec) -> std::expected<rhino_handle, values::Rhino_error>;
+
+auto enable_conduit(drawing::Scene& state) -> std::expected<void, values::Rhino_error>;
+
+auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<rhino_handle>;
+
+// --- [INPUT]
+
+auto focus(State& state, std::uint32_t document, drawing::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+
+auto focused_input(unsigned int document) -> std::optional<Focused_input>;
+
+auto parse_value(const drawing::List& list,
+    const drawing::Rows& rows,
+    std::uint32_t component,
+    std::uint32_t format_index,
+    const ON_wString& text,
+    std::optional<const CRhinoDoc&> document,
+    ON::active_space space = ON::model_space) -> std::expected<double, drawing::Parse_error>;
+
+}

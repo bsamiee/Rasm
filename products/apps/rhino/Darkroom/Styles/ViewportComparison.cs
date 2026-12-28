@@ -249,7 +249,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
     internal static IO<Unit> Watch(RhinoDoc doc, StateSource<WorkspaceView> view)
         => (DisplayModes.Changed.Choose(static mode => Some((Viewport: Option<Guid>.None, Mode: mode)))
             + ViewEvent.Events.Of<ViewEvent.DisplayModeWritten>().Choose(static change => Some((Viewport: Option<Guid>.None, change.Mode)))
-            + DisplayModes.Switches.In(doc).Choose(static change => Optional(change.Viewport)
+            + Viewports.ModeSwitched.In(doc).Choose(static change => Optional(change.Viewport)
                 .Map(viewport => (Viewport: Some(viewport.Id), Mode: change.ChangedDisplayModeId))))
             .PerTurn().Within(changes => view.Read.Bind(views => views.Head.Bind(static state => state.ViewportComparison)
                 .Map(held => held.Refresh(doc, changes)).IfNone(unitIO)));
@@ -298,11 +298,11 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
         return (from before in Ready()
                 from mode in registered.Match(Some: IO.pure, None: () => choice.Registered(Owner))
-                from selected in Viewports.Edit(doc, new ViewportSet.One(Target), viewport =>
+                from selected in Viewports.Edit(doc, new ViewportSet.One(Target), row =>
                     from stillReady in Ready()
-                    from current in use(Calls.Of(() => viewport.DisplayMode)).Map(static display => display.Id).Bracket()
+                    from current in use(Calls.Of(() => row.Viewport.DisplayMode)).Map(static display => display.Id).Bracket()
                     from known in IO.lift(guard<Error>(current == Current.Id, () => Errors.Cancelled).ToFin())
-                    from displayed in DisplayModes.Select(viewport, mode)
+                    from displayed in DisplayModes.Select(row.Viewport, mode)
                     select unit, new Redraw.AllViews())
                 from refreshed in DisplayModes.With(mode, selected => selected.IsTechnical || Current.IsTechnical
                     ? DisplayModes.RefreshPipelines(doc)

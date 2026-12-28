@@ -27,7 +27,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Rhino In Process" Condition="'$(RhinoInProcess)' == 'true'">
-        <PackageReference Include="RhinoCommon;Rhino.Inside;System.Runtime.Serialization.Formatters" />
+        <PackageReference Include="Rhino.Inside;System.Runtime.Serialization.Formatters" />
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" Condition="'$(TargetPlatformIdentifier)' == ''" />
         <PackageReference Include="LanguageExt.Core;Microsoft.VisualStudio.Threading.Only;Microsoft.Extensions.Logging.Abstractions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" Condition="'$(IsTestApplication)' != 'true'" />
@@ -41,10 +41,6 @@
             Exclude="@(ProjectReference->'%(FullPath)')" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" Exclude="@(ProjectReference->'%(FullPath)')"
             Condition="'$(IsTestApplication)' == 'true' or @(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
-    </ItemGroup>
-
-    <ItemGroup Label="Plug-In Shells" Condition="'$(RhinoInProcess)' == 'true'">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" Private="false" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Host" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true'">

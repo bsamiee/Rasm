@@ -14,7 +14,9 @@ namespace Rasm.Skia.Mounting;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record PartOwner(Seq<Key> Path, LayoutNode Layout, Part Part, SKRect Bounds) {
-    internal bool Enabled => !Layout.Style.Phase.Has(StyleState.Disabled);
+    internal bool Enabled => Layout.Enabled;
+
+    internal bool Edits => Part is Part.Drag or Part.Press { Repeats.IsSome: true };
 }
 
 internal sealed record HitMap {
@@ -175,7 +177,7 @@ internal sealed record HitMap {
            where source != Some(target)
            from tree in target.Head.Bind(Presented).ToSeq()
            from layout in tree.Index.Find(target).ToSeq()
-           from drop in layout.View.Behavior.Drop.ToSeq()
+           from drop in layout.Drop.ToSeq()
            let child = over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1)))
            from frame in (child.Bind(held => tree.Frame(held.Path)) | tree.Frame(target)).ToSeq()
            from placement in layout.View.MainAxis.Match(

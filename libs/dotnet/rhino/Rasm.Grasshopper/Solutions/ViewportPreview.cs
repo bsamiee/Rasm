@@ -7,7 +7,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Widgets;
-using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -68,14 +68,16 @@ public static class ViewportPreview {
 
     public static IO<Seq<Guid>> Frame(Document document, RhinoDoc model, ViewportSet targets, bool selectedOnly = false)
         => IO.lift(() => Fault.Unless(Visible(document, model), RhinoReason.Unavailable, document.Identity)).OnMainThread
-            >> Viewports.Edit(model, targets, viewport =>
-                from space in IO.lift(() => Fault.Unless(Viewports.SpaceIn(Some(viewport)) == Space.Model, RhinoReason.Unsupported, viewport.Id))
-                from box in BoundsOf(document, model, viewport.Id, selectedOnly)
-                from valid in IO.lift(Fault.Unless(box.IsValid, RhinoReason.Nothing, viewport.Id))
-                from framed in box.Diagonal.IsTiny()
-                    ? IO.lift(() => viewport.SetCameraTarget(box.Center, updateCameraLocation: true))
-                    : Calls.Accepted(() => viewport.ZoomBoundingBox(box))
-                select unit, new Redraw.AllViews(Deferred: true));
+            >> Viewports.Edit(model, targets, row => Framed(document, model, row.Viewport, selectedOnly), new Redraw.AllViews(Deferred: true));
+
+    private static IO<Unit> Framed(Document document, RhinoDoc model, RhinoViewport viewport, bool selectedOnly)
+        => from space in IO.lift(() => Fault.Unless(Viewports.SpaceIn(Some(viewport)) == Space.Model, RhinoReason.Unsupported, viewport.Id))
+           from box in BoundsOf(document, model, viewport.Id, selectedOnly)
+           from valid in IO.lift(Fault.Unless(box.IsValid, RhinoReason.Nothing, viewport.Id))
+           from framed in box.Diagonal.IsTiny()
+               ? IO.lift(() => viewport.SetCameraTarget(box.Center, updateCameraLocation: true))
+               : Calls.Accepted(() => viewport.ZoomBoundingBox(box))
+           select unit;
 
     private static IO<BoundingBox> BoundsOf(Document document, RhinoDoc model, Guid viewport, bool selectedOnly)
         => IO.lift(() => document.Objects.DisplayableObjects()

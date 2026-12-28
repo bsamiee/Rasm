@@ -15,6 +15,7 @@ namespace Rasm.Skia.Mounting;
 internal closed record PointerCapture {
     internal sealed record Part(Seq<Key> Owner, Seq<Key> Hit, Gesture.Press Press, Track Track) : PointerCapture(Owner, Hit) {
         internal bool Opened { get; init; }
+        internal bool Rested { get; init; }
         internal Seq<IO<Unit>> Released { get; init; }
         internal Option<Parts.Part.Select> Flow { get; init; }
 

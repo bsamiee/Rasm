@@ -2,8 +2,8 @@ using System.Collections.Generic;
 using Metal;
 using ObjCRuntime;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Passes;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Pictures;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Commands;
 

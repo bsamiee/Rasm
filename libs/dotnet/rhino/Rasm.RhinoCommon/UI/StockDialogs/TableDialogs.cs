@@ -55,7 +55,7 @@ public sealed record LinetypeDialog(LocalizeStringPair Title, RhinoDoc Document)
     private IO<LinetypeRef> Listed(string message, int start)
         => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowLineTypes(
             Title.Local, message, Document, Conversions.Unset(Optional(Document.Linetypes.FindIndex(start)).Map(static row => row.Id)))))
-            .Map(static LinetypeRef (id) => new LinetypeRef.Row(new ComponentRef<Linetype>.ById(id)));
+            .Map(static LinetypeRef (id) => new ComponentRef<Linetype>.ById(id));
 
     private IO<LinetypeRef> Selected(int start)
         => StockDialog.Answered(() => {

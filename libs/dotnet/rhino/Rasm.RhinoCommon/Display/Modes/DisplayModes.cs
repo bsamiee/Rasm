@@ -230,18 +230,8 @@ public static class DisplayModes {
     public static IO<Unit> Select(RhinoViewport viewport, Guid id)
         => With(id, mode => IO.lift(() => {
             viewport.DisplayMode = mode;
-            return Fault.Unless(Shown(viewport) == Some(id), RhinoReason.Declined, (viewport.Id, Mode: id));
+            return Fault.Unless(Viewports.Mode(viewport) == Some(id), RhinoReason.Declined, (viewport.Id, Mode: id));
         }));
-
-    internal static Option<Guid> Shown(RhinoViewport viewport) {
-        using DisplayModeDescription? mode = viewport.DisplayMode;
-        return mode is not null ? Some(mode.Id) : StoredMode(viewport);
-
-        static Option<Guid> StoredMode(RhinoViewport held) {
-            using ViewInfo recorded = new(held);
-            return Conversions.Present(recorded.DisplayModeId);
-        }
-    }
 
     public static IO<Unit> RefreshPipelines(RhinoDoc doc)
         => Native.Available ? IO.lift(() => Native.Value<Unit>(doc.RuntimeSerialNumber,
@@ -442,6 +432,11 @@ public static class DisplayModes {
 
     public static DisplayModeAppearance CustomLighting(Seq<ViewportLight> lights) => new([Lighting(lights)], []);
 
+    // --- [VIEWPORTS]
+
+    public static Preference<Guid> Of(RhinoDoc doc, ViewportTarget target)
+        => Viewports.Member(doc, target, static viewport => use(Calls.Of(() => viewport.DisplayMode)).Map(static mode => mode.Id).Bracket(), Select);
+
     // --- [FILES]
 
     public static IO<Guid> Import(FilePath file, RunMode mode = RunMode.Scripted)
@@ -454,18 +449,10 @@ public static class DisplayModes {
 
     // --- [SIGNALS]
 
-    private static HostEvent<DisplayModeChangedEventArgs> ModeChanged
-        => HostEvent.Of<DisplayModeChangedEventArgs>(
-            static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler, mainThread: true);
-
     public static HostEvent<Guid> Changed { get; } = HostEvent.Of(s_raised).Choose(identity)
-        + ModeChanged.Choose(static args => Conversions.Present(!Switched(args), args.ChangedDisplayModeId));
-
-    public static DocumentEvent<DisplayModeChangedEventArgs> Switches { get; } =
-        ModeChanged.Choose(static args => Conversions.Present(Switched(args), args)).Documented(static args => Conversions.Serial(args.RhinoDoc));
-
-    private static bool Switched(DisplayModeChangedEventArgs args)
-        => Optional(args.Viewport).Exists(viewport => args.OldDisplayModeId != args.ChangedDisplayModeId && Shown(viewport) == Some(args.ChangedDisplayModeId));
+        + HostEvent.Of<DisplayModeChangedEventArgs>(
+            static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler, mainThread: true)
+            .Choose(static args => Conversions.Present(!Viewports.Switched(args), args.ChangedDisplayModeId));
 
     internal static Unit Raise(Seq<Guid> ids) => ids.Iter(static id => ignore(s_raised.Swap(_ => Some(id))));
 

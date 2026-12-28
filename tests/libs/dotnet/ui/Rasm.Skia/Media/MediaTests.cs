@@ -134,7 +134,7 @@ public sealed class MediaTests(RasterFixture raster) {
         SKRect bounds = SKRect.Create(32f, 32f);
         using ImageSource.Still source = new(Snapshots.Draw(raster.Format.WithSize(SKRectI.Round(bounds).Size), static canvas => canvas.Clear(SKColors.White)));
         LightSource.Spot light = new(new SKPoint3(16f, 16f, 16f), new SKPoint3(16f, 16f, 0f), 1f, Angle.FromDegrees(12d));
-        Filter.Lit filter = new(light, new Reflection.Diffuse(1f), new ColorValue.Fixed(Css.White), 1f);
+        Filter.Lit filter = new(light, new ColorValue.Fixed(Css.White));
         View view = new View.Image(source) { Style = RasterFixture.Styled(ViewStyle.Unpainted with { Filters = Seq<Filter>(filter) }) }.Grown();
         using SKImage image = raster.Composed(view, bounds).Image(raster.Format, 1f).Run();
         using SKPixmap pixels = image.PeekPixels();

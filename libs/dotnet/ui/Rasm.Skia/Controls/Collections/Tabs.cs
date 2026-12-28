@@ -32,8 +32,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         HashSet<Key> selectable = toHashSet(enabled);
         Option<Key> active = Chosen.Value.Filter(faces.ContainsKey);
         Key panel = new Key.Named(nameof(StyleRole.Panel)).Under(Chosen.Key);
-        Part.Choose choice = new(enabled, Chosen.Focused(static key => Some<Selection>(new Selection.One(Some(key))),
-            (_, chosen) => chosen.Lead.ToFin(Fault.Of(SkiaReason.Missing, Chosen.Key)))) {
+        Part.Choose choice = new(enabled, Keyed.Chosen(Chosen, static key => Some(key), static (_, key) => Some(key))) {
             Pinned = toHashSet(enabled.Filter(key => faces[key].Pinned)),
             Hovered = Hovered,
             Activated = Activated,
@@ -70,13 +69,8 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         Flex Tab(Key key, int index, Item<Key> face, Func<Item<Key>, View> draw) {
             bool selected = active == Some(key);
             return new(PhysicalAxis.Horizontal, draw(face).Cons(Order.Filter(order => Removable && order.Settable && selectable.Contains(key) && !face.Pinned)
-                .Map(order => Form.Dismiss(order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = keys })) with {
-                    Key = new Key.Named(nameof(Removable)).Under(key),
-                    Spoken = Accessible.Derived with {
-                        Role = AccessRole.Button,
-                        Label = Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
-                    },
-                }).ToSeq())) {
+                .Map(order => Form.Dismiss(new Key.Named(nameof(Removable)).Under(key), Reading.Words.Write(context.Format.Culture, "Item.Close", ("item", face.Name)),
+                    order.Edited(new Edit<Seq<Key>>(EditPhase.Commit, held => held.Filter(item => item != key)) { Value = keys }))).ToSeq())) {
                 Style = new(StyleRole.Tab),
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Tab,
@@ -108,10 +102,11 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             }), culture);
 
     internal static Opening Overflow(Func<View> menu, CultureInfo culture)
-        => new(Form.Glyphed(new Layers { Style = new(StyleRole.Overflow) }) with {
+        => new(new Layers(new Layers { Style = new(StyleRole.Overflow) }) {
+            Style = new(StyleRole.Button),
             Spoken = Accessible.Derived with {
                 Role = AccessRole.PopUpButton,
-                Label = Messages.Of(typeof(View).Assembly).Write(culture, "More"),
+                Label = Reading.Words.Write(culture, "More"),
             },
         }, new Lazy<View>(menu)) { Key = Editing.Key.Slot.Overflow };
 
@@ -165,19 +160,8 @@ public sealed record Steps(Seq<Step> Pages, Bound<Key> Current, IO<Unit> Finishe
         }
 
         Layers Button(string word, IO<Unit> run, HashSet<StyleState> states = default, Option<Error> refusal = default)
-            => new(new Text(Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }) {
-                Key = new Key.Named(word).Under(Current.Key),
-                Style = new(StyleRole.Button) { States = refusal.IsSome ? states.TryAdd(StyleState.Disabled) : states },
-                Behavior = Behavior.None with {
-                    Part = refusal.IsSome ? None : new Part.Press(_ => run),
-                    Help = refusal.Map<View>(static reason => new Text(reason.Message) { Role = TypeRole.Note }),
-                },
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.Button,
-                    Help = refusal.Map(static reason => reason.Message),
-                    Validation = refusal.Map(static reason => new AccessValidation(Invalid: true) { Message = reason.Message }),
-                },
-            };
+            => Form.Pressable([new Text(Reading.Words.Write(context.Format.Culture, word)) { VerticalAlignment = Fraction.Half }],
+                refusal.IsSome ? None : Some<Part>(new Part.Press(_ => run)), Reading.Refused(refusal), states) with { Key = new Key.Named(word).Under(Current.Key) };
     }
 }
 

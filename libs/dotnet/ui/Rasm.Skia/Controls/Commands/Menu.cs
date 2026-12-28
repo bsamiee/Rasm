@@ -94,7 +94,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             View face = resolved switch {
                 CommandState<TState>.Offered { Choices: var rows } => Submenu(command, rows, badge),
                 CommandState<TState>.Executable or CommandState<TState>.Refused => Action(command, AccessRole.MenuItem,
-                    Strip<TState>.Emphasized(command), resolved.Refusal, resolved.Action.Map<Part>(static run => new Part.Press(_ => run)), badge, [Label(command)], context),
+                    CommandAppearance.Emphasized(command), resolved.Refusal, resolved.Action.Map<Part>(static run => new Part.Press(_ => run)), badge, [Label(command)], context),
             };
             return (face, resolved.Action, resolved.PreviewAction);
         }
@@ -125,7 +125,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
                 () => new Menu<TState>(children, State) { Badges = Badges, EmptyContent = EmptyContent, Preview = Preview, LivePreview = LivePreview, SubmenuDelay = SubmenuDelay, Messages = Messages }) {
                 Trigger = new Trigger.Press { Delay = SubmenuDelay },
                 Side = UnitPoint.TopTrailing,
-                Style = new(StyleRole.ListRow) { States = Strip<TState>.Emphasized(row) },
+                Style = new(StyleRole.ListRow) { States = CommandAppearance.Emphasized(row) },
                 Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(row.Help) },
                 Spoken = CommandAppearance.Spoken(row, AccessRole.MenuItem, badge, None),
             };

@@ -4,6 +4,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -36,7 +37,7 @@ internal static class Contours {
             from light in target.Scope.Image(ColorKernels.Lit(outlines.Paper))
             from sheet in target.Scratch
             from filled in IO.lift(() => {
-                using MPSImageAdd covered = new(target.Scope.Encoder.Device) {
+                using MPSImageAdd covered = new(target.Scope.Renderer.Device) {
                     PrimaryScale = outlines.Paper.Linear.W, SecondaryScale = 0f, PrimaryStrideInPixels = new MTLSize(0, 0, 0), SecondaryStrideInPixels = new MTLSize(0, 0, 0),
                 };
                 covered.EncodeToCommandBuffer(target.Scope.Stream.Settled(), light, light, sheet);

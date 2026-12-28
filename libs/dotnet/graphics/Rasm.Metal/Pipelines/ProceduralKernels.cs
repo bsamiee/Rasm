@@ -10,6 +10,8 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Passes;
+using Rasm.Metal.Pictures;
+using Rasm.Metal.Textures;
 using static Rasm.Metal.Pipelines.KernelPrograms;
 using static Rasm.Metal.Pipelines.PixelKernels;
 

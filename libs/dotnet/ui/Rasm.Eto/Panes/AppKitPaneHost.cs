@@ -61,6 +61,10 @@ public sealed record KeyGuardContext(NSEvent Event, Option<NSResponder> FirstRes
             _ => None,
         };
 
+    internal static Option<KeyModifiers> Tabbed(NSEvent theEvent)
+        => theEvent.Type is NSEventType.KeyDown
+            ? Keyed(theEvent).Filter(static struck => struck.Key is ConsoleKey.Tab).Map(static struck => struck.Modifiers & KeyModifiers.Shift) : None;
+
     internal static bool Allowed(KeyGuardContext context) => context.InOwnedWindow && context.FirstResponder.ForAll(static responder => responder is not NSText);
 }
 
@@ -518,6 +522,31 @@ public sealed class AppKitPaneHost : IPaneHost {
         return taken.IsSome;
     }
 
+    private Option<Key> Entry => toSeq(_panes.AsIterable()).Find(static pane => pane.Value.Seat is { Visible: true } seat && seat.Plane == PanePlane.Docked && pane.Value.View.Focusable)
+        .Map(static pane => pane.Key);
+
+    internal bool Enterable(AppKitHostView seat) => !_disposed && ReferenceEquals(seat, _docked) && _changes.Ledger.KeyboardOwner.IsNone && Entry.IsSome;
+
+    internal Unit Entered(AppKitHostView seat, KeyModifiers shift)
+        => PaneHost.PostMain(() => {
+            if (seat.Window is { } window && Equals(window.FirstResponder, seat) && Enterable(seat)
+                && !Entry.Exists(key => Sent(new HostSignal.Received(key, new InputEvent.Pressed(ConsoleKey.Tab) { Modifiers = shift }))))
+                Passed(window, shift);
+        });
+
+    internal bool Left(Key key, NSEvent theEvent)
+        => !_disposed && _docked.Window is { } window && _changes.Ledger.Panes.Find(key).Exists(static seat => seat.Plane == PanePlane.Docked)
+            && KeyGuardContext.Tabbed(theEvent).Exists(shift => {
+                NSResponder? prior = window.FirstResponder;
+                Passed(window, shift);
+                return !Equals(window.FirstResponder, prior);
+            });
+
+    private void Passed(NSWindow window, KeyModifiers shift) {
+        if (shift is KeyModifiers.None) window.SelectKeyViewFollowingView(_docked);
+        else window.SelectKeyViewPrecedingView(_docked);
+    }
+
     internal void Unfocused(Key key, AppKitPaneView view)
         => _panes.Find(key).Filter(held => ReferenceEquals(held.View, view)).Iter(held => ignore(PaneHost.PostMain(() => {
             if (!_disposed && _changes.Ledger.KeyboardOwner == Some(key) && _changes.Ledger.Owns(held.Seat.Ticket)
@@ -718,7 +747,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             if (Equals(responder, held.View) || (!held.Editing && responder is { } active && held.View.OwnsPlacedResponder(active))) return;
             bool installed = _rested.ContainsKey(held.Window);
             if (!reclaim && installed) return;
-            Option<NSResponder> prior = Optional(responder).Filter(current => current is not AppKitPaneView && !OwnsPlacedResponder(current));
+            Option<NSResponder> prior = Optional(responder).Filter(current => current is not (AppKitPaneView or AppKitHostView) && !OwnsPlacedResponder(current));
             if (held.Window.MakeFirstResponder(held.View) && (!installed || prior.IsSome))
                 _rested = _rested.AddOrUpdate(held.Window, prior);
         });

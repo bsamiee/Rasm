@@ -10,20 +10,19 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
-using Rasm.Metal.Frames;
 using Rasm.Metal;
+using Rasm.Metal.Frames;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
-using Rhino.PlugIns;
 using Rhino;
+using Rhino.PlugIns;
 using UniformTypeIdentifiers;
 
 namespace Darkroom.Output.Formats;
@@ -270,6 +269,6 @@ internal closed partial record OutputTarget {
         => from bounds in IO.lift(window.Traverse(static region => PixelExtent.Validated(region.Width, region.Height)).As())
            let cropped = window.Filter(region => region != new Rectangle(System.Drawing.Point.Empty, new Size(pixels.Extent.Width, pixels.Extent.Height)))
                .Fold(pass, static (source, region) => new PixelPass.Filtered(source, new ImageFilter.Crop(region)))
-           from rendered in PassEncoder.Rendered(cropped, pixels with { Extent = bounds.IfNone(pixels.Extent) })
+           from rendered in MetalRenderer.Rendered(cropped, pixels with { Extent = bounds.IfNone(pixels.Extent) })
            select rendered.As(rendered.Content.Encoded(Some(encoding)));
 }

@@ -115,7 +115,7 @@ internal static class LocalTransfer {
             => Clipboard == next ? this : new(Clipboard.Fold(Transfers, static (values, key) => values.Remove(key)), next);
     }
 
-    internal const string Format = "rasm.skia.parts.transfer.local";
+    internal static string Format { get; } = typeof(LocalTransfer).ToString();
 
     private static readonly Atom<Registry> s_registry = Atom(new Registry([], None));
 

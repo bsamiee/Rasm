@@ -18,14 +18,14 @@
 #include <string_view>
 #include <utility>
 
-#include "geometry_kernel.hpp"
-#include "headless_document.hpp"
 #include "rhino/session/interface.h"
 #include "rhino/session/interface_digest.h"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
 #include "rhino/values/threads.hpp"
+#include "rhino_host/geometry_kernel.hpp"
+#include "rhino_host/headless_document.hpp"
 
 namespace bench {
 

@@ -52,7 +52,7 @@ public sealed record FieldRow(string Label, View Control) : View.Component {
                 Label = Control.Spoken.Label || Some(Label),
                 Help = Control.Spoken.Help || Help,
                 LabelledBy = Wide || inline ? Control.Spoken.LabelledBy : caption.Key,
-                Validation = Accessible.Merge(Control.Spoken.Validation, Refused.Map(static error => new AccessValidation(Invalid: true) { Message = error.Message })),
+                Validation = Accessible.Merge(Control.Spoken.Validation, Reading.Refused(Refused).Validation),
                 Relations = Accessible.Merge(refusal.Map(static note => new AccessRelations { ErrorMessage = note.Key }), Control.Spoken.Relations),
             },
         });
@@ -137,22 +137,22 @@ public sealed record Section(Heading Header, Func<View> Body) : View.Component {
         Key key = (Key || Open.Map(static bound => bound.Key) || Header.Key || Header.Title.Map(static Key (name) => new Key.Named(name))).IfNone(Editing.Key.Slot.Handle);
         Key bodyKey = new Key.Named(nameof(Body)).Under(key);
         Option<Func<Seq<View>, View>> trigger = Open.Map<Func<Seq<View>, View>>(bound => face => {
-            Option<string> help = bound.Refused.Map(static error => error.Message) || Header.Help || bound.Help;
+            Accessible spoken = Reading.Described(bound, Accessible.Derived with {
+                Role = AccessRole.Disclosure,
+                Label = Header.Title,
+                Help = Header.Help,
+                Expanded = open,
+                Relations = open ? Some(new AccessRelations { Controls = bodyKey }) : None,
+            });
             View chevron = new Layers { Style = new(StyleRole.Chevron) { States = DisclosureState.Marks(open, bound.Settable).Union(Changed ? [StyleState.Changed] : []) } };
             return new Flex(PhysicalAxis.Horizontal, face.Add(chevron)) {
                 Align = UnitPoint.Center,
                 Key = new Key.Named(nameof(Open)).Under(key),
                 Behavior = Behavior.None with {
                     Part = bound.Settable ? Some<Part>(new Part.Press(_ => bound.Write(EditPhase.Commit, !open))) : None,
-                    Help = CommandAppearance.HelpTip(help),
+                    Help = CommandAppearance.HelpTip(spoken.Help),
                 },
-                Spoken = Accessible.Derived with {
-                    Role = AccessRole.Disclosure,
-                    Label = Header.Title || Some(bound.Name),
-                    Help = help,
-                    Expanded = open,
-                    Relations = open ? Some(new AccessRelations { Controls = bodyKey }) : None,
-                },
+                Spoken = spoken,
             };
         });
         bool headed = Header.Title.IsSome || Header.Summary.IsSome;

@@ -81,7 +81,6 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         ColourSpace space = ActiveSpace(color);
         ColorChannels model = new(space, color);
         (double, double, double) initial = model.Read(color);
-        Messages messages = Messages.Of(typeof(View).Assembly);
         (Seq<(string Name, Scale Scale)> channels, Seq<int> sliders, Option<(int X, int Y, bool FlipY)> plane) = model.Layout;
         Seq<View> rows = sliders.Map<View>(index => {
             (string name, Scale scale) = channels[index];
@@ -91,7 +90,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
                 : space is ColourSpace.Hsl or ColourSpace.Okhsl && index is 2
                     ? new Material.Gradient(Ramp(space, At(scale.Limits.Low), At((float)Fraction.Half), At(scale.Limits.High)), new GradientShape.Linear(0f))
                     : Spread(At(scale.Limits.Low), At(scale.Limits.High), space is ColourSpace.Rgb255 ? ColourSpace.Rgb : space);
-            return Channel(name, messages.Write(culture, $"Color.{name}"), scale,
+            return Channel(name, Reading.Words.Write(culture, $"Color.{name}"), scale,
                 held => ColorChannels.At(model.Read(held), index),
                 (held, channel) => model.Make(ColorChannels.With(model.Read(held), index, channel), held.Alpha.A), ground);
         });
@@ -100,7 +99,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
             .. plane.Map(axes => Positioned(model, PlotPlane.Cartesian.Unit, axes, model.Ground(initial, axes))).ToSeq(),
             .. rows,
             .. color.IsInRgbGamut ? [] : Seq<View>(Mapping(color, culture)),
-            .. Alpha ? Seq<View>(Channel(nameof(Alpha), messages.Write(culture, "Color.Alpha"), Scale.Percent, static held => held.Alpha.A,
+            .. Alpha ? Seq<View>(Channel(nameof(Alpha), Reading.Words.Write(culture, "Color.Alpha"), Scale.Percent, static held => held.Alpha.A,
                 (held, alpha) => In(held, color.Configuration).WithAlpha(alpha), Spread(color.WithAlpha(0d), color.WithAlpha(1d)))) : [],
             TextField.Projected(Value with { Key = new Key.Named(nameof(TextField)).Under(Value.Key) },
                 held => ColorText.Written(held, space), (_, typed) => ColorText.Read(typed, color.Configuration, culture)),
@@ -164,14 +163,10 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         return new(PhysicalAxis.Horizontal,
             new Layers { Style = new(StyleRole.Status) { States = [StyleState.Warning] } },
             new Text(ColorText.Written(color, ColourSpace.Oklch)) { Role = TypeRole.Note, MaxLines = 1, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
-            new Layers(new Text(label) { Role = TypeRole.Code, VerticalAlignment = Fraction.Half }) {
+            Forms.Form.Pressable([new Text(label) { Role = TypeRole.Code, VerticalAlignment = Fraction.Half }], Value.Settable
+                ? Some<Part>(new Part.Press(_ => Value.Edited(new Edit<Unicolour>(EditPhase.Commit, held => In(held, color.Configuration).MapToRgbGamut(GamutMapping)))))
+                : None, Accessible.Derived with { Label = Reading.Words.Write(culture, "Color.MapGamut", ("color", label)) }) with {
                 Key = new Key.Named(nameof(GamutMapping)).Under(Value.Key),
-                Style = new(StyleRole.Button) { States = Value.Settable ? [] : [StyleState.Disabled] },
-                Behavior = Behavior.None with {
-                    Part = Value.Settable ? Some<Part>(new Part.Press(_ => Value.Edited(new Edit<Unicolour>(
-                        EditPhase.Commit, held => In(held, color.Configuration).MapToRgbGamut(GamutMapping))))) : None,
-                },
-                Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = Messages.Of(typeof(View).Assembly).Write(culture, "Color.MapGamut", ("color", label)) },
             }) { Align = UnitPoint.Center, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
     }
 

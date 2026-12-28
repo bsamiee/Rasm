@@ -25,8 +25,8 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
         Views = [FinishingPanel.Definition, PlugInSettings.Page],
-        Commands = [FinishingPanel.Open, .. GradeCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
-        Instrumentation = [PassEncoder.InstrumentationName],
+        Commands = [FinishingPanel.Interface.Open, .. GradeCommands.All, OutputCapture.Command, .. OutputExport.Commands, .. QueueCommands.All],
+        Instrumentation = [MetalRenderer.InstrumentationName],
         Load = [GradeEffect.Snapshots, GradeEffect.Requested, LookStorage.Follow, FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Offered],
     };
 }

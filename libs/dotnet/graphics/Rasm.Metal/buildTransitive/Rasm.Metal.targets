@@ -6,9 +6,9 @@
         <_NativeIncludeRoot>$([MSBuild]::NormalizeDirectory($([MSBuild]::ValueOrDefault('$(NativeIncludeRoot)', '$(MSBuildThisFileDirectory)../include'))))</_NativeIncludeRoot>
         <MetalConfigFile Condition="'$(MetalConfigFile)' == ''">$(MSBuildThisFileDirectory)metal.cfg</MetalConfigFile>
         <_MetalDriver>xcrun --sdk macosx</_MetalDriver>
-        <_MetalLinker>$(_MetalDriver) metal -mmacosx-version-min=$(SupportedOSPlatformVersion)</_MetalLinker>
-        <_MetalLinker Condition="'$(DebugSymbols)' == 'true'">$(_MetalLinker) -frecord-sources -fmetal-enable-logging</_MetalLinker>
-        <_MetalCompiler>$(_MetalLinker) --config &quot;$(MetalConfigFile)&quot; -I &quot;$(_NativeIncludeRoot)&quot;</_MetalCompiler>
+        <_MetalLinker>$(_MetalDriver) metal --config &quot;$(MetalConfigFile)&quot; -mmacosx-version-min=$(SupportedOSPlatformVersion)</_MetalLinker>
+        <_MetalLinker Condition="'$(DebugSymbols)' == 'true'">$(_MetalLinker) -frecord-sources</_MetalLinker>
+        <_MetalCompiler>$(_MetalLinker) -I &quot;$(_NativeIncludeRoot)&quot;</_MetalCompiler>
         <_MetalDebugInfo Condition="'$(DebugSymbols)' == 'true'">-gline-tables-only</_MetalDebugInfo>
         <_MetalObjects>$(IntermediateOutputPath)metal/</_MetalObjects>
         <_MetalLibrary>$(IntermediateOutputPath)$(AssemblyName).metallib</_MetalLibrary>
@@ -130,7 +130,7 @@
         <Exec Command="printf '%s\0' @(_MetalInput->'&quot;%(Source)&quot; &quot;%(Air)&quot;'->Distinct(), ' ') | xargs -0 -n 2 -P $([System.Environment]::ProcessorCount) sh -c 'rm -f &quot;$1&quot; &quot;$1.headers&quot;; log=%24($(_MetalCompiler) $(_MetalDefines) $(_MetalDebugInfo) -Xclang -header-include-file -Xclang &quot;$1.headers&quot; -c &quot;$0&quot; -o &quot;$1&quot; 2&gt;&amp;1); status=$?; [ &quot;$status&quot; -eq 0 ] || rm -f &quot;$1&quot; &quot;$1.headers&quot;; printf &quot;${log:+%s\n}&quot; &quot;$log&quot; &gt;&amp;2; exit $status'" LogStandardErrorAsError="true" />
     </Target>
 
-    <Target Name="LinkMetal" BeforeTargets="CoreCompile" DependsOnTargets="CompileMetal" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource->'%(Air)');$(_MetalObjects)link.inputs" Outputs="$(_MetalLibrary)">
+    <Target Name="LinkMetal" BeforeTargets="CoreCompile" DependsOnTargets="CompileMetal" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(MetalSource->'%(Air)');$(_MetalObjects)link.inputs;$(MetalConfigFile)" Outputs="$(_MetalLibrary)">
         <Exec Command="rm -f &quot;$(_MetalObjects)$(AssemblyName).metallib&quot; &amp;&amp; $(_MetalLinker) @(MetalSource->'&quot;%(Air)&quot;', ' ') -o &quot;$(_MetalObjects)$(AssemblyName).metallib&quot; &amp;&amp; mv -f &quot;$(_MetalObjects)$(AssemblyName).metallib&quot; &quot;$(_MetalLibrary)&quot;" LogStandardErrorAsError="true" />
     </Target>
 

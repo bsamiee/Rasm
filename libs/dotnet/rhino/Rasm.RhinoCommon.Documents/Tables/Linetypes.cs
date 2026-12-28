@@ -182,8 +182,8 @@ public sealed class Linetypes : CurrentTable<Linetype> {
         => IO.lift(() => {
             ObjectLinetypeSource source = doc.Linetypes.CurrentLinetypeSource;
             Option<LinetypeRef> current = source switch {
-                ObjectLinetypeSource.LinetypeFromLayer => Some<LinetypeRef>(new LinetypeRef.ByLayer()),
-                ObjectLinetypeSource.LinetypeFromParent => Some<LinetypeRef>(new LinetypeRef.ByParent()),
+                ObjectLinetypeSource.LinetypeFromLayer => Some<LinetypeRef>(BuiltInLinetype.ByLayer),
+                ObjectLinetypeSource.LinetypeFromParent => Some<LinetypeRef>(BuiltInLinetype.ByParent),
                 ObjectLinetypeSource.LinetypeFromObject => LinetypeRef.FromHost(doc.Linetypes.CurrentLinetypeIndex),
             };
             return Conversions.Required(current).Map(held => new LinetypeTableState(held, source, doc.Linetypes.LinetypeScale));
@@ -194,12 +194,10 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             from source in IO.lift(Conversions.Known(state.CurrentLinetypeSource))
             from scale in IO.lift(Fault.Unless(state.LinetypeScale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, state.LinetypeScale))
             from current in state.Current switch {
-                LinetypeRef.ByLayer => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromLayer, RhinoReason.Declined, state)),
-                LinetypeRef.ByParent => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromParent, RhinoReason.Declined, state)),
-                LinetypeRef.Custom custom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, custom)),
-                LinetypeRef.Continuous or LinetypeRef.Hidden or LinetypeRef.Dashed or LinetypeRef.DashDot or LinetypeRef.Center
-                    or LinetypeRef.Border or LinetypeRef.Dots or LinetypeRef.Row
-                    => state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, new ComponentRef<Linetype>.ByIndex(index))),
+                BuiltInLinetype pattern when pattern == BuiltInLinetype.ByLayer => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromLayer, RhinoReason.Declined, state)),
+                BuiltInLinetype pattern when pattern == BuiltInLinetype.ByParent => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromParent, RhinoReason.Declined, state)),
+                Linetype custom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, custom.Name)),
+                BuiltInLinetype or ComponentRef<Linetype> => state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, new ComponentRef<Linetype>.ByIndex(index))),
             }
             from written in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (source, state.LinetypeScale); })
             select written,

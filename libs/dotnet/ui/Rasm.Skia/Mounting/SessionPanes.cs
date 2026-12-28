@@ -115,7 +115,9 @@ internal sealed class SessionPanes<TState>(
             Layout = Some(Bounded(new Key.Named(nameof(SessionState.Layout)), Some(layout), static (_, next) => next)),
         };
         Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => open with { Name = pane.Name, Keys = pane.Keys || open.Keys }));
-        Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Key.Slot.Switches, new Place.Beside(), Tier.Strip, new Strip<TState>(switches, snapshot))];
+        Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(Key.Slot.Switches, new Place.Beside(), Tier.Strip, new Strip<TState>(switches, snapshot)) {
+            WhileHeld = declared.WhileHeld,
+        }];
         UnitPoint edge = (mount.Stage.Panel.Map(static panel => panel.Edge) || dockEdge)
             .IfNone(() => snapshot.Format.Culture.TextInfo.IsRightToLeft ? UnitPoint.Leading : UnitPoint.Trailing);
         Side side = edge == UnitPoint.Top ? Side.Top : edge == UnitPoint.Bottom ? Side.Bottom
@@ -123,9 +125,11 @@ internal sealed class SessionPanes<TState>(
         Seq<PaneContent> Edge(PanelState panel)
             => declared.Collapses
                 ? [new PaneContent(Key.Slot.Edge, new Place.Floating(edge) { Region = Region.Active }, Tier.Strip,
-                    new EdgeHandle(Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(panel), static (next, value) => next with { Panel = value }), side))]
+                    new EdgeHandle(Bounded(new Key.Named(nameof(SessionLayout.Panel)), Some(panel), static (next, value) => next with { Panel = value }), side)) { WhileHeld = declared.WhileHeld }]
                 : [];
-        Seq<PaneContent> Panel(Place place, Seq<PaneContent> edge) => declared.Tools.IsEmpty ? actions : Kept(new PaneContent(Key.Slot.Tools, place, Tier.Panel, panel), layout).Cons(edge + actions);
+        Seq<PaneContent> Panel(Place place, Seq<PaneContent> edge) => declared.Tools.IsEmpty ? actions : Kept(new PaneContent(Key.Slot.Tools, place, Tier.Panel, panel) {
+            WhileHeld = declared.WhileHeld,
+        }, layout).Cons(edge + actions);
         return layout.Panel.Switch(
             (Declared: declared, Actions: actions, Edge: (Func<PanelState, Seq<PaneContent>>)Edge, Panel: (Func<Place, Seq<PaneContent>, Seq<PaneContent>>)Panel),
             docked: static held => held.Panel(held.Declared.ToolsAt, held.Edge(PanelState.Docked)),

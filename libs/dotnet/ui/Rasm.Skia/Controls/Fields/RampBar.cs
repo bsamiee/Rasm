@@ -34,14 +34,7 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
         HashMap<ColorRamp, string> names = toHashMap(offered.Map(static preset => (preset.Value, preset.Name)));
         QuantityFormat format = Value.Formatted(context.Format);
         Ticks ticks = new(Scale.Percent, Fine);
-        Grips<ColorRamp> grips = FieldGrips.Geared(Grips.Ramp) with {
-            Incremented = Some<Func<ColorRamp, Key, int, Gear, KeyModifiers, Option<ColorRamp>>>((ramp, key, steps, gear, _) =>
-                Shift(ramp, key, (current, _, _) => ticks.Stepped(current, steps, gear))),
-            Endpoint = Some<Func<ColorRamp, Key, int, Option<ColorRamp>>>(static (ramp, key, sign) =>
-                Shift(ramp, key, (_, low, high) => sign < 0 ? low : high)),
-            Assigned = Some<Func<ColorRamp, Key, double, Option<ColorRamp>>>(static (ramp, key, target) =>
-                Shift(ramp, key, (_, low, high) => target >= low && target <= high ? target : double.NaN)),
-        };
+        Grips<ColorRamp> grips = ticks.Stepping(FieldGrips.Geared(Grips.Ramp), Shift);
         View bar = Value.Value.Map(ramp => new Part.Drag<ColorRamp>(Value, grips) {
             Chosen = Chosen,
             Fine = Fine,
@@ -61,10 +54,10 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         }, Value);
 
-        static Option<ColorRamp> Shift(ColorRamp ramp, Key key, Func<double, double, double, double> change)
+        static Option<ColorRamp> Shift(ColorRamp ramp, Key key, Func<double, (double Low, double High), double> change)
             => from index in FieldGrips.Channel(key).Filter(held => held < ramp.Stops.Count)
                let limits = Limits(ramp, index)
-               let target = change(ramp.Stops[index].At, limits.Low, limits.High)
+               let target = change(ramp.Stops[index].At, limits)
                where double.IsFinite(target)
                select Grips.Ramp.Moved(ramp, [new Grip(key, FieldGrips.OnTrack(PhysicalAxis.Horizontal, double.Clamp(target, limits.Low, limits.High)))], KeyModifiers.None).Value;
     }
@@ -117,7 +110,8 @@ public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
         Grips<ToneCurve> grips = unit with {
             Read = curve => unit.Read(curve).Map(grip => grip with { At = Projected(grip.At) }),
             Moved = (curve, targets, modifiers) => unit.Moved(curve, targets.Map(grip => grip with { At = Unprojected(grip.At) }), modifiers),
-            Placed = (curve, at, nearest, modifiers) => unit.Placed(curve, Unprojected(at), nearest, modifiers),
+            Placed = unit.Placed.Map<Func<ToneCurve, Vector2, Option<Key>, KeyModifiers, Option<(ToneCurve Value, Key Key)>>>(place =>
+                (curve, at, nearest, modifiers) => place(curve, Unprojected(at), nearest, modifiers)),
         };
         View drawn = Form == ControlForm.Pad
             ? Editor()

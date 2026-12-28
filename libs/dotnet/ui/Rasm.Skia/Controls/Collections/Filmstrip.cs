@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Accessibility;
@@ -139,8 +140,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                     Lengths = [(StyleLength.Inset, new Metric.Points(0f))],
                 }) with {
                     States = Marks(row.Item.Face)
-                        .Union(slices.IsSome && hovered ? [StyleState.Hovered] : [])
-                        .Union(Disabled ? [StyleState.Disabled] : []),
+                        .Union(slices.IsSome && hovered ? [StyleState.Hovered] : []),
                 };
                 BoxSizing tile = FixedSize(new SKSize(length, square ? length : size.Height)) with { Aspect = square ? Some(Factor.Unit) : None };
                 return Carded(shown, row, index, tile, style, film, overlay, square ? new SKSize(length, length) : footprint, film.Footprint,
@@ -227,7 +227,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             at => along.With(UnitPoint.Center.Vector, at), to => _ => Fraction.Clamped(along.Of(to)))) with {
             Assigned = Some<Func<Fraction, Key, double, Option<Fraction>>>(static (_, _, value) => Fraction.Clamped((float)value)),
         };
-        View divider = new Part.Drag<Fraction>(wipe.Position with { Value = split, Settable = !Disabled && wipe.Position.Settable }, grip) {
+        View divider = new Part.Drag<Fraction>(wipe.Position with { Value = split }, grip) {
             Ground = CursorShape.Resizing(along),
         }.Drawn(plane, needle).Grown();
         View captions = new Flex(along, Overlay(before.Item.Face.Name), new Layers().Stretched(along), Overlay(after.Item.Face.Name)) {
@@ -256,7 +256,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         TrackPartition spans, Sizing height, Context context, PhysicalAxis along)
         => FrameSurface(stage with {
             BoxSizing = FixedSize(size),
-            Style = new(StyleRole.Card) { States = Disabled ? [StyleState.Disabled] : [] },
+            Style = new(StyleRole.Card),
             Spoken = Accessible.Derived with { Role = role, Label = label, Orientation = along },
         }, TrackFor(rows, spans.Widths.Map(width => along.Of(size) * width), 0f, along), height, Behavior.None, context, along);
 
@@ -300,16 +300,14 @@ public sealed partial record CollectionView<T> where T : notnull {
             BoxSizing = new BoxSizing(Sizing.Fill, track.IsSome ? Sizing.Content : height),
             Behavior = transfers,
         };
-        return Cancelled.Filter(_ => !Disabled).Map<View>(cancel => new Flex(PhysicalAxis.Horizontal, scrolled, Form.Dismiss(cancel) with {
-            Key = s_cancel,
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Button,
-                Label = Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, nameof(Act.Cancel)),
-                Shortcut = new Shortcut.Pressed(ConsoleKey.Escape) { Modifiers = KeyModifiers.None },
-            },
-        }) {
-            Align = UnitPoint.Center,
-            BoxSizing = scrolled.BoxSizing,
+        return Cancelled.Map<View>(cancel => {
+            View dismiss = Form.Dismiss(s_cancel, Reading.Words.Write(context.Format.Culture, nameof(Act.Cancel)), cancel);
+            return new Flex(PhysicalAxis.Horizontal, scrolled, dismiss with {
+                Spoken = dismiss.Spoken with { Shortcut = new Shortcut.Pressed(ConsoleKey.Escape) { Modifiers = KeyModifiers.None } },
+            }) {
+                Align = UnitPoint.Center,
+                BoxSizing = scrolled.BoxSizing,
+            };
         }).IfNone(scrolled);
     }
 }

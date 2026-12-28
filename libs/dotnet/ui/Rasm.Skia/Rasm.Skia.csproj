@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>Interfaces as pure state transitions, drawn and driven by any host</Description>
+        <Description>Draw interfaces with controls, editors, text and motion from a description of their state, in a window or an image</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -25,7 +25,6 @@
         <PackageReference Include="MathNet.Numerics" />
         <PackageReference Include="MessageFormat" />
         <PackageReference Include="Meziantou.Framework.Unicode" />
-        <PackageReference Include="Meziantou.Polyfill" />
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
         <PackageReference Include="NCalc.Core" />
         <PackageReference Include="NetTopologySuite" />
@@ -58,9 +57,5 @@
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
-    </ItemGroup>
-
-    <ItemGroup Label="Messages">
-        <EmbeddedResource Include="messages/*.json" LogicalName="messages/%(Filename)%(Extension)" WithCulture="false" />
     </ItemGroup>
 </Project>

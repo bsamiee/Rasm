@@ -84,7 +84,8 @@ public sealed class RasterPaneHost : IPaneHost {
     private Option<Key> _pressed;
     private Option<(Option<Key> Window, PointF At)> _pointed;
     private Option<Stage> _lastStage;
-    private SKPoint _placedShift;
+    private (SKPoint Origin, SKPoint Shift) _placedAt;
+    private int _clicks = 1;
     private int _applyingDepth;
     private bool _deferredStage;
     private bool _frames;
@@ -259,10 +260,15 @@ public sealed class RasterPaneHost : IPaneHost {
             return unit;
         }
 
-        SKPoint shift = Shift;
-        if (_placedShift != shift) {
+        (SKPoint origin, SKPoint shift) = (Origin, Shift);
+        if (_placedAt.Origin != origin) {
+            Floated.Iter(held => ignore(Framed(held.Pane, held.Window)));
+            _placedAt.Origin = origin;
+        }
+
+        if (_placedAt.Shift != shift) {
             Seq<IO<Unit>> moves = toSeq(_panes.Values).Filter(static pane => pane.Window.IsNone).Map(pane => Placed(pane));
-            _ = PaneHost.Observed(PaneChanges.Releasing(moves).RunSafe().Map(_ => ignore(_placedShift = shift)), nameof(Staged), Some(ReportFailure));
+            _ = PaneHost.Observed(PaneChanges.Releasing(moves).RunSafe().Map(_ => ignore(_placedAt.Shift = shift)), nameof(Staged), Some(ReportFailure));
             Docked.Invalidate(invalidateChildren: false);
         }
 
@@ -757,9 +763,6 @@ public sealed class RasterPaneHost : IPaneHost {
             _ => None,
         }).Map(key => (key, Modifiers(args.Modifiers)));
 
-    public static bool IsDirectionInvertedFromDevice
-        => OperatingSystem.IsMacOS() && AppKit.NSApplication.SharedApplication.CurrentEvent is { Type: AppKit.NSEventType.ScrollWheel, IsDirectionInvertedFromDevice: true };
-
     public static Option<PointerButton> Button(MouseButtons buttons) => s_buttons.Find(row => buttons.HasFlag(row.Held)).Map(static row => row.Button);
 
     public static Cursor Pointer(CursorShape shape)
@@ -891,7 +894,10 @@ public sealed class RasterPaneHost : IPaneHost {
             }
         };
         surface.SizeChanged += (_, _) => ignore(Staged());
-        surface.GotFocus += (_, _) => ignore(Staged());
+        surface.GotFocus += (_, _) => {
+            if (window.IsNone && EtoAppearance.Wpf(surface)) Entered(surface);
+            _ = Staged();
+        };
         surface.LostFocus += (_, _) => {
             Option<EtoTextInput> input = window.Match(
                 Some: key => _panes.Find(key).Bind(static pane => pane.Window).Map(static owned => owned.TextInput),
@@ -923,8 +929,8 @@ public sealed class RasterPaneHost : IPaneHost {
             });
         }
 
-        if (EtoAppearance.Wpf(surface)) ObserveLostCapture(surface, () => Cancelled(surface));
-        surface.MouseDown += (_, args) => Pressed(args, 1);
+        if (EtoAppearance.Wpf(surface)) ObservePointer(surface);
+        surface.MouseDown += (_, args) => Pressed(args, _clicks);
         surface.MouseDoubleClick += (_, args) => Pressed(args, 2);
         surface.MouseMove += (_, args) => {
             _pointed = (window, args.Location);
@@ -937,7 +943,7 @@ public sealed class RasterPaneHost : IPaneHost {
         surface.MouseLeave += (_, args) => args.Handled = Hovered(None, Modifiers(args.Modifiers)).IsSome;
         surface.MouseWheel += (_, args) => args.Handled = TargetAt(window, args.Location, Touches.Scroll).Exists(aim => Sent(new HostSignal.Received(aim.Pane,
             new InputEvent.Scroll(EditPhase.Step, aim.At, new Vector2(-args.Delta.Width, -args.Delta.Height)
-                * SystemFonts.Default().LineHeight) { Modifiers = Modifiers(args.Modifiers), IsDirectionInvertedFromDevice = args.IsDirectionInverted })));
+                * (EtoAppearance.Wpf(surface) ? Notched(surface.Height) : SystemFonts.Default().LineHeight)) { Modifiers = Modifiers(args.Modifiers), IsDirectionInvertedFromDevice = args.IsDirectionInverted })));
         magnified.Activated += (_, _) => _pointed.Filter(held => held.Window == window).Bind(held => TargetAt(window, held.At, Touches.Magnify))
             .Iter(aim => ignore(Sent(new HostSignal.Received(aim.Pane, new InputEvent.Magnify(EditPhase.Step, aim.At, magnified.Magnification) {
                 Modifiers = Modifiers(Keyboard.Modifiers),
@@ -956,8 +962,31 @@ public sealed class RasterPaneHost : IPaneHost {
     }
 
     [SupportedOSPlatform("windows")]
-    private static void ObserveLostCapture(Drawable surface, Action cancel) {
-        if (surface.ControlObject is System.Windows.UIElement native) native.LostMouseCapture += (_, _) => cancel();
+    private void ObservePointer(Drawable surface) {
+        if (surface.ControlObject is not System.Windows.UIElement native) return;
+        native.LostMouseCapture += (_, _) => Cancelled(surface);
+        native.PreviewMouseDown += (_, args) => _clicks = args.ClickCount;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static float Notched(float page)
+        => System.Windows.SystemParameters.WheelScrollLines switch {
+            < 0 => page,
+            var lines => lines * SystemFonts.Default().LineHeight,
+        };
+
+    [SupportedOSPlatform("windows")]
+    private void Entered(Drawable surface) {
+        if (!System.Windows.Input.Keyboard.IsKeyDown(System.Windows.Input.Key.Tab) || surface.ControlObject is not System.Windows.UIElement native) return;
+        KeyModifiers shift = Modifiers(Keyboard.Modifiers) & KeyModifiers.Shift;
+        _ = PaneHost.PostUi(() => {
+            if (_disposed || _changes.Ledger.KeyboardOwner.IsSome || !native.IsKeyboardFocused) return;
+            bool taken = toSeq(_panes.Values).Find(static pane => pane.Window.IsNone && pane.Seat.Visible)
+                .Exists(pane => Sent(new HostSignal.Received(pane.Seat.Ticket.Pane, new InputEvent.Pressed(ConsoleKey.Tab) { Modifiers = shift })));
+            if (!taken)
+                _ = native.MoveFocus(new System.Windows.Input.TraversalRequest(shift is KeyModifiers.None
+                    ? System.Windows.Input.FocusNavigationDirection.Next : System.Windows.Input.FocusNavigationDirection.Previous));
+        });
     }
 
     // --- [CLEANUP]

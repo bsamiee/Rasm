@@ -13,10 +13,12 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
-using Rasm.Traversals;
+using Rasm.Metal.Textures;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
+using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
 
@@ -166,9 +168,9 @@ internal static class Statistics {
             ? from total in scope.Scratch(Texel)
               from reduced in (from rows in IO.lift(PixelExtent.Validated(Texel.Width, region.Height))
                                from column in scope.Scratch(rows)
-                               from row in use(() => new MPSImageReduceRowSum(scope.Encoder.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(region) })
+                               from row in use(() => new MPSImageReduceRowSum(scope.Renderer.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(region) })
                                from across in scope.Encode(row, values, column)
-                               from stack in use(() => new MPSImageReduceColumnSum(scope.Encoder.Device) {
+                               from stack in use(() => new MPSImageReduceColumnSum(scope.Renderer.Device) {
                                    EdgeMode = MPSImageEdgeMode.Zero,
                                    ClipRectSource = Clipped(Whole(rows)),
                                })
@@ -346,7 +348,7 @@ internal static class Statistics {
             from turned in target.Scope.Dispatch(new Lighting_gradients(), values, [levels, across, down])
             from momentsTotal in Totaled(target.Scope, values, subject)
             from sloped in target.Scope.Dispatch(new Lighting_gradients { steepest = true.Flag }, values, [levels, across, down])
-            from bounds in use(() => new MPSImageStatisticsMinAndMax(target.Scope.Encoder.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(subject) })
+            from bounds in use(() => new MPSImageStatisticsMinAndMax(target.Scope.Renderer.Device) { EdgeMode = MPSImageEdgeMode.Zero, ClipRectSource = Clipped(subject) })
             from extreme in target.Scope.Encode(bounds, values, steepest)
             from ranked in Rank(whole, Luminance(Region(subject), lighting.Working), LuminanceBand.Ranks)
             from areaTotals in areas.MapM(region => Totaled(target.Scope, levels, region))

@@ -1,5 +1,5 @@
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Xunit;

@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Rasm.RhinoCommon.Display.Modes;
-using Rasm.RhinoCommon.Display.Styles;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;
 using Wacton.Unicolour;

@@ -9,17 +9,17 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
-using Rasm.Metal.Pipelines;
 using Rasm.Metal;
+using Rasm.Metal.Textures;
+using Rasm.RhinoCommon.Capture;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Panes;
-using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.RhinoCommon.Viewport.Output;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Interfaces;
@@ -113,10 +113,10 @@ internal static class RenderPicture {
            from texture in PictureCache.Of(workspace.Document).GetOrCapture(new ViewportStyleKey(capture, scene, page, appearance), () =>
                from registration in CaptureRegistration.Open(workspace.Document, capture.Target, capture.Camera)
                let registered = new ViewportCapture(registration, capture.Mode)
-               from encoder in PassEncoder.Default
+               from renderer in MetalRenderer.Default
                from pixels in draft.Match(
-                   Some: held => registered.Read(workspace.Document, held.Owner, held.Style, view => view.Upload(encoder.Textures)),
-                   None: () => registered.Read(workspace.Document, view => view.Upload(encoder.Textures)))
+                   Some: held => registered.Read(workspace.Document, held.Owner, held.Style, view => view.Upload(renderer.Textures)),
+                   None: () => registered.Read(workspace.Document, view => view.Upload(renderer.Textures)))
                from uploaded in IO.lift(pixels)
                select uploaded)
            select new CameraFrame(texture) { ColorSpace = Some(s_srgb) };
@@ -184,7 +184,7 @@ internal static class RenderPicture {
                        None: () => IO.lift(entry.Stack(workspace.Looks, workspace.Stack)))
                    .Bind(chain => Backed(cache.GetOrRender(new PictureKey(entry.Id, kept.Generation, new PictureKind.Graded(chain), s_whole, extent) {
                        Moment = moment, Kept = Some(kept),
-                   }, () => cache.KeptProxy(workspace.Document, kept, proxy => Proxy(proxy, chain, None, extent))))),
+                   }, () => cache.Kept(workspace.Document, kept, KeptSize.Picture, proxy => Proxy(proxy, chain, None, extent))))),
                None: () => entry.Camera(workspace.Document, moment)
                    .Bind(camera => Backed(Model(cache, workspace, entry.Id, new PictureKind.ModelCapture(camera, DisplayModeDescription.WireframeId), extent))))
            select picture;
@@ -279,9 +279,9 @@ internal static class RenderPicture {
         => workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(workspace.Document))
             .Bind(stamp => cache.GetOrRender(new PictureKey(source, workspace.Picture.Revision, model, s_whole, extent) { Scene = stamp }, () =>
                 from sized in IO.lift(model.Camera.Sized(new Size(extent.Width, extent.Height)))
-                from encoder in PassEncoder.Default
+                from renderer in MetalRenderer.Default
                 from texture in FrameOverlay.Upload(workspace.Document, sized, model.Mode,
-                    OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, encoder.Textures)
+                    OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, renderer.Textures)
                 select texture));
 
     private static IO<Rasm.Skia.Media.ImageSource> Backed(IO<TextureLease> texture) => use(texture).Bind(lease => IO.lift(() => MetalImages.Backed(lease, s_srgb))).Bracket();

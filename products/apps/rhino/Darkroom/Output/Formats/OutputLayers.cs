@@ -9,6 +9,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Metal;
+using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Traversals;
@@ -243,7 +244,7 @@ internal partial record OutputTarget {
                select (DocumentLayer)new DocumentLayer.Raster(row.Key.Title(stack, CultureInfo.InvariantCulture), pixels, BlendingMode.Normal, 1f, visible == Some(row.Key)))
            from guides in layered.AvailableGuides(print, stack, graph.Start.Working)
            from sheets in TiffGuides(guides, graph.Start.Encoding, encoding)
-           from file in Rasm.Imaging.Files.ImageFile.Document.From(layered.Depth, pictures + sheets, static (pass, extent) => PassEncoder.Rendered(pass, extent))
+           from file in Rasm.Imaging.Files.ImageFile.Document.From(layered.Depth, pictures + sheets, static (pass, extent) => MetalRenderer.Rendered(pass, extent))
            select (Rasm.Imaging.Files.ImageFile)file;
 
     private static Seq<(LayerKey Key, PixelPass Pass, EffectContext Context)> TiffImages(Layered target, EffectChain stack, EffectGraph graph) {
@@ -327,6 +328,6 @@ internal partial record OutputTarget {
     private static IO<PixelFrame> TiffGuidePixels(PixelFrame source, ColorEncoding input, ColorEncoding output)
         => source.Content is not PixelContent.Colors ? IO.pure(source)
             : input == output ? IO.pure(source.As(source.Content.Encoded(output)))
-            : PassEncoder.Rendered(PixelPass.Of(source).Converted(input, output), source.Size)
+            : MetalRenderer.Rendered(PixelPass.Of(source).Converted(input, output), source.Size)
                 .Map(pixels => pixels.As(pixels.Content.Encoded(output)));
 }

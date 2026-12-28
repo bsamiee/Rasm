@@ -3,6 +3,7 @@ using System.Globalization;
 using BitFaster.Caching.Lru;
 using NodaTime;
 using NodaTime.Text;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Accessibility;
@@ -94,10 +95,8 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
             + run.Entry.Fields.ToSeq().Map(field => (View)new Flex(PhysicalAxis.Horizontal,
                 new Text(found.Marked(field.Key, culture)) { Role = TypeRole.Note },
                 new Text(found.Marked(field.Value, culture)) { Role = TypeRole.Code }) { Style = new(StyleRole.Chip) })
-            + (run.Count > 1 ? Seq<View>(new Text(run.Count.ToString(culture)) {
-                Style = new(StyleRole.Badge),
-                VerticalAlignment = Fraction.Half,
-                Spoken = Accessible.Derived with { Label = Messages.Of(typeof(View).Assembly).Write(culture, "Log.Repeated", ("count", run.Count)) },
+            + (run.Count > 1 ? Seq(CommandAppearance.Badge(run.Count.ToString(culture)) with {
+                Spoken = Accessible.Derived with { Label = Reading.Words.Write(culture, "Log.Repeated", ("count", run.Count)) },
             }) : [])) {
             Style = Look.None with { States = signal },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -106,15 +105,14 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
     }
 
     private Option<View> Bar(CultureInfo culture, Seq<(EventLevel Level, int Count)> counts) {
-        Messages messages = Messages.Of(typeof(View).Assembly);
         Seq<View> entries = Levels.Map(levels => counts.Map(group => {
             EventLevel level = group.Level;
             string name = level.ToString();
-            string label = messages.Write(culture, name);
+            string label = Reading.Words.Write(culture, name);
             Bound<bool> shown = (levels with { Value = levels.Value.IfNone(() => toHashSet(counts.Map(static entry => entry.Level))) }).Focused<bool>(
                 enabled => enabled.Contains(level), (enabled, on) => on ? enabled.TryAdd(level) : enabled.Remove(level)) with {
                 Key = new Key.Named(name).Under(levels.Key),
-                Name = messages.Write(culture, "Log.LevelCount", ("level", label), ("count", group.Count)),
+                Name = Reading.Words.Write(culture, "Log.LevelCount", ("level", label), ("count", group.Count)),
             };
             return (View)new Toggle(shown) {
                 Key = shown.Key,

@@ -1,7 +1,5 @@
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
-using Rasm.Skia.Input;
-using Rasm.Skia.Layout;
 
 namespace Rasm.Eto.Accessibility;
 
@@ -32,40 +30,5 @@ internal static class AccessibilityNodes {
     internal static Seq<(Key Path, AccessRole Role, Option<Key> Native)> ChildIdentities(this Seq<AccessibilityNode> nodes)
         => nodes.Map(static node => node.Identity);
 
-    internal static Option<AccessibilityNode> SelectionOwner(this AccessibilityTree tree, Key path)
-        => tree.Ancestors(path).Find(owner => owner.SelectsItems && owner.Items.Exists(item => item.FullPath == path));
-
-    extension(AccessibilityNode node) {
-        internal Option<T> NativeIn<T>(HashMap<Key, T> controls)
-            => node.NativeControl.Bind(controls.Find);
-
-        internal bool Offers(Act act) => node.Enabled && node.Actions.Exists(act.Equals);
-
-        internal Option<AccessRange> RangeFor(Option<TextSession> entering) => node.Secret(entering) ? None : node.RangePattern;
-
-        internal Option<AccessRange> WritableRange(Option<TextSession> entering)
-            => node.Enabled ? node.RangeFor(entering).Filter(static range => range.Settable) : None;
-
-        internal bool HasGrid => node.Role == AccessRole.Grid || node.Spoken.Grid.Exists(static grid => grid.RowCount.IsSome || grid.ColumnCount.IsSome);
-
-        internal bool SelectsItems => node.Role.IsCollection && node.Role != AccessRole.Menu;
-        internal bool MultipleSelection => node.Spoken.Collection.Exists(static collection => collection.MultiSelectable);
-        internal bool SelectionRequired => node.Role == AccessRole.RadioGroup || node.Role == AccessRole.TabList;
-        internal int SelectedCount => node.Spoken.Collection.Bind(static collection => collection.SelectedCount)
-            .IfNone(() => node.Items.Filter(static item => item.Selected).Count);
-
-        internal int GridCount(PhysicalAxis axis)
-            => node.Spoken.Grid.Bind(grid => axis.Map(horizontal: grid.ColumnCount, vertical: grid.RowCount))
-                .IfNone(() => {
-                    Seq<AccessibilityNode> rows = node.GridRows;
-                    bool vertical = axis == PhysicalAxis.Vertical;
-                    int realized = vertical ? rows.Count : rows.Map(static row => row.GridCells.Count).DefaultIfEmpty(0).Max();
-                    return int.Max(realized, (vertical ? rows + node.GridCells : node.GridCells)
-                        .Choose(cell => cell.Spoken.Grid.Bind(grid => grid.End(axis)))
-                        .DefaultIfEmpty(0).Max());
-                });
-
-        internal bool Perform(Act act, Func<InputEvent, bool> send)
-            => node.Offers(act) && send(new InputEvent.Perform(act, new Target.Element(node.FullPath)));
-    }
+    internal static Option<T> NativeIn<T>(this AccessibilityNode node, HashMap<Key, T> controls) => node.NativeControl.Bind(controls.Find);
 }

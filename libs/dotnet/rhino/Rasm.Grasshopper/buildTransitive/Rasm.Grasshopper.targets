@@ -2,7 +2,7 @@
 
     <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
-    <PropertyGroup Label="Grasshopper Manifest" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
+    <PropertyGroup Label="Grasshopper Manifest">
         <_GrasshopperKeywordsFile>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', '$(TargetName).gh-keywords'))</_GrasshopperKeywordsFile>
     </PropertyGroup>
 

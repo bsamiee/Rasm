@@ -6,7 +6,7 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.Storage.Files;
 using Rhino;
 using Xunit;

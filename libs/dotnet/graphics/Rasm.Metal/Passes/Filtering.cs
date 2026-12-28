@@ -8,7 +8,9 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -67,7 +69,7 @@ internal static class Filtering {
                 .Bind(_ => target.Dispatch(Parameters.Of(sharpen.Parameters(sharpen.Working.Luminance)).Called(sharpen, taps: 9L), [target.Source]))),
             ImageFilter.Dilate dilate => Pass(target =>
                 (from probe in IO.lift(Odd(dilate))
-                 from kernel in use(() => new MPSImageDilate(target.Scope.Encoder.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
+                 from kernel in use(() => new MPSImageDilate(target.Scope.Renderer.Device, (nuint)probe.Width, (nuint)probe.Height, probe.Values))
                  from dilated in target.Scope.Encode(kernel, target.Source, target.Destination, (long)probe.Width * probe.Height)
                  select dilated).Bracket()),
             ImageFilter.Crop { Region: var region } => Pass(target => target.Scope.Copy(target.Destination, [(target.Source, region, Point.Empty)]),
@@ -338,7 +340,7 @@ internal static class Filtering {
                 from weight in weights.Traverse(image => Plane(image, grid)).As()
                 from guidance in Resampling.Bilinear(target.Scope, guide, grid)
                 from coefficients in target.Scope.Scratch(grid)
-                from filter in use(() => new MPSImageGuidedFilter(target.Scope.Encoder.Device, (nuint)(guided.Diameter / scale | 1)) { Epsilon = guided.Epsilon })
+                from filter in use(() => new MPSImageGuidedFilter(target.Scope.Renderer.Device, (nuint)(guided.Diameter / scale | 1)) { Epsilon = guided.Epsilon })
                 from regressed in IO.lift(() => filter.EncodeRegression(
                     Counted("guided_regression", grid, 32L), source.Texture, guidance.Texture, weight.Match<IMTLTexture?>(Some: static held => held.Texture, None: static () => null), coefficients.Texture))
                 from full in Resampling.Bilinear(target.Scope, coefficients, extent)

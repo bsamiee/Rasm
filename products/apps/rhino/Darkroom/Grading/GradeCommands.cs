@@ -1,22 +1,22 @@
 using Darkroom.Looks;
-using Rasm.Imaging.Effects;
 using Rasm.Imaging;
+using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
-using Rasm.RhinoCommon.Render.Effects;
-using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;
-using Rhino.DocObjects;
 using Rhino;
+using Rhino.DocObjects;
 
 namespace Darkroom.Grading;
 
@@ -125,7 +125,7 @@ internal static class GradeCommands {
             (Name: nameof(CoverageSource.Objects), Then: Find("Command.Objects").Map(static selected => (Coverage)new CoverageSource.Objects(selected.Map(static item => item.ObjectId).Distinct()))),
             (Name: nameof(CoverageSource.Materials), Then:
                 from selected in Find("Command.Materials", Some(SelectionScope.SubObjects))
-                from assignments in selected.MapM(static item => Calls.Of(item.Object).Bind(owner => MaterialLink.Assignments(owner, item.GeometryComponentIndex)))
+                from assignments in selected.MapM(static item => Calls.Of(item.Object).Bind(owner => ObjectMaterial.Assignments(owner, item.GeometryComponentIndex)))
                 let ids = assignments.Bind(static slots => toSeq(slots.Values)).Distinct().Strict()
                 from present in IO.lift(Fault.Unless(!ids.IsEmpty, RhinoReason.Missing, nameof(CoverageSource.Materials)))
                 select (Coverage)new CoverageSource.Materials(ids)),

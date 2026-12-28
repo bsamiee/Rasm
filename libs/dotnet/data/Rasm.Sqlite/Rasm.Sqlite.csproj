@@ -4,7 +4,7 @@
 
     <PropertyGroup>
         <Version>0.1.0</Version>
-        <Description>SQLite stores for Rasm.Storage operations, with FTS5 and vector search</Description>
+        <Description>Keep documents, records, files and caches in a SQLite database, with full-text and vector search</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

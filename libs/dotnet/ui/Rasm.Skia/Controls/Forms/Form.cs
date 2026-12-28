@@ -15,7 +15,6 @@ using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using SkiaSharp;
 
 namespace Rasm.Skia.Controls.Forms;
 
@@ -198,7 +197,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
             View pinnable = control with {
                 Behavior = control.Behavior with {
                     Menu = control.Behavior.Menu + Strip<TState>.Listed(field.Actions, State)
-                        + Seq<Command<Unit>>(Row.Run<Unit>(Messages.Of(typeof(View).Assembly).Write(culture, Layout.Pinned.Contains(key) ? "Unpin" : "Pin"),
+                        + Seq<Command<Unit>>(Row.Run<Unit>(Reading.Words.Write(culture, Layout.Pinned.Contains(key) ? "Unpin" : "Pin"),
                             _ => Relaid(layout => layout with { Pinned = layout.Pinned.SymmetricExcept([key]) })) with {
                             Key = new Key.Named(nameof(SessionLayout.Pinned)).Under(key),
                         }),
@@ -387,7 +386,7 @@ public static class Form {
             Default = rest.Map(axis.Constrained),
         };
         return new(width, Grips.Along(plane, Lens.identity<float>()) with {
-            Placed = Grips<float>.s_fixedPlacement,
+            Placed = None,
             Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((held, _, steps, gear, _) => axis.Constrained(held + steps * (float)gear.Factor * 8f)),
         }) { Gearing = Some<float>(MathF.Sign(axis.Domain.Span)) };
     }
@@ -395,105 +394,21 @@ public static class Form {
     // --- [BUTTONS]
 
     public static View.Layers Button(string label, Option<IO<Unit>> run, Option<string> help = default, Option<Icon> icon = default, Option<Emphasis> emphasis = default)
-        => Pressed(Faced(icon.Map<View>(static glyph => new View.Glyph(glyph)).ToSeq().Add(new View.Text(label) { Role = TypeRole.Label, MaxLines = 1 }), iconOnly: false),
-            emphasis.IfNone(Emphasis.Standard).Map<HashSet<StyleState>>(standard: [], primary: [StyleState.Primary], destructive: [StyleState.Destructive]),
-            run, Accessible.Derived with { Role = AccessRole.Button, Label = label, Help = help }) with {
+        => Pressable([CommandAppearance.Faced(icon.Map<View>(static glyph => new View.Glyph(glyph)).ToSeq().Add(new View.Text(label) { Role = TypeRole.Label, MaxLines = 1 }),
+            iconOnly: false)], run.Map<Part>(static effect => new Part.Press(_ => effect)), Accessible.Derived with { Label = label, Help = help },
+            CommandAppearance.Emphasized(emphasis.IfNone(Emphasis.Standard))) with {
             Align = UnitPoint.Center,
         };
 
-    public static View Button<TState>(Row<TState> row, Snapshot<TState> state) where TState : notnull => Button(row, state, None);
+    public static View Button<TState>(Row<TState> row, Snapshot<TState> state) where TState : notnull => new CommandButton<TState>(state).Drawn(row);
 
-    internal static View Button<TState>(Row<TState> row, Snapshot<TState> state, Option<bool> iconOnly) where TState : notnull {
-        View control = row switch {
-            Field<TState, bool> flag => Flagged(flag),
-            Field<TState> field => Control(field, state),
-            Command<TState> command => Action(command, CommandState.Resolve(command, state)),
-            Display<TState> display => state.Targets.Head.Bind(target => display.View(target, None)).IfNone(View.Empty),
-            Group<TState> group => Divided(group),
-        };
-        return control with {
-            Key = row.Key || control.Key || row.Name.Map(static Key (name) => new Key.Named(name)),
-            Spoken = control.Spoken.Combine(Accessible.Derived with { Label = row.Name, Help = row.Help, Shortcut = row.Keys }),
-            Behavior = control.Behavior with { Help = control.Behavior.Help || CommandAppearance.HelpTip(row.Help || row.Name.Filter(_ => iconOnly.IfNone(row.Icon.IsSome))) },
-        };
-
-        View Face(Row<TState> source)
-            => Faced(CommandAppearance.Caption(source, static name => new View.Text(name) { Role = TypeRole.Label, MaxLines = 1 }), iconOnly);
-
-        Toggle Flagged(Field<TState, bool> flag) {
-            Bound<bool> bound = flag.Member.In(state);
-            Option<string> failure = bound.Refused.Map(static reason => reason.Message);
-            return new(bound with { Settable = bound.Settable && failure.IsNone }) {
-                Form = flag.Form == Some(ControlForm.Momentary) ? ControlForm.Momentary : ControlForm.Button,
-                Content = [Face(flag)],
-                Behavior = Behavior.None with { Help = CommandAppearance.HelpTip(failure) },
-                Spoken = Accessible.Derived with { Help = failure, Validation = failure.Map(static message => new AccessValidation(Invalid: true) { Message = message }) },
-            };
-        }
-
-        View Action(Row<TState> source, CommandState<TState> resolved) {
-            HashSet<StyleState> states = Strip<TState>.Emphasized(source);
-            Accessible announced = CommandAppearance.Spoken(source, resolved is CommandState<TState>.Offered || source is Group<TState>
-                ? AccessRole.MenuButton : AccessRole.Button, None, resolved.Refusal);
-            return resolved switch {
-                CommandState<TState>.Offered { Choices: var choices } => new View.Opening(Face(source), () => new Menu<TState>(choices, state)) {
-                    Style = new(StyleRole.Button) { States = states },
-                    Spoken = announced,
-                },
-                CommandState<TState>.Executable or CommandState<TState>.Refused => Pressed(Face(source), states, resolved.Action, announced),
-            };
-        }
-
-        View Divided(Group<TState> group) {
-            Seq<Row<TState>> members = Strip<TState>.Shown(Interface<TState>.Members(group), state).Strict();
-            return members.Choose(static row => row is Command<TState> command ? Some(command) : None).Head
-                .Bind(first => CommandState.Resolve(first, state) is CommandState<TState>.Executable executable ? Some((Command: first, State: executable)) : None)
-                .Match(Some: lead => new View.Opening(Action(lead.Command, lead.State), () => new Menu<TState>(members, state)) {
-                    Trigger = new Trigger.Held(),
-                    Spoken = Accessible.Derived with {
-                        Label = group.Name || lead.Command.Name,
-                        Help = group.Help || lead.Command.Help,
-                        Shortcut = group.Keys || lead.Command.Keys,
-                    },
-                }, None: () => Action(group, members.IsEmpty ? new CommandState<TState>.Refused(Fault.Of(SkiaReason.Missing, group.Key)) : new CommandState<TState>.Offered(members)));
-        }
-    }
-
-    internal static View Dismiss(IO<Unit> remove)
-        => new View.Layers {
-            Style = new(StyleRole.Dismiss),
-            Behavior = Behavior.None with { Part = new Part.Press(_ => remove) { Delete = remove } },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
-        };
-
-    internal static View Arrow(int sign, Part.Press press)
-        => new View.Layers {
-            Style = new(StyleRole.Chevron) { Transform = sign < 0 ? Some(SKMatrix.CreateScale(-1f, 1f)) : None },
-            Behavior = Behavior.None with { Part = press },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
-        };
-
-    internal static View.Layers Glyphed(View face)
+    internal static View.Layers Pressable(Seq<View> face, Option<Part> part, Accessible spoken, HashSet<StyleState> states = default, Option<StyleRole> role = default)
         => new(face) {
-            Style = new(StyleRole.Button),
-            Spoken = Accessible.Derived with { Role = AccessRole.Button },
+            Style = new(role || Some(StyleRole.Button)) { States = part.IsSome ? states : states.TryAdd(StyleState.Disabled) },
+            Behavior = Behavior.None with { Part = part, Help = CommandAppearance.HelpTip(spoken.Help) },
+            Spoken = spoken.Combine(Accessible.Derived with { Role = AccessRole.Button }),
         };
 
-    private static View.Layers Pressed(View face, HashSet<StyleState> states, Option<IO<Unit>> run, Accessible spoken)
-        => new(face) {
-            Style = new(StyleRole.Button) { States = run.IsSome ? states : states.TryAdd(StyleState.Disabled) },
-            Behavior = Behavior.None with {
-                Part = run.Map<Part>(static effect => new Part.Press(_ => effect)),
-                Help = CommandAppearance.HelpTip(spoken.Help),
-            },
-            Spoken = spoken,
-        };
-
-    private static View Faced(Seq<View> parts, Option<bool> iconOnly)
-        => parts.Strict() switch {
-            [] => View.Empty,
-            [var only] => only,
-            [var icon, ..] => iconOnly.Match(Some: only => only ? icon : new View.Flex(PhysicalAxis.Horizontal, parts) { Align = UnitPoint.Center },
-                None: () => new View.Fitted(new View.Flex(PhysicalAxis.Horizontal, parts) { Align = UnitPoint.Center }, icon) { Along = PhysicalAxis.Horizontal }),
-        };
+    internal static View Dismiss(Key key, string label, IO<Unit> remove)
+        => Pressable([], Some<Part>(new Part.Press(_ => remove) { Delete = remove }), Accessible.Derived with { Label = label }, role: StyleRole.Dismiss) with { Key = key };
 }

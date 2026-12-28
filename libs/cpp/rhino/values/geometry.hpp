@@ -184,9 +184,9 @@ inline auto mesh_parameters_of(std::optional<const rhino_mesh_parameters&> param
             built.SetMinimumEdgeLength(stated.minimum_edge_length);
             built.SetMaximumEdgeLength(stated.maximum_edge_length);
             built.SetGridAspectRatio(stated.grid_aspect_ratio);
-            built.SetGridAngleRadians(stated.grid_angle);
+            built.SetGridAngleRadians(stated.grid_angle_radians);
             built.SetGridAmplification(stated.grid_amplification);
-            built.SetRefineAngleRadians(stated.refine_angle);
+            built.SetRefineAngleRadians(stated.refine_angle_radians);
             built.SetGridMinCount(stated.grid_min_count);
             built.SetGridMaxCount(stated.grid_max_count);
             built.SetTextureRange(stated.texture_range);

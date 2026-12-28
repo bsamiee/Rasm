@@ -10,9 +10,9 @@ namespace Rasm.RhinoCommon.Documents.Tests.Tables;
 public sealed class LinetypesTests {
     public static TheoryData<LinetypeRef, RhinoReason> RefusedPatterns
         => new() {
-            { new LinetypeRef.ByLayer(), RhinoReason.Declined },
-            { new LinetypeRef.ByParent(), RhinoReason.Declined },
-            { new LinetypeRef.Row(new ComponentRef<Linetype>.ByIndex(Linetype.Continuous.Index)), RhinoReason.Missing },
+            { BuiltInLinetype.ByLayer, RhinoReason.Declined },
+            { BuiltInLinetype.ByParent, RhinoReason.Declined },
+            { new ComponentRef<Linetype>.ByIndex(Linetype.Continuous.Index), RhinoReason.Missing },
         };
 
     [Theory]

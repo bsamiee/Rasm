@@ -1,5 +1,6 @@
 using System.Numerics;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
@@ -251,6 +252,8 @@ public static class Reading {
     internal const float Top = 0.25f;
     private static readonly AxisRange s_annulus = new((float)Fraction.Half, (float)Fraction.MaxValue);
 
+    internal static Messages Words { get; } = Messages.Of(typeof(View).Assembly);
+
     // --- [PROGRESS]
 
     public static View Of(Progress progress, ControlForm form)
@@ -300,28 +303,25 @@ public static class Reading {
         => drawn with {
             Key = drawn.Key || Some(bound.Key),
             Style = drawn.Style with { States = drawn.Style.States.Union(bound.Marks) },
-            Behavior = drawn.Behavior with { Help = bound.Refused.Map<View>(static error => new View.Text(error.Message)) || drawn.Behavior.Help },
+            Behavior = drawn.Behavior with { Help = CommandAppearance.HelpTip(bound.Refused.Map(static error => error.Message)) || drawn.Behavior.Help },
             Spoken = Described(bound, drawn.Spoken),
         };
 
+    internal static Accessible Refused(Option<Error> reason)
+        => reason.Map(static error => Accessible.Derived with {
+            Help = error.Message,
+            Validation = new AccessValidation(Invalid: true) { Message = error.Message },
+        }).IfNone(Accessible.Derived);
+
     internal static Accessible Described(Bound bound, Accessible spoken)
-        => (Accessible.Derived with {
-            Help = bound.Refused.Map(static error => error.Message),
-            Validation = bound.Refused.Map(static error => new AccessValidation(Invalid: true) { Message = error.Message }),
-        }).Combine(spoken).Combine(Accessible.Derived with { Label = bound.Name, Help = bound.Help });
+        => Refused(bound.Refused).Combine(spoken).Combine(Accessible.Derived with { Label = bound.Name, Help = bound.Help });
 
     internal static string Component(Bound bound, QuantityFormat format, int index, int count)
         => count <= 1 ? bound.Name
-            : Messages.Of(typeof(View).Assembly).Write(format.Culture, "Value.Component", ("field", bound.Name), ("index", index + 1));
+            : Words.Write(format.Culture, "Value.Component", ("field", bound.Name), ("index", index + 1));
 
     internal static View Dismissed(Bound bound, QuantityFormat format, IO<Unit> clear)
-        => Forms.Form.Dismiss(clear) with {
-            Key = new Key.Named("Clear").Under(bound.Key),
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Button,
-                Label = Messages.Of(typeof(View).Assembly).Write(format.Culture, "Value.Clear", ("field", bound.Name)),
-            },
-        };
+        => Forms.Form.Dismiss(new Key.Named("Clear").Under(bound.Key), Words.Write(format.Culture, "Value.Clear", ("field", bound.Name)), clear);
 
     // --- [MARKS]
 

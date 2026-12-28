@@ -1,4 +1,5 @@
 using System.Numerics;
+using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Accessibility;
@@ -49,8 +50,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
         HashMap<Key, T> valued = Keyed.Index(offered);
         Seq<Key> keys = offered.Map(static entry => entry.Key).Strict();
         Bound<Selection> selection = Value switch {
-            Chosen<T>.One { Value: var one } => one.Focused(value => Some<Selection>(new Selection.One(KeyOf(value))),
-                (_, chosen) => chosen.Lead.Bind(valued.Find).ToFin(Fault.Of(SkiaReason.Missing, chosen))),
+            Chosen<T>.One { Value: var one } => Keyed.Chosen(one, KeyOf, (_, key) => valued.Find(key)),
             Chosen<T>.Many { Values: var many } => many.Focused(values => Some<Selection>(new Selection.Many(toSeq(values).Choose(KeyOf).Distinct())),
                 (values, chosen) => values.Filter(value => KeyOf(value).IsNone).Union(chosen.Ordered.Choose(valued.Find))),
         };
@@ -202,14 +202,9 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
             Style = new(shown.Role) { States = states },
             Behavior = Behavior.None with {
                 Part = Flipped(Value, Form),
-                Help = Value.Refused.Map<View>(static error => new Text(error.Message) { Role = TypeRole.Note }),
+                Help = CommandAppearance.HelpTip(Value.Refused.Map(static error => error.Message)),
             },
-            Spoken = Accessible.Derived with {
-                Role = momentary ? AccessRole.Button : shown.Spoken,
-                Label = Value.Name,
-                Help = Value.Refused.Map(static error => error.Message) || Value.Help,
-                Validation = Value.Refused.Map(static error => new AccessValidation(Invalid: true) { Message = error.Message }),
-            },
+            Spoken = Reading.Described(Value, Accessible.Derived with { Role = momentary ? AccessRole.Button : shown.Spoken }),
         };
     }
 

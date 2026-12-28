@@ -3,39 +3,40 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using Darkroom.Cameras;
 using Darkroom.Filmstrips;
-using Darkroom.Grading.Masks;
 using Darkroom.Grading;
+using Darkroom.Grading.Masks;
 using Darkroom.Lighting;
 using Darkroom.Output.Proofs;
 using Darkroom.Queue;
+using Darkroom.Queue.Frames;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Effects.Atmosphere;
 using Rasm.Imaging.Effects.Optics;
-using Rasm.Imaging.Effects;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.Render.Sessions;
-using Rasm.RhinoCommon.Render.Settings;
-using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.RhinoCommon.Widgets;
+using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
+using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
-using Rhino;
 using Wacton.Unicolour;
 
 namespace Darkroom.Pictures;
@@ -271,7 +272,7 @@ internal static class ViewportHandles {
                 let camera = print.Camera
                 let behind = state.Picture.LiveCamera.Exists(live => camera.Sheet.Plane.DistanceTo(live.Pose.Frame.Origin) < 0d)
                 select new WidgetPart(new CameraPicture(camera, entry.Id, (print, stack), size =>
-                    cache.KeptProxy(state.Document, print.Source, frame => RenderPicture.Shown(cache, state, frame, new PictureKind.Graded(stack))(size))) {
+                    cache.Kept(state.Document, print.Source, KeptSize.Picture, frame => RenderPicture.Shown(cache, state, frame, new PictureKind.Graded(stack))(size))) {
                     Projection = new PictureProjection.Standing(),
                     Opacity = behind ? 0.45f : 1f,
                 }) {
@@ -528,7 +529,7 @@ internal static class ViewportHandles {
             BoundingBox box = workspace.Document.Objects.BoundingBoxVisible;
             return SunSite.Read(sun).ToOption().Filter(_ => box.IsValid).Map(site => {
                 Sphere dome = new(box.Center, box.Diagonal.Length / 2d);
-                Widget path = new Manipulators.SunPath(workspace.Under(static state => state.Sun,
+                Widget path = Manipulators.SunPath(workspace.Under(static state => state.Sun,
                     static (state, next) => state with { Sun = Some(next) }).Of(static value => value), site, dome);
                 return path + window.Frames.At(workspace.Value.View.Moment).Map<Widget>(at =>
                     new WidgetPart(new Primitive.Grip(dome.Center + dome.Radius * site.Direction(site.InstantOf(at)))) { Role = WidgetRole.Caught }).IfNone(Widget.Empty);

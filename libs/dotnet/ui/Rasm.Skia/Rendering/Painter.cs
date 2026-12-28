@@ -108,14 +108,35 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
     }
 
     private static Unit Drawn(SKCanvas canvas, PaintPass pass) {
-        Grounded(canvas, pass, pass.Painting.Root);
-        DrawNode(canvas, pass, pass.Painting.Root, new PaintContext(canvas.TotalMatrix), SKPoint.Empty);
-        pass.Painting.Overlays.Values.ToSeq().Iter(held => Overlaid(canvas, pass, held.Plot, held.Overlay));
-        pass.Painting.Leaving.Iter(left => Placed(canvas, left.Place, left.Place.Clip, () => {
-            canvas.Translate(left.At);
-            return DrawLive(canvas, pass, left.Last, new PaintContext(canvas.TotalMatrix) { Plot = left.Place.Plot }.Translated(left.At), Some(left.Opacity));
-        }));
-        return pass.Painting.Ring.Iter(ring => FocusRing(canvas, pass, ring.Node, ring.Weight));
+        return pass.Painting.Held.Match(
+            Some: held => {
+                Seq<Key> kept = held.Node.Layout.Path;
+                if (held.Rest > 0f) {
+                    using CanvasScope faded = new(canvas);
+                    pass.Cache.Group(pass.Resources, canvas, SKRect.Empty, held.Rest);
+                    _ = Layered(Content, pass.Painting.Leaving, path => !path.StartsWith(kept));
+                }
+
+                return Layered(() => Standing(held.Node.Place, held.Node.Frame.Location, held.Node.Layout, None), [], path => path.StartsWith(kept));
+            },
+            None: () => Layered(Content, pass.Painting.Leaving, static _ => true));
+
+        Unit Layered(Func<Unit> body, Seq<Departure> leaving, Func<Seq<Key>, bool> shows) {
+            _ = body();
+            pass.Painting.Overlays.Values.ToSeq().Filter(held => shows(held.Plot.Layout.Path)).Iter(held => Overlaid(canvas, pass, held.Plot, held.Overlay));
+            leaving.Iter(left => Standing(left.Place, left.At, left.Last, Some(left.Opacity)));
+            return pass.Painting.Ring.Filter(ring => shows(ring.Node.Layout.Path)).Iter(ring => FocusRing(canvas, pass, ring.Node, ring.Weight));
+        }
+
+        Unit Content() {
+            _ = Grounded(canvas, pass, pass.Painting.Root);
+            return DrawNode(canvas, pass, pass.Painting.Root, new PaintContext(canvas.TotalMatrix), SKPoint.Empty);
+        }
+
+        Unit Standing(NodePlace place, SKPoint at, LayoutNode layout, Option<float> opacity) => Placed(canvas, place, place.Clip, () => {
+            canvas.Translate(at);
+            return DrawLive(canvas, pass, layout, new PaintContext(canvas.TotalMatrix) { Plot = place.Plot }.Translated(at), opacity);
+        });
     }
 
     private static Unit Grounded(SKCanvas canvas, PaintPass pass, LayoutNode root)

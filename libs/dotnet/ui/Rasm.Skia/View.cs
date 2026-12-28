@@ -123,6 +123,7 @@ public closed record View {
     public Look Style { get; init; } = Look.None;
     public Behavior Behavior { get; init; } = Behavior.None;
     public Entrance Entrance { get; init; } = s_fade;
+    public Option<bool> StaysWhileHeld { get; init; }
     public Accessible Spoken { get; init; } = Accessible.Derived;
 
     // --- [STYLING]

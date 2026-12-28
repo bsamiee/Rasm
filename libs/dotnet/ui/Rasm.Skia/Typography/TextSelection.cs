@@ -2,11 +2,6 @@ namespace Rasm.Skia.Typography;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum CaretAffinity {
-    Leading,
-    Trailing,
-}
-
 public enum ImeClauseRole {
     Input,
     Converted,
@@ -41,7 +36,7 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
             : clamped;
     }
 
-    internal static (int Start, int End) ClampRange(string text, int first, int second) {
+    public static (int Start, int End) ClampRange(string text, int first, int second) {
         int start = ClampUtf16(text, int.Min(first, second));
         return (start, first == second ? start : ClampUtf16(text, int.Max(first, second), forward: true));
     }

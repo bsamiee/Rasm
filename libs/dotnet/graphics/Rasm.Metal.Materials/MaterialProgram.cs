@@ -8,7 +8,7 @@ using Rasm.Imaging.Materials;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Materials;
@@ -210,8 +210,8 @@ public sealed unsafe class MaterialProgram : MaterialHandle {
         };
     }
 
-    public IO<MaterialMaps> Read(PassEncoder encoder, PixelExtent extent, MaterialBaking baking, Seq<material_property> properties)
-        => IO.lift(() => Library.Compatible(encoder.Device)).Bind(_ => Read(encoder.Textures, extent, baking, properties, properties));
+    public IO<MaterialMaps> Read(MetalRenderer renderer, PixelExtent extent, MaterialBaking baking, Seq<material_property> properties)
+        => IO.lift(() => Library.Compatible(renderer.Device)).Bind(_ => Read(renderer.Textures, extent, baking, properties, properties));
 
     public IO<MaterialMaps> Read(PixelExtent extent, MaterialBaking baking, TextureProfile profile)
         => (from requested in IO.lift(profile.Properties)

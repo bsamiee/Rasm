@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
@@ -247,7 +248,9 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
                 Assigned = Some<Func<Seq<T>, Key, double, Option<Seq<T>>>>((current, key, value) =>
                     double.IsFinite(value) ? Adjust(current, key, _ => domain.Quantize(value, display, total), absolute: true) : None),
             };
-            return new Part.Drag<Seq<T>>(items, Removable ? grips with { Removed = Remove } : grips) {
+            return new Part.Drag<Seq<T>>(items, grips with {
+                Removed = Some<Func<Seq<T>, Seq<Key>, Option<(Seq<T> Value, HashMap<Key, Option<Key>> Renames)>>>(Remove).Filter(_ => Removable),
+            }) {
                 Chosen = Chosen.Map(chosen => chosen.Focused(static value => Some(value), (_, next) => next.Renamed(owners))),
                 Marquee = Marquee.Box,
                 Fine = Fine,
@@ -359,7 +362,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
         Toggle Flag(string message, StyleRole glyph, bool inactive, Func<Lane<T>, bool> read, Func<Lane<T>, bool, Fin<Lane<T>>> write) {
             Key key = new Key.Named(message).Under(new Key.Path(row.Path));
-            return new(Focused(row, key, Messages.Of(typeof(View).Assembly).Write(culture, message, ("lane", name)), read, write)) {
+            return new(Focused(row, key, Reading.Words.Write(culture, message, ("lane", name)), read, write)) {
                 Key = key,
                 Form = ControlForm.Button,
                 Content = [new Layers { Style = new(glyph) { States = inactive ? [StyleState.Disabled] : [] } }],

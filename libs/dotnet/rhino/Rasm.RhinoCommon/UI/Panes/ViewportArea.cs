@@ -4,7 +4,7 @@ using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Eto;
 using Rasm.Eto.Panes;
-using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;

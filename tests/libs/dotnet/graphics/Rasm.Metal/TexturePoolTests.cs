@@ -2,7 +2,7 @@ using System.Drawing;
 using System.Numerics;
 using Metal;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Pipelines;
+using Rasm.Metal.Textures;
 using Rasm.Testing;
 using Xunit;
 

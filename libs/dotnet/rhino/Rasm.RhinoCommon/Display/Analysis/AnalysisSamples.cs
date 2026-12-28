@@ -97,8 +97,10 @@ public closed record AnalysisSamples {
         }
     }
 
-    public sealed record Curvature(Seq<Option<SurfaceCurvature>> Values, CurvatureQuantity Quantity, bool FlipOrientation = false) : AnalysisSamples;
-    public sealed record MeshCurvature(CurvatureQuantity Quantity, bool FlipOrientation = false) : AnalysisSamples;
+    public sealed record Curvature(CurvatureQuantity Quantity, bool FlipOrientation = false) : AnalysisSamples {
+        public Option<Seq<Option<SurfaceCurvature>>> Vertices { get; init; }
+    }
+
     public sealed record Components(HashMap<ComponentIndex, Option<double>> Values) : AnalysisSamples;
     public sealed record Computed(Action<Mesh, int, Span<double>> Measure) : AnalysisSamples;
 
@@ -118,8 +120,8 @@ public closed record AnalysisSamples {
         destination.Fill(double.NaN);
         Fin<Unit> projected = this switch {
             Indexed data => data.ProjectOnto(mesh, partIndex, destination),
-            Curvature field => Vertices(field, destination),
-            MeshCurvature field => field.Quantity.Measure(mesh, destination, field.FlipOrientation),
+            Curvature { Vertices.IsSome: true } field => Stored(field, field.Vertices.IfNone([]), destination),
+            Curvature field => field.Quantity.Measure(mesh, destination, field.FlipOrientation),
             Components field => Project(mesh, partIndex, type => field.Values.Keys.Exists(key => key.ComponentIndexType == type),
                 (type, index) => field.Values.Find(new ComponentIndex(type, index)).Bind(identity).IfNone(double.NaN), destination),
             Computed field => Measured(mesh, partIndex, field.Measure, destination),
@@ -133,11 +135,11 @@ public closed record AnalysisSamples {
         return projected;
     }
 
-    private static Fin<Unit> Vertices(Curvature field, Span<double> target) {
-        if (field.Values.Count != target.Length)
-            return Fault.Of(RhinoReason.Mismatched, (field.Values.Count, target.Length));
+    private static Fin<Unit> Stored(Curvature field, Seq<Option<SurfaceCurvature>> values, Span<double> target) {
+        if (values.Count != target.Length)
+            return Fault.Of(RhinoReason.Mismatched, (values.Count, target.Length));
         for (int vertex = 0; vertex < target.Length; vertex++)
-            target[vertex] = field.Values[vertex].Bind(value => field.Quantity.Sample(value, field.FlipOrientation)).IfNone(double.NaN);
+            target[vertex] = values[vertex].Bind(value => field.Quantity.Sample(value, field.FlipOrientation)).IfNone(double.NaN);
         return unit;
     }
 

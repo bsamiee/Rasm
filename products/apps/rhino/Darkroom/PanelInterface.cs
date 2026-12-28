@@ -8,7 +8,6 @@ using Darkroom.Output.Proofs;
 using Darkroom.Pictures;
 using Darkroom.Queue;
 using Darkroom.Styles;
-using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.PlugIns;
@@ -353,18 +352,15 @@ internal static class PanelInterface {
 
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]
 public sealed class FinishingPanel(RhinoDoc document) : DefinedPanel<FinishingPanel>(document), IDefined<HostView.Panel> {
-    internal static RhinoInterface<Workspace> Interface { get; } =
+    internal static PanelDefinition<Workspace> Interface { get; } =
         new(typeof(FinishingPanel), PanelInterface.Definition, Workspace.Mounted) {
+            Presentation = new(nameof(Darkroom)),
             Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Layers),
             Clock = DarkroomPlugIn.Clock, Model = ViewportHandles.Of, ModelRequirements = WidgetNeeds.Keys,
             Observe = static (doc, shown) => Scopes.Released(OutputProof.Cancel(doc)) >> DeliveryReading.Observe(doc, shown),
         };
 
-    public static HostView.Panel Definition { get; } = Interface.Panel with {
-        Presentation = Interface.Panel.Presentation with { Name = nameof(Darkroom), Caption = nameof(Darkroom) },
-    };
-
-    internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Show(run.Document, expand: true).Map(unit)));
+    public static HostView.Panel Definition { get; } = Interface.Panel;
 
     internal static IO<Unit> Page(Workspace workspace, Key page, Func<WorkspaceView, WorkspaceView>? change = null)
         => from shown in Interface.Show(workspace.Document, expand: true)

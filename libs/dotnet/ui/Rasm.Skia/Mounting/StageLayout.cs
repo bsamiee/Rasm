@@ -20,6 +20,8 @@ internal sealed record LaidPane(PaneFrame Frame, PaneContent Content, PaneTree T
     internal Key Pane => Frame.Pane;
 }
 
+internal sealed record PaneFade(Option<Seq<Key>> Kept, Morph<Fraction> Opacity);
+
 internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shaping) {
     internal object Identity { get; init; } = new();
     internal HashMap<Seq<Key>, Fin<ImageSource>> Pictures { get; init; }
@@ -32,6 +34,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     internal Openings Openings { get; init; } = Openings.Idle;
     internal Tweens Tweens { get; init; } = Tweens.Idle;
     internal HashSet<Seq<Key>> Animated { get; init; }
+    private HashMap<Key, PaneFade> Fading { get; init; }
     internal NodaTime.Duration LastTick { get; init; }
 
     internal HitMap Map { get; private init; } = new([]);
@@ -69,6 +72,10 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         => (Panes.Bind(static pane => pane.Tree.Timed.Map(static layout => layout.Path)) + toSeq(Animated))
             .Filter(path => path.Head.Bind(Trees.Find).Bind(tree => tree.Index.Find(path))
                 .Exists(static layout => layout.Style.Motion == MotionLevel.Full) && IsConservativelyVisible(path));
+
+    internal bool FadesWhileHeld => Panes.Exists(static pane => pane.Content.WhileHeld.IsSome);
+
+    internal bool IsFading(NodaTime.Duration now) => Fading.Exists((_, fade) => !fade.Opacity.Settled(now));
 
     internal bool HasVisibleMotion
         => Tweens.Running && (
@@ -462,6 +469,32 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                     return (held.Next with { Tweens = next }, held.Dispatch.Damaging(tree.Pane, damage));
                 });
 
+    internal (StageLayout Next, Dispatch Dispatch) Holding(StageLayout prior, Option<Seq<Key>> held, NodaTime.Duration now) {
+        bool holding = held.IsSome || Stage.Holding;
+        StageLayout next = this with {
+            Fading = holding || !Fading.IsEmpty ? toHashMap(Panes.Choose(pane => Fade(pane).Map(fade => (pane.Pane, fade)))) : Fading,
+        };
+        return (next, Panes.Filter(pane => prior.Resting(pane.Pane, prior.LastTick) is var was && next.Resting(pane.Pane, now) is var shown
+                && was != shown && (was.Kept.IsSome || shown.Kept.IsSome))
+            .Fold(Dispatch.Empty, static (dispatch, pane) => dispatch.Damaging(pane.Pane, new Damage([pane.Tree.Layout.SubtreeBounds]))));
+
+        Option<PaneFade> Fade(LaidPane pane) {
+            Option<PaneFade> open = Fading.Find(pane.Pane);
+            Fraction rest = Some(pane.Pane).Filter(_ => holding).Bind(Remaining).IfNone(Fraction.MaxValue);
+            TimingCurve curve = Tweens.Timed(pane.Tree.Layout).Fade;
+            Morph<Fraction> opacity = open.Map(fade => fade.Opacity.Retargeted(rest, now, curve)).IfNone(() => new Morph<Fraction>(Fraction.MaxValue, rest, now, curve));
+            return rest == Fraction.MaxValue && opacity.Settled(now) ? None
+                : new PaneFade(holding ? held.Filter(path => path.Head == Some(pane.Pane)) : open.Bind(static fade => fade.Kept), opacity);
+        }
+
+        Option<Fraction> Remaining(Key pane)
+            => Content(pane).Bind(static content => content.WhileHeld)
+                || Openings.Layers(Map).Find(layer => layer.Pane == pane).Bind(static layer => layer.Anchor.Head).Bind(Remaining);
+    }
+
+    private (Option<Seq<Key>> Kept, float Opacity) Resting(Key pane, NodaTime.Duration now)
+        => Fading.Find(pane).Map(fade => (fade.Kept, (float)fade.Opacity.At(now))).IfNone((Kept: None, Opacity: 1f));
+
     internal StageLayout Sampled(NodaTime.Duration now)
         => (Theme.Motion == MotionLevel.None, Tweens.Running || !Closing.IsEmpty || !Map.Sampled.IsEmpty || !Map.SampledFrames.IsEmpty) switch {
             (true, true) => Revealed,
@@ -539,12 +572,16 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         Option<Focus> focus, Pointers pointers, Option<TextSession> entering, NodaTime.Duration now) {
         PaneTree shown = Map.Sampled.Find(frame.Pane).IfNone(tree);
         Tween tween = Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now);
-        return new MountedPane(frame.Pane, frame.Plane, SKRect.Create(tween.Frame.Location, frame.Frame.Size), tween.Frame, (float)tween.Alpha,
+        (Option<Seq<Key>> kept, float rest) = Resting(frame.Pane, now);
+        Option<PlacedNode> held = kept.Bind(shown.At);
+        return new MountedPane(frame.Pane, frame.Plane, SKRect.Create(tween.Frame.Location, frame.Frame.Size), tween.Frame,
+            (float)tween.Alpha * (held.IsSome ? 1f : rest),
             new Painting(shown.Layout, Shaping, now) {
                 PlacementIndex = shown.Places,
                 Shifts = shown.Shifts,
                 Scrollers = shown.Scrollers,
-                InFlight = toHashSet(Landings.Filter(path => path.Head == Some(shown.Pane))),
+                InFlight = toHashSet(Landings.Filter(path => path.Head == Some(shown.Pane)) + held.Map(static node => node.Layout.Path).ToSeq()),
+                Held = held.Map(node => (node, rest)),
                 Leaving = Tweens.Departures(shown.Pane, now).Filter(departure => !closing || !ReferenceEquals(departure.Last, tree.Layout)),
                 Overlays = toHashMap(toSeq(shown.Fragments.AsIterable()).Choose(entry => shown.At(entry.Key).Map(plot => (entry.Key, (plot, entry.Value))))),
                 Tones = Tweens.Tones(shown.Pane, active, now),
@@ -556,7 +593,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 Entering = entering.Filter(session => session.Pane == shown.Pane),
             }) {
             Region = frame.Region,
-            Backdrops = shown.Backdrops,
+            Backdrops = held.IsSome ? shown.Backdrops.Map(shape => shape with { Opacity = rest }).Strict() : shown.Backdrops,
             Captured = captured,
         };
     }

@@ -34,7 +34,7 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value) : View
                 from chosen in new LinetypeDialog(LocalText.Of(Value.Name), doc) {
                     Initial = Value.Value.Bind(static picked => picked.Value switch {
                         ComponentRef<Linetype>.ByIndex { Index: var index } => LinetypeRef.FromHost(index),
-                        ComponentRef<Linetype> address => Some<LinetypeRef>(new LinetypeRef.Row(address)),
+                        ComponentRef<Linetype> address => Some<LinetypeRef>(address),
                         _ => None,
                     }),
                 }.Ask(Some(doc))

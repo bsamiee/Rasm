@@ -203,9 +203,9 @@ internal static class ToneScope {
                 Ticks = toSeq(Range(int.CreateChecked(stops.Low), int.CreateChecked(stops.Span) + 1))
                     .Filter(static stop => stop is not 0).Map(static stop => new Tick(stop, stop % ScopeKind.ContourInterval is 0)),
                 Format = Some<Func<float, string>>(at => exposure.Format.Write(s_stops, at)),
-                Datums = [
-                    new Datum(0f) { Role = s_reference, Label = compact ? exposure.Format.Write(s_stops, 0f) : Wording.Write(culture, "Strip.MiddleGrayAxis") },
-                    new Datum(LevelsReading.DisplayWhite) { Role = s_white, Label = "" },
+                References = [
+                    new ReferenceLine(0f) { Role = s_reference, Label = compact ? exposure.Format.Write(s_stops, 0f) : Wording.Write(culture, "Strip.MiddleGrayAxis") },
+                    new ReferenceLine(LevelsReading.DisplayWhite) { Role = s_white, Label = "" },
                 ],
             })),
             PlotStyle = new(s_plot) { Rules = s_styles },
@@ -218,7 +218,7 @@ internal static class ToneScope {
             Interaction = new Part.Drag<float>(exposure with { Domain = new Domain<float>.Measured(light) }, new Grips<float>(
                 _ => [new Grip(Key.Slot.Handle, new Vector2(0f, heights.Mid))],
                 (value, moved, _) => (moved.Head.Map(grip => (float)light.Nearest(value + grip.At.X).At).IfNone(value), [])) {
-                Placed = static (value, _, _, _) => Some((value, Key.Slot.Handle)),
+                Placed = Some<Func<float, Vector2, Option<Key>, KeyModifiers, Option<(float Value, Key Key)>>>(static (value, _, _, _) => Some((value, Key.Slot.Handle))),
                 Incremented = Some<Func<float, Key, int, Gear, KeyModifiers, Option<float>>>((value, _, steps, gear, _) => Some((float)light.Nudged(value, steps, gear))),
                 Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => Some((float)light.Nearest(value).At)),
             }) {
@@ -343,7 +343,7 @@ internal static class ToneScope {
 
         Guide Guided(PhysicalAxis along, string title) => new(along) {
             Title = Words(title),
-            Datums = scope is Rasm.Imaging.Pixels.Scope.Vectorscope ? [new Datum(0f) { Role = s_reference, Label = "" }] : [],
+            References = scope is Rasm.Imaging.Pixels.Scope.Vectorscope ? [new ReferenceLine(0f) { Role = s_reference, Label = "" }] : [],
         };
 
         View Reading(PlotPlane plane, int index, Vector2 at) => plot.Cell(index)

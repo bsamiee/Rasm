@@ -27,7 +27,8 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
 
 [Guid("1d198876-8f59-4244-8826-48cca927f102")]
 public sealed class MaterialsPanel(RhinoDoc document) : DefinedPanel<MaterialsPanel>(document), IDefined<HostView.Panel> {
-    internal static RhinoInterface<MaterialCatalog> Interface { get; } = new(typeof(MaterialsPanel), MaterialEditor.Definition, MaterialCatalog.Source) {
+    internal static PanelDefinition<MaterialCatalog> Interface { get; } = new(typeof(MaterialsPanel), MaterialEditor.Definition, MaterialCatalog.Source) {
+        Presentation = new(nameof(MaterialStudio)) { Caption = "Material Studio" },
         Clock = TimeProvider.System,
         Placement = new DockPlacement.Beside(Rhino.UI.PanelIds.Materials),
         Model = Placement.Model,
@@ -35,9 +36,7 @@ public sealed class MaterialsPanel(RhinoDoc document) : DefinedPanel<MaterialsPa
         Observe = MaterialCatalog.Observe,
     };
 
-    public static HostView.Panel Definition { get; } = Interface.Panel with {
-        Presentation = Interface.Panel.Presentation with { Name = nameof(MaterialStudio), Caption = "Material Studio" },
-    };
+    public static HostView.Panel Definition { get; } = Interface.Panel;
 
     internal static CommandDefinition Open { get; } = new(nameof(MaterialStudio), new CommandInput.Document(static run => MaterialCatalog.Show(run.Document)));
 

@@ -1,4 +1,6 @@
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
@@ -37,16 +39,15 @@ public sealed record Disclosure(string Title, Bound<bool> Open, Func<View> Conte
             BoxSizing = width,
             Behavior = Behavior.None with {
                 Part = Open.Settable ? Some<Part>(new Part.Press(_ => Open.Edited(new Edit<bool>(EditPhase.Commit, static current => !current) { Value = open }))) : None,
-                Help = Open.Refused.Map<View>(static error => new Text(error.Message) { Role = TypeRole.Note }),
+                Help = CommandAppearance.HelpTip(Open.Refused.Map(static error => error.Message)),
             },
-            Spoken = Accessible.Derived with {
+            Spoken = Reading.Described(Open, Accessible.Derived with {
                 Role = AccessRole.Disclosure,
                 Label = Title,
-                Help = Open.Refused.Map(static error => error.Message) || Note || Open.Help,
+                Help = Note,
                 Expanded = open,
                 Relations = new AccessRelations { Controls = bodyKey },
-                Validation = Open.Refused.Map(static error => new AccessValidation(Invalid: true) { Message = error.Message }),
-            },
+            }),
         };
         View header = Actions.IsEmpty ? trigger : new Flex(PhysicalAxis.Horizontal, trigger.Cons(Actions)) { Align = UnitPoint.Center, BoxSizing = width };
         return new Flex(PhysicalAxis.Vertical, open

@@ -43,6 +43,7 @@ public readonly record struct TouchShape(SKRect Frame, Corners Corners, Touches 
 public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corners, CornerCurve Curve, Unicolour Tint) {
     public float Radius { get; init; }
     public float Spacing { get; init; }
+    public float Opacity { get; init; } = 1f;
 
     public Option<SKRect> Visible(SKRect clip)
         => Some(SKRect.Intersect(Frame, clip)).Filter(static visible => visible is { Width: > 0f, Height: > 0f } && SpatialIndex.Finite(visible));

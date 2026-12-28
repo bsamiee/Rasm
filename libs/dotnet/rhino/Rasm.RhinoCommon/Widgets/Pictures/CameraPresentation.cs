@@ -7,8 +7,8 @@ using ObjCRuntime;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
-using Rasm.Metal.Pipelines;
-using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.Metal.Textures;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -104,13 +104,13 @@ internal sealed class CameraPresentation(
 
     private sealed record Layer(CameraPicture.Placement Placement, Resident Resident, HashMap<CameraPicture.FrameKey, VisibleFrame> Frames);
 
-    private sealed record Pass(IMTLRenderCommandEncoder Encoder, ViewportPresenter Presenter, NativeHandle Device, PresentTarget Target, MetalFrameInfo Facts);
+    private sealed record Pass(IMTLRenderCommandEncoder Encoder, FramePresenter Presenter, NativeHandle Device, PresentTarget Target, MetalFrameInfo Facts);
 
     private static readonly ColorMetadata s_srgb = ColorMetadata.FromContent(new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb));
 
     private readonly Ref<HashMap<SlotKey, Page>> _pages = Ref(HashMap<SlotKey, Page>());
     private readonly Ref<HashMap<CameraPicture.ReadinessKey, uint>> _outside = Ref(HashMap<CameraPicture.ReadinessKey, uint>());
-    private readonly Atom<HashMap<NativeHandle, ViewportPresenter>> _presenters = Atom(HashMap<NativeHandle, ViewportPresenter>());
+    private readonly Atom<HashMap<NativeHandle, FramePresenter>> _presenters = Atom(HashMap<NativeHandle, FramePresenter>());
     private readonly Atom<HashMap<CropKey, (TimeProvider Clock, TimingCurve Curve, Morph<UnitRect> Motion, NodaTime.Duration Viewed)>> _clips
         = Atom(HashMap<CropKey, (TimeProvider, TimingCurve, Morph<UnitRect>, NodaTime.Duration)>());
 
@@ -229,9 +229,9 @@ internal sealed class CameraPresentation(
                 .Bind(presenter => Passed(pipeline, viewport, view, unit, active, stage, new Pass(encoder, presenter, device, target, facts)));
     }
 
-    private IO<ViewportPresenter> Presenting(NativeHandle handle)
+    private IO<FramePresenter> Presenting(NativeHandle handle)
         => Scopes.Owned(Scopes.Acquired(Calls.Of(() => Runtime.GetINativeObject<IMTLDevice>(handle, owns: false)))
-                .Bind(static retained => use(() => new ViewportPresenter(retained))))
+                .Bind(static retained => use(() => new FramePresenter(retained))))
             .Scoped(Some(scope))
             .Bind(held => _presenters.SwapIO(cache => cache.TryAdd(handle, held.Value))
                 .Bind(cache => ReferenceEquals(cache[handle], held.Value) ? IO.pure(held.Value) : held.Release.Map(_ => cache[handle])));

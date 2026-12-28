@@ -139,7 +139,7 @@ public closed partial record Figure {
                 let runs = Samples.Runs(System.Array.ConvertAll(spine, static held => Placeable(held.First) && float.IsFinite(held.Second)), 0, spine.Length)
                 select runs.Filter(static run => run.End - run.Start >= 2).Bind(run => {
                     (SKPoint First, float Second)[] section = spine[run.Start..run.End];
-                    return VariableBuffer.Buffer(GeometryFactory.Default.CreateLineString(System.Array.ConvertAll(section, static held => held.First.Coordinate)),
+                    return VariableBuffer.Buffer(GeometryFactory.Default.CreateLineString(System.Array.ConvertAll(section, static held => new Coordinate(held.First.X, held.First.Y))),
                         System.Array.ConvertAll(section, static held => held.Second / 2d)).Paths.Bind(static ring => ring.Vertices.Cons(ring.Holes));
                 })).Match(
                 Some: ribbon => {

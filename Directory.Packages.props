@@ -23,6 +23,7 @@
         <PackageVersion Include="KTrie"                                                   Version="3.0.1" />                             <!-- Trie and trie dictionary with prefix, pattern, and longest-prefix lookup -->
         <PackageVersion Include="Levenshtypo"                                             Version="1.8.0" />                             <!-- Levenshtein automata over a trie for typo-tolerant dictionary lookup -->
         <PackageVersion Include="Meziantou.Framework.BloomFilters"                        Version="2.0.16" />                            <!-- Bloom and counting Bloom filters with xxHash and CRC hashing -->
+        <PackageVersion Include="Msagl"                                                   Version="1.2.1" />                             <!-- Layered and incremental graph layout with pinned nodes, overlap removal, and rectilinear edge routing -->
         <PackageVersion Include="OmniCollections.Probabilistic"                           Version="3.0.0" />                             <!-- Count-min sketch, HyperLogLog, and t-digest quantile estimators -->
         <PackageVersion Include="QuikGraph"                                               Version="2.5.0" />                             <!-- Graph traversal, shortest path, flow, and component algorithms -->
         <PackageVersion Include="QuikGraph.Graphviz"                                      Version="2.5.0" />                             <!-- Writes a graph as DOT -->

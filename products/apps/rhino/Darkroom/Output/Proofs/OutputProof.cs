@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Skia.Editing.Values;
 using Rasm.Storage.Files;
 using Rasm.Storage.Serialization;
 using Rasm.Traversals;
@@ -27,6 +28,34 @@ internal closed record OutputProof(FilePath Path) {
     internal sealed record Reading(FilePath Path, Guid Request, Option<PublishedFile> Publication) : OutputProof(Path);
     internal sealed record Read(FilePath Path, Guid Request, Option<PublishedFile> Publication, Fin<Inspection> Result) : OutputProof(Path) {
         internal Option<Detail> Focus { get; init; }
+    }
+
+    internal sealed record Beside(FilePath Path, Seq<FileIdentity> Files) : OutputProof(Path) {
+        internal const int Most = 4;
+
+        internal UnitPoint At { get; init; } = UnitPoint.Center;
+        internal bool Enlarged { get; init; }
+
+        internal Seq<PlannedFile.Print> Prints(DeliveryPlan plan)
+            => Files.Choose(id => plan.Files.Find(file => file.Identity == id)).Choose(static file => file is PlannedFile.Print print ? Some(print) : None).Strict();
+
+        internal static IO<Unit> Toggle(Workspace workspace, DeliveryPlan plan, PlannedFile.Print print)
+            => Cancel(workspace.Document) >> Workspace.Write(workspace.Document, view => {
+                Option<Beside> open = view.OutputProof.Bind(static proof => proof is Beside held ? Some(held) : None);
+                Seq<FileIdentity> shown = open.Map(static held => held.Files).IfNone(() => view.OutputProof.Bind(proof => proof.Locate(plan))
+                    .Filter(static file => file is PlannedFile.Print).Map(static file => file.Identity).ToSeq());
+                Seq<FileIdentity> next = shown.Exists(id => id == print.Identity) ? shown.Filter(id => id != print.Identity).Strict()
+                    : shown.Skip(int.Max(0, shown.Count - Most + 1)).Add(print.Identity).Strict();
+                return view with {
+                    OutputProof = Conversions.Present<OutputProof>(!next.IsEmpty,
+                        open.Map(held => held with { Files = next }).IfNone(() => new Beside(print.Destination, next))),
+                };
+            });
+
+        internal static IO<Unit> Change(RhinoDoc doc, Func<Beside, Beside> change)
+            => Workspace.Write(doc, view => view with {
+                OutputProof = view.OutputProof.Map(proof => proof is Beside held ? change(held) : proof),
+            });
     }
 
     internal sealed record PublishedFile(Guid Plan, FileIdentity File, FolderPath Folder, FileReceipt Receipt) {
@@ -101,6 +130,7 @@ internal closed record OutputProof(FilePath Path) {
         Planned planned => plan.Files.Find(file => file.Identity == planned.File),
         Reading reading => reading.Publication.Bind(publication => publication.Locate(plan, Path)),
         Read read => read.Publication.Bind(publication => publication.Locate(plan, Path)),
+        Beside beside => beside.Prints(plan).Head.Map(static print => (PlannedFile)print),
     };
 
     internal static IO<Unit> Open(Workspace workspace, FilePath path) => Inspect(workspace, path);
@@ -190,7 +220,8 @@ internal closed record OutputProof(FilePath Path) {
             OutputProof = view.OutputProof.Bind(static proof => proof switch {
                 Planned { Focus.IsSome: true } plan => Some<OutputProof>(plan with { Focus = None }),
                 Read { Focus.IsSome: true } opened => Some<OutputProof>(opened with { Focus = None }),
-                Planned or Read or Reading => None,
+                Beside { Enlarged: true } beside => Some<OutputProof>(beside with { Enlarged = false }),
+                Planned or Read or Reading or Beside => None,
             })
         });
 }

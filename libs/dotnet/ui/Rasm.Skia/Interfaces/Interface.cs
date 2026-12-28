@@ -28,6 +28,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Arrangement Switcher { get; init; } = new Arrangement.Icons();
     public Side SwitcherSide { get; init; } = Side.Top;
     public bool Collapses { get; init; } = true;
+    public Option<Fraction> WhileHeld { get; init; }
     public Option<Shortcut> Hide { get; init; }
     public Option<Shortcut> Search { get; init; }
     public Func<Theme, Theme> Theme { get; init; } = identity;
@@ -60,8 +61,6 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 
     internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
         => rows.Bind(static row => toSeq(SuperEnumerable.TraverseDepthFirst(row, static child => child.Children)));
-
-    internal static Seq<Row<TState>> Members(Group<TState> group) => group.Children;
 }
 
 public sealed record LivePicturePolicy {
@@ -124,11 +123,12 @@ public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TSt
     public Arrangement Arrangement { get; init; } = new Arrangement.Form();
     public Option<Tier> Tier { get; init; }
     public Option<Entrance> Entrance { get; init; }
+    public Option<Fraction> WhileHeld { get; init; }
     public bool Captured { get; init; }
 
     public PaneContent Content(View view, Option<Spot> anchor = default)
         => new(Key, Place.Anchored(anchor), Tier.IfNone(Styling.Tier.Card), view) {
-            Width = Width, Height = Height, Entrance = Entrance, Captured = Captured,
+            Width = Width, Height = Height, Entrance = Entrance, WhileHeld = WhileHeld, Captured = Captured,
         };
 
     public Pane<TOuter> Under<TOuter>(StateScope<TOuter, TState> scope) where TOuter : notnull
@@ -143,6 +143,7 @@ public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TSt
             Arrangement = Arrangement,
             Tier = Tier,
             Entrance = Entrance,
+            WhileHeld = WhileHeld,
             Captured = Captured,
         }, scope);
 }

@@ -2,7 +2,7 @@ using System.Drawing;
 using System.Globalization;
 using System.Numerics;
 using Rasm.Drafting.Sheets;
-using Rasm.RhinoCommon.Render.Settings;
+using Rasm.RhinoCommon.Render;
 using Rasm.Skia.Editing.Values;
 using Rhino;
 

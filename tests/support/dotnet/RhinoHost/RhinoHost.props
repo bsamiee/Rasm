@@ -11,6 +11,10 @@
         <TestHost Condition="'$(IsTestApplication)' == 'true'">rhino</TestHost>
     </PropertyGroup>
 
+    <PropertyGroup Label="Rhino Runtime Assets" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true'">
+        <SupportedPlatforms>Linux;macOS;Windows</SupportedPlatforms>
+    </PropertyGroup>
+
     <PropertyGroup Label="Rhino In Process" Condition="'$(RhinoInProcess)' == 'true'">
         <RhinoHost>true</RhinoHost>
         <TargetFramework />
@@ -102,12 +106,6 @@
         <PackageReference Include="RhinoCommon" GeneratePathProperty="true" PrivateAssets="all">
             <ExcludeAssets Condition="$([MSBuild]::IsOSUnixLike())">compile;runtime</ExcludeAssets>
         </PackageReference>
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute">
-            <_Parameter1>macos$(MacOSDeploymentTarget)</_Parameter1>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="System.Runtime.Versioning.SupportedOSPlatformAttribute">
-            <_Parameter1>windows</_Parameter1>
-        </AssemblyAttribute>
     </ItemGroup>
 
     <ItemGroup Label="Rhino Mac Assemblies" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">

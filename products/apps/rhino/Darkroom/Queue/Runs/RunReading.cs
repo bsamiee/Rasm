@@ -6,7 +6,7 @@ using Darkroom.Queue.Planning;
 using NodaTime;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia.Interfaces;
 using Rasm.Storage.Files;

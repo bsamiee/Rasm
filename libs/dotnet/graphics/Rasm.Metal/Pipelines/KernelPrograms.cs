@@ -1,7 +1,7 @@
 using System.Numerics;
 using Metal;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal.Passes;
+using Rasm.Metal.Pictures;
 
 namespace Rasm.Metal.Pipelines;
 
