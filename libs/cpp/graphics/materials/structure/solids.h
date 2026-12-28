@@ -22,6 +22,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "graphics/shading/surfaces/sheets.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -114,8 +115,11 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(relief) material_clefts {
     template <typename Older>
     auto over(const Surface_state held, const Older older) const -> Surface_state;
 
+private:
     auto parted(const Surface_state held, const struct Fractured& found) const -> Surface_state;
     auto opened(const Surface_state body, const struct Fractured& found) const -> Surface_state;
+
+public:
 #endif
     STAGE
 } material_clefts;
@@ -232,21 +236,21 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
     return by_reference([&]() __attribute__((always_inline)) -> Surface_state {
         const Clear_matter host = Clear_matter::of(held.surface);
         const float body = host.thickness;
+        const float3 inward = -held.stock.normal();
+        const auto drawn = lay_axes(direction, stretch);
+        const float rate = metal::length(drawn * inward);
         const auto suspended = [&]() __attribute__((always_inline)) {
-            const float3 inward = -held.stock.normal();
-            const auto drawn = lay_axes(direction, stretch);
-            const float rate = metal::length(drawn * inward);
             const float above = shallowest * body;
             const bool solid = matter.stated();
             const float3 color = solid ? float3(matter.solved().color) : float3(1.0F);
-            const Gas_wall wall{host.medium.index(), metal::mix(1.0F, bodies.shape.flatness, bodies.alignment) / rate};
+            const Gas_wall wall{host.medium.index(), metal::mix(1.0F, bodies.shape.proportions(0.5F).y, bodies.alignment) / rate};
             const auto crossed = [&](const Embedded_body& seen, const Dual<2> edge, const float breadth, const float top, const float visible, const float share) {
                 const float below = above + top / rate;
                 const auto stone = [&] { return below * seen.light.a < seen.depth ? Embedded_body{}.behind(color, share, below).over(seen, 1.0F) : seen.behind(color, share, below); };
                 const auto bubble = [&] {
                     const Dual<2> rim = max(1.0F + edge * (2.0F / breadth), 0.0F);
                     const float chord = wall.steepness * breadth * metal::sqrt(metal::max(1.0F - rim.value * rim.value, 0.0F));
-                    return seen.clouded(color, wall.turned(rim) * visible, below, share * chord);
+                    return seen.clouded(color, wall.turned(rim) * visible, below, share * metal::min(chord, metal::max(deepest * body - below, 0.0F)));
                 };
                 const auto cloud = [&] { return seen.clouded(color, solid ? share : 1.0F - metal::powr(1.0F - share, wall.turned()), below); };
                 return share <= 0.0F ? seen : breadth <= 0.0F ? cloud() : solid ? stone() : bubble();
@@ -255,7 +259,7 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
             const Embedded_body seen = bodies.met<true>(start, {.settings = {.recess = rate * (deepest * body - above)}}, Even_content{}, 1.0F, crossed);
             return seen.seen_in(held, material_solid_constituent_inclusion);
         };
-        return bodies.volume * bodies.grading.coarsest() * body > 0.0F && deepest > shallowest ? suspended() : held;
+        return bodies.volume * bodies.grading.coarsest() * body * rate > 0.0F && deepest > shallowest ? suspended() : held;
     });
 }
 
@@ -265,7 +269,9 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
             const Dual<2> away = wall.distance.field();
             const float3 across = safe_normalize(reciprocal_steps(held.stock) * away.slope);
             const Surface_location place = held.stock.moved(across, away * (1.0F / (1.0F + stretch) - 1.0F));
-            const auto stepped = [&](const uint lane) { return rough(place, patch_wavelength * hackle, cracks.network.walls.hurst, branch(branch(cracks.network.seed, 60U), lane)).value; };
+            const auto stepped = [&](const uint lane) {
+                return hackle > 0.0F ? rough(place, patch_wavelength * hackle, cracks.network.walls.hurst, branch(branch(cracks.network.seed, 60U), lane)).value : 0.0F;
+            };
             const auto patched = [&] {
                 return with<&Surface_wall::roughness, &Surface_wall::depth, &Surface_wall::share>(wall,
                     roughness,
@@ -328,7 +334,7 @@ inline auto material_zoning::dispersed(const Surface_state& held, const material
                 return visible > 0.0F && metal::length_squared(inward.yz) > 0.0F ? fold(Steps<32U>(last - first + 1.0F), seen, column) : seen;
             });
         };
-        return held.with<&Surface_state::stock, &Surface_state::pieces>(found.stock, set.sized() && set.sheets > 0U && set.size().z * air > 0.0F ? buried() : separated);
+        return held.with<&Surface_state::stock, &Surface_state::pieces>(found.stock, set.sized() && set.sheets > 0U && set.ligament < 1.0F && set.size().z * air > 0.0F ? buried() : separated);
     });
 }
 

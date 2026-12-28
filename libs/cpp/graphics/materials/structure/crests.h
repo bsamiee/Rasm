@@ -87,17 +87,19 @@ private:
         auto feature() const -> float { return lee * top; }
 
         auto integral(const float x) const -> float4 {
-            const auto [trough, wide, climb, a] = flank(x);
+            const Flank side = flank(x);
+            const float a = side.start;
             const float b = sharpness;
-            const auto filled = [&, a = a](const float p) { return p * p * float2(a / 2.0F + b * p / 3.0F, p * (a * a / 3.0F + p * (a * b / 2.0F + b * b * p / 5.0F))); };
-            return float4(trough * filled(top) + wide * filled(climb), climb * (a + b * climb), climb > 0.0F ? (a + 2.0F * b * climb) / wide : 0.0F);
+            const auto filled = [&](const float p) { return p * p * float2(a / 2.0F + b * p / 3.0F, p * (a * a / 3.0F + p * (a * b / 2.0F + b * b * p / 5.0F))); };
+            return float4(side.trough * filled(top) + side.run * filled(side.climb), side.climb * (a + b * side.climb), side.climb > 0.0F ? (a + 2.0F * b * side.climb) / side.run : 0.0F);
         }
 
         auto steepness(const float x) const -> float {
-            const auto [trough, wide, climb, a] = flank(x);
+            const Flank side = flank(x);
+            const float a = side.start;
             const float b = sharpness;
-            const auto climbed = [&, a = a](const float p) { return p * (a * a + p * (2.0F * a * b + p * (4.0F * b * b / 3.0F))); };
-            return trough * climbed(top) / (lee * (1.0F - lee)) + climbed(climb) / wide;
+            const auto climbed = [&](const float p) { return p * (a * a + p * (2.0F * a * b + p * (4.0F * b * b / 3.0F))); };
+            return side.trough * climbed(top) / (lee * (1.0F - lee)) + climbed(side.climb) / side.run;
         }
 
         auto bend(const float x) const -> float {

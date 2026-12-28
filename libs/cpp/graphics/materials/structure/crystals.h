@@ -58,6 +58,9 @@ typedef struct SUBJECT(pattern) material_crystal_phase {
     material_crystal_population population;
     uint32_t overgrowth PARAMETER(parameter_unit_one, 0, material_crystal_phases - 1, "Phase forming the mantle");
     uint32_t generation PARAMETER(parameter_unit_one, 0, material_crystal_phases - 1, "Order of growth, phases of one generation competing for the same nuclei and earlier ones keeping their shape");
+#ifdef __METAL_VERSION__
+    auto share() const -> float { return habit.size > 0.0F ? population.share : 0.0F; }
+#endif
 } material_crystal_phase;
 
 typedef struct SUBJECT(pattern) material_crystals {
@@ -82,7 +85,7 @@ typedef struct SUBJECT(pattern) material_grain {
     float polish PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of roughness between crystals, each taking the abrasive by the way it lies");
     float relief PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Spread of height between crystals");
 #ifdef __METAL_VERSION__
-    auto operator()(const struct Strata_point at, const uint field) const -> struct Grain_sample;
+    auto operator()(const struct Strata_point& at, const uint field) const -> struct Grain_sample;
 #endif
 } material_grain;
 
@@ -205,7 +208,7 @@ struct Crystal_growth {
             Ranking<4U> arrivals = {};
         };
 
-        const uint count = fold(Steps<Phases>(), 0U, [&](const uint index, const uint last) { return phases(index).population.share > 0.0F ? index + 1U : last; });
+        const uint count = fold(Steps<Phases>(), 0U, [&](const uint index, const uint last) { return phases(index).share() > 0.0F ? index + 1U : last; });
         const auto stream_of = [&](const Generation& generation) { return branch(crystals.seed, outline_stream + generation.first); };
 
         const auto nucleating = [&](const uint first, const Progress& before) __attribute__((always_inline)) {
@@ -295,13 +298,13 @@ struct Crystal_growth {
                 const float block = metal::exp2(metal::ceil(metal::log2(pixel)));
                 const uint4 words = hashed(lattice(block).cell, branch(stream_of(generation), crowds + offset));
                 const float left = generation.covering * (1.0F - drawn(phase)) * inverse;
-                const auto mean = min(1.0F, left * phase.population.share / generation.share * enriched(phase.population.affinity, richness) / generation.richness);
+                const auto mean = min(1.0F, left * phase.share() / generation.share * enriched(phase.population.affinity, richness) / generation.richness);
                 const Crystallite crowd{
                     .active = active,
                     .arrival = Dual<3>(M_SQRT1_2_F),
                     .edge = Dual<3>(-0.5F * phase.habit.size),
                     .draw = unit_draws(words),
-                    .population = metal::max(1.0F, block * block / (phase.habit.size * phase.habit.size)),
+                    .population = metal::max(1.0F, safe_div(block * block, phase.habit.size * phase.habit.size)),
                     .phase = index,
                     .key = words.x
                 };
@@ -387,7 +390,7 @@ private:
 
     MEANING("Share of the crystals of a phase drawn one by one, by their own size on the picture") auto drawn(const material_crystal_phase phase) const -> float {
         constexpr float2 fading(0.35F, 1.0F);
-        return phase.population.share > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / phase.habit.size) : 0.0F;
+        return phase.share() > 0.0F ? 1.0F - metal::smoothstep(fading.x, fading.y, pixel / phase.habit.size) : 0.0F;
     }
 
     [[gnu::always_inline]] auto generation(const uint first, const uint count, const float left) const -> Generation {
@@ -398,7 +401,7 @@ private:
             Generation{.first = first, .last = first, .fine = first},
             [&](const uint, const Generation held) __attribute__((always_inline)) {
                 const material_crystal_phase phase = phases(held.last);
-                const float share = phase.population.share;
+                const float share = phase.share();
                 const float single = drawn(phase);
                 const auto weight = share * enriched(phase.population.affinity, richness);
                 return Generation{
@@ -595,16 +598,16 @@ template <int Rank, uint Phases, typename Source, typename State, typename Visit
 
 // --- [EQUAL_GRAINS]
 
-[[gnu::always_inline]] inline auto material_grain::operator()(const Strata_point at, const uint field) const -> Grain_sample {
+[[gnu::always_inline]] inline auto material_grain::operator()(const Strata_point& at, const uint field) const -> Grain_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Grain_sample {
         constexpr float bevel = 2.0F * (0.5F + level_samples.y / 3.0F) / level_samples.x;
-        const float3 stretch(1.0F, 1.0F / elongation, 1.0F);
+        const float3 stretch(1.0F, safe_div(1.0F, elongation, 1.0F), 1.0F);
         const Surface_location flat = at.location() * stretch;
         const metal::float3x3 axes = at.axes();
         const material_crystals growth{.confluent = 1U, .seed = field};
         const material_crystal_phase phase{.habit = {.size = size, .spread = spread, .width = 1.0F, .thickness = 1.0F, .raggedness = raggedness}, .population = {.share = 1.0F}};
         const Surface_location stock{float3(0.0F), at.pixel[0], at.pixel[1]};
-        const Grain_sample unseen{.own = 0.5F, .other = 0.5F, .step = relief, .steepness = stock.unresolved_slopes(bevel / (size * size)).slope_covariance};
+        const Grain_sample unseen{.own = 0.5F, .other = 0.5F, .step = size > 0.0F ? relief : 0.0F, .steepness = stock.unresolved_slopes(safe_div(bevel, size * size)).slope_covariance};
         const auto met = [&](const Grain_sample held, const Crystallite crystal, const Dual<2> share) __attribute__((always_inline)) {
             const auto entered = [&]() __attribute__((always_inline)) {
                 const float3 inside = crystal.frame * crystal.local / stretch;
