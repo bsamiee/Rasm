@@ -133,27 +133,36 @@ internal sealed class KeptIterations {
     private readonly Component _component;
     private readonly Channel<Unit> _due = Channel.CreateBounded<Unit>(1);
     private readonly Ref<Option<(KeptCall Call, IO<Unit> Cancel)>> _step = Ref(Option<(KeptCall Call, IO<Unit> Cancel)>.None);
-    private readonly Atom<(KeptGeneration Latest, bool Accepted)> _state;
+    private readonly Lock _solving = new();
+    private (KeptGeneration Latest, bool Accepted) _state;
 
     internal KeptIterations(Component component)
-        => (_component, _state) = (component, Atom((new KeptGeneration(this, new([]), [], 0), false)));
+        => (_component, _state) = (component, (new KeptGeneration(this, new([]), [], 0), false));
+
+    private (KeptGeneration Latest, bool Accepted) State {
+        get { lock (_solving) return _state; }
+    }
 
     // --- [SOLVES]
 
     internal KeptGeneration Started(int count, IterationInputs shared) {
-        KeptGeneration next = _state.Swap(held => (held.Latest.Next(count, shared), false)).Latest;
+        KeptGeneration next;
+        lock (_solving) {
+            next = _state.Latest.Next(count, shared);
+            _state = (next, false);
+        }
         return Superseded().Return(next);
     }
 
     internal Unit Accepted(Option<KeptGeneration> solved) {
         Option<KeptGeneration> settled = solved.Map(static generation => generation.Accepted());
-        _ = _state.Swap(held => (settled.IfNone(() => held.Latest.Next(0, new([]))), true));
+        lock (_solving) _state = (settled.IfNone(() => _state.Latest.Next(0, new([]))), true);
         _ = Superseded();
         return Signalled();
     }
 
     internal Unit Superseded() {
-        bool Outdated((KeptCall Call, IO<Unit> Cancel) step) => !_state.Value.Latest.Holds(step.Call);
+        bool Outdated((KeptCall Call, IO<Unit> Cancel) step) => !State.Latest.Holds(step.Call);
         return _step.Value.Exists(Outdated)
             ? ignore(Session.StartAsync(_step.Exchange(held => held.Filter(step => !Outdated(step)))
                 .Bind(prior => prior.Filter(Outdated).Traverse(static step => step.Cancel).As().Map(static _ => unit))))
@@ -173,7 +182,7 @@ internal sealed class KeptIterations {
 
     private IO<Unit> Turn(Document document)
         => IO.lift(() => {
-            (KeptGeneration latest, bool accepted) = _state.Value;
+            (KeptGeneration latest, bool accepted) = State;
             ServerState server = document.Solution.State;
             bool idle = server is { CurrentlyRunning: null, Phase: SolutionPhase.Completed };
             bool open = accepted && _component.Activity is ObjectActivity.Enabled && (idle || server.CurrentlyRunning is not null);
