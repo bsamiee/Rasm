@@ -53,11 +53,6 @@ static_assert(sizeof(Imaging_pyramid) == 32U && alignof(Imaging_pyramid) == 4U);
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-static inline uint32_t pyramid_level_side(const uint32_t side, const uint32_t level) {
-    const uint32_t halved = side >> level;
-    return halved == 0U ? 1U : halved;
-}
-
 [[gnu::nothrow]] MEANING("Pass that writes any levels of a picture, each texel from the exact area it covers") size_t imaging_pyramid_plan(
     const Imaging_pyramid* _Nonnull pyramid, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
