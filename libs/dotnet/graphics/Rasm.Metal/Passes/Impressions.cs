@@ -145,19 +145,19 @@ internal static unsafe class Impressions {
             Extent = sheet.Size, Time = (float)sheet.Time.TotalSeconds,
             Controls = sheet.Fields.Take(sheet.Print.Plates.Count).Map(Controls).Bind(static controls => controls).Strict(),
         };
-        return graph.Lowered(graph.Controls.IsEmpty ? default : MemoryMarshal.AsBytes<imaging_print_plate>([
+        return graph.Lowered(graph.Controls.IsEmpty ? default : MemoryMarshal.AsBytes([
             .. sheet.Print.Plates.Map(static plate => plate.Parameters(working: Gamut.StandardRgb)),
         ]).ToArray());
 
         static Seq<FieldControl> Controls(PlateFields fields, int index) {
             return [
-                .. At(fields.Choice, static (ref imaging_print_plate plate) => ref plate.choice),
-                .. At(fields.Dryness, static (ref imaging_print_plate plate) => ref plate.press.dryness),
-                .. At(fields.Center, static (ref imaging_print_plate plate) => ref plate.screen.center),
-                .. At(fields.Angle, static (ref imaging_print_plate plate) => ref plate.screen.angle),
-                .. At(fields.Outline, static (ref imaging_print_plate plate) => ref plate.screen.mark.outline),
-                .. At(fields.Size, static (ref imaging_print_plate plate) => ref plate.screen.mark.size),
-                .. At(fields.Turn, static (ref imaging_print_plate plate) => ref plate.screen.mark.turn),
+                .. At(fields.Choice, static (ref plate) => ref plate.choice),
+                .. At(fields.Dryness, static (ref plate) => ref plate.press.dryness),
+                .. At(fields.Center, static (ref plate) => ref plate.screen.center),
+                .. At(fields.Angle, static (ref plate) => ref plate.screen.angle),
+                .. At(fields.Outline, static (ref plate) => ref plate.screen.mark.outline),
+                .. At(fields.Size, static (ref plate) => ref plate.screen.mark.size),
+                .. At(fields.Turn, static (ref plate) => ref plate.screen.mark.turn),
             ];
 
             Seq<FieldControl> At<T>(Option<Field> field, FieldMember<imaging_print_plate, T> member) where T : unmanaged

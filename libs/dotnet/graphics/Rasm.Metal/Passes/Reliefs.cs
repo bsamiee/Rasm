@@ -18,6 +18,7 @@ namespace Rasm.Metal.Passes;
 
 internal static class Reliefs {
     private const float Unlimited = 1e6f;
+    internal static readonly uint[] element = new[] { 0u, 1u };
 
     // --- [MEASURES]
 
@@ -80,7 +81,7 @@ internal static class Reliefs {
         => heights switch {
             Picture.Image { Source: PixelSource.Frame { Data.Complete: var complete } } => complete,
             Picture.Retained { Input: var input } => Complete(input),
-            _ => false,
+            Picture.Frame or Picture.Transformed or Picture.Positional or Picture.Filtered or Picture.Warped or Picture.Convolved or Picture.Masked or Picture.Measured or Picture.Quantized or Picture.Sorted or Picture.Denoised or Picture.Reconstructed or Picture.Guide or Picture.Image or Picture.Generated or Picture.Pattern or Picture.Composited or Picture.Kernel => false,
         };
 
     private static imaging_relief_domain Domain(ReliefGrid grid)
@@ -115,7 +116,7 @@ internal static class Reliefs {
                 : role == PlaneRole.ObjectId || role == PlaneRole.MaterialId ? [.. Enumerable.Repeat(new imaging_carried_lane { turn = imaging_turn.name }, 4)]
                 : [];
 
-        static imaging_carried_lane[] Vector(imaging_turn turn) => [.. Enumerable.Repeat(new imaging_carried_lane { turn = turn, lanes = new[] { 0u, 1u }, scale = 1f }, 2)];
+        static imaging_carried_lane[] Vector(imaging_turn turn) => [.. Enumerable.Repeat(new imaging_carried_lane { turn = turn, lanes = element, scale = 1f }, 2)];
     }
 
     private static uint Rows(Option<ReliefMesh> mesh) => (uint)mesh.Bind(static held => held.Continuations).Map(static rows => rows.Count).IfNone(0);
@@ -154,5 +155,5 @@ internal static class Reliefs {
     }
 
     [Description("Names what the record of a run holds")]
-    internal static UInt128 Version<T>(T asked) where T : unmanaged => XxHash128.HashToUInt128(MemoryMarshal.AsBytes<T>([asked]));
+    internal static UInt128 Version<T>(T asked) where T : unmanaged => XxHash128.HashToUInt128(MemoryMarshal.AsBytes([asked]));
 }

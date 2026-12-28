@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Rasm.ClangSharp;
 using Rasm.Geometry.Curves;
 using Rasm.Imaging.Shading;
 using Rasm.Imaging;
@@ -89,8 +88,8 @@ public static class ModelDrawing {
         => (PlannedOperation.Of(nameof(Planners.viewport_drawing_plan), pins => new viewport_drawing {
             lines = settings with { levels = (uint)levels.Count }, pens = pins.Of<viewport_pen>(lines.Pens.Map(Pen).ToArray()), levels = pins.Of<viewport_level>(levels.ToArray()),
         }, Seq(viewport_drawing_role.counts, viewport_drawing_role.ribbons, viewport_drawing_role.paths, viewport_drawing_role.joints), [
-            .. Surfaces.Seen<viewport_drawing_role>(view with { Normals = None }), (viewport_drawing_role.bodies, new PlannedSource(KernelRows.Of<viewport_body>(rows.Bodies))),
-            (viewport_drawing_role.topologies, new PlannedSource(KernelRows.Of<viewport_topology>(topology))),
+            .. Surfaces.Seen<viewport_drawing_role>(view with { Normals = None }), (viewport_drawing_role.bodies, new PlannedSource(KernelRows.Of(rows.Bodies))),
+            (viewport_drawing_role.topologies, new PlannedSource(KernelRows.Of(topology))),
         ]) with { Reached = rows.Reached }).Run(view.Camera.Lens.Extent, None, KernelOutput.Rows.Of<viewport_line_counts>(1), KernelOutput.Rows.Of<vector_ribbon>(room.Ribbons),
             KernelOutput.Rows.Of<vector_ribbon_path>(room.Segments), KernelOutput.Rows.Of<vector_joint>(room.Joints));
 
@@ -113,15 +112,15 @@ public static class ModelDrawing {
     // --- [LEVELS]
 
     private static Fin<Seq<viewport_level>> Levels(Model model, Camera camera, ModelLines lines) {
-        viewport_level single = new() { interval = float.PositiveInfinity, count = 1u, material = (uint)InternalMetalTypes.viewport_every_surface };
+        viewport_level single = new() { interval = float.PositiveInfinity, count = 1u, material = InternalMetalTypes.viewport_every_surface };
         ModelLineKinds kinds = lines.Pens.Fold(ModelLineKinds.None, static (held, pen) => held | pen.Kinds);
         Seq<viewport_level> cuts = kinds.HasFlag(ModelLineKinds.Cut)
             ? toSeq(Range(1, model.Section.Map(static section => section.Planes.Count).IfNone(0))).Map(plane => single with { field = viewport_field.distance, kind = viewport_line_flags.cut, cut = (uint)plane }) : [];
         Seq<viewport_level> contours = kinds.HasFlag(ModelLineKinds.Contour) ? [single with { field = viewport_field.facing, kind = viewport_line_flags.contour }] : [];
         return lines.Levels.Traverse(level => level switch {
-            ModelLevel.Height height => Fin.Succ(Repeated(
+            ModelLevel.Height height => Repeated(
                 single with { field = viewport_field.distance, kind = viewport_line_flags.level, plane = Surfaces.Placed(height.Plane, model.Place), material = height.Material.IfNone(single.material) },
-                Span(model, Surfaces.Placed(height.Plane, model.Place)), height.Interval.Map(static rise => (double)rise.Meters), alone: 0f)),
+                Span(model, Surfaces.Placed(height.Plane, model.Place)), height.Interval.Map(static rise => (double)rise.Meters), alone: 0f),
             ModelLevel.Value value => Repeated(single with { field = viewport_field.attribute, kind = viewport_line_flags.level }, value.Range, value.Interval.Map(static step => (double)step), value.Range.Low),
             ModelLevel.Shade shade => shade.Lamp.From(camera).ToFin(Fault.Of(ImagingReason.Missing, shade.Lamp)).Map(lamp => Seq(single with {
                 field = viewport_field.light,
@@ -135,7 +134,7 @@ public static class ModelDrawing {
     private static Seq<viewport_level> Repeated(viewport_level level, LevelRange range, Option<double> interval, float alone)
         => interval.Match(
             Some: rise => {
-                double most = NativeMethods.viewport_most_steps;
+                const double most = NativeMethods.viewport_most_steps;
                 double first = double.Ceiling(range.Low / rise);
                 double count = double.Floor(range.High / rise) - first + 1d;
                 return toSeq(Range(0, (int)double.Clamp(double.Ceiling(count / most), 0d, NativeMethods.viewport_most_levels + 1d))).Map(part => level with {

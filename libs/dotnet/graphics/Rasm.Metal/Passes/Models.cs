@@ -45,11 +45,11 @@ internal static class Models {
             from drawn in scope.Record(operation, extent, planes.Map(static plane => new PlannedSource(Some(plane.Texture))).Strict())
             select new Made(planes.Map(static plane => new RunOutput(plane)).Strict()), CacheOutput: false);
 
-    private static unsafe PlannedOperation Modeled(Model model, Camera camera, ModelRows rows)
+    private static PlannedOperation Modeled(Model model, Camera camera, ModelRows rows)
         => PlannedOperation.Of(nameof(Planners.viewport_model_plan), pins => Stated(model, camera, rows, pins), toSeq(Range(0, model.Tinted ? 4 : 3))
             .Map(static plane => (SurfaceRole)plane is SurfaceRole.Colors ? viewport_model_role.colors : (viewport_model_role)plane).Strict(), Placed(rows)) with { Reached = rows.Reached };
 
-    private static Seq<(viewport_model_role Role, PlannedSource Source)> Placed(ModelRows rows) => [(viewport_model_role.bodies, new PlannedSource(KernelRows.Of<viewport_body>(rows.Bodies)))];
+    private static Seq<(viewport_model_role Role, PlannedSource Source)> Placed(ModelRows rows) => [(viewport_model_role.bodies, new PlannedSource(KernelRows.Of(rows.Bodies)))];
 
     [Description("Bodies of like size draw together, the largest first, as a draw takes as many triangles as the largest of its bodies has")]
     private static unsafe viewport_model Stated(Model model, Camera camera, ModelRows rows, PinnedMemory pins) {

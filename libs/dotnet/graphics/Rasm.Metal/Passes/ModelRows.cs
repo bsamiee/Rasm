@@ -163,7 +163,7 @@ internal sealed class ModelRows : IDisposable {
         MeshBody mesh = body.Mesh;
         EdgeRoom room = new(mesh.Triangles.Length / 3, body.Lines.Length);
         bool shared = ByVertex(mesh.Normals, mesh);
-        return pool.Leased(room.Length, MTLResourceOptions.StorageModeShared | MTLResourceOptions.HazardTrackingModeTracked).Bind(lease => {
+        return pool.Leased(room.Length, MTLResourceOptions.HazardTrackingModeTracked).Bind(lease => {
             using PinnedMemory pins = new();
             byte* start = (byte*)lease.Buffer.Contents;
             viewport_mesh stated = new() {

@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using Metal;
 using ObjCRuntime;
-using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;

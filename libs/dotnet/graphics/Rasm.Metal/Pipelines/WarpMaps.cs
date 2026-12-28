@@ -11,10 +11,8 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Commands;
-using Rasm.Metal.Passes;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
-using Rasm.Traversals;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -42,7 +40,7 @@ internal static class WarpMaps {
             imaging_warp_content content = pass.Role.Map(plane => plane.IsColor ? imaging_warp_content.color : s_mixed.Exists(mixed => mixed == plane) ? imaging_warp_content.averaged : imaging_warp_content.exact)
                 .IfNone(() => pass.Input.Content is PixelContent.Values ? imaging_warp_content.averaged : imaging_warp_content.color);
             float absent = pass.Role == Some(PlaneRole.Depth) ? float.PositiveInfinity : 0f;
-            BoundRecord frames = BoundRecord.Stacked(pass.Input.Cons(pass.Warp.Earlier).Map(frame => BoundRecord.Of<imaging_warp_frame>(bind => new imaging_warp_frame { picture = bind(frame), absent = absent })));
+            BoundRecord frames = BoundRecord.Stacked(pass.Input.Cons(pass.Warp.Earlier).Map(frame => BoundRecord.Of(bind => new imaging_warp_frame { picture = bind(frame), absent = absent })));
             return Work.Operation((Record: record, Frames: frames, Content: content, pass.Warp.Window), pass.Input, static (held, size, textures) =>
                 (held.Record.Named(textures), held.Frames.Named(textures)).Apply((moments, pictures) => Stated(moments, held.Window, size, imaging_warp_role.plane, default, pictures, [held.Content]) with {
                     Reached = held.Record.Resources + held.Frames.Resources,
@@ -66,7 +64,7 @@ internal static class WarpMaps {
 
     [Description("Places a chain reads, downward and past the edges, for a later one")]
     internal static Fin<Work> Traced(Picture input, Warp warp)
-        => Chained(warp, input).Map(record => Traced((Record: record, Source: Option<PixelExtent>.None, Placement: default(imaging_warp_placement)), input));
+        => Chained(warp, input).Map(record => Traced((Record: record, Source: Option<PixelExtent>.None, Placement: default), input));
 
     private static Work Traced((BoundRecord Record, Option<PixelExtent> Source, imaging_warp_placement Placement) places, WorkSize over)
         => Work.Operation(places, over, static (held, size, textures) => held.Record.Named(textures)
@@ -100,28 +98,26 @@ internal static class WarpMaps {
     }
 
     private static Fin<BoundRecord> Chained(Warp warp, Picture input, Option<PixelExtent> source = default)
-        => from chains in warp.Moments.Traverse(maps => Within(maps, warp.Sampler, input).Traverse(map => Step(map, input, warp.Window.Map(static held => held.Extent) || source)).As()
-               .Map(static steps => s_moment.Followed(steps))).As()
-           from record in BoundRecord.Of(bind => new imaging_warp_sampling {
+        => warp.Moments.Traverse(maps => Within(maps, warp.Sampler, input).Traverse(map => Step(map, input, warp.Window.Map(static held => held.Extent) || source)).As()
+               .Map(static steps => s_moment.Followed(steps))).As().Bind(chains => BoundRecord.Of(bind => new imaging_warp_sampling {
                softened = warp.Softened.Map<shading_texture_table>(picture => bind(picture)).IfNone(default(shading_texture_table)),
                sampling = warp.Sampler.Sampling, reach = warp.Sampler.Sampling.Reach, overshoot = 0.75f, across = warp.Sampler.Across, down = warp.Sampler.Down, sides = warp.Sides,
                share = warp.Share.Value, feather = warp.Seam, dispersion = warp.Dispersion, axis = warp.Fringe.Map(static lens => lens.Axis).IfNone(Vector2.Zero),
                fringe = warp.Fringe.Map(static lens => lens.Amount).IfNone(0f), fringe_power = warp.Fringe.Map(static lens => lens.Power).IfNone(0f), taps = (uint)warp.Taps,
                shutter = warp.Shutter.Parameters(), moments = (uint)warp.Moments.Count, frames = (uint)warp.Earlier.Count + 1u,
-           }).Followed(chains).Following(warp.Share, static (ref imaging_warp_sampling held) => ref held.share, static (ref imaging_warp_sampling held) => ref held.fields)
-           select record;
+           }).Followed(chains).Following(warp.Share, static (ref held) => ref held.share, static (ref imaging_warp_sampling held) => ref held.fields));
 
     [Description("A chain the kernel can walk, the first maps of a longer one held as a picture of the places they reach")]
     private static Seq<WarpMap> Within(Seq<WarpMap> maps, Sampler sampler, Picture input)
         => maps.Count <= InternalMetalTypes.imaging_warp_most_maps ? maps
             : Within(new WarpMap.Places(new Picture.Filtered(input, new TracedWarp(new Warp(maps.Take(InternalMetalTypes.imaging_warp_most_maps)) { Sampler = sampler })))
-                .Cons<WarpMap>(maps.Skip(InternalMetalTypes.imaging_warp_most_maps)), sampler, input);
+                .Cons(maps.Skip(InternalMetalTypes.imaging_warp_most_maps)), sampler, input);
 
     // --- [MAPS]
 
     private static Fin<BoundRecord> Step(WarpMap map, Picture input, Option<PixelExtent> canvas) {
         return Stated().Bind(record => record.Following(
-            map.Share, static (ref imaging_warp_map held) => ref held.share, static (ref imaging_warp_map held) => ref held.fields));
+            map.Share, static (ref held) => ref held.share, static (ref imaging_warp_map held) => ref held.fields));
 
         Fin<BoundRecord> Stated()
             => map switch {
@@ -193,7 +189,7 @@ internal static class WarpMaps {
             (int columns, int rows) = (lattice.Columns, lattice.Columns < 2 ? 0 : lattice.Points.Count / lattice.Columns);
             return from ruled in Fault.Unless(rows > 1 && rows * columns == lattice.Points.Count, ImagingReason.Miscounted, (lattice.Columns, lattice.Points.Count))
                    from plane in Picture.Table([.. lattice.Points.Map(static point => new Vector4(point, 0f, 1f))], columns)
-                   let strayed = lattice.Points.Map((point, index) => Vector2.Abs(point - new Vector2((index % columns) / (columns - 1f), (index / columns) / (rows - 1f)))).Fold(Vector2.Zero, Vector2.Max)
+                   let strayed = lattice.Points.Map((point, index) => Vector2.Abs(point - new Vector2(index % columns / (columns - 1f), index / columns / (rows - 1f)))).Fold(Vector2.Zero, Vector2.Max)
                    select (WarpMap.Pictured)new WarpMap.Places(plane) { Farthest = InShortSides(Overshoot * strayed) };
         }
 

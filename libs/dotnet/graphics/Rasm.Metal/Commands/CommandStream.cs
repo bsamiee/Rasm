@@ -135,10 +135,10 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     [Description("Buffer the counts of a histogram go into, which its reading is answered from")]
     internal IO<IMTLBuffer> Histogram(MPSImage target, HistogramScale scale)
-        => Shared(target.Texture.Device, (nuint)scale.Bins * (nuint)HistogramScale.Planes * sizeof(uint))
+        => Shared(target.Texture.Device, (nuint)scale.Bins * HistogramScale.Planes * sizeof(uint))
             .Map(buffer => {
                 _readings.Add((target.Handle, [], buffer, shared => {
-                    Fin<object> counts = Fin.Succ<object>(Statistics.Histogram(shared, scale));
+                    Fin<object> counts = Statistics.Histogram(shared, scale);
                     return _ => counts;
                 }
                 ));
@@ -155,14 +155,12 @@ internal sealed class CommandStream : MPSCommandBuffer {
             )))).BracketFail());
 
     internal IO<Unit> Reading(KernelRows asked, BufferRange source)
-        => from length in IO.lift(() => (long)asked.Count * asked.Stride is >= 0L and <= int.MaxValue and var bytes ? Fin.Succ((int)bytes) : Fault.Of(MetalReason.Oversize, (asked.Count, asked.Stride)))
-           from kept in (from shared in Shared(source.Buffer.Device, nuint.Max(1, (nuint)length))
+        => IO.lift(() => (long)asked.Count * asked.Stride is >= 0L and <= int.MaxValue and var bytes ? Fin.Succ((int)bytes) : Fault.Of(MetalReason.Oversize, (asked.Count, asked.Stride))).Bind(length => (from shared in Shared(source.Buffer.Device, nuint.Max(1, (nuint)length))
                          from copied in length is 0 ? IO.pure(unit) : Blit(blit => blit.CopyFromBuffer(source.Buffer, source.Offset, shared, 0, (nuint)length))
                          from added in IO.lift(() => _readings.Add((default, [asked], shared, held => _ => Rows(held, length))))
-                         select unit).BracketFail()
-           select kept;
+                         select unit).BracketFail());
 
-    private static unsafe Fin<object> Rows(IMTLBuffer shared, int length) => Fin.Succ<object>((ReadOnlyMemory<byte>)new ReadOnlySpan<byte>((void*)shared.Contents, length).ToArray());
+    private static unsafe Fin<object> Rows(IMTLBuffer shared, int length) => (ReadOnlyMemory<byte>)new ReadOnlySpan<byte>((void*)shared.Contents, length).ToArray();
 
     internal IO<(IMTLBuffer Shared, PixelExtent Extent)> Copied(IMTLTexture source)
         => from texel in IO.lift(() => Fault.Unless(source is { PixelFormat: MTLPixelFormat.RGBA32Float or MTLPixelFormat.R32Uint, TextureType: MTLTextureType.k2D },
@@ -289,6 +287,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
                     ignore(waits.Iter(signal => gate.EncodeWait(signal.Event, signal.Value)));
                     gate.Commit();
                 }
+
                 return unit;
             }).ThrowIfFail());
             commit();

@@ -31,10 +31,10 @@ internal sealed record ColorStep(imaging_color_step_code Code, BoundRecord Recor
 
     internal static ColorStep Of(imaging_color_step_code code) => new(code, new BoundRecord(default, []));
 
-    internal static ColorStep Of<T>(imaging_color_step_code code, T record) where T : unmanaged => new(code, BoundRecord.Of<T>(record));
+    internal static ColorStep Of<T>(imaging_color_step_code code, T record) where T : unmanaged => new(code, BoundRecord.Of(record));
 
     internal static ColorStep Of<T>(imaging_color_step_code code, Func<Func<KernelResource, shading_texture_table>, T> record) where T : unmanaged
-        => new(code, BoundRecord.Of<T>(bind => record(source => bind(source))));
+        => new(code, BoundRecord.Of(bind => record(source => bind(source))));
 
     [Description("Works over a shape, whose header stands in the record and whose steps stand behind it")]
     internal static Fin<ColorStep> Shaped(DistanceField field, Matrix3x2 frame, Func<field_program, ColorStep> step)

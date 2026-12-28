@@ -36,6 +36,7 @@ public static class SkyLamps {
                 };
                 return renderer.Textures.Leased(descriptor);
             }
+
             return from power in IO.lift(Fault.Unless(int.IsPow2(side), ImagingReason.Range, side))
                    from view in IO.lift((sky with { Discs = false }).Seen(context with { Camera = context.Camera || Some(new Camera(Matrix4x4.Identity, new LensProjection.Equirectangular(context.Extent), None)) }))
                    from map in IO.lift(Allocated).Transferring(

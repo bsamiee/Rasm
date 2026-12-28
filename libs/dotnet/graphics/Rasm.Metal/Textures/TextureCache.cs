@@ -67,8 +67,7 @@ internal sealed class TextureCache(TexturePool pool, Lock gate) {
             Seq<Entry> retired = stale.IsEmpty ? [] : toSeq(_entries.Values.Where(entry => stale.Contains(entry.Key) || entry.Made.Ancestors.Exists(stale.Contains))).Strict();
             retired.Iter(entry => Removed(entry));
             return fresh[true].AsIterable().Iter(entry => {
-                Entry kept = new(entry.Key, entry.Made) { Use = use, Bytes = pool.Idled(entry.Made.Texture.Texture) };
-                _entries[entry.Key] = kept;
+                _entries[entry.Key] = new(entry.Key, entry.Made) { Use = use, Bytes = pool.Idled(entry.Made.Texture.Texture) };
             });
         }
     }
@@ -119,7 +118,7 @@ internal sealed class StreamCache : IDisposable {
             resting = _resting;
         return toSeq(resting.Filter(row => row.Number < number).OrderByDescending(static row => row.Number))
             .Find(row => named(row.Number) == Some(row.Digest) && First(number, row.Number, counted) == row.Number && Removed(row.Stream)).Match(
-                Some: static row => Fin.Succ((row.Number, row.Stream)),
+                Some: static row => (row.Number, row.Stream),
                 None: () => GraphicsStream.Create().Map(stream => (Number: First(number, held: 0, counted) - 1, Stream: stream)));
     }
 

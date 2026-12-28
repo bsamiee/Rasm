@@ -97,7 +97,7 @@ public abstract unsafe class MaterialLibrary : IDisposable {
     internal static nint Matched(material_interface* table)
         => table is null ? throw new InvalidOperationException($"{nameof(material_interface)} rejected headers 0x{NativeMethods.InterfaceDigest:X16}") : (nint)table;
 
-    internal static Vector3 Daylight(in shading_surface_properties surface) {
+    internal static Vector3 Daylight(shading_surface_properties surface) {
         fixed (shading_surface_properties* point = &surface)
             return surface.fluorescence[3] > 0f ? ((material_interface*)s_table.Value)->daylight_read(point) : default;
     }

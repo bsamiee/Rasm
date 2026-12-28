@@ -169,11 +169,11 @@ internal sealed record KernelRecord(Assembly Library, string Function, BoundReco
             ? new((size.Width + threadgroup.Width - 1) / threadgroup.Width, (size.Height + threadgroup.Height - 1) / threadgroup.Height, (size.Depth + threadgroup.Depth - 1) / threadgroup.Depth)
             : size;
         MTLSize scale = grouped ? threadgroup : one;
-        double threads = (double)grid.Depth * (grouped ? Threads(threadgroup) : 1d);
+        double threads = grid.Depth * (grouped ? Threads(threadgroup) : 1d);
         return size is not { Width: > 0, Height: > 0, Depth: > 0 }
             ? Seq<(shading_kernel_origin, MTLSize, MTLSize, bool)>()
             : (program.ReadsOrigin
-                ? Fin.Succ(stream.Regions(work, (nuint)grid.Width, (nuint)grid.Height, grouped ? one : threadgroup, threads))
+                ? stream.Regions(work, (nuint)grid.Width, (nuint)grid.Height, grouped ? one : threadgroup, threads)
                 : stream.Fits(work, (double)grid.Width * grid.Height * threads).Map(_ => Seq(MTLRegion.Create2D(0, 0, grid.Width, grid.Height)))).Map(regions => regions.Map(region => (
                     Origin: new shading_kernel_origin { x = (uint)(region.Origin.X * scale.Width), y = (uint)(region.Origin.Y * scale.Height) },
                     Grid: new MTLSize(region.Size.Width, region.Size.Height, grid.Depth), Group: threadgroup, Grouped: grouped)));

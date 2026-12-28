@@ -144,8 +144,8 @@ public sealed class FramePresenter {
                color = color.Map(mapping => mapping with { frame = picture.Frame }).IfNone(default(imaging_present_color)),
            }
            from placed in picture.Place.Match(
-               Left: static corners => Fin.Succ((Vertex: KernelRecord.Kernel(ShaderFunction.ImagingPresentPlacedVertex).Entry, Vertices: (nuint)6, Depth: Option<IMTLTexture>.None,
-                   Record: Record.Of(MTLRenderStages.Vertex, 1, new Vector4(corners.First, corners.Last.X, corners.Last.Y)))),
+               Left: static corners => (Vertex: KernelRecord.Kernel(ShaderFunction.ImagingPresentPlacedVertex).Entry, Vertices: (nuint)6, Depth: Option<IMTLTexture>.None,
+                   Record: Record.Of(MTLRenderStages.Vertex, 1, new Vector4(corners.First, corners.Last.X, corners.Last.Y))),
                Right: held => Projected(held, uniforms, picture.Texture))
            let textures = placed.Depth.ToSeq().Map(static depth => (Stage: MTLRenderStages.Vertex, Texture: depth)).Add((MTLRenderStages.Fragment, picture.Texture)).Strict()
            from bounded in Fault.Unless(sections.Length <= InternalMetalTypes.imaging_present_most_sections, ImagingReason.Range, sections.Length)
@@ -220,7 +220,7 @@ public sealed class FramePresenter {
         Seq<int> offsets = drawing.Records.Scan(0, static (offset, record) => offset + (record.Bytes.Length + RecordAlignment - 1) / RecordAlignment * RecordAlignment).Strict();
         byte[] packed = new byte[offsets[^1]];
         drawing.Records.Zip(offsets).Iter(row => row.First.Bytes.CopyTo(packed.AsMemory(row.Second)));
-        return _textures.Leased<byte>(packed).Bind(values =>
+        return _textures.Leased(packed).Bind(values =>
             (from tables in drawing.Records.Map(static record => record.Stage).Distinct().Traverse(stage => Table(stage, values.Buffer)).As()
              from resident in Resident([values.Buffer, .. drawing.Textures.Map(static row => row.Texture)])
              select Drawn(values, resident, tables)).MapFail(error => fun(values.Dispose)().Return(error)));

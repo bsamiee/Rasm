@@ -78,18 +78,15 @@ internal static class Contours {
     private static imaging_contour_mark Marked(ContourMarks marks, MTLPixelFormat format)
         => marks switch {
             ContourMarks.Mask mask => new() { kind = imaging_contour_kind.mask, limit = mask.Level },
-            ContourMarks.Identity => new() { kind = Numbered(format) },
-            ContourMarks.Crease crease => new() { kind = imaging_contour_kind.crease, limit = (float)crease.Turn.Radians },
-            ContourMarks.Silhouette silhouette => new() { kind = imaging_contour_kind.silhouette, limit = silhouette.Bend },
-        };
-
-    private static imaging_contour_kind Numbered(MTLPixelFormat format)
-        => format switch {
+            ContourMarks.Identity => new() { kind = format switch {
             MTLPixelFormat.R8Uint or MTLPixelFormat.R16Uint or MTLPixelFormat.R32Uint or MTLPixelFormat.RG8Uint or MTLPixelFormat.RG16Uint or MTLPixelFormat.RG32Uint
                 or MTLPixelFormat.RGBA8Uint or MTLPixelFormat.RGB10A2Uint or MTLPixelFormat.RGBA16Uint or MTLPixelFormat.RGBA32Uint => imaging_contour_kind.unsigned,
             MTLPixelFormat.R8Sint or MTLPixelFormat.R16Sint or MTLPixelFormat.R32Sint or MTLPixelFormat.RG8Sint or MTLPixelFormat.RG16Sint or MTLPixelFormat.RG32Sint
                 or MTLPixelFormat.RGBA8Sint or MTLPixelFormat.RGBA16Sint or MTLPixelFormat.RGBA32Sint => imaging_contour_kind.signed,
             _ => imaging_contour_kind.fraction,
+        } },
+            ContourMarks.Crease crease => new() { kind = imaging_contour_kind.crease, limit = (float)crease.Turn.Radians },
+            ContourMarks.Silhouette silhouette => new() { kind = imaging_contour_kind.silhouette, limit = silhouette.Bend },
         };
 
     // --- [LINES]
@@ -109,7 +106,7 @@ internal static class Contours {
             .Following(line.Alignment, static (ref imaging_contour_line held) => ref held.alignment)
             .Following(line.Wobble, static (ref imaging_contour_line held) => ref held.wobble)
             .Following(line.Breaks, static (ref imaging_contour_line held) => ref held.breaks)
-            .Lowered(MemoryMarshal.AsBytes<imaging_contour_line>([stated]).ToArray());
+            .Lowered(MemoryMarshal.AsBytes([stated]).ToArray());
     }
 
     [Description("Fields both widths of a line follow: its picture, further shares, the depth of the mark and noise along the line, multiplied where there are several")]

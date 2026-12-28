@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using System.ComponentModel;
 using System.Drawing;
 using System.Numerics;
@@ -56,7 +55,7 @@ public sealed class TemporalHistory : IDisposable {
         lock (_gate)
             return _steps.ToFin(Error.New(new ObjectDisposedException(nameof(TemporalHistory)))).Bind(steps =>
                 index < steps.Count && steps[index] is { State: Scoped<T> held } step && key.Equals(step.Key)
-                    ? Fin.Succ((held.CreateLifetime(), true))
+                    ? (held.CreateLifetime(), true)
                     : create(key).Map(made => {
                         Scoped<T> state = new(made);
                         toSeq(steps.Skip(index)).Iter(static replaced => replaced.State.Dispose());
@@ -212,7 +211,7 @@ internal static unsafe class ReconstructedPicture {
         });
 }
 
-internal static unsafe class AccumulatedPicture {
+internal static class AccumulatedPicture {
     internal static IO<Unit> Encode(CommandScope scope, Picture.Reconstructed pass, ViewReconstruction.Accumulated layer, MPSImage source, MPSImage destination)
         => from extent in IO.lift(destination.Dimensions)
            from recorded in scope.Record(PlannedOperation.Of(nameof(Planners.reconstruction_history_plan), Record(layer), reconstruction_history_role.picture, [
@@ -246,7 +245,7 @@ internal static unsafe class AccumulatedPicture {
         };
 
     private static KernelRows Rows(Seq<ObjectMotion> objects)
-        => KernelRows.Of<reconstruction_object_motion>([.. objects.OrderBy(static moved => moved.First).Select(static moved => moved.Parameters(moved.PreviousFromCurrent))]);
+        => KernelRows.Of([.. objects.OrderBy(static moved => moved.First).Select(static moved => moved.Parameters(moved.PreviousFromCurrent))]);
 
     // --- [SETTINGS]
 

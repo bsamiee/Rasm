@@ -174,7 +174,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             ? known
             : WithLibrary(key.Library, library => Optional(library.CreateFunction(key.Entry)).ToFin(Fault.Of(MetalReason.Missing, key.Entry)).Map(function => {
                 using (function)
-                    return _stitchable.GetOrAdd(key, function.FunctionType is MTLFunctionType.Visible ? Some(Declared(function)) : None);
+                    return _stitchable.GetOrAdd(key, _ => function.FunctionType is MTLFunctionType.Visible ? Some(Declared(function)) : None);
             }));
         return declared.Map(found => found.Map(constants => Supplied(constants, record.Constants)));
     }
@@ -187,7 +187,7 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
             || (constant.Required ? Some(0u) : None))
             .Map(value => new scheduling_constant { index = constant.Index, type = (scheduling_constant_type)constant.Type, value = value })).Strict();
 
-    private static unsafe MTLFunctionConstantValues Values(IMTLFunction function, Seq<(int Index, uint Value)> constants) {
+    private static MTLFunctionConstantValues Values(IMTLFunction function, Seq<(int Index, uint Value)> constants) {
         MTLFunctionConstantValues values = new();
         Supplied(Declared(function), constants).Iter(constant => {
             uint value = constant.value;

@@ -53,7 +53,7 @@ internal static class PictureOperations {
                  select unit).Bracket()),
             LocalToneFilter { Whole.IsSome: true, SurveysWholePicture: true } tone => LocalContrast.Parted(pass.Input, tone),
             ReliefMap { Measure.Halved: not 0 } relief => Reliefs.Leveled(pass.Input, relief),
-            var filter => Work.Operation((Content: pass.Input.Content, Pass: pass), pass.Input, static (held, size, textures) => Stated(held.Pass.Filter, held.Pass.Input, size, textures),
+            var filter => Work.Operation((pass.Input.Content, Pass: pass), pass.Input, static (held, size, textures) => Stated(held.Pass.Filter, held.Pass.Input, size, textures),
                 stable: filter is not (HatchFilter { Lead.Motion.IsSome: true } or StippleFilter { Lead.Motion.IsSome: true } or PaintFilter { Lead.Motion.IsSome: true })),
         };
 
@@ -86,7 +86,12 @@ internal static class PictureOperations {
             SmearFilter smeared => Blurred(smeared, input),
             ImageFilter.Correlation correlation => Correlated(input, [correlation], imaging_correlation_joining.sum),
             EdgeResponse { Operator: var edge } => Correlated(input, edge.Kernels, edge.Strongest ? imaging_correlation_joining.strongest : imaging_correlation_joining.norm, edge.Gain),
-            ImageFilter.Scale scale => Scaled(scale, input, size),
+            ImageFilter.Scale scale => Resized(input, size, scale.Extent, new imaging_resizing {
+            region = scale.Region.Map(Statistics.Region).IfNone(default(shading_sample_region)), origin = scale.Window.Corner, whole = scale.Window.Size,
+            shrinking = scale.Shrinking.Parameters(), growing = scale.Growing.Parameters(), across = scale.Border.Across, down = scale.Border.Down,
+            pixels = new shading_color_pixel { encoding = input.Content.Encoding.Map(static held => held.Stored).IfNone(default(shading_color_encoding)), alpha = input.Content.Code() },
+            numbers = (scale.Apart || input.Content is PixelContent.Values).Flag,
+        }),
             ImageFilter.Transpose => Resized(input, size, size.Transposed, new imaging_resizing {
                 shrinking = Resampling.Nearest.Parameters(), growing = Resampling.Nearest.Parameters(), across = WrapMode.Clamp, down = WrapMode.Clamp, numbers = 1u,
                 orientation = imaging_orientation.left_mirrored,
@@ -208,14 +213,6 @@ internal static class PictureOperations {
         }, imaging_convolution_role.picture, [(imaging_convolution_role.scene, held.Input), (imaging_convolution_role.spread, held.Spread)])));
 
     // --- [RESIZING]
-
-    private static PlannedOperation Scaled(ImageFilter.Scale scale, Picture input, PixelExtent size)
-        => Resized(input, size, scale.Extent, new imaging_resizing {
-            region = scale.Region.Map(Statistics.Region).IfNone(default(shading_sample_region)), origin = scale.Window.Corner, whole = scale.Window.Size,
-            shrinking = scale.Shrinking.Parameters(), growing = scale.Growing.Parameters(), across = scale.Border.Across, down = scale.Border.Down,
-            pixels = new shading_color_pixel { encoding = input.Content.Encoding.Map(static held => held.Stored).IfNone(default(shading_color_encoding)), alpha = input.Content.Code() },
-            numbers = (scale.Apart || input.Content is PixelContent.Values).Flag,
-        });
 
     [Description("Numbers a pass holds, at another size")]
     internal static IO<MPSImage> Resized(CommandScope scope, MPSImage source, PixelExtent extent)

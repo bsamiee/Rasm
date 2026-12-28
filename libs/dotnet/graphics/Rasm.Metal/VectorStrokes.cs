@@ -98,7 +98,7 @@ public sealed record VectorPattern(float Width, float Spacing) {
         restart = Restart ? (ushort)1 : (ushort)0, alternate = Alternate ? 1u : 0u, mirror = Mirror ? 1u : 0u, whole = Whole ? 1u : 0u, separate = Separate ? 1u : 0u,
     };
 
-    internal vector_pattern_station[] Readings() => Stations.Map(static station => station.Parameters()).ToArray();
+    internal vector_pattern_station[] Readings() => [.. Stations.Map(static station => station.Parameters())];
 
     public Fin<VectorDrawing> Drawn(VectorPath path, Seq<VectorPath> figures, params Seq<VectorInk> inks) {
         BlendingMode blend = Crossing switch {
@@ -145,6 +145,7 @@ public static class VectorStrokes {
                 if (first is not null)
                     NativeMethods.vector_scroll_waypoints(&paths, (float)plan.Unit.Meters, first);
             }
+
             return toSeq(rows);
         });
 
@@ -205,7 +206,7 @@ public static class VectorStrokes {
             vector_paths source = Outlines([path], pins);
             vector_pattern pattern = brush.Parameters();
             vector_pattern_station* stations = pins.Of<vector_pattern_station>(brush.Readings());
-            vector_mark[] marks = new vector_mark[(int)NativeMethods.vector_marks(source, pattern, stations, (nuint)brush.Stations.Count, null)];
+            vector_mark[] marks = new vector_mark[(int)NativeMethods.vector_marks(source, pattern, stations, (nuint)brush.Stations.Count, marks: null)];
             fixed (vector_mark* first = marks) {
                 int count = (int)NativeMethods.vector_marks(source, pattern, stations, (nuint)brush.Stations.Count, first);
                 return toSeq(marks).Take(count).Map(static row => new VectorMark(row.place, row.tangent, row.distance, row.contour));
@@ -225,7 +226,7 @@ public static class VectorStrokes {
             vector_pen_sample* hand = pins.Of<vector_pen_sample>(samples.Map(static sample => sample.Parameters()).ToArray());
             field_control* changes = pins.Of<field_control>(controls.Map(control => control.Parameters(pins)).ToArray());
             vector_tip tip = stroke.Tip.Parameters(static length => (float)length.Millimeters);
-            vector_station[] stations = new vector_station[(int)NativeMethods.vector_controls(tip, hand, (nuint)samples.Count, changes, (nuint)controls.Count, null)];
+            vector_station[] stations = new vector_station[(int)NativeMethods.vector_controls(tip, hand, (nuint)samples.Count, changes, (nuint)controls.Count, stations: null)];
             fixed (vector_station* first = stations) {
                 int count = (int)NativeMethods.vector_controls(tip, hand, (nuint)samples.Count, changes, (nuint)controls.Count, first);
                 return stroke with {
@@ -242,20 +243,19 @@ public static class VectorStrokes {
         };
     }
 
-    private unsafe delegate nuint Write(void* storage, nuint size, scheduling_refusal* refusal);
+    private delegate nuint Write(void* storage, nuint size, scheduling_refusal* refusal);
 
-    private static unsafe Fin<Seq<VectorPath>> Made(Write write) => Made(write, Read);
+    private static Fin<Seq<VectorPath>> Made(Write write) => Made(write, Read);
 
     private static unsafe Fin<T> Made<T>(Write write, Func<vector_paths, T> read) where T : notnull {
         scheduling_refusal refusal = default;
-        nuint size = write(null, 0, &refusal);
+        nuint size = write(storage: null, 0, &refusal);
         void* storage = NativeMemory.AlignedAlloc(size, alignment: 16);
         try {
             return size is not 0 && write(storage, size, &refusal) is not 0 ? read(*(vector_paths*)storage) : refusal.Refused(nameof(vector_paths));
         } finally {
             NativeMemory.AlignedFree(storage);
         }
-
     }
 
     private static unsafe Seq<VectorPath> Read(vector_paths result)

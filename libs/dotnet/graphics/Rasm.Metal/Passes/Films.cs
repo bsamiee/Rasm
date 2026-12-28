@@ -77,10 +77,10 @@ internal static class Films {
 
     [Description("Age and dirt of a strip, none for a clean one. A plan places them")]
     private static unsafe imaging_film_damage* Damaged(PinnedMemory pins, FilmWear wear)
-        => pins.Of(Some(wear.Damage).Filter(_ => wear.Wears).Map(static held => held.Parameters(default(imaging_film_frame), 0u, 0u, Vector3.Zero, pictured: 0u)));
+        => pins.Of(Some(wear.Damage).Filter(_ => wear.Wears).Map(static held => held.Parameters(default, 0u, 0u, Vector3.Zero, pictured: 0u)));
 
     private static unsafe imaging_light_leak* Leaked(PinnedMemory pins, Seq<LightLeak> leaks, Gamut working)
-        => pins.Of<imaging_light_leak>(leaks.Map(leak => leak.Parameters(default(imaging_film_frame), working)).ToArray());
+        => pins.Of<imaging_light_leak>(leaks.Map(leak => leak.Parameters(default, working)).ToArray());
 
     [Description("The pictures marks take, with the smaller copies a mark far off reads")]
     private static PictureCopies Drawings(FilmRun run) => new(run.Drawings) { Layered = true, Mipmapped = true };
@@ -139,7 +139,7 @@ internal static class Films {
                 grain = grain, reel = reel, wear = rows,
                 damage = Damaged(pins, wear),
             },
-            new imaging_film_passage { wear = rows, gate = pins.Of(wear.Gate.Map(static held => held.Parameters(default(imaging_film_frame), 0u, 0u, stood: 0))) });
+            new imaging_film_passage { wear = rows, gate = pins.Of(wear.Gate.Map(static held => held.Parameters(default, 0u, 0u, stood: 0))) });
     }
 
     // --- [BURNS]

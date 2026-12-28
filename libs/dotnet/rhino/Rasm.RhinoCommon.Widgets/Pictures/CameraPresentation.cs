@@ -155,9 +155,9 @@ internal sealed class CameraPresentation {
                    : frames.Find(picture.Frame).Bind(static frame => frame.Result).Exists(static result => result.IsFail) ? CameraPicture.Availability.Failed : CameraPicture.Availability.Loading)
                from sampled in when(!complete && picture.Projection.Flat && viewport.ParentView?.ActiveViewportID == viewport.Id, Sampled((view, _) => view == key.View,
                    from visible in shown
-                    where picture.Fills && _pictures.Value.Filter(held => held.Projection.Flat && held.ActiveIn(id)).Count is 1
-                    from sample in Sample(viewport, facts, area, visible)
-                    select (key.View, sample))).As()
+                   where picture.Fills && _pictures.Value.Filter(held => held.Projection.Flat && held.ActiveIn(id)).Count is 1
+                   from sample in Sample(viewport, facts, area, visible)
+                   select (key.View, sample))).As()
                select shown.Map(visible => (visible.Frame, resident.Depth.Value));
     }
 

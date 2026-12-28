@@ -8,14 +8,11 @@ using System.Text.Json;
 using BitFaster.Caching;
 using Foundation;
 using Metal;
-using Rasm.Imaging.Color;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Reconstruction;
-using Rasm.Imaging.Shading;
 using Rasm.Imaging.Video;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
@@ -72,7 +69,7 @@ public sealed record GpuSupport {
                 ViewReconstruction.Interpolated => FrameInterpolation,
                 ViewReconstruction.Refined or ViewReconstruction.Accumulated => true,
             }, MetalReason.Unsupported, method.GetType().Name),
-            _ => unit,
+            Picture.Frame or Picture.Retained or Picture.Transformed or Picture.Positional or Picture.Filtered or Picture.Warped or Picture.Convolved or Picture.Masked or Picture.Measured or Picture.Quantized or Picture.Sorted or Picture.Guide or Picture.Image or Picture.Generated or Picture.Pattern or Picture.Composited or Picture.Kernel => unit,
         };
 }
 
@@ -268,9 +265,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
                         select submission).BracketFail());
 
     private IO<Unit> Finished<T>(WorkPace pace, Func<CommandStream, IO<T>> encode)
-        => (from submission in use(Submitted(pace, encode))
-            from done in submission.Completed
-            select done).Bracket();
+        => use(Submitted(pace, encode)).Bind(static submission => submission.Completed).Bracket();
 
     private static IO<T> Paced<T>(WorkPace pace, IO<T> work) => pace.Share < 1d ? Away(work) : work;
 
@@ -333,9 +328,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
               select unit);
 
         IO<Unit> Shown(int number, GraphicsStream stream)
-            => from shown in IO.lift(() => Numbered(number).Map(Drawn))
-               from ended in Finished(buffer.Pace, commands => Encoded(commands, shown, supplied: supplied, coding: Some(stream), name: frame.GetType().Name))
-               select ended;
+            => IO.lift(() => Numbered(number).Map(Drawn)).Bind(shown => Finished(buffer.Pace, commands => Encoded(commands, shown, supplied: supplied, coding: Some(stream), name: frame.GetType().Name)));
 
         Option<UInt128> Named(int number)
             => frame.Earlier(number).Map(Sized).Bind(held => Graph(held, [], supplied).Bind(graph => graph.Digest(held))).ToOption();
@@ -349,7 +342,7 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     private Fin<PictureGraph> Graph(GraphItem root, Seq<KernelResource> readings, Option<FramePixels> supplied)
         => Optional(_graphs.TryGetValue(root.Identity, out KeptGraph? kept) ? kept : null)
-            .Filter(held => supplied.IsNone && held.Readings == readings && held.Graph.Current(Contents)).Match<Fin<PictureGraph>>(
+            .Filter(held => supplied.IsNone && held.Readings == readings && held.Graph.Current(Contents)).Match(
                 Some: static held => held.Graph,
                 None: () => PictureGraph.Lowered(root, readings, Contents, _shared.Pipelines.Stitchable, Support, supplied).Map(graph => {
                     ignore(supplied.IsNone ? fun(() => _graphs.AddOrUpdate(root.Identity, new KeptGraph(readings, graph)))() : unit);
