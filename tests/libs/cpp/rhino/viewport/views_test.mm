@@ -9,7 +9,7 @@
 #include "rhino/buffers.h"
 #include "rhino/errors.h"
 #include "rhino/events.h"
-#include "rhino/events/events.h"
+#include "rhino/events/watchers.h"
 #include "rhino/identities.h"
 #include "rhino/pixels.h"
 #include "rhino/viewport/captures.h"

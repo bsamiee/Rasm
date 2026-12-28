@@ -32,7 +32,7 @@
 #include "rhino/document/history.h"
 #include "rhino/document/leases.hpp"
 #include "rhino/document/snapshots.h"
-#include "rhino/events/events.h"
+#include "rhino/events/watchers.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/interface_digest.h"
 #include "rhino/render/contents.h"

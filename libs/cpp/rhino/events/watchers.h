@@ -19,6 +19,21 @@ extern "C" {
 
 // --- [EVENTS]
 
+typedef enum rhino_alias_change : uint32_t {
+    rhino_alias_change_added,
+    rhino_alias_change_deleted,
+    rhino_alias_change_undeleted,
+    rhino_alias_change_modified,
+    rhino_alias_change_sorted,
+    rhino_alias_change_current
+} rhino_alias_change;
+
+typedef enum rhino_render_mesh_change : uint32_t {
+    rhino_render_mesh_change_single_object,
+    rhino_render_mesh_change_whole_document,
+    rhino_render_mesh_change_document_render_meshes
+} rhino_render_mesh_change;
+
 typedef struct rhino_object_revision {
     rhino_uuid id;
     uint32_t serial;

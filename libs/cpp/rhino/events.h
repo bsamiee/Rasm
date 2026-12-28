@@ -63,37 +63,22 @@ typedef enum __attribute__((flag_enum)) rhino_event_flags : uint64_t {
     rhino_event_flags_document_closing = 1ULL << 49U
 } rhino_event_flags;
 
-typedef enum rhino_alias_change : uint32_t {
-    rhino_alias_change_added,
-    rhino_alias_change_deleted,
-    rhino_alias_change_undeleted,
-    rhino_alias_change_modified,
-    rhino_alias_change_sorted,
-    rhino_alias_change_current
-} rhino_alias_change;
-
 typedef enum rhino_content_text : uint32_t { rhino_content_text_name, rhino_content_text_notes, rhino_content_text_tags } rhino_content_text;
 
 typedef enum rhino_rendering_info : uint32_t {
-    rhino_rendering_info_dithering,
-    rhino_rendering_info_custom_reflective_environment,
-    rhino_rendering_info_rhino_settings,
-    rhino_rendering_info_background_environment,
-    rhino_rendering_info_custom_skylight_environment,
-    rhino_rendering_info_gamma_linear_workflow,
-    rhino_rendering_info_post_effects,
-    rhino_rendering_info_render_channels,
-    rhino_rendering_info_safe_frame,
-    rhino_rendering_info_ground_plane,
-    rhino_rendering_info_skylight,
-    rhino_rendering_info_sun
+    rhino_rendering_info_dithering = 2,
+    rhino_rendering_info_custom_reflective_environment = 7,
+    rhino_rendering_info_rhino_settings = 8,
+    rhino_rendering_info_render_channels = 9,
+    rhino_rendering_info_safe_frame = 10,
+    rhino_rendering_info_ground_plane = 11,
+    rhino_rendering_info_skylight = 12,
+    rhino_rendering_info_sun = 13,
+    rhino_rendering_info_background_environment = 14,
+    rhino_rendering_info_custom_skylight_environment = 15,
+    rhino_rendering_info_gamma_linear_workflow = 16,
+    rhino_rendering_info_post_effects = 17
 } rhino_rendering_info;
-
-typedef enum rhino_render_mesh_change : uint32_t {
-    rhino_render_mesh_change_single_object,
-    rhino_render_mesh_change_whole_document,
-    rhino_render_mesh_change_document_render_meshes
-} rhino_render_mesh_change;
 
 #pragma clang assume_nonnull end
 
