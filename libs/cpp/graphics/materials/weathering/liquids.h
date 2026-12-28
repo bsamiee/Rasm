@@ -303,8 +303,7 @@ inline auto material_liquid::operator()(const Surface_state held) const -> Surfa
     const auto left = [&](const float base) { return metal::saturate(1.0F - dried * (widest / base) * (widest / base)); };
     const auto limed = [&](const float base) { return (1.0F - left(base)) * metal::min(base / widest, 1.0F); };
     const auto resting = [&](const Dual<2> square, const Dual<2> base) {
-        const Dual<2> inside = max(1.0F - square, 0.0F);
-        const Dual<2> full = cap(inside) * base;
+        const Dual<2> full = cap(max(1.0F - square, 0.0F)) * base;
         const Dual<2> area = shape_coverage(sqrt(square) - 1.0F);
         const float standing = left(base.value);
         return Drops{.rise = full * standing, .water = area * float(standing > 0.0F), .ring = Dried_edge::of((1.0F - sqrt(square)) * base, rim, pixel).line * limed(base.value)};
