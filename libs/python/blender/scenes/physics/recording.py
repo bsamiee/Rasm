@@ -244,7 +244,7 @@ class _Reader(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                 maker = drawn.instancers[parent] if parent >= 0 else None
                 role = roles.get(source)
                 included = members is None or source in members or (maker is not None and maker[0] in members)
-                if included and role in {FluidRole.SOURCE, FluidRole.BODY}:
+                if included and (role is FluidRole.SOURCE or role is FluidRole.BODY):
                     key = _Instance(source, maker, tuple(drawn.persistent_id[index].tolist()))
                     yield key, role, inverse @ Matrix(drawn.matrix_world[index].tolist())
 
@@ -447,6 +447,8 @@ def _starts(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, span: range, zon
                         yield cache
                     case bpy.types.DynamicPaintModifier(canvas_settings=bpy.types.DynamicPaintCanvasSettings(canvas_surfaces=surfaces)):
                         yield from (surface.point_cache for surface in surfaces)
+                    case _:
+                        continue
 
     yield from (cache.frame_start for cache in caches() if not cache.is_baked and cache.frame_start < span.stop)
     for item in zones:
@@ -454,9 +456,8 @@ def _starts(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, span: range, zon
         yield from (bake.frame_start for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) for bake in modifier.bakes if bake.use_custom_simulation_frame_range)
     for item in layer.objects:
         for modifier in item.modifiers:
-            match modifier:
-                case bpy.types.FluidModifier(domain_settings=bpy.types.FluidDomainSettings(has_cache_baked_data=False) as domain):
-                    yield domain.cache_frame_start
+            if isinstance(modifier, bpy.types.FluidModifier) and (domain := modifier.domain_settings) is not None and not domain.has_cache_baked_data:
+                yield domain.cache_frame_start
 
 
 def _recording(addon: Addon, reader: _Reader, /) -> Generator[float, None, Outcome[Recording]]:
