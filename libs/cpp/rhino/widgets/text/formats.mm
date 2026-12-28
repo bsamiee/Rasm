@@ -1,5 +1,7 @@
 #include "formats.hpp"
 
+#import <Foundation/NSCharacterSet.h>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -224,9 +226,9 @@ auto angle_unit_of(const rhino_format& format) -> ON::AngleUnitSystem {
 }
 
 auto in_ascii(const ON_wString& text, std::uint16_t zero) -> ON_wString {
-    const auto plain = [zeros = std::array{first_digit_of(zero), arabic_zeros[0], arabic_zeros[1]}](wchar_t character) {
-        const auto first = std::ranges::find_if(zeros, [character](wchar_t start) { return is_digit_of(start, character); });
-        return first != zeros.end() ? static_cast<wchar_t>(L'0' + (character - *first)) : character == L'\u066A' ? L'%' : character;
+    const auto plain = [first = first_digit_of(zero)](wchar_t character) {
+        const auto digit = is_digit_of(first, character) ? std::optional{static_cast<int>(character - first)} : digit_of(character);
+        return digit ? static_cast<wchar_t>(L'0' + *digit) : character == L'\u066A' ? L'%' : character;
     };
     return ON_wString{(std::wstring_view{text} | std::views::transform(plain) | std::ranges::to<std::wstring>()).c_str()};
 }
@@ -363,6 +365,14 @@ auto formatting_of(std::optional<const CRhinoDoc&> document, ON::active_space sp
         .precision = units.transform(&ON_3dmUnitsAndTolerances::DistanceDisplayPrecision).value_or(ON_3dmUnitsAndTolerances::Millimeters.DistanceDisplayPrecision()),
         .dimstyle = dimstyle_of(document).ContentHash()
     };
+}
+
+auto digit_of(wchar_t character) -> std::optional<int> {
+    constexpr auto set_size = 10;
+    NSCharacterSet* const digits = NSCharacterSet.decimalDigitCharacterSet;
+    const auto run = std::views::iota(0) | std::views::take_while([&](int back) -> bool { return [digits longCharacterIsMember:static_cast<UTF32Char>(character - back)]; });
+    const auto before = static_cast<int>(std::ranges::distance(run)) - 1;
+    return before >= 0 ? std::optional{before % set_size} : std::nullopt;
 }
 
 auto scale_of(const rhino_format& format) -> double {
