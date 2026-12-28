@@ -39,18 +39,18 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_tarnish {
     float age PARAMETER(parameter_unit_year, 0.0F, 500.0F, "Time the film has aged since the last polish, 0 for a fresh film");
     float thickness PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Mean thickness grown in air, or by the heat and in the time below, 0 leaving the metal bright") USUAL(0.0F, 0.2F);
     material_film_growth growth MEANING("Law by which heat grew it, straw to blue on steel and on titanium");
-    float spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the thickness between patches, in halvings and doublings") USUAL(0.0F, 0.8F);
-    float size PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Distance between patches") USUAL(0.03F, 0.5F);
+    float spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Doublings of thickness in sheltered or wetted places, halvings on exposed edges") USUAL(0.0F, 0.8F);
+    float size PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Reach of handling across the face and width of a wipe") USUAL(0.03F, 0.5F);
     float direction PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Way water or a cloth ran across the face");
     float stretch PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Length of a wipe over its width, alike in every direction up to 1") USUAL(1.0F, 20.0F);
-    float streak PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of the finest streaks left by a wipe, from that width up to the size of a patch") USUAL(0.0002F, 0.01F);
+    float streak PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of the finest streaks left by a wipe") USUAL(0.0002F, 0.01F);
     float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How fast the strength of the streaks falls toward the finest, equal in each octave at 0");
     float streaking PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of film thickness between streaks, keeping its mean") USUAL(0.0F, 0.8F);
     float grain PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the thickness between grains of the metal too fine to see, over its mean, which grays the colors") USUAL(0.0F, 0.5F);
     float rubbed PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth over which the film halves toward the crests hands and cloths reach, 0 wearing it evenly") USUAL(0.0F, 0.001F);
     float polish PARAMETER(parameter_unit_micrometer, 0.0F, 10.0F, "Thickness a final polish removes at the face, tapering to zero at the rubbing depth in a hollow");
     float dulling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness that polish, oil and oxide add in the hollows hands and cloths do not reach") USUAL(0.0F, 0.3F);
-    uint32_t seed SEED("Draw of the patches");
+    uint32_t seed SEED("Draw of the wipes");
 #ifdef __METAL_VERSION__
     auto over(const struct Surface_state& held, const float relief) const -> struct Surface_state;
 #endif
@@ -86,29 +86,24 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
             constexpr float thickest = 10.0F;
             constexpr float green = 0.55F;
             const float sheltered = rubbed > 0.0F ? metal::clamp(-relief / rubbed, -1.0F, 1.0F) : 0.0F;
-            const Dual<2> patched = spread * size > 0.0F ? rough(held.stock, patch_wavelength * size, brownian, seed) : Dual<2>();
-            const float cover = uneven(patched, M_LN2_F * spread).value / surface_tone(held, size, -sheltered, M_LN2_F * spread);
+            const float2 runoff(held.surroundings.runoff[0].value, held.surroundings.runoff[1].value);
+            const float damp = metal::saturate(held.moisture.value + held.deposit + metal::length(runoff));
+            const float exposure = surface_tone(held, size, -sheltered - damp, M_LN2_F * spread);
             const auto wiped = [&] {
                 const Surface_location along = lay_axes(direction, stretch) * held.stock;
                 return rough(along, size / patch_distance, hurst, branch(seed, 3U), streak / patch_distance);
             };
             const Dual<2> tracks = streaking > 0.0F && size > 0.0F ? wiped() : Dual<2>();
-            const float grown = thickness * growth.grown() * cover * metal::exp2(sheltered) * uneven(tracks, streaking).value;
-            const float mean = metal::clamp(grown - polish * (1.0F - sheltered), 0.0F, thickest);
-            const Layer_section film = Layer_section::remaining(micrometer * mean - held.surroundings.worn);
-            const bool parted = size > 0.0F && matter.separation > 0.0F;
-            const auto strewn = [&](const uint lane) {
-                return parted ? rough(held.stock, patch_wavelength * size, brownian, branch(seed, lane)) : Dual<2>(0.0F, float2(0.0F), metal::float2x2(0.0F), 1.0F);
-            };
-            const Dual<2> first = strewn(1U);
-            const Dual<2> second = strewn(2U);
-            const float seen = metal::saturate(1.0F - first.variance);
-            const float2 local = safe_div(float2(first.value, second.value), float2(metal::sqrt(seen)));
-            const Deposit layer{film.thickness, age, {0.0F, local.x, local.y}, metal::max(-relief, 0.0F)};
+            const float grown = thickness * growth.grown() * metal::exp2(sheltered) / exposure;
+            const Dual<2> left = grown * uneven(tracks, streaking) - polish * (1.0F - sheltered);
+            const Layer_section film = Layer_section::remaining(micrometer * min(left, thickest) - held.surroundings.worn);
+            const float seen = metal::saturate(1.0F - tracks.variance);
+            const float retained = sheltered + damp + safe_div(tracks.value, metal::sqrt(seen));
+            const Deposit layer{film.thickness, age, {0.0F, -retained, retained}, metal::max(-relief, 0.0F)};
             const Band_spectrum reflected = matter.scattering > 0.0F ? held.metal_bands() : Band_spectrum(1.0F);
             const shading_surface_properties oxidized = shade_deposit(held.surface, matter.parted(seen), layer, reflected);
             const float phase = 2.0F * math_tau * matter.ior * film.thickness.value / (green * micrometer);
-            const float hidden = M_LN2_F * M_LN2_F * spread * spread * patched.variance + streaking * streaking * tracks.variance;
+            const float hidden = safe_div(film.thickness.variance, film.thickness.value * film.thickness.value);
             const float alike = metal::exp(-0.5F * phase * phase * (grain * grain + hidden));
             const auto whole = with<&shading_surface_properties::roughness, &shading_surface_properties::film_weight>(
                 oxidized, metal::min(oxidized.roughness + dulling * metal::max(sheltered, 0.0F), 1.0F), oxidized.film_weight * (held.surface.film_weight > 0.0F ? 1.0F : alike));
