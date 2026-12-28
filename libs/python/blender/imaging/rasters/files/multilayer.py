@@ -267,7 +267,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
                     *((name, OpenImageIO.TypeString, text) for name, text in attributes.items()),
                     *stored.attributes,
                 ),
-                pixels=lambda: accumulated(filled(item).bind(kept[item.role].stored) for item in part).map(
+                pixels=lambda: accumulated(filled(item).map(kept[item.role].stored) for item in part).map(
                     lambda planes: numpy.ascontiguousarray(planes[0]) if len(planes) == 1 else numpy.concatenate(planes, axis=-1)
                 ),
             )

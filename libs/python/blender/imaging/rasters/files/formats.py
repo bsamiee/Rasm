@@ -152,8 +152,8 @@ class Storage(msgspec.Struct, frozen=True, kw_only=True):
         """Spec attributes of compression, none for writer default."""
         return self.compression.map(lambda compression: compression.attributes).default_value(())
 
-    def stored(self, plane: NDArray[numpy.float32], /, *, alpha_channel: int | None = None, straight: bool = False) -> Outcome[NDArray[Coded]]:
-        """Returns associated float values as stored: integer depths coded from unassociated values, half floats clipped to the largest half less compression margin, or `FAILED` fault."""
+    def stored(self, plane: NDArray[numpy.float32], /, *, alpha_channel: int | None = None, straight: bool = False) -> NDArray[Coded]:
+        """Returns associated float values as stored: integer depths coded from unassociated values, half floats clipped to the largest half less compression margin."""
         if self.depth is Depth.HALF:
             bound = float(numpy.finfo(numpy.float16).max) - self.compression.map(lambda compression: compression.margin).default_value(0)
             plane = numpy.clip(plane, -bound, bound)

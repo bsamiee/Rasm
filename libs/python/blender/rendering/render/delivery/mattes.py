@@ -91,31 +91,27 @@ def document(_addon: Addon, scene: bpy.types.Scene, frame: Multilayer, depth: De
     """Builds the ID document of a written frame, one layer group per matte and one layer per object in the picture, over its own rectangle in its block's display color."""
     first = next(iter(frame.parts.values()))
 
-    def layered(matte: ObjectMatte, color: tuple[float, float, float]) -> Outcome[PixelLayer]:
-        return combined(depth.coded(numpy.asarray(color, dtype=numpy.float32)), depth.coded(matte.coverage)).map(
-            lambda coded, alpha: PixelLayer(name=matte.name, color=coded, alpha=alpha, origin=matte.origin)
-        )
+    def layered(matte: ObjectMatte, color: tuple[float, float, float]) -> PixelLayer:
+        return PixelLayer(name=matte.name, color=depth.coded(numpy.asarray(color, dtype=numpy.float32)), alpha=depth.coded(matte.coverage), origin=matte.origin)
 
     def grouped(index: int, matte: Matte) -> Outcome[tuple[LayerGroup, Option[NDArray[numpy.float32]]]]:
         spec = matte.file.parts[matte.ranks[0].part]
 
-        def assembled(entity: CryptomatteKind, ranks: Ranks) -> Outcome[tuple[LayerGroup, Option[NDArray[numpy.float32]]]]:
+        def assembled(entity: CryptomatteKind, ranks: Ranks) -> tuple[LayerGroup, Option[NDArray[numpy.float32]]]:
             colors = display_colors(matte, entity)
             rows = tuple((held, (shown.r, shown.g, shown.b)) for held in ranks.shown() for shown in (mathutils.Color(colors.get(held.name, WHITE)).from_scene_linear_to_srgb(),))
             composite = Some(numpy.zeros((spec.height, spec.width, 4), numpy.float32)) if index == 0 else NOTHING
             seq.iter(lambda canvas: seq.iter(lambda row: paint(canvas, *row))(rows))(composite.to_list())
             name = matte.view.map(lambda view: f"{matte.name} ({view})").default_value(matte.name)
-            return accumulated(starmap(layered, rows)).map(lambda layers: (LayerGroup(name=name, visible=index == 0, layers=layers), composite))
+            return LayerGroup(name=name, visible=index == 0, layers=tuple(starmap(layered, rows))), composite
 
-        return combined(located_matte(scene, matte), matte.read()).bind(lambda pair, ranks: assembled(pair[1], ranks))
+        return combined(located_matte(scene, matte), matte.read()).map(lambda pair, ranks: assembled(pair[1], ranks))
 
-    def composed(groups: tuple[tuple[LayerGroup, Option[NDArray[numpy.float32]]], ...]) -> Outcome[Document]:
+    def composed(groups: tuple[tuple[LayerGroup, Option[NDArray[numpy.float32]]], ...]) -> Document:
         composite = next((held for _, held in groups), NOTHING).default_with(lambda: numpy.zeros((first.height, first.width, 4), numpy.float32))
-        return depth.coded(unassociated(composite)).map(
-            lambda coded: Document(layers=tuple(group for group, _ in groups), composite=coded, colorspace="sRGB", density=scene.render.ppm_factor / scene.render.ppm_base)
-        )
+        return Document(layers=tuple(group for group, _ in groups), composite=depth.coded(unassociated(composite)), colorspace="sRGB", density=scene.render.ppm_factor / scene.render.ppm_base)
 
-    return Matte.found(frame, header=first).bind(lambda mattes: accumulated(starmap(grouped, enumerate(mattes)))).bind(composed)
+    return Matte.found(frame, header=first).bind(lambda mattes: accumulated(starmap(grouped, enumerate(mattes))).map(composed))
 
 
 def display_colors(matte: Matte, entity: CryptomatteKind, /) -> Mapping[str, tuple[float, float, float]]:

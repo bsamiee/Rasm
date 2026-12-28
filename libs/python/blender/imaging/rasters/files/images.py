@@ -177,7 +177,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         Windowed formats retain source placement. Flat formats fill the display window. Straight color and data fields retain their association.
 
         Returns:
-            Path, `OUTSIDE` for an unsupported format, depth, or codec, `UNREADABLE` for profile IO, `FAILED` for coding, or `UNWRITABLE` for output.
+            Path, `OUTSIDE` for an unsupported format, depth, or codec, `UNREADABLE` for profile IO, or `UNWRITABLE` for output.
         """
         (height, width, channels), coded = self.pixels.shape, storage.depth in {Depth.UINT8, Depth.UINT16}
         space = named_space(config, self.colorspace)
@@ -211,7 +211,7 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             if self.header.nchannels == channels:
                 spec.channelnames, spec.alpha_channel, spec.z_channel = self.header.channelnames, self.header.alpha_channel, self.header.z_channel
             values = Ok(self.pixels) if preserve else self.display_pixels()
-            return (Subimage(spec=spec, attributes=attributes, pixels=lambda: values.bind(lambda held: storage.stored(held, alpha_channel=self.alpha_channel, straight=straight or raw))),)
+            return (Subimage(spec=spec, attributes=attributes, pixels=lambda: values.map(lambda held: storage.stored(held, alpha_channel=self.alpha_channel, straight=straight or raw))),)
 
         def encode(output: OpenImageIO.ImageOutput, icc: Option[bytes]) -> Outcome[pathlib.Path]:
             return atomic_write(path, lambda stage: encode_subimages(path, stage, output, subimages(icc, output)))

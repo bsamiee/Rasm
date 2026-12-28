@@ -64,7 +64,7 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
                 return raw(name).bind(lambda pixels: view.form(config, pixels)).map(unassociated)
 
             def color(name: str) -> Outcome[tuple[NDArray[Coded], NDArray[Coded]]]:
-                return formed(name).bind(lambda pixels: combined(depth.coded(pixels[..., :3]), depth.coded(pixels[..., 3])).outcome)
+                return formed(name).map(lambda pixels: (depth.coded(pixels[..., :3]), depth.coded(pixels[..., 3])))
 
             def blend(layer: StackLayer) -> Outcome[tuple[object, float]]:
                 read = partial(item_key, layer.key, StackLayer.blend)
@@ -81,7 +81,7 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
                     )
 
                 def pictured() -> Outcome[PixelLayer]:
-                    mask = raw(layer.mask_part).bind(lambda pixels: depth.coded(pixels[..., 0])).map(Some) if layer.blend.masks or layer.matte else Ok(NOTHING)
+                    mask = raw(layer.mask_part).map(lambda pixels: Some(depth.coded(pixels[..., 0]))) if layer.blend.masks or layer.matte else Ok(NOTHING)
                     return combined(color(layer.key), mask, blend(layer)).map(
                         lambda alpha, mask_val, mode: PixelLayer(name=layer.name, color=alpha[0], alpha=alpha[1], mask=mask_val, mode=photoshop(str(mode[0])), opacity=mode[1], visible=visible)
                     )
@@ -99,8 +99,8 @@ def document(stacking: LayerStackService, config: PyOpenColorIO.Config, view: Di
     def composed(entry: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree, record: LayerStack, at: int) -> Outcome[Document]:
         density = scene.render.ppm_factor / scene.render.ppm_base
         space = view.colorspace(config).to_result_with(partial(Fault.of, Reason.ABSENT, config, member=f"{view.display}/{view.view}"))
-        return combined(read_tree(tree, record, at, partial(entry_value, stack_identity, entry)), space).bind(
-            lambda layered_doc, space_obj: depth.coded(layered_doc[1]).map(lambda composite: Document(layers=layered_doc[0], composite=composite, colorspace=space_obj.getName(), density=density))
+        return combined(read_tree(tree, record, at, partial(entry_value, stack_identity, entry)), space).map(
+            lambda layered_doc, space_obj: Document(layers=layered_doc[0], composite=depth.coded(layered_doc[1]), colorspace=space_obj.getName(), density=density)
         )
 
     return stacking.head(scene).bind(lambda held: combined(stacking.read(held[1]), number).bind(partial(composed, held[0], held[1])))

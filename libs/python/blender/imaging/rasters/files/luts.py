@@ -2,7 +2,6 @@
 
 from collections.abc import Iterable, Mapping
 from enum import IntEnum
-from functools import partial
 from itertools import starmap
 import math
 import pathlib
@@ -48,7 +47,7 @@ class LutLayout(IntEnum):
                 pixels = cube.reshape(side, side, 3)
             case LutLayout.KEYSHOT:
                 pixels = cube.transpose(1, 0, 2, 3)[::-1].reshape(size, size * size, 3)
-        return Coding.ROUNDED.coded(pixels, Depth.UINT16).bind(partial(write_codes, path))
+        return write_codes(path, Coding.ROUNDED.coded(pixels, Depth.UINT16))
 
     @classmethod
     def read(cls, path: pathlib.Path, config: PyOpenColorIO.Config) -> Outcome[PyOpenColorIO.GroupTransform]:

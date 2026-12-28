@@ -35,7 +35,11 @@ class Coding(Enum):
     DIFFUSED = auto()
     BLUE_NOISE = auto()
 
-    def coded(self, plane: NDArray[numpy.float32], depth: IntegerDepth, /, *, alpha_channel: int | None = None, straight: bool = True) -> Outcome[NDArray[numpy.uint8 | numpy.uint16]]:
+    @overload
+    def coded(self, plane: NDArray[numpy.float32], depth: "Literal[Depth.UINT8]", /, *, alpha_channel: int | None = None, straight: bool = True) -> NDArray[numpy.uint8]: ...
+    @overload
+    def coded(self, plane: NDArray[numpy.float32], depth: IntegerDepth, /, *, alpha_channel: int | None = None, straight: bool = True) -> NDArray[numpy.uint8 | numpy.uint16]: ...
+    def coded(self, plane: NDArray[numpy.float32], depth: IntegerDepth, /, *, alpha_channel: int | None = None, straight: bool = True) -> NDArray[numpy.uint8 | numpy.uint16]:
         """Returns contiguous integer codes of the same shape, with NaN treated as zero.
 
         Quantization scales samples to float32 code units and rounds ties to even.
@@ -79,7 +83,7 @@ class Coding(Enum):
                 color = values[..., selection]
                 diffused(color, levels)
                 codes[..., selection], codes[..., others] = color, rounded(values[..., others])
-        return Ok(codes)
+        return codes
 
 
 class Depth(IntEnum):
@@ -100,13 +104,13 @@ class Depth(IntEnum):
         """Bits each stored channel holds."""
         return OpenImageIO.TypeDesc(self.basetype).size() * 8
 
-    def coded(self, plane: NDArray[numpy.float32], coding: Coding = Coding.ROUNDED, *, alpha_channel: int | None = None, straight: bool = True) -> Outcome[NDArray[Coded]]:
+    def coded(self, plane: NDArray[numpy.float32], coding: Coding = Coding.ROUNDED, *, alpha_channel: int | None = None, straight: bool = True) -> NDArray[Coded]:
         """Quantizes integer depths to straight codes, leaving floating-point planes in their supplied association."""
         match self:
             case Depth.UINT8 | Depth.UINT16 as integer:
                 return coding.coded(plane, integer, alpha_channel=alpha_channel, straight=straight)
             case Depth.HALF | Depth.FLOAT:
-                return Ok(plane)
+                return plane
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
