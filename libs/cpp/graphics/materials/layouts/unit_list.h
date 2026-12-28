@@ -40,6 +40,7 @@ typedef struct material_unit_choice {
     int32_t address MEANING("Place the unit lies in: along its course, course, and leaf into the wall")[3];
     int32_t drawn MEANING("Place whose draw it takes, its own where the unit is kept and another where two change places")[3];
     uint32_t object MEANING("Object that draw was made for");
+    packed_float2 middle MEANING("Middle of the face of the unit in that place, y up on its wall, which tells the pack it came from. Read where the draw comes from another place or object");
     uint32_t lot WORD("Name of the lot it takes, 0 where the draw decides");
 } material_unit_choice;
 
@@ -111,6 +112,6 @@ typedef struct material_unit_measure {
 } material_unit_measure;
 
 static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 16U);
-static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
+static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 40U);
 static_assert(sizeof(material_set_unit) == 88U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_unit_object) == 80U && alignof(material_unit_object) == 8U);

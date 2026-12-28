@@ -222,7 +222,7 @@ struct Unit_identity {
     uint place MEANING("Its address in the layout, which a replacement inherits") = 0U;
     uint kind MEANING("Name of its kind, as stretcher, header, glazed or plug") = 0U;
     uint lot MEANING("Name of its lot, which reordering a list leaves alone") = 0U;
-    float standing MEANING("Place within its batch from 0 to 1, as bottom to top of a kiln") = 0.0F;
+    float standing MEANING("Place within its batch from 0 to 1, as bottom to top of a kiln, in its middle where no layout says") = 0.5F;
 };
 
 struct Surface_unit {
@@ -243,12 +243,12 @@ struct Surface_unit {
     float layers MEANING("Units lying over each other here, 1 where none laps") = 1.0F;
     float mirrored MEANING("-1 where a mirror of the pattern turned the unit over, 1 elsewhere") = 1.0F;
     uint sawn MEANING("1 where the nearest side was cut after the unit was made, 0 where it was molded") = 0U;
-    uint face MEANING("Side of the unit in view: 0 the laid face, 1 an end, 2 a bed") = 0U;
+    uint face MEANING("Side of the unit in view, as it was made and whichever way it lies: 0 its long face, 1 an end, 2 a bed") = 0U;
     uint joint MEANING("Division that parts it from the unit beside, so a bed, a perpend, a ring and a panel edge can be pointed apart") = 0U;
     metal::packed_float2 adhesion
         MEANING("Strength of the mortar around the unit and around its neighbor, over that of the units. A crack goes round a unit the weaker it is, and cuts straight through from 1"){1.0F, 1.0F};
-    Differential broken MEANING("Share of the texel broken"){};
-    Differential break_depth MEANING("Meters the break lies under the finished face"){};
+    Differential broken MEANING("Share of the texel broken or cut open. Where sawn is 1 too, a saw left it flat"){};
+    Differential break_depth MEANING("Meters from there to the nearest side the unit was made with"){};
     Dual<2> opening MEANING("Distance to the nearest opening through the layout, below 0 inside it") = INFINITY;
 
     auto piece(Dual<2> edge) const -> Surface_piece;
