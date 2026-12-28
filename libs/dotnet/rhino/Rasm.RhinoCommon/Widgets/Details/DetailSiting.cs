@@ -26,9 +26,9 @@ public sealed record DetailSiting {
     public Seq<Vector2d> Sites { get; init; } = [Vector2d.Zero];
     public Option<Vector2d> Toward { get; init; }
     public int Directions { get; init; } = 8;
-    public Seq<Metric> Gaps { get; init; }
-    public Metric Clearance { get; init; } = Gap.Row;
-    public Metric Hold { get; init; } = Gap.Group;
+    public Seq<StyleLength> Gaps { get; init; }
+    public StyleLength Clearance { get; init; } = Gap.Row;
+    public StyleLength Hold { get; init; } = Gap.Group;
     public TimingCurve Glide { get; init; } = WidgetStyleSheet.ValueTransition;
 
     internal Option<Vector2d> Axis => from direction in Toward.Filter(static direction => direction.IsValid)

@@ -134,7 +134,7 @@ public sealed record Diff(CodeView Original, CodeView Modified, Seq<(System.Rang
             Option<Key> target = (before.List.Anchor.Bind(key => originals.Position(key)) || after.List.Anchor.Bind(key => modifieds.Position(key))).Map(at => rows[at]);
             View list = new Scroll(PhysicalAxis.Vertical, new List(PhysicalAxis.Vertical, rows, key => pairs.Find(key).Map(Row).IfNone(Empty)) {
                 Estimate = left.Wrap ? Some<Func<Key, float>>(key => pairs.Find(key).Map(pair => float.Max(leftHeight(pair.Original), rightHeight(pair.Modified))).IfNone(0f)) : None,
-                Extent = new Metric.Points(Tallest(before, after)),
+                Extent = new StyleLength(Tallest(before, after)),
                 VariableExtent = true,
                 Rows = StyleRole.Flex,
                 Anchor = target,

@@ -20,11 +20,11 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
     private static readonly StyleRole s_edge = new(StyleRole.Card);
     private static readonly StyleSheet s_plate = new([(s_edge, ViewStyle.Unpainted with {
         Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.36f)))),
-        Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f))],
+        Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })],
         States = [
             (StyleState.Hovered, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) }),
             (StyleState.Chosen, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Hue(HueRole.Mark))),
-                Lengths = [(LengthProperty.Stroke, new Metric.Stems(2f))] }),
+                Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 2f })] }),
         ],
     })]);
 
@@ -33,10 +33,10 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
     public override View Drawn(Context context)
         => Picture.Map(picture => {
             float gap = context.Theme.Points(Gap.Inset);
-            float cap = context.Theme.Points(new Metric.Controls(7f));
+            float cap = context.Theme.Points(new StyleLength { Controls = 7f });
             float alongside = context.Width * 0.47f - gap;
             View caption = Caption.Stretched(PhysicalAxis.Horizontal);
-            return alongside >= context.Theme.Points(new Metric.Controls(2.75f))
+            return alongside >= context.Theme.Points(new StyleLength { Controls = 2.75f })
                 ? new Flex(PhysicalAxis.Horizontal, caption, Sized(picture, float.Min(alongside, cap))) { Gap = Gap.Inset, Align = UnitPoint.Center }
                 : new Flex(PhysicalAxis.Vertical, caption, Sized(picture, float.Min(context.Width, cap))) { Gap = Gap.Inner };
         }).Map(static row => row.Stretched(PhysicalAxis.Horizontal)).IfNone(() => Caption.Stretched(PhysicalAxis.Horizontal));

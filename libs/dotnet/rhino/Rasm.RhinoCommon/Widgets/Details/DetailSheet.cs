@@ -49,7 +49,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
     internal Fin<View> Drawn(ColorBinding paper, Seq<DetailMark> marks, bool groundShown)
         => from ground in Color(paper)
            from range in AxisRange.Validated(-(float)Radius, (float)Radius)
-           from side in Metric.Points.Validated((float)(2d * Radius))
+           from side in StyleLength.Validated((float)(2d * Radius))
            let drafted = marks.Strict()
            from pins in drafted.Filter(static mark => mark is not DetailMark.Label).Traverse(Pin).As()
            from labels in toSeq(drafted.Choose(static mark => mark is DetailMark.Label label ? Some(label) : None)
@@ -73,7 +73,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                    from dash in path.Dash
                        .Filter(held => path.Width > 0d && !held.Lengths.IsEmpty)
                        .Traverse(held => PathEffect.Dash.Validated(held.Cycle.Map(length => (float)(length / path.Width)))).As()
-                   from width in Metric.Points.Validated((float)path.Width)
+                   from width in StyleLength.Validated((float)path.Width)
                    let holes = path.Holes.Filter(static hole => !hole.IsEmpty && hole.ForAll(static point => point.IsValid))
                    select stroke.IsSome || fill.IsSome || hatch.IsSome
                        ? Some(Traced(new Figure.Path(path.Through.Map(At)) {
@@ -94,7 +94,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                        : None,
             DetailMark.Dot dot when dot.Center.IsValid && dot.Radius is > 0d and < double.PositiveInfinity
                 => from color in Color(dot.Color)
-                   from diameter in Metric.Points.Validated((float)(2d * dot.Radius))
+                   from diameter in StyleLength.Validated((float)(2d * dot.Radius))
                    select Some(Traced(new Figure.Points([At(dot.Center)]), ViewStyle.Unpainted with {
                        Strokes = Seq(new Stroke(new ColorValue.Fixed(color))),
                        Lengths = [(LengthProperty.Stroke, diameter)],

@@ -44,7 +44,7 @@ internal static class MaterialGallery {
     private static readonly SKColorSpace s_linear = SKColorSpace.CreateSrgbLinear();
 
     internal static Arrangement.Gallery Tiles { get; } = new() {
-        Tile = new Sizing.Fixed(new Metric.Controls(3f)), Spacing = new Metric.Points(6f), FillOdd = false,
+        Tile = new Sizing.Fixed(new StyleLength { Controls = 3f }), Spacing = new StyleLength(6f), FillOdd = false,
     };
 
     private static readonly Group<StudioState> s_width = new(

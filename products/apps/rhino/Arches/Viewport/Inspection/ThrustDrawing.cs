@@ -296,7 +296,7 @@ internal static class ThrustDrawing {
         WidgetState<ArchState> state, ArchDetail view, SolvedTheme theme, Readout summary, bool inspecting) {
         ForcePlot forces = s_forcePlots.GetValue(standing, ForcePlot.Of);
         double font = theme.Typed(TypeRole.Note).Size;
-        double gap = theme.Points(new Metric.Gaps(Gap.Cell));
+        double gap = theme.Points(Gap.Cell);
         double size = 10d * font;
         Widget Details(ArchDetail site) => inspecting ? site.Inspect(state).Map(static pose => pose.Widget).IfNone(Widget.Empty) : Widget.Empty;
         Widget Unplaced() => Notice(arch, summary, Ink(standing.Limiting)) + Details(view);

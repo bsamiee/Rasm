@@ -132,8 +132,8 @@ internal static class VariationTool {
                     static mark => new Cue.Point(mark.Frame) { Role = StyleRole.Mark }) with {
                     Playhead = bound.Focused(static frame => Some((float)frame), (_, moved)
                         => int.Clamp(int.CreateSaturating(float.Round(moved, MidpointRounding.AwayFromZero)), 0, last)),
-                    TrackHeight = Some<Metric>(new Metric.Points(23f)),
-                    BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(168f)), Sizing.Content),
+                    TrackHeight = Some(new StyleLength(23f)),
+                    BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(168f)), Sizing.Content),
                 };
             }),
         };

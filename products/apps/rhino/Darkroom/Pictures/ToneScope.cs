@@ -89,12 +89,12 @@ internal static class ToneScope {
                 (StyleRole.GridFine, Line(0.08f, 0.65f)),
                 (StyleRole.Tick, ViewStyle.Unpainted with {
                     Text = PanelInterface.Inked(Fraction.Create(0.78f)),
-                    Lengths = [(LengthProperty.Spacing, new Metric.Controls(0.85f)), (LengthProperty.Gap, Gap.Inner)],
+                    Lengths = [(LengthProperty.Spacing, new StyleLength { Controls = 0.85f }), (LengthProperty.Gap, Gap.Inner)],
                 }),
             ],
         }),
         (s_density, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.52f)))) }),
-        (s_channel, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Data())), Lengths = [(LengthProperty.Stroke, new Metric.Stems(1.5f))] }),
+        (s_channel, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Data())), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1.5f })] }),
         (s_signal, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Data())) }),
         (s_sourceLine, Line(0.81f, 1f)),
         (s_reference, Line(0.44f, 0.85f)),
@@ -110,7 +110,7 @@ internal static class ToneScope {
 
     private static ViewStyle Line(float opacity, float width) => ViewStyle.Unpainted with {
         Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Clamped(opacity))) { Cap = SKStrokeCap.Butt }),
-        Lengths = [(LengthProperty.Stroke, new Metric.Stems(width))],
+        Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = width })],
     };
 
     // --- [ROWS]

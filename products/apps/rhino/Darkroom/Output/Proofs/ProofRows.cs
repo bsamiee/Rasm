@@ -295,9 +295,9 @@ internal static class ProofRows {
         string action = Wording.Write(culture, "Files.Proof.Inspect");
         Arrangement.Sheets sheets = PanelInterface.Sheets with {
             Aspect = extent.Map(static size => Factor.Clamped((float)size.Width / size.Height)).IfNone(Factor.Unit),
-            Width = new Metric.Controls(30f),
+            Width = new StyleLength { Controls = 30f },
             WidthShare = Fraction.Create(0.64f),
-            Rise = Some<Metric>(Gap.Row),
+            Rise = Some<StyleLength>(Gap.Row),
         };
         Seq<Option<T>> choices = layers.Filter(readable).Map(Some).Strict();
         return [

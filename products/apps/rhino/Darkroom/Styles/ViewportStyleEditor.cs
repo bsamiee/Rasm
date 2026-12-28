@@ -603,7 +603,7 @@ internal static class ViewportStyleEditor {
         Seq<Group<Workspace>> rightGroups = [sectionGroup, lightingGroup, contextGroup, painterlyGroup];
         Seq<Group<Workspace>> allGroups = leftGroups + rightGroups;
         View narrow = Column([header, FormOf(allGroups)], Sizing.Fill);
-        Sizing columnWidth = Sizing.Fill with { Limits = new(new Metric.Controls(7f), None) };
+        Sizing columnWidth = Sizing.Fill with { Limits = new(new StyleLength { Controls = 7f }, None) };
         View sideBySide = new View.Flex(PhysicalAxis.Horizontal,
             Column([FormOf(leftGroups)], columnWidth),
             Column([FormOf(rightGroups)], columnWidth)) { Gap = Gap.Group }.Grown();

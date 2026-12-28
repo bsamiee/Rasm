@@ -91,7 +91,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             .Filter(static layout => !layout.Hidden).Choose(layout => columns.Find(layout.Column).Map(column => (Column: column, Layout: layout)))
             .OrderByDescending(static held => held.Layout.Pinned)).Strict();
         HashMap<Key, float> widths = Widths;
-        Seq<Sizing> sizes = shown.Map(held => widths.Find(held.Column.Key).Bind(static width => Metric.Points.Validated(width).ToOption())
+        Seq<Sizing> sizes = shown.Map(held => widths.Find(held.Column.Key).Bind(static width => StyleLength.Validated(width).ToOption())
             .Map<Sizing>(width => new Sizing.Fixed(width) { Limits = held.Column.Width.Limits }).IfNone(held.Column.Width));
         Tracks tracks = new((Numbered ? Seq(Sizing.Content) : []) + sizes) { Shared = Key.Map(s_sharedColumns.Under).IfNone(s_sharedColumns) };
         HashMap<Key, Func<T, Option<string>>> printed = Keyed.Index(columns.Values.Choose(column =>
@@ -302,7 +302,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                }.Grown(),
            }).Drawn(plane) with {
                Key = Slots.Handle.Under(column.Key),
-               BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Icons(1f)), Sizing.Fill),
+               BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Icons = 1f }), Sizing.Fill),
            };
 
     private Flex Menu(CultureInfo culture) {

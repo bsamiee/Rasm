@@ -103,7 +103,7 @@ internal static class MaterialBar {
 
     private static Option<View> Swatch(StudioState state)
         => state.Physical.Map<View>(static physical => new View.Layers {
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Controls(0.8f)), new Sizing.Fixed(new Metric.Controls(0.8f))),
+            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 0.8f }), new Sizing.Fixed(new StyleLength { Controls = 0.8f })),
             Style = ElementStyle.Styled(Appearance.Swatch, new ViewStyle {
                 Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(physical.BaseColor)))),
             }),

@@ -23,7 +23,7 @@ public sealed record Guide(PhysicalAxis Along) {
     public Option<Func<float, string>> Format { get; init; }
     public Option<Seq<Tick>> Ticks { get; init; }
     public Seq<ReferenceLine> References { get; init; }
-    public Option<Metric> Stem { get; init; }
+    public Option<StyleLength> Stem { get; init; }
     public bool Grid { get; init; } = true;
     public float Angle { get; init; }
 

@@ -67,13 +67,13 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                 let plane = new PlotPlane.Track(PhysicalAxis.Horizontal, axis)
                 let rest = axis.Constrained(FieldRow.Rest(context))
                 let current = sized.IfNone(rest)
-                let extent = new Sizing.Fixed(new Metric.Icons(1f))
+                let extent = new Sizing.Fixed(new StyleLength { Icons = 1f })
                 let handle = (Form.Resizer(Form.Sized(key, Layout, Relaid), key, nameof(Labels), current, Some(rest), plane) with {
                     Face = static (_, _) => new Layers { Style = StyleRole.Grip }.Grown(),
                 }).Drawn(plane) with { BoxSizing = new BoxSizing(extent, extent) }
                 select new Layers(body, new Layers(Empty, handle) {
                     Align = UnitPoint.Trailing,
-                    BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(current)), Sizing.Fill),
+                    BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(current)), Sizing.Fill),
                 }).Stretched(PhysicalAxis.Horizontal)).IfNone(body);
     }
 
@@ -259,7 +259,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                     .Filter(clause => !hidden.Exists(token => clause.Contains(token, StringComparison.Ordinal)));
             },
             None: () => rows.Map(row => slots[row.Index].Token).Filter(visible.ContainsKey)).Strict();
-        ElementStyle style = ElementStyle.Styled(StyleRole.Sentence, new ViewStyle { Type = sentence.Role, Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] });
+        ElementStyle style = ElementStyle.Styled(StyleRole.Sentence, new ViewStyle { Type = sentence.Role, Lengths = [(LengthProperty.Gap, new StyleLength(0f))] });
         Seq<string> slices = (clauses.IsEmpty ? Option<string>.None : end.Fold(string.Join(separator, clauses), static (text, suffix) => text + suffix)).Match(
             Some: text => {
                 Seq<int> boundaries = context.Theme.Host.Shaping.LineBreaks(text, culture).Filter(at => at is 0 || at == text.Length

@@ -50,7 +50,7 @@ public sealed class ProjectedCard {
     private static BoxSizing Fixed(SKSize size) => new(FixedAxis(size.Width), FixedAxis(size.Height));
 
     private static Sizing.Fixed FixedAxis(float points) {
-        Metric length = new Metric.Points(points);
+        StyleLength length = new(points);
         return new Sizing.Fixed(length) { Limits = new Limits(length, None) };
     }
 }

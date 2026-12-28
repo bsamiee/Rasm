@@ -321,7 +321,7 @@ internal sealed record FieldControls {
                 }).Grown())) {
                 Style = ElementStyle.Styled(StyleRole.Field, ViewStyle.Unpainted with {
                     Clip = Clipping.Content,
-                    Lengths = [(LengthProperty.Gap, new Metric.Points(0f)), (LengthProperty.Inset, new Metric.Points(0f))],
+                    Lengths = [(LengthProperty.Gap, new StyleLength(0f)), (LengthProperty.Inset, new StyleLength(0f))],
                 }),
             }.Grown()).ToSeq();
 }

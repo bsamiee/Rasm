@@ -245,7 +245,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
 
 internal sealed record CameraPlan(Workspace Room) : View.Component {
     internal Option<Key> Hover { get; init; }
-    internal static Sizing Width { get; } = new Sizing.Fixed(new Metric.Controls(2.5f));
+    internal static Sizing Width { get; } = new Sizing.Fixed(new StyleLength { Controls = 2.5f });
 
     private static readonly PlotPlane s_plane = new PlotPlane.Cartesian(
         new Axis.Linear(AxisRange.Validated(0f, KeyPlanSnapshot.Points.Width).ThrowIfFail()),
@@ -403,7 +403,7 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
                 Strokes = Seq(new Stroke(new ColorValue.Relative(new ColorValue.Mixed(new ColorValue.Fill(), s_gray, Fraction.Clamped(edge)), ColourSpace.Oklab) {
                     Scale = Vector256.Create(1d, 0d, 0d, 0d), Offset = Vector256.Create(0d, 0d, 0d, 1d),
                 })),
-                Lengths = [(LengthProperty.Stroke, new Metric.Stems(width))],
+                Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = width })],
             };
         ViewStyle pointed = Emphasis(0.31f, 0.92f, 1.1f);
         return Emphasis(0.075f, 0.22f, 0.5f) with {
@@ -418,7 +418,7 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
         ViewStyle pointed = Ink(1f);
         return Ink(0.68f) with {
             Fills = Seq<Paint>(),
-            Lengths = [(LengthProperty.Reach, new Metric.Points(StationReach))],
+            Lengths = [(LengthProperty.Reach, new StyleLength(StationReach))],
             States = [(StyleState.Chosen, Ink(0.87f)),
                 (StyleState.Hovered, pointed), (StyleState.Focused, pointed)],
             Transition = timing,
@@ -438,7 +438,7 @@ internal sealed record CameraPlan(Workspace Room) : View.Component {
             Inspect = false,
             Style = MarkStyle(s_track, ViewStyle.Unpainted with {
                 Strokes = Seq(new Stroke(Gray(alpha)) { Patterns = patterns.IsEmpty ? [] : [patterns] }),
-                Lengths = [(LengthProperty.Stroke, new Metric.Stems(0.8f))],
+                Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 0.8f })],
             }),
         });
 

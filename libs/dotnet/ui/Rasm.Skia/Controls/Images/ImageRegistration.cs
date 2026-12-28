@@ -22,7 +22,7 @@ public sealed record ImageRegistration {
     internal static Entrance Cut { get; } = new Entrance.Cut();
     internal static ViewStyle Viewport { get; } = ViewStyle.Unpainted with {
         Clip = Clipping.Content,
-        Lengths = [(LengthProperty.Radius, new Metric.Points(0f))],
+        Lengths = [(LengthProperty.Radius, new StyleLength(0f))],
     };
 
     internal static ElementStyle Clipped { get; } = ElementStyle.Styled(new StyleRole(), Viewport);
@@ -233,12 +233,12 @@ public static class ImageBacking {
 
     public static ElementStyle Filled(params Seq<Paint> fills) => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with { Clip = None, Fills = fills });
 
-    public static ElementStyle Checkerboard(Option<Metric> cell = default, Option<ColorValue> light = default, Option<ColorValue> dark = default)
+    public static ElementStyle Checkerboard(Option<StyleLength> cell = default, Option<ColorValue> light = default, Option<ColorValue> dark = default)
         => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with {
             Clip = None,
             Fills = s_checker,
             Text = light.IfNone(s_light),
-            Lengths = ImageRegistration.Viewport.Lengths.Add(LengthProperty.Spacing, cell.IfNone(static () => new Metric.Points(8f))),
+            Lengths = ImageRegistration.Viewport.Lengths.Add(LengthProperty.Spacing, cell.IfNone(static () => new StyleLength(8f))),
         }) with {
             Series = new DataSeries(0u) {
                 Color = dark.IfNone(() => new ColorValue.Mixed(light.IfNone(s_light), new ColorValue.Ink(Ink.Strong), Fraction.Create(0.14f))),

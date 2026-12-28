@@ -64,7 +64,7 @@ internal static class GradeTrack {
 
     private static ViewStyle TrackLine(ColorValue ink) => ViewStyle.Unpainted with {
         Strokes = Seq(new Stroke(ink)),
-        Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f))],
+        Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })],
     };
 
     internal static Field<Workspace, T> WithSamples<T>(Property<Workspace, T> property, bool pictured = true) where T : notnull

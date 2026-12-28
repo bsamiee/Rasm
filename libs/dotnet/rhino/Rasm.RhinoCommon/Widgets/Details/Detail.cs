@@ -25,7 +25,7 @@ namespace Rasm.RhinoCommon.Widgets.Details;
 
 public sealed record DetailScale(double PointsPerUnit) {
     public Option<Graduation> Division { get; init; }
-    public Option<Metric> MinimumSpacing { get; init; }
+    public Option<StyleLength> MinimumSpacing { get; init; }
 
     internal Fin<(Graduation Division, double Length)> Graduated(Func<Fin<DocumentUnits>> units, double radius, SolvedTheme theme)
         => Division.Match(Some: Fin.Succ, None: () => units().Map(held => Graduation.Linear(held,
@@ -57,7 +57,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
     public ColorBinding Paper { get; init; } = WidgetStyleSheet.Ground;
     public TextFace Face { get; init; } = TextFace.Empty;
     public TextPaint TextPaint { get; init; } = TextPaint.Empty;
-    public Metric CaptionGap { get; init; } = Gap.Float;
+    public StyleLength CaptionGap { get; init; } = Gap.Float;
     public DetailCaption CaptionPlacement { get; init; } = DetailCaption.Above;
     public Seq<DetailCaption> CaptionPlacements { get; init; }
     public WidgetStyle Style { get; init; } = WidgetStyle.Empty;

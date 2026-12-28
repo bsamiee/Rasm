@@ -97,7 +97,7 @@ public sealed record ViewStyle : Monoid<ViewStyle> {
     public Option<float> Turn { get; init; }
     public Option<Fraction> Opacity { get; init; }
     public Option<Factor> Aspect { get; init; }
-    public HashMap<LengthProperty, Metric> Lengths { get; init; }
+    public HashMap<LengthProperty, StyleLength> Lengths { get; init; }
     public HashMap<StyleState, ViewStyle> States { get; init; }
     public HashMap<StyleRole, ViewStyle> Within { get; init; }
 
@@ -148,15 +148,15 @@ public sealed partial class LengthProperty {
     public static readonly LengthProperty Inset = new(inherited: false, @default: None);
     public static readonly LengthProperty Gap = new(inherited: false, @default: None);
     public static readonly LengthProperty Radius = new(inherited: false, @default: None);
-    public static readonly LengthProperty Stroke = new(inherited: false, @default: new Metric.Stems(1f));
-    public static readonly LengthProperty Icon = new(inherited: true, @default: new Metric.Icons(1f));
-    public static readonly LengthProperty Spacing = new(inherited: false, @default: new Metric.Controls(4f / 3f));
-    public static readonly LengthProperty Slop = new(inherited: false, @default: new Metric.Gaps(Styling.Gap.Row));
+    public static readonly LengthProperty Stroke = new(inherited: false, @default: new StyleLength { Stems = 1f });
+    public static readonly LengthProperty Icon = new(inherited: true, @default: new StyleLength { Icons = 1f });
+    public static readonly LengthProperty Spacing = new(inherited: false, @default: new StyleLength { Controls = 4f / 3f });
+    public static readonly LengthProperty Slop = new(inherited: false, @default: new StyleLength { Gaps = [(Styling.Gap.Row, 1f)] });
     public static readonly LengthProperty EdgeFade = new(inherited: false, @default: None);
 
     internal bool Inherited { get; }
 
-    public Option<Metric> Default { get; }
+    public Option<StyleLength> Default { get; }
 }
 
 [SmartEnum]

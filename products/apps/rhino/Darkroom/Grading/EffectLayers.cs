@@ -180,7 +180,7 @@ internal sealed record EffectLayers(Workspace Room, Form<Workspace> Panel) : Vie
                     Shape = new Shape.Capsule(),
                     Strokes = enabled ? [] : Seq(new Stroke(ink)),
                     Fills = enabled ? Seq<Paint>(new Paint.Solid(ink)) : [],
-                    Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f))],
+                    Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })],
                 })])
                 },
             },

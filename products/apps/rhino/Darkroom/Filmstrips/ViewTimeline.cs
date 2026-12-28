@@ -178,7 +178,7 @@ internal static class ViewTimeline {
     private static Timeline<(Key Key, Cue Cue, View Face)> Track(Key frames, Axis axis, Seq<(Key Key, Cue Cue, View Face)> items)
         => Timeline.ReadOnly(frames, "", new PlotPlane.Track(PhysicalAxis.Horizontal, axis), items,
             static item => item.Key, static item => item.Cue) with {
-            TrackHeight = new Metric.Points(Height),
+            TrackHeight = new StyleLength(Height),
             Guides = [],
             Face = Some<Func<(Key Key, Cue Cue, View Face), View>>(static item => item.Face),
         };

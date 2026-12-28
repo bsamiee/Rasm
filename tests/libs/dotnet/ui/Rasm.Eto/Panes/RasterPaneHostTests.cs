@@ -154,7 +154,7 @@ public sealed class RasterPaneHostTests {
 
     private static Interface<Sequence> Film(Func<Frame, SKSizeI, IO<SKImage>> render)
         => new(new Tool<Sequence>("Pictures", new Group<Sequence>(new Items<Sequence, Frame>(s_frames) {
-            Arrangement = Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new Metric.Points(48f)) }),
+            Arrangement = Some<Arrangement>(new Arrangement.Frames { Rest = new Sizing.Fixed(new StyleLength(48f)) }),
             Identity = Some<Func<Frame, Key>>(static frame => new Key.Ordinal(frame.Index)),
             Face = (_, frame) => new Item<Frame>(nameof(Frame)) { Picture = Some<ItemPicture>(ItemPicture.Live.Of(frame, size => render(frame, size))) },
         })), s_details) { Collapses = false };

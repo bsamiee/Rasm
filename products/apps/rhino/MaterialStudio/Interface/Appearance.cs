@@ -9,7 +9,7 @@ namespace MaterialStudio.Interface;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class Appearance {
-    private static readonly Backdrop.Blur s_frost = new(new Metric.Points(20f)) { Saturation = 1.16d };
+    private static readonly Backdrop.Blur s_frost = new(new StyleLength(20f)) { Saturation = 1.16d };
     private static readonly ColorValue.Ink s_ink = new(Ink.Strong);
     private static readonly ViewStyle s_chosen = ViewStyle.Contrasting(s_ink);
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
@@ -34,7 +34,7 @@ internal static class Appearance {
             Within = [
                 (StyleRole.Strip, ViewStyle.Unpainted),
                 (StyleRole.Button, s_action with {
-                    Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Extent, new Metric.Controls(1f)), (LengthProperty.Radius, Gap.Inset)],
+                    Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Extent, new StyleLength { Controls = 1f }), (LengthProperty.Radius, Gap.Inset)],
                 }),
             ],
         }),
@@ -62,7 +62,7 @@ internal static class Appearance {
                 .AddOrUpdate(TypeRole.Title, new TypeStyle(5, (int)SKFontStyleWeight.Medium, Ink.Strong))
                 .AddOrUpdate(TypeRole.Heading, TypeRole.Heading.Default with { Weight = (int)SKFontStyleWeight.Medium }),
         },
-        Rounding = host.Rounding with { Share = 0.2f, Most = new Metric.Points(7f) },
+        Rounding = host.Rounding with { Share = 0.2f, Most = new StyleLength(7f) },
         Tiers = host.Tiers.Map(static (tier, style) => tier == Tier.Body || tier == Tier.Modal
             ? style
             : style.Translucent(s_frost, new Unicolour(ColourSpace.Rgb, 0.095d, 0.101d, 0.105d), new Unicolour(ColourSpace.Rgb, 0.982d, 0.978d, 0.966d))),

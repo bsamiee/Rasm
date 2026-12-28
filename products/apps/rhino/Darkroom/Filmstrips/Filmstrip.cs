@@ -48,7 +48,7 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
             var picture => Some(new StripLayout(picture.Width, session.Stage.Scale, 64f, 58f, 168f, 36f, 70f, 14f)),
         };
 
-    public Metric Margin(SolvedTheme theme) => new Metric.Points(float.Max(0f, Bottom - theme.Points(Gap.Float)));
+    public StyleLength Margin(SolvedTheme theme) => new(float.Max(0f, Bottom - theme.Points(Gap.Float)));
 
     public Option<SKSizeI> Rendered(Workspace workspace)
         => workspace.Picture.Frame.Map(static graded => graded.Extent).Map(pixels => {
@@ -72,15 +72,15 @@ internal sealed record StripLayout(float Width, float Scale, float Height, float
         return collection with {
             Arrangement = new Arrangement.Frames {
                 Height = PanelInterface.Fixed(Height),
-                Rest = PanelInterface.Fixed(Rest) with { Limits = new Limits(new Metric.Points(gallery ? Rest : 1f), None) },
-                Chosen = new Metric.Points(float.Clamp(workspace - hover - (count > 1 ? Rest + Spacing : 0f), Rest, Chosen)),
+                Rest = PanelInterface.Fixed(Rest) with { Limits = new Limits(new StyleLength(gallery ? Rest : 1f), None) },
+                Chosen = new StyleLength(float.Clamp(workspace - hover - (count > 1 ? Rest + Spacing : 0f), Rest, Chosen)),
                 Widths = gallery ? FramePolicy.Preserved : FramePolicy.Adaptive,
-                Hovered = new Metric.Points(!gallery && selected ? 0f : hover),
-                Magnified = new Metric.Points(63f),
-                Neighbours = [new Metric.Points(35f), new Metric.Points(20f)],
-                Spacing = new Metric.Points(Spacing),
-                DenseGap = new Metric.Points(1f),
-                CaptionMin = new Metric.Points(Rest),
+                Hovered = new StyleLength(!gallery && selected ? 0f : hover),
+                Magnified = new StyleLength(63f),
+                Neighbours = [new StyleLength(35f), new StyleLength(20f)],
+                Spacing = new StyleLength(Spacing),
+                DenseGap = new StyleLength(1f),
+                CaptionMin = new StyleLength(Rest),
                 CaptionAlignment = UnitPoint.BottomLeading,
             },
             BoxSizing = new BoxSizing(PanelInterface.Fixed(float.Max(1f, workspace)), Sizing.Content),
@@ -107,14 +107,14 @@ internal static class Filmstrip {
     private static readonly StyleSheet s_film = new([
             (s_surface, ViewStyle.Unpainted with {
                 Lengths = [
-                    (LengthProperty.Radius, new Metric.Points(4f)), (LengthProperty.Inset, new Metric.Points(StripLayout.Inset)),
-                    (LengthProperty.Gap, new Metric.Points(StripLayout.Inset)),
+                    (LengthProperty.Radius, new StyleLength(4f)), (LengthProperty.Inset, new StyleLength(StripLayout.Inset)),
+                    (LengthProperty.Gap, new StyleLength(StripLayout.Inset)),
                 ],
                 Transition = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(420), Easing.Validated(0.32d, 0.72d, 0.2d, 1d).ThrowIfFail()),
             }),
-            (s_end, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(StripLayout.EndGap))] }),
+            (s_end, new ViewStyle { Lengths = [(LengthProperty.Gap, new StyleLength(StripLayout.EndGap))] }),
             (StyleRole.Button, ViewStyle.Unpainted with {
-                Lengths = [(LengthProperty.Inset, new Metric.Points(0f)), (LengthProperty.Extent, new Metric.Points(16f))],
+                Lengths = [(LengthProperty.Inset, new StyleLength(0f)), (LengthProperty.Extent, new StyleLength(16f))],
                 Text = Overlays.StripInk,
                 Transition = PanelInterface.Move,
                 States = [(StyleState.Chosen, s_lit), (StyleState.Primary, s_lit), (StyleState.Hovered, s_lit)],
@@ -122,22 +122,22 @@ internal static class Filmstrip {
             (StyleRole.Card, ViewStyle.Unpainted with {
                 Transition = PanelInterface.Move,
                 Clip = Clipping.Content,
-                Lengths = [(LengthProperty.Radius, new Metric.Points(2f))],
+                Lengths = [(LengthProperty.Radius, new StyleLength(2f))],
                 States = [
                     (StyleState.Muted, new ViewStyle { Opacity = Fraction.Create(0.28f) }),
                     (StyleState.Refused, new ViewStyle {
                         Strokes = Seq(new Stroke(new ColorValue.Fixed(new Unicolour("#FF6242")))),
-                        Lengths = [(LengthProperty.Stroke, new Metric.Points(1.5f))],
+                        Lengths = [(LengthProperty.Stroke, new StyleLength(1.5f))],
                     }),
                 ],
             }),
             (s_selection, ViewStyle.Unpainted with {
                 Strokes = Seq(new Stroke(Overlays.White with { Alpha = Fraction.Create(0.88f) })),
-                Lengths = [(LengthProperty.Stroke, new Metric.Points(1f)), (LengthProperty.Radius, new Metric.Points(2f))],
+                Lengths = [(LengthProperty.Stroke, new StyleLength(1f)), (LengthProperty.Radius, new StyleLength(2f))],
             }),
             (StyleRole.OverlayCaption, ViewStyle.Unpainted with {
                 Text = Overlays.White,
-                Lengths = [(LengthProperty.Inset, new Metric.Points(5f))],
+                Lengths = [(LengthProperty.Inset, new StyleLength(5f))],
                 Fills = Seq<Paint>(new Paint.Gradient(new ColorRamp.Smooth([
                     new RampStop(Overlays.Black.Color.WithAlpha(0d), Fraction.Create(0.4f)),
                     new RampStop(Overlays.Black.Color.WithAlpha(0.62d), Fraction.MaxValue),

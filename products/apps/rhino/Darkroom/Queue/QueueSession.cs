@@ -86,7 +86,7 @@ internal static class QueueSession {
                 .. status.Map<View>(PanelLayout.Note).ToSeq(),
             ]) { Align = UnitPoint.Leading },
             new View.Flex(PhysicalAxis.Horizontal, bars) {
-                Style = PanelLayout.Spacing(2f), BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(0.25f))),
+                Style = PanelLayout.Spacing(2f), BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 0.25f })),
             },
             .. measure.Map<View>(PanelLayout.Note).ToSeq(),
             .. timeline.Opens.Map(_ => ViewTimeline.Clock(timeline, DarkroomPlugIn.Zone, state.Format.Culture)).ToSeq(),
@@ -232,7 +232,7 @@ internal static class QueueSession {
                     entry) => held with { View = held.View with { LeftOut = held.View.LeftOut.SymmetricExcept([entry]) } })
                 : workspace.View.Wall is WallState.Every every ? workspace with { View = workspace.View with { Wall = every with { Target = every.Target == id ? None : id } } } : workspace)),
         }),
-        Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new Metric.Points(320f)), FillOdd = false, Spacing = Some<Metric>(new Metric.Points(20f)) },
+        Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new StyleLength(320f)), FillOdd = false, Spacing = Some(new StyleLength(20f)) },
         Face = WallRow,
         Added = None,
         Activated = Some<Func<Workspace, QueuedRender, IO<Unit>>>(static (workspace, entry) => workspace.MorningWall
@@ -251,10 +251,10 @@ internal static class QueueSession {
                 WallEntries with {
                     Arrangement = new Arrangement.Gallery {
                         FillOdd = false,
-                        Tile = new Sizing.Fixed(new Metric.Controls(5f)),
-                        Spacing = Some<Metric>(new Metric.Points(count > 20 ? 8f : 20f)),
-                        Fit = Conversions.Present(count <= 24, (Height: (Metric)new Metric.Points(available),
-                            Aspect: Factor.Clamped(1080f / 735f), Caption: (Metric)new Metric.Points(30f))),
+                        Tile = new Sizing.Fixed(new StyleLength { Controls = 5f }),
+                        Spacing = Some(new StyleLength(count > 20 ? 8f : 20f)),
+                        Fit = Conversions.Present(count <= 24, (Height: new StyleLength(available),
+                            Aspect: Factor.Clamped(1080f / 735f), Caption: new StyleLength(30f))),
                     },
                 });
         }).IfNone([]),

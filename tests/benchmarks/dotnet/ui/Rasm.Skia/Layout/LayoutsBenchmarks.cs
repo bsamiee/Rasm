@@ -47,7 +47,7 @@ public class LayoutsBenchmarks : IDisposable {
             Seq<Key> keys = toSeq(Enumerable.Range(0, Rows)).Map(static Key (index) => new Key.Ordinal((uint)index)).Strict();
             _view = new View.Scroll(PhysicalAxis.Vertical, new View.List(PhysicalAxis.Vertical, keys, key => rows[(int)((Key.Ordinal)key).Index]) {
                 Key = s_listKey,
-                Extent = new Metric.Points(RowExtent),
+                Extent = new StyleLength(RowExtent),
             });
             Seq<Key> listPath = [MountedPanel.Pane, s_listKey];
             SKSize viewport = MountedPanel.Viewport;

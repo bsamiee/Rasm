@@ -46,7 +46,7 @@ internal static class EffectRows {
     private static readonly StyleSheet s_openStyle = new([(s_open, ViewStyle.Unpainted with {
         Shape = new Shape.Rounded(),
         Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.10f)))),
-        Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Radius, new Metric.Points(4f))],
+        Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Radius, new StyleLength(4f))],
     })]);
 
     internal static Seq<GuideRole> MissingGuides(Workspace workspace, Seq<GuideRole> required)
@@ -130,7 +130,7 @@ internal static class EffectRows {
         }) {
             Arrangement = layout with {
                 ExpandSelection = true,
-                RowHeight = Sizing.Content with { Limits = new(new Metric.Controls(1.5f), None) },
+                RowHeight = Sizing.Content with { Limits = new(new StyleLength { Controls = 1.5f }, None) },
             },
             Removable = false,
             Identity = Some<Func<Effect, Key>>(static effect => PanelInterface.KeyOf(effect.Id)),

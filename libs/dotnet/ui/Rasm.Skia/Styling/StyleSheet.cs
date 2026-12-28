@@ -35,12 +35,12 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
 
     // --- [LENGTHS]
 
-    private static readonly Metric s_none = new Metric.Controls(0f);
-    private static readonly Metric s_control = new Metric.Controls(1f);
-    private static readonly Metric s_tall = new Metric.Controls(7f / 6f);
-    private static readonly Metric s_halfRow = new Metric.Gaps(Gap.Row, 0.5f);
-    private static readonly HashMap<LengthProperty, Metric> s_controlLengths = [(LengthProperty.Extent, s_control), (LengthProperty.Inset, Gap.Cell), (LengthProperty.Gap, Gap.Row)];
-    private static readonly HashMap<LengthProperty, Metric> s_sectionLengths = [(LengthProperty.Inset, Gap.Inner), (LengthProperty.Gap, Gap.Cell)];
+    private static readonly StyleLength s_none = new();
+    private static readonly StyleLength s_control = new() { Controls = 1f };
+    private static readonly StyleLength s_tall = new() { Controls = 7f / 6f };
+    private static readonly StyleLength s_halfRow = new() { Gaps = [(Gap.Row, 0.5f)] };
+    private static readonly HashMap<LengthProperty, StyleLength> s_controlLengths = [(LengthProperty.Extent, s_control), (LengthProperty.Inset, Gap.Cell), (LengthProperty.Gap, Gap.Row)];
+    private static readonly HashMap<LengthProperty, StyleLength> s_sectionLengths = [(LengthProperty.Inset, Gap.Inner), (LengthProperty.Gap, Gap.Cell)];
 
     // --- [FACES]
 
@@ -102,18 +102,18 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Card, s_floating with { Clip = Clipping.Content, States = (s_floating.States + Emphasized(s_ringed) + s_reached).AddOrUpdate(StyleState.Refused, s_refused),
             Within = [(StyleRole.Card, s_nested)] }),
         (StyleRole.Body, new ViewStyle { States = s_unbounded }),
-        (StyleRole.Dialog, s_floating with { Fills = Solid(s_ground), Lengths = [(LengthProperty.Measure, new Metric.Controls(18f)), (LengthProperty.Gap, Gap.Cell)] }),
+        (StyleRole.Dialog, s_floating with { Fills = Solid(s_ground), Lengths = [(LengthProperty.Measure, new StyleLength { Controls = 18f }), (LengthProperty.Gap, Gap.Cell)] }),
         (StyleRole.Sheets, ViewStyle.Unpainted with { Order = StackingOrder.Reverse }),
-        (StyleRole.Sheet, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, new Metric.Gaps(Gap.Cell, 2f)), (LengthProperty.Gap, new Metric.Gaps(Gap.Row, 2f)),
-            (LengthProperty.Measure, new Metric.Controls(14f))] }),
+        (StyleRole.Sheet, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, new StyleLength { Gaps = [(Gap.Cell, 2f)] }), (LengthProperty.Gap, new StyleLength { Gaps = [(Gap.Row, 2f)] }),
+            (LengthProperty.Measure, new StyleLength { Controls = 14f })] }),
         (StyleRole.Hud, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, Gap.Row), (LengthProperty.Gap, s_halfRow)],
-            Within = [(StyleRole.Well, new ViewStyle { Lengths = [(LengthProperty.Extent, new Metric.Controls(4f))] })] }),
-        (StyleRole.Popover, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, Gap.Inner), (LengthProperty.Gap, Gap.Row), (LengthProperty.Measure, new Metric.Controls(24f))] }),
+            Within = [(StyleRole.Well, new ViewStyle { Lengths = [(LengthProperty.Extent, new StyleLength { Controls = 4f })] })] }),
+        (StyleRole.Popover, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, Gap.Inner), (LengthProperty.Gap, Gap.Row), (LengthProperty.Measure, new StyleLength { Controls = 24f })] }),
         (StyleRole.Tooltip, ViewStyle.Unpainted with { Type = TypeRole.Note, Lengths = [(LengthProperty.Inset, Gap.Row), (LengthProperty.Gap, s_halfRow),
-            (LengthProperty.Measure, new Metric.Controls(12f))] }),
+            (LengthProperty.Measure, new StyleLength { Controls = 12f })] }),
         (StyleRole.Tag, s_floating with { States = s_floating.States.AddOrUpdate(StyleState.Refused, s_refused) }),
         (StyleRole.Menu, s_floating),
-        (StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new Metric.Gaps(Gap.Cell, 2f))] }),
+        (StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength { Gaps = [(Gap.Cell, 2f)] })] }),
         (StyleRole.Scrim, ViewStyle.Unpainted with { Fills = Solid(s_dark with { Alpha = Fraction.Create(0.32f) }) }),
         (StyleRole.Button, new ViewStyle {
             Fills = Solid(s_fill), Text = s_strong, Lengths = s_controlLengths,
@@ -125,10 +125,10 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             States = s_edits + s_signaled + s_bounded + HashMap((StyleState.Borderless, s_borderless), (StyleState.Busy, s_busy)),
             Within = [(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, s_none)] }), (StyleRole.Span, ViewStyle.Unpainted with { Fills = Solid(s_accent) })],
         }),
-        (StyleRole.Toggle, new ViewStyle { Fills = Solid(s_fill), Strokes = Seq(new Stroke(s_mark)), Text = s_strong, Lengths = [(LengthProperty.Extent, new Metric.Icons(1f))],
+        (StyleRole.Toggle, new ViewStyle { Fills = Solid(s_fill), Strokes = Seq(new Stroke(s_mark)), Text = s_strong, Lengths = [(LengthProperty.Extent, new StyleLength { Icons = 1f })],
             States = Checked(s_chosen) }),
         (StyleRole.Switch, new ViewStyle {
-            Fills = Solid(s_mark), Shape = s_pill, Lengths = [(LengthProperty.Extent, new Metric.Controls(3f / 4f)), (LengthProperty.Inset, s_halfRow)],
+            Fills = Solid(s_mark), Shape = s_pill, Lengths = [(LengthProperty.Extent, new StyleLength { Controls = 3f / 4f }), (LengthProperty.Inset, s_halfRow)],
             States = [(StyleState.Chosen, Filled(s_accent))],
             Within = [(StyleRole.Handle, ViewStyle.Unpainted with { Fills = Solid(s_ground), Shape = s_pill, Lengths = [(LengthProperty.Extent, Gap.Float)] })],
         }),
@@ -139,20 +139,20 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         }),
         (StyleRole.ChosenFill, ViewStyle.Unpainted with { Fills = Solid(s_accent), States = [(StyleState.Inactive, Filled(s_pressed))] }),
         (StyleRole.Chip, new ViewStyle {
-            Fills = Solid(s_fill), Shape = s_pill, Lengths = [(LengthProperty.Extent, new Metric.Controls(11f / 12f)), (LengthProperty.Inset, Gap.Inner), (LengthProperty.Gap, Gap.Row)],
-            States = s_picked + s_bounded, Within = [(StyleRole.Dismiss, new ViewStyle { Lengths = [(LengthProperty.Icon, new Metric.Gaps(Gap.Cell, 2f))] })],
+            Fills = Solid(s_fill), Shape = s_pill, Lengths = [(LengthProperty.Extent, new StyleLength { Controls = 11f / 12f }), (LengthProperty.Inset, Gap.Inner), (LengthProperty.Gap, Gap.Row)],
+            States = s_picked + s_bounded, Within = [(StyleRole.Dismiss, new ViewStyle { Lengths = [(LengthProperty.Icon, new StyleLength { Gaps = [(Gap.Cell, 2f)] })] })],
         }),
         (StyleRole.Indicator, new ViewStyle { Fills = Solid(s_accent), Shape = s_pill, Lengths = [(LengthProperty.Extent, Gap.Cell)], States = Signals(Filled) }),
-        (StyleRole.Divider, new ViewStyle { Fills = Solid(s_mark), Lengths = [(LengthProperty.Extent, new Metric.Stems(1f))] }),
+        (StyleRole.Divider, new ViewStyle { Fills = Solid(s_mark), Lengths = [(LengthProperty.Extent, new StyleLength { Stems = 1f })] }),
         (StyleRole.Scrollbar, new ViewStyle { Fills = Solid(s_mark), Shape = s_pill, Lengths = [(LengthProperty.Extent, Gap.Row)], States = [(StyleState.Hovered, Filled(s_soft))] }),
         (StyleRole.Track, new ViewStyle { Strokes = Seq(new Stroke(s_mark)), Text = s_strong, Shape = s_pill, Lengths = [(LengthProperty.Extent, Gap.Row)],
             States = [(StyleState.Busy, s_busy with { Fills = Seq(s_shimmer) })] }),
-        (StyleRole.Span, new ViewStyle { Fills = Solid(s_fill), Text = s_strong, Lengths = [(LengthProperty.Reach, Gap.Row), (LengthProperty.Radius, new Metric.Controls(1f / 12f))] }),
-        (StyleRole.Ring, s_outlined with { Lengths = [(LengthProperty.Extent, new Metric.Gaps(Gap.Cell, 2f)), (LengthProperty.Reach, Gap.Cell)] }),
-        (StyleRole.Needle, s_outlined with { Lengths = [(LengthProperty.Stroke, new Metric.Stems(2f)), (LengthProperty.Reach, Gap.Cell)] }),
+        (StyleRole.Span, new ViewStyle { Fills = Solid(s_fill), Text = s_strong, Lengths = [(LengthProperty.Reach, Gap.Row), (LengthProperty.Radius, new StyleLength { Controls = 1f / 12f })] }),
+        (StyleRole.Ring, s_outlined with { Lengths = [(LengthProperty.Extent, new StyleLength { Gaps = [(Gap.Cell, 2f)] }), (LengthProperty.Reach, Gap.Cell)] }),
+        (StyleRole.Needle, s_outlined with { Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 2f }), (LengthProperty.Reach, Gap.Cell)] }),
         (StyleRole.Stop, s_outlined with { Fills = Solid(s_ground), Lengths = [(LengthProperty.Extent, Gap.Inner), (LengthProperty.Reach, Gap.Cell)],
             States = [(StyleState.Chosen, new ViewStyle { Fills = Solid(s_strong), Text = s_ground })] }),
-        (StyleRole.Handle, s_outlined with { Fills = Solid(s_ground), Lengths = [(LengthProperty.Extent, new Metric.Gaps(Gap.Row, 2f)), (LengthProperty.Reach, Gap.Cell)],
+        (StyleRole.Handle, s_outlined with { Fills = Solid(s_ground), Lengths = [(LengthProperty.Extent, new StyleLength { Gaps = [(Gap.Row, 2f)] }), (LengthProperty.Reach, Gap.Cell)],
             States = Between(s_ground, s_strong) + HashMap((StyleState.Changed, Filled(s_changed))) }),
         (StyleRole.EdgeHandle, s_quiet with {
             Lengths = [(LengthProperty.Extent, s_control), (LengthProperty.Inset, Gap.Cell)],
@@ -160,7 +160,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             States = [(StyleState.Hovered, ViewStyle.Unpainted), (StyleState.Focused, ViewStyle.Unpainted), (StyleState.Pressed, ViewStyle.Unpainted)],
         }),
         (StyleRole.Spinner, ViewStyle.Unpainted with {
-            Strokes = Seq(new Stroke(s_accent)), Shape = s_pill, Lengths = [(LengthProperty.Extent, new Metric.Icons(1f)), (LengthProperty.Stroke, new Metric.Stems(2f))],
+            Strokes = Seq(new Stroke(s_accent)), Shape = s_pill, Lengths = [(LengthProperty.Extent, new StyleLength { Icons = 1f }), (LengthProperty.Stroke, new StyleLength { Stems = 2f })],
             States = [(StyleState.Busy, ViewStyle.Unpainted with {
                 Fills = Seq<Paint>(Paint.Effect.Validated(
                     """
@@ -182,7 +182,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             })],
         }),
         (StyleRole.Selection, Filled(s_accent with { Alpha = Fraction.Create(0.3f) })),
-        (StyleRole.FocusRing, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_accent)), Lengths = [(LengthProperty.Stroke, new Metric.Stems(2f))],
+        (StyleRole.FocusRing, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_accent)), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 2f })],
             States = [(StyleState.Inactive, s_unstroked)] }),
         (StyleRole.Label, new ViewStyle { Type = TypeRole.Label, Lengths = [(LengthProperty.Gap, Gap.Row)], States = s_edits + s_signaled }),
         (StyleRole.Title, ViewStyle.Unpainted with { Type = TypeRole.Title }),
@@ -194,7 +194,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.OverlayCaption, ViewStyle.Unpainted with { Text = s_strong, TextPaint = new TextPaint { Background = s_ground with { Alpha = Fraction.Create(0.6f) } } }),
         (StyleRole.Keycap, s_quiet with { Fills = Solid(s_fill), Type = TypeRole.Value }),
         (StyleRole.Badge, s_chosen with { Strokes = Seq<Stroke>(), Face = s_semiBold, Type = TypeRole.Note, Shape = s_pill,
-            Lengths = [(LengthProperty.Extent, new Metric.Gaps(Gap.Row, 2f)), (LengthProperty.Inset, Gap.Row)] }),
+            Lengths = [(LengthProperty.Extent, new StyleLength { Gaps = [(Gap.Row, 2f)] }), (LengthProperty.Inset, Gap.Row)] }),
         (StyleRole.Mark, ViewStyle.Unpainted with { TextPaint = Marked(new ColorValue.Hue(HueRole.Warning)), States = Signals(static signal => new ViewStyle { TextPaint = Marked(signal) }) }),
         (StyleRole.Emphasis, ViewStyle.Unpainted with { Face = s_italic }),
         (StyleRole.Strong, ViewStyle.Unpainted with { Face = s_semiBold }),
@@ -225,18 +225,18 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Within = [(StyleRole.Card, s_nested with { Lengths = [(LengthProperty.Inset, Gap.Row), (LengthProperty.Gap, Gap.Row)] })],
         }),
         (StyleRole.Port, ViewStyle.Unpainted with { Fills = Solid(s_data), Strokes = Seq(new Stroke(s_ground)), Shape = s_pill,
-            Lengths = [(LengthProperty.Extent, Gap.Inner), (LengthProperty.Reach, Gap.Row), (LengthProperty.Stroke, new Metric.Stems(1.5f))], States = Emphasized(s_ringed) }),
-        (StyleRole.Wire, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_data)), Lengths = [(LengthProperty.Stroke, new Metric.Stems(2f)), (LengthProperty.Reach, Gap.Row)],
-            States = Emphasized(s_ringed with { Lengths = [(LengthProperty.Stroke, new Metric.Stems(2.5f))] }) }),
+            Lengths = [(LengthProperty.Extent, Gap.Inner), (LengthProperty.Reach, Gap.Row), (LengthProperty.Stroke, new StyleLength { Stems = 1.5f })], States = Emphasized(s_ringed) }),
+        (StyleRole.Wire, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(s_data)), Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 2f }), (LengthProperty.Reach, Gap.Row)],
+            States = Emphasized(s_ringed with { Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 2.5f })] }) }),
         (StyleRole.Group, new ViewStyle { Fills = Solid(s_fill), Lengths = [(LengthProperty.Inset, Gap.Inner), (LengthProperty.Gap, Gap.Cell)], States = [(StyleState.Chosen, s_ringed)] }),
         (StyleRole.Grid, ViewStyle.Unpainted with { Strokes = Butt(s_mark) }),
         (StyleRole.GridFine, ViewStyle.Unpainted with { Strokes = Butt(s_fill) }),
-        (StyleRole.Trace, new ViewStyle { Lengths = [(LengthProperty.Stroke, new Metric.Stems(1.5f))] }),
+        (StyleRole.Trace, new ViewStyle { Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1.5f })] }),
         (StyleRole.Series, new ViewStyle {
             Fills = Solid(s_data),
-            Lengths = [(LengthProperty.Stroke, new Metric.Stems(1.5f))],
+            Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1.5f })],
             States = [
-                (StyleState.Highlighted, s_ringed with { Lengths = [(LengthProperty.Stroke, new Metric.Stems(2f))] }),
+                (StyleState.Highlighted, s_ringed with { Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 2f })] }),
                 (StyleState.WithoutColor, new ViewStyle {
                     Strokes = Seq(new Stroke(s_data) {
                         Patterns = [[PathEffect.Dash.Validated([4f, 2f, 1f, 2f]).ThrowIfFail()], [],
@@ -249,12 +249,12 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
         (StyleRole.Legend, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, Gap.Inner)] }),
         (StyleRole.Crosshair, ViewStyle.Unpainted with { Strokes = Butt(s_strong with { Alpha = Fraction.Half }) }),
         (StyleRole.Readout, ViewStyle.Unpainted with { Fills = Solid(s_ground with { Alpha = Fraction.Create(0.85f) }), Text = s_strong, Type = TypeRole.Value,
-            Lengths = [(LengthProperty.Inset, Gap.Row), (LengthProperty.Radius, new Metric.Controls(1f / 6f))], States = s_signaled }),
+            Lengths = [(LengthProperty.Inset, Gap.Row), (LengthProperty.Radius, new StyleLength { Controls = 1f / 6f })], States = s_signaled }),
         (StyleRole.Icon, ViewStyle.Unpainted with { Fills = Solid(s_inherited) }),
         (StyleRole.Well, new ViewStyle {
             Clip = Clipping.Content, Fills = Solid(s_dark), Strokes = Seq(new Stroke(s_dark with { Alpha = Fraction.Half })), Text = s_wellText,
-            Lengths = [(LengthProperty.Extent, new Metric.Controls(3f / 4f)), (LengthProperty.Reach, Gap.Cell), (LengthProperty.Inset, new Metric.Controls(0.3f)), (LengthProperty.Gap, Gap.Row),
-                (LengthProperty.Radius, new Metric.Controls(1f / 8f))],
+            Lengths = [(LengthProperty.Extent, new StyleLength { Controls = 3f / 4f }), (LengthProperty.Reach, Gap.Cell), (LengthProperty.Inset, new StyleLength { Controls = 0.3f }), (LengthProperty.Gap, Gap.Row),
+                (LengthProperty.Radius, new StyleLength { Controls = 1f / 8f })],
             Within = [
                 (StyleRole.Field, new ViewStyle { Fills = Solid(s_light with { Alpha = Fraction.Create(0.16f) }), Strokes = Seq(new Stroke(s_light with { Alpha = Fraction.Create(0.2f) })),
                     Text = s_wellText }),

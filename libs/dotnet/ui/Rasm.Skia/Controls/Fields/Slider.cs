@@ -126,7 +126,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnul
             ladder.Map(steps => (View)new Flex(PhysicalAxis.Vertical,
                 steps.Steps.Rev().Map(step => (View)new Text(field.Format.Write(scale.Notation, (float)step)) {
                     Role = TypeRole.Value,
-                    BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new Metric.Points((float)steps.Spacing)) },
+                    BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new StyleLength((float)steps.Spacing)) },
                 })) { Style = StyleRole.Hud }),
             SharedColumns);
     }

@@ -60,9 +60,9 @@ internal static class Overlays {
     };
     private static readonly ElementStyle s_backdrop = new(s_veil) {
         Rules = new([(s_veil, new ViewStyle {
-            Backdrop = new Backdrop.Blur(new Metric.Points(40f)) { Saturation = 1.3d },
+            Backdrop = new Backdrop.Blur(new StyleLength(40f)) { Saturation = 1.3d },
             Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.8f) })),
-            Lengths = [(LengthProperty.Inset, new Metric.Points(34f))],
+            Lengths = [(LengthProperty.Inset, new StyleLength(34f))],
         })]),
     };
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
@@ -80,13 +80,13 @@ internal static class Overlays {
     private static readonly ViewStyle s_active = ViewStyle.Contrasting(s_ink);
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
         Text = StripInk,
-        Lengths = [(LengthProperty.Radius, Gap.Cell), (LengthProperty.Extent, new Metric.Controls(1f)), (LengthProperty.Inset, Gap.Inset)],
+        Lengths = [(LengthProperty.Radius, Gap.Cell), (LengthProperty.Extent, new StyleLength { Controls = 1f }), (LengthProperty.Inset, Gap.Inset)],
     };
     private static readonly StyleSheet s_buttons = new([
         (s_tile, ViewStyle.Unpainted with {
             Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.575f) })),
             Text = s_ink,
-            Lengths = [(LengthProperty.Radius, new Metric.Points(4f)), (LengthProperty.Stroke, new Metric.Points(1f))],
+            Lengths = [(LengthProperty.Radius, new StyleLength(4f)), (LengthProperty.Stroke, new StyleLength(1f))],
             States = [
                 (StyleState.Hovered, s_pointed),
                 (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())) }),
@@ -110,9 +110,9 @@ internal static class Overlays {
             ],
         }),
     ]);
-    private static readonly Sizing s_cornerWidth = new Sizing.Fixed(new Metric.Points(150f));
-    private static readonly Sizing s_cornerHeight = new Sizing.Fixed(new Metric.Points(102f));
-    private static readonly Sizing s_lens = new Sizing.Fixed(new Metric.Points(165f));
+    private static readonly Sizing s_cornerWidth = new Sizing.Fixed(new StyleLength(150f));
+    private static readonly Sizing s_cornerHeight = new Sizing.Fixed(new StyleLength(102f));
+    private static readonly Sizing s_lens = new Sizing.Fixed(new StyleLength(165f));
 
     // --- [OVERLAYS]
 
@@ -174,7 +174,7 @@ internal static class Overlays {
     }
 
     private static ViewStyle Traced(float width, ColorValue ink)
-        => ViewStyle.Unpainted with { Shape = new Shape.Capsule(), Lengths = [(LengthProperty.Stroke, new Metric.Points(width))], Strokes = Seq(new Stroke(ink)) };
+        => ViewStyle.Unpainted with { Shape = new Shape.Capsule(), Lengths = [(LengthProperty.Stroke, new StyleLength(width))], Strokes = Seq(new Stroke(ink)) };
 
     public static Pane<Workspace> Words { get; } = Overlay(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
         static (workspace, state, session, theme) => Some<View>(new View.Flex(PhysicalAxis.Horizontal,
@@ -214,7 +214,7 @@ internal static class Overlays {
             Shown = (workspace, session) => session.Panel != PanelState.Closed && visible(workspace, session),
         };
 
-    public static Pane<Workspace> Loupe { get; } = Overlay(nameof(Loupe), new Place.Pointer { Offset = new Metric.Points(18f) },
+    public static Pane<Workspace> Loupe { get; } = Overlay(nameof(Loupe), new Place.Pointer { Offset = new StyleLength(18f) },
         static (workspace, state, session, _) => from frame in workspace.Picture.Frame
                                                  from center in session.Spot.Bind(workspace.Picture.Projected)
                                                  select workspace.StackFor(session).Match(
@@ -316,7 +316,7 @@ internal static class Overlays {
                 Clip = Clipping.Content,
                 Shape = new Shape.Capsule(),
                 Strokes = Seq(new Stroke(s_ink)),
-                Lengths = [(LengthProperty.Stroke, new Metric.Points(1.5f))],
+                Lengths = [(LengthProperty.Stroke, new StyleLength(1.5f))],
             })]),
             },
             BoxSizing = new BoxSizing(s_lens, s_lens),
@@ -376,7 +376,7 @@ internal static class Overlays {
                 ? Button("Picture", Wording.Write(culture, "Rail.ReturnPicture"), Some(Workspace.Write(workspace.Document,
                     static view => view with { ModelReference = None })), [])
                 : bare) {
-                Style = new(StyleRole.Flex) { Rules = new([(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(separation))] })]) },
+                Style = new(StyleRole.Flex) { Rules = new([(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new StyleLength(separation))] })]) },
                 Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = axis },
             };
     }
@@ -391,7 +391,7 @@ internal static class Overlays {
         => new(PhysicalAxis.Horizontal, IconFor(symbol).Map<View>(static icon => new View.Glyph(icon)).IfNone(() => new View.Text(label))) {
             Key = new Key.Named(symbol),
             Align = UnitPoint.Center,
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Controls(1f)), new Sizing.Fixed(new Metric.Controls(1f))),
+            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 1f }), new Sizing.Fixed(new StyleLength { Controls = 1f })),
             Style = new ElementStyle(s_tile) { Rules = s_buttons, States = run.IsSome ? states : states.TryAdd(StyleState.Disabled) },
             Behavior = Behavior.None with { Part = run.Map<Part>(held => new Part.Press(_ => held)), Menu = menu, Help = new View.Text(help.IfNone(label)) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = label, Help = help },

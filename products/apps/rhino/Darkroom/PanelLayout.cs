@@ -27,12 +27,12 @@ internal static class PanelLayout {
         View title = heading with {
             BoxSizing = new BoxSizing(wide ? PanelInterface.Fixed(262f) : Sizing.Fill, PanelInterface.Fixed(wide ? 54f : height < 730f ? 47f : 52f)),
         };
-        ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new Metric.Points(0f)), (LengthProperty.Inset, new Metric.Points(0f))] };
+        ViewStyle clear = ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(0f)), (LengthProperty.Inset, new StyleLength(0f))] };
         ViewStyle linked = new() { Strokes = Seq(new Stroke(s_ink)) };
         ViewStyle outlined = clear with {
             Text = s_ink,
             Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.31f)))),
-            Lengths = [(LengthProperty.Extent, new Metric.Points(34f)), (LengthProperty.Radius, new Metric.Points(5f))],
+            Lengths = [(LengthProperty.Extent, new StyleLength(34f)), (LengthProperty.Radius, new StyleLength(5f))],
             States = [(StyleState.Hovered, new ViewStyle { Strokes = Seq(new Stroke(s_ink)) }),
                 (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.145f)))) })],
         };
@@ -51,9 +51,9 @@ internal static class PanelLayout {
             Align = UnitPoint.Center,
             Style = new(s_band) {
                 Rules = new([
-                (s_band, clear with { Lengths = [(LengthProperty.Gap, new Metric.Points(8f))] }),
+                (s_band, clear with { Lengths = [(LengthProperty.Gap, new StyleLength(8f))] }),
                 (StyleRole.ListRow, clear with {
-                    Within = [(StyleRole.Well, ViewStyle.Unpainted with { Clip = Clipping.Content, Lengths = [(LengthProperty.Radius, new Metric.Points(2f))] })],
+                    Within = [(StyleRole.Well, ViewStyle.Unpainted with { Clip = Clipping.Content, Lengths = [(LengthProperty.Radius, new StyleLength(2f))] })],
                     States = [
                         (StyleState.Chosen, clear with { Within = [(StyleRole.Well, linked)] }),
                         (StyleState.Highlighted, clear with { Within = [(StyleRole.Well, linked)] }),
@@ -61,10 +61,10 @@ internal static class PanelLayout {
                         (StyleState.Refused, clear with { Text = s_ink, Within = [(StyleRole.Caption, new ViewStyle { Text = s_failure })] }),
                     ],
                 }),
-                (StyleRole.Button, clear with { Text = s_ink, Lengths = [(LengthProperty.Extent, new Metric.Points(25f))] }),
-                (StyleRole.Toggle, outlined with { Lengths = [(LengthProperty.Extent, new Metric.Points(12f)), (LengthProperty.Radius, new Metric.Points(2f))],
+                (StyleRole.Button, clear with { Text = s_ink, Lengths = [(LengthProperty.Extent, new StyleLength(25f))] }),
+                (StyleRole.Toggle, outlined with { Lengths = [(LengthProperty.Extent, new StyleLength(12f)), (LengthProperty.Radius, new StyleLength(2f))],
                     States = [(StyleState.Chosen, clear with { Strokes = Seq(new Stroke(s_ink)), Text = s_ink })], }),
-                (StyleRole.Checkmark, new ViewStyle { Lengths = [(LengthProperty.Icon, new Metric.Points(12f))] }),
+                (StyleRole.Checkmark, new ViewStyle { Lengths = [(LengthProperty.Icon, new StyleLength(12f))] }),
             ]),
             },
         }.Grown();
@@ -84,7 +84,7 @@ internal static class PanelLayout {
             new View.Text(caption) { Key = label, Role = role ?? TypeRole.Label, MaxLines = 1 }.Stretched(PhysicalAxis.Horizontal),
             value.LabelledBy(label)) {
             Align = UnitPoint.Leading,
-            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = new Limits(Some<Metric>(new Metric.Points(height)), None) }),
+            BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = new Limits(Some(new StyleLength(height)), None) }),
         };
     }
 
@@ -96,7 +96,7 @@ internal static class PanelLayout {
     internal static View Rule { get; } = PanelInterface.Rule(PhysicalAxis.Horizontal);
 
     internal static ElementStyle Spacing(float gap) => new(s_line) {
-        Rules = new([(s_line, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(gap))] })]),
+        Rules = new([(s_line, new ViewStyle { Lengths = [(LengthProperty.Gap, new StyleLength(gap))] })]),
     };
 
     internal static View.Layers Button(string name, Option<IO<Unit>> run, Option<string> help = default)

@@ -65,12 +65,12 @@ public sealed partial record CollectionView<T> where T : notnull {
             let plane = new PlotPlane.Track(PhysicalAxis.Vertical, new Axis.Linear(range))
             let length = layout.Sized.Find(key)
             select (View)new Flex(PhysicalAxis.Vertical,
-                length.Bind(static held => Metric.Points.Validated(held).ToOption())
+                length.Bind(static held => StyleLength.Validated(held).ToOption())
                     .Map(held => list with { BoxSizing = list.BoxSizing with { Height = new Sizing.Fixed(held) } }).IfNone(list),
                 (Form.Resizer(Form.Sized(key, layout, Relaid), key, Items.Name, length.IfNone(full), Some(full), plane) with {
                     Face = static (_, _) => new Layers { Style = StyleRole.Grip }.Stretched(PhysicalAxis.Horizontal),
                 }).Drawn(plane) with {
-                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Icons(1f))),
+                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Icons = 1f })),
                 }) {
                 BoxSizing = list.BoxSizing,
             }).IfNone(list);

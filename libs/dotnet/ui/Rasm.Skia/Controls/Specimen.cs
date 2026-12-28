@@ -159,7 +159,7 @@ public sealed record Specimen(
                 new Board<string>(items, Face, Named, Gap.Margin) { Chosen = chosen },
             ], [
                 .. Seq(collection.Arrangement, new Arrangement.Outline(), new Arrangement.Gallery(), new Arrangement.Icons(),
-                    new Arrangement.Sheets(SKMatrix.Identity, new Metric.Controls(1f), Factor.Unit, Limits.Open) { Callout = Side.Far },
+                    new Arrangement.Sheets(SKMatrix.Identity, new StyleLength { Controls = 1f }, Factor.Unit, Limits.Open) { Callout = Side.Far },
                     new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs())
                     .Map(arrangement => Show(collection with { Arrangement = arrangement }, arrangement.GetType().Name)),
                 .. Seq(collection.Composition, new FrameComposition.Slices(), new FrameComposition.Wipe(Held(nameof(FrameComposition.Wipe), Fraction.Half)),

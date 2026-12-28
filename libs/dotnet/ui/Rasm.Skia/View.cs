@@ -20,7 +20,7 @@ namespace Rasm.Skia;
 
 public closed record View {
     public sealed record Flex(PhysicalAxis Axis, params Seq<View> Views) : View {
-        public Gap Gap { get; init; } = Gap.Cell;
+        public StyleLength Gap { get; init; } = Styling.Gap.Cell;
         public UnitPoint Align { get; init; }
         public bool Wraps { get; init; }
         public Option<Baseline> Baseline { get; init; }
@@ -31,7 +31,7 @@ public closed record View {
     }
 
     public sealed record List(PhysicalAxis Axis, Seq<Key> Keys, Func<Key, View> Element) : View {
-        public Option<Metric> Extent { get; init; }
+        public Option<StyleLength> Extent { get; init; }
         public Option<Tracks> Across { get; init; }
         public UnitPoint Align { get; init; }
         public StyleRole Rows { get; init; } = StyleRole.ListRow;
@@ -67,7 +67,7 @@ public closed record View {
         public Trigger Trigger { get; init; } = new Trigger.Press();
         public Tier Tier { get; init; } = Tier.Menu;
         public UnitPoint Side { get; init; } = UnitPoint.Bottom;
-        public Gap Gap { get; init; } = Gap.Row;
+        public StyleLength Gap { get; init; } = Styling.Gap.Row;
         public bool Flips { get; init; } = true;
         public Option<IO<Unit>> Dismissed { get; init; }
 

@@ -98,13 +98,13 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         }
 
         View SearchAlongside(View pages, View search) {
-            Sizing compact = new Sizing.Fixed(new Metric.Points(context.Theme.Control));
+            Sizing compact = new Sizing.Fixed(new StyleLength(context.Theme.Control));
             return new Layers(
                 new Flex(PhysicalAxis.Horizontal, pages.Stretched(PhysicalAxis.Horizontal), Empty with { BoxSizing = new BoxSizing(compact, Sizing.Content) }),
                 new Adaptive(held => search with {
                     BoxSizing = search.BoxSizing with {
                         Width = text.Exists(static value => value.Length > 0) || held.Phase.Has(StyleState.FocusWithin)
-                            ? Metric.Points.Validated(held.Width).ToOption().Filter(static width => width.Value > 0f)
+                            ? StyleLength.Validated(held.Width).ToOption().Filter(static width => width.Points > 0f)
                                 .Map(static Sizing (width) => new Sizing.Fixed(width)).IfNone(Sizing.Fill)
                             : compact,
                     },

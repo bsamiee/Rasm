@@ -173,39 +173,29 @@ public sealed partial class Gap {
     public int Step { get; }
 }
 
-public closed record Metric {
-    public sealed record Gaps(Gap Gap, float Times = 1f) : Metric {
-        public float Times { get; } = Ranged(Times).ThrowIfFail();
-    }
+public sealed record StyleLength(float Points = 0f) {
+    public float Points { get; init => field = Ranged(value); } = Ranged(Points);
+    public float Controls { get; init => field = Ranged(value); }
+    public float Icons { get; init => field = Ranged(value); }
+    public float Stems { get; init => field = Ranged(value); }
+    public HashMap<Gap, float> Gaps { get; init => field = value.Map(Ranged); }
 
-    public sealed record Controls(float Times) : Metric {
-        public float Times { get; } = Ranged(Times).ThrowIfFail();
-    }
+    public static implicit operator StyleLength(Gap gap) => new() { Gaps = [(gap, 1f)] };
 
-    public sealed record Icons(float Times) : Metric {
-        public float Times { get; } = Ranged(Times).ThrowIfFail();
-    }
+    [MethodShape]
+    public static Fin<StyleLength> Validated(float points) => Checked(points).Map(static length => new StyleLength(length));
 
-    public sealed record Stems(float Times) : Metric {
-        public float Times { get; } = Ranged(Times).ThrowIfFail();
-    }
+    internal StyleLength Scaled(float share) => this with { Controls = Controls * share, Icons = Icons * share, Gaps = Gaps.Map(times => times * share) };
 
-    public sealed record Points(float Value) : Metric {
-        public float Value { get; } = Ranged(Value).ThrowIfFail();
+    private static float Ranged(float length) => Checked(length).ThrowIfFail();
 
-        [MethodShape]
-        public static Fin<Points> Validated(float value) => Ranged(value).Map(static length => new Points(length));
-    }
-
-    public static implicit operator Metric(Gap gap) => new Gaps(gap);
-
-    private static Fin<float> Ranged(float length) => Fault.Unless(length is >= 0f and < float.PositiveInfinity, SkiaReason.Range, length).Map(_ => length);
+    private static Fin<float> Checked(float length) => Fault.Unless(length is >= 0f and < float.PositiveInfinity, SkiaReason.Range, length).Map(_ => length);
 }
 
 public sealed record Rounding(float Share) {
     public static Rounding Standard { get; } = new(0.25f);
 
-    public Option<Metric> Most { get; init; }
+    public Option<StyleLength> Most { get; init; }
     public CornerCurve Curve { get; init; } = CornerCurve.Continuous;
 }
 
@@ -280,7 +270,7 @@ public sealed partial class Tier {
     public StyleRole Role { get; }
 }
 
-public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
+public sealed record TierStyle(Backdrop Backdrop, StyleLength Inset) {
     private static readonly Backdrop.Blur s_frost = new(Gap.Margin) { Saturation = 1.8d };
 
     public static HashMap<Tier, TierStyle> Standard { get; } = [
@@ -318,13 +308,13 @@ public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
 public closed record Backdrop {
     public sealed record Solid : Backdrop;
 
-    public sealed record Blur(Metric Radius) : Backdrop {
+    public sealed record Blur(StyleLength Radius) : Backdrop {
         public double Saturation { get; init; } = 1d;
         public Seq<Filter> Filters { get; init; }
     }
 
     public sealed record Glass(GlassStyle Style) : Backdrop {
-        public Metric Spacing { get; init; } = Gap.Float;
+        public StyleLength Spacing { get; init; } = Gap.Float;
         public Option<GlassSheet> Sheet { get; init; }
         public Seq<Filter> Filters { get; init; }
     }

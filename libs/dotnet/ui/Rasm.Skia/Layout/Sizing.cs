@@ -29,7 +29,7 @@ public sealed partial class PhysicalAxis {
 }
 
 public closed record Sizing {
-    public sealed record Fixed(Metric Extent) : Sizing;
+    public sealed record Fixed(StyleLength Extent) : Sizing;
 
     public sealed record Fit : Sizing;
 
@@ -83,7 +83,7 @@ public sealed record BoxSizing(Sizing Width, Sizing Height) {
     public Option<PhysicalAxis> Sticks { get; init; }
 }
 
-public sealed record Limits(Option<Metric> Min, Option<Metric> Max) {
+public sealed record Limits(Option<StyleLength> Min, Option<StyleLength> Max) {
     public static Limits Open { get; } = new(None, None);
 
     internal (float Least, float Most) Solved(SolvedTheme theme) {

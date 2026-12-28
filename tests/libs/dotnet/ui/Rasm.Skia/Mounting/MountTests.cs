@@ -46,7 +46,7 @@ public sealed class MountTests(RasterFixture raster) {
         Key pane = new Key.Named("inspector");
         Key edit = new Key.Named("edit");
         PaneContent inspector = Floating(pane, Button(edit, unitIO)) with {
-            Height = Fixed(140f) with { Limits = new Limits(Some<Metric>(new Metric.Points(120f)), None) },
+            Height = Fixed(140f) with { Limits = new Limits(Some(new StyleLength(120f)), None) },
         };
         Mount closed = Over(height: 100f).Show([inspector], NodaTime.Duration.Zero).ThrowIfFail().Next;
 
@@ -85,7 +85,7 @@ public sealed class MountTests(RasterFixture raster) {
     public void AWidenedPaneRedrawsItsComponentAsIfOpenedAtTheNewWidth() {
         Key pane = new Key.Named("shelf");
         Seq<Key> cards = toSeq(Range(0, 4)).Map(static index => (Key)new Key.Ordinal((uint)index)).Strict();
-        PaneContent shelf = Floating(pane, new Board<Key>(cards, static key => new Item<Key>(key.Identifier), identity, new Metric.Points(100f))) with { Width = Sizing.Fill };
+        PaneContent shelf = Floating(pane, new Board<Key>(cards, static key => new Item<Key>(key.Identifier), identity, new StyleLength(100f))) with { Width = Sizing.Fill };
         int Rows(Mount mount)
             => cards.Map(key => Assert.Single(mount.Spoken[pane].Flattened,
                 node => node.Key is Key.Path { Segments: var path } && path.Last == Some(key) && !path.Init.Exists(segment => segment == key)).Frame.Top).Distinct().Count;

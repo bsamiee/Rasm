@@ -46,7 +46,7 @@ public sealed record Section(Heading Header, Func<View> Body) : View.Component {
     public bool Divided { get; init; }
     public Option<Bound<bool>> Open { get; init; }
     public bool Changed { get; init; }
-    public Gap Gap { get; init; } = Gap.Row;
+    public StyleLength Gap { get; init; } = Styling.Gap.Row;
 
     public override View Drawn(Context context) {
         bool open = Open.ForAll(static bound => bound.Value.IfNone(noneValue: false));

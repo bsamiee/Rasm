@@ -79,7 +79,7 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
     internal View Panned(CodeRows rows, Option<Key> follows, Option<float> extent) {
         View vertical = new Scroll(PhysicalAxis.Vertical, rows.List with {
             Estimate = Wrap ? Some(rows.Estimate(0f)) : None,
-            Extent = extent.Map<Metric>(static height => new Metric.Points(height)),
+            Extent = extent.Map(static height => new StyleLength(height)),
             VariableExtent = Wrap || extent.IsNone,
         }) { Follows = Shared(PhysicalAxis.Vertical) }.Grown();
         return Wrap ? vertical : new Scroll(PhysicalAxis.Horizontal, vertical) { Follows = Shared(PhysicalAxis.Horizontal) }.Grown();

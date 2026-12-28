@@ -26,7 +26,7 @@ public sealed partial class WpfBackdropTests {
 
     public static TheoryData<Backdrop, float, int, int> Floated
         => new() {
-            { new Backdrop.Blur(new Metric.Points(20f)), 8f, 3, 2 },
+            { new Backdrop.Blur(new StyleLength(20f)), 8f, 3, 2 },
             { new Backdrop.Solid(), 4f, 1, 3 },
         };
 

@@ -63,14 +63,9 @@ public sealed record SolvedTheme {
 
     // --- [TOKENS]
 
-    public float Points(Metric length)
-        => length switch {
-            Metric.Gaps { Gap: var gap, Times: var times } => Theme.Metrics.Points(gap) * times,
-            Metric.Controls { Times: var times } => Control * times,
-            Metric.Icons { Times: var times } => Control * (float)Theme.Metrics.Icon * times,
-            Metric.Stems { Times: var times } => Stem * times,
-            Metric.Points { Value: var value } => value,
-        };
+    public float Points(StyleLength length)
+        => Control * length.Controls + Control * (float)Theme.Metrics.Icon * length.Icons + Stem * length.Stems + length.Points
+            + length.Gaps.AsIterable().Fold(0f, (sum, part) => sum + Theme.Metrics.Points(part.Key) * part.Value);
 
     public SolvedType Typed(TypeRole role) => Types[role];
 

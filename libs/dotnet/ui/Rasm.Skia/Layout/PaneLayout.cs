@@ -157,7 +157,7 @@ internal sealed record PaneAsk(Key Pane, Place Place, Tier Tier, Sizing Width, F
     internal Option<Key> Region { get; init; }
     internal UnitPoint Side { get; init; } = UnitPoint.Bottom;
     internal bool Flips { get; init; } = true;
-    internal Gap Gap { get; init; } = Gap.Row;
+    internal StyleLength Gap { get; init; } = Styling.Gap.Row;
     internal Option<UnitPoint> Moved { get; init; }
     internal Seq<(Option<Key> Region, UnitPoint At)> Kept { get; init; }
 }

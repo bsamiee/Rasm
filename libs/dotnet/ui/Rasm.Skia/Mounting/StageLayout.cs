@@ -213,7 +213,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
             Some: view => ask with { Side = view.Opening.Side, Flips = view.Opening.Flips, Gap = view.Opening.Gap },
             None: () => content.Place is Place.Beside beside ? Standing(ask, beside) : ask);
         return pointers.Grip.Filter(grip => grip.Owner.Head == Some(content.Pane)).Match(
-            Some: grip => opened with { Moved = grip.At, Width = grip.Width.Map(static width => (Sizing)new Sizing.Fixed(new Metric.Points(width))).IfNone(opened.Width) },
+            Some: grip => opened with { Moved = grip.At, Width = grip.Width.Map(static width => (Sizing)new Sizing.Fixed(new StyleLength(width))).IfNone(opened.Width) },
             None: () => opened);
     }
 

@@ -23,7 +23,7 @@ internal static class ToolSheet {
         bool docked = session.Panel == PanelState.Docked;
         Seq<Row<StudioState>> actions = tool.Actions.Filter(action => form.State.Targets.Head.Exists(action.Shown)).Map(static Row<StudioState> (action) => action);
         View sheet = new View.Flex(PhysicalAxis.Vertical, [
-            .. tabs.Filter(_ => docked).Map(static view => view with { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(1f))) }).ToSeq(),
+            .. tabs.Filter(_ => docked).Map(static view => view with { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Controls = 1f })) }).ToSeq(),
             .. search.Map(field => Searched(field, tool)).ToSeq(),
             new View.Scroll(PhysicalAxis.Vertical, form) { Key = tool.Key }.Grown(),
             .. actions.IsEmpty ? [] : Seq(View.Divider(PhysicalAxis.Vertical), new Toolbar<StudioState>(actions, form.State) {
@@ -35,8 +35,8 @@ internal static class ToolSheet {
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
         };
         return docked ? sheet.Grown() : sheet with {
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(Width)), Sizing.Content with {
-                Limits = new Limits(None, Some<Metric>(new Metric.Points(session.Stage.Bounds.Height * HeightShare))),
+            BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(Width)), Sizing.Content with {
+                Limits = new Limits(None, Some(new StyleLength(session.Stage.Bounds.Height * HeightShare))),
             }),
         };
     }

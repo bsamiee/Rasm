@@ -82,7 +82,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         int count = fitted.Map(static fit => fit.Columns).IfNone(() => basis > 0f
             ? int.Clamp(int.CreateSaturating(context.Width / basis), 1, int.Max(1, rows.Count))
             : 1);
-        Sizing track = fitted.Map<Sizing>(static fit => new Sizing.Fixed(new Metric.Points(fit.Width))).IfNone(Sizing.Fill);
+        Sizing track = fitted.Map<Sizing>(static fit => new Sizing.Fixed(new StyleLength(fit.Width))).IfNone(Sizing.Fill);
         Tracks columns = new(toSeq(Enumerable.Repeat(track, count)));
         ElementStyle spacing = gallery.Spacing.Map(metric => ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, metric)] })).IfNone(ElementStyle.None);
         float cellWidth = fitted.Map(static fit => fit.Width).IfNone(() => float.Max(1f, Extents.WithoutGaps(context.Width, gap, count) / count));
@@ -97,7 +97,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         Part.Choose choose = Chooser(projection);
         bool hideCaption = fitted.Exists(static fit => fit.Caption <= 0f);
         View CardAt(OutlineRow<CollectionItem> row, int index, int span) {
-            BoxSizing sizing = fitted.Map(fit => new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Points(fit.Height))))
+            BoxSizing sizing = fitted.Map(fit => new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength(fit.Height))))
                 .IfNone(() => gallery.RowHeight.Map(height => new BoxSizing(Sizing.Fill, new Sizing.Fixed(height(span))))
                     .IfNone(BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Clamped((float)Aspect * span) }));
             return Carded(projection, row, index, sizing, new ElementStyle(StyleRole.Card), footprint: span > 1 ? hero : tile, policy: gallery.Footprint, captioned: !hideCaption);
@@ -107,7 +107,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             ? new Scroll(PhysicalAxis.Vertical, choose.Listed(PhysicalAxis.Vertical, key => projection.ByKey.Find(key)
                 .Map(entry => CardAt(entry.Row, entry.Index, 1)).IfNone(static () => new Layers())) with {
                 Across = columns,
-                Extent = new Metric.Points(float.Max(1f, tile.Height)),
+                Extent = new StyleLength(float.Max(1f, tile.Height)),
                 Anchor = Selection.Of(Chosen).Lead,
                 Style = spacing,
                 Align = UnitPoint.Center,
@@ -158,7 +158,7 @@ public sealed partial record CollectionView<T> where T : notnull {
             new Mark(new Figure.Path([new Vector2(0f, (float)Fraction.Half), new Vector2(1f, (float)Fraction.Half)])) {
                 Style = ElementStyle.Styled(StyleRole.Line, new ViewStyle { Strokes = Seq(guide) }),
             }.Grown())) { BoxSizing = marker };
-        ElementStyle stack = ElementStyle.Styled(StyleRole.Sheets, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] });
+        ElementStyle stack = ElementStyle.Styled(StyleRole.Sheets, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(0f))] });
         Option<Selection> selection = Chosen.Bind(static bound => bound.Value);
         Part.Choose choose = Chooser(projection) with { Toggles = ToggleOnPress || selection.Exists(static held => held is Selection.Many) };
         bool IsOpen(Key key) => selection.IsSome ? projection.Selected.Contains(key) : Opened(key);
@@ -195,12 +195,12 @@ public sealed partial record CollectionView<T> where T : notnull {
             bool stackedCaption = callout.Exists(static side => side.Axis == PhysicalAxis.Vertical);
             float extent = open || stackedCaption || index == count - 1 ? float.Max(footprint, pitch) : pitch;
             View shown = new Flex(PhysicalAxis.Vertical, header) {
-                BoxSizing = new BoxSizing(Sizing.Fill, stackedCaption ? Sizing.Content : new Sizing.Fixed(new Metric.Points(extent))),
+                BoxSizing = new BoxSizing(Sizing.Fill, stackedCaption ? Sizing.Content : new Sizing.Fixed(new StyleLength(extent))),
             };
             Seq<View> body = open ? Bodied(face, held, row.Key, Layout, Relaid, Pictures) + Removal(row, context.Format.Culture).ToSeq() : [];
             return new Flex(PhysicalAxis.Vertical, shown.Cons(body)) {
                 Style = ElementStyle.Styled(StyleRole.ListRow, new ViewStyle {
-                    Lengths = [(LengthProperty.Inset, new Metric.Points(0f)), (LengthProperty.Extent, new Metric.Points(0f))],
+                    Lengths = [(LengthProperty.Inset, new StyleLength(0f)), (LengthProperty.Extent, new StyleLength(0f))],
                 }) with { States = face.Omitted ? [StyleState.Muted] : [] },
                 Behavior = tile.Behavior,
                 Spoken = tile.Spoken with { Expanded = face.Body.IsEmpty ? None : Some(open) },

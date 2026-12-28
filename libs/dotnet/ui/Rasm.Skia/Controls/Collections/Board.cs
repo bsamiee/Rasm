@@ -16,7 +16,7 @@ namespace Rasm.Skia.Controls.Collections;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> Identity, Metric Tile) : View.Component where T : notnull {
+public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> Identity, StyleLength Tile) : View.Component where T : notnull {
     private sealed record TilePosition(T Item, Key Key, int Row, int Column, CellSpan Span, int Band) {
         internal int End => Row + Span.Rows;
     }

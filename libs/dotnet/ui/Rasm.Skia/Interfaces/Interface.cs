@@ -68,7 +68,7 @@ public sealed record LivePicturePolicy {
     public int DragBudget { get; init; } = 4;
     public int CacheCapacity { get; init; } = 256;
     public NodaTime.Duration InteractiveFrameInterval { get; init; } = NodaTime.Duration.FromSeconds(1d / 30d);
-    public Metric PrefetchMargin { get; init; } = new Metric.Points(200f);
+    public StyleLength PrefetchMargin { get; init; } = new(200f);
     public FootprintPolicy Footprint { get; init; } = FootprintPolicy.Default;
     public Option<SKSizeI> ResolutionBudget { get; init; }
 
@@ -179,7 +179,7 @@ public closed record Place {
 
     public sealed record Beside(Option<Key> Source = default) : Place {
         public Option<UnitPoint> Side { get; init; }
-        public Gap Gap { get; init; } = Gap.Row;
+        public StyleLength Gap { get; init; } = Styling.Gap.Row;
         public bool Flips { get; init; } = true;
     }
 
@@ -190,7 +190,7 @@ public closed record Place {
     }
 
     public sealed record Pointer : Place {
-        public Option<Metric> Offset { get; init; }
+        public Option<StyleLength> Offset { get; init; }
         internal Option<Spot> Anchor { get; init; }
     }
 

@@ -105,7 +105,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         get => _guides.IfNone(() => [new Guide(Plane.Along)]);
         init => _guides = Some(value);
     }
-    public Option<Metric> TrackHeight { get; init; }
+    public Option<StyleLength> TrackHeight { get; init; }
     public bool IncludeTouchingClips { get; init; } = true;
     public float Overscan { get; init; } = 0.25f;
     public bool SnapToCues { get; init; }
@@ -137,7 +137,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         HashSet<Key> selected = toHashSet(Selection.Of(Chosen).Ordered);
         Seq<Lane<T>> lanes = Lanes.Value.IfNone([]);
         Seq<OutlineRow<Lane<T>>> rows = OutlineRow<Lane<T>>.Flatten(lanes, static lane => lane.Children, static lane => lane.Key, static (lane, _) => !lane.Collapsed).Strict();
-        Metric extent = TrackHeight.IfNone(() => new Metric.Points(context.Theme.Control));
+        StyleLength extent = TrackHeight.IfNone(() => new StyleLength(context.Theme.Control));
         Tracks columns = new(Sizing.Content, Sizing.Fill) { Shared = Key.Map(s_tracks.Under).IfNone(s_tracks) };
         View ruler = Ruler(display, navigate, domain, total, SnapToCues && Playhead.Exists(static head => head.Settable)
             ? rows.Bind(row => Visible(Indexed(row.Item), low, high, []).Bind(entry => entry.Item.Cue.Handles(display.Axis.Domain)))

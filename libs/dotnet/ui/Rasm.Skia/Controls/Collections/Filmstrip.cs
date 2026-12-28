@@ -117,7 +117,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                 BoxSizing = FixedSize(slices.IsSome ? size : new SKSize(total, height)),
                 ExactExtent = Some(Extent),
                 Style = ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with {
-                    Lengths = [(LengthProperty.Gap, new Metric.Points(spacing)), (LengthProperty.Inset, new Metric.Points(0f))],
+                    Lengths = [(LengthProperty.Gap, new StyleLength(spacing)), (LengthProperty.Inset, new StyleLength(0f))],
                 }),
             }) with { Spoken = CollectionSpeech(choose, AccessRole.List, PhysicalAxis.Horizontal) },
                 TrackFor(tracked, lengths, spacing, PhysicalAxis.Horizontal), square ? Sizing.Content : film.Height, Transfers(choose), context, PhysicalAxis.Horizontal);
@@ -138,7 +138,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                 });
                 ElementStyle style = ElementStyle.Styled(StyleRole.Card, new ViewStyle {
                     Within = caption ? [] : [(StyleRole.OverlayCaption, new ViewStyle { Opacity = Fraction.MinValue })],
-                    Lengths = [(LengthProperty.Inset, new Metric.Points(0f))],
+                    Lengths = [(LengthProperty.Inset, new StyleLength(0f))],
                 }) with {
                     States = Marks(row.Item.Face)
                         .Union(slices.IsSome && hovered ? [StyleState.Hovered] : []),
@@ -213,7 +213,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         Fraction split = Fraction.Clamped(partition.Edges[1]);
         PlotPlane.Track plane = new(along, along.Map(horizontal: ImageView.Normalized.X, vertical: ImageView.Normalized.Y));
         View Layer(OutlineRow<CollectionItem> row, float start, float end) {
-            Sizing length = new Sizing.Fixed(new Metric.Points(along.Of(size) * (end - start)));
+            Sizing length = new Sizing.Fixed(new StyleLength(along.Of(size) * (end - start)));
             return Registered(row, (start, end), size, film.Footprint, along) with {
                 Key = row.Key,
                 BoxSizing = along.Map(horizontal: new BoxSizing(length, Sizing.Fill), vertical: new BoxSizing(Sizing.Fill, length)),
@@ -221,7 +221,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         }
 
         View curtain = new Flex(along, Layer(before, 0f, split), Layer(after, split, 1f)) {
-            Style = ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] }),
+            Style = ElementStyle.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new StyleLength(0f))] }),
         }.Grown();
         View needle = new Mark(new Figure.Path([along.With(Vector2.Zero, split), along.With(Vector2.One, split)])) { Style = StyleRole.Needle };
         Grips<Fraction> grip = Grips.Fixed(Lens<Fraction, Vector2>.New(
@@ -251,7 +251,7 @@ public sealed partial record CollectionView<T> where T : notnull {
 
     private static Text Overlay(string label) => new(label) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.OverlayCaption };
 
-    private static BoxSizing FixedSize(SKSize size) => new(new Sizing.Fixed(new Metric.Points(size.Width)), new Sizing.Fixed(new Metric.Points(size.Height)));
+    private static BoxSizing FixedSize(SKSize size) => new(new Sizing.Fixed(new StyleLength(size.Width)), new Sizing.Fixed(new StyleLength(size.Height)));
 
     private View Compared(Layers stage, AccessRole role, string label, Seq<OutlineRow<CollectionItem>> rows, SKSize size,
         TrackPartition spans, Sizing height, Context context, PhysicalAxis along)
@@ -287,7 +287,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                 (float start, float extent) = ruler.At(index);
                 return (row.Item.Item, start, start + extent);
             }).Strict();
-            Sizing length = new Sizing.Fixed(new Metric.Points(ruler.Total));
+            Sizing length = new Sizing.Fixed(new StyleLength(ruler.Total));
             return new Layers(draw(spans).Stretched(along)) {
                 BoxSizing = along.Map(horizontal: new BoxSizing(length, Sizing.Content), vertical: new BoxSizing(Sizing.Content, length)),
             };
@@ -295,7 +295,7 @@ public sealed partial record CollectionView<T> where T : notnull {
 
     private View FrameSurface(View primary, Option<View> track, Sizing height, Behavior transfers, Context context, PhysicalAxis along) {
         View content = track.Map<View>(beside => new Flex(along.Cross, primary, beside) {
-            Style = ElementStyle.Styled(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] }),
+            Style = ElementStyle.Styled(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new StyleLength(0f))] }),
         }).IfNone(primary);
         View scrolled = new Scroll(PhysicalAxis.Horizontal, content) {
             BoxSizing = new BoxSizing(Sizing.Fill, track.IsSome ? Sizing.Content : height),

@@ -62,7 +62,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Detai
                 KeepClear = Screen.Project(source).ToSeq() + widget.PointerIn(Screen.Id).ToSeq(),
                 Toward = Some(new Vector2d(0d, 1d)),
                 Directions = 16,
-                Gaps = [Gap.Group, new Metric.Controls(2f), new Metric.Controls(3f)],
+                Gaps = [Gap.Group, new StyleLength { Controls = 2f }, new StyleLength { Controls = 3f }],
             },
             CaptionPlacements = headroom > 2d * radius ? [DetailCaption.Above, DetailCaption.Below] : [DetailCaption.Below, DetailCaption.Above],
             Leader = new WidgetStyle { Stroke = Some<WidgetPaint>(GuideDrawing.Faded(GuideDrawing.Ink, 0.55d)), Width = Some<Scalar>(0.85d), Dash = DashPattern.Of(2d, 3d), HaloWidth = 0d },

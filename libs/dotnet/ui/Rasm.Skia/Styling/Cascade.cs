@@ -40,7 +40,7 @@ internal sealed record RoleStyle {
     private PaneColors Beneath { get; }
     private SolvedTheme Solved { get; }
     private Option<Angle> Accent { get; }
-    private HashMap<LengthProperty, Metric> Lengths { get; }
+    private HashMap<LengthProperty, StyleLength> Lengths { get; }
 
     internal Option<ColorValue> Solid { get; }
     internal PaintInputs Inputs { get; }
@@ -145,8 +145,7 @@ internal sealed record RoleStyle {
         => (Lengths.Find(length)
             || (length == LengthProperty.Extent && Shape.Weighted ? Lengths.Find(LengthProperty.Icon) || LengthProperty.Icon.Default : None)
             || length.Default)
-            .Map(metric => Solved.Points(metric) * (Phase.Has(StyleState.Compact) && metric is Metric.Gaps or Metric.Controls or Metric.Icons
-                ? (float)Solved.Theme.Metrics.Compact : 1f));
+            .Map(stated => Solved.Points(Phase.Has(StyleState.Compact) ? stated.Scaled((float)Solved.Theme.Metrics.Compact) : stated));
 
     // --- [COLORS]
 

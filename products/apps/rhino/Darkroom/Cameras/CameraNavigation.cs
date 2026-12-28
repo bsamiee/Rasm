@@ -118,11 +118,11 @@ internal static class CameraNavigation {
                 return PanelLayout.Button(name, Conversions.Present(!playing, Seek(workspace.Document, entry, cue.Cue.Occurrence)), Some(name)) with {
                     Key = Identity(cue),
                     Views = [],
-                    BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(8f)), new Sizing.Fixed(new Metric.Points(12f))),
+                    BoxSizing = new BoxSizing(new Sizing.Fixed(new StyleLength(8f)), new Sizing.Fixed(new StyleLength(12f))),
                     Style = StyleRole.Flex,
                 };
             }),
-            TrackHeight = Some<Metric>(new Metric.Points(18f)),
+            TrackHeight = Some(new StyleLength(18f)),
             BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
         };
     }

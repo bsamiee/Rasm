@@ -17,11 +17,11 @@ public sealed record PanelPage(Option<View> Heading, Seq<View> Sections) : View.
     public Seq<View> Footer { get; init; }
     public Option<View> Hint { get; init; }
     public Option<StyleRole> FooterRole { get; init; } = StyleRole.Toolbar;
-    public Gap Gap { get; init; } = Gap.Group;
+    public StyleLength Gap { get; init; } = Styling.Gap.Group;
 
     public override View Drawn(Context context) {
         bool horizontal = Axis == PhysicalAxis.Horizontal;
-        Sizing width = ColumnWidth.IfNone(static () => new Sizing.Fixed(new Metric.Controls(12f)));
+        Sizing width = ColumnWidth.IfNone(static () => new Sizing.Fixed(new StyleLength { Controls = 12f }));
         Seq<View> heading = Heading.Map(head => (horizontal ? HeadingWidth : None)
             .Fold(head, static (view, sized) => view with { BoxSizing = view.BoxSizing with { Width = sized } })).ToSeq();
         Seq<View> sections = horizontal ? Sections.Map(section => section.BoxSizing.Width is Sizing.Fixed
