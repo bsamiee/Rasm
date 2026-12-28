@@ -347,7 +347,7 @@ def _handed(rollback: ExitStack, source: bpy.types.AnimData, owner: bpy.types.ID
             if strip.action is None or len(strip.fcurves):
                 raise TypeError(strip)
             placed = made.strips.new(strip.name, math.floor(strip.frame_start), strip.action)
-            unwrap(write(placed, {held.member: held.live(strip) for held in Descriptor.saved(strip) if held.valued()}))
+            unwrap(write(placed, {held.member: value for held in Descriptor.saved(strip) if held.valued() for value in held.restorable(strip).to_list()}))
     for track in tracks:
         if track.is_override_data:
             track.mute = True
