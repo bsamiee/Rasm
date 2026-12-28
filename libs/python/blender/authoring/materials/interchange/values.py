@@ -588,6 +588,10 @@ def value_reader(document: Document, scene: Scene, closure: Callable[[ReadNode],
                 return PortValue(value, unit=port.getUnit() or port.getActiveUnit())
             case str():
                 return PortValue(resolved_filename(port, search) if kind == "filename" else value, encoding=port.getActiveColorSpace())
+            case PyMaterialXCore.Matrix33() | PyMaterialXCore.Matrix44():
+                if value != value.IDENTITY:
+                    scene.told(port.getParent().getNamePath(), "its matrix", "Blender's shaders hold none, so what passes through it stays as it is", TextureReason.OMITTED)
+                return PortValue(None)
             case _ if component_count(kind) == 0:
                 raise MaterialXError(port.getNamePath(), "Blender's shaders hold no value like it", kind)
             case _:
@@ -838,12 +842,12 @@ def calculated(node: ReadNode, /) -> PortValue:
     match category, terms:
         case "constant", _:
             return inputs["value"]
-        case "dot", _:
+        case "dot" | "transformmatrix", _:
             return inputs["in"]
         case "extract", {"index": int() as index}:
             return PortValue(inputs["in"].channel(index))
         case (("combine2" | "combine3" | "combine4"), _):
-            return packed(tuple(held.channel(0) for held in inputs.values()), color=node.is_colored)
+            return packed(tuple(held.channel(index) for name, held in inputs.items() for index in range(node.width(name))), color=node.is_colored)
         case "convert", {"in": term} if node.width("in") == size == 1:
             return PortValue(bool(term) if kind == "boolean" and not isinstance(term, Expr) else term)
         case "convert", {"in": term}:
