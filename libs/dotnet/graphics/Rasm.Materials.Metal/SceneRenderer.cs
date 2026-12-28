@@ -250,7 +250,7 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
                from views in scene.Cameras.Traverse(camera => View(native, camera, bounds, extent)).As()
                from placed in scene.Cameras.Zip(views).Traverse(row => SceneCamera.Placed.Of(row.First, row.Second, extent)).As()
                from radiance in target switch {
-                   PixelExtent => PixelExtent.Validated(extent.Width * count, extent.Height).Bind(size => Gathering(renderer, size, scene.Sampling.Method)),
+                   PixelExtent => PixelExtent.Validated(extent.Width * count, extent.Height).Bind(size => Gathering(renderer, size)),
                    ScenePicture picture => TextureLease.Lent(picture.Radiance),
                }
                select new Aim(renderer, target is ScenePicture given ? given : new ScenePicture(radiance.Texture) { Follows = _outgrown.Map(static held => held.Texture) }, radiance, target is ScenePicture,
@@ -263,10 +263,8 @@ internal sealed class SceneStream(MetalMaterials library, Func<MaterialImage, IO
             SceneCamera.Placed placed => Fault.Unless(placed.Camera.Focus.IsNone, MetalReason.Unsupported, nameof(Camera.Focus)).Map(_ => placed.Parameters(bounds)),
         };
 
-    private Fin<TextureLease> Gathering(MetalRenderer renderer, PixelExtent size, SceneMethod method) {
-        TextureShape shape = method is SceneMethod.Denoised
-            ? new(size, MTLPixelFormat.RGBA16Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget)
-            : new(size, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite);
+    private Fin<TextureLease> Gathering(MetalRenderer renderer, PixelExtent size) {
+        TextureShape shape = new(size, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite);
         return _gathering.Filter(held => held.Shape == shape).Match(Some: Fin.Succ, None: () => renderer.Textures.Leased(shape).Map(made => {
             ignore(made.Detached());
             ignore(_outgrown.Iter(static held => held.Dispose()));
