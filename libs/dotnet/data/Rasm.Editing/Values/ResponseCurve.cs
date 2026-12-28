@@ -102,7 +102,9 @@ public sealed partial class ResponseCurve {
     [IgnoreMember]
     public Response<double> Response => field ??= new(Knots.Map(static knot => new Knot<double>((float)knot.X, (float)knot.Y))) { Blend = Blend };
 
-    public Fraction At(Fraction input) => Response.At((float)input).Map(static level => Fraction.Clamped((float)level)).IfNone(input);
+    public Fraction At(Fraction input) => Level((float)input);
+
+    internal Fraction Level(double input) => Fraction.Clamped((float)Response.At(input).IfNone(input));
 
     // --- [CHANGES]
 

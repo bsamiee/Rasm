@@ -19,14 +19,18 @@ public static class ColorRampGradients {
 
     extension(ColorRamp ramp) {
         public IO<Unit> Write(ColorGradient gradient)
-            => IO.lift(() => {
-                Seq<ColorStop> stops = ramp.Stops.Map(static stop => new ColorStop(RhinoTheme.ToColor(stop.Color), (float)stop.At)).Strict();
-                gradient.SetColorStops(ramp switch {
-                    ColorRamp.Stepped => stops
-                        .Zip(stops.Tail.Map(static stop => stop.Position).Add(1d), static (stop, until) => Seq(stop, new ColorStop(stop.Color, until)))
-                        .Flatten(),
-                    ColorRamp.Smooth or ColorRamp.Mapped => stops,
-                });
-            });
+            => from drawn in IO.lift(() => ramp.Opacity.IsSome
+                   ? ramp.Flattened().Map<ColorRamp>(static smooth => smooth).ToFin(Fault.Of(RhinoReason.Missing, nameof(ColorRamp.Stops)))
+                   : Fin.Succ(ramp))
+               from written in IO.lift(() => {
+                   Seq<ColorStop> stops = drawn.Stops.Map(static stop => new ColorStop(RhinoTheme.ToColor(stop.Color), (float)stop.At)).Strict();
+                   gradient.SetColorStops(drawn switch {
+                       ColorRamp.Stepped => stops
+                           .Zip(stops.Tail.Map(static stop => stop.Position).Add(1d), static (stop, until) => Seq(stop, new ColorStop(stop.Color, until)))
+                           .Flatten(),
+                       ColorRamp.Smooth or ColorRamp.Mapped => stops,
+                   });
+               })
+               select written;
     }
 }

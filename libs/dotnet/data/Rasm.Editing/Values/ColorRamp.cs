@@ -35,6 +35,9 @@ public closed record ColorRamp {
     public Option<Unicolour> Under { get; init; }
     public Option<Unicolour> Over { get; init; }
 
+    [Description("Multiplies the alpha of the colors across the ramp. The colors below and above it keep their own alpha")]
+    public Option<ResponseCurve> Opacity { get; init; }
+
     private ColorRamp(Seq<RampStop> stops) => Stops = stops;
 
     private static Seq<RampStop> Sectioned(Mapped mapped) {
@@ -52,14 +55,14 @@ public closed record ColorRamp {
     // --- [EDITING]
 
     public ColorRamp WithStops(Seq<RampStop> stops)
-        => this is Mapped ? new Smooth(stops) { Space = TableSpace, Under = Under, Over = Over } : this with { Stops = stops };
+        => this is Mapped ? new Smooth(stops) { Space = TableSpace, Under = Under, Over = Over, Opacity = Opacity } : this with { Stops = stops };
 
     public ColorRamp Banded(uint count)
         => new Stepped(toSeq(Enumerable.Range(0, (int)count)).Choose(band =>
             At((band + 0.5d) / count).Map(color => new RampStop(color, Fraction.Clamped((float)((double)band / count)))))) { Under = Under, Over = Over };
 
-    public ColorRamp Reversed()
-        => this switch {
+    public ColorRamp Reversed() {
+        ColorRamp reversed = this switch {
             Smooth smooth => smooth with {
                 Stops = smooth.Stops.Rev().Map(static stop => stop with { At = stop.At.Complement }),
                 Easing = Easing.Create(1d - smooth.Easing.X2, 1d - smooth.Easing.Y2, 1d - smooth.Easing.X1, 1d - smooth.Easing.Y1),
@@ -68,22 +71,26 @@ public closed record ColorRamp {
                     HueSpan.Decreasing => HueSpan.Increasing,
                     HueSpan.Shorter or HueSpan.Longer => smooth.Turn,
                 },
-                Under = Over,
-                Over = Under,
             },
             Stepped stepped => stepped with {
                 Stops = stepped.Stops.Rev().Zip(Fraction.MinValue.Cons(stepped.Stops.Tail.Rev().Map(static stop => stop.At.Complement)),
                     static (stop, at) => stop with { At = at }),
-                Under = Over,
-                Over = Under,
             },
-            Mapped mapped => mapped with { Section = (mapped.Section.To, mapped.Section.From), Under = Over, Over = Under },
+            Mapped mapped => mapped with { Section = (mapped.Section.To, mapped.Section.From) },
         };
+        return reversed with { Under = Over, Over = Under, Opacity = Opacity.Bind(static curve => curve.Reversed().ToOption()) };
+    }
 
     // --- [SAMPLING]
 
     public Option<Unicolour> At(double value) {
-        return double.IsNaN(value) ? None : value switch { < 0d => Under, > 1d => Over, _ => None } || this switch {
+        return double.IsNaN(value) ? None : value switch { < 0d => Under, > 1d => Over, _ => None } || Within();
+
+        Option<Unicolour> Within() => Opacity.Match(
+            Some: curve => Sample().Map(color => color.WithAlpha(color.Alpha.A * (float)curve.Level(double.Clamp(value, 0d, 1d)))),
+            None: Sample);
+
+        Option<Unicolour> Sample() => this switch {
             Mapped mapped => Some(mapped.Map.Map(double.Lerp(mapped.Section.From, mapped.Section.To, double.Clamp(value, 0d, 1d)))),
             Smooth or Stepped => Authored(Stops),
         };
@@ -118,20 +125,50 @@ public closed record ColorRamp {
     public Option<Seq<(Fraction At, Unicolour Color)>> Dense(ColourSpace target = TableSpace)
         => Dense(static color => color, (low, high, actual, at) => PerceptualFit(low, high, actual, at, target, premultiplyAlpha: false), linear: (_, space) => space == target);
 
+    [Description("A ramp for a host that takes RGB stops alone. Each stop includes the opacity at its place")]
+    public Option<Smooth> Flattened()
+        => Dense(static color => color, static (low, high, actual, at) => PerceptualFit(low, high, actual, at, TableSpace, premultiplyAlpha: true))
+            .Map(stops => new Smooth(stops.Map(static stop => new RampStop(stop.Color, stop.At))) { Space = TableSpace, Under = Under, Over = Over });
+
     [Description("Stops so close that a straight mix between two of them fits, in the colors a target holds. A blend given for two ends can encode what lies between them otherwise, and a space the target mixes in needs no further stops")]
     public Option<Seq<(Fraction At, TColor Color)>> Dense<TColor>(Func<Unicolour, TColor> encode, Func<TColor, TColor, TColor, double, bool> fits,
         Func<TColor, TColor, Func<Unicolour, TColor>>? between = null, Func<Unicolour, ColourSpace, bool>? linear = null) {
-        Seq<(Fraction At, Unicolour Source, TColor Color)> stops = Stops.Map(stop => (stop.At, stop.Color, encode(stop.Color))).Strict();
-        return this switch {
-            Smooth smooth => stops.Zip(stops.Tail).Traverse(pair => Span(smooth, pair.First, pair.Second)).As()
-                .Map(spans => (stops.Take(1).Map(static stop => (stop.At, stop.Color)) + spans.Flatten()).Strict()),
-            Stepped => Some((stops.Take(1)
-                    + stops.Zip(stops.Tail, static (low, high) => low.At == high.At || EqDefault<TColor>.Equals(low.Color, high.Color)
-                        ? Seq(high) : Seq(low with { At = high.At }, high)).Flatten()
-                    + stops.Last.Filter(static stop => stop.At < Fraction.MaxValue).Map(static stop => stop with { At = Fraction.MaxValue }).ToSeq())
-                .Map(static stop => (stop.At, stop.Color)).Strict()),
-            Mapped => Sampled(at => At(at).Map(encode), fits),
-        };
+        return Opacity.Match(Some: Faded, None: Plain);
+
+        Option<Seq<(Fraction At, TColor Color)>> Faded(ResponseCurve curve) {
+            Seq<Fraction> colors = this is Mapped ? [] : Stops.Map(static stop => stop.At);
+            Seq<Fraction> levels = curve.Knots.Map(static knot => knot.X);
+            Seq<Fraction> edges = toSeq((colors + levels + Seq(Fraction.MinValue, Fraction.MaxValue)).Distinct().Order()).Strict();
+            HashSet<Fraction> jumps = toHashSet(Changes(colors, this is Stepped) + Changes(levels, curve.Blend == ResponseBlend.Step));
+            return from first in At(Fraction.MinValue)
+                   from spans in edges.Zip(edges.Tail).Traverse(pair => Blended(pair.First, pair.Second)).As()
+                   select (At: Fraction.MinValue, Color: encode(first)).Cons(spans.Flatten()).Strict();
+
+            static Seq<Fraction> Changes(Seq<Fraction> places, bool stepped)
+                => stepped ? places : places.Zip(places.Tail).Filter(static pair => pair.First == pair.Second).Map(static pair => pair.First);
+
+            Option<Seq<(Fraction At, TColor Color)>> Blended(Fraction low, Fraction to)
+                => from start in At(low).Map(encode)
+                   from end in At(to).Map(encode)
+                   from left in jumps.Contains(to) ? At(double.BitDecrement((float)to)).Map(encode) : Some(end)
+                   let convert = this is Smooth ? between?.Invoke(start, left) ?? encode : encode
+                   from body in Subdivide(at => At(at).Map(convert), fits, (low, start), (to, left))
+                   select EqDefault<TColor>.Equals(left, end) ? body : body.Add((to, end));
+        }
+
+        Option<Seq<(Fraction At, TColor Color)>> Plain() {
+            Seq<(Fraction At, Unicolour Source, TColor Color)> stops = Stops.Map(stop => (stop.At, stop.Color, encode(stop.Color))).Strict();
+            return this switch {
+                Smooth smooth => stops.Zip(stops.Tail).Traverse(pair => Span(smooth, pair.First, pair.Second)).As()
+                    .Map(spans => (stops.Take(1).Map(static stop => (stop.At, stop.Color)) + spans.Flatten()).Strict()),
+                Stepped => Some((stops.Take(1)
+                        + stops.Zip(stops.Tail, static (low, high) => low.At == high.At || EqDefault<TColor>.Equals(low.Color, high.Color)
+                            ? Seq(high) : Seq(low with { At = high.At }, high)).Flatten()
+                        + stops.Last.Filter(static stop => stop.At < Fraction.MaxValue).Map(static stop => stop with { At = Fraction.MaxValue }).ToSeq())
+                    .Map(static stop => (stop.At, stop.Color)).Strict()),
+                Mapped => Sampled(at => At(at).Map(encode), fits),
+            };
+        }
 
         Option<Seq<(Fraction At, TColor Color)>> Span(Smooth smooth, (Fraction At, Unicolour Source, TColor Color) low, (Fraction At, Unicolour Source, TColor Color) high) {
             (double start, double end) = (low.Source.Alpha.Clipped.A, high.Source.Alpha.Clipped.A);

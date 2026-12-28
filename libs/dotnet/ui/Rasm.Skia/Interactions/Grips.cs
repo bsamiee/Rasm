@@ -88,7 +88,7 @@ public static class Grips {
         static (ramp, stops) => stops.IsEmpty ? None : Some(ramp.WithStops(stops)),
         static (ramp, at) =>
             from position in Fraction.Validated(at.X).ToOption()
-            from color in ramp.At(position)
+            from color in (ramp with { Opacity = None }).At(position)
             select new RampStop(color, position),
         Some<Comparison<RampStop>>(static (left, right) => left.At.CompareTo(right.At)));
 
