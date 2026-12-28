@@ -62,7 +62,7 @@ struct Etched_steel {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_forging::undone(const Surface_location at, const Pattern_period period, const bool beyond) const -> Billet_place {
+[[gnu::always_inline]] inline auto material_forging::undone(const Surface_location at, const Pattern_period period, const bool beyond) const -> Billet_place {
     constexpr float slices = 64.0F;
     const float2 pitch(pieces);
     const auto worked = [&]() -> Billet_place {

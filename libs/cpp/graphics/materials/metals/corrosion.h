@@ -169,7 +169,7 @@ struct Corrosion_layers {
 
 static inline auto taken_up(const float settling, const float half_saturation) -> float { return half_saturation > 0.0F ? settling / (settling + half_saturation) : 1.0F; }
 
-static inline auto first_year_loss(const material_corrodibility metal, const shading_climate climate) -> float {
+[[gnu::always_inline]] static inline auto first_year_loss(const material_corrodibility metal, const shading_climate climate) -> float {
     constexpr float micrometer = 1.0e-6F;
     constexpr float parts = 1.0e+10F;
     const auto lost = [&](const material_pollutant_response answer, const float settling) {
@@ -189,7 +189,7 @@ static inline auto first_year_loss(const material_corrodibility metal, const sha
     return years.mapped(initial ? rate * years.value : lost + rate * (years.value - held), rate);
 }
 
-inline auto material_corrosion_system::air(const Surface_state held, const shading_climate climate) const -> Local_air {
+[[gnu::always_inline]] inline auto material_corrosion_system::air(const Surface_state held, const shading_climate climate) const -> Local_air {
     const float gap = metal::min(held.contact, metal::max(-held.edge.value, 0.0F));
     const float closed = crevice > 0.0F ? metal::exp(-gap / crevice) : 0.0F;
     const float pooled = crevice > 0.0F ? -expm1(-held.surroundings.water.value / crevice) : 0.0F;
@@ -362,7 +362,9 @@ inline auto material_corrosion_product::expansion(const float metal_density) con
     return opened.age.value > 0.0F && opened.covered.value > 0.0F ? weathered() : held;
 }
 
-inline auto material_corrosion::operator()(const Surface_state held) const -> Surface_state { return system.over(held, climate, {.age = metal::min(age, held.age), .covered = 1.0F}); }
+[[gnu::always_inline]] inline auto material_corrosion::operator()(const Surface_state held) const -> Surface_state {
+    return system.over(held, climate, {.age = metal::min(age, held.age), .covered = 1.0F});
+}
 
 // --- [PAINT]
 

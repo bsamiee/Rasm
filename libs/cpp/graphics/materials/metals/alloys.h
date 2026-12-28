@@ -70,7 +70,7 @@ typedef struct ROLE(wear, 0.3F) SUBJECT(light) material_glow {
 
 // --- [FILM]
 
-inline auto material_tarnish::over(const Surface_state held, const float relief) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_tarnish::over(const Surface_state held, const float relief) const -> Surface_state {
     const auto filmed = [&] {
         constexpr float micrometer = 1.0e-6F;
         constexpr float thickest = 10.0F;
@@ -101,11 +101,11 @@ inline auto material_tarnish::over(const Surface_state held, const float relief)
     return thickness > 0.0F ? filmed() : held;
 }
 
-inline auto material_tarnish::operator()(const Surface_state held) const -> Surface_state { return over(held, -held.recess.value); }
+[[gnu::always_inline]] inline auto material_tarnish::operator()(const Surface_state held) const -> Surface_state { return over(held, -held.recess.value); }
 
 // --- [METAL]
 
-inline auto material_alloy::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_alloy::operator()(const Surface_state held) const -> Surface_state {
     const auto surface = with<&metal_surface_properties::conductor, &metal_surface_properties::edge>(held.surface, float4(float3(metal.reflectance), 1.0F), metal.edge);
     const auto reflectance = [&](const Wavelengths at) { return 1.0F - metal.absorptance(at); };
     const auto solid = hardness > 0.0F ? held.with<&Surface_state::hardness, &Surface_state::body_hardness>(Dual<2>(hardness), 0.0F) : held;
@@ -114,7 +114,7 @@ inline auto material_alloy::operator()(const Surface_state held) const -> Surfac
 
 // --- [GLOW]
 
-inline auto material_glow::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_glow::operator()(const Surface_state held) const -> Surface_state {
     constexpr float opaque = 100.0F;
     constexpr float dimmest = 500.0F;
     const auto surface = held.surface;
