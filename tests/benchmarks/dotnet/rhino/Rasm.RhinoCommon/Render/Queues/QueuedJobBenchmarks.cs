@@ -28,7 +28,7 @@ public class QueuedJobBenchmarks {
         Seq<QueuedFrame> rendered = toSeq(Range(0, Frames))
             .Map(index => new QueuedFrame(SequenceNumber.From(index).ThrowIfFail(), studio, s_start) { Render = NodaTime.Duration.FromMinutes(1) }).Strict();
         _items = toSeq(Range(0, Jobs)).Map(index => {
-            WorkId id = WorkId.Create(Guid.CreateVersion7(DateTimeOffset.UnixEpoch.AddSeconds(index)));
+            Guid id = Guid.CreateVersion7(DateTimeOffset.UnixEpoch.AddSeconds(index));
             bool saved = index % 2 is 0;
             QueuedJob job = new("Study", 1, "View", Frames, work);
             return new WorkItem<JsonElement, JsonElement>(id, RenderProgram.Partition("Study", 1), saved ? WorkStatus.Completed : WorkStatus.Ready,

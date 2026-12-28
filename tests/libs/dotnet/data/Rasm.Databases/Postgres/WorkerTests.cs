@@ -58,12 +58,12 @@ public sealed class WorkerTests(PostgresCluster cluster) {
         await connection.OpenAsync(token);
         await using NpgsqlTransaction holder = await connection.BeginTransactionAsync(token);
         await using NpgsqlCommand acquire = new("""SELECT 1 FROM store.work WHERE "Id" = $1 FOR UPDATE""", connection, holder);
-        acquire.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = lease.Id.To() });
+        acquire.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = lease.Id });
         Assert.Equal(1, await acquire.ExecuteScalarAsync(token));
-        Assert.Equal(LeaseOutcome.Busy, await store.Run(lease.Renew(s_term)).RunAsync(token));
+        Assert.Equal(LeaseOutcome.Busy, (await store.Run(lease.Renew(s_term)).RunAsync(token)).Outcome);
         _ = await Expect.FailReasonAsync(store.Run(Work.Release("render", lease.Id, new ReleaseAction.Cancel())), StorageReason.Contended);
         await holder.RollbackAsync(token);
-        Assert.Equal(LeaseOutcome.Applied, await store.Run(lease.Finish(new WorkOutcome.Complete())).RunAsync(token));
+        Assert.Equal(LeaseOutcome.Applied, (await store.Run(lease.Finish(WorkOutcome.Complete)).RunAsync(token)).Outcome);
     }
 
     [Fact]
@@ -94,8 +94,8 @@ public sealed class WorkerTests(PostgresCluster cluster) {
         await using Store store = await address.Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         using CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
-        Operation<WriteOutcome<WorkId>> enqueue = Work.Enqueue("render", "frames", 12, s_number, 3, dedupe: new Dedupe("shot"));
-        TaskCompletionSource<WorkId> written = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Operation<WriteOutcome<Guid>> enqueue = Work.Enqueue("render", "frames", 12, s_number, 3, dedupe: new Dedupe("shot"));
+        TaskCompletionSource<Guid> written = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<Unit> hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<Unit> pending = store.Run(Operation.Transaction(transaction =>
             from item in transaction.Run(enqueue)
@@ -105,8 +105,8 @@ public sealed class WorkerTests(PostgresCluster cluster) {
         Assert.Same(written.Task, await Task.WhenAny(written.Task, pending).WaitAsync(token));
         await cancel.CancelAsync();
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending.WaitAsync(token));
-        WriteOutcome<WorkId> retry = await store.Run(enqueue).RunAsync(token);
-        _ = Assert.IsType<WriteOutcome<WorkId>.Created>(retry);
+        WriteOutcome<Guid> retry = await store.Run(enqueue).RunAsync(token);
+        _ = Assert.IsType<WriteOutcome<Guid>.Created>(retry);
         Assert.NotEqual(await written.Task.WaitAsync(token), retry.Value);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand rows = db.CreateCommand("SELECT count(*) FROM store.work");

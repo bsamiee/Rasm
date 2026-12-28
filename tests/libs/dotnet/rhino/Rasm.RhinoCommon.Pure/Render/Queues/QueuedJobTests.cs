@@ -70,7 +70,7 @@ public sealed class QueuedJobTests(Fixtures fixtures) {
         RenderQueue queue = await QueueAsync();
         Guid known = await AddedAsync(queue, "Study", 2, frames: 1);
         string partition = RenderProgram.Partition("Study", 9);
-        Guid other = (await RunAsync(queue.Use(store => store.Run(Work.Enqueue(queue.Name, partition, JsonSerializer.SerializeToElement(new { Views = 3 }), RenderQueue.Codec, 1))))).Value.To();
+        Guid other = (await RunAsync(queue.Use(store => store.Run(Work.Enqueue(queue.Name, partition, JsonSerializer.SerializeToElement(new { Views = 3 }), RenderQueue.Codec, 1))))).Value;
 
         Seq<QueuedJob> jobs = await ReadAsync(queue);
 
@@ -95,7 +95,7 @@ public sealed class QueuedJobTests(Fixtures fixtures) {
     private static async Task<Guid> AddedAsync(RenderQueue queue, string program, int version, int frames, double weight = 1d, Option<NodaTime.Duration> delay = default) {
         QueuedJob job = new(program, version, program, frames, s_study.Work.Encode(frames).ThrowIfFail()) { Weight = weight };
         return (await RunAsync(queue.Use(store => store.Run(
-            Work.Enqueue(queue.Name, RenderProgram.Partition(program, version), RenderQueue.Encoded(job), RenderQueue.Codec, int.MaxValue, delay: delay))))).Value.To();
+            Work.Enqueue(queue.Name, RenderProgram.Partition(program, version), RenderQueue.Encoded(job), RenderQueue.Codec, int.MaxValue, delay: delay))))).Value;
     }
 
     private static async Task<Lease<JsonElement, JsonElement>> LeasedAsync(RenderQueue queue, int version, NodaTime.Duration length)
