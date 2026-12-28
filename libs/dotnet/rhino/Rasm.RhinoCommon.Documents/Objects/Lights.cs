@@ -487,14 +487,16 @@ public static class Lights {
     private static IO<RowChanges> Edited(RhinoDoc doc, LightObject row, Step<Light> written)
         => (from live in IO.lift(() => row.LightGeometry)
             let identity = ComponentIdentity.Of(row)
-            let index = row.Index
             from staged in Scopes.Retained(live, (EditStage.Geometry<Light>() with { Unchanged = ComponentContent.Same }).Apply(live, [written]))
             from changes in ReferenceEquals(live, staged)
                 ? IO.pure(new RowChanges())
-                : EditTransaction.Recorded(Scopes.Acquired(IO.lift(row.DuplicateLightGeometry)), Modified(doc, index, staged), (prior, _) => Modified(doc, index, prior))
-                    .Map(_ => new RowChanges { Changed = [identity] })
+                : Modified(doc, row, staged).Map(_ => new RowChanges { Changed = [identity] })
             select changes).Bracket();
 
-    private static IO<Unit> Modified(RhinoDoc doc, int index, Light light)
-        => IO.lift(() => Fault.Unless(doc.Lights.Modify(index, light), RhinoReason.Declined, light.Id));
+    internal static IO<Unit> Modified(RhinoDoc doc, LightObject row, Light light) {
+        Guid id = row.Id;
+        return EditTransaction.Recorded(Scopes.Acquired(IO.lift(row.DuplicateLightGeometry)), Written(light), (prior, _) => Written(prior));
+
+        IO<Unit> Written(Light next) => IO.lift(() => Fault.Unless(doc.Lights.Modify(id, next), RhinoReason.Declined, id));
+    }
 }
