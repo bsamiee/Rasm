@@ -140,7 +140,11 @@ struct Search_frame {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto stands_in(const float4 whole, const float4 piece) -> float2 { return metal::clamp(0.5F * (whole.xy + whole.zw), piece.xy, piece.zw); }
+MEANING("Place within a piece nearest the middle of its whole unit, short of the high sides, which belong to the square beyond") static inline auto stands_in(const float4 whole, const float4 piece)
+    -> float2 {
+    constexpr float inward = 0x1p-13F;
+    return metal::clamp(0.5F * (whole.xy + whole.zw), piece.xy, metal::max(piece.xy, piece.zw - inward));
+}
 
 [[gnu::always_inline]] static inline auto bond_listed(const material_units laid,
     const material_unit_object wall,
@@ -173,7 +177,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
             const bool level = face.x >= face.y;
             const bool homes = turned && metal::any(grid.tile.period > 0.0F);
             const Unit_place home = homes ? with<&Unit_place::address>(unit, set.at(float3(grid.tile.homed(0.5F * (whole.xy + whole.zw)), 0.0F)).address) : unit;
-            const Unit_draw drawn = laid.drawn(home, wall, object, 0U, grid.tile.period);
+            const Unit_draw drawn = laid.drawn(home, wall, object, 0U, grid.period);
             const float2 along = level ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
             rows.write(search,
                 laid.sides(unit.size),
@@ -265,7 +269,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                     const float3 found = corner(index);
                     return float3(start + grid.tile.laid * found.xy, found.z);
                 };
-                rows.outlined(search, laid, laid.drawn(place, wall, object, 0U, grid.tile.period), with<&Unit_place::projection>(place, kind.projection), on_wall, own, all, placed);
+                rows.outlined(search, laid, laid.drawn(place, wall, object, 0U, grid.period), with<&Unit_place::projection>(place, kind.projection), on_wall, own, all, placed);
             };
             frame.holds(middle_of) ? written() : void();
         };
@@ -324,7 +328,7 @@ MEANING("Corners of an outline with half of each joint taken off its sides") tem
                 const float2 half_extent = metal::max(wedge.half_extent - 0.5F * joint, finest_relief);
                 frame.holds(wedge.middle) ? rows.outlined(search,
                                                 laid,
-                                                laid.drawn(place, wall, object, 0U, grid.tile.period),
+                                                laid.drawn(place, wall, object, 0U, grid.period),
                                                 place,
                                                 {wedge.middle, half_extent, wedge.axis, joint, own.rings.kind(ring, voussoir, voussoirs)},
                                                 wedge.count,

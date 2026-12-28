@@ -156,6 +156,7 @@ typedef struct ROLE(finish, 1.0F) SUBJECT(pattern) material_units {
 
 struct Unit_module {
     float2 pitch;
+    float2 period MEANING("Sides after which the surface comes round, whether the pattern closes on them or not, 0 for an open one");
     Bond_module bond;
     Repeating_pattern pattern MEANING("Copies of the outlines, where outlines lay the units");
     Repeating_lattice tile;
@@ -408,11 +409,11 @@ public:
 
     template <typename Outlined>
     [[gnu::always_inline]] auto contact(const Unit_place unit, const Unit_frame frame, const Dual<2> trim, const Outlined outlined) const -> Unit_contact {
-        const Unit_draw drawn = units.drawn(unit, wall, object, instance, grid.tile.period);
+        const Unit_draw drawn = units.drawn(unit, wall, object, instance, grid.period);
         const uint place = metal::max(hashed(int4(int3(unit.address), 0), units.seed).x, 1U);
         const Unit_identity own{drawn.element, place, frame.kind, drawn.lot, drawn.standing};
         const Projection view = projected(own.element, frame, at);
-        const Unit_distortion distortion = distorted(own, centered(frame.middle), grid.tile.period);
+        const Unit_distortion distortion = distorted(own, centered(frame.middle), grid.period);
         const metal::float2x2 axes = rotation(frame.axis);
         const float2 setback = 2.0F * frame.half_extent * distortion.strain;
         const auto fired = [&](const Dual_vector<2, 2> normal) {
@@ -800,7 +801,7 @@ inline auto material_units::steps() const -> Pattern_steps {
     };
     const Repeating_pattern pattern = coursed() ? Repeating_pattern{} : patterned();
     const auto closed = [&]() -> Repeating_lattice { return {.stated = still, .laid = still, .period = metal::select(float2(0.0F), period.length, set.closed > 0.0F)}; };
-    return {pitch(), set, pattern, upright ? closed() : coursed() ? repeating(steps(), period) : pattern.lattice};
+    return {pitch(), period.length, set, pattern, upright ? closed() : coursed() ? repeating(steps(), period) : pattern.lattice};
 }
 
 // --- [WALLS]
