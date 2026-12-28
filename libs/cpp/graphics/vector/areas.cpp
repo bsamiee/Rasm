@@ -16,7 +16,6 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "data/outcomes/traversal.hpp"
-#include "glyphs.h"
 #include "graphics/scheduling/limits.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -171,19 +170,6 @@ struct Exposure {
     }
 };
 
-struct Area_record {
-    std::vector<field_tree_leaf> leaves{};
-    float seam{};
-
-    auto write(std::span<std::byte> room) const -> std::size_t {
-        const auto count = static_cast<std::uint32_t>(leaves.size());
-        const auto needed = field_outline_tree_size(count);
-        std::ranges::for_each(std::views::repeat(room.data(), needed <= room.size() ? 1 : 0),
-            [&](std::byte* into) { field_outline_tree_write(leaves.data(), count, seam, static_cast<field_tree*>(__builtin_assume_aligned(into, alignof(field_tree)))); });
-        return needed;
-    }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto spread_of(std::span<const Quadratic> edges) -> vector_area {
@@ -222,13 +208,12 @@ auto spread_of(std::span<const Quadratic> edges) -> vector_area {
     return first.x > 0 ? described() : vector_area{.middle = packed(origin), .along = {1, 0}, .size = {0, 0}, .covered = 0};
 }
 
-auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, std::span<vector_area> areas) -> std::expected<Area_record, scheduling_refusal> {
-    const auto needs = vector_paths_outline(paths, nullptr, nullptr, nullptr);
-    const auto traced = [&]() -> std::expected<Area_record, scheduling_refusal> {
+auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, std::span<vector_area> areas) -> std::expected<Outline_tree, scheduling_refusal> {
+    const auto traced = [&]() -> std::expected<Outline_tree, scheduling_refusal> {
         const auto [curves, contours, before] = outlined(paths);
         const auto seam = 4 * finest_of(curves);
         const auto finest = std::max(double{flatness}, finest_of(curves));
-        Area_record record{.seam = static_cast<float>(seam)};
+        Outline_tree record{.seam = static_cast<float>(seam)};
         std::ranges::for_each(std::views::indices(paths.path_count), [&](std::size_t path) {
             std::vector<Quadratic> pieces{};
             std::ranges::for_each(std::span{contours}.subspan(before[path], before[path + 1U] - before[path]),
@@ -244,35 +229,7 @@ auto enclosed(const vector_paths& paths, vector_fill_rule rule, float flatness, 
         });
         return within("paths.points", record.leaves.size(), 0.0, field_tree_leaf_limit).transform([&] { return std::move(record); });
     };
-    return every(within("paths.verbs", needs.curve_count, paths.verb_count > 0U ? 1.0 : 0.0, vector_curve_limit), within("flatness", flatness, 0.0, greatest_finite)).and_then(traced);
-}
-
-// --- [ARCS]
-
-auto snapped(const Quadratic& piece) -> Quadratic {
-    constexpr auto steps = double{vector_pixel_steps};
-    const auto place = [](simd_double2 at) static { return simd_double2{std::rint(at.x * steps) / steps, std::rint(at.y * steps) / steps}; };
-    Quadratic made{.start = place(piece.start), .control = piece.control, .end = place(piece.end)};
-    made.control = simd_clamp(made.control, made.low(), made.high());
-    return made;
-}
-
-auto leaves_over(const Quadratic& piece) -> std::uint32_t {
-    constexpr auto side = 4.0;
-    return 2U * std::max(static_cast<std::uint32_t>(std::ceil(simd_reduce_max(piece.high() - piece.low()) / side)), 1U);
-}
-
-auto each_piece(std::span<const vector_arc> arcs, const auto& emit) -> void {
-    std::ranges::for_each(arcs, [&](const vector_arc& arc) {
-        const Quadratic whole{.start = wide(arc.start), .control = wide(arc.control), .end = wide(arc.end)};
-        std::ranges::for_each(whole.monotone() | std::views::filter(&Quadratic::extended), [&](const Quadratic& piece) { emit(snapped(piece), arc.placed); });
-    });
-}
-
-auto leaf_count(std::span<const vector_arc> arcs) -> std::uint32_t {
-    std::uint32_t count{};
-    each_piece(arcs, [&](const Quadratic& piece, std::uint32_t) { count = std::min(count + leaves_over(piece), 2U * field_tree_leaf_limit); });
-    return count;
+    return traceable(paths, flatness).and_then(traced);
 }
 
 // --- [HATCHES]
@@ -607,25 +564,6 @@ extern "C" auto vector_paths_hatch(const vector_hatch* _Nullable hatches,
     std::size_t size,
     scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
     return scheduling::stated([&] { return hatched(data::outcomes::borrowed(hatches, count), *area, rule); }, storage, size, refusal);
-}
-
-extern "C" size_t vector_outline_tree_size(const vector_arc* _Nullable const arcs, const uint32_t arc_count) noexcept {
-    return field_outline_tree_size(leaf_count(data::outcomes::borrowed(arcs, arc_count)));
-}
-
-extern "C" void vector_outline_tree_write(const vector_arc* _Nullable const arcs, const uint32_t arc_count, field_tree* _Nonnull const tree) noexcept {
-    constexpr auto seam = 0x1p-7F;
-    const auto traced = data::outcomes::borrowed(arcs, arc_count);
-    std::vector<field_tree_leaf> leaves;
-    leaves.reserve(leaf_count(traced));
-    each_piece(traced, [&](const Quadratic& piece, std::uint32_t placed) {
-        const auto count = leaves_over(piece);
-        leaves.append_range(std::views::indices(count) | std::views::transform([&, count](std::uint32_t at) {
-            const auto share = [count](std::uint32_t step) { return static_cast<double>(step) / count; };
-            return piece.part(share(at), share(at + 1U)).leaf(placed);
-        }));
-    });
-    field_outline_tree_write(leaves.data(), static_cast<std::uint32_t>(leaves.size()), seam, tree);
 }
 
 extern "C" auto vector_marks_widths(const Stroke_marks marks, vector_width* widths) noexcept -> void {
