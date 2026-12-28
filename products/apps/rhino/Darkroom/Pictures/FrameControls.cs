@@ -17,7 +17,7 @@ namespace Darkroom.Pictures;
 
 internal static class FrameControls {
     internal static Seq<Row<Workspace>> Rows(Workspace workspace, PictureTool.Frame frame, CultureInfo culture) {
-        Seq<FrameRatio> ratios = [new FrameRatio.Whole(), new FrameRatio.Crop(), FrameRatio.ThreeTwo, FrameRatio.SixteenNine, FrameRatio.TwoOne, FrameRatio.Square];
+        Seq<FrameRatio> ratios = [new FrameRatio.Whole(), new FrameRatio.Crop(), .. FrameRatio.Formats];
         string safe = Wording.Write(culture, "Frame.Safe");
         RenderSize chosen = workspace.Now.Size;
         Option<PrintResolution> print = workspace.Now.Print;
@@ -26,15 +26,6 @@ internal static class FrameControls {
             .Bind(paper => toSeq(SheetOrientation.Items).Map(orientation => print.Match(
                 Some: held => new FrameRatio.Paper(paper, orientation, held.PerInch),
                 None: () => new FrameRatio.Paper(paper, orientation))));
-        string Name(FrameRatio ratio)
-            => ratio switch {
-                FrameRatio.Whole => Wording.Write(culture, "Frame.Whole"),
-                FrameRatio.Crop => Wording.Write(culture, "Frame.Crop"),
-                FrameRatio.Proportion { Wide: 1, Tall: 1 } => Wording.Write(culture, "Frame.Square"),
-                FrameRatio.Proportion { Wide: var wide, Tall: var tall } => Wording.Write(culture, "Frame.Ratio", ("wide", wide), ("tall", tall)),
-                FrameRatio.Paper { Size.Name: var name, Orientation: var orientation } => Wording.Write(culture,
-                    orientation == SheetOrientation.Portrait ? "Frame.Portrait" : "Frame.Landscape", ("sheet", name)),
-            };
         System.Drawing.Size view = workspace.Picture.Frame.Map(static picture => picture.Camera.Pixels).IfNone(System.Drawing.Size.Empty);
         double aspect = frame.Ratio is FrameRatio.Crop
             ? workspace.View.Region.Filter(_ => view.Width > 0 && view.Height > 0).Map(rect => {
@@ -56,18 +47,18 @@ internal static class FrameControls {
             Row.Run<Workspace>(Wording.Write(culture, "Frame.Width", ("width", preset.Pixels.Width)), held => Sized(held, preset with { Print = print }, culture)) with {
                 Emphasis = chosen is RenderSize.Fixed current && current.Pixels == preset.Pixels ? Emphasis.Primary : Emphasis.Standard,
             });
-        Seq<Row<Workspace>> sheets = papers.Map<Row<Workspace>>(paper => Row.Run<Workspace>(Name(paper), held => Choose(held, paper)) with {
+        Seq<Row<Workspace>> sheets = papers.Map<Row<Workspace>>(paper => Row.Run<Workspace>(paper.Title(culture), held => Choose(held, paper)) with {
             Emphasis = frame.Ratio == paper && chosen is RenderSize.Fixed output && output.Pixels == paper.Pixels ? Emphasis.Primary : Emphasis.Standard,
         });
         string UnitName(UnitSystem unit) => Localization.UnitSystemName(unit, capitalize: true, singular: false, abbreviate: false);
         return [
             Overlays.Said(Wording.Write(culture, "Pill.Frame")),
-            .. ratios.Map<Row<Workspace>>(ratio => Row.Run<Workspace>(Name(ratio), held => Choose(held, ratio)) with {
+            .. ratios.Map<Row<Workspace>>(ratio => Row.Run<Workspace>(ratio.Title(culture), held => Choose(held, ratio)) with {
                 Emphasis = ratio == frame.Ratio ? Emphasis.Primary : Emphasis.Standard,
             }),
             new Group<Workspace>(sheets) {
                 Key = new Key.Named(nameof(FrameRatio.Paper)),
-                Name = frame.Ratio is FrameRatio.Paper sheet ? Name(sheet) : Wording.Write(culture, "Frame.Paper"),
+                Name = frame.Ratio is FrameRatio.Paper sheet ? sheet.Title(culture) : Wording.Write(culture, "Frame.Paper"),
                 Folded = true,
             },
             new Group<Workspace>([

@@ -46,7 +46,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
         internal bool Steady { get; init; }
     }
 
-    internal sealed record Source(Guid Entry, RenderView View, Option<Guid> Id, Option<AnimationSeries> Motion, Option<CameraFraming> Framing, Option<Size> Pixels, Option<long> Projection);
+    internal sealed record Source(Guid Entry, RenderView View, Option<Guid> Id, Option<AnimationSeries> Motion, Option<CameraFraming> Framing, Option<UnitRect> Subject, Option<Size> Pixels, Option<long> Projection);
 
     private sealed record Travel(Seq<PlanTrace> Paths, Seq<KeyPlanCue> Cues) {
         internal Seq<Point3d> Extents => Paths.Bind(static path => path.Points) + Cues.Map(static cue => cue.Eye);
@@ -91,7 +91,7 @@ internal sealed record KeyPlanSnapshot(Option<ReadOnlyMemory<byte>> Lines, Seq<K
     internal static Request KeyOf(Workspace workspace)
         => workspace.View.CameraPlayback.Bind(_ => For(workspace.Document).Plan.Value.Ready.Map(static held => held.Key))
             .IfNone(() => new Request(workspace.Picture.PlanRevision, workspace.Queue.Entries.Map(entry => new Source(
-                entry.Id, entry.View, entry.SourceId, entry.Series.Filter(static series => series.Moves), entry.Framing,
+                entry.Id, entry.View, entry.SourceId, entry.Series.Filter(static series => series.Moves), entry.Framing, entry.Subject,
                 entry.Size is RenderSize.Fixed { Pixels: var pixels } ? Some(pixels) : None,
                 entry.Opening.IsNone && entry.View is RenderView.Specific ? entry.SourceId.Bind(workspace.Picture.PlanPorts.Find) : None)).Strict(),
                 workspace.Queue.Entries.IsEmpty ? workspace.View.ShowViewport ? workspace.Picture.LiveCamera || workspace.Picture.Frame.Map(static frame => frame.Camera)

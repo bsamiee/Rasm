@@ -42,12 +42,29 @@ internal closed record FrameRatio {
     public static FrameRatio SixteenNine { get; } = new Proportion(16, 9);
     public static FrameRatio TwoOne { get; } = new Proportion(2, 1);
     public static FrameRatio Square { get; } = new Proportion(1, 1);
+    public static FrameRatio FourFive { get; } = new Proportion(4, 5);
+    public static FrameRatio NineSixteen { get; } = new Proportion(9, 16);
+
+    public static Seq<FrameRatio> Formats { get; } = [ThreeTwo, SixteenNine, TwoOne, Square, FourFive, NineSixteen];
 
     public static Seq<RenderSize.Fixed> Presets(double aspect)
         => Seq(2160, 4320, 5760).Map(width => new RenderSize.Fixed(Extent(width, aspect)));
 
     public static Size Extent(int width, double aspect)
         => new(width, int.Max(1, int.CreateSaturating(double.Round(width / aspect, MidpointRounding.AwayFromZero))));
+
+    public static Size Within(int side, double aspect)
+        => Extent(aspect >= 1d ? side : int.Max(1, int.CreateSaturating(double.Round(side * aspect, MidpointRounding.AwayFromZero))), aspect);
+
+    public string Title(CultureInfo culture)
+        => this switch {
+            Whole => Wording.Write(culture, "Frame.Whole"),
+            Crop => Wording.Write(culture, "Frame.Crop"),
+            Proportion { Wide: 1, Tall: 1 } => Wording.Write(culture, "Frame.Square"),
+            Proportion { Wide: var wide, Tall: var tall } => Wording.Write(culture, "Frame.Ratio", ("wide", wide), ("tall", tall)),
+            Paper { Size.Name: var name, Orientation: var orientation } => Wording.Write(culture,
+                orientation == SheetOrientation.Portrait ? "Frame.Portrait" : "Frame.Landscape", ("sheet", name)),
+        };
 
     public static RegionInfo RegionOf(CultureInfo culture) => culture.IsNeutralCulture || culture.Equals(CultureInfo.InvariantCulture) ? RegionInfo.CurrentRegion : new(culture.Name);
 

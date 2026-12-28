@@ -1,8 +1,10 @@
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
 using System.Text.Json.Serialization;
 using Darkroom.Looks;
 using NodaTime;
 using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -58,6 +60,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
     public Option<LocalDateTime> Sun { get; init; }
     public Option<AnimationSeries> Series { get; init; }
     public Option<CameraFraming> Framing { get; init; }
+    public Option<UnitRect> Subject { get; init; }
     public Option<Guid> SourceId { get; init; }
 
     internal QueuedRender RenderIdentity() => this with { Series = Series.Map(static series => series with { Sequence = series.Sequence.Canonical() }) };
@@ -89,7 +92,15 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
            select sized;
 
     internal Fin<CameraView> OutputCamera(CameraView camera)
-        => Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels) : camera;
+        => Size is RenderSize.Fixed fixedSize ? camera.Sized(fixedSize.Pixels, Subject) : camera;
+
+    internal IO<UnitRect> SourceArea(RhinoDoc doc, UnitRect area)
+        => from source in Opening.Match(Some: IO.pure, None: () => SourceCamera(doc))
+           from shown in Camera(doc, 0)
+           let share = new Vector2((float)(shown.Window.Width / source.Window.Width), (float)(shown.Window.Height / source.Window.Height))
+           select new UnitRect(Within(area.Low, share), Within(area.High, share));
+
+    private static UnitPoint Within(UnitPoint at, Vector2 share) => UnitPoint.Clamped(UnitPoint.Center.Vector + (at.Vector - UnitPoint.Center.Vector) * share);
 
     internal IO<CameraSequence> Motion(RhinoDoc doc, AnimationSeries series, CameraView opening)
         => from origin in IO.lift(series.Opening.Map(Framed).IfNone(() => opening))
@@ -123,7 +134,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
         => from source in Source(doc)
            from environment in Environment.Traverse(id => Contents.Find<RenderEnvironment>(doc, id)).As()
            let resolved = this with { SourceId = None, View = source }
-           from camera in Framing.IsSome ? resolved.Camera(doc).Map(Some) : IO.pure(Option<CameraView>.None)
+           from camera in Framing.IsSome || Subject.IsSome ? resolved.Camera(doc).Bind(framed => IO.lift(resolved.OutputCamera(framed))).Map(Some) : IO.pure(Option<CameraView>.None)
            from memory in IO.lift(static () => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
            select resolved.Job with {
                Camera = camera,

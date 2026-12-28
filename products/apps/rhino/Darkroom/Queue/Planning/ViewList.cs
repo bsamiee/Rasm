@@ -116,13 +116,17 @@ internal sealed record ViewList(Seq<QueuedRender> Entries, OutputCapture Output)
         => entries.Fold(this, static (queue, entry) => queue.Equivalent(entry).IsSome ? queue : queue with { Entries = queue.Entries.Add(entry) });
 
     public ViewList Duplicated(Guid id)
-        => Entries.Find(entry => entry.Id == id).Map(entry => {
-            string name = Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{entry.Label} {number}"))
-                .Prepend(Wording.Write(LocalText.Culture, "Views.Copy", ("view", entry.Label)))
-                .First(label => !Entries.Exists(other => string.Equals(other.Label, label, StringComparison.OrdinalIgnoreCase)));
-            QueuedRender copy = entry with { Id = Guid.CreateVersion7(), Name = Some(name) };
-            return this with { Entries = Entries.Bind(held => held.Id == id ? Seq(held, copy) : Seq(held)) };
+        => Entries.Find(entry => entry.Id == id).Map(entry => Inserted(id, entry with { Name = Some(Wording.Write(LocalText.Culture, "Views.Copy", ("view", entry.Label))) })).IfNone(this);
+
+    public ViewList Inserted(Guid after, params Seq<QueuedRender> copies)
+        => Entries.Find(entry => entry.Id == after).Map(source => {
+            Seq<QueuedRender> added = copies.Fold(Seq<QueuedRender>(), (held, copy) => held.Add(copy with { Id = Guid.CreateVersion7(), Name = Some(Unused(copy.Label, source.Label, Entries + held)) }));
+            return this with { Entries = Entries.Bind(held => held.Id == after ? held.Cons(added) : Seq(held)).Strict() };
         }).IfNone(this);
+
+    private static string Unused(string wished, string basis, Seq<QueuedRender> taken)
+        => Enumerable.InfiniteSequence(2, 1).Select(number => string.Create(CultureInfo.InvariantCulture, $"{basis} {number}")).Prepend(wished)
+            .First(label => !taken.Exists(other => string.Equals(other.Label, label, StringComparison.OrdinalIgnoreCase)));
 
     public ViewList Replaced(QueuedRender entry)
         => this with { Entries = Entries.Map(held => held.Id == entry.Id ? entry : held) };

@@ -38,6 +38,8 @@ namespace Darkroom.Queue;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ViewRows {
+    private sealed record Formats(Seq<FrameRatio> Ratios, Option<UnitRect> Subject);
+
 
     // --- [ENTRIES]
 
@@ -89,6 +91,12 @@ internal static class ViewRows {
                             return Changed(workspace.Document, held.Id, Wording.Write(LocalText.Culture, "Undo.View.Size", ("view", held.Label), ("size", SizeOf(size))),
                                 current => current with { Size = size });
                         }))),
+                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Formats"), held => Formatted(workspace, held)),
+                Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Subject"), held => Subjects(workspace, held).Bind(subjects =>
+                    Chosen(workspace, "Views.Subject", held.Subject, subjects, area => Subject(held, area), area => Changed(workspace.Document, held.Id,
+                        Wording.Write(LocalText.Culture, "Undo.View.Subject", ("view", held.Label)), current => current with { Subject = area })))) with {
+                    Shown = static held => held is { Size: RenderSize.Fixed, View: not RenderView.Snapshot },
+                },
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Clay"), held => Asked(workspace, held, "Views.Clay", static item => item.Clay, new Clay())),
                 Row.Run<QueuedRender>(Wording.Write(LocalText.Culture, "Views.Quality"), held => RenderQuality.Of(workspace.Document)
                     .Bind(quality => Asked(workspace, held, "Views.Quality", static item => item.Quality, quality))),
@@ -141,6 +149,36 @@ internal static class ViewRows {
                 .IfNone(() => SizeOf(value, camera(entry)))),
         }.Styled(control: ControlKind.Menu);
     }
+
+    // --- [FORMATS]
+
+    private static IO<Seq<Option<UnitRect>>> Subjects(Workspace workspace, QueuedRender entry)
+        => entry.View is RenderView.Snapshot ? IO.pure(Seq(Option<UnitRect>.None)) : workspace.View.Region.Filter(_ => workspace.View.Entry == Some(entry.Id))
+            .Traverse(area => entry.SourceArea(workspace.Document, area)).As()
+            .Map(marked => toSeq(Seq(marked, entry.Subject).Filter(static area => area.IsSome).Add(Some(UnitRect.Unit)).Add(None).Distinct()).Strict());
+
+    private static Item<Option<UnitRect>> Subject(QueuedRender entry, Option<UnitRect> area)
+        => new(Wording.Write(LocalText.Culture, area.IsNone ? "Views.SubjectNone" : area == Some(UnitRect.Unit) ? "Views.SubjectWhole"
+            : area == entry.Subject ? "Views.SubjectKept" : "Views.SubjectMarked"));
+
+    private static IO<Unit> Formatted(Workspace workspace, QueuedRender entry)
+        => from camera in entry.Camera(workspace.Document, 0)
+           from subjects in Subjects(workspace, entry)
+           let size = entry.Size is RenderSize.Fixed stated ? stated : new RenderSize.Fixed(camera.Pixels)
+           from asked in FinishingPanel.Interface.Ask(workspace.Document,
+               new Question<Formats>(Wording.Write(LocalText.Culture, "Views.Formats"), new Formats([], subjects[0]), new Group<Formats>([
+                   .. FrameRatio.Formats.Map<Row<Formats>>(static ratio => Row.Of<Formats, bool>(ratio.Title(LocalText.Culture), held => Some(held.Ratios.Exists(kept => kept == ratio)),
+                       (held, on) => held with { Ratios = on ? held.Ratios.Add(ratio) : held.Ratios.Filter(kept => kept != ratio).Strict() })),
+                   PanelLayout.ChoiceField<Formats, Option<UnitRect>>("Views.Subject", static held => held.Subject, static (held, area) => held with { Subject = area }, subjects,
+                       area => Subject(entry, area)),
+               ])) { Accept = Some(Wording.Write(LocalText.Culture, "Views.Apply")) },
+               formats => when(!formats.Ratios.IsEmpty, Edited(workspace.Document, Wording.Write(LocalText.Culture, "Undo.View.Formats", ("view", entry.Label)),
+                   views => views.Inserted(entry.Id, formats.Ratios.Map(ratio => entry with {
+                       Name = Some(Wording.Write(LocalText.Culture, "Views.FormatOf", ("view", entry.Label), ("format", ratio.Title(LocalText.Culture)))),
+                       Size = size with { Pixels = FrameRatio.Within(int.Max(size.Pixels.Width, size.Pixels.Height), ratio.AspectAt(size.Pixels)) },
+                       Subject = formats.Subject,
+                   }).Strict()))).As())
+           select asked;
 
     private static Field<Size, int> Dimension(string name, Func<Size, int> read, Func<Size, int, Size> write)
         => new(new Property<Size, int>(new Key.Named(name), name, size => Some(read(size))) {
@@ -278,7 +316,7 @@ internal static class ViewRows {
            from name in IO.lift(StateName.Validated(NextName(named, basis)))
            let entry = QueuedRender.Of(new RenderView.Named(name)) with { Series = series }
            let label = Wording.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label))
-           let view = camera.Map<NamedState>(held => new NamedCameraState(name, held) { Template = Some(source) }).IfNone(() => new NamedViewState(name, source))
+           let view = new NamedViewState(name) { Source = source, Camera = camera }
            from committed in Commits.Commit(workspace.Document, label,
                from namedView in NamedStates.Apply(workspace.Document, [view])
                from id in QueuedRender.Identify(workspace.Document, entry.View)
