@@ -8,6 +8,7 @@ import bpy
 from expression import Ok
 import msgspec
 
+from rasm.compositing.color.transforms import straight
 from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.graphs import GraphInputs
@@ -16,7 +17,7 @@ from rasm.compositing.operations.optics import camera_object, to_camera_space, v
 from rasm.compositing.operations.procedural import TextureBasis
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
-from rasm.nodes.expressions.values import Expr, Input, math, mix, set_alpha, vector_math
+from rasm.nodes.expressions.values import Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.color.colorimetry import srgb_eotf
 from rasm.rasters.color.processors import GRAY
@@ -100,10 +101,10 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
-        """Mixes the scattered light over the picture by the share the fog absorbs, coverage joining alpha.
+        """Covers the picture by the share of its light the fog absorbs, with the light the fog scatters.
 
         Returns:
-            The picture under its fog. Fog that thins with height is summed along each line of sight in closed form, from where it begins to the surface.
+            The fog alone. Fog that thins with height is summed along each line of sight in closed form, from where it begins to the surface.
         """
         color, frame, height, patches = inputs.color, inputs.space, self.height, self.patches
         ray, depth = view_ray(color), inputs.layer("Depth")
@@ -121,9 +122,9 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
         (density, _) = patches.texture.sampled(frame.point, stream=stream(Patches.texture))
         coverage = (1.0 - kept) * (1.0 - switch(patches.use, 0.0, density * patches.variation))
 
-        spread = blurred(color, frame.pixel_size(self.diffused.radius))
+        spread = straight(blurred(color, frame.pixel_size(self.diffused.radius)))
         light = menu_switch(self.source, {FogLight.AMBIENT: self.ambient.color, FogLight.DIFFUSED: vector_math("MULTIPLY", spread, self.diffused.tint)})
-        return Ok(set_alpha(mix(coverage, color, light), math("MULTIPLY_ADD", color["Alpha"], 1.0 - coverage, coverage)))
+        return Ok(set_alpha(vector_math("SCALE", light, coverage), coverage))
 
     requested = PassRequest(passes=frozenset({"use_pass_z"}), precise=True)
 
@@ -133,7 +134,7 @@ class Fog(CompositorRecord, frozen=True, kw_only=True):
 fog: Final = CompositorEffect(
     Fog,
     category="Creative",
-    mix=Mix.RESULT,
+    mix=Mix.OVER,
     synonyms=("atmosphere", "haze", "mist", "smog", "depth fog", "height fog", "ground fog", "aerial perspective", "scattering", "beer-lambert"),
     check=lambda placed: camera_type("PERSP", "ORTHO").check(bpy.context, placed.scene),
 )

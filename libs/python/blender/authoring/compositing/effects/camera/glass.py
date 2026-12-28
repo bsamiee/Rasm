@@ -17,7 +17,7 @@ from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions import array_api
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, set_alpha, vector_math, vector_rotate
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
 from rasm.rasters.arithmetic import smoothstep
 from rasm.rasters.sampling.integration import placement, Population
 from rasm.rasters.sampling.noise import Seed, stream
@@ -122,7 +122,7 @@ class Raindrops(CompositorRecord, frozen=True, kw_only=True):
         shift = inverted + vector_math("SCALE", slope(relief, frame, 1.0 / frame.greater), math("MULTIPLY", trails.refraction, drops.spacing))
         seen = self.sampling.read(blurred(color, frame.pixel_size(self.blur)), frame.shifted(shift), frame)
         covered = math("MAXIMUM", drop, behind * edged(sideways)) * gain * present
-        return Ok(set_alpha(mix(covered, color, seen), mix(covered, color["Alpha"], seen["Alpha"])))
+        return Ok(mix(covered, color, seen))
 
     requested = PassRequest(precise=True)
 

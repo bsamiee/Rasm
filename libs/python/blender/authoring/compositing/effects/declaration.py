@@ -54,6 +54,8 @@ class Mix(Enum):
 
     INPUT = auto()
     """Associated color under the alpha of the picture."""
+    OVER = auto()
+    """Associated color with an alpha of its own, laid over the picture, which shows around and through it."""
     RESULT = auto()
     """Associated color with an alpha of its own, as an effect needs that reads other pixels than its own: their coverage comes with their color."""
     STRAIGHT = auto()
