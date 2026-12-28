@@ -18,7 +18,7 @@ from rasm.rasters.color.colorimetry import BT709_RGB_TO_XYZ, srgb_oetf, xyz_to_o
 from rasm.records.transactions import unwrap
 from rasm.textures.materials.listing import Plane
 from rasm.textures.materials.maps import beside, MaterialMaps, OpenPBR, Window
-from rasm.textures.materials.programs import Raster, Tile
+from rasm.textures.materials.programs import Program, Raster, Tile
 from rasm.textures.materials.surfaces import SurfaceLibrary
 from rasm.textures.materials.texture_sets import TextureSet
 
@@ -105,7 +105,7 @@ class Inside(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 # --- [SURFACES]
 
 
-def formed(former: SurfaceLibrary | Evaluator, window: windows.Window, /) -> Surface:
+def formed(former: SurfaceLibrary | Program, window: windows.Window, /) -> Surface:
     """Forms a surface at any place and pitch, so an area of it holds the texels the whole would."""
     (x, y), (columns, rows), first = window.origin, window.texels, window.frames[0]
     shading = *OpenPBR.properties(former.listing), "slope", "coat_slope", "color"
@@ -130,6 +130,7 @@ def formed(former: SurfaceLibrary | Evaluator, window: windows.Window, /) -> Sur
         return {"drift": float(numpy.ptp(means, 0).max() / max(float(means.mean()), 1e-4)), "flicker": float(numpy.std(shifted, 0).mean())}
 
     whole = raster(window.pitch, (rows, columns))
+    shading = *OpenPBR.properties(whole.listing), "slope", "coat_slope", "color"
     return Surface(
         shape=window.texels,
         covered=window.across,

@@ -14,6 +14,10 @@ from rasm.mahak.views.frames import Factor, Frame
 from rasm.mahak.views.windows import Window
 from rasm.records.faults import completed, Outcome
 from rasm.records.iterables import grouped
+from rasm.textures.materials.designs import Design
+from rasm.textures.materials.library import MaterialLibrary
+from rasm.textures.materials.programs import Program
+from rasm.textures.materials.surfaces import SurfaceLibrary
 from rasm.textures.materials.texture_sets import Area, TextureSet
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -121,6 +125,13 @@ class Mapped(Drawing, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def opened(folder: Path, /) -> Outcome[Program | SurfaceLibrary]:
+    """Opens the design with the library that read it, or the surface a press built."""
+    if (folder / "surface.so").is_file():
+        return SurfaceLibrary.open(folder)
+    return MaterialLibrary.open(path=folder / "materials").bind(lambda library: Design.read(library, folder / "design.json")).bind(Design.program)
 
 
 def jobs(drawing: Drawing, windows: Mapping[Path, Window], scratch: Path, /) -> Outcome[Mapping[Path, Files]]:

@@ -16,7 +16,7 @@ import numpy
 from rasm.datablocks.objects import create_object
 from rasm.mahak.rendering.bodies import Body, Box, CELLS, Extent, sheet, solid
 from rasm.mahak.rendering.cameras import Camera
-from rasm.mahak.rendering.drawings import Job, Report
+from rasm.mahak.rendering.drawings import Job, opened, Report
 from rasm.mahak.rendering.lighting import lit, located
 from rasm.mahak.rendering.plate import Evaluator
 from rasm.mahak.rendering.stages import NAMESPACE, square, staged, traced
@@ -188,7 +188,7 @@ def drawn(folder: Path, out: Path, /) -> Report:
     window = located(job.window, built / "skies")
     match job.maps:
         case None:
-            surface = formed(unwrap(SurfaceLibrary.open(built)) if (built / "surface.so").is_file() else Evaluator.open(built), window)
+            surface = formed(unwrap(opened(built)), window)
         case spans:
             surface = scanned(maps, spans, tiled=window.frames[0].shot.whole > 1)
     channels = {frame.channel for frame in window.frames}
