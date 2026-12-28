@@ -6,10 +6,12 @@
             {
                 "stage": "material_plaster",
                 "base": "gypsum_skim",
-                "undercoat": {
-                    "mix": { "body": { "color": [0.4975, 0.4975, 0.4975] }, "sand": { "color": [0.6279, 0.6279, 0.6279], "dark": [0.2415, 0.2415, 0.2415] }, "mottle": 0.05, "patch": 0.5, "relief": 0.0006 },
-                    "tool": { "direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35 },
-                    "struck": 0.0016
+                "coats": {
+                    "undercoat": {
+                        "mix": { "body": { "color": [0.4975, 0.4975, 0.4975] }, "sand": { "color": [0.6279, 0.6279, 0.6279], "dark": [0.2415, 0.2415, 0.2415] }, "mottle": 0.05, "patch": 0.5, "relief": 0.0006 },
+                        "tool": { "direction": 0.0, "swing": 0.25, "bow": 0.6, "bead": 0.0006, "load": 0.35 },
+                        "struck": 0.0016
+                    }
                 }
             }
         ]
@@ -141,7 +143,7 @@
             }
         ]
     },
-    { "name": "3d-printed", "title": "3D Printed Concrete Wall, White_13860_Poliigon", "width": 2.5, "formed": [{ "stage": "material_printed_concrete", "base": "walled" }] },
+    { "name": "3d-printed", "title": "3D Printed Concrete Wall, White_13860_Poliigon", "width": 2.5, "formed": [{ "stage": "material_printed_wall", "base": "walled" }] },
     {
         "name": "polyhaven-concrete-layers-02",
         "title": "Concrete Layers 02_Poly Haven",
