@@ -329,7 +329,7 @@ struct Stem_point {
     Dual<3> swing MEANING("Way interlocked fibers lean in this layer, from -1 to 1") = 0.0F;
     Dual<3> cleft MEANING("Meters a face split along the fibers stands over a flat one") = 0.0F;
 
-    auto moved(const float3 step) const -> Stem_point {
+    [[gnu::always_inline]] auto moved(const float3 step) const -> Stem_point {
         const auto carried = [&](const Dual<3> axis) { return axis + metal::dot(axis.slope, step); };
         return with<&Stem_point::growth, &Stem_point::along, &Stem_point::across, &Stem_point::through, &Stem_point::swing>(
             *this, carried(growth), carried(along), carried(across), carried(through), carried(swing));
@@ -394,14 +394,14 @@ struct Wood_sample {
     Dual<2> solid MEANING("Share of the body its cell walls take");
     Lumen_sample pore MEANING("Cells and splits that stand open in the face"){};
 
-    static auto met(const Surface_state held) -> Wood_sample {
+    [[gnu::always_inline]] static auto met(const Surface_state held) -> Wood_sample {
         const Dual<2> open = held.opened();
         return {saturate((held.hardness - wood_hardness.x) * (1.0F / wood_hardness.y)), {open, held.pore_depth * open}};
     }
 
-    auto split(const Lumen_sample later) const -> Wood_sample { return {solid, pore.crossed(later)}; }
+    [[gnu::always_inline]] auto split(const Lumen_sample later) const -> Wood_sample { return {solid, pore.crossed(later)}; }
 
-    auto in(const Surface_state held) const -> Surface_state {
+    [[gnu::always_inline]] auto in(const Surface_state held) const -> Surface_state {
         return held.with<&Surface_state::pores, &Surface_state::cells, &Surface_state::pore_depth, &Surface_state::hardness>(
             mix(1.0F - solid, 1.0F, pore.share), 1.0F - solid, safe_div(pore.depth, pore.share), wood_hardness.x + solid * wood_hardness.y);
     }
