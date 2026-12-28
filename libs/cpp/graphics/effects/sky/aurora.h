@@ -65,7 +65,7 @@ typedef struct effect_aurora_drawing {
 } effect_aurora_drawing;
 
 static_assert(sizeof(effect_aurora_curtains) == 64U && alignof(effect_aurora_curtains) == 4U && __builtin_offsetof(effect_aurora_curtains, folds) == 28U);
-static_assert(sizeof(effect_aurora_drawing) == 344U && alignof(effect_aurora_drawing) == 4U && __builtin_offsetof(effect_aurora_drawing, light) == 224U);
+static_assert(sizeof(effect_aurora_drawing) == 336U && alignof(effect_aurora_drawing) == 4U && __builtin_offsetof(effect_aurora_drawing, light) == 224U);
 
 #ifndef __METAL_VERSION__
 
