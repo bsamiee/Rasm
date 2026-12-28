@@ -122,7 +122,7 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         Atom<Instant> clock = Atom(Instant.FromUtc(2026, 12, 27, 22, 0));
         RenderQueue queue = new(new FolderAddress(folder), folder, clock.ValueIO);
         Atom<Seq<int>> drawn = Atom(Seq<int>());
-        Atom<Seq<Lease<JsonElement, JsonElement>>> taken = Atom(Seq<Lease<JsonElement, JsonElement>>());
+        TaskCompletionSource<Seq<Lease<JsonElement, JsonElement>>> taken = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Atom<Seq<Error>> refused = Atom(Seq<Error>());
         RenderProgram<string, int> program = Program(_ => s_plan with {
             Frames = Numbered(2),
@@ -130,7 +130,7 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
                 from noted in drawn.SwapIO(rows => rows + frame.Number.Map(static number => number.To()).ToSeq())
                 from silent in clock.SwapIO(static at => at + s_minute)
                 from leases in Leased(queue)
-                from held in taken.SwapIO(_ => leases)
+                from held in IO.lift(() => taken.SetResult(leases))
                 select Some(Seq<StagedFile>()),
         });
 
@@ -138,7 +138,9 @@ public sealed class RenderWorkerTests(Fixtures fixtures) {
         Seq<QueuedJob> jobs = await RhinoHost.RunAsync((Worker(queue, program) with {
             Interval = NodaTime.Duration.FromSeconds(20),
             Report = happened => happened is QueueEvent.Failed lost
-                ? refused.SwapIO(rows => rows.Add(lost.Reason)).Map(unit) >> taken.Value.IterM(lease => queue.Use(store => store.Run(lease.Finish(WorkOutcome.Complete))).Map(unit)) : unitIO,
+                ? refused.SwapIO(rows => rows.Add(lost.Reason)).Map(unit) >> IO.liftAsync(environment => taken.Task.WaitAsync(environment.Token))
+                    .Bind(leases => leases.IterM(lease => queue.Use(store => store.Run(lease.Finish(WorkOutcome.Complete))).Map(unit)))
+                : unitIO,
         }).Run >> queue.Read(program));
 
         Assert.Equal([0], drawn.Value);

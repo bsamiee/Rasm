@@ -45,11 +45,11 @@ public sealed class WidgetTests(Fixtures fixtures) {
     public async Task DeletingTheNativeWidgetDuringItsEditReleasesItWithoutRecreatingIt() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Atom<Seq<Point3d>> changed = Atom(Seq<Point3d>());
+        TaskCompletionSource<Point3d> changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         IO<Guid> drawn = IO.lift(() => Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id);
         StateSource<Point3d> source = StateSource.Of(IO.pure(Point3d.Origin), Source.empty<Unit>(), commit =>
             from moved in IO.lift(() => commit.Change(Point3d.Origin))
-            from noted in changed.SwapIO(held => held.Add(moved))
+            from noted in IO.lift(() => Assert.True(changed.TrySetResult(moved)))
             from id in drawn
             from deleted in IO.lift(() => Assert.True(doc.Objects.Delete(id, quiet: true)))
             select unit);
@@ -65,8 +65,9 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from edited in IO.lift(() => ignore(doc.Objects.Transform(id, Transform.Translation(3, 0, 0), deleteOriginal: true)))
             from retired in IO.liftAsync(environment => released.Task.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, environment.Token).ToUnit())
             from discarded in IO.liftVAsync(environment => shown.Bounds.RunSafeAsync(environment))
+            from position in IO.liftAsync(environment => changed.Task.WaitAsync(environment.Token))
             from verified in IO.lift(() => {
-                Assert.Equal([new Point3d(3, 0, 0)], changed.Value);
+                Assert.Equal(new Point3d(3, 0, 0), position);
                 Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject));
                 Expect.FailedReason(discarded, RhinoReason.Missing);
             }).OnMainThread
@@ -124,12 +125,11 @@ public sealed class WidgetTests(Fixtures fixtures) {
         Bound<double> factor = new(new Key.Named(nameof(factor)), nameof(factor), Some(2d), static _ => unitIO);
 
         BoundingBox bounds = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from box in use(static () => new BoundingBox(0d, 0d, 0d, 2d, 1d, 3d).ToBrep())
-            from measured in Bounds(doc, new WidgetPart(new Primitive.Geometry(box)) {
-                Frame = new PartFrame.Model(new Plane(Point3d.Origin, new Vector3d(3d, 4d, 0d), new Vector3d(-4d, 3d, 0d))),
-                Motions = [new PartMotion.Scale(factor, Plane.WorldXY, Axes.XY)],
-            })
-            select measured));
+            use(static () => new BoundingBox(0d, 0d, 0d, 2d, 1d, 3d).ToBrep())
+                .Bind(box => Bounds(doc, new WidgetPart(new Primitive.Geometry(box)) {
+                    Frame = new PartFrame.Model(new Plane(Point3d.Origin, new Vector3d(3d, 4d, 0d), new Vector3d(-4d, 3d, 0d))),
+                    Motions = [new PartMotion.Scale(factor, Plane.WorldXY, Axes.XY)],
+                }))));
 
         RhinoHost.PointsClose(new Point3d(-1.6d, 0d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
         RhinoHost.PointsClose(new Point3d(2.4d, 4.4d, 3d), bounds.Max, RhinoMath.SqrtEpsilon);

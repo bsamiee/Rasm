@@ -97,17 +97,17 @@ public sealed class StackRunTests(Fixtures fixtures) {
         StackRun noisy = new(Some(doc), Chain(typeof(FilmGrain))) { SourceDenoise = Some(new Denoise()) };
 
         _ = await RhinoHost.RunAsync(RhinoHost.Native((
-            from renderer in use(use(MetalRenderer.Default).Bind(held => held.With(_ => Fin.Succ<IDenoiser>(new CopyingDenoiser(asked)))))
+            from renderer in use(use(MetalRenderer.Default).Bind(held => held.With(_ => new CopyingDenoiser(asked))))
             from camera in CameraView.Read(doc, ViewportTarget.Active)
             from source in IO.lift(FrameSource.Of(light))
             let run = noisy with { Renderer = Some(renderer), Camera = Some(camera) }
             from drawable in run.Drawable(s_large)
             from whole in run.Rendered(source)
-            from cleared in asked.SwapIO(static _ => [])
+            from prior in asked.ValueIO
             from drawn in run.Streams(new RenderedView(source, doc, camera) { Window = Some(s_window) }, static graph => Fin.Succ((Seq((graph.Root, graph.Context.Encoding)), unit)))
             from part in drawn.Pictures[0].Cut()
             from compared in IO.lift(() => {
-                (float Scale, Size Size) cleaned = Assert.Single(asked.Value.Distinct());
+                (float Scale, Size Size) cleaned = Assert.Single(asked.Value.Skip(prior.Count).Distinct());
                 Assert.Equal(Metering.MiddleGray / 0.36f, cleaned.Scale, 1e-3f);
                 Assert.True(cleaned.Size.Width < s_extent.Width && cleaned.Size.Height < s_extent.Height);
                 Matches(whole, part, 1e-3f);
