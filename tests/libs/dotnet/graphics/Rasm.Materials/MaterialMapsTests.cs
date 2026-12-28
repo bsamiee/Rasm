@@ -22,6 +22,16 @@ public sealed class MaterialMapsTests {
     private static float[] Read(MaterialMaps maps, material_property property) => [.. Enumerable.Range(0, maps.Window.Width * maps.Window.Height)
         .Select(index => maps.Sample(new(maps.Window.X + (index % maps.Window.Width), maps.Window.Y + (index / maps.Window.Width)), property).IfNone(new Vector4(float.NaN)).X)];
 
+    // --- [STATEMENTS]
+
+    [Fact]
+    public void ABaseAloneSaysTheColorUnlessTheHazeOverItWasFoundToVary() {
+        static bool Colored(MaterialValues values) => MaterialMaps.Of(values).ThrowIfFail().States(material_property.color);
+        MaterialValues plain = MaterialValues.Empty.With(material_property.@base, [0.5f, 0.5f, 0.5f, 1f]);
+
+        Assert.Equal((true, false), (Colored(plain), Colored(plain.With(material_property.haze, new LaneRange(new(1f, 1f, 1f, 0f), new(1f, 1f, 1f, 0.5f))))));
+    }
+
     // --- [PARTS]
 
     [Fact]
