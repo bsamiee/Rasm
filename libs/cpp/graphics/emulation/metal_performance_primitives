@@ -1,0 +1,135 @@
+#pragma once
+
+#include <metal_cooperative_tensor>
+#include <metal_stdlib>
+#include <metal_tensor>
+
+namespace mpp::tensor_ops {
+
+template <typename Index>
+inline constexpr Index dynamic_length_v = static_cast<Index>(metal::dynamic_extent);
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+struct matmul2d_descriptor {
+    enum class mode { multiply, multiply_accumulate };
+
+    int m;
+    int n;
+    int k;
+    bool transpose_left;
+    bool transpose_right;
+    bool relaxed_precision;
+    mode matmul_mode;
+
+    constexpr matmul2d_descriptor(const int rows,
+        const int columns,
+        const int depth = dynamic_length_v<int>,
+        const bool left_turned = false,
+        const bool right_turned = false,
+        const bool relaxed = false,
+        const mode chosen = mode::multiply)
+        : m(rows), n(columns), k(depth), transpose_left(left_turned), transpose_right(right_turned), relaxed_precision(relaxed), matmul_mode(chosen) {}
+};
+
+enum class matmul2d_cooperative_tensor_layout { automatic, linear };
+
+template <matmul2d_descriptor Descriptor, typename Scope, typename... Options>
+class matmul2d {
+    using Rows = metal::emulation::Shared_rows<Scope>;
+
+public:
+    using scope = Scope;
+
+    static constexpr matmul2d_descriptor descriptor = Descriptor;
+
+    template <typename Element, typename Index = int>
+    using cooperative_tensor_left_input_t = metal::cooperative_tensor<Element, metal::extents<Index, std::size_t(Descriptor.k), std::size_t(Descriptor.m)>, Rows>;
+
+    template <typename Element, typename Index = int>
+    using cooperative_tensor_right_input_t = metal::cooperative_tensor<Element, metal::extents<Index, std::size_t(Descriptor.n), std::size_t(Descriptor.k)>, metal::emulation::Whole_rows>;
+
+    template <typename Element, typename Index = int>
+    using cooperative_tensor_destination_t = metal::cooperative_tensor<Element, metal::extents<Index, std::size_t(Descriptor.n), std::size_t(Descriptor.m)>, Rows>;
+
+    // --- [PRODUCT]
+
+    template <typename Left, typename Right, typename Destination>
+    auto run(const Left& left, const Right& right, Destination& destination) const -> void {
+        using Value = std::remove_cvref_t<decltype(element(destination, 0U, 0U))>;
+        using Sum = std::conditional_t<std::is_integral_v<Value>, int, float>;
+        const uint stated = metal::min(extent(left, Descriptor.transpose_left ? 1U : 0U), extent(right, Descriptor.transpose_right ? 0U : 1U));
+        const uint depth = Descriptor.k > 0 ? metal::min(uint(Descriptor.k), stated) : stated;
+        const auto rows = Rows::of(uint(Descriptor.m));
+        for (uint row = rows.first; row < metal::min(rows.first + rows.count, extent(destination, 1U)); ++row) {
+            for (uint column = 0U; column < metal::min(uint(Descriptor.n), extent(destination, 0U)); ++column) {
+                Sum sum = Descriptor.matmul_mode == matmul2d_descriptor::mode::multiply_accumulate ? Sum(element(destination, column, row)) : Sum(0);
+                for (uint at = 0U; at < depth; ++at) {
+                    sum += Sum(turned<Descriptor.transpose_left>(left, at, row)) * Sum(turned<Descriptor.transpose_right>(right, column, at));
+                }
+                element(destination, column, row) = Value(sum);
+            }
+        }
+    }
+
+    // --- [OPERANDS]
+
+    template <typename Left, typename Right, typename Element, typename Index = int>
+    auto get_destination_cooperative_tensor() const -> cooperative_tensor_destination_t<Element, Index> {
+        return {};
+    }
+
+    template <typename Left, typename Right, typename Element, typename Index = int>
+    auto get_left_input_cooperative_tensor() const -> cooperative_tensor_left_input_t<Left, Index> {
+        return {};
+    }
+
+    template <typename Left, typename Right, typename Element, typename Index = int, typename Source>
+        requires metal::is_cooperative_tensor_v<Source>
+    auto get_left_input_cooperative_tensor(const Source& source) const -> cooperative_tensor_left_input_t<Left, Index> {
+        cooperative_tensor_left_input_t<Left, Index> taken;
+        for (uint at = 0U; at < taken.get_capacity(); ++at) {
+            taken[at] = Left(source.get(at));
+        }
+        return taken;
+    }
+
+    template <typename Left, typename Right, typename Element, typename Source>
+        requires metal::is_cooperative_tensor_v<Source>
+    auto is_compatible_as_left_input(const Source&) const -> bool {
+        return int(Source::columns) == Descriptor.k && int(Source::rows) == Descriptor.m && !Descriptor.transpose_left;
+    }
+
+    template <typename Left, typename Right, typename Element, typename Index = int>
+    auto get_right_input_cooperative_tensor() const -> cooperative_tensor_right_input_t<Right, Index> {
+        return {};
+    }
+
+private:
+    template <typename Operand>
+    static auto element(Operand& operand, const uint column, const uint row) -> decltype(auto) {
+        if constexpr (metal::is_cooperative_tensor_v<Operand>) {
+            return (operand.at(column, row));
+        } else if constexpr (Operand::get_rank() == 1U) {
+            return (operand[column]);
+        } else {
+            return (operand[column, row]);
+        }
+    }
+
+    template <bool Turned, typename Operand>
+    static auto turned(const Operand& operand, const uint column, const uint row) {
+        return Turned ? element(operand, row, column) : element(operand, column, row);
+    }
+
+    template <typename Operand>
+    static auto extent(const Operand& operand, const uint axis) -> uint {
+        if constexpr (metal::is_cooperative_tensor_v<Operand>) {
+            return axis == 0U ? Operand::columns : Operand::rows;
+        } else {
+            return axis < Operand::get_rank() ? uint(operand.get_extent(axis)) : 1U;
+        }
+    }
+};
+
+}

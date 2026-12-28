@@ -1,28 +1,48 @@
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-function sizes_in(text) {
-    return match(text, /required_threads_per_threadgroup\([^][]*\)/) ? substr(text, RSTART + 33, RLENGTH - 34) : "0"
+function within(text, name, first, at, depth, letter) {
+    first = index(text, name "(") + length(name) + 1
+    depth = first > length(name) + 1
+    for (at = first; depth > 0 && at <= length(text); ++at) {
+        letter = substr(text, at, 1)
+        depth += (letter == "(") - (letter == ")")
+    }
+    return at > first ? substr(text, first, at - first - 1) : ""
 }
 
-function named_in(text) {
-    return match(text, /host_name\([^][]*\)/) ? substr(text, RSTART + 10, RLENGTH - 11) : ""
-}
-
-function registered(call, name, sizes) {
-    return "template struct metal::Registered_kernel<[] { " call "(); }, " name ", " sizes ">;"
-}
-
-function instance_in(text, tail) {
-    tail = text
-    sub(/^.*decltype\(/, "", tail)
-    return tail != text ? substr(tail, 1, (length(tail) - 3) / 2) : declared_in(text)
-}
-
-function declared_in(text, name) {
+function declared(text, name) {
     name = text
-    sub(/^.*\]\] (void|auto) /, "", name)
-    sub(/\(.*$/, "", name)
-    return name
+    sub(/^.*\]\] *(void|auto) +/, "", name)
+    return substr(name, 1, match(name, /[<(]/) - 1)
+}
+
+function instantiated(text, form, called) {
+    called = within(text, "decltype")
+    if (called == "") {
+        called = substr(text, index(text, form "<"))
+        called = substr(called, 1, index(called, ">("))
+    }
+    return called
+}
+
+function registered(form, called, name) {
+    return "template struct metal::Registered_kernel<[] { " called "(); }, " name ", " (reads[form] ? "true" : "false") ", " (sizes[form] != "" ? sizes[form] : "0") ">;"
+}
+
+function read_kernel(text, templated, form, name) {
+    form = declared(text)
+    name = within(text, "host_name")
+    if (text ~ /;$/) {
+        form = text ~ /decltype\(/ ? substr(within(text, "decltype"), 1, index(within(text, "decltype"), "<") - 1) : form
+        print registered(form, instantiated(text, form), name)
+        return
+    }
+    sizes[form] = within(text, "required_threads_per_threadgroup")
+    sub(/^.*kernel[^]]*\]\]/, "", text)
+    reads[form] = sizes[form] != "" || text ~ /threadgroup|simdgroup|quadgroup|thread_execution_width/
+    if (!templated) {
+        plain[++count] = registered(form, form, name != "" ? name : "\"" form "\"")
+    }
 }
 
 # --- [KERNELS] --------------------------------------------------------------------------
@@ -31,26 +51,24 @@ function declared_in(text, name) {
 
 /^#/ || /^[ \t]*$/ { next }
 
-/^ *template .*\[\[[^]]*kernel[^]]*\]\].*;$/ {
-    call = instance_in($0)
-    form = call
-    sub(/<.*$/, "", form)
-    print registered(call, named_in($0), form in sizes ? sizes[form] : "0")
+!open && /\[\[[^]]*kernel[^]]*\]\]/ {
+    open = 1
+    statement = ""
+    templated = $0 ~ /^ *template *</ || previous ~ /^ *template *</
 }
 
-/\[\[[^]]*kernel[^]]*\]\]/ && !/;$/ {
-    form = declared_in($0)
-    sizes[form] = sizes_in($0)
-    named = named_in($0)
-    if ($0 !~ /^ *template / && previous !~ /^ *template /) {
-        plain[++count] = registered(form, named != "" ? named : "\"" form "\"", sizes[form])
+open {
+    statement = statement $0 " "
+    if (match(statement, /[{;]/)) {
+        read_kernel(substr(statement, 1, RSTART), templated)
+        open = 0
     }
 }
 
 { previous = $0 }
 
 END {
-    for (index_of = 1; index_of <= count; ++index_of) {
-        print plain[index_of]
+    for (at = 1; at <= count; ++at) {
+        print plain[at]
     }
 }

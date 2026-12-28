@@ -1,0 +1,39 @@
+#pragma once
+
+#include <metal_stdlib>
+
+#include "groups.h"
+
+namespace metal {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class mem_flags { mem_none = 0, mem_device = 1, mem_threadgroup = 2, mem_texture = 4, mem_threadgroup_imageblock = 8, mem_object_data = 16 };
+
+enum thread_scope { thread_scope_thread, thread_scope_simdgroup, thread_scope_threadgroup, thread_scope_device };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr auto operator|(const mem_flags left, const mem_flags right) -> mem_flags { return mem_flags(int(left) | int(right)); }
+
+// --- [BARRIERS]
+
+[[gnu::always_inline]] inline auto threadgroup_barrier(const mem_flags, const auto...) -> void { emulation_lane_current() != nullptr ? emulation_lanes_wait(emulation_scope_threadgroup) : void(); }
+
+[[gnu::always_inline]] inline auto simdgroup_barrier(const mem_flags, const auto...) -> void { emulation_lane_current() != nullptr ? emulation_lanes_wait(emulation_scope_simdgroup) : void(); }
+
+namespace emulation {
+
+// --- [MEMORY]
+
+template <typename T, typename Key>
+inline const char group_memory_key = 0;
+
+template <typename T, typename Key>
+auto group_memory() -> T& {
+    static thread_local T alone;
+    return emulation_lane_current() != nullptr ? *static_cast<T*>(emulation_group_memory(&group_memory_key<T, Key>, sizeof(T))) : alone;
+}
+
+}
+}

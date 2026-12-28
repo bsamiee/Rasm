@@ -2,6 +2,8 @@
 
 #include <metal_stdlib>
 
+#include "groups.h"
+
 namespace metal {
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -14,7 +16,7 @@ struct Bound_thread {
     const graphics::emulation::Bindings* held = nullptr;
     vec<uint, 3> position;
 
-    auto address(const Slots kind, const std::size_t slot) const -> void* { return kind == Slots::buffers ? held->buffers[slot] : held->memory[slot]; }
+    auto address(const Slots kind, const std::size_t slot) const -> void* { return kind == Slots::buffers ? held->buffers[slot] : emulation_group_memory(&held->memory[slot], held->memory[slot]); }
 };
 
 inline thread_local constinit Bound_thread bound{};
@@ -173,22 +175,30 @@ inline auto thread_index_in_threadgroup() -> vec<uint, 3> {
     return {(at.z * size.y + at.y) * size.x + at.x, 0U, 0U};
 }
 
-inline auto thread_index_in_simdgroup() -> vec<uint, 3> { return vec<uint, 3>(0U); }
+inline auto thread_index_in_simdgroup() -> vec<uint, 3> { return vec<uint, 3>(emulation_lane_current()->lane); }
 
-inline auto threads_per_simdgroup() -> vec<uint, 3> { return vec<uint, 3>(1U); }
+inline auto threads_per_simdgroup() -> vec<uint, 3> { return vec<uint, 3>(emulation_lane_current()->lanes); }
 
-inline auto thread_execution_width() -> vec<uint, 3> { return vec<uint, 3>(1U); }
+inline auto thread_execution_width() -> vec<uint, 3> { return vec<uint, 3>(bound.held->lanes); }
 
-inline auto simdgroup_index_in_threadgroup() -> vec<uint, 3> { return thread_index_in_threadgroup(); }
-
-inline auto simdgroups_per_threadgroup() -> vec<uint, 3> {
-    const vec<uint, 3> size = threads_per_threadgroup();
-    return {size.x * size.y * size.z, 0U, 0U};
+inline auto dispatch_simdgroups_per_threadgroup() -> vec<uint, 3> {
+    const vec<uint, 3> size = dispatch_threads_per_threadgroup();
+    return vec<uint, 3>((size.x * size.y * size.z + bound.held->lanes - 1U) / bound.held->lanes);
 }
+
+inline auto simdgroup_index_in_threadgroup() -> vec<uint, 3> { return vec<uint, 3>(emulation_lane_current()->simdgroup); }
+
+inline auto simdgroups_per_threadgroup() -> vec<uint, 3> { return vec<uint, 3>(emulation_lane_current()->simdgroups); }
+
+inline auto thread_index_in_quadgroup() -> vec<uint, 3> { return vec<uint, 3>(emulation_lane_current()->lane % 4U); }
+
+inline auto quadgroup_index_in_simdgroup() -> vec<uint, 3> { return vec<uint, 3>(emulation_lane_current()->lane / 4U); }
+
+inline auto quadgroup_index_in_threadgroup() -> vec<uint, 3> { return vec<uint, 3>(emulation_lane_current()->index / 4U); }
 
 // --- [KERNELS]
 
-template <auto Call, Host_name Name, uint Width = 0U, uint Height = 1U, uint Depth = 1U>
+template <auto Call, Host_name Name, bool Grouped, uint Width = 0U, uint Height = 1U, uint Depth = 1U>
 struct Registered_kernel {
     static auto run(const graphics::emulation::Bindings& bindings, const graphics::emulation::Threads& threads) -> void {
         vec<uint, 3>* position = nullptr;
@@ -212,7 +222,7 @@ struct Registered_kernel {
         }
     }
 
-    static inline const graphics::emulation::Registration row{Name.text, {Width, Height, Depth}, run};
+    static inline const graphics::emulation::Registration row{Name.text, Grouped, {Width, Height, Depth}, run};
 };
 
 }

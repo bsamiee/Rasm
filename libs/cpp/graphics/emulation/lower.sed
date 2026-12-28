@@ -3,10 +3,11 @@ s/\r$//
 /;$/!{
     /\[\[[^]]*kernel[^]]*\]\]/{
         :signature
-        /\)( -> void)? \{/!{
+        /\)( -> void)? \{|\);/!{
             N
             b signature
         }
+        /\{/!b declared
         s/(\[\[[a-z_]+\([^][]*\)), function_constant\([^][]*\)\]\]/\1]]/g
         s/(\*( const)? [A-Za-z_][A-Za-z0-9_]*) \[\[buffer\(([^][]*)\)\]\]/\1 = metal::Bound_pointer<\3>{}/g
         s/(& [A-Za-z_][A-Za-z0-9_]*) \[\[buffer\(([^][]*)\)\]\]/\1 = metal::Bound_record<\2>{}/g
@@ -14,10 +15,11 @@ s/\r$//
         s/(\*( const)? [A-Za-z_][A-Za-z0-9_]*) \[\[threadgroup_space\(([^][]*)\)\]\]/\1 = metal::Bound_pointer<\3, metal::Slots::memory>{}/g
         s/(& [A-Za-z_][A-Za-z0-9_]*) \[\[threadgroup_space\(([^][]*)\)\]\]/\1 = metal::Bound_record<\2, metal::Slots::memory>{}/g
         s/ \[\[texture\(([^][]*)\)\]\]/ = metal::Bound_texture<\1>{}/g
-        s/ \[\[(thread_position_in_grid|threads_per_grid|threadgroup_position_in_grid|threadgroups_per_grid|thread_position_in_threadgroup|thread_index_in_threadgroup|threads_per_threadgroup|dispatch_threads_per_threadgroup|thread_index_in_simdgroup|threads_per_simdgroup|thread_execution_width|simdgroup_index_in_threadgroup|simdgroups_per_threadgroup)\]\]/ = metal::Bound_index<metal::\1>{}/g
+        s/ \[\[(thread_position_in_grid|threads_per_grid|threadgroup_position_in_grid|threadgroups_per_grid|thread_position_in_threadgroup|thread_index_in_threadgroup|threads_per_threadgroup|dispatch_threads_per_threadgroup|thread_index_in_simdgroup|threads_per_simdgroup|thread_execution_width|simdgroup_index_in_threadgroup|simdgroups_per_threadgroup|dispatch_simdgroups_per_threadgroup|thread_index_in_quadgroup|quadgroup_index_in_simdgroup|quadgroup_index_in_threadgroup)\]\]/ = metal::Bound_index<metal::\1>{}/g
         s/([(,][[:space:]]*(const )?[A-Za-z_][A-Za-z0-9_:]* [A-Za-z_][A-Za-z0-9_]*)([,)])/\1 = {}\3/g
     }
 }
+:declared
 /^ +[^()]*\[\[(texture|buffer)\([^][]*\)\]\];$/{
     s/, function_constant\([^][]*\)\]\];$/]];/
     s/ \[\[texture\(([^][]*)\)\]\];$/ = metal::Bound_texture<\1>{};/
@@ -28,6 +30,7 @@ s/^( *template) \[\[(kernel, )?host_name\(("[^"]*"( "[^"]*")*)\)(, kernel)?\]\](
 s/^( *template) \[\[[^]]*\]\] \[\[host_name\(("[^"]*"( "[^"]*")*)\)\]\]/\1 __attribute__((annotate("host_name=" \2)))/
 s/\b(0x[0-9a-fA-F.]+p[+-]?[0-9]+|([0-9]+\.[0-9]*|\.[0-9]+)(e[+-]?[0-9]+)?|[0-9]+e[+-]?[0-9]+)[hH]\b/\1_H/g
 s/\[\[threadgroup_space\([^)]*\)\]\]//g
+s/^( +)threadgroup_space ([^&*()=;]+) ([A-Za-z_][A-Za-z0-9_]*)((\[[^]]*\])*);$/\1\2 (\&\3)\4 = metal::emulation::group_memory<\2\4, decltype([] {})>();/
 s/\bthreadgroup_space\b//g
 s/((static |inline |constexpr )*)auto (([A-Za-z_][A-Za-z0-9_]*::)+)(operator *(\(\)|[^ (]+)|[A-Za-z_][A-Za-z0-9_]*)\(([^()]*)\) const constant_space/template <typename> \1auto \3\5(\7) const/g
 s/((static |inline |constexpr )*)auto (operator *(\(\)|[^ (]+)|[A-Za-z_][A-Za-z0-9_]*)\(([^()]*)\) const constant_space/template <typename = void> \1auto \3(\5) const/g
