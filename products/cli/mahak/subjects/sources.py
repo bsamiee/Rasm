@@ -129,7 +129,7 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
         """The files, how far the width of each can be trusted, and the views they show."""
         files, settings = grouped((path, frame) for frame, path in self.frames), self.provenance.settings
         (first, *rest), held = files, tuple(shown for shown, *_ in files.values())
-        filmed = first.suffix.lower() in Clip.suffixes
+        filmed = Clip.plays(first)
         kind = "clip" if filmed and self.provenance.route is Route.PICTURE else self.provenance.route
         scanned = f" ({settings['resolution']} if a scanner wrote it)" if "resolution" in settings else ""
         views = ", ".join(dict.fromkeys("/".join(frame.names) for frame in held if frame.names))

@@ -212,7 +212,7 @@ def spread(lookup: Lookup, folder: Path, row: Capture, apart: frozenset[Path], /
     matches = (named,) if named.exists() or Path(row.file).is_absolute() else pictures(folder.glob(row.file)) or (named,)
     found = tuple(file for file in matches if file not in apart - {named})
     views, rate = () if lookup.medium is None else lookup.medium.views, row.rate or lookup.rate
-    match numbered(file.stem if file.suffix.lower() not in Clip.suffixes else "" for file in found):
+    match numbered("" if Clip.plays(file) else file.stem for file in found):
         case (first, *_, last) as numbers if rate is not None or (views and all(view.shot.rate for view in views) and last - first == len(numbers) - 1):
             whole = copy.replace(row, rate=rate, specimen=row.specimen.replace("*", found[0].stem))
             return tuple(copy.replace(whole, file=str(file), index=number - first) for file, number in zip(found, numbers, strict=True))
@@ -230,7 +230,7 @@ def read(capture: Capture, folder: Path, cache: Path, /) -> Outcome[tuple[Captur
     """
 
     def shown(file: Path, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:
-        header = clip_of(file) if file.suffix.lower() in Clip.suffixes else Photograph.read(file)
+        header = clip_of(file) if Clip.plays(file) else Photograph.read(file)
         return header.bind(lambda held: framed(held, headed(copy.replace(capture, file=str(file)), held)))
 
     def framed(header: Photograph | Clip, known: Capture, /) -> Outcome[tuple[Capture, tuple[Frame, ...], object]]:

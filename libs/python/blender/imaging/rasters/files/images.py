@@ -5,8 +5,9 @@ import contextlib
 from functools import cache, partial
 import itertools
 import math
-from mmap import mmap
+from mmap import ACCESS_READ, mmap
 import pathlib
+import re
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
 from typing import Final, Self
@@ -46,6 +47,8 @@ PIXEL_TYPES: Final = MappingProxyType({
     numpy.float32: OpenImageIO.FLOAT,
 })
 _LOSSLESS: Final = Storage(compression=Deflate())
+_MARKER: Final = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
+_PICTURE_END: Final = 0xD9
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -562,6 +565,26 @@ def opened[T](path: pathlib.Path, use: Callable[[OpenImageIO.ImageInput], Outcom
 
     source = option.of_optional(OpenImageIO.ImageInput.open(str(path), hints))
     return source.map(held).default_with(lambda: Error(Fault.of(Reason.UNREADABLE, path, OpenImageIO.geterror())))
+
+
+def unbroken(path: pathlib.Path, image: OpenImageIO.ImageInput, /) -> Outcome[OpenImageIO.ImageInput]:
+    """Hands an open picture on once its file is whole. OpenImageIO shows a JPEG cut short in a copy with gray for the rows that are gone, and says nothing.
+
+    Returns:
+        The reader, or `UNREADABLE` fault.
+    """
+    if image.format_name() != "jpeg":
+        return Ok(image)
+    with path.open("rb") as stream, mmap(stream.fileno(), 0, access=ACCESS_READ) as content:
+        return Ok(image) if _PICTURE_END in _markers(content) else Error(Fault.of(Reason.UNREADABLE, path, "It ends before its picture does, so copy it again"))
+
+
+def _markers(content: mmap, /) -> Iterator[int]:
+    """Reads the markers of a JPEG in turn, each past the segment of the one before, which holds any thumbnail with an end of its own."""
+    place = 2
+    while (marker := _MARKER.search(content, place)) is not None:
+        yield content[marker.end() - 1]
+        place = marker.end() + int.from_bytes(content[marker.end() : marker.end() + 2])
 
 
 # --- [WRITING]
