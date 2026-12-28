@@ -30,7 +30,7 @@ from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, combined, completed, converted_value, Fault, keyed, Outcome, Reason
 from rasm.records.files import atomic_write, RecordFile
 from rasm.records.hashes import file_hash
-from rasm.solvers.simulations import SolverLibrary
+from rasm.solvers.library import SolverLibrary
 from rasm.visual_effects.library import EffectLibrary
 from rasm.visual_effects.scenes import changed, Layer, Playback, Scene, SolverField
 
@@ -109,7 +109,7 @@ def run_of(libraries: Libraries, shoot: Shoot, take: Take, folder: Path, piece: 
     def read(scene: dict[str, object], solvers: dict[str, object], clips: tuple[tuple[Layer, ...], ...], solving: SolverLibrary | None, /) -> Outcome[Run]:
         document = {"history": 0, **scene, "solvers": solvers, "layers": tuple(chain.from_iterable(clips)), "size": take.size, "rate": take.rate * take.slowdown}
         endings = tuple(shown(stem, camera, key, layers[-1]) for (stem, (camera, key, _)), layers in zip(stems.items(), clips, strict=True))
-        made = Scene.read(document, libraries.effects.catalog, None if solving is None else solving.records, folder=folder)
+        made = Scene.read(document, libraries.effects.catalog, None if solving is None else solving.native.records, folder=folder)
         return made.map(lambda scene: Run(scene=scene, solvers=solving, grounds=grounds, clips=endings))
 
     def played(scene: dict[str, object], /) -> Outcome[Run]:
@@ -248,7 +248,7 @@ def taken(libraries: Libraries, source: Path, shoot: Shoot, named: str, take: Ta
             return combined(identity, pieces).bind(lambda identity, pieces: ledger.write(msgspec.structs.replace(told(identity, digest, runs[0]), captures=tuple(chain.from_iterable(pieces)))))
 
         used = filter(None, (libraries.effects, runs[0].solvers))
-        identity = accumulated(library.identity for library in used).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
+        identity = accumulated(library.native.identity for library in used).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
         return atomic_write(folder, whole).map(lambda path: Clips(subject=shoot.name, take=named, manifest=path / MANIFEST, clips=sum(len(run.clips) for run in runs), pictures=take.count))
 
     runs = (
