@@ -8,7 +8,41 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Planar;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class PlanarBoundaryTests {
+public sealed class PlanarFigureTests {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AnOpenRingIdentifiesWhetherTheBoundaryOrAHoleNeedsToBeClosed(bool hole) {
+        using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, new Interval(0, 6), new Interval(0, 5)).ToPolyline());
+        using PolylineCurve closedHole = new(new Rectangle3d(Plane.WorldXY, new Interval(1, 2), new Interval(1, 2)).ToPolyline());
+        using LineCurve open = new(new Point3d(3, 1, 0), new Point3d(4, 2, 0));
+        Fault<RhinoReason> fault = Expect.FailedReason(
+            PlanarRegion.Validated(hole ? boundary : open, hole ? [closedHole, open] : []), RhinoReason.Invalid);
+        Assert.Equal(hole ? nameof(PlanarRegion.Holes) : nameof(PlanarRegion.Boundary), fault.Subject);
+        Assert.Equal(hole ? Some(1) : Option<int>.None, fault.Index);
+    }
+
+    [Theory]
+    [InlineData(-1d)]
+    [InlineData(-0.5d)]
+    [InlineData(0.5d)]
+    [InlineData(1d)]
+    public async Task APointWithinThePlaneToleranceProjectsOntoThePlane(double factor) {
+        PlanarFigure input = new(Plane.WorldYZ) { Points = [new(factor * ModelGrid.Model.Absolute, 7, -3)] };
+        PlanarEnclosure enclosure = await RhinoHost.RunAsync(input.EnclosingRectangle(ModelGrid.Model));
+        Assert.Equal(new Point3d(0, 7, -3), Assert.IsType<Point3d>(enclosure.Value));
+    }
+
+    [Theory]
+    [InlineData(-1d)]
+    [InlineData(1d)]
+    public async Task APointBeyondThePlaneToleranceIdentifiesItsInput(double sign) {
+        double offset = sign * double.BitIncrement(ModelGrid.Model.Absolute);
+        PlanarFigure input = new(Plane.WorldYZ) { Points = [Point3d.Origin, new(offset, 7, -3)] };
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(input.EnclosingRectangle(ModelGrid.Model), RhinoReason.OutOfRange);
+        Assert.Equal(Some(1), fault.Index);
+        Assert.Equal(offset, fault.Subject);
+    }
 
     // --- [FITTED_SHAPES]
 
@@ -18,7 +52,7 @@ public sealed class PlanarBoundaryTests {
             double longSide = length + shortSide;
             Point3d[] corners = [plane.PointAt(-3, 2), plane.PointAt(longSide - 3, 2), plane.PointAt(longSide - 3, shortSide + 2), plane.PointAt(-3, shortSide + 2)];
             PlanarFigure input = new(plane) { Points = [corners[2], corners[0], plane.PointAt(longSide / 2d - 3d, shortSide / 2d + 2d), corners[3], corners[1]] };
-            (Line diameter, Line _, PlanarEnclosure enclosure) = await RhinoHost.RunAsync(PlanarEnclosure.LeastWidth(ModelGrid.Model, input));
+            (Line diameter, Line _, PlanarEnclosure enclosure) = await RhinoHost.RunAsync(input.LeastWidth(ModelGrid.Model));
             Rectangle3d bounds = Assert.IsType<Rectangle3d>(enclosure.Value);
             Assert.Equal(longSide * shortSide, bounds.Area, 2d * (longSide + shortSide) * ModelGrid.Model.Absolute);
             Assert.Equal(shortSide, diameter.Length, ModelGrid.Model.Absolute);
@@ -31,7 +65,7 @@ public sealed class PlanarBoundaryTests {
         Point3d start = plane.PointAt(-2, 4);
         Point3d end = plane.PointAt(9, 4);
         PlanarFigure input = new(plane) { Points = [plane.PointAt(0, 4), end, start, plane.PointAt(3, 4)] };
-        Line line = Assert.IsType<Line>((await RhinoHost.RunAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input))).Value);
+        Line line = Assert.IsType<Line>((await RhinoHost.RunAsync(input.EnclosingRectangle(ModelGrid.Model))).Value);
         Assert.Equal(11d, line.Length, ModelGrid.Model.Absolute);
         Assert.Contains(start, new[] { line.From, line.To });
         Assert.Contains(end, new[] { line.From, line.To });
@@ -44,7 +78,7 @@ public sealed class PlanarBoundaryTests {
             Point3d east = plane.PointAt(width, 0);
             Point3d north = plane.PointAt(0, height);
             PlanarFigure scan = new(plane) { Points = [plane.PointAt(width / 4d, height / 3d), east, origin, north] };
-            Triangle3d triangle = Assert.IsType<Triangle3d>((await RhinoHost.RunAsync(PlanarEnclosure.LeastTriangle(ModelGrid.Model, scan))).Value);
+            Triangle3d triangle = Assert.IsType<Triangle3d>((await RhinoHost.RunAsync(scan.EnclosingTriangle(ModelGrid.Model))).Value);
             Assert.Equal((double)width * height / 2d, triangle.Area, 2d * (width + height) * ModelGrid.Model.Absolute);
             Assert.All(Seq(origin, east, north), point => Assert.Contains(Seq(triangle.A, triangle.B, triangle.C),
                 vertex => vertex.DistanceTo(point) <= ModelGrid.Model.Absolute));
@@ -57,7 +91,7 @@ public sealed class PlanarBoundaryTests {
         using PolylineCurve shell = Square(5d);
         using PolylineCurve hole = Square(1d);
         PlanarRegion region = PlanarRegion.Validated(shell, [hole]).ThrowIfFail();
-        (Circle circle, Seq<Point3d> touching) = await RhinoHost.RunAsync(new FittedCircle.Inscribed().Run(ModelGrid.Model, new PlanarFigure(plane) { Regions = [region] }));
+        (Circle circle, Seq<Point3d> touching) = await RhinoHost.RunAsync(new PlanarFigure(plane) { Regions = [region] }.InscribedCircle(ModelGrid.Model));
         Point3d radiusPoint = Assert.Single(touching);
         double radius = 4d * Math.Sqrt(2d) / (1d + Math.Sqrt(2d));
         Assert.Equal(radius, circle.Radius, 2d * ModelGrid.Model.Absolute);

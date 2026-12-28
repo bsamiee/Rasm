@@ -81,7 +81,7 @@ public sealed class MorphTests {
             .Select(static i => new Point3d(10d * double.CosPi(i / 8d), 10d * double.SinPi(i / 8d), i / 2d)), degree: 3);
         Assert.NotNull(target);
         target.Domain = new Interval(20d, 77d);
-        Morph morph = new Morph.Along(new Rail(source), new Rail(target) { Alignment = new Alignment.Roadlike(Vector3d.ZAxis) }, new Spacing.Count(9));
+        Morph morph = new Morph.Along(source, new Rail.Roadlike(target, Vector3d.ZAxis), new Spacing.Count(9));
         Seq<Point3d> moved = await RhinoHost.RunAsync(morph.Points(ModelGrid.Model, toSeq(Enumerable.Range(0, 601)).Map(static step => new Point3d(step / 10d, 2d, 1d))));
         Assert.Equal(601, moved.Count);
         Assert.All(moved, (point, index) => {

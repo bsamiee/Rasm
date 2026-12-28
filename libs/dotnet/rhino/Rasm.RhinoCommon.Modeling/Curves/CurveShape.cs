@@ -107,7 +107,7 @@ public readonly union CurveShape(
                 () => NurbsCurve.CreateFromArc(new Arc(new Circle(ellipse.Plane, 1d), angles))),
             Parabola { Focus: var focus, Start: var start, End: var end } => Moved(place, () => NurbsCurve.CreateParabolaFromFocus(focus, start, end)),
             Hyperbola hyperbola => IO.lift(hyperbola.Spline).Bind(spline => Drawn(conditions, spline, place)),
-            ArcChain { Arcs: var arcs } => Placed(place, CurveChain.Appended(arcs.Map(static arc => Calls.Of<Curve>(() => new ArcCurve(Turned(arc)))))),
+            ArcChain { Arcs: var arcs } => Placed(place, CurveCombination.Appended(arcs.Map(static arc => Calls.Of<Curve>(() => new ArcCurve(Turned(arc)))))),
             ParametricCurve curve => Drawn(conditions, curve, place),
             null => IO.fail<Curve>(Fault.Of(RhinoReason.Missing, nameof(CurveShape))),
         };
@@ -116,7 +116,7 @@ public readonly union CurveShape(
         => curve switch {
             ParametricCurve.Spline { Net: var net } => Moved(place, () => Lowered(net)),
             ParametricCurve.Transformed { Curve: var inner, Map: var map } => IO.lift(map.ToTransform()).Bind(moved => Drawn(conditions, inner, place * moved)),
-            ParametricCurve.Joined { Pieces: var pieces } => CurveChain.Appended(pieces.Map(piece => Drawn(conditions, piece, place))).Map(whole => Spanned(whole, curve.Domain)),
+            ParametricCurve.Joined { Pieces: var pieces } => CurveCombination.Appended(pieces.Map(piece => Drawn(conditions, piece, place))).Map(whole => Spanned(whole, curve.Domain)),
             ParametricCurve.Trimmed { Curve: var whole, Reversed: var reversed } => Scopes.Acquired(Drawn(conditions, whole, place)).Bind(drawn =>
                 Scopes.Transfer(Calls.Of(() => drawn.Trim(curve.Domain.ToInterval())), piece =>
                     when(reversed, Calls.Accepted(piece.Reverse)).As().Map(_ => Spanned(piece, curve.Domain)))).Bracket(),

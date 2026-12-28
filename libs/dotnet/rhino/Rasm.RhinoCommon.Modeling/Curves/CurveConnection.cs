@@ -11,9 +11,11 @@ public sealed record CurvePick(Curve Curve, CurveAddress At) {
     public bool Reversed { get; init; }
 }
 
-public enum CornerTrim { Joined, Trimmed, Kept }
-
 public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Second), Shapes<Curve>> {
+    public static CurveConnection Meet { get; } = new Plain();
+
+    private sealed record Plain : CurveConnection;
+
     private sealed record Side(Curve Curve, double Parameter, CurveEnd End) {
         internal Point3d Point => Curve.PointAt(Parameter);
 
@@ -42,13 +44,17 @@ public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Se
     }
 
     public sealed record Fillet(double Radius) : CurveConnection {
-        public CornerTrim Trim { get; init; } = CornerTrim.Trimmed;
+        public bool Join { get; init; }
+
+        public bool Trim { get; init; } = true;
 
         public bool ArcExtension { get; init; } = true;
     }
 
     public sealed record Chamfer(double First, double Second) : CurveConnection {
-        public CornerTrim Trim { get; init; } = CornerTrim.Trimmed;
+        public bool Join { get; init; }
+
+        public bool Trim { get; init; } = true;
     }
 
     public sealed record Arcs : CurveConnection {
@@ -56,8 +62,6 @@ public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Se
     }
 
     public sealed record ArcLineArc(double Radius) : CurveConnection;
-
-    public sealed record Meet : CurveConnection;
 
     public sealed record TangentCircle : CurveConnection {
         public Option<CurvePick> Third { get; init; }
@@ -86,13 +90,13 @@ public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Se
                     first.Curve, first.Parameter, first.End is CurveEnd.Start, leaving, second.Curve, second.Parameter, second.End is CurveEnd.End, arriving)])),
             Match { Continuity: var continuity, OtherEnd: var preserve, Average: var average } => Calls.Many(() => Curve.CreateMatchCurve(
                 first.Curve, first.End is CurveEnd.Start, continuity, second.Curve, second.End is CurveEnd.End, preserve, average)),
-            Fillet { Radius: var radius, Trim: var trim, ArcExtension: var extension } => Rounded(tolerances, first, second, radius, trim, extension),
+            Fillet { Radius: var radius, Join: var joined, Trim: var trim, ArcExtension: var extension } => Rounded(tolerances, first, second, radius, joined, trim, extension),
             Chamfer chamfer when chamfer.First is not (> 0d and < double.PositiveInfinity) || chamfer.Second is not (> 0d and < double.PositiveInfinity) =>
                 IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.OutOfRange, chamfer)),
-            Chamfer { First: var before, Second: var after, Trim: var trim } => Beveled(conditions, first, second, before, after, trim),
+            Chamfer chamfer => Beveled(conditions, first, second, chamfer),
             Arcs { LengthRatio: var ratio } => Bridged(first.Outward, second.Outward, ratio, Curve.CreateArcBlend),
             ArcLineArc { Radius: var radius } => Bridged(first.Outward, second.Outward, radius, Curve.CreateArcLineArcBlend),
-            Meet =>
+            Plain =>
                 (from ending in Scopes.Acquired(Calls.Of(first.Curve.DuplicateCurve))
                  from starting in Scopes.Acquired(Calls.Of(second.Curve.DuplicateCurve))
                  from met in Calls.Accepted(() => Curve.MakeEndsMeet(ending, first.End is CurveEnd.Start, starting, second.End is CurveEnd.Start))
@@ -107,11 +111,11 @@ public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Se
         };
     }
 
-    private static IO<Seq<Curve>> Rounded(Tolerances tolerances, Side first, Side second, double radius, CornerTrim trim = CornerTrim.Trimmed, bool extension = true)
+    private static IO<Seq<Curve>> Rounded(Tolerances tolerances, Side first, Side second, double radius, bool joined = false, bool trim = true, bool extension = true)
         => Calls.Many(() => Curve.CreateFilletCurves(first.Curve, first.Point, second.Curve, second.Point,
-            radius, trim is CornerTrim.Joined, trim is not CornerTrim.Kept, extension, tolerances.Absolute, tolerances.Angle));
+            radius, joined, trim || joined, extension, tolerances.Absolute, tolerances.Angle));
 
-    private static IO<Seq<Curve>> Beveled(Conditions conditions, Side first, Side second, double before, double after, CornerTrim trim) {
+    private static IO<Seq<Curve>> Beveled(Conditions conditions, Side first, Side second, Chamfer chamfer) {
         return (from sharp in Scopes.Acquired(Rounded(conditions.Tolerances, first, second, radius: 0d))
                 from pair in sharp switch {
                     [var ending, var starting] => IO.pure((Ending: ending, Starting: starting)),
@@ -121,14 +125,14 @@ public closed record CurveConnection : IOperation<(CurvePick First, CurvePick Se
                               from right in Seq(CurveEnd.Start, CurveEnd.End)
                               select (Ending: left, Starting: right))
                     .MinBy(row => Tip(pair.Ending, row.Ending).DistanceTo(Tip(pair.Starting, row.Starting)))
-                from ending in Scopes.Acquired(Calls.Of(() => pair.Ending.Trim(corner.Ending, before)))
-                from starting in Scopes.Acquired(Calls.Of(() => pair.Starting.Trim(corner.Starting, after)))
+                from ending in Scopes.Acquired(Calls.Of(() => pair.Ending.Trim(corner.Ending, chamfer.First)))
+                from starting in Scopes.Acquired(Calls.Of(() => pair.Starting.Trim(corner.Starting, chamfer.Second)))
                 let bevel = Calls.Of<Curve>(() => new LineCurve(Tip(ending, corner.Ending), Tip(starting, corner.Starting)))
-                from made in trim switch {
-                    CornerTrim.Joined => new CurveChain { From = Tip(ending, corner.Ending is CurveEnd.Start ? CurveEnd.End : CurveEnd.Start) }
-                        .Run(conditions, [ending, starting]).Map(static only => Seq(only)),
-                    CornerTrim.Trimmed => Scopes.Transfer(Seq(Calls.Of(ending.DuplicateCurve), bevel, Calls.Of(starting.DuplicateCurve))),
-                    CornerTrim.Kept => bevel.Map(static only => Seq(only)),
+                from made in chamfer switch {
+                    { Join: true } => new CurveCombination.Chained { From = Tip(ending, corner.Ending is CurveEnd.Start ? CurveEnd.End : CurveEnd.Start) }
+                        .Single(conditions, [ending, starting]).Map(static only => Seq(only)),
+                    { Trim: true } => Scopes.Transfer(Seq(Calls.Of(ending.DuplicateCurve), bevel, Calls.Of(starting.DuplicateCurve))),
+                    _ => bevel.Map(static only => Seq(only)),
                 }
                 select made).Bracket();
 

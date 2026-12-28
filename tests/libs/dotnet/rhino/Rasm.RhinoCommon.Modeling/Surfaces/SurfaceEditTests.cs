@@ -32,7 +32,7 @@ public sealed class SurfaceEditTests {
             double parameter = alongU ? fraction : 20d + 2d * fraction;
 
             using Surface result = await RhinoHost.RunAsync(
-                new SurfaceEdit.Knots(direction, new KnotChange.Remove(parameter)).Run(ModelGrid.Model, surface));
+                new SurfaceEdit.Knots(direction, new KnotChange.RemoveNearest(parameter)).Run(ModelGrid.Model, surface));
 
             NurbsSurface edited = Assert.IsType<NurbsSurface>(result);
             Assert.Equal(alongU ? [0d, 2d, 3d] : [0d, 1d, 2d, 3d], edited.KnotsU);
@@ -49,7 +49,7 @@ public sealed class SurfaceEditTests {
         double outside = surface.Domain(0).T1 + 1d;
 
         _ = await Expect.FailReasonAsync(
-            new SurfaceEdit.Knots(SurfaceDirection.U, new KnotChange.Remove(outside)).Run(ModelGrid.Model, surface),
+            new SurfaceEdit.Knots(SurfaceDirection.U, new KnotChange.RemoveNearest(outside)).Run(ModelGrid.Model, surface),
             RhinoReason.OutOfRange);
     }
 

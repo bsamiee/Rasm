@@ -55,7 +55,7 @@ public sealed class SectionTests {
         Fin<SectionShapes> result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddBrep(sheet))
             let owner = Assert.IsType<Brep>(doc.Objects.FindGeometry(id))
-            let rail = new Rail(path) { Alignment = new Alignment.Surface(owner.Trims[0]) }
+            let rail = new Rail.Surface(path, owner.Trims[0])
             let section = new Section(new FrameArray.Along(rail, spacing))
             from started in Session.Detached(section.Run(ModelGrid.Model, [new DrawingSubject(sheet)]))
             from finished in IO.liftAsync(() => started)

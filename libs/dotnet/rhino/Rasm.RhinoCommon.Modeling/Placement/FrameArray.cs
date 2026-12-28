@@ -56,7 +56,7 @@ public closed record FrameArray {
                 select stations,
             Along { Rail: var rail, Spacing: var spacing } =>
                 from at in spacing.Coordinates(tolerances, rail.Path, CurveMeasure.NormalizedLength)
-                from frames in rail.Alignment.Frames(rail.Path, at.Map(static row => row.Parameter))
+                from frames in rail.Frames(at.Map(static row => row.Parameter))
                 from stations in Indexed(frames, at)
                 select stations,
             OnSurface { Surface: var surface, At: var at } => Calls.Each(at, (uv, index) => surface.Within(uv, index)
