@@ -166,7 +166,7 @@ internal static class QueueSession {
         Option<string> savedAt = job.Bind(static held => held.FinishedAt).Map(at => Wording.Write(LocalText.Culture,
             job.Exists(static held => held.Job.Failure.IsSome) ? "Results.SecondTry" : "Run.RowSaved", ("clock", ViewRows.Clock(at))));
         string PrintDetails() {
-            string size = ViewRows.SizeOf(entry.Size, workspace.Picture.Prints.Find(entry.Id).Map(static kept => kept.Camera));
+            string size = ViewSettings.Named(entry.Size, workspace.Picture.Prints.Find(entry.Id).Map(static kept => kept.Camera));
             return savedAt.Map(time => Wording.Write(LocalText.Culture, "Results.PrintDetails", ("size", size), ("clock", time))).IfNone(size);
         }
 

@@ -740,6 +740,7 @@
     "Notice.Queue.Short": "{owner} finished with skipped views",
     "Notice.Queue.Stopped": "{owner} render queue stopped",
     "Notice.Queue.Failed": "{owner} render queue failed",
+    "Notice.Queue.TakenOver": "Another Mac took over {view}",
     "Run.Retries": "Retry after {clock} · {reason}",
     "Run.RetryAfter": "Second try, after {reason}",
     "Run.Starts": "Scheduled for {clock} · Priority {priority}",
