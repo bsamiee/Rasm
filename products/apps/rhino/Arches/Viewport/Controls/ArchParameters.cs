@@ -10,9 +10,11 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
-using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Interaction;
+using Rhino;
 
 namespace Arches.Viewport.Controls;
 
@@ -93,8 +95,8 @@ internal static class ArchParameters {
     private static Property<ArchState, T> Beside<T>(Property<ArchState, T> value, double still) where T : notnull
         => value with { Key = still is 0d ? value.Key : new Key.Ordinal((uint)(2d * still)).Under(value.Key) };
 
-    private static Seq<Detent> Shared(ArchState state, string word, Func<Arch, double> at)
-        => state.Beside.Map(other => new Detent(at(other.Bay), $"{other.Bay.Shape.Type.Title} {word}") { Of = other.Id })
+    private static Seq<Detent> Shared(ArchState state, string part, Func<Arch, double> at)
+        => state.Beside.Map(other => new Detent(at(other.Bay), LocalText.Of(part, ArchState.Titled(other.Bay.Shape)).Local) { Of = other.Id })
             .Filter(static mark => mark.At > 0d).Strict();
 
     // --- [SHAPE]
@@ -103,7 +105,7 @@ internal static class ArchParameters {
         internal Scale ToScale() {
             return Scale.Length.Within(At(range.Low, range.Below), At(range.High, range.Above)) with {
                 Signed = true,
-                Detents = toSeq(range.Proportions.DistinctBy(static name => name.Rise)).Map(static name => new Detent(name.Rise, name.Title)).Strict(),
+                Detents = toSeq(range.Proportions.DistinctBy(static name => name.Rise)).Map(static name => new Detent(name.Rise, ArchState.Called(name))).Strict(),
             };
 
             static Limit At(double rise, Option<MasonryReason> refusal) => refusal.Map(reason => Limit.Of(rise, reason)).IfNone(rise);
@@ -121,7 +123,7 @@ internal static class ArchParameters {
         return rises with {
             High = double.IsPositiveInfinity(rises.High) && state.Arch.Shape.Profile.Foiled ? s_maximumDistance : rises.High,
             Detents = rises.Detents + (state.Arch.Plumb && !state.Type.HasSkewback && !state.Arch.Shape.Profile.Foiled
-                ? Shared(state, "crown", other => other.Plumb ? (other.Top - state.Arch.Facing.Origin) * state.Arch.Up : 0d)
+                ? Shared(state, "Crown of {0}", other => other.Plumb ? (other.Top - state.Arch.Facing.Origin) * state.Arch.Up : 0d)
                 : []),
         };
     }
@@ -184,7 +186,7 @@ internal static class ArchParameters {
         };
 
     public static Property<ArchState, string> Name { get; } = new(new Key.Named(nameof(Name)), nameof(Name), static state => state.Title) {
-        Help = "Any name an arch goes by, in Persian or Latin letters. It sets the profile and the rise",
+        Help = "Any name an arch goes by, in Persian or Latin letters. It sets the shape and the rise",
         Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "panj-o-haft tond" }),
         Write = Some<Func<ArchState, string, Fin<ArchState>>>(static (state, text) => string.Equals(text, state.Title, StringComparison.Ordinal) ? state
             : ArchShape.Of(text).Bind(named => state.Shaped(state.Arch.Shape.Taking(named.Type, double.CopySign(named.Rise, state.Rise))))),
@@ -211,7 +213,7 @@ internal static class ArchParameters {
             Property.Of(static (ArchState state) => state.Span, (state, span) => state.Spanned(still, (held, foot) => held.Reaching(span, foot))),
             state => state.Arch.Row.Rail.IsSome ? OnCurve(state.Span)
                 : Scale.Length.Within(Limit.Of(Narrowest * state.Metre, ArchReason.SpanClosed), still is 0.5 ? s_maximumDistance : double.PositiveInfinity) with {
-                    Detents = Shared(state, "span", static other => other.Length),
+                    Detents = Shared(state, "Span of {0}", static other => other.Length),
                 })), still);
 
     private static Property<ArchState, double> Headed(double still)
@@ -229,10 +231,14 @@ internal static class ArchParameters {
         [(Span, Heading), (BothFeet, Headed(0.5)), (Spanned(1d), Headed(1d))];
 
     public static Property<ArchState, double> Stilt { get; } = Length(
-        Property.Of(static (ArchState state) => state.Arch.Stilt, static (state, stilt) => state.Fitted(state.Arch with { Stilt = stilt })),
-        static state => Scale.Length.Above(Limit.Of(0d, ArchReason.SpringingSunk)) with {
+        Property.Of(static (ArchState state) => state.Arch.Stilt, static (state, stilt) => state.Fitted(state.Arch with { Stilt = stilt })) with {
+            Key = new Key.Named("SideHeight"),
+            Name = "Side height",
+            Help = "Height of the straight sides, from the floor to the feet of the arch",
+        },
+        static state => Scale.Length.Above(Limit.Of(0d, ArchReason.FeetSunk)) with {
             Detents = new Detent(0d, "On the floor")
-                .Cons(Shared(state, "springing", other => other.Stilt > 0d ? (other.Facing.Origin - state.Arch.Span.Frame.Origin) * state.Arch.Up : 0d)),
+                .Cons(Shared(state, "Feet of {0}", other => other.Stilt > 0d ? (other.Facing.Origin - state.Arch.Span.Frame.Origin) * state.Arch.Up : 0d)),
         });
 
     public static Property<ArchState, double> Tilt { get; } = Own(Ruled(
@@ -242,15 +248,19 @@ internal static class ArchParameters {
         }));
 
     public static Property<ArchState, int> Bays { get; } = Ruled(
-        Property.Of(static (ArchState state) => state.Bays, static (state, bays) => state.Arch.Rowed(state.Arch.Row with { Bays = bays }).Map(state.With)),
-        static state => Scale.Count.Within(Limit.Of(1d, ArchReason.NoArch), Limit.Of(state.Arch.RowCapacity, ArchReason.TooManyBays)));
+        Property.Of(static (ArchState state) => state.Bays, static (state, bays) => state.Arch.Rowed(state.Arch.Row with { Bays = bays }).Map(state.With)) with {
+            Key = new Key.Named("Arches"),
+            Name = "Arches",
+            Help = "Arches in the row",
+        },
+        static state => Scale.Count.Within(Limit.Of(1d, ArchReason.NoArch), Limit.Of(state.Arch.RowCapacity, ArchReason.TooManyArches)));
 
     public static Property<ArchState, double> Pier { get; } = Length(
         Property.Of(static (ArchState state) => state.Pier, static (state, pier) => state.Arch.Rowed(state.Arch.Row with { Piers = Paced(state.Arch, pier) }).Map(state.With)),
         static state => {
             double least = state.Arch.PierLimit;
             return Scale.Length.Above(least > 0d ? Limit.Of(least, ArchReason.RingsOverlap) : (Limit)0d) with {
-                Detents = [new(least, least > 0d ? "Rings meet" : "Springings meet"), new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
+                Detents = [new(least, least > 0d ? "Rings meet" : "Feet meet"), new(state.Span / 4d, "Quarter of the span"), new(state.Span / 2d, "Half the span")],
             };
         });
 
@@ -268,15 +278,16 @@ internal static class ArchParameters {
         => arch.Row.Piers.IsEmpty ? [pier] : arch.Row.Piers.Map((width, index) => index == arch.PierBay % arch.Row.Piers.Count ? pier : width).Strict();
 
     public static Property<ArchState, string> Piers { get; } = new(new Key.Named(nameof(Piers)), nameof(Piers), static state =>
-        string.Join(',', (state.Arch.Row.Piers.IsEmpty ? [state.Pier] : state.Arch.Row.Piers).Map(static pier => pier.ToString("0.######", CultureInfo.InvariantCulture)))) {
-        Help = "Widths of the piers in order, repeated along the row",
-        Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "0.6,0.6,1.2" }),
-        Write = Some<Func<ArchState, string, Fin<ArchState>>>(static (state, text) =>
-            toSeq(text.Split([',', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                .Traverse(static width => double.TryParse(width, NumberStyles.Float, CultureInfo.InvariantCulture, out double pier)
-                    ? Fin.Succ(pier) : Fault.Of(RhinoReason.Unreadable, width)).As()
-                .Bind(piers => state.Arch.Rowed(state.Arch.Row with { Piers = piers })).Map(state.With)),
+        LocalText.Culture.WithDigits(string.Join(", ", (state.Arch.Row.Piers.IsEmpty ? [state.Pier] : state.Arch.Row.Piers).Map(static pier => pier.ToString("0.######", CultureInfo.InvariantCulture))))) {
+        Help = "Widths of the piers in order, repeated along the row. A number is in the units of the document, any other length names its own",
+        Domain = static _ => new Domain<string>.Text(new TextRules { Placeholder = "0.6, 60cm, 2'6\"" }),
+        Write = Some<Func<ArchState, string, Fin<ArchState>>>(static (state, text) => Widths(state, text, [',', ';', '،', '؛']).BindFail(_ => Widths(state, text, null))
+            .Bind(piers => state.Arch.Rowed(state.Arch.Row with { Piers = piers })).Map(state.With)),
     };
+
+    private static Fin<Seq<double>> Widths(ArchState state, string text, char[]? marks)
+        => toSeq(text.Split(marks, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Traverse(width =>
+            UnitText.ParseNumber(width).RunSafe().BindFail(_ => UnitText.ParseLength(width, LengthUnit.Meters).Map(length => Quantities.As(length, LengthUnit.Meters) / state.Metres).RunSafe())).As();
 
     // --- [STONES]
 
@@ -305,7 +316,7 @@ internal static class ArchParameters {
         Stone(static ring => ring.Depth) with { Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, depth) => state.Arch.Deepened(depth).Bind(state.Fitted)) },
         static state => Scale.Length.Within(Limit.Of(Thinnest(state) + state.Stone.Orders.Map(static order => -order.Kind.Projection).Max(0d), ArchReason.DepthClosed), s_maximumDistance) with {
             Signed = true,
-            Detents = Shared(state, "depth", static other => other.Depth)
+            Detents = Shared(state, "Depth of {0}", static other => other.Depth)
                 + state.Arch.Wall.Map(static wall => new Detent(wall.Depth, "Wall thickness")).ToSeq(),
         });
 

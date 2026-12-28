@@ -9,6 +9,7 @@ using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.UI;
 
 namespace Arches.Placement;
 
@@ -67,10 +68,13 @@ internal sealed record PlacementEdit(object Target, Func<ArchState, (ArchState S
         (ArchState State, Option<PlacementRefusal> Refusal) Fitted(ArchState state) {
             Domain<T> domain = member.Domain(state);
             (T at, Option<Error> refusal) = domain.Nearest(target);
-            string Said(Error cause, QuantityFormat format)
-                => domain.Measure.Bind(scale => scale.Extent(format)).Map(extent => $"{cause.Message} ({extent})").IfNone(cause.Message);
+            string Said(Error cause, QuantityFormat format) {
+                string refused = ArchReason.Said(cause);
+                return domain.Measure.Bind(scale => scale.Extent(format)).Map(extent => $"{refused} ({extent})").IfNone(refused);
+            }
+
             return member.Written(state, at).Match(
-                Succ: fitted => (fitted, refusal.Map(error => new PlacementRefusal(Adjusted: true, format => $"{Said(error, format)}. {member.Said(fitted, format)}"))),
+                Succ: fitted => (fitted, refusal.Map(error => new PlacementRefusal(Adjusted: true, format => LocalText.Of("{0}. {1} is {2}", Said(error, format), LocalText.Of(member.Name).Local, domain.Written(format, at)).Local))),
                 Fail: error => (state, Some(new PlacementRefusal(Adjusted: false, format => Said(error, format)))));
         }
     }
@@ -93,7 +97,7 @@ internal sealed record PlacementSession(ArchShape Shape, RingProportions Ring) {
     public double Metres { get; init; } = 1d;
     public Seq<(Guid Owner, Arch Arch)> Beside { get; init; }
 
-    [Description("from the middle of its span")]
+    [Description("Start from the middle of the span")]
     public bool BothSides { get; init; }
     public ArchPlane Plane { get; init; } = ArchPlane.Facing;
     public bool Flip { get; init; }

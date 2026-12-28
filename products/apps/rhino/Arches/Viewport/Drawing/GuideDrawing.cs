@@ -127,7 +127,7 @@ internal static class GuideDrawing {
 
     internal static string Said(MarkSubject subject)
         => subject switch {
-            MarkSubject.CenterDepth => "Center below the springing",
+            MarkSubject.CenterDepth => "Center below the feet",
             MarkSubject.CenterInside => "Inside",
             MarkSubject.CenterOutside => "Outside",
             MarkSubject.Chain => "Chain",

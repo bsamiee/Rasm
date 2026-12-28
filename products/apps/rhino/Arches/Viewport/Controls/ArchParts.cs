@@ -102,7 +102,7 @@ internal static class ArchParts {
     private static Scalar Fits(WidgetPart grip, Arch arch, double share, double points) => share * arch.Length >= points * grip.PointLength();
 
     private static Readout StoneCount(Bound<int> count)
-        => Readout.Field(count, new Notation.Number(0) { Suffix = " stones" }, 'N').Weighted(Font.FontWeight.Normal);
+        => Readout.Field(count, new Notation.Number(0) { Suffix = $" {LocalText.Of("stones").Local}" }, 'N').Weighted(Font.FontWeight.Normal);
 
     private static Readout Mortar(Bound<double> joint) => Readout.Field(joint, Scale.Length.Notation, 'J').Weighted(Font.FontWeight.Normal);
 
@@ -129,8 +129,8 @@ internal static class ArchParts {
             Click = held.Draft.IsNone && held.Leads ? Some(ArchMenu.Toggle(state)) : None,
             Scroll = held.Type.Lobes.IsSome ? Some<Bound>(state.Of(ArchParameters.Lobes)) : Some<Bound>(state.Of(ArchParameters.Type)),
             Tooltip = held.Draft.IsSome ? None : Some((held.Leads, held.Type.Lobes.IsSome) switch {
-                (true, true) => "Click for profiles · Scroll for lobes",
-                (true, false) => "Click for profiles · Scroll to change type",
+                (true, true) => "Click for shapes · Scroll for lobes",
+                (true, false) => "Click for shapes · Scroll to change type",
                 (false, true) => "Scroll for lobes",
                 (false, false) => "Scroll to change type",
             }),
@@ -337,7 +337,7 @@ internal static class ArchParts {
                 Handle handle = BedGrip(count, row.Track, row.Bed, 7, section.Ring.Crown * arch.Length).Gripped(grip => grip with {
                     HoverInstance = new Key.Ordinal((uint)row.Index),
                     Shown = Some(grip.Shown.IfNone(1d) * Fits(grip, arch, section.Length / section.Ring.Count, 10d)),
-                    Readout = Some(StoneCount(count) + "   " + Mortar(joint) + " joint"),
+                    Readout = Some(Readout.Of($"{StoneCount(count)}   {Mortar(joint)} joint")),
                     Tooltip = "Drag or scroll for stones · J types joint width",
                 });
                 return (row.Index, inspected == Some(row.Index) ? handle with { Follows = Edges(section.Stones[row.Index <= section.Ring.Count / 2 ? row.Index - 1 : row.Index], arch) } : handle);
@@ -421,9 +421,8 @@ internal static class ArchParts {
         ScalarPoint Local(System.Numerics.Complex point) => local * arch.At(point);
         Primitive.Path face = new((inner + outer.Rev()).Map(Local).Strict()) { Closed = true };
         Key key = new Key.Ordinal((uint)stone).Under(s_stone);
-        string name = middle && section.Ring.Keystone ? "Keystone"
-            : string.Create(CultureInfo.CurrentCulture, $"Stone {stone + 1} of {section.Ring.Count}");
-        Readout title = ((Readout)$"{name}\n").Weighted(Font.FontWeight.Semibold);
+        Readout title = ((middle && section.Ring.Keystone ? "Keystone"
+            : Readout.Of($"Stone {ThrustSolutions.Numbered(stone + 1)} of {ThrustSolutions.Numbered(section.Ring.Count)}")) + "\n").Weighted(Font.FontWeight.Semibold);
         Handle handle = Handles.Along(pull, new Ray3d(origin, plane.XAxis), pace).Gripped(grip => grip with {
             Role = WidgetRole.Edge,
             Frame = new PartFrame.Model(plane with { Origin = origin }),
@@ -458,8 +457,8 @@ internal static class ArchParts {
         Readout hint = (middle, section.Ring.Keystone, state.Value.Thrust) switch {
             (true, true, _) => "Click to remove the keystone",
             (true, false, _) => "Click to add a keystone",
-            (_, _, true) => "Click to hide thrust",
-            _ => "Click to pin thrust",
+            (_, _, true) => "Click to hide the thrust",
+            _ => "Click to show the thrust",
         };
         return handle with {
             Beside = [lift, axes],
@@ -468,10 +467,9 @@ internal static class ArchParts {
 
         Readout Measured() {
             Readout measured = Edges(cut, arch) + "\n";
-            return state.Value.Thrust ? measured : measured + ThrustSolutions.Known(arch).Map(result => result.Match(
-                Succ: solution => (Readout)(ThrustSolutions.Status(solution, arch) + "\n"),
-                Fail: error => (Readout)(ThrustSolutions.Unavailable(arch, error) + "\n")))
-                .IfNone((Readout)"Calculating thrust\n");
+            return state.Value.Thrust ? measured : measured + ThrustSolutions.Known(arch).Map<Readout>(result => result.Match(
+                Succ: solution => ThrustSolutions.Status(solution, arch),
+                Fail: error => ThrustSolutions.Unavailable(arch, error))).IfNone("Working out the thrust") + "\n";
         }
     }
 
@@ -529,7 +527,7 @@ internal static class ArchParts {
         },
         Part(ArchParameters.Bays, Row) with { Follows = static state => state.Bays > 1 ? Readout.Of($"pier {Readout.Length(state.Pier)}") : new Readout() },
         Typed(ArchParameters.Piers) with { Offered = static state => state.Bays > 1 },
-        Part(ArchParameters.Pier, Piers) with { Offered = static state => state.Bays > 1, Follows = static state => string.Create(CultureInfo.CurrentCulture, $"{state.Bays} bays") },
+        Part(ArchParameters.Pier, Piers) with { Offered = static state => state.Bays > 1, Follows = static state => Readout.Of($"{ThrustSolutions.Numbered(state.Bays)} arches") },
         s_stones, Typed(ArchParameters.Type), Typed(ArchParameters.Name),
         Typed(ArchParameters.Heading) with { Offered = static state => state.Arch.Row.Rail.IsNone && state.Arch.Wall.IsNone },
         Typed(ArchParameters.Crown) with { Offered = static state => state.Type.Crowns.Count > 1 },

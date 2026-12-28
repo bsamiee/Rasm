@@ -159,7 +159,7 @@ internal static class ArchDrawing {
             Seq<Seq<string>> rows = arch.Ring.Map(ring => Seq(LocalText.Of("{0} stones, {1} deep into the wall", LocalText.Culture.Figure(ring.Count), units.Format(ring.Depth)).Local)
                     + (ring.Joint > 0d ? Seq(LocalText.Of("Joints of {0}", units.Format(ring.Joint)).Local) : [])).IfNone([])
                 .Add(LocalText.Of(count is 1 ? "One arch" : "{0} arches alike", LocalText.Culture.Figure(count)).Local).Map(static line => Seq(line))
-                + (centers.IsEmpty ? [] : Seq("Center", "Radius", "From the middle", "Above the springing").Map(static heading => LocalText.Of(heading).Local)
+                + (centers.IsEmpty ? [] : Seq("Center", "Radius", "From the middle", "Above the feet").Map(static heading => LocalText.Of(heading).Local)
                     .Cons(centers.Map((center, index) => Seq(Numbered(index), center.Named, Said(double.Abs(center.At.Real)), Said(center.At.Imaginary)))));
             UnitsNet.Length under = box.Bottom - 2 * style.TitleHeight;
             return new(Labels: (LocalText.Of(ArchState.Titled(arch.Shape)).Local, (box.Left, under), style.TitleHeight, LabelAnchor.Left).Cons(rows.Map((row, line) => row.Zip(Seq(0, 7, 16, 28))

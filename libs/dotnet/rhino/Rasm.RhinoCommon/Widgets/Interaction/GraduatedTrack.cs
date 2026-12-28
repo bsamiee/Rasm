@@ -89,9 +89,9 @@ internal sealed class GraduatedTrack(WidgetPart grip, PartMotion motion, Compone
             ? run with { Refused = refused.Max(run.Refused), Accent = caughtValue.Max(run.Accent) }
             : run));
         Readout limits = Passed.Fold(new Readout(), (held, end) => held + (new Readout(end.Limit.Refusal
-                .Map(static error => (ReadoutRun)new ReadoutRun.Text($"\n{error.Message}") { Accent = 1d }).ToSeq())
+                .Map(static error => (ReadoutRun)new ReadoutRun.Text($"\n{LocalText.Of(error.Message).Local}") { Accent = 1d }).ToSeq())
             + new Readout(new ReadoutRun.Text($"\n{LocalText.Of("Limit").Local}  "), new ReadoutRun.Value(end.Limit.At * Side, row.Format))).Shown(end.When));
-        Readout caught = named.Fold(new Readout(), static (held, mark) => held + ((Readout)$"\n{mark.Mark.Title}").Shown(mark.When));
+        Readout caught = named.Fold(new Readout(), static (held, mark) => held + ("\n" + (Readout)mark.Mark.Title).Shown(mark.When));
         return heading + limits + (caught + follows.Shown(1d - named.Fold((Scalar)0d, static (any, mark) => any.Max(mark.When)))).Shown(1d - refused);
     }
 

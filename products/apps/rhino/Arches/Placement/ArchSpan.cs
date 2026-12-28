@@ -43,7 +43,7 @@ internal sealed partial class ArchSpan {
     private static Vector3d Level(Vector3d along) => Vector3d.CrossProduct(Vector3d.ZAxis, along);
 
     public Fin<ArchSpan> Tilted(double angle)
-        => Turning.ToFin(Fault.Of(ArchReason.Degenerate, angle))
+        => Turning.ToFin(Fault.Of(ArchReason.FeetMeet, angle))
             .Bind(turning => Validated(Start, End, Vector3d.CrossProduct(Frame.XAxis, turning.XAxis * double.Cos(angle) + turning.YAxis * double.Sin(angle))));
 
     public Point3d At(double share) => new Line(Start, End).PointAt(share);
@@ -55,7 +55,7 @@ internal sealed partial class ArchSpan {
     internal double HeadingIn(Plane plane) => double.Atan2(Frame.XAxis * plane.YAxis, Frame.XAxis * plane.XAxis);
 
     public Fin<ArchSpan> Reaching(double length, double still = 0.5)
-        => Fault.Unless(length > RhinoMath.ZeroTolerance && double.IsFinite(length) && double.IsFinite(still), ArchReason.Degenerate, (length, still))
+        => Fault.Unless(length > RhinoMath.ZeroTolerance && double.IsFinite(length) && double.IsFinite(still), ArchReason.FeetMeet, (length, still))
             .Bind(_ => Across(length, still));
 
     internal Fin<ArchSpan> Across(double distance, double still) {
@@ -82,7 +82,7 @@ internal sealed partial class ArchSpan {
     static partial void ValidateFactoryArguments(ref Fault<ArchReason>? validationError, ref Point3d start, ref Point3d end, ref Vector3d normal)
         => (validationError, normal) = Framed(start, end, normal) switch {
             { IsValid: true } frame => (null, frame.ZAxis),
-            _ => (Fault.Of(ArchReason.Degenerate, (start, end, normal)), normal),
+            _ => (Fault.Of(ArchReason.FeetMeet, (start, end, normal)), normal),
         };
 
     private static Plane Framed(Point3d start, Point3d end, Vector3d normal) {
@@ -109,7 +109,7 @@ internal sealed record ArchGround(Point3d Point, ViewFrame View, Option<(Point3d
     public static Fin<ArchGround> Of(PointPick pick, Option<ViewFrame> coordinates = default)
         => from view in (pick.View || coordinates).ToFin(Fault.Of(RhinoReason.Missing, nameof(PointPick.View)))
            from model in Fault.Unless(view.Space == Space.Model, ArchReason.ModelViewport, view.Viewport)
-           from point in Fault.Ensure(pick.Resolved, static at => at.IsValid, ArchReason.Degenerate)
+           from point in Fault.Ensure(pick.Resolved, static at => at.IsValid, ArchReason.FeetMeet)
            select Resolved(point, view, pick.Face) with {
                Wall = pick.Face.Bind(ArchWall.At),
            };

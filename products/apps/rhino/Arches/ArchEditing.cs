@@ -19,6 +19,7 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Input.Gumballs;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
@@ -78,11 +79,11 @@ internal static class ArchEditing {
     internal static Seq<Command<ArchState>> RowOptions(RhinoDoc doc, StateSource<ArchState> source, Func<Commit<ArchState>, IO<Unit>> written) => [
         new Command<ArchState>.Run(_ =>
             from targets in source.Targets.Map(static rows => toHashSet(rows.Map(static row => row.Key)))
-            from rail in Prompt.Of("Curve the bays stand along", new ObjectRequest(ObjectType.Curve) {
+            from rail in Prompt.Of("Curve the arches stand along", new ObjectRequest(ObjectType.Curve) {
                 Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => ArchState.OwnerOf(found).IsNone), PreSelect = false,
                 DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
             }, static picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Bind(curve => IO.lift(() => ArcadeRail.Of(curve))).Bracket()).Ask(doc)
-            from changed in written(new Commit<ArchState>("Bays along a curve",
+            from changed in written(new Commit<ArchState>("Arches along a curve",
                 state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With)) { Selection = Some(targets) })
             select unit) { Name = AlongCurve },
         new Command<ArchState>.Change(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None }).Map(state.With)) {
@@ -166,7 +167,7 @@ internal static class ArchEditing {
 
     private static IO<string> Pushed(Arch arch, QuantityFormat format)
         => arch.Standard.Map(bay => ThrustSolutions.Solve(bay).Map(standing => ThrustSolutions.Sentence(standing, bay).Written(format))
-            | @catch(static error => error.IsExpected && !error.IsCancellation, error => IO.pure(ThrustSolutions.Unavailable(bay, error)))).IfNone(IO.pure(ArchReason.NoStones.Message))
+            | @catch(static error => error.IsExpected && !error.IsCancellation, error => IO.pure(LocalText.Of(ThrustSolutions.Unavailable(bay, error)).Local))).IfNone(static () => IO.pure(LocalText.Of(ArchReason.NoStones.Message).Local))
             .Map(said => $"{ArchState.Titled(arch.Shape)} · {said}");
 
     // --- [STONES]
@@ -180,18 +181,24 @@ internal static class ArchEditing {
          let format = RhinoQuantities.Of(run.Document, coordinates: true)
          let volume = new Notation.Spatial { Power = 3 }
          from prepared in ids.MapM(id => Cut(run.Document, tolerances, id, !chosen.DeleteInput, value => format.Write(volume, value)))
-         let said = Said(prepared.Sum(static held => held.Members.Count))
+         let count = prepared.Sum(static held => held.Members.Count)
+         let said = LocalText.Of(count is 1 ? "1 stone, grouped and numbered" : "{0} stones, grouped and numbered", LocalText.Culture.Figure(count)).Local
          from placed in run.Commit(said, prepared.MapM(held => Loosened(run.Document, held.Source, held.Name, held.Members))
              .Bind(pieces => Selected(run.Document, pieces.Flatten().Strict())))
-         from told in Notice.Tell(said)
+         from told in said.Cons(MasonryUnit.Schedule(prepared.Bind(static held => held.Units).Strict(), tolerances.Absolute)
+             .Map(row => Scheduled(row.Unit, row.Count, value => format.Write(Scale.Length.Notation, value)))).IterM(Notice.Tell)
          select unit).Bracket()) with {
-        Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot", Icon = ArchesPlugIn.Icon("Stones") },
+        Presentation = new("ArchStones") { Caption = "Stones", Help = "Make every stone its own solid, numbered from the left foot, and say how many of each to cut", Icon = ArchesPlugIn.Icon("Stones") },
     };
 
-    private static string Said(int count)
-        => count is 1 ? "1 stone, grouped and numbered" : string.Create(CultureInfo.InvariantCulture, $"{count} stones, grouped and numbered");
+    private static string Scheduled(MasonryUnit unit, int count, Func<double, string> measured) {
+        UnitKind kind = unit.Kind with { Projection = 0d };
+        string named = kind == UnitKind.Key ? "Keystone" : kind == UnitKind.Voussoir ? "Stone" : kind == UnitKind.Jamb ? "Jamb stone" : "Strip brick";
+        return LocalText.Of("{0} × {1}   {2} by {3}, {4} deep", LocalText.Of(named).Local, LocalText.Culture.Figure(count),
+            measured(unit.Size.Length), measured(unit.Size.Height), measured(unit.Depth.IfNone(0d))).Local;
+    }
 
-    private static IO<(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Members)> Cut(
+    private static IO<(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Members, Seq<MasonryUnit> Units)> Cut(
         RhinoDoc doc, Tolerances tolerances, Guid id, bool keep, Func<double, string> measured)
         => from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
            from arch in IO.lift(() => ArchObjects.Definition.State(owner).Bind(held =>
@@ -203,11 +210,12 @@ internal static class ArchEditing {
            from rows in IO.lift(() => ArchGeometry.Laid(tolerances, arch))
            from solids in Scopes.Acquired(Scopes.Transfer(rows.Map(row => ArchGeometry.Solid(tolerances, row.Stone))))
            from source in Scopes.Acquired(Calls.Of(() => owner.Attributes.Duplicate()).OnMainThread)
-           let profile = source.Name is { Length: > 0 } name ? name : arch.Shape.Type.Title
+           let profile = source.Name is { Length: > 0 } name ? name : LocalText.Of(arch.Shape.Type.Title).Local
            from attributes in Scopes.Acquired(Scopes.Transfer(rows.Zip(solids).Map((pair, ordinal) =>
                IO.lift(() => pair.Second.GetVolume() is > 0d and < double.PositiveInfinity and var held ? Fin.Succ(held) : Fault.Of(RhinoReason.Unreadable, id, ordinal))
                    .Bind(volume => Numbered(source, ordinal + 1, measured(volume), next => pair.First.Stone.Describe(next, pair.First.Row, volume))))))
-           select (members, $"{profile} stones", solids.Zip(attributes, static (solid, data) => new GeometryPair(solid, data)).Strict());
+           select (members, LocalText.Of("Stones of {0}", profile).Local, solids.Zip(attributes, static (solid, data) => new GeometryPair(solid, data)).Strict(),
+               rows.Map(static row => row.Stone.Unit.Placed(0d, row.Stone.Bay.Length) with { Depth = row.Stone.Through.T1 }).Strict());
 
     private static IO<Seq<Guid>> Loosened(RhinoDoc doc, Seq<RhinoObject> source, string name, Seq<GeometryPair> pieces)
         => from placed in ObjectEdits.Add(doc, pieces)

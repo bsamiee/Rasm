@@ -171,7 +171,7 @@ internal static class PromptOptions {
             : property.Written(target, value);
         return from format in IO.lift(() => RhinoQuantities.Of(doc, space))
                from next in IO.lift(() => Write(state).MapFail(error => {
-                   Error reason = property.Domain(state).Admitted(value, format).Match(Succ: _ => error, Fail: static refusal => refusal);
+                   Error reason = property.Domain(state).Admitted(value, format, static sentence => LocalText.Of(sentence).Local).Match(Succ: _ => error, Fail: static refusal => refusal);
                    return Error.New(LocalText.Of("{0} cannot be “{1}”. {2}", ScriptWord.Option(property), property.Domain(state).Written(format, value), reason.Message).Local, reason);
                }))
                let stop = offered.Count(target => property.Domain(target).Nearest(value).Refusal.IsSome)
