@@ -3,23 +3,22 @@
         "name": "ambientcg-rope-001",
         "reference": "Rope 001_ambientCG#procedural",
         "width": 0.18,
-        "source": "Width estimated from the turns of 18 mm rope",
+        "source": "One cord wound in adjacent turns, with its own fibers running across each turn.",
         "formed": [
             {
                 "stage": "material_laid_work",
                 "base": "manila_rope",
                 "cords": {
                     "rope": {
-                        "strand": { "color": [0.23, 0.17, 0.093], "melange": { "blend": { "color": [0.29, 0.22, 0.13] } }, "diameter": 0.009765, "plies": 9, "ply_twist": -16.19, "twist": 8, "looseness": 0.052, "shade": 0.044, "fiber": { "diameter": 0.00017, "relief": 0.32, "disorder": 0.09 } },
-                        "strands": 3,
-                        "compression": 0.19,
-                        "turn": 0.064
+                        "strand": { "color": [0.23, 0.17, 0.093], "melange": { "blend": { "color": [0.29, 0.22, 0.13] } }, "diameter": 0.01915, "plies": 0, "ply_twist": 0, "twist": 3.8, "looseness": 0.008, "shade": 0.068, "fiber": { "diameter": 0.000093, "relief": 0.069, "disorder": 0.09 }, "unevenness": 0.016 },
+                        "strands": 1,
+                        "compression": 0.38,
+                        "turn": 0
                     }
                 },
                 "lines": { "pitch": [0.021, 0], "direction": [0.506, 0] },
                 "layers": 1
-            },
-            { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.027 } }
+            }
         ]
     },
     {
@@ -32,16 +31,17 @@
                 "base": "manila_rope",
                 "cords": {
                     "rope": {
-                        "strand": { "color": [0.335, 0.32, 0.289], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.017205, "ply_twist": -9.189, "twist": 2, "plies": 9, "looseness": 0.052, "shade": 0.044, "fiber": { "diameter": 0.00017, "relief": 0.32, "disorder": 0.09 } },
-                        "turn": 0.1128,
-                        "strands": 3,
-                        "compression": 0.19
+                        "strand": { "color": [0.335, 0.32, 0.289], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.032, "ply_twist": 0, "twist": 1.45, "plies": 0, "looseness": 0.012, "shade": 0.068, "fiber": { "diameter": 0.000093, "relief": 0.12, "disorder": 0.09 }, "unevenness": 0.016 },
+                        "turn": 0,
+                        "strands": 1,
+                        "compression": 0.55
                     }
                 },
-                "lines": { "pitch": [0.037, 0], "direction": [-0.711, 0] },
+                "lines": { "pitch": [0.039, 0], "direction": [-0.711, 0] },
                 "layers": 1
             },
-            { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.027 } }
-        ]
+            { "stage": "material_hairs", "base": "manila", "strands": { "density": 0.003 } }
+        ],
+        "source": "One cord wound in adjacent turns, with its own fibers running across each turn."
     }
 ]

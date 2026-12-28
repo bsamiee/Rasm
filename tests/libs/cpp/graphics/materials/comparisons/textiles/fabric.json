@@ -127,7 +127,7 @@
         "name": "polyhaven-rough-linen",
         "reference": "Rough Linen_Poly Haven",
         "width": 0.270708,
-        "formed": [{ "base": "linen", "stage": "material_weave", "rise": 0.13, "warp": { "compression": 0.29, "yarn": { "color": [0.48, 0.421, 0.319] } }, "weft": { "compression": 0.29, "yarn": { "color": [0.48, 0.421, 0.319] } } }]
+        "formed": [{ "base": "linen", "stage": "material_weave", "rise": 0.13, "warp": { "compression": 0.29, "yarn": { "color": [0.255, 0.365, 0.573] } }, "weft": { "compression": 0.29, "yarn": { "color": [0.255, 0.365, 0.573] } } }]
     },
     { "name": "polyhaven-velour-velvet", "reference": "Velour Velvet_Poly Haven", "width": 0.284228, "formed": [{ "chain": "furnishing_velvet" }, { "stage": "material_dye", "base": "cognac", "color": [0.286, 0.047, 0.093], "mottling": 0.038, "reach": 0.006, "depth": 0.18, "absorption": 0.16 }] },
     {
@@ -341,13 +341,13 @@
     {
         "name": "eyelet-lace",
         "reference": "Cotton Eyelet Lace Fabric, White_13072_Poliigon",
-        "width": 0.347,
+        "width": 0.29,
         "formed": [
             { "stage": "material_drawn_cloth", "stitching": { "base": "eyelet", "lines": { "path": { "base": "rings", "waypoints": "M.0048 0A.0048 .0053 0 0 1-.0048 0 .0048 .0053 0 0 1 .0048 0M.0108 .012A.0048 .0053 0 0 1 .0012 .012 .0048 .0053 0 0 1 .0108 .012" } } } },
-            { "base": "poplin", "stage": "material_weave", "warp": { "yarn": { "color": [0.727, 0.732, 0.745], "diameter": 0.00019 }, "pitch": 0.00034 }, "weft": { "yarn": { "color": [0.727, 0.732, 0.745], "diameter": 0.00019 }, "pitch": 0.00034 } },
-            { "stage": "material_stamping", "base": "eyelet", "shapes": { "extent": [0.0092, 0.0102] } },
+            { "base": "poplin", "stage": "material_weave", "warp": { "yarn": { "color": [0.727, 0.732, 0.745], "diameter": 0.00019 }, "pitch": 0.000215 }, "weft": { "yarn": { "color": [0.727, 0.732, 0.745], "diameter": 0.00019 }, "pitch": 0.000215 } },
             { "stage": "material_stitching", "base": "eyelet", "width": 0.00162, "lines": { "path": { "base": "rings", "waypoints": "M.0048 0A.0048 .0053 0 0 1-.0048 0 .0048 .0053 0 0 1 .0048 0M.0108 .012A.0048 .0053 0 0 1 .0012 .012 .0048 .0053 0 0 1 .0108 .012" }, "stitch": 0.00028 } },
-            { "stage": "material_stamping", "name": "openwork", "base": "eyelet", "shapes": { "rows": { "spacing": [0.004, 0.004], "stagger": 0.5 }, "extent": [0.001, 0.0012] } }
+            { "stage": "material_stamping", "name": "openwork", "base": "eyelet", "shapes": { "rows": { "spacing": [0.004, 0.004], "stagger": 0.5 }, "extent": [0.00115, 0.00115] } },
+            { "stage": "material_stamping", "base": "eyelet", "shapes": { "extent": [0.0086, 0.0095] } }
         ]
     },
     {
