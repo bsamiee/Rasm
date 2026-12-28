@@ -9,6 +9,7 @@ using ObjCRuntime;
 using Rasm.Editing;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Display.Cameras;
+using Rasm.RhinoCommon.Events;
 using Rasm.RhinoCommon.PlugIns.HostViews;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Traversals;

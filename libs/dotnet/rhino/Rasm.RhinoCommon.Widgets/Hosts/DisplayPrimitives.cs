@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Styling;
+using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using SkiaSharp;

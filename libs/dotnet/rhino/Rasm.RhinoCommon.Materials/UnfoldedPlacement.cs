@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -9,6 +10,7 @@ using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.DocObjects;
 using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Materials;

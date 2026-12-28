@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Units;
+using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Geometry.MeshRefinements;
 

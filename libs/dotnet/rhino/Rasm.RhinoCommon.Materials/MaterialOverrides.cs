@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.IO.Hashing;
 using System.Numerics;
 using LanguageExt.Traits.Domain;
 using Rasm.Imaging.Shading;

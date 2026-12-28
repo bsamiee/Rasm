@@ -9,6 +9,7 @@ using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Settings;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Documents.Views;
 using Rasm.RhinoCommon.PlugIns.Commands;
