@@ -7,7 +7,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { material_corner_trimming = 0x8000 };
+enum { material_corner_trimming = 0x8000, material_leaf_voussoir = -1, material_leaf_line = -2 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

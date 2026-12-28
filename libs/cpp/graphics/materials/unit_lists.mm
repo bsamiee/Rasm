@@ -690,12 +690,17 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
     };
     const bool bounded = std::ranges::all_of(box, [](float limit) static { return std::isfinite(limit); });
     const auto lines = lines_of(!record.edges.empty() ? record.edges : bounded ? straight() : std::vector<material_set_corner>{});
+    const auto corners_in = [&](const material_set_unit& unit) { return std::span{whole.corners}.subspan(unit.first_corner, unit.corner_count); };
+    const auto around = [](const material_set_unit& unit) static { return unit.address[2] == material_leaf_line; };
+    std::vector zoned(faces.size(), lines);
+    std::ranges::for_each(whole.units | std::views::filter(around), [&](const material_set_unit& unit) { zoned[unit.region].append_range(lines_of(corners_in(unit))); });
     const auto cut = [&](Set_units made, const material_set_unit& unit) {
         const auto& face = faces[unit.region];
-        const auto corners = std::span{whole.corners}.subspan(unit.first_corner, unit.corner_count);
+        const auto corners = corners_in(unit);
+        const auto& edges = unit.address[2] == material_leaf_voussoir ? lines : zoned[unit.region];
         const auto trims = std::ranges::find_if(corners, [](const material_set_corner& corner) static { return corner.ring >= material_corner_trimming; });
         const std::span<const material_set_corner> molded{corners.begin(), trims};
-        const auto shapes = parted(corners, std::abs(face.facing.z) > 0.0F ? std::span{lines} : std::span<const cavc::Polyline<double>>{});
+        const auto shapes = parted(corners, std::abs(face.facing.z) > 0.0F ? std::span{edges} : std::span<const cavc::Polyline<double>>{});
         const auto held = [&](const Shape& shape) {
             constexpr auto inward = 0x1p-13;
             const auto extents = cavc::getExtents(shape.outline);
@@ -714,7 +719,7 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
             return next;
         });
     };
-    return measure.listing == material_unit_listing_loose ? std::ranges::fold_left(whole.units, Set_units{}, cut) : whole;
+    return measure.listing == material_unit_listing_loose ? std::ranges::fold_left(whole.units | std::views::filter(std::not_fn(around)), Set_units{}, cut) : whole;
 }
 
 // --- [JOINTS]
