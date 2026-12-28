@@ -2,12 +2,18 @@
     {
         "name": "ambientcg-rope-001",
         "title": "Rope 001_ambientCG",
-        "formed": [{ "stage": "material_winding", "base": "manila_rope", "cord": { "strand": { "color": [0.207, 0.155, 0.082], "blend": [0.29, 0.22, 0.13], "diameter": 0.017, "plies": 1, "ply_twist": 0.0, "twist": 9.0 }, "strands": 1 }, "pitch": 0.0165, "heading": -0.46 }]
+        "formed": [
+            { "stage": "material_laid_work", "base": "manila_rope", "cords": { "rope": { "strand": { "color": [0.207, 0.155, 0.082], "melange": { "blend": { "color": [0.29, 0.22, 0.13] } }, "diameter": 0.017, "plies": 1, "ply_twist": 0.0, "twist": 9.0 }, "strands": 1 } }, "direction": -0.46, "pitch": 0.0165 },
+            { "stage": "material_hairs", "base": "manila" }
+        ]
     },
     {
         "name": "twisted",
         "title": "Rope_Textures",
         "width": 0.15,
-        "formed": [{ "stage": "material_winding", "base": "manila_rope", "cord": { "strand": { "color": [0.275, 0.258, 0.223], "blend": [0.36, 0.34, 0.3], "diameter": 0.0162, "ply_twist": -10.5, "twist": 27.0 }, "turn": 0.0909 }, "pitch": 0.0375, "heading": 1.5708 }]
+        "formed": [
+            { "stage": "material_laid_work", "base": "manila_rope", "cords": { "rope": { "strand": { "color": [0.275, 0.258, 0.223], "melange": { "blend": { "color": [0.36, 0.34, 0.3] } }, "diameter": 0.0162, "ply_twist": -10.5, "twist": 27.0 }, "turn": 0.0909 } }, "direction": 1.5708, "pitch": 0.0375 },
+            { "stage": "material_hairs", "base": "manila" }
+        ]
     }
 ]

@@ -1,0 +1,121 @@
+{
+    "material_laid_work": {
+        "manila_rope": { "cords": [{ "name": "rope", "base": "hawser" }], "pitch": 0.018, "layers": 2, "seed": 1 },
+        "wire_rope": { "source": "Wound on a drum over an alloy, which the wires are drawn from", "cords": [{ "name": "rope", "base": "wire_rope" }], "pitch": 0.0122, "layers": 2, "seed": 5 },
+        "broken_wire_rope": { "source": "One strand parted in the turn 6 mm down, its wires sprung out of the lay", "base": "wire_rope", "stretches": [{ "at": [0.02, 0.0061], "length": 0.004, "strands": 1 }] },
+        "paracord": { "cords": [{ "name": "cord", "base": "paracord" }], "pitch": 0.0041, "layers": 2, "sinking": 0.1, "seed": 6 },
+        "tracer_paracord": { "base": "paracord", "cords": { "cord": { "base": "tracer_paracord" } } },
+        "danish_cord": { "cords": [{ "name": "cord", "base": "danish_cord" }], "pitch": 0.00305, "layers": 2, "seed": 2 },
+        "rush_seat": { "source": "Cords side by side over the front rail. The pitch is an estimate", "cords": [{ "name": "rush", "base": "rush_cord" }], "direction": 1.5708, "pitch": 0.0054, "layers": 2, "sinking": 0.15, "seed": 9 },
+        "worn_rush_seat": {
+            "source": "The same seat rubbed through where the front rail carries it, one cord mended with a paler one. The wear is an estimate",
+            "base": "rush_seat",
+            "cords": { "[1]": { "name": "mend", "base": "rush_cord", "strand": { "color": [0.6, 0.5, 0.28], "melange": { "green": { "share": 0.05 } } } } },
+            "stretches": [{ "at": [0.0621, 0.05], "length": 0.16, "cord": "mend" }],
+            "wear": {
+                "depth": {
+                    "field": { "stage": "field_ramp", "end": [0.0, 0.1, 0.0] },
+                    "knots": [
+                        [0.0, 0.0032],
+                        [0.3, 0.0014],
+                        [1.0, 0.0]
+                    ]
+                },
+                "spread": 0.45
+            }
+        },
+        "indigo_twine": { "cords": [{ "name": "twine", "base": "indigo_twine" }], "pitch": 0.00123, "layers": 2, "sinking": 0.15, "seed": 4 },
+        "straw_plait": { "source": "Plait sewn edge to edge, hatplait.co.uk/sewing-plait-edge-to-edge", "cords": [{ "name": "plait", "base": "straw_plait" }], "pitch": 0.006, "layers": 1, "seed": 7 },
+        "thread": {
+            "source": "Polyester of 40 weight wound turn beside turn on a spool",
+            "cords": [
+                {
+                    "name": "thread",
+                    "strand": { "fiber": "polyester", "color": [0.62, 0.05, 0.04], "diameter": 0.00023, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02, "wander": 0.05 },
+                    "compression": 0.1,
+                    "breaking": { "base": "frayed", "recoil": 0.0002, "fray": 0.0015, "spring": 0.0002 }
+                }
+            ],
+            "pitch": 0.00023,
+            "layers": 2,
+            "sinking": 0.15,
+            "seed": 3
+        },
+        "thread_cone": { "source": "The same thread cross wound at 30 degrees, US 7246764", "base": "thread", "pitch": 0.0009, "crossing": 0.5236, "layers": 5, "sinking": 0.35, "seed": 8 },
+        "satin_stitch": {
+            "source": "A rosette of eight leaves every 50 mm, sewn from edge to edge over padding",
+            "cords": [
+                {
+                    "name": "thread",
+                    "strand": { "fiber": "polyester", "color": [0.62, 0.05, 0.04], "diameter": 0.00023, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.02, "reach": 0.012, "drift": 5.3, "shade": 0.02, "wander": 0.02 },
+                    "compression": 0.45,
+                    "breaking": { "base": "frayed", "recoil": 0.0002, "fray": 0.0015, "spring": 0.0002 }
+                }
+            ],
+            "figure": {
+                "field": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "shape": { "operation": "repeated", "frame": { "rows": { "[0]": [0.05, 0.0], "[1]": [0.0, 0.05] } }, "second": [4.0, 0.0, 3.0, 0.0] } },
+                        { "shape": { "operation": "capsule", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.007, 0.0, 0.0175, 0.0], "second": [0.0034, 0.0012, 0.0, 0.0] } },
+                        { "shape": { "operation": "capsule", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.0055, 0.0055, 0.0105, 0.0105], "second": [0.0028, 0.001, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } }
+                    ],
+                    "depth": 2
+                }
+            },
+            "direction": 0.7854,
+            "pitch": 0.0004,
+            "loft": 0.0006,
+            "unevenness": 0.3,
+            "seed": 2
+        },
+        "fill_stitch": {
+            "source": "Disks of 40 mm every 50 mm, filled with rows of short stitches",
+            "base": "satin_stitch",
+            "cords": { "thread": { "strand": { "color": [0.03, 0.09, 0.35] }, "compression": 0.3 } },
+            "figure": {
+                "field": {
+                    "stage": "field_shape",
+                    "figures": [{ "shape": { "operation": "repeated", "frame": { "rows": { "[0]": [0.05, 0.0], "[1]": [0.0, 0.05] } }, "second": [1.0, 0.0, 1.0, 0.0] } }, { "shape": { "operation": "ellipse", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.02, 0.02, 2.0, 0.0] } }],
+                    "depth": 1
+                }
+            },
+            "direction": 0.0,
+            "pitch": 0.0002,
+            "stitch": 0.0035,
+            "stagger": 0.333,
+            "loft": 0.0002
+        },
+        "indigo_fill": { "base": "fill_stitch", "cords": { "thread": { "strand": "indigo_slub" } }, "direction": 0.5236, "pitch": 0.00058, "stitch": 0.0046, "stagger": 0.5, "loft": 0.00038 },
+        "lace": {
+            "source": "Solid figures of lace, over the net of material_knit",
+            "cords": [
+                {
+                    "name": "thread",
+                    "strand": { "fiber": "cotton", "color": [0.76, 0.73, 0.66], "diameter": 0.0002, "plies": 2, "ply_press": 0.35, "ply_twist": -300.0, "twist": 450.0, "unevenness": 0.05, "reach": 0.012, "drift": 5.3, "looseness": 0.1, "shade": 0.02, "wander": 0.05 },
+                    "compression": 0.2,
+                    "breaking": { "base": "frayed", "recoil": 0.0002, "fray": 0.0015, "spring": 0.0002 }
+                }
+            ],
+            "figure": {
+                "field": {
+                    "stage": "field_shape",
+                    "figures": [
+                        { "shape": { "operation": "repeated", "frame": { "rows": { "[0]": [0.06, 0.0], "[1]": [0.0, 0.06] } }, "second": [4.0, 0.0, 3.0, 0.0] } },
+                        { "shape": { "operation": "capsule", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.006, 0.0, 0.021, 0.0], "second": [0.0052, 0.002, 0.0, 0.0] } },
+                        { "shape": { "operation": "capsule", "frame": { "rows": { "[0]": [1.0, 0.0], "[1]": [0.0, 1.0] } }, "first": [0.008, 0.008, 0.0135, 0.0135], "second": [0.0042, 0.0016, 0.0, 0.0] } },
+                        { "shape": { "operation": "union" } }
+                    ],
+                    "depth": 2
+                }
+            },
+            "pitch": 0.00024,
+            "stitch": 0.002,
+            "stagger": 0.5,
+            "loft": 0.0001,
+            "unevenness": 0.4,
+            "seed": 4
+        }
+    }
+}
