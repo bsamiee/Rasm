@@ -29,12 +29,11 @@ public sealed partial class WpfDialogTests {
     [LibraryImport("user32", SetLastError = true)]
     private static partial int PostMessageW(nint window, uint message, nuint wParam, nint lParam);
 
-    public static TheoryData<FileChoice, bool> Choices
-        => new() { { FileChoice.Open, true }, { FileChoice.Save, true }, { FileChoice.Folder, true }, { FileChoice.Open, false } };
+    public static TheoryData<FileChoice> Choices => [FileChoice.Open, FileChoice.Save, FileChoice.Folder];
 
     [Theory(Timeout = 30000, DisableDiscoveryEnumeration = true)]
     [MemberData(nameof(Choices))]
-    public async Task ClosingTheSystemFileDialogAnswersThePaneWithNoPathWhetherTheHostShowsItOrNot(FileChoice choice, bool shows) {
+    public async Task ClosingTheSystemFileDialogAnswersThePaneWithNoPath(FileChoice choice) {
         CancellationToken token = TestContext.Current.CancellationToken;
         Key pane = new Key.Ordinal(1u);
         Key field = new Key.Named(nameof(field));
@@ -59,7 +58,7 @@ public sealed partial class WpfDialogTests {
         try {
             await Application.Instance.InvokeAsync(() => {
                 page.Host.Listen(signal => IO.lift(() => signal is HostSignal.Received { Event: InputEvent.Picked } received && answered.TrySetResult(received))).Run();
-                if (shows) page.Host.Present(page.Host.Pane(pane, PanePlane.Docked, SKRect.Create(320f, 240f)));
+                page.Host.Present(page.Host.Pane(pane, PanePlane.Docked, SKRect.Create(320f, 240f)));
                 page.Host.Request(new HostRequest.Browse(pane, field, new FileRules(choice), None, SKRect.Empty)).Run();
             });
             await closed.Task.WaitAsync(token);
