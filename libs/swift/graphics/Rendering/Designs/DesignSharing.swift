@@ -26,14 +26,21 @@ extension JSONValue {
     internal var mentions: Set<String> {
         switch self {
         case .string(let text): [text]
-        case .object(let entries): entries.reduce(into: []) { held, entry in held.formUnion(entry.value.mentions.union(entry.key.contains(".") ? DesignPlace(entry.key).names : [])) }
+        case .object(let entries):
+            entries.reduce(into: []) { held, entry in
+                let places: [String] = entry.key.contains(Character(".")) ? DesignPlace(entry.key).names : []
+                held.formUnion(entry.value.mentions)
+                held.formUnion(places)
+            }
         case .array(let list): list.reduce(into: []) { held, value in held.formUnion(value.mentions) }
         case .null, .bool, .integer, .unsignedInteger, .number: []
         }
     }
 
     internal func stating(_ name: String, _ entries: [String: Self]) -> Self {
-        .object((self.entries ?? [:]).filter { held, _ in held != name }.merging(entries.isEmpty ? [:] : [name: .object(entries)]) { _, stated in stated })
+        let others: [String: Self] = (self.entries ?? [:]).filter { held, _ in held != name }
+        let own: [String: Self] = entries.isEmpty ? [:] : [name: .object(entries)]
+        return .object(others.merging(own) { _, stated in stated })
     }
 
     private func renaming(_ name: String, to other: String) -> Self {
@@ -48,15 +55,18 @@ extension JSONValue {
     internal func settled(since earlier: Self, by parts: DesignParts) -> Self {
         let (before, after) = (earlier.mentions, mentions)
         let left = parts.added.sorted { one, other in one.key < other.key }.flatMap { section, _ -> [(section: String, name: String)] in
-            let names = (earlier[section]?.entries ?? [:]).keys.filter { name in before.contains(name) && !after.contains(name) && self[section]?[name] != nil }
+            let (known, held): ([String: Self], [String: Self]) = (earlier[section]?.entries ?? [:], self[section]?.entries ?? [:])
+            let names: [String] = known.keys.filter { name in before.contains(name) && !after.contains(name) && held[name] != nil }
             return names.sorted().map { name in (section: section, name: name) }
         }
         return left.first.map { left in replacing(left.name, in: left.section, by: parts).settled(since: earlier, by: parts) } ?? self
     }
 
     private func replacing(_ name: String, in section: String, by parts: DesignParts) -> Self {
-        let (entries, stem) = (self[section]?.entries ?? [:], name.replacing(/_\d+$/, with: ""))
-        let next: String? = (parts.added[section] ?? [:]).keys.sorted().first { added in entries[added] != nil && added.replacing(/_\d+$/, with: "") == stem }
+        let entries: [String: Self] = self[section]?.entries ?? [:]
+        let stem: String = name.replacing(/_\d+$/, with: "")
+        let added: [String] = (parts.added[section] ?? [:]).keys.sorted()
+        let next: String? = added.first { added in entries[added] != nil && added.replacing(/_\d+$/, with: "") == stem }
         let kept: [String: Self] = entries.filter { other, _ in other != name && other != next }
         switch (next, next.flatMap { next in entries[next] }) {
         case (let next?, let made?):
