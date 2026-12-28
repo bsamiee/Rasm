@@ -262,6 +262,8 @@ auto laid_on(Page page, const effect_layer_placed& group) -> Page {
     laid.reach = thrown(*group.layer, rows, group.rectangle.z, group.rectangle.w);
     laid.opening = group.opening;
     laid.opacity = group.opacity;
+    laid.across = group.across;
+    laid.down = group.down;
     page.groups.push_back(laid);
     return page;
 }
@@ -295,7 +297,16 @@ auto planned(const effect_layer_drawing& drawing, const scheduling_request& requ
         const auto spread = thrown(drawing.layer, stated, width - margin.x - margin.z, height - margin.y - margin.w);
         const auto pictures = beside == Resource::none ? 0U : 1U;
         const effect_placement placement{
-            .mix = 1.0F, .reads = drawing.reads, .blending = {.white = 1.0F}, .margin = margin, .spread = {spread, spread}, .pixel = drawing.pixel, .encoding = drawing.encoding, .image = pictures
+            .mix = 1.0F,
+            .reads = drawing.reads,
+            .blending = {.white = 1.0F},
+            .margin = margin,
+            .spread = {spread, spread},
+            .pixel = drawing.pixel,
+            .encoding = drawing.encoding,
+            .image = pictures,
+            .across = drawing.across,
+            .down = drawing.down
         };
         const std::vector whole_picture(pictures, effect_picture_part{.area = {0.0F, 0.0F, 1.0F, 1.0F}, .lanes = 4U});
         const std::vector images(pictures, std::uint64_t{});

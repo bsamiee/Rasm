@@ -46,6 +46,8 @@ public import SwiftUI
 
     public var withoutTransparency: Self { degradesOnReduceTransparency ? with { body in body.surface = surface.flatMap { surface in surface.front.beading.bare < 1 ? surface.solid(showing: outline.liesOverPart ? .beneath : .color) : nil } } : self }
 
+    private var edges: (across: metal_wrap_mode_code, down: metal_wrap_mode_code) { (surface?.backing.across ?? .clamp, surface?.backing.down ?? .clamp) }
+
     @unsafe private func finish(over body: effect_layer_body, in frame: EffectFrame) -> effect_layer_finish? {
         unsafe foil == nil && flakes == nil
             ? nil
@@ -63,12 +65,15 @@ public import SwiftUI
         let picture = unsafe (lowered.edge.image ?? heights).map(FieldPicture.image)
         let refusal: RenderingError? = unsafe lowered.edge.image != nil && heights != nil && lowered.edge.image != heights ? .distinctImages : nil
         let driven = flakes?.scatter.members(at: \effect_layer_finish.flakes) ?? []
-        return switch unsafe (finish(over: record, in: frame), surface) {
-        case (let finish?, _):
-            unsafe EffectDraw(finish, members: driven, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
-        case (nil, nil): unsafe EffectDraw(effect_layer_styles(body: record), payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
-        case (nil, .some): unsafe EffectDraw(record, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
-        }
+        var draw =
+            switch unsafe (finish(over: record, in: frame), surface) {
+            case (let finish?, _):
+                unsafe EffectDraw(finish, members: driven, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+            case (nil, nil): unsafe EffectDraw(effect_layer_styles(body: record), payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+            case (nil, .some): unsafe EffectDraw(record, payload: lowered.rows, colors: lowered.colors, picture: picture, reach: reach, spread: spread, refusal: refusal)
+            }
+        draw.edges = edges
+        return draw
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -81,14 +86,14 @@ public import SwiftUI
     private func plan(from source: (any MTLTexture)?, beside picture: (any MTLTexture)?, into target: any MTLTexture, in frame: EffectFrame) -> Pass.Plan {
         let finish = unsafe finish(over: effect_layer_body(), in: frame).map { finish in unsafe Data(elements: [finish]) }
         let rows = unsafe SheetRows([RegionGroup(frame: frame.bounds, outline: outline, style: RegionStyle(surface: surface, styles: styles))], in: frame, stored: target.pixelFormat)
-        let (margin, reads) = (frame.margin, UInt32(frame.reads()))
+        let (margin, reads, edges) = (frame.margin, UInt32(frame.reads()), edges)
         return Pass.Plan(
             size: SIMD2(target.width, target.height), reading: [effect_layer_role.layer: source.map { source in .texture(source) }, .beside: picture.map { picture in .texture(picture) }],
             writing: [effect_layer_role.picture: .texture(target)], library: .bundle(EffectLibrary.bundle)
         ) { request, storage, bytes, refusal in
             unsafe rows.withLayers { layers in
                 let planned = { (finish: UnsafePointer<effect_layer_finish>?) in
-                    let drawing = unsafe effect_layer_drawing(layer: layers[0], finish: finish, margin: margin, pixel: rows.pixel, encoding: rows.encoding, reads: reads)
+                    let drawing = unsafe effect_layer_drawing(layer: layers[0], finish: finish, margin: margin, pixel: rows.pixel, encoding: rows.encoding, reads: reads, across: edges.across, down: edges.down)
                     return unsafe withUnsafePointer(to: drawing) { drawing in unsafe effect_layer_plan(drawing, request, storage, bytes, refusal) }
                 }
                 let held = unsafe finish?.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: effect_layer_finish.self) }

@@ -66,6 +66,8 @@ auto page_of(Extent extent, std::uint32_t across, const Look& look) -> std::shar
         Page{.panels = std::views::indices(across * across) | std::views::transform(panel) | std::ranges::to<std::vector>(), .lamps = {lamp(0.3F, 12), lamp(0.8F, 4)}, .drawing = {}});
     page->drawing.pixel = pixel;
     page->drawing.reads = 24;
+    page->drawing.across = metal_wrap_mode_code_clamp;
+    page->drawing.down = metal_wrap_mode_code_clamp;
     page->drawing.layer.regions = page->panels.data();
     page->drawing.layer.lamps = page->lamps.data();
     auto& body = page->drawing.layer.body;

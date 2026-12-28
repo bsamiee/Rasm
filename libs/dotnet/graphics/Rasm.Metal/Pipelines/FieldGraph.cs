@@ -148,6 +148,7 @@ internal static class DrawnEffect {
                     mix = 1f, reads = 1u, blending = new Blending_parameters { mode = Blending_mode_code.normal }, time = graph.Time, shutter = graph.Shutter, pixel = 1f,
                     margin = window.Map(static held => -new Vector4(
                         held.Origin.X, held.Origin.Y, held.Canvas.Width - held.Origin.X - held.Drawn.Width, held.Canvas.Height - held.Origin.Y - held.Drawn.Height)).IfNone(Vector4.Zero),
+                    across = metal_wrap_mode_code.clamp, down = metal_wrap_mode_code.clamp,
                 },
             ]), .. stated.Bytes.Span,
         ];

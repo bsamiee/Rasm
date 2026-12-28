@@ -129,9 +129,10 @@ internal struct SheetRows: Sendable {
 
     @unsafe private func placed(at index: Int, drawing layer: UnsafePointer<effect_layer>) -> effect_layer_placed {
         let (group, frame) = (groups[index], groups[index].frame.offsetBy(dx: corner.width, dy: corner.height))
+        let backing = group.style.surface?.backing ?? LayerBacking()
         return unsafe effect_layer_placed(
             rectangle: SIMD4(Float(frame.minX), Float(frame.minY), Float(frame.width), Float(frame.height)), layer: layer, opening: openings[index], opacity: Float(min(max(group.opacity, 0), 1)),
-            picture: number(of: group.picture?.texture), beside: number(of: group.distances))
+            picture: number(of: group.picture?.texture), beside: number(of: group.distances), across: backing.across, down: backing.down)
     }
 
     @unsafe private func body(at index: Int, corners: UnsafePointer<field_section_corner>?) -> effect_layer_body {

@@ -73,6 +73,7 @@ public struct EffectDraw: Sendable {
     private let time: Double?
     private var limit: EffectLimit?
     private var refusal: RenderingError?
+    internal var edges: (across: metal_wrap_mode_code, down: metal_wrap_mode_code) = (.clamp, .clamp)
 
     internal var record: Data { authored.bytes }
 }
@@ -135,7 +136,8 @@ extension EffectDraw {
         let stated = effect_placement(
             mix: Float(limit.mix.value), masked: limit.mix.control == nil ? 0 : 1, keeps_reach: limit.keepsReach ? 1 : 0, reads: UInt32(frame.reads(passes: passes)),
             blending: limit.space.blending(limit.blend), margin: frame.margin, spread: SIMD2(Float(spread.width), Float(spread.height)), time: Float(now), shutter: 0,
-            pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0)
+            pixel: Float(frame.context.pixelLength), encoding: encoding, image: 0, chain: 0, across: edges.across, down: edges.down,
+            reserved: (0, 0))
         switch RecordLayout(of: effect_placement.self).unnumbered(in: stated) {
         case let refusal?: throw refusal
         case nil: ()
