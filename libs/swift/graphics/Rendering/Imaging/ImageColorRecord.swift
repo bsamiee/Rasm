@@ -184,12 +184,6 @@ extension Quantized {
 
 // --- [FILM] ----------------------------------------------------------------------------
 
-extension Photon_noise_parameters {
-    public static let standard = Self(
-        hot: .init(), size: 1 / 1080, row: 0, shot: 0.046875 * 0.046875, read: 0.0015 * 0.0015, mix: .channels(0.65), luminance: .init(Gamut.sRGB.luminanceWeights),
-        seed: .init(seed: 0, draw: 0, stream: Self.self), defect_weights: .zero, defect_crosstalk: 0, defect_softness: 0, window: .init())
-}
-
 extension Picture_grain {
     public init(_ stock: film_stock_code, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: metal_grid_origin = .init(), seed: UInt32 = 0, frame: UInt32 = 0) {
         self.init(
