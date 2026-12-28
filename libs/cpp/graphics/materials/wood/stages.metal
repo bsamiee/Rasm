@@ -19,6 +19,7 @@ MATERIAL_SPACINGS(material_poles);
 MATERIAL_STAGE(material_lashing);
 MATERIAL_SPACINGS(material_lashing);
 MATERIAL_STAGE(material_sawing);
+MATERIAL_SPACINGS(material_sawing);
 MATERIAL_STAGE(material_log);
 MATERIAL_LOSS(material_tooling);
 MATERIAL_LOSS(material_charring);

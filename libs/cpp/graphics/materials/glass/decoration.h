@@ -27,6 +27,8 @@ typedef struct material_glass_screen {
     packed_float2 grade PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Places down from the top edge of the pane where the grade starts and ends, or down the sheet where no pane is laid");
     float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of every other row over the pitch");
 #ifdef __METAL_VERSION__
+    auto spacings() const -> metal::array<Pattern_steps, 1> { return {{grid_steps(float2(pitch) * float2(1.0F, stagger > 0.0F ? 2.0F : 1.0F) * float(metal::all(float2(pitch) > 0.0F)))}}; }
+
     auto operator()(const Surface_state held) const -> Dual<2>;
 #endif
 } material_glass_screen;
@@ -74,10 +76,9 @@ typedef struct ROLE(finish, 0.5F) material_glass_enamel {
 [[gnu::always_inline]] inline auto material_glass_screen::operator()(const Surface_state held) const -> Dual<2> {
     const auto dotted = [&] {
         const Surface_location place = from_corner(held);
-        const Lattice_repeat repeat = Lattice_repeat::fitted(held.period, float2(pitch), float2(1.0F, stagger > 0.0F ? 2.0F : 1.0F));
-        const float2 closed = float2(pitch) / repeat.pitch;
-        const Dual<2> across = plane_axis(place, float2(1.0F, 0.0F)) * closed.x;
-        const Dual<2> down = plane_axis(place, float2(0.0F, 1.0F)) * closed.y;
+        const metal::float2x2 stated = metal::transpose(repeating(spacings()[0], held.period).stated);
+        const Dual<2> across = plane_axis(place, stated[0]);
+        const Dual<2> down = plane_axis(place, stated[1]);
         const Dual<2> breadth = mix(Dual<2>(diameter.x), diameter.y, saturate((down - grade.x) * safe_div(1.0F, grade.y - grade.x)));
         const Dual<2> center = fold(Steps<2U>(), Dual<2>(INFINITY), [&](const uint index, const Dual<2> nearest) {
             const float row = metal::floor(down.value / pitch.y - 0.5F) + float(index);
