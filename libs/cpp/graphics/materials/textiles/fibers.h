@@ -14,6 +14,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/lobes.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -209,45 +210,41 @@ struct Cloth_sample {
             const float upright = safe_div(1.0F, mean.normal.z);
             const float3 turned = mean.power * upright * upright + float3(shared * (shared - 2.0F * own), shared.x * shared.y - shared.x * own.y - shared.y * own.x);
             const float3 hidden(metal::max(turned.xy, 0.0F), turned.z);
-            const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(shared) + 1.0F);
-            const float total = hidden.x + hidden.y;
             const auto fibered = [&]() __attribute__((always_inline)) {
-                return by_reference([&]() __attribute__((always_inline)) {
-                    const float share = safe_div(1.0F, 1.0F - mean.solid);
-                    const float2 spread = safe_div(float2(hidden.x - hidden.y, 2.0F * hidden.z), float2(total));
-                    const float2 combed = total > rounding ? spread / metal::max(metal::length(spread), 1.0F) : float2(0.0F);
-                    const float width = metal::sqrt(metal::sqrt(metal::saturate(total)));
-                    const float3 body = metal::saturate(mean.color * share);
-                    return with<&shading_surface_properties::base,
-                        &shading_surface_properties::diffuse_roughness,
-                        &shading_surface_properties::roughness,
-                        &shading_surface_properties::anisotropy,
-                        &shading_surface_properties::ior,
-                        &shading_surface_properties::opacity,
-                        &shading_surface_properties::thin_wall,
-                        &shading_surface_properties::subsurface,
-                        &shading_surface_properties::haze,
-                        &shading_surface_properties::haze_roughness,
-                        &shading_surface_properties::haze_anisotropy,
-                        &shading_surface_properties::haze_within>(dielectric_surface(),
-                        float4(body, 1.0F),
-                        1.0F,
-                        width,
-                        combed,
-                        cover > 0.0F ? mean.ior * share : shading_surface_properties_dielectric.ior,
-                        metal::saturate(cover),
-                        float(mean.passing > 0.0F),
-                        float4(body, mean.passing * share),
-                        float4(float3(1.0F), mean.flash * share),
-                        metal::min(M_SQRT2_F * width, 1.0F),
-                        combed,
-                        float(mean.flash > 0.0F));
-                });
+                const float share = safe_div(1.0F, 1.0F - mean.solid);
+                const float total = hidden.x + hidden.y;
+                const float rounding = float(CHAR_BIT) * FLT_EPSILON * (metal::length_squared(shared) + 1.0F);
+                const auto highlight = material_highlight_resolved({}, total, total > rounding ? packed_float2(hidden.x - hidden.y, 2.0F * hidden.z) : packed_float2(0.0F));
+                const float3 body = metal::saturate(mean.color * share);
+                return with<&shading_surface_properties::base,
+                    &shading_surface_properties::diffuse_roughness,
+                    &shading_surface_properties::roughness,
+                    &shading_surface_properties::anisotropy,
+                    &shading_surface_properties::ior,
+                    &shading_surface_properties::opacity,
+                    &shading_surface_properties::thin_wall,
+                    &shading_surface_properties::subsurface,
+                    &shading_surface_properties::haze,
+                    &shading_surface_properties::haze_roughness,
+                    &shading_surface_properties::haze_anisotropy,
+                    &shading_surface_properties::haze_within>(dielectric_surface(),
+                    float4(body, 1.0F),
+                    1.0F,
+                    highlight.roughness,
+                    float2(highlight.moment),
+                    cover > 0.0F ? mean.ior * share : shading_surface_properties_dielectric.ior,
+                    metal::saturate(cover),
+                    float(mean.passing > 0.0F),
+                    float4(body, mean.passing * share),
+                    float4(float3(1.0F), mean.flash * share),
+                    metal::min(M_SQRT2_F * highlight.roughness, 1.0F),
+                    float2(highlight.moment),
+                    float(mean.flash > 0.0F));
             };
             const auto drawn = [&]() __attribute__((always_inline)) {
                 return with<&shading_surface_properties::opacity>(widened(beneath, metal::float2x2(hidden.x, hidden.z, hidden.z, hidden.y)), beneath.opacity * metal::saturate(cover));
             };
-            return mean.solid <= 0.0F ? fibered() : mean.solid >= 1.0F ? drawn() : phase_mixed(fibered(), drawn(), mean.solid);
+            return mean.solid <= 0.0F ? by_reference(fibered) : mean.solid >= 1.0F ? drawn() : phase_mixed(by_reference(fibered), drawn(), mean.solid);
         });
     }
 
@@ -395,7 +392,7 @@ static inline auto sample_fiber_bundles(const material_fiber fiber, const Fiber_
         constexpr float growth = 4.0F;
         const Dual<2> span = max(squeezed / tuft, strand_width(fibers.along, footprint) / (fiber.run * fiber.diameter));
         const Dual<2> seen = frequency_clamp(span / 1.5F);
-        const Dual<2> gathered = fiber.clumping > 0.0F ? -expm1(metal::log(1.0F - fiber.clumping) * tuft) : Dual<2>();
+        const Dual<2> gathered = -expm1(log1p(-fiber.clumping) * tuft);
         const Dual<2> distinct = gathered * seen;
         const Fiber_course courses = distinct.value > 0.0F ? sample_fiber_bundles(fiber, fibers, tuft, footprint, end_face) : Fiber_course{};
         const Dual<2> octaves = min(log(max(breadth / fiber.diameter, 1.0F)) / metal::log(growth), float(most));
@@ -507,8 +504,7 @@ MEANING("Mean over a pixel of a cloth whose drawing repeats, from places spread 
     const float2 span = metal::abs(reach[0]) + metal::abs(reach[1]);
     const float2 center = point.value();
     return fold(Steps<Taps>(), decltype(tap(center)){}, [&](const uint index, const auto& sum) __attribute__((always_inline)) {
-        const float turn = float(index) + 0.5F;
-        const float2 share(turn / float(Taps), metal::fract(0.61803399F * turn));
+        const float2 share = fibonacci_point(index, Taps, float2(0.5F)).square.yx;
         const float2 phase = repeats * share;
         const float2 whole = phase + repeats * metal::rint(safe_div(center + span * (share.yx - 0.5F) - phase, repeats));
         const float2 step = metal::select(span * (share - 0.5F), whole - center, repeats > 0.0F && span >= repeats);

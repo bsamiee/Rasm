@@ -15,7 +15,9 @@
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -91,6 +93,7 @@ private:
 
     MEANING("Share of the core its strands hide") auto hiding(struct Cord_form form) const -> float;
     auto inner() const -> material_yarn;
+
     auto dyed(const float2 range) const -> float3 { return order_color(order, float3(strand.color), dyes, range); }
 
     auto level(float crossing, float number, float side) const -> float;
@@ -289,13 +292,13 @@ struct Cordage {
     }
 
     static auto cycle(const material_cord_run_rows turns) -> float {
-        return fold(Steps<field_rows_limit>(turns.count), 0.0F, [&](const uint index, const float sum) { return sum + float(turns.first[index].count); });
+        return sequence_length(turns.count, [&](const uint index) { return float(turns.first[index].count); });
     }
 
     MEANING("Entry of the cord a row takes, counted from 1, 0 for a gap") auto named(const float number) const -> uint {
         const float round = cycle(turns);
         const auto counted = [&](const uint index) { return float(turns.first[index].count); };
-        return round > 0.0F ? turns.first[weighted_index(Steps<field_rows_limit>(turns.count), (number - round * metal::floor(number / round) + 0.5F) / round, round, counted)].cord : 1U;
+        return round > 0.0F ? turns.first[weighted_index(Steps<field_rows_limit>(turns.count), (wrapped(number, round) + 0.5F) / round, round, counted)].cord : 1U;
     }
 
     auto width(const uint named) const -> float {
@@ -453,7 +456,7 @@ static inline auto stacked(const Cloth_sample& first, const Cloth_sample& second
                 const auto there = with<&Surface_location::point>(at, float3(crest, at.point.z));
                 const float lost = metal::max(rubbed.value - wear.depth(at).value, 0.0F) + wear.depth(there).value;
                 const bool through = breaking.strength > 0.0F && lost * share - metal::max(crown.x - place.crown.top, 0.0F) > breaking.strength * place.thickness;
-                const bool snapped = draw.x < 1.0F - metal::exp(-wear.breaks(there).value * place.crown.spacing);
+                const bool snapped = draw.x < -expm1(-wear.breaks(there).value * place.crown.spacing);
                 return through || snapped ? abs(place.along - place.crown.place) - breaking.recoil * (0.5F + draw.y) : Dual<2>(0x1p20F);
             };
             const Dual<2> apart = min(opened, rubbing && place.crown.spacing > 0.0F ? parted() : Dual<2>(0x1p20F));
@@ -485,8 +488,6 @@ inline auto Cordage::dyed(const material_yarn& yarn, const float3 own, const Cor
 }
 
 // --- [CORDS]
-
-static inline auto wrapped(const float value, const float period) -> float { return value - period * metal::floor(value / period); }
 
 inline auto material_cord::formed() const -> Cord_form {
     const float squash = metal::sqrt(1.0F - compression);
@@ -798,8 +799,7 @@ static inline auto course_mean(const float2 box, const Met met, const Dimensions
     const bool together = same(box) && (same(dimensions) && ...);
     const Worker worker = together ? Worker::active() : Worker{0U, 1U};
     const float4 part = fold_share<Places>(Places, worker, float4(0.0F), [&](const uint index, const float4 held) {
-        const float turn = float(index) + 0.5F;
-        const Course_view own = met(box * (float2(turn / float(Places), metal::fract(0.61803399F * turn)) - 0.5F));
+        const Course_view own = met(box * (fibonacci_point(index, Places, float2(0.5F)).square.yx - 0.5F));
         const float2 doubled = rotation(own.way) * own.way;
         return held + own.cover * float4(1.0F, own.height, doubled);
     });

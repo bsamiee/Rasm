@@ -435,7 +435,7 @@ inline auto material_marking_pattern::shares(const Surface_location& root, const
     const float2 pitch(patches.pitch);
     const float narrow = metal::min(pitch.x, pitch.y);
     const Surface_location wide = root.widened(safe_div(footprint, root.footprint(), 1.0F));
-    const float2 radius = pitch * metal::sqrt(-metal::log(1.0F - share) * M_1_PI_F);
+    const float2 radius = pitch * metal::sqrt(-log1p(-share) * M_1_PI_F);
     const auto classed = [&](const float depth, const float softness, const float width) -> Marking_shares {
         const float inside = depth - scatter * normal_quantile(own);
         const auto beyond = [&](const float level) { return softness > 0.0F ? normal_survival((level - inside) / softness) : float(inside > level); };

@@ -205,6 +205,7 @@ typedef struct SUBJECT(pattern) material_yarn_order {
 struct Order_extent {
     float yarns;
     float length;
+    uint run = 0U;
 };
 
 struct Wound_yarn {
@@ -327,6 +328,8 @@ struct Strand_state {
 
 // --- [SEQUENCES]
 
+static inline auto wrapped(const float value, const float period) -> float { return value - period * metal::floor(safe_div(value, period)); }
+
 static inline auto sequence_steps(const uint count, const uint mirrored) -> uint { return mirrored != 0U ? 2U * count : count; }
 
 MEANING("Entry of a list so long at a step of its round, which runs back over the list where it is mirrored") static inline auto sequence_entry(const uint step, const uint count) -> uint {
@@ -368,13 +371,20 @@ static inline auto order_count(const material_yarn_order& order) -> float {
     return sequence_length(order_runs(order), [&](const uint index) { return float(order_run(order, index).count); });
 }
 
-template <typename Pitch>
-static inline auto order_extent(const material_yarn_order& order, const Pitch pitch) -> Order_extent {
-    const float2 total = fold(Steps<2U * field_rows_limit>(order_runs(order)), float2(0.0F), [&](const uint index, const float2 sum) {
-        const material_yarn_run run = order_run(order, index);
-        return sum + float2(float(run.count), float(metal::max(run.count, 1U)) * pitch(run));
-    });
-    return {metal::max(total.x, 1.0F), total.y};
+template <bool Whole = true, typename Pitch>
+static inline auto order_extent(const material_yarn_order& order, const Pitch pitch, const float2 limit = {}) -> Order_extent {
+    const auto passed = [&](const Order_extent held) -> Order_extent {
+        const material_yarn_run run = order_run(order, held.run);
+        return {held.yarns + float(run.count), held.length + float(metal::max(run.count, 1U)) * pitch(run), held.run + 1U};
+    };
+    const auto within = [&](const Order_extent held) {
+        const Order_extent next = passed(held);
+        return next.yarns <= limit.x && next.length <= limit.y;
+    };
+    const Steps<2U * field_rows_limit> runs(order_runs(order) - uint(!Whole));
+    const auto advance = [&](const uint, const Order_extent held) { return passed(held); };
+    const Order_extent extent = Whole ? fold(runs, Order_extent{}, advance) : fold(runs, Order_extent{}, advance, within);
+    return {metal::max(extent.yarns, float(Whole)), extent.length, extent.run};
 }
 
 MEANING("Folds the runs between two places of an order, each with the share of those yarns it holds") template <typename State, typename Step>
@@ -387,39 +397,22 @@ MEANING("Folds the runs between two places of an order, each with the share of t
 
 MEANING("Yarn of an order at a number or at a place. Round counts the yarns after which a tile holds the same ones again, 0 where it never does") template <typename Pitch>
 static inline auto wound_yarn(const material_yarn_order& order, const Order_extent whole, const float at, const bool numbered, const float round, const uint seed, const Pitch pitch) -> Wound_yarn {
-    struct Walk {
-        uint run;
-        float yarns;
-        float length;
-    };
-
-    const uint runs = order_runs(order);
     const float period = numbered ? whole.yarns : whole.length;
-    const float turn = metal::floor(at / period);
+    const float turn = metal::floor(safe_div(at, period));
     const float inside = at - period * turn;
-    const auto passed = [&](const Walk held) -> Walk {
-        const material_yarn_run run = order_run(order, held.run);
-        return {held.run + 1U, held.yarns + float(run.count), held.length + float(metal::max(run.count, 1U)) * pitch(run)};
-    };
-    const Walk found = fold(
-        Steps<2U * field_rows_limit>(runs - 1U),
-        Walk{0U, 0.0F, 0.0F},
-        [&](const uint, const Walk held) { return passed(held); },
-        [&](const Walk held) {
-            const Walk next = passed(held);
-            return inside >= (numbered ? next.yarns : next.length);
-        });
+    const Order_extent found = order_extent<false>(order, pitch, numbered ? float2(inside, INFINITY) : float2(INFINITY, inside));
+    const uint runs = whole.run;
     const material_yarn_run own = order_run(order, found.run);
     const float step = pitch(own);
     const float count = float(own.count);
-    const float place = metal::clamp(numbered ? inside - found.yarns : metal::floor((inside - found.length) / step), 0.0F, metal::max(count - 1.0F, 0.0F));
+    const float place = metal::clamp(numbered ? inside - found.yarns : metal::floor(safe_div(inside - found.length, step)), 0.0F, metal::max(count - 1.0F, 0.0F));
     const float number = turn * whole.yarns + found.yarns + place;
     const auto given_way = [&]() -> material_yarn_run {
         const bool back = found.run >= order.runs.count;
         const material_yarn_run after = order_run(order, (found.run + 1U) % runs);
         const material_yarn_run before = order_run(order, (found.run + runs - 1U) % runs);
         const float2 fades = back ? float2(after.fade, own.fade) : float2(own.fade, before.fade);
-        const float draw = unit_draws(as_type<uint>(int(number - round * metal::floor(safe_div(number, round)))), seed).x;
+        const float draw = unit_draws(as_type<uint>(int(wrapped(number, round))), seed).x;
         const float2 left = 0.5F - (float2(count - place, place + 1.0F) - 0.5F) / metal::max(metal::min(fades, 2.0F * count), FLT_MIN);
         return draw < left.x ? after : 1.0F - draw < left.y ? before : own;
     };
@@ -559,7 +552,7 @@ MEANING("Section of a yarn at the place its path is measured from, or its mean o
                 const Dual<2> arc = angle_of(aside / width) + turn + opening * (offset - v) / facing;
                 const Dual<2> span = max(strand_width(rotated, footprint), fringe / radius);
                 const Dual<2> coherence = smoothstep(0.0F, 1.0F, (sector - 2.0F * abs(turn)) / span);
-                return {arc, outline, coherence, width, as_type<uint>(int(strand - plies * metal::floor(strand / plies)))};
+                return {arc, outline, coherence, width, as_type<uint>(int(wrapped(strand, plies)))};
             };
             const Ply ply = yarn.plies > 1U ? twisted() : Ply{angle + (offset - v) / facing, 1.0F, 1.0F, 1.0F, 0U};
             const float girth = 0.5F * yarn.diameter * metal::rsqrt(path.fineness) * ply.radius / pressed.value;

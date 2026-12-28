@@ -19,6 +19,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 #endif
@@ -775,7 +776,6 @@ template <typename Present>
 // --- [RAYS]
 
 static inline auto rays_cut(const material_rays set, const Grain_point& at, const uint field, const float sight) -> Dual<2> {
-    constexpr float golden = 0.618034F;
     const float faded = metal::abs(sight);
     const float way = sight > 0.0F ? -1.0F : 1.0F;
     const auto entered = [&](const Dual<2> past) {
@@ -818,7 +818,7 @@ static inline auto rays_cut(const material_rays set, const Grain_point& at, cons
                         const float place = first + float(index >> 1U);
                         const float number = place + metal::floor(origin);
                         const float wrapped = number - count * metal::floor(number / count);
-                        const Dual<2> level = height + metal::fract(golden * wrapped) * (1.0F - set.storied);
+                        const Dual<2> level = height + metal::fract(-golden_sequence(uint(wrapped))) * (1.0F - set.storied);
                         const float row = metal::floor(level.value - 0.5F) + float(index & 1U);
                         const float4 draw = unit_draws(int4(int(wrapped), int(2.0F * bands[lane]) + int(lane), int(row), 0), field);
                         const Dual<2> present = smoothstep(-1.0F, 1.0F, (draw.w - removed) / blur);

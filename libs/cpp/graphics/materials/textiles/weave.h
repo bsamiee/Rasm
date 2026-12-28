@@ -181,6 +181,11 @@ private:
     MEANING("Meters from a yarn of a run to the next in the finished cloth") auto spaced(const uint side) const {
         return [this, side](const material_yarn_run run) { return (run.pitch > 0.0F ? run.pitch : yarns_of(side, run.yarn)->pitch) * (1.0F - float2(shrinkage)[1U - side]); };
     }
+
+    auto repeat(const uint side, const Order_extent extent) const -> float {
+        const uint plain = yarn_repeat(yarn_repeat(ground.repeat()[side], uint(extent.yarns)), side == 1U && selvage.width > 0.0F ? selvage.draft.repeat().y : 1U);
+        return float(figure.stated() ? yarn_repeat(yarn_repeat(plain, pattern.repeat()[side]), uint(order_count(side == 0U ? figure_ends : figure_picks))) : plain);
+    }
 #endif
 } material_weave;
 
@@ -250,11 +255,11 @@ MEANING("Share of the bending two systems of so much crimp take") static inline 
 inline auto material_weave::spacings() const -> metal::array<shading_pattern_steps, 3> {
     const auto apart = [&](const uint side) {
         const Order_extent extent = order_extent(order(side), spaced(side));
-        return float2(1.0F, float(yarn_repeat(ground.repeat()[side], uint(extent.yarns)))) * (extent.length / extent.yarns);
+        return float2(1.0F, repeat(side, extent)) * (extent.length / extent.yarns);
     };
     const float2 warps = apart(0U);
     const float2 wefts = apart(1U);
-    return {{shading_pattern_steps{float2(warps.y, 0.0F), float2(0.0F, wefts.y), grain}, warp.yarn.dyeing.steps(warps.x, true, grain), weft.yarn.dyeing.steps(wefts.x, false, grain)}};
+    return {{grid_steps(float2(warps.y, wefts.y), grain), warp.yarn.dyeing.steps(warps.x, true, grain), weft.yarn.dyeing.steps(wefts.x, false, grain)}};
 }
 
 template <bool Embedded>
@@ -271,11 +276,7 @@ template <bool Embedded>
 
         const metal::array<Order_extent, 2> orders{{order_extent(order(0U), spaced(0U)), order_extent(order(1U), spaced(1U))}};
         const float2 pitch = float2(orders[0].length, orders[1].length) / float2(orders[0].yarns, orders[1].yarns);
-        const auto unit = [&](const uint side) {
-            const uint plain = yarn_repeat(yarn_repeat(ground.repeat()[side], uint(orders[side].yarns)), side == 1U ? selvage.draft.repeat().y : 1U);
-            return float(drawn ? yarn_repeat(yarn_repeat(plain, pattern.repeat()[side]), uint(order_count(side == 0U ? figure_ends : figure_picks))) : plain);
-        };
-        const float2 units(unit(0U), unit(1U));
+        const float2 units(repeat(0U, orders[0]), repeat(1U, orders[1]));
         const Pattern_period edges = held.period.on(held.stock);
         const Pattern_period period(edged ? float2(0.0F, edges.length.y) : edges.length, edges.stretch);
         const Repeating_lattice frame = repeating(metal::float2x2(float2(units.x * pitch.x, 0.0F), float2(0.0F, units.y * pitch.y)), period, grain);
