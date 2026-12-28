@@ -1,5 +1,6 @@
 #pragma once
 
+#include "deposits.h"
 #include "fronts.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
@@ -28,11 +29,8 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost {
     uint32_t orders PARAMETER(parameter_unit_one, 1, material_frost_orders, "Orders of branches, a bare stem at 1");
     float rime PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the face between branches under fine rime");
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Rise of a stem above the face") USUAL(0.0001F, 0.002F);
-    packed_float3 color COLOR("Color of the light a crystal turns back, linear Rec.709");
-    float turned PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light it turns back at its nucleus");
-    float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that cover lost by the tips");
-    float ior PARAMETER(parameter_unit_one, 1.0F, 3.0F, "Index of refraction of a crystal");
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of a crystal's faces");
+    float thinning PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its cover lost by the tips");
+    material_deposit matter MEANING("Its ice, which hides the more of the face the higher a stem rises at its nucleus");
     STAGE
 } material_frost;
 
@@ -74,6 +72,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
 
 inline auto material_frost::operator()(const Surface_state held) const -> Surface_state {
     constexpr float densest = 1.0F - 0x1p-10F;
+    constexpr float hours_a_year = 8766.0F;
 
     struct Branch {
         Dual<2> along;
@@ -134,22 +133,26 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
         const float dusted = metal::saturate(rime * uneven(held.site, 0.25F * pitch, 0.5F, branch(growth.seed, 9U)).value);
         const float feathered = metal::mix(0.5F * breadth, metal::smoothstep(0.0F, 0.5F, grown.ridge.value), frequency_clamp(pixel / pitch));
         const Dual<2> thin = 1.0F - taper * thinning;
-        const float stopped = metal::min(turned * thin.value, densest);
+        const float returned = height * matter.scattering;
+        const material_tone tone = matter.tone({height, front.age.value / hours_a_year, {}, 0.0F});
+        const float3 color(tone.color);
+        const float stopped = metal::min(returned / (1.0F + returned) * thin.value, densest);
         const float returning = stopped / (1.0F - stopped);
-        const auto iced = with<&metal_surface_properties::ior, &metal_surface_properties::roughness>(held.surface, ior, roughness);
+        const auto iced = with<&metal_surface_properties::ior, &metal_surface_properties::roughness>(held.surface, matter.ior, tone.roughness);
         const auto seen_through = [&] {
             const material_constituent host = material_constituent::of(held.surface);
             const float back = returning / held.surface.thickness;
-            const auto rimed = host.attenuating(float3(host.absorption) + 0.5F * back * kubelka_munk_ratio(float3(color)), float3(back / shading::two_stream_scattering), 0.0F);
-            return with<&material_constituent::ior>(rimed, ior).filling(iced, held.surface.thickness);
+            const auto rimed = host.attenuating(float3(host.absorption) + 0.5F * back * kubelka_munk_ratio(color), float3(back / shading::two_stream_scattering), 0.0F);
+            return with<&material_constituent::ior>(rimed, matter.ior).filling(iced, held.surface.thickness);
         };
-        const auto sheeted = [&] { return shading::lit_through(iced, laid_over(shading::layer_light(Pigment::from(float3(color), returning)), shading::sheet_light(held.surface))); };
+        const auto sheeted = [&] { return shading::lit_through(iced, laid_over(shading::layer_light(Pigment::from(color, returning)), shading::sheet_light(held.surface))); };
         const auto solid = [&] {
-            const auto ice = with<&metal_surface_properties::ior, &metal_surface_properties::opacity>(dielectric_surface(float3(color), roughness), ior, held.surface.opacity);
+            const auto ice = with<&metal_surface_properties::ior, &metal_surface_properties::opacity, &metal_surface_properties::fuzz>(
+                dielectric_surface(color, tone.roughness), matter.ior, held.surface.opacity, float4(color, matter.fuzz));
             return phase_mixed(held.surface, ice, stopped);
         };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();
-        return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent).raised((grown.ridge + grown.hidden) * thin * (height * front.covered));
+        return held.replaced(crystal, front.covered * (1.0F - (1.0F - dusted) * (1.0F - feathered)), held.constituent, matter.porosity).raised((grown.ridge + grown.hidden) * thin * (height * front.covered));
     };
     return metal::min3(hours, growth.sites.spacing, growth.sites.speed) > 0.0F ? crystallized() : held;
 }
@@ -183,14 +186,10 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
 
 [[gnu::always_inline]] inline auto material_frost_damage::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const float bared = metal::saturate(safe_div(taken.value, 0.25F * thickness * least * breadth));
-    const Dual<2> left = taken.without_unresolved_variance() * crumbs;
-    return held.with<&Surface_state::surface, &Surface_state::coat, &Surface_state::hardness, &Surface_state::deposit, &Surface_state::surroundings>(
-        with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
-            held.surface, metal::mix(held.surface.roughness, metal::max(roughness, held.surface.roughness), bared), metal::mix(held.surface.diffuse_roughness, 1.0F, bared)),
-        held.coat + left,
-        held.hardness * (1.0F - softening * bared),
-        held.deposit * (1.0F - bared),
-        held.surroundings.settled(left, held.surface.base.rgb));
+    const Dual<2> left = max(taken.without_unresolved_variance() * crumbs - held.surroundings.worn, 0.0F);
+    const auto broken = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
+        held.surface, metal::mix(held.surface.roughness, metal::max(roughness, held.surface.roughness), bared), metal::mix(held.surface.diffuse_roughness, 1.0F, bared));
+    return held.with<&Surface_state::surface, &Surface_state::hardness, &Surface_state::deposit>(broken, held.hardness * (1.0F - softening * bared), held.deposit * (1.0F - bared)).strewn(left, broken);
 }
 
 #endif

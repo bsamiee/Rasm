@@ -8,7 +8,7 @@
 #include "graphics/materials/structure/layering.h"
 #include "graphics/materials/structure/section.h"
 #include "graphics/materials/structure/strands.h"
-#include "graphics/materials/weathering/growth.h"
+#include "graphics/materials/weathering/deposits.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

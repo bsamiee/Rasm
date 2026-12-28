@@ -1,4 +1,5 @@
 #include "damp.h"
+#include "deposits.h"
 #include "exposure.h"
 #include "fading.h"
 #include "frost.h"
@@ -6,7 +7,6 @@
 #include "growth.h"
 #include "leaks.h"
 #include "liquids.h"
-#include "soiling.h"
 #include "stains.h"
 #include "vines.h"
 

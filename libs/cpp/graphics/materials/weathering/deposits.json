@@ -1,0 +1,86 @@
+{
+    "material_deposit": {
+        "brochantite": {
+            "fresh": { "color": [0.3, 0.41, 0.37], "roughness": 0.66 },
+            "aged": { "color": [0.165, 0.235, 0.212], "roughness": 0.6 },
+            "dried": { "color": [0.31, 0.345, 0.31], "roughness": 0.7 },
+            "sealed": { "color": [0.125, 0.185, 0.195], "roughness": 0.55 },
+            "turning": 20.0,
+            "drying": 90.0,
+            "sealing": 110.0,
+            "separation": 1.8,
+            "scattering": 70000.0,
+            "porosity": 0.4,
+            "ior": 1.73
+        },
+        "cuprite": { "fresh": { "color": [0.17, 0.042, 0.016], "roughness": 0.34 }, "aged": { "color": [0.07, 0.022, 0.012], "roughness": 0.28 }, "turning": 6.0, "scattering": 300000.0, "porosity": 0.05, "ior": 2.7 },
+        "tenorite": { "fresh": { "color": [0.06, 0.032, 0.02], "roughness": 0.5 }, "aged": { "color": [0.021, 0.018, 0.016], "roughness": 0.45 }, "turning": 8.0, "scattering": 150000.0, "porosity": 0.05, "ior": 2.7 },
+        "chalcocite": { "fresh": { "color": [0.11, 0.055, 0.045], "roughness": 0.35 }, "aged": { "color": [0.022, 0.02, 0.024], "roughness": 0.3 }, "turning": 2.5, "scattering": 400000.0, "porosity": 0.05, "ior": 2.7 },
+        "acanthite": { "fresh": { "color": [0.075, 0.055, 0.05], "roughness": 0.35 }, "aged": { "color": [0.02, 0.019, 0.022], "roughness": 0.3 }, "turning": 2.0, "scattering": 400000.0, "porosity": 0.05, "ior": 2.9 },
+        "zincite": { "fresh": { "color": [0.42, 0.43, 0.44], "roughness": 0.5 }, "aged": { "color": [0.3, 0.31, 0.32], "roughness": 0.6 }, "turning": 1.0, "scattering": 60000.0, "porosity": 0.1, "ior": 2.0 },
+        "brass_oxide": { "fresh": { "color": [0.24, 0.13, 0.05], "roughness": 0.42 }, "aged": { "color": [0.1, 0.06, 0.03], "roughness": 0.4 }, "turning": 6.0, "scattering": 120000.0, "porosity": 0.08, "ior": 2.35 },
+        "salt": { "fresh": { "color": [0.85, 0.85, 0.82], "roughness": 0.9 }, "aged": { "color": [0.72, 0.71, 0.66], "roughness": 0.95 }, "turning": 10.0, "scattering": 60000.0, "porosity": 0.7, "ior": 1.49, "fuzz": 0.2 },
+        "ice_crystals": { "fresh": { "color": [0.9, 0.94, 0.97], "roughness": 0.4 }, "scattering": 6666.6667, "ior": 1.3098 },
+        "house_dust": { "source": "100 m2 of shadow a kilogram and 500 kg in a cubic meter", "fresh": { "color": [0.33, 0.29, 0.25], "roughness": 1.0 }, "scattering": 50000.0, "porosity": 0.811321, "ior": 1.5 },
+        "city_grit": { "source": "45 m2 of shadow a kilogram and 700 kg in a cubic meter", "fresh": { "color": [0.16, 0.145, 0.13], "roughness": 1.0 }, "scattering": 31500.0, "porosity": 0.735849, "ior": 1.5 }
+    },
+    "material_dust": {
+        "household": {
+            "synonyms": ["dusty"],
+            "lint": { "length": 0.006, "length_spread": 1.5, "width": 2e-5, "width_spread": 0.6, "depth": 1e-5, "curvature_spread": 300.0, "orientation_spread": 3.1416, "density": 0.005, "density_spread": 2.0, "seed": 7 },
+            "matter": "house_dust",
+            "fall": 54.0,
+            "years": 0.076,
+            "settling": 0.8,
+            "gathering": 1.6,
+            "reach": 0.004,
+            "grain": 0.00022,
+            "specks": 0.35,
+            "clouding": 0.7,
+            "cloud": 0.12,
+            "seed": 8
+        },
+        "city_sill": {
+            "synonyms": ["dirty", "grimy", "sooty"],
+            "base": "household",
+            "lint": { "density": 0.002 },
+            "matter": "city_grit",
+            "fall": 150.0,
+            "years": 10.0,
+            "settling": 0.95,
+            "reach": 0.008,
+            "grain": 0.0003,
+            "specks": 0.5,
+            "clouding": 0.4,
+            "cloud": 0.05,
+            "seed": 9
+        },
+        "open_ledge": { "synonyms": ["street dust"], "base": "city_sill", "rains": 110.0, "washed": 0.98, "blown": 10.0, "seed": 11 },
+        "attic_beam": { "base": "household", "fall": 10.0, "years": 60.0, "clouding": 0.5, "seed": 10 }
+    },
+    "material_wiping": { "fingertip": { "synonyms": ["smudge", "smear"], "width": 0.013, "margin": 0.0015, "left": 0.05, "streak": 0.0005, "streaking": 0.6, "heaped": 0.5, "seed": 1 }, "cloth": { "width": 0.1, "margin": 0.01, "left": 0.12, "streak": 0.003, "streaking": 0.9, "heaped": 0.05, "seed": 2 } },
+    "material_fingerprints": {
+        "hand": {
+            "synonyms": ["greasy finger marks"],
+            "extent": [0.015, 0.021],
+            "ridge": 0.00048,
+            "spacing": 0.034,
+            "share": 0.55,
+            "direction": 1.5708,
+            "disorder": 0.5,
+            "slide": 0.3,
+            "core": 0.12,
+            "stem": 0.005,
+            "slant": 0.245,
+            "arch": 0.35,
+            "arched": -0.75,
+            "looped": -0.35,
+            "margin": 0.24,
+            "strain": 0.0002,
+            "unevenness": 0.25,
+            "grease": { "color": [0.75, 0.72, 0.66], "roughness": 0.42 },
+            "hiding": 0.1,
+            "seed": 3
+        }
+    }
+}
