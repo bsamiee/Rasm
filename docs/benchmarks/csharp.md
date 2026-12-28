@@ -178,6 +178,7 @@ Each case names the production change that turns it red and the metric that show
 - `ErrorDiagnostics` `Recorded` over 512 causes: `Report` drops `Strict` on causes (`alloc_bytes`, `wall_ns`)
 - `Layouts` `Open`: `Visible` stops windowing (`wall_ns`, `alloc_bytes`)
 - `Layouts` `PageDown`: rows rebuild in place of moving from `Prior` (`alloc_bytes`, `wall_ns`)
+- `CollectionView` `Redrawn`: every draw makes each item's face, or a sectioned gallery draws the tiles out of view (`wall_ns`, `alloc_bytes`)
 - `Mount`: `Arranged` stops reusing `Prior` (`wall_ns`, `alloc_bytes`)
 - `View` `Drawn`: `Built` rebuilds rebound members, or `Placed` redraws a component for an offer it never read (`wall_ns`, `alloc_bytes`)
 - `Pointers` `Hover`: `Touched` stops pruning (`wall_ns`)
