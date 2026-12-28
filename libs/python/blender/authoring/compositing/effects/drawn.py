@@ -134,14 +134,14 @@ class _Kept(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 class _Moment(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """One frame of an effect in one view: the file it belongs in, and the frame it goes on from.
 
-    `path` is `None` where nothing is stored, `aside` marks a render that is a step of another picture, as a preview is,
+    `path` is `None` where nothing is stored, `private` marks a render that is a step of another picture, as a preview is,
     and `first` a frame that goes on from none.
     """
 
     stage: Stage
     view: str
     path: Path | None
-    aside: bool
+    private: bool
     first: bool
     past: _Kept | None
 
@@ -244,12 +244,12 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
         view = stage.image.spec().get_string_attribute("view") if scene.render.use_multiview else ""
         if float(self.started(number)) <= 0.0:
             return Ok(NOTHING)
-        aside, held = scene.original.session_uid in private_scenes(), stage.kept.get((stage.name, view))
+        private, held = scene.original.session_uid in private_scenes(), stage.kept.get((stage.name, view))
         moment = _Moment(
             stage=stage,
             view=view,
-            path=None if aside or not self.folder else Path(bpy.path.abspath(self.folder), view, f"{number:04}.exr"),
-            aside=aside,
+            path=None if private or not self.folder else Path(bpy.path.abspath(self.folder), view, f"{number:04}.exr"),
+            private=private,
             first=not self.keeps or before < 0 or float(self.started(before)) <= 0.0,
             past=held if isinstance(held, _Kept) and held.frame == before else None,
         )
@@ -278,7 +278,7 @@ class DrawnEffect(StagedEffect, frozen=True, kw_only=True):
                 return self._drawn(moment, picture, wanted, fitting, effects)
             case _ if fitting is not None:
                 return fitting.read().bind(partial(self._answered, moment, picture, fitting.source, None))
-            case _ if moment.aside:
+            case _ if moment.private:
                 return Ok(NOTHING)
             case Error(faults):
                 return Error(Fault.of(Reason.UNMET, name, faults[0].message, member=f"a Mac to draw frame {moment.number}, for which no stored frame fits"))
