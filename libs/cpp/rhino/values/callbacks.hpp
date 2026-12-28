@@ -11,8 +11,8 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.hpp"
+#include "boundary.hpp"
+#include "errors.hpp"
 
 namespace rhino::values {
 

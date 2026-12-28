@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/media/film_burn.h"
+#include "film_burn.h"
 #include "graphics/shading/grid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

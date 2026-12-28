@@ -1,8 +1,8 @@
+#include "combustion.h"
+#include "fluids.h"
 #include "graphics/effects/particles.h"
-#include "graphics/effects/simulation/combustion.h"
-#include "graphics/effects/simulation/fluids.h"
-#include "graphics/effects/simulation/particles.h"
 #include "graphics/shading/numerics/reservation.h"
+#include "particles.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "graphics/effects/simulation/pressure.h"
-#include "graphics/effects/simulation/simulation.hpp"
+#include "pressure.h"
+#include "simulation.hpp"
 
 #pragma clang assume_nonnull begin
 

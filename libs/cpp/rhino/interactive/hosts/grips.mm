@@ -1,4 +1,4 @@
-#include "rhino/interactive/hosts/grips.hpp"
+#include "grips.hpp"
 
 #include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
@@ -27,11 +27,11 @@
 #include <utility>
 #include <vector>
 
+#include "attachments.hpp"
+#include "interactions.hpp"
 #include "rhino/interactive/gestures/constraints.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/gestures/transforms.hpp"
-#include "rhino/interactive/hosts/attachments.hpp"
-#include "rhino/interactive/hosts/interactions.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"

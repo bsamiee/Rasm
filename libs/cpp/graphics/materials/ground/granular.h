@@ -1,15 +1,15 @@
 #pragma once
 
-#include "../aggregates/packing.h"
-#include "../stage.h"
-#include "../structure/fractures.h"
-#include "../structure/relief.h"
+#include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../aggregates/matrix.h"
-#include "../structure/solids.h"
+#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/structure/solids.h"
 #include "graphics/shading/filtered_fields.h"
 #include "graphics/shading/pigment.h"
 #include "graphics/shading/strewing.h"

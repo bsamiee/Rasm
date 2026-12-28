@@ -16,14 +16,14 @@
 #include <span>
 #include <vector>
 
-#include "rhino/interactive/gestures/constraints.hpp"
-#include "rhino/interactive/gestures/solvers.hpp"
-#include "rhino/interactive/gestures/transforms.hpp"
+#include "constraints.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
+#include "solvers.hpp"
+#include "transforms.hpp"
 
 namespace rhino::interactive::gestures {
 

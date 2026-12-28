@@ -1,4 +1,4 @@
-#include "rhino/viewport/depth.h"
+#include "depth.h"
 
 #include <algorithm>
 #include <array>
@@ -13,14 +13,14 @@
 #include <utility>
 #include <vector>
 
+#include "captures.hpp"
+#include "displays.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/viewport/captures.hpp"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/views.hpp"
+#include "views.hpp"
 
 namespace rhino::viewport {
 

@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "shapes.h"
 
 namespace {
 

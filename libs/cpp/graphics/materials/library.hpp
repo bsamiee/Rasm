@@ -20,13 +20,13 @@
 #include <utility>
 #include <vector>
 
-#include "graphics/materials/bake.h"
-#include "graphics/materials/materials.h"
-#include "graphics/materials/preview.h"
-#include "graphics/materials/program.h"
-#include "graphics/materials/stage.h"
+#include "bake.h"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/schedule.hpp"
+#include "materials.h"
+#include "preview.h"
+#include "program.h"
+#include "stage.h"
 
 #pragma clang assume_nonnull begin
 

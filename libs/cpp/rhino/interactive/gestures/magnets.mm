@@ -14,13 +14,13 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/values/identities.h"
+#include "solvers.hpp"
 
 namespace rhino::interactive::gestures {
 

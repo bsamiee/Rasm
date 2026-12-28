@@ -10,12 +10,12 @@
 #include <tuple>
 #include <utility>
 
+#include "model.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/views.hpp"
+#include "rulers.hpp"
 
 namespace rhino::interactive::scene {
 

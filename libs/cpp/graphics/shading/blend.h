@@ -3,7 +3,7 @@
 #include "primitives.h"
 #ifdef __METAL_VERSION__
 #include "color.h"
-#include "random/sequences.h"
+#include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

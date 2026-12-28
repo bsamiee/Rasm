@@ -1,4 +1,4 @@
-#include "rhino/interactive/gestures/handles.hpp"
+#include "handles.hpp"
 
 #import <AppKit/NSApplication.h>
 #include <boost/scope/scope_exit.hpp>
@@ -16,10 +16,8 @@
 #include <span>
 #include <utility>
 
-#include "rhino/interactive/gestures/constraints.hpp"
-#include "rhino/interactive/gestures/monitors.hpp"
-#include "rhino/interactive/gestures/solvers.hpp"
-#include "rhino/interactive/gestures/transforms.hpp"
+#include "constraints.hpp"
+#include "monitors.hpp"
 #include "rhino/interactive/gumball.hpp"
 #include "rhino/interactive/picks.hpp"
 #include "rhino/values/arguments.hpp"
@@ -28,6 +26,8 @@
 #include "rhino/values/geometry.h"
 #include "rhino/values/host.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "solvers.hpp"
+#include "transforms.hpp"
 
 namespace rhino::interactive::gumball {
 

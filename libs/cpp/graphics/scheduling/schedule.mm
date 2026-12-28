@@ -1,4 +1,4 @@
-#include "graphics/scheduling/schedule.hpp"
+#include "schedule.hpp"
 
 #import <IOSurface/IOSurfaceObjC.h>
 
@@ -11,8 +11,8 @@
 #include <semaphore>
 #include <thread>
 
-#include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/grid.h"
+#include "transients.hpp"
 
 #pragma clang assume_nonnull begin
 

@@ -1,4 +1,4 @@
-#include "graphics/effects/simulation/pressure.hpp"
+#include "pressure.hpp"
 
 namespace {
 

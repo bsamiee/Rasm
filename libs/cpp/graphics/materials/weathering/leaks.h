@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
 #include "fronts.h"
+#include "graphics/materials/stage.h"
 #include "growth.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

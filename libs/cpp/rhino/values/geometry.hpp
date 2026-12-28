@@ -15,12 +15,12 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
+#include "arguments.hpp"
+#include "boundary.hpp"
+#include "buffers.h"
+#include "enumerations.hpp"
+#include "errors.hpp"
+#include "geometry.h"
 
 namespace rhino::values {
 

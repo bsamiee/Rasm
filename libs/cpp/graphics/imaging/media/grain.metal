@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/media/grain.h"
+#include "grain.h"
 #include "graphics/shading/grid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

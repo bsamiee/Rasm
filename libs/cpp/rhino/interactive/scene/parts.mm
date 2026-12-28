@@ -15,9 +15,9 @@
 #include <utility>
 #include <vector>
 
+#include "geometry.hpp"
+#include "model.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/geometry.hpp"
-#include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"

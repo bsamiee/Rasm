@@ -17,7 +17,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "rhino/interactive/gestures/constraints.hpp"
+#include "constraints.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"

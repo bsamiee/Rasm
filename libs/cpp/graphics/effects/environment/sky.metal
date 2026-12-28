@@ -1,6 +1,6 @@
-#include "graphics/effects/environment/sky.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/grid.h"
+#include "sky.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

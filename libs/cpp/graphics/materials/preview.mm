@@ -1,4 +1,4 @@
-#include "graphics/materials/preview.h"
+#include "preview.h"
 
 #include <simd/simd.h>
 
@@ -10,9 +10,9 @@
 #include <mutex>
 #include <optional>
 
-#include "graphics/materials/library.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/viewport/reconstruction/denoised_scaling.hpp"
+#include "library.hpp"
 
 #pragma clang assume_nonnull begin
 

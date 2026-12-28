@@ -1,4 +1,4 @@
-#include "rhino/values/callbacks.hpp"
+#include "callbacks.hpp"
 
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFRunLoop.h>
@@ -12,9 +12,9 @@
 #include <optional>
 #include <utility>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.hpp"
+#include "arguments.hpp"
+#include "boundary.hpp"
+#include "errors.hpp"
 
 namespace rhino::values {
 

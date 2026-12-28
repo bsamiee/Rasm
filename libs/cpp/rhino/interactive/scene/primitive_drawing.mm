@@ -18,18 +18,18 @@
 #include <utility>
 #include <vector>
 
+#include "model.hpp"
+#include "primitive_builds.hpp"
+#include "projections.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/primitive_builds.hpp"
-#include "rhino/interactive/scene/projections.hpp"
-#include "rhino/interactive/scene/rulers.hpp"
-#include "rhino/interactive/scene/screens.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
+#include "rulers.hpp"
+#include "screens.hpp"
 
 namespace rhino::interactive::scene {
 

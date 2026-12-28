@@ -1,5 +1,5 @@
-#include "graphics/materials/program.h"
-#include "graphics/materials/texture_maps.h"
+#include "program.h"
+#include "texture_maps.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

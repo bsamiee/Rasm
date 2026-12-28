@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/depth/visibility.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/visibility.h"
+#include "visibility.h"
 
 #pragma METAL fp math_mode(safe)
 

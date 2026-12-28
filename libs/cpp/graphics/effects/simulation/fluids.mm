@@ -1,4 +1,4 @@
-#include "graphics/effects/simulation/fluids.hpp"
+#include "fluids.hpp"
 
 #include <functional>
 #include <iterator>

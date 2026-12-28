@@ -1,9 +1,9 @@
 #pragma once
 
-#include "../stage.h"
-#include "../weathering/fronts.h"
-#include "../weathering/growth.h"
-#include "../weathering/leaks.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/weathering/fronts.h"
+#include "graphics/materials/weathering/growth.h"
+#include "graphics/materials/weathering/leaks.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

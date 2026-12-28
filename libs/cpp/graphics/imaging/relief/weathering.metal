@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/relief/exposure.h"
-#include "graphics/imaging/relief/weathering.h"
+#include "exposure.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/primitives.h"
+#include "weathering.h"
 
 namespace {
 

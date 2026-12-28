@@ -1,4 +1,4 @@
-#include "rhino/interactive/gumball.h"
+#include "gumball.h"
 
 #include <magic_enum/magic_enum.hpp>
 
@@ -17,8 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "gumball.hpp"
 #include "rhino/interactive/gestures/handles.hpp"
-#include "rhino/interactive/gumball.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

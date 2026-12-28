@@ -1,4 +1,4 @@
-#include "graphics/imaging/filters/distance_transform.h"
+#include "distance_transform.h"
 #include "graphics/shading/grid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

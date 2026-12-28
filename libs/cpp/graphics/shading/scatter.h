@@ -1,15 +1,15 @@
 #pragma once
 
+#include "graphics/shading/random/draws.h"
 #include "hash.h"
 #include "parameter.h"
 #include "primitives.h"
-#include "random/draws.h"
 #include "varying.h"
 #ifdef __METAL_VERSION__
 #include "discs.h"
 #include "gradient_noise.h"
-#include "numerics/iteration.h"
-#include "random/sequences.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/random/sequences.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -9,8 +9,8 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/events/watchers.hpp"
 #include "rhino/values/enumerations.hpp"
+#include "watchers.hpp"
 
 namespace rhino::events {
 

@@ -1,4 +1,4 @@
-#include "graphics/effects/environment/fire.h"
+#include "fire.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/spectra.h"

@@ -7,7 +7,7 @@
 #include "graphics/shading/varying.h"
 
 #ifdef __METAL_VERSION__
-#include "../color/steps.h"
+#include "graphics/imaging/color/steps.h"
 #include "graphics/shading/sampling.h"
 #endif
 

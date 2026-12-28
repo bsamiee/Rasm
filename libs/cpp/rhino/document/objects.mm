@@ -1,4 +1,4 @@
-#include "rhino/document/objects.h"
+#include "objects.h"
 
 #include <ankerl/unordered_dense.h>
 #include <boost/scope/scope_exit.hpp>
@@ -24,8 +24,8 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/document/documents.hpp"
-#include "rhino/document/editing.hpp"
+#include "documents.hpp"
+#include "editing.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

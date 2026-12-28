@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../stage.h"
 #include "fronts.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -38,7 +38,7 @@ typedef struct ROLE(wear, 0.2F) material_frost {
 
 #ifdef __METAL_VERSION__
 
-#include "../structure/solids.h"
+#include "graphics/materials/structure/solids.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -1,4 +1,4 @@
-#include "graphics/effects/transitions/fracture.h"
+#include "fracture.h"
 #include "graphics/shading/grid.h"
 
 namespace {

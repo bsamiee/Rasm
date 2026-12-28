@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "displays.hpp"
+#include "pipelines.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/enumerations.hpp"
@@ -21,9 +23,7 @@
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/pipelines.h"
-#include "rhino/viewport/views.hpp"
+#include "views.hpp"
 
 namespace rhino::viewport {
 

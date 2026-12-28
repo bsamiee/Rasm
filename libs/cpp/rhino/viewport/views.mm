@@ -1,4 +1,4 @@
-#include "rhino/viewport/views.h"
+#include "views.h"
 
 #include <boost/scope/scope_exit.hpp>
 #include <stdckdint.h>
@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include "captures.hpp"
+#include "displays.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -27,9 +29,7 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
-#include "rhino/viewport/captures.hpp"
-#include "rhino/viewport/displays.hpp"
-#include "rhino/viewport/views.hpp"
+#include "views.hpp"
 
 namespace rhino::viewport {
 

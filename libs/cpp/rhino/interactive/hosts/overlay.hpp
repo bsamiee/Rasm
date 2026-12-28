@@ -12,10 +12,10 @@
 #include <utility>
 #include <vector>
 
+#include "attachments.h"
+#include "interactions.hpp"
 #include "rhino/interactive/gestures/monitors.hpp"
 #include "rhino/interactive/gestures/solvers.hpp"
-#include "rhino/interactive/hosts/attachments.h"
-#include "rhino/interactive/hosts/interactions.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/lettering.hpp"

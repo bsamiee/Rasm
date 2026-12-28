@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/analysis/optical_flow.h"
 #include "graphics/shading/grid.h"
+#include "optical_flow.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
-#include "graphics/imaging/filters/guided.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/sampling.h"
+#include "guided.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

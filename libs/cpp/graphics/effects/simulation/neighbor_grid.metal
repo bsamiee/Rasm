@@ -1,4 +1,4 @@
-#include "graphics/effects/simulation/neighbor_grid.h"
+#include "neighbor_grid.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -13,11 +13,11 @@
 #include <span>
 #include <tuple>
 
-#include "rhino/interactive/gestures/solvers.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
+#include "solvers.hpp"
 
 namespace rhino::interactive::gestures {
 

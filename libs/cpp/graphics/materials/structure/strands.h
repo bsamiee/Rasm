@@ -4,7 +4,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../stage.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/dual.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/hash.h"

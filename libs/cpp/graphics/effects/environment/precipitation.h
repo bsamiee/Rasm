@@ -10,7 +10,7 @@
 #include <stdint.h>
 #endif
 
-#include "../coverage.h"
+#include "graphics/effects/coverage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/scatter.h"
