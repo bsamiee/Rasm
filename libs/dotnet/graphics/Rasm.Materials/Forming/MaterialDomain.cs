@@ -203,7 +203,7 @@ public sealed record MaterialSurroundings {
     [Description("Direction and amount of the water leaving each texel, in place of what erosion finds")]
     public Option<SurfaceTexture> Runoff { get; init; }
 
-    [Description("Factor on the rain that erodes, and one on the matter that falls. Omit for all of both")]
+    [Description("Factor on the rain that erodes in red, and one on the matter that falls in green. Omit for the rain the surface holds, as a supply of it says or an eave leaves it, and all of that matter")]
     public Option<SurfaceTexture> Rainfall { get; init; }
 
     [Description("Hardness by which the bed resists erosion, Mohs over 10. Omit for that of the surface")]

@@ -74,7 +74,6 @@ public sealed class DesignMaps(Func<MaterialDesign, IO<MaterialLibrary>> library
                     Supplies = known.Map(static row => new MaterialSupply(row.Texture, row.Plane.Property) {
                         Radius = Some(UnitsNet.Length.FromMeters(row.Plane.Radius)), Basis = material_supply_basis.@object,
                     }).Strict(),
-                    Rainfall = known.Find(static row => row.Plane.Property is material_property.rain).Map(static row => row.Texture),
                 },
             }))
             from written in raster.Archive(stream, properties, s_kept)

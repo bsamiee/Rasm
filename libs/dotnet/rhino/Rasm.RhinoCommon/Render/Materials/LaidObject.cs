@@ -30,7 +30,7 @@ public sealed record LaidChart(
     Rectangle Window, PixelExtent Extent,
     [property: Description("Writes every texel in memory it is given, row by row from the top left and as large as the chart: the point of the material in meters, x along its courses and y down. W is the share of the texel the chart covers, and below 0 where the surface goes on past its border")]
     Func<Func<Span2D<Vector4>>, IO<Unit>> Write,
-    [property: Description("What was measured on the object, in the texels and at the radii it was measured in, and in meters of the material. Rain is a share of what the same face takes in the open. Channels past the lanes of a property hold 1, so all of the matter that falls stands beside the rain")]
+    [property: Description("What was measured on the object, in the texels and at the radii it was measured in, and in meters of the material. Rain is a share of what the same face takes in the open")]
     Seq<MeasuredPlane> Known) {
     [Description("What the object states for itself, its strokes where the chart sees them. One round a corner lies behind it at its true distance")]
     public MaterialInstance Instance { get; init; } = new();
@@ -44,7 +44,7 @@ public sealed record LaidObject {
 
     [Description("Properties a design reads from the object. Measure at least these")]
     public static Seq<material_property> Reads { get; } = [
-        material_property.convexity, material_property.visibility, material_property.facing, material_property.rain, material_property.splash, material_property.flow,
+        material_property.convexity, material_property.sky, material_property.visibility, material_property.facing, material_property.rain, material_property.splash, material_property.flow,
     ];
 
     private sealed record Ground(Vector2[] Shares, Seq<(MaterialChannel Channel, float Radius, ReadOnlyMemory2D<float>[] Lanes)> Planes);
@@ -214,7 +214,7 @@ public sealed record LaidObject {
             };
             return new MeasuredPlane(plane.Channel.Property, cut.Rebased().Sampled(cut.Content, index => {
                 (int row, int column) = int.DivRem(index, window.Width);
-                Vector4 value = Vector4.One;
+                Vector4 value = default;
                 for (int lane = 0; lane < plane.Lanes.Length; lane++)
                     value[lane] = plane.Lanes[lane].Span[window.Y + row, window.X + column] is var held && float.IsNaN(held) ? plane.Channel.Unformed[lane] : held * unit;
                 return value;
