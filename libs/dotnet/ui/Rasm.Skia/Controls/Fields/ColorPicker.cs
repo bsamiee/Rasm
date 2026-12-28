@@ -37,7 +37,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             Spoken = Accessible.Derived with { Value = new AccessValue.Text(ColorText.Written(color, ColourSpace.Rgb)) },
         };
 
-    public override View Build(BuildContext context) {
+    public override View Drawn(Context context) {
         Configuration gamut = Gamut.IfNone(context.Theme.Theme.ColorScheme.Gamut);
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Seq<Unicolour> offered = Swatches.IfNone(() => Value.Domain is Domain<Unicolour>.Offered choices ? choices.Items : []);
@@ -45,8 +45,8 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         Option<Unicolour> shown = current || Value.Reference.Map(color => In(color, gamut)) || Value.Default.Map(color => In(color, gamut));
         View patch = current.Map(Patch).IfNone(Bound.Blank) with {
             Behavior = Behavior.None with {
-                Lift = Value.Value.Map(static color => Lift.Of(_ => new DataTransfer.Color(color))),
-                Drop = Value.Settable ? Some(Drop.Of<DataTransfer.Color>((drop, _, _) => Value.Write(EditPhase.Commit, In(drop.Value, gamut)))) : None,
+                Lift = Value.Value.Map(static color => Lift.Of(_ => new Transfer.Color(color))),
+                Drop = Value.Settable ? Some(Drop.Of<Transfer.Color>((drop, _, _) => Value.Write(EditPhase.Commit, In(drop.Value, gamut)))) : None,
             },
         };
         View face = (current.Exists(static color => !color.IsInRgbGamut) ? patch.WithState(StyleState.Warning) : patch) with {
@@ -118,16 +118,16 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             return new Vector2(x.Share(ColorChannels.At(coord, axes.X)), axes.FlipY ? height.Complement : height);
         }
 
-        Grips<Unicolour> grips = FieldGrips.Latticed(FieldGrips.Fixed<Unicolour>(
-            held => [new Grip(Grips.Keyed(0), Point(model.Read(held)))],
-            (held, _, target, _) => {
+        Grips<Unicolour> grips = Grips.Of<Unicolour>(
+            held => Grips.Numbered([Point(model.Read(held))]),
+            (held, grip, _) => {
                 (double, double, double) current = model.Read(held);
                 Vector2 shown = Point(current);
-                Vector2 at = plane.Constrained(target);
+                Vector2 at = plane.Constrained(grip.At);
                 (double, double, double) across = at.X == shown.X ? current : ColorChannels.With(current, axes.X, x.AtShare(at.X));
                 return at == shown ? held
                     : model.Make(at.Y == shown.Y ? across : ColorChannels.With(across, axes.Y, y.AtShare(axes.FlipY ? 1d - at.Y : at.Y)), held.Alpha.A);
-            }), new Vector2(plane is PlotPlane.Polar ? 24f : 20f, 20f));
+            }).OnLattice(plane is PlotPlane.Polar ? 24f : 20f);
         return new Interaction.Drag<Unicolour>(Value, grips) {
             Fine = Fine,
             Snaps = Snaps,

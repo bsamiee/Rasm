@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using LanguageExt.ClassInstances;
 using Rasm.Editing;
@@ -7,33 +8,6 @@ using Rasm.Skia.Input;
 namespace Rasm.Skia.Interactions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public readonly record struct StrokePoint(Vector2 At, NodaTime.Duration Time) {
-    public Option<Stylus> Stylus { get; init; }
-}
-
-public closed partial record Interaction {
-    public sealed record Trace(Func<Seq<StrokePoint>, EditPhase, IO<Unit>> Drawn) : Interaction {
-        public bool Closed { get; init; }
-
-        internal Option<Reply> Traced(Gesture.Press press, HitTarget aim)
-            => aim.Frame.Bind(frame => {
-                Seq<StrokePoint> Projected(Seq<StrokePoint> trail)
-                    => trail.Filter(static point => Figure.Placeable(point.At))
-                        .Choose(point => frame.At(point.At).Filter(Figure.Placeable).Map(at => point with { At = at })).Strict();
-
-                return new Tracking<(int Seen, Seq<StrokePoint> Points)>((0, []),
-                    [Tracking<(int Seen, Seq<StrokePoint> Points)>.Observe(static state => state.Points, (phase, points) => Drawn(points, phase))],
-                    CursorShape.Crosshair) {
-                    Step = (_, last, next) => next is Gesture.Press traced
-                        ? Some((traced.Trail.Count, traced.Trail.Count >= last.Seen
-                            ? last.Points + Projected(traced.Trail.Skip(last.Seen)) : Projected(traced.Trail)))
-                        : None,
-                    Released = state => Closed && state.Points is [var first, _, _, ..] ? state with { Points = state.Points.Add(first) } : state,
-                }.Began(press);
-            });
-    }
-}
 
 internal sealed record Tracking<TState> where TState : notnull {
     private TState Start { get; }
@@ -46,7 +20,7 @@ internal sealed record Tracking<TState> where TState : notnull {
     internal Func<TState, TState> Released { get; init; } = static state => state;
     internal Func<TState, Option<Vector2>> Detent { get; init; } = static _ => None;
     internal Func<TState, Option<Figure>> Preview { get; init; } = static _ => None;
-    internal Func<TState, Option<IO<DataTransfer>>> Lifted { get; init; } = static _ => None;
+    internal Func<TState, Option<IO<Transfer>>> Lifted { get; init; } = static _ => None;
 
     internal Tracking(TState start, Seq<Func<EditPhase, TState, TState, Option<IO<Unit>>>> observers, CursorShape cursor) {
         Start = start;
@@ -55,20 +29,21 @@ internal sealed record Tracking<TState> where TState : notnull {
         Cursor = cursor;
     }
 
-    internal static Func<EditPhase, TState, TState, Option<IO<Unit>>> Observe<T>(Func<TState, T> project, Func<EditPhase, T, IO<Unit>> write)
+    [Description("Writes a part of the state as it changes. Settling, it also commits a value that a preview already shows")]
+    internal static Func<EditPhase, TState, TState, Option<IO<Unit>>> Observe<T>(Func<TState, T> project, Func<EditPhase, T, IO<Unit>> write, bool settles = false)
         where T : notnull
         => (phase, from, to) => {
             T value = project(to);
-            return phase == EditPhase.Cancel || !EqDefault<T>.Equals(project(from), value) ? Some(write(phase, value)) : None;
+            return phase == EditPhase.Cancel || (settles && phase == EditPhase.Commit) || !EqDefault<T>.Equals(project(from), value) ? Some(write(phase, value)) : None;
         };
 
     internal Option<Reply> Began(Gesture first) => Step(Start, Last, first).Map(state => Continued(state, first is Gesture.Press { Dragged.IsSome: true }));
 
     internal Option<Reply> Stepped(Gesture gesture) => Stepped(start => Step(start, start, gesture));
 
-    internal Option<Reply> Stepped(Func<TState, Option<TState>> next)
+    internal Option<Reply> Stepped(Func<TState, Option<TState>> next, Option<EditPhase> phase = default)
         => from state in next(Start)
-           let effects = Held.Choose(held => held.Emit(EditPhase.Commit, Start, state)).Strict()
+           let effects = Held.Choose(held => held.Emit(phase.IfNone(EditPhase.Commit), Start, state)).Strict()
            where !effects.IsEmpty
            select new Reply(effects, None);
 

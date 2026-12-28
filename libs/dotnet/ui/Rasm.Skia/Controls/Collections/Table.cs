@@ -109,7 +109,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
 
     private HashMap<Key, float> Widths => Sized.Bind(static sized => sized.Value).IfNone([]);
 
-    public override View Build(BuildContext context) {
+    public override View Drawn(Context context) {
         BoxSizing fillWidth = BoxSizing.Content with { Width = Sizing.Fill };
         HashMap<Key, Column<T>> columns = Keyed.Index(Columns.Map(static column => (column.Key, column)));
         Seq<(Column<T> Column, ColumnLayout Layout)> shown = toSeq(Layouted(Collection.ColumnLayouts.Bind(static layout => layout.Value).IfNone([]))
@@ -184,7 +184,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
                             }))) { Style = StyleRole.Header, BoxSizing = fillWidth with { Sticks = PhysicalAxis.Vertical } }, Seq<Command<Unit>>(), Option<View>.None),
                     TableEntry<T>.Datum { Value: var datum } => Filled(datum),
                 };
-                Option<Drop> drop = Moved.Map(moved => Drop.Of<DataTransfer.Keys>((transfer, _, placement) => moved(
+                Option<Drop> drop = Moved.Map(moved => Drop.Of<Transfer.Keys>((transfer, _, placement) => moved(
                     transfer.Paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, Collection.ScopeDescendants)), target, placement)) with { Nests = Collection.Children.IsSome });
                 return (drop.IsSome ? new Flex(PhysicalAxis.Vertical, body) { BoxSizing = fillWidth with { Sticks = body.BoxSizing.Sticks } } : body) with {
                     Key = row.Key,
@@ -213,8 +213,6 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
             Interaction.Choose choose = new(rows.Selectable, Collection.Chosen) {
                 Hovered = Hovered,
                 Activated = Activated,
-                Lifted = Moved.Map<Func<Seq<Key>, IO<DataTransfer>>>(_ => moving => IO.pure<DataTransfer>(new DataTransfer.Keys(moving.Choose(key =>
-                    rows.ByKey.Find(key).Map(entry => Collection.Grouped.IsSome ? entry.Row.Path.Tail : entry.Row.Path))))),
             };
             View Listed(Func<View, Key, View> wrap) => new List(PhysicalAxis.Vertical, rows.Keys, key => rows.ByKey.Find(key)
                 .Map(entry => entry.Row.Item is TableEntry<T>.Datum ? wrap(Line(entry.Row, entry.Index, entry.Number), key) : Line(entry.Row, entry.Index, entry.Number))
@@ -227,13 +225,19 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
             View content = Collection.Chosen.IsSome || Hovered.IsSome || Activated.IsSome || Moved.IsSome
                 ? choose.Drawn(Listed) with { Spoken = Accessible.Derived }
                 : Listed(static (view, _) => view);
-            return new Scroll(PhysicalAxis.Vertical, content) { KeepsEnd = Collection.Follows }.Grown();
+            return new Scroll(PhysicalAxis.Vertical, content) {
+                KeepsEnd = Collection.Follows,
+                Behavior = Behavior.None with {
+                    Lift = Moved.Map(_ => Lift.Of(moving => new Transfer.Keys(moving.Choose(key =>
+                        rows.ByKey.Find(key).Map(entry => Collection.Grouped.IsSome ? entry.Row.Path.Tail : entry.Row.Path))))),
+                },
+            }.Grown();
         }
     }
 
     // --- [CELLS]
 
-    private View Content(BuildContext context, Column<T> column, T row, Key key)
+    private View Content(Context context, Column<T> column, T row, Key key)
         => (column.Cell.Map(cell => cell(row))
             || column.Field.Map(field => Form.Control(field, Held(context, row, key)))
             || column.Text.Map<View>(text => {
@@ -259,19 +263,19 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
             },
         };
 
-    private Snapshot<T> Held(BuildContext context, T row, Key key)
+    private Snapshot<T> Held(Context context, T row, Key key)
         => Keyed.Held(Seq(row), context.Format, Edited.Filter(_ => Editable(key)).Map<Func<Edit<T>, IO<Unit>>>(edited => edit => edited(key, edit)));
 
     // --- [HEADER]
 
-    private Layers Head(BuildContext context, (Column<T> Column, ColumnLayout Layout) held, int colIndex)
+    private Layers Head(Context context, (Column<T> Column, ColumnLayout Layout) held, int colIndex)
         => Framed(held, Rank(held.Column.Key).Match(
             Some: entry => new Flex(PhysicalAxis.Horizontal, Seq(held.Column.Header, new Layers { Style = new(StyleRole.Sorter) { States = Direction(entry.Direction) } })
                 + (Sorts.Count > 1
                     ? Seq(CommandAppearance.Badge((entry.Index + 1).ToString(context.Format.Culture))) : [])),
             None: () => held.Column.Header), AccessRole.GridCell, rowIndex: 0, colIndex, Resizing(context, held.Column));
 
-    private Option<View> Resizing(BuildContext context, Column<T> column)
+    private Option<View> Resizing(Context context, Column<T> column)
         => from sized in Sized.Filter(static sized => sized.Settable)
            let rest = column.Width.Definite(context.Theme)
            from width in Widths.Find(column.Key) || rest
@@ -325,7 +329,7 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
 
     // --- [ARRANGEMENT]
 
-    private Bound<Selection> Sorting(BuildContext context, Seq<(Column<T> Column, ColumnLayout Layout)> shown, HashSet<Key> sortable) {
+    private Bound<Selection> Sorting(Context context, Seq<(Column<T> Column, ColumnLayout Layout)> shown, HashSet<Key> sortable) {
         Seq<(Key Column, ListSortDirection Direction)> sorts = Sorts;
         Selection selected = new Selection.Many(sorts.Map(static entry => entry.Column)) { Anchor = sorts.Head.Map(static entry => entry.Column) };
         return new(new Key.Path(shown.Map(static held => held.Column.Key)), context.Format.Listed(shown.Map(static held => held.Column.Name)),

@@ -113,7 +113,7 @@ internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Un
     internal CursorShape Cursor { get; init; } = CursorShape.Default;
     internal Option<Vector2> Detent { get; init; }
     internal Option<Figure> Preview { get; init; }
-    internal Option<IO<DataTransfer>> Lifted { get; init; }
+    internal Option<IO<Transfer>> Lifted { get; init; }
     internal Option<TextSession> Entering { get; init; }
 }
 
@@ -131,32 +131,6 @@ internal sealed record HitTarget(PaneTree Tree, InteractionOwner Owner, Seq<Key>
                 .Exists(local => HitMap.HitAt(Tree, placed.Layout, placed.Place, local).Exists(path => path.StartsWith(Owner.Path))));
 
     internal Option<CursorShape> Cursor(SKPoint at) => Figure.Placeable(at) ? Owner.Interaction.Cursor(this, at) : None;
-
-    internal Option<Reply> Began(Gesture gesture)
-        => (Owner.Interaction, gesture) switch {
-            (Interaction.Press press, Gesture.Press) => press.Holding(Owner.Bounds, Hits),
-            (Interaction.Choose choose, Gesture.Press press) => choose.Grasped(press, this),
-            (Interaction.Trace trace, Gesture.Press press) => trace.Traced(press, this),
-            (Interaction.Select select, Gesture.Press press) => select.Spanned(press, this),
-            (Interaction.Enter enter, Gesture.Press press) => enter.Pressed(press, this),
-            (Interaction.Chord or Interaction.Browse, Gesture.Press) => new Reply([], None),
-            (Interaction.Drag drag, _) => drag.Grasped(gesture, this),
-            (Interaction.Navigate navigate, _) => navigate.Grasped(gesture, this),
-            (Interaction.Press or Interaction.Choose or Interaction.Trace or Interaction.Select or Interaction.Enter or Interaction.Chord or Interaction.Browse, _) => None,
-        };
-
-    internal Option<Reply> Performed(Interaction part, Gesture gesture)
-        => (part, gesture) switch {
-            (Interaction.Press press, Gesture.Perform perform) => press.Acted(perform.Action, Owner.Bounds).Map(static effect => new Reply([effect], None)),
-            (Interaction.Choose choose, Gesture.Perform perform) => choose.Acted(perform, this),
-            (Interaction.Select select, Gesture.Perform or Gesture.EditText) => select.Acted(gesture, this),
-            (Interaction.Chord chord, Gesture.Perform { Action: var act }) when act == InputAction.Cancel => new Reply(chord.Dropped, None),
-            (Interaction.Browse, Gesture.Perform { Action.Activates: true }) => new Reply([], None),
-            (Interaction.Drag drag, _) => drag.Acted(gesture, this),
-            (Interaction.Navigate navigate, _) => navigate.Acted(gesture, this),
-            (Interaction.Enter enter, _) => enter.Edited(gesture, this),
-            (Interaction.Press or Interaction.Choose or Interaction.Select or Interaction.Chord or Interaction.Browse or Interaction.Trace, _) => None,
-        };
 }
 
 internal sealed record HoverState(PaneTree Tree, LayoutNode Layout, Seq<Seq<Key>> Hover, Option<SKPoint> Pointer, Option<Nearest> Nearest) {

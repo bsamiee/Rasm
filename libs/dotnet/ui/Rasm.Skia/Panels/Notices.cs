@@ -33,16 +33,15 @@ public sealed record Toast(string Text) {
 }
 
 public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Shown, Func<Key, IO<Unit>> Dismissed) : View.Component {
-    private static readonly Key s_surface = Grips.Keyed(0);
-    private static readonly Grips<bool> s_swiped = new(static _ => [], static (shown, _, _) => (shown, [])) {
-        Placed = Some<Func<bool, Vector2, Option<Key>, KeyModifiers, Option<(bool Value, Key Key)>>>(static (shown, _, _, _) => Some((shown, s_surface))),
-        Removed = Some<Func<bool, Seq<Key>, Option<(bool Value, HashMap<Key, Option<Key>> Renames)>>>(static (_, _) => Some((Value: false, Renames: HashMap((s_surface, Option<Key>.None))))),
+    private static readonly Grips<bool> s_swiped = new(static _ => [], static (shown, _, _) => shown) {
+        Placed = Some(static (bool shown, Vector2 _, Option<Key> _, KeyModifiers _) => Some((Value: shown, Key: Grips.Keyed(0)))),
+        Removed = Some(static (bool _, Seq<Key> _) => Some(new GripEdit<bool>(Value: false))),
         DraggedOut = true,
     };
 
     public int Limit { get; init; } = 3;
 
-    public override View Build(BuildContext context)
+    public override View Drawn(Context context)
         => new Flex(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Rev()
             .Map<View>(held => Faced(held.Key, held.Toast, held.Lifetime, context.Format.Culture))) {
             Gap = Gap.Float,

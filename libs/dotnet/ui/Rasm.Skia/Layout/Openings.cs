@@ -87,12 +87,12 @@ internal sealed record Openings {
 
     // --- [TRANSITIONS]
 
-    internal (Openings Next, Seq<IO<Unit>> Dismissed) Toggled(Seq<OpenedView> shown, OpenedView held, Option<SKPoint> at) {
+    internal (Openings Next, Seq<IO<Unit>> Dismissed) Toggled(HitMap map, OpenedView held, Option<SKPoint> at) {
         Option<SKPoint> pointed = at.Filter(_ => held.Opening.Trigger.AtPointer);
-        (Openings Next, Seq<IO<Unit>> Dismissed) others = Closed(shown.Filter(open => open.Dismisses && open.Anchor != held.Anchor && !open.Holds(held.Anchor)));
+        (Openings Next, Seq<IO<Unit>> Dismissed) others = Closed(map, Layers(map).Filter(open => open.Dismisses && open.Anchor != held.Anchor && !open.Holds(held.Anchor)));
         return (Open.ContainsKey(held.Anchor), Hovered.Contains(held.Anchor), pointed.IsSome) switch {
             (true, true, false) => (others.Next with { Hovered = others.Next.Hovered.Remove(held.Anchor) }, others.Dismissed),
-            (true, false, false) => Closed([held]),
+            (true, false, false) => Closed(map, [held]),
             _ => (others.Next with {
                 Open = others.Next.Open.AddOrUpdate(held.Anchor, pointed),
                 Hovered = others.Next.Hovered.Remove(held.Anchor),
@@ -100,10 +100,12 @@ internal sealed record Openings {
         };
     }
 
-    internal (Openings Next, Seq<IO<Unit>> Dismissed) Closed(Seq<OpenedView> closing) {
+    internal (Openings Next, Seq<IO<Unit>> Dismissed) Closed(HitMap map, Seq<OpenedView> closing, Seq<Key> settled = default) {
         Seq<Seq<Key>> anchors = closing.Map(static held => held.Anchor).Strict();
         return (this with { Open = Open.RemoveRange(anchors), Hovered = Hovered.RemoveRange(anchors) },
-            closing.Filter(held => Open.ContainsKey(held.Anchor)).Choose(static held => held.Opening.Dismissed));
+            closing.Filter(held => Open.ContainsKey(held.Anchor)).Bind(held => map.Tree([held.Pane]).ToSeq()
+                .Bind(tree => tree.Watching.Filter(node => node.Path != settled).Choose(static node => node.View.Behavior.Interaction.Bind(static part => part.Withdrawn)))
+                + held.Opening.Dismissed.ToSeq()));
     }
 
     internal Openings OpenedByHover(Seq<Seq<Key>> anchors)

@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace Rasm.Editing.Values;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -51,11 +53,13 @@ public sealed record Shares : IInterpolated<Shares> {
            from place in Row(to)
            select new Shares(Rows.Relocated(index, to), _total);
 
-    public Fin<Shares> Traded(int boundary, double amount)
+    [Description("Moves the boundary between two neighbors by a share of the whole. Each keeps a stated least share, or what the smaller one has where that is less")]
+    public Fin<Shares> Traded(int boundary, double amount, double least = 0d)
         => from before in Free(boundary)
            from after in Free(boundary + 1)
            from finite in Fault.Unless(double.IsFinite(amount), EditingReason.Range, amount)
-           let moved = double.Clamp(amount * _total, -before.Weight, after.Weight)
+           let kept = double.Min(least * _total, double.Min(before.Weight, after.Weight))
+           let moved = double.Clamp(amount * _total, kept - before.Weight, after.Weight - kept)
            select new Shares(Rows.Map((row, at) => (at - boundary) switch {
                0 => Weighed(row, row.Weight + moved),
                1 => Weighed(row, row.Weight - moved),

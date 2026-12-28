@@ -82,7 +82,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Atom<Seq<Edit<float>>> moves = Atom(Seq<Edit<float>>());
             Mount mount = ui.Open(new View.Flex(PhysicalAxis.Vertical,
                 new Interaction.Drag<float>(new Bound<float>(new Key.Named("value"), "Value", Some(Initial), Observe(moves)) { Settable = true },
-                    Grips.Along(plane, Lens.identity<float>())).Drawn(plane, new View.Layers()) with {
+                    Grips.Along(plane.Along, Lens.identity<float>())).Drawn(plane, new View.Layers()) with {
                     Key = track,
                     BoxSizing = new BoxSizing(Fixed(200f), Fixed(40f)),
                     Spoken = Accessible.Derived with { Role = AccessRole.Group },
@@ -107,7 +107,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
         PlotPlane.Track track = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
         Bound<float> value = new(key, nameof(value), Some(Original), Observe(edits)) { Settable = true };
-        View face = new Interaction.Drag<float>(value, Grips.Along(track, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
+        View face = new Interaction.Drag<float>(value, Grips.Along(track.Along, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
             Key = new Key.Named(nameof(track)),
             BoxSizing = new(Fixed(200f), Fixed(36f)),
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
@@ -142,7 +142,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
         PlotPlane.Track track = new(PhysicalAxis.Vertical, AxisRange.Validated(0f, 100f).ThrowIfFail());
         Bound<float> value = new(slider, nameof(value), Some(Initial), Observe(edits)) { Settable = true };
-        View face = new Interaction.Drag<float>(value, Grips.Along(track, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
+        View face = new Interaction.Drag<float>(value, Grips.Along(track.Along, Lens.identity<float>())).Drawn(track, new View.Layers()) with {
             Key = slider,
             BoxSizing = new(Fixed(36f), Fixed(200f)),
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
@@ -171,7 +171,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Atom<Seq<Edit<float>>> edits = Atom(Seq<Edit<float>>());
         PlotPlane.Track track = new(PhysicalAxis.Horizontal, AxisRange.Validated(0f, 100f).ThrowIfFail());
         Bound<float> value = new(slider, nameof(value), Some(20f), Observe(edits)) { Settable = true };
-        View face = new Interaction.Drag<float>(value, Grips.Along(track, Lens.identity<float>())) {
+        View face = new Interaction.Drag<float>(value, Grips.Along(track.Along, Lens.identity<float>())) {
             Fine = Factor.Unit,
             Detents = [new(0f, 0.5f), new(50f, 0.5f), new(100f, 0.5f)],
         }
@@ -199,7 +199,7 @@ public sealed class InteractionTests(RasterFixture ui) {
         Atom<Seq<(Seq<StrokePoint> Trail, EditPhase Phase)>> strokes = Atom(Seq<(Seq<StrokePoint>, EditPhase)>());
         Key key = new Key.Named(nameof(strokes));
         Func<(Seq<StrokePoint>, EditPhase), IO<Unit>> record = Observe(strokes);
-        View plotted = new View.Plotted(PlotPlane.Cartesian.Unit, new Positioned(Vector2.Zero, new View.Layers())) {
+        View plotted = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(Vector2.Zero, new View.Layers())) {
             Key = key,
             BoxSizing = new(Fixed(200f), Fixed(200f)),
             Behavior = Behavior.None with { Interaction = new Interaction.Trace((points, phase) => record((points, phase))) { Closed = true } },
@@ -421,7 +421,7 @@ public sealed class InteractionTests(RasterFixture ui) {
             Boxed = true,
             Free = HashSet(PhysicalAxis.Horizontal),
         };
-        View plotted = new View.Plotted(unit, new Positioned(Vector2.Zero, new View.Layers())) {
+        View plotted = new View.Plotted(unit, new Pinned(Vector2.Zero, new View.Layers())) {
             Key = plot,
             BoxSizing = new(Fixed(200f), Fixed(200f)),
             Behavior = Behavior.None with { Interaction = navigate },

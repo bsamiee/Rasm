@@ -2,12 +2,10 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
-using Rasm.Skia.Accessibility;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Sessions;
-using Rasm.Skia.Styling;
 using SkiaSharp;
 
 namespace Rasm.Skia.Interactions;
@@ -162,276 +160,221 @@ public sealed partial class Marquee {
     }
 }
 
-public closed partial record Interaction {
-    public sealed record Choose(Seq<Key> Keys, Option<Bound<Selection>> Chosen = default) : Interaction {
-        private readonly record struct Pick(Selection Value, Seq<Key> Order, Option<Figure> Outline = default);
+internal sealed record ChoiceTiles(Interaction.Choose Choose, LayoutNode Layout) {
+    internal Seq<(Key Key, LayoutNode Layout)> All => Within(Layout);
 
-        public Option<Func<Key, IO<Unit>>> Activated { get; init; }
-        public Option<Key> Anchor { get; init; }
-        public HashSet<Key> Pinned { get; init; }
-        public Func<Key, Key> Entry { get; init; } = static key => key;
-        internal bool Reveal { get; init; } = true;
-        public bool Toggles { get; init; }
-        public bool Picks { get => field || (Activated.IsSome && Binding.IsNone); init; }
-        public Option<Bound<Seq<Key>>> Order { get; init; }
-        public bool Ordered { get; init; } = true;
-        public bool Removable { get; init; }
-        public Option<Func<Seq<Key>, IO<DataTransfer>>> Lifted { get; init; }
-        public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
-        public Option<Func<HashSet<Key>, IO<Unit>>> Viewed { get; init; }
-        public HashSet<Key> Highlighted { get; init; }
-        public Marquee Marquee { get; init; } = Marquee.Box;
+    internal Option<Seq<Key>> Lead
+        => Leading(Choose.Reveal).Bind(lead => All.Find(tile => tile.Key == lead).Map(static tile => tile.Layout.Path)
+            || Listing(lead).Map(held => held.Layout.Path + Seq(Choose.Entry(lead), lead).Distinct()));
 
-        private Selection Current => Selection.Of(Chosen);
+    internal Option<Key> Leading(bool reveal = true)
+        => Choose.Anchor.Filter(Choose.Members.Value.Contains) || (reveal ? Choose.Current.Lead.Filter(Choose.Members.Value.Contains) : None);
 
-        private Option<Bound<Selection>> Binding => Chosen.Filter(static bound => bound.Settable);
+    internal Option<(Key Key, LayoutNode Layout)> Under(Seq<Key> path) => Found(Layout, path);
 
-        private Option<Bound<Seq<Key>>> Reordering => Order.Filter(order => Ordered && order.Settable);
+    internal HashSet<Key> Seen(PaneTree tree) => toHashSet(All.Filter(tile => tree.Visible(tile.Layout.Path).IsSome).Map(static tile => tile.Key));
 
-        private Option<Bound<Seq<Key>>> Removing => Order.Filter(order => Removable && order.Settable);
+    internal Option<(LayoutNode Layout, View.List List)> Listing(Key key) {
+        Key entry = Choose.Entry(key);
+        return Layout.Preorder.Choose(node => node.View is View.List list && (node.Path == Layout.Path || node.View.Behavior.Interaction.IsNone) && list.Keys.Exists(entry.Equals)
+            ? Some((node, list)) : None).Head;
+    }
 
-        // --- [DRAWING]
-
-        public View Drawn(Func<Func<View, Key, View>, View> content) {
-            View held = content(Members(StyleRole.ListRow));
-            return held with { Behavior = held.Behavior with { Interaction = this }, Spoken = held.Spoken.Combine(Accessible.Derived with { Role = Composite }) };
-        }
-
-        public View.List Listed(PhysicalAxis axis, Func<Key, View> element) {
-            Func<View, Key, View> member = Members(None);
-            return new View.List(axis, Keys, key => member(element(key), key)) {
-                Behavior = Behavior.None with { Interaction = this },
-                Spoken = Accessible.Derived with { Role = Composite },
-            };
-        }
-
-        private AccessRole Composite
-            => Current switch {
-                Selection.One => AccessRole.RadioGroup,
-                Selection.Many => AccessRole.List,
-            };
-
-        private Func<View, Key, View> Members(Option<StyleRole> row) {
-            HashSet<Key> selected = toHashSet(Current.Ordered);
-            HashSet<Key> enabled = toHashSet(Keys);
-            AccessRole role = Composite.Owns.IfNone(AccessRole.Radio);
-            return (node, key) => node with {
-                Key = key,
-                Style = node.Style with {
-                    Role = node.Style.Role | row,
-                    States = node.Style.States
-                        .Union(selected.Contains(key) ? [StyleState.Chosen] : [])
-                        .Union(Highlighted.Contains(key) ? [StyleState.Highlighted] : [])
-                        .Union(enabled.Contains(key) ? [] : [StyleState.Disabled]),
-                },
-                Spoken = node.Spoken.Combine(Accessible.Derived with { Role = role }),
-            };
-        }
-
-        // --- [GESTURES]
-
-        private bool CanPick => Binding.IsSome || Reordering.IsSome || Lifted.IsSome;
-
-        private bool CanEnclose => !Toggles && Binding.IsSome && Current is Selection.Many;
-
-        private CursorShape PickCursor(Key key) => Reordering.IsSome && !Pinned.Contains(key) ? CursorShape.Grab : CursorShape.Default;
-
-        internal Option<CursorShape> HoverCursor(HitTarget aim)
-            => Under(aim.Owner.Layout, aim.Hit).Match(
-                Some: hit => CanPick || Activated.IsSome ? Some(PickCursor(hit.Key)) : None,
-                None: () => CanEnclose ? Some(CursorShape.Default) : None);
-
-        internal Option<Reply> Grasped(Gesture.Press press, HitTarget aim)
-            => Under(aim.Owner.Layout, aim.Hit).Match(
-                Some: hit => CanPick
-                    ? Picking(hit.Key, press.Convention.Normalize(press.Modifiers), aim, Framed(aim)).Began(press)
-                    : Activated.Map(run => new Press(_ => run(hit.Key)).Holding(aim.Tree.Bounds(hit.Layout.Path).IfNone(aim.Owner.Bounds))),
-                None: () => CanEnclose ? Enclosing(aim, Framed(aim)).Began(press) : None);
-
-        internal Option<Reply> Acted(Gesture.Perform perform, HitTarget aim)
-            => perform.Action.SwitchPartially(
-                (Choose: this, Aim: aim, Gesture: perform),
-                @default: static (held, act) => act.Toward.Bind(toward => held.Choose.Toward(held.Aim, toward, held.Gesture.Convention.ExtendsSelection(held.Gesture.Modifiers))),
-                press: static held => Picked(held.Choose, held.Aim, held.Gesture),
-                confirm: static held => held.Choose.Activated.Bind(run => (held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit).Map(static tile => tile.Key) || held.Choose.Leading())
-                    .Map(key => new Reply([run(key)], None))) || Picked(held.Choose, held.Aim, held.Gesture),
-                showMenu: static held =>
-                    from hit in held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit)
-                    where !held.Choose.Toggles
-                    from reply in held.Choose.Stepping(start => start.Holds(hit.Key) ? start : start.Pressed(held.Choose.Keys, hit.Key, KeyModifiers.None, clicked: true))
-                    select reply,
-                reset: static held => held.Choose.Binding.Bind(static bound => bound.Default).Bind(rest => held.Choose.Stepping(_ => rest)),
-                delete: static held =>
-                    from removing in held.Choose.Removing
-                    from key in held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit).Map(static hit => hit.Key) || held.Choose.Current.Lead
-                    let deleting = toHashSet(held.Choose.Moving(held.Choose.Current, key)).Except(held.Choose.Pinned)
-                    where !deleting.IsEmpty
-                    select new Reply([removing.Write(EditPhase.Commit, removing.Value.IfNone(held.Choose.Keys).Filter(item => !deleting.Contains(item)))], None),
-                copy: static held =>
-                    from lift in held.Choose.Lifted
-                    let selected = held.Choose.Keys.Filter(held.Choose.Current.Holds).Strict()
-                    let keys = selected.IsEmpty
-                        ? held.Choose.Under(held.Aim.Owner.Layout, held.Aim.Hit).Map(static hit => Seq(hit.Key)).IfNone([])
-                        : selected
-                    where !keys.IsEmpty
-                    select Carried(lift(keys), CursorShape.Default),
-                selectAll: static held => held.Choose.Stepping(start => start.All(held.Choose.Keys)));
-
-        internal Seq<IO<Unit>> Reported(Option<HoverState> before, HoverState after) {
-            Option<(Choose Choose, HoverState State)> previous = before.Bind(prior => prior.Layout.View.Behavior.Interaction
-                .Bind(part => part is Choose choose ? Some((choose, prior)) : None));
-            return (from report in Hovered
-                    let hovered = Hovering(after, toHashSet(Keys))
-                    where previous.Bind(static prior => Hovering(prior.State, toHashSet(prior.Choose.Keys))) != hovered
-                    select report(hovered)).ToSeq()
-            + (from report in Viewed
+    internal Seq<IO<Unit>> Reported(Option<HoverState> before, HoverState after) {
+        Option<(ChoiceTiles Tiles, HoverState State)> previous = before.Bind(static prior => prior.Layout.View.Behavior.Interaction
+            .Bind(held => held is Interaction.Choose choose ? Some((new ChoiceTiles(choose, prior.Layout), prior)) : None));
+        return (from report in Choose.Hovered
+                let hovered = Over(after)
+                where previous.Bind(static prior => prior.Tiles.Over(prior.State)) != hovered
+                select report(hovered)).ToSeq()
+            + (from report in Choose.Viewed
                where !before.Exists(held => ReferenceEquals(held.Tree, after.Tree))
-               let seen = Seen(after.Tree, after.Layout)
-               where previous.Map(static prior => prior.Choose.Seen(prior.State.Tree, prior.State.Layout)) != Some(seen)
+               let seen = Seen(after.Tree)
+               where previous.Map(static prior => prior.Tiles.Seen(prior.State.Tree)) != Some(seen)
                select report(seen)).ToSeq();
-        }
+    }
 
-        internal Option<Reply> Changed(SelectionChange change, HitTarget aim)
-            => from binding in Binding
-               from hit in Under(aim.Owner.Layout, aim.Hit)
-               where hit.Layout.Path == aim.Hit
-               let prior = Current
-               let next = prior.Changed(change, hit.Key)
-               select new Reply(next == prior ? [] : [binding.Write(EditPhase.Commit, next)], None);
+    private Option<Key> Over(HoverState state)
+        => state.Hover.Filter(path => path.StartsWith(Layout.Path)).Choose(Under).Head.Map(static tile => tile.Key);
 
-        internal Option<Seq<Key>> Led(LayoutNode layout)
-            => Leading(Reveal).Bind(lead => Tiles(layout).Find(tile => tile.Key == lead).Map(static tile => tile.Layout.Path)
-                || Listing(layout, lead).Map(held => held.Layout.Path + Seq(Entry(lead), lead).Distinct()));
+    private Option<(Key Key, LayoutNode Layout)> Found(LayoutNode layout, Seq<Key> path)
+        => path.At(layout.Path.Count).Bind(segment => layout.Children.Find(held => held.Path.Last == Some(segment)))
+            .Bind(child => child.View.Key.Filter(Choose.Members.Value.Contains).Map(key => (Key: key, Layout: child)) || Found(child, path));
 
-        private Option<(LayoutNode Layout, View.List List)> Listing(LayoutNode layout, Key key) {
-            Key entry = Entry(key);
-            return layout.Preorder.Choose(node => node.View is View.List list && (node.Path == layout.Path || node.View.Behavior.Interaction.IsNone) && list.Keys.Exists(entry.Equals)
-                ? Some((node, list)) : None).Head;
-        }
+    private Seq<(Key Key, LayoutNode Layout)> Within(LayoutNode layout)
+        => layout.Children.Bind(child => child.View.Key.Filter(Choose.Members.Value.Contains).Match(Some: key => Seq((key, child)), None: () => Within(child)));
+}
 
-        internal Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout) => Tiled(layout, toHashSet(Keys));
+internal sealed record KeyChoice(Interaction.Choose Choose, HitTarget Aim) {
+    private readonly record struct Pick(Selection Value, Seq<Key> Order, Option<Figure> Outline = default);
 
-        private Tracking<Pick> Tracking(CursorShape cursor)
-            => new(new Pick(Current, Order.Bind(static order => order.Value).IfNone(Keys)),
-                Binding.Map(static bound => Tracking<Pick>.Observe(static held => held.Value, bound.Write)).ToSeq()
-                + Reordering.Map(static order => Tracking<Pick>.Observe(static held => held.Order, order.Write)).ToSeq(),
-                cursor) {
-                Preview = static held => held.Outline,
+    private ChoiceTiles Tiles { get; } = new(Choose, Aim.Owner.Layout);
+
+    private Option<(Key Key, LayoutNode Layout)> Hit => Tiles.Under(Aim.Hit);
+
+    private Option<Key> Lead => Hit.Map(static tile => tile.Key) || Tiles.Leading();
+
+    private Option<Func<Seq<Key>, IO<Transfer>>> Lift { get; } = Interactions.Lift.At(Aim.Tree, Aim.Owner.Path).Map(static lift => lift.Payload);
+
+    private bool CanPick => Choose.Choosing.IsSome || Choose.Reordering.IsSome || Lift.IsSome;
+
+    private bool CanEnclose => !Choose.Toggles && Choose.Choosing.IsSome && Choose.Current is Selection.Many;
+
+    private CursorShape Picks(Key key) => Choose.Reordering.IsSome && !Choose.Pinned.Contains(key) ? CursorShape.Grab : CursorShape.Default;
+
+    // --- [ANSWERS]
+
+    internal Option<CursorShape> Cursor
+        => Hit.Match(
+            Some: hit => CanPick || Choose.Activated.IsSome ? Some(Picks(hit.Key)) : None,
+            None: () => CanEnclose ? Some(CursorShape.Default) : None);
+
+    internal bool CanPerform(InputAction act)
+        => act != InputAction.ShowMenu && (Performed(new Gesture.Perform(act)).IsSome
+            || (act == InputAction.Press && Performed(new Gesture.Perform(act) { Modifiers = KeyModifiers.Primary }).IsSome));
+
+    internal Option<Reply> Began(Gesture.Press press)
+        => Hit.Match(
+            Some: hit => CanPick
+                ? Picking(hit.Key, press.Convention.Normalize(press.Modifiers)).Began(press)
+                : from run in Choose.Activated
+                  let bounds = Aim.Tree.Bounds(hit.Layout.Path).IfNone(Aim.Owner.Bounds)
+                  select new Interaction.Press(_ => run(hit.Key)).Holding(bounds, bounds.Contains),
+            None: () => CanEnclose ? Enclosing().Began(press) : None);
+
+    internal Option<Reply> Performed(Gesture.Perform perform)
+        => perform.Action.SwitchPartially(
+            (This: this, Perform: perform),
+            @default: static (held, act) => act.Toward.Bind(toward => held.This.Directed(toward, held.Perform.Convention.ExtendsSelection(held.Perform.Modifiers))),
+            press: static held => held.This.Picked(held.This.Hit.Map(static tile => tile.Key), held.Perform),
+            confirm: static held => (from run in held.This.Choose.Activated from key in held.This.Lead select new Reply([run(key)], None))
+                || held.This.Picked(held.This.Lead, held.Perform),
+            showMenu: static held => held.This.Hit.Filter(_ => !held.This.Choose.Toggles).Bind(hit => held.This.Replied(start =>
+                start.Holds(hit.Key) ? start : start.Pressed(held.This.Choose.Keys, hit.Key, KeyModifiers.None, clicked: true))),
+            reset: static held => held.This.Choose.Choosing.Bind(static bound => bound.Default).Bind(rest => held.This.Replied(_ => rest)),
+            delete: static held =>
+                from removing in held.This.Choose.Order.Filter(order => held.This.Choose.Removable && order.Settable)
+                from key in held.This.Hit.Map(static hit => hit.Key) || held.This.Choose.Current.Lead
+                let deleting = toHashSet(held.This.Moving(held.This.Choose.Current, key)).Except(held.This.Choose.Pinned)
+                where !deleting.IsEmpty
+                select new Reply([removing.Write(EditPhase.Commit, removing.Value.IfNone(held.This.Choose.Keys).Filter(item => !deleting.Contains(item)))], None),
+            copy: static held =>
+                from lift in held.This.Lift
+                let selected = held.This.Choose.Keys.Filter(held.This.Choose.Current.Holds).Strict()
+                let keys = selected.IsEmpty ? held.This.Hit.Map(static hit => hit.Key).ToSeq() : selected
+                where !keys.IsEmpty
+                select Interaction.Carried(lift(keys)),
+            selectAll: static held => held.This.Replied(start => start.All(held.This.Choose.Keys)));
+
+    internal Option<Reply> Changed(SelectionChange change)
+        => from binding in Choose.Choosing
+           from hit in Hit
+           where hit.Layout.Path == Aim.Hit
+           let next = Choose.Current.Changed(change, hit.Key)
+           select new Reply(next == Choose.Current ? [] : [binding.Write(EditPhase.Commit, next)], None);
+
+    // --- [TRACKING]
+
+    private Tracking<Pick> Tracked(CursorShape cursor)
+        => new(new Pick(Choose.Current, Choose.Order.Bind(static order => order.Value).IfNone(Choose.Keys)),
+            Choose.Choosing.Map(bound => Tracking<Pick>.Observe(static held => held.Value, bound.Write, Choose.Picks)).ToSeq()
+            + Choose.Reordering.Map(static order => Tracking<Pick>.Observe(static held => held.Order, order.Write)).ToSeq(),
+            cursor) {
+            Preview = static held => held.Outline,
+        };
+
+    private Option<Reply> Replied(Func<Selection, Selection> next, Option<EditPhase> phase = default)
+        => Choose.Choosing.Bind(_ => Tracked(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) }), phase));
+
+    private Seq<(Key Key, SKRect Frame)> Framed() => Tiles.All.Choose(tile => Aim.Tree.Visible(tile.Layout.Path).Map(frame => (tile.Key, frame))).Strict();
+
+    private Tracking<Pick> Picking(Key hit, KeyModifiers modifiers) {
+        Seq<(Key Key, SKRect Frame)> tiles = Framed();
+        bool moves = Choose.Reordering.IsSome && !Choose.Pinned.Contains(hit);
+        return Tracked(Picks(hit)) with {
+            Step = (start, last, next) => next is Gesture.Press moved
+                ? Some(Reordered(start with { Value = Selected(start.Value, hit, modifiers, moved.Clicked) }, last.Order, moved)) : None,
+            Lifted = state => Lift.Map(lift => lift(Moving(state.Value, hit))),
+        };
+
+        Pick Reordered(Pick picked, Seq<Key> last, Gesture.Press moved)
+            => !moves || moved.Dragged.IsNone || (Lift.IsSome && !Aim.Owner.Bounds.Contains(moved.At)) ? picked : picked with {
+                Order = tiles.Find(tile => tile.Frame.Contains(moved.At)).Match(
+                    Some: tile => Placed(picked.Order, Moving(picked.Value, hit), tile.Key).IfNone(picked.Order), None: () => last),
             };
+    }
 
-        private Tracking<Pick> Picking(Key hit, KeyModifiers modifiers, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
-            => Tracking(PickCursor(hit)) with {
-                Step = (start, last, next) => next is Gesture.Press moved
-                    ? Some(Reordered(start with { Value = Selected(start.Value, hit, modifiers, moved.Clicked) }, last.Order, moved, hit, aim, tiles))
-                    : None,
-                Lifted = state => Lifted.Map(lift => lift(Moving(state.Value, hit))),
-            };
+    private Tracking<Pick> Enclosing() {
+        Seq<(Key Key, SKRect Frame)> tiles = Framed();
+        Option<PlotFrame> frame = Aim.Frame;
+        return Tracked(CursorShape.Default) with {
+            Step = (start, _, gesture) => gesture is Gesture.Press press && Choose.Marquee.Enclosed(start.Value, Choose.Keys, press, tiles, frame) is var (selected, outline)
+                ? Some(start with { Value = selected, Outline = outline })
+                : None,
+        };
+    }
 
-        private Pick Reordered(Pick picked, Seq<Key> last, Gesture.Press moved, Key hit, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
-            => picked with {
-                Order = Reordering.IsSome && !Pinned.Contains(hit) && moved.Dragged.IsSome && (Lifted.IsNone || aim.Owner.Bounds.Contains(moved.At))
-                    ? tiles.Find(tile => tile.Frame.Contains(moved.At)).Match(
-                        Some: tile => Placed(picked.Order, Moving(picked.Value, hit), tile.Key).IfNone(picked.Order),
-                        None: () => last)
-                    : picked.Order,
-            };
+    // --- [CHOICES]
 
-        private Tracking<Pick> Enclosing(HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles) {
-            Option<PlotFrame> frame = aim.Frame;
-            return Tracking(CursorShape.Default) with {
-                Step = (start, _, gesture) => gesture is Gesture.Press press && Marquee.Enclosed(start.Value, Keys, press, tiles, frame) is var (selected, outline)
-                    ? Some(start with { Value = selected, Outline = outline })
-                    : None,
-            };
+    private Option<Reply> Picked(Option<Key> item, Gesture.Perform perform)
+        => item.Bind(key => Choose.Choosing.IsNone
+            ? Choose.Activated.Map(run => new Reply([run(key)], None))
+            : Replied(start => Selected(start, key, perform.Convention.Normalize(perform.Modifiers), clicked: true)));
+
+    private Selection Selected(Selection start, Key hit, KeyModifiers modifiers, bool clicked)
+        => Choose.Toggles && start is Selection.Many
+            ? clicked ? start.Changed(SelectionChange.Toggle, hit) : start
+            : start.Pressed(Choose.Keys, hit, modifiers, clicked);
+
+    private Seq<Key> Moving(Selection chosen, Key key) => !Choose.Toggles && chosen.Holds(key) ? Choose.Keys.Filter(chosen.Holds) : [key];
+
+    private Option<Seq<Key>> Placed(Seq<Key> order, Seq<Key> moving, Key target)
+        => from place in Choose.Keys.Position(target)
+           where !Choose.Pinned.Contains(target)
+           let lifted = toHashSet(moving).Except(Choose.Pinned)
+           from first in moving.Find(lifted.Contains).Bind(key => Choose.Keys.Position(key))
+           let movable = Choose.Members.Value.Except(Choose.Pinned)
+           let free = order.Filter(movable.Contains).Strict()
+           let rest = free.Filter(key => !lifted.Contains(key)).Strict()
+           from slot in rest.Position(target)
+           let index = place > first ? slot + 1 : slot
+           let placed = toHashMap(free.Zip(rest.Take(index) + free.Filter(lifted.Contains) + rest.Skip(index)))
+           select order.Map(key => placed.Find(key).IfNone(key));
+
+    // --- [DIRECTIONS]
+
+    private Option<Reply> Directed(Bearing toward, bool extend) {
+        int sign = Aim.Owner.Layout.Mirrors && toward.Along == PhysicalAxis.Horizontal ? -toward.Sign : toward.Sign;
+        Option<Key> target = Choose.Toggles ? None : toward.Granularity == Granularity.End ? toward.Sign < 0 ? Choose.Keys.Head : Choose.Keys.Last
+            : Lead.Match(
+                Some: lead => Advanced(lead, toward, sign),
+                None: () => sign < 0 ? Choose.Keys.Last : Choose.Keys.Head);
+        return target.Bind(key => Replied(start => start.Navigated(Choose.Keys, key, extend), Choose.Picks ? EditPhase.Preview : EditPhase.Commit));
+    }
+
+    private Option<Key> Advanced(Key lead, Bearing toward, int sign) {
+        Option<(LayoutNode Layout, View.List List)> listing = Tiles.Listing(lead);
+        int tracks = listing.Map(static held => Lattice.PerLine(held.Layout, held.List)).IfNone(1);
+        bool across = listing.Exists(held => held.List.Axis != toward.Along);
+        return (toward.Granularity == Granularity.Page ? Rowed(Tiles.Seen(Aim.Tree))
+            : across && tracks is 1 && Choose.Entry(lead) == lead ? None
+            : Facing() || (across
+                ? Choose.Keys.Position(lead).Bind(index => Choose.Keys.At(int.Clamp(index + sign, 0, Choose.Keys.Count - 1)))
+                : Rowed([]))).Filter(next => next != lead);
+
+        Option<Key> Facing() {
+            Seq<(Key Key, SKRect Frame)> frames = Tiles.All.Choose(tile => Aim.Tree.Frame(tile.Layout.Path)
+                .Filter(static frame => !frame.IsEmpty).Map(frame => (tile.Key, frame))).Strict();
+            return frames.Find(tile => tile.Key == lead).Bind(origin => FocusOrder.Toward(origin.Frame, frames.Filter(tile => tile.Key != lead), toward));
         }
 
-        private Option<Reply> Stepping(Func<Selection, Selection> next) => Binding.Bind(_ => Tracking(CursorShape.Default).Stepped(start => Some(start with { Value = next(start.Value) })));
-
-        private Option<Reply> Toward(HitTarget aim, Bearing toward, bool extend) {
-            LayoutNode layout = aim.Owner.Layout;
-            int sign = layout.Mirrors && toward.Along == PhysicalAxis.Horizontal ? -toward.Sign : toward.Sign;
-            Option<Key> target = Toggles ? None : toward.Granularity == Granularity.End ? toward.Sign < 0 ? Keys.Head : Keys.Last
-                : (Under(layout, aim.Hit).Map(static tile => tile.Key) || Leading()).Match(
-                    Some: lead => Advanced(aim, lead, toward, sign),
-                    None: () => sign < 0 ? Keys.Last : Keys.Head);
-            return target.Bind(key => Stepping(start => start.Navigated(Keys, key, extend)));
+        Option<Key> Rowed(HashSet<Key> seen) {
+            Seq<Seq<Key>> rows = toSeq(Choose.Keys.AsEnumerable().GroupBy(Choose.Entry).Chunk(tracks)).Map(static line => toSeq(line).Bind(static entry => toSeq(entry)).Strict()).Strict();
+            return from held in rows.Map(static (row, index) => (Row: row, Index: index)).Find(held => held.Row.Exists(lead.Equals))
+                   from column in held.Row.Position(lead)
+                   from target in rows.At(int.Clamp(held.Index + sign * int.Max(1, rows.Count(row => row.Exists(seen.Contains))), 0, rows.Count - 1))
+                   from key in target.At(int.Min(column, target.Count - 1))
+                   select key;
         }
-
-        private Option<Key> Advanced(HitTarget aim, Key lead, Bearing toward, int sign) {
-            Option<(LayoutNode Layout, View.List List)> listing = Listing(aim.Owner.Layout, lead);
-            int tracks = listing.Map(static held => Lattice.PerLine(held.Layout, held.List)).IfNone(1);
-            bool across = listing.Exists(held => held.List.Axis != toward.Along);
-            return (toward.Granularity == Granularity.Page ? Rowed(Seen(aim.Tree, aim.Owner.Layout))
-                : across && tracks is 1 && Entry(lead) == lead ? None
-                : Facing() || (across
-                    ? Keys.Position(lead).Bind(index => Keys.At(int.Clamp(index + sign, 0, Keys.Count - 1)))
-                    : Rowed([]))).Filter(next => next != lead);
-
-            Option<Key> Facing() {
-                Seq<(Key Key, SKRect Frame)> frames = Tiles(aim.Owner.Layout).Choose(tile => aim.Tree.Frame(tile.Layout.Path)
-                    .Filter(static frame => !frame.IsEmpty).Map(frame => (tile.Key, frame))).Strict();
-                return frames.Find(tile => tile.Key == lead).Bind(origin => FocusOrder.Toward(origin.Frame, frames.Filter(tile => tile.Key != lead), toward));
-            }
-
-            Option<Key> Rowed(HashSet<Key> seen) {
-                Seq<Seq<Key>> rows = toSeq(Keys.AsEnumerable().GroupBy(Entry).Chunk(tracks)).Map(static line => toSeq(line).Bind(static entry => toSeq(entry)).Strict()).Strict();
-                return from held in rows.Map(static (row, index) => (Row: row, Index: index)).Find(held => held.Row.Exists(lead.Equals))
-                       from column in held.Row.Position(lead)
-                       from target in rows.At(int.Clamp(held.Index + sign * int.Max(1, rows.Count(row => row.Exists(seen.Contains))), 0, rows.Count - 1))
-                       from key in target.At(int.Min(column, target.Count - 1))
-                       select key;
-            }
-        }
-
-        private static Option<Reply> Picked(Choose choose, HitTarget aim, Gesture.Perform press)
-            => choose.Under(aim.Owner.Layout, aim.Hit).Bind(hit => choose.Binding.IsNone
-                ? choose.Activated.Map(run => new Reply([run(hit.Key)], None))
-                : choose.Stepping(start => choose.Selected(start, hit.Key, press.Convention.Normalize(press.Modifiers), clicked: true)));
-
-        private Selection Selected(Selection start, Key hit, KeyModifiers modifiers, bool clicked)
-            => Toggles && start is Selection.Many
-                ? clicked ? start.Changed(SelectionChange.Toggle, hit) : start
-                : start.Pressed(Keys, hit, modifiers, clicked);
-
-        // --- [READS]
-
-        private Option<Key> Leading(bool reveal = true) {
-            return Anchor.Filter(Present) || (reveal ? Current.Lead.Filter(Present) : None);
-
-            bool Present(Key key) => Keys.Exists(key.Equals);
-        }
-
-        private Option<(Key Key, LayoutNode Layout)> Under(LayoutNode layout, Seq<Key> over) => Under(layout, over, toHashSet(Keys));
-
-        private static Option<(Key Key, LayoutNode Layout)> Under(LayoutNode layout, Seq<Key> over, HashSet<Key> members)
-            => over.At(layout.Path.Count).Bind(segment => layout.Children.Find(held => held.Path.Last == Some(segment)))
-                .Bind(child => child.View.Key.Filter(members.Contains).Map(key => (Key: key, Layout: child)) || Under(child, over, members));
-
-        private static Seq<(Key Key, LayoutNode Layout)> Tiled(LayoutNode layout, HashSet<Key> members)
-            => layout.Children.Bind(child => child.View.Key.Filter(members.Contains).Match(Some: key => Seq((key, child)), None: () => Tiled(child, members)));
-
-        private Seq<(Key Key, SKRect Frame)> Framed(HitTarget aim) => Tiles(aim.Owner.Layout).Choose(tile => aim.Tree.Visible(tile.Layout.Path).Map(frame => (tile.Key, frame)));
-
-        private Seq<Key> Moving(Selection chosen, Key key) => !Toggles && chosen.Holds(key) ? Keys.Filter(chosen.Holds) : [key];
-
-        private Option<Seq<Key>> Placed(Seq<Key> order, Seq<Key> moving, Key target)
-            => from place in Keys.Position(target)
-               where !Pinned.Contains(target)
-               let lifted = toHashSet(moving).Except(Pinned)
-               from first in moving.Find(lifted.Contains).Bind(key => Keys.Position(key))
-               let movable = toHashSet(Keys).Except(Pinned)
-               let free = order.Filter(movable.Contains).Strict()
-               let rest = free.Filter(key => !lifted.Contains(key)).Strict()
-               from slot in rest.Position(target)
-               let index = place > first ? slot + 1 : slot
-               let moved = rest.Take(index) + free.Filter(lifted.Contains) + rest.Skip(index)
-               let placed = toHashMap(free.Zip(moved))
-               select order.Map(key => placed.Find(key).IfNone(key));
-
-        private static Option<Key> Hovering(HoverState sight, HashSet<Key> members)
-            => sight.Hover.Filter(path => path.StartsWith(sight.Layout.Path)).Choose(path => Under(sight.Layout, path, members)).Head.Map(static tile => tile.Key);
-
-        private HashSet<Key> Seen(PaneTree tree, LayoutNode layout)
-            => toHashSet(Tiles(layout).Filter(tile => tree.Visible(tile.Layout.Path).IsSome).Map(static tile => tile.Key));
     }
 }

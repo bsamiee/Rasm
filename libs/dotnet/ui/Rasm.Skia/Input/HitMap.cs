@@ -16,8 +16,6 @@ namespace Rasm.Skia.Input;
 
 internal sealed record InteractionOwner(Seq<Key> Path, LayoutNode Layout, Interaction Interaction, SKRect Bounds) {
     internal bool Enabled => Layout.Enabled;
-
-    internal bool Edits => Interaction is Interaction.Drag { Arranges: false } or Interaction.Press { Repeats.IsSome: true };
 }
 
 internal sealed record HitMap {

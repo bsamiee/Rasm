@@ -28,7 +28,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
     public Option<Factor> Fine { get; init; }
     public Option<string> Pattern { get; init; }
 
-    public override View Build(BuildContext context) {
+    public override View Drawn(Context context) {
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         CalendarSystem system = culture.DateTimeFormat.Calendar switch {
             PersianCalendar => CalendarSystem.PersianAstronomical,
@@ -157,7 +157,7 @@ file sealed record Clock<TDate>(
     internal Option<Lens<TDate, LocalDate>> Days { get; init; }
 
     internal View Dated(Bound<TDate> bound, ControlKind kind, Option<Factor> fine, Func<TDate, IPattern<TDate>> patterns,
-        Option<TDate> min, Option<TDate> max, TDate seed, BuildContext context, Func<TDate, Fin<TDate>>? normalize = null) {
+        Option<TDate> min, Option<TDate> max, TDate seed, Context context, Func<TDate, Fin<TDate>>? normalize = null) {
         Option<LocalDate> minDay = from days in Days from low in min select days.Get(low);
         Option<LocalDate> maxDay = from days in Days from high in max select days.Get(high);
         IPattern<TDate> pattern = patterns((bound.Value || bound.Reference || bound.Default).IfNone(seed));
@@ -182,13 +182,17 @@ file sealed record Clock<TDate>(
             => (sign < 0 ? min : max).Filter(Fits)
                 || Bounded(Positioned(held, sign < 0 ? 0d : 1d, StepSize.Normal));
 
+        Option<TDate> Placed(TDate held, double share, StepSize size) => Bounded(Positioned(held, double.Clamp(share, 0d, 1d), size));
+
         View Scrub() => FieldGrips.Scrubbed(
-            new Interaction.Drag<TDate>(bound, FieldGrips.Fixed<TDate>(
-                held => [new Grip(Grips.Keyed(0), FieldGrips.OnTrack(PhysicalAxis.Horizontal, Share(held)))],
-                (held, _, at, size) => Bounded(Positioned(held, double.Clamp(at.X, 0d, 1d), size))) with {
-                Incremented = Some<Func<TDate, Key, int, StepSize, KeyModifiers, Option<TDate>>>((held, _, steps, size, _) =>
-                    Try.lift(() => Shifted(held, steps, size)).Run().Match(Succ: Bounded, Fail: _ => End(held, steps))),
-                Endpoint = Some<Func<TDate, Key, int, Option<TDate>>>((held, _, sign) => End(held, sign)),
+            new Interaction.Drag<TDate>(bound, Grips.Of<TDate>(
+                held => Grips.Numbered([UnitPoint.Center.Vector with { X = (float)Share(held) }]),
+                (held, grip, modifiers) => Placed(held, grip.At.X, modifiers.StepSize)) with {
+                Adjusted = Some((TDate held, Key _, Adjustment change) => change switch {
+                    Adjustment.Step step => Try.lift(() => Shifted(held, step.Count, step.StepSize)).Run().Match(Succ: Bounded, Fail: _ => End(held, step.Count)),
+                    Adjustment.End end => End(held, end.Sign),
+                    Adjustment.Number number => Placed(held, number.Value, StepSize.Normal),
+                }),
             }) {
                 Fine = fine,
                 Face = (_, _) => new View.Layers {
@@ -203,7 +207,7 @@ file sealed record Clock<TDate>(
     private static Key.Named DayKey(LocalDate date) => new(LocalDatePattern.Iso.Format(date));
 
     private static View.Flex Month(Bound<TDate> bound, Lens<TDate, LocalDate> days, TDate held, Option<LocalDate> min, Option<LocalDate> max,
-        Func<TDate, Option<TDate>> bounded, BuildContext context) {
+        Func<TDate, Option<TDate>> bounded, Context context) {
         CultureInfo culture = bound.Formatted(context.Format).Culture;
         LocalDate shown = days.Get(held);
         YearMonth month = shown.ToYearMonth();
@@ -327,7 +331,7 @@ file static class Clock {
         => day.Calendar == calendar ? day : Try.lift(() => day.WithCalendar(calendar)).Run()
             .MapFail(error => Fault.Of(SkiaReason.Range, day, inner: error));
 
-    internal static View Navigation<TDate>(Bound<TDate> bound, TDate shown, int sign, bool year, BuildContext context,
+    internal static View Navigation<TDate>(Bound<TDate> bound, TDate shown, int sign, bool year, Context context,
         Func<TDate, Option<TDate>> move, Func<TDate, string> describe, bool doubleChevron = true) where TDate : notnull {
         string key = (sign < 0, year) switch {
             (true, true) => "Date.PreviousYear",

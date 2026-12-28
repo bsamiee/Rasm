@@ -6,6 +6,7 @@ using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Figures;
+using Rasm.Skia.Input;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
@@ -21,14 +22,14 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
     public bool Snaps { get; init; }
     public Option<double> Neutral { get; init; }
 
-    public override View Build(BuildContext context) {
+    public override View Drawn(Context context) {
         QuantityFormat format = Value.Formatted(context.Format);
         Seq<View> ground = new Mark(new Figure.Region()) { Style = StyleRole.Well }.Cons(Behind);
         View shown = Value switch {
             Bound<UnitPoint> point => Draw(point, Grips.Point, [UnitPoint.Center.Vector]),
             Bound<UnitLine> line => Draw(line, Grips.Line, []),
             Bound<UnitRect> rect => Draw(rect, Grips.Rect(None), []),
-            _ => Value.Measured(context.Format).Match(Some: held => Numeric(held with { Fine = Fine, Neutral = Neutral }), None: () => new Readout<T>(Value).Build(context)),
+            _ => Value.Measured(context.Format).Match(Some: held => Numeric(held with { Fine = Fine, Neutral = Neutral }), None: () => new Readout<T>(Value).Drawn(context)),
         };
         return (shown with {
             BoxSizing = shown.BoxSizing with { Width = Sizing.Fill },
@@ -39,13 +40,13 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
         }).Showing(Value);
 
         View Draw<TValue>(Bound<TValue> bound, Grips<TValue> grips, Seq<Vector2> detents) where TValue : notnull
-            => new Interaction.Drag<TValue>(bound, FieldGrips.Latticed(grips)) { Fine = Fine, Snaps = Snaps, Detents = detents }.Drawn(PlotPlane.Cartesian.Unit, ground) with {
+            => new Interaction.Drag<TValue>(bound, grips.OnLattice()) { Fine = Fine, Snaps = Snaps, Detents = detents }.Drawn(PlotPlane.Cartesian.Unit, ground) with {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
             };
 
         View Numeric(Measurement<T> measured) {
             Option<AccessValue> spoken = measured.Text.Map<AccessValue>(static text => new AccessValue.Text(text));
-            View face = Kind == ControlKind.Sphere ? new Interaction.Drag<T>(Value, FieldGrips.Latticed(Directed(measured.Numbers), new Vector2(24f, 10f))) {
+            View face = Kind == ControlKind.Sphere ? new Interaction.Drag<T>(Value, Directed(measured.Numbers).OnLattice(24f, 10f)) {
                 Fine = Fine,
                 Snaps = Snaps,
                 Detents = Vector2.Zero.Cons(Fraction.Partition(5).Init.Map(static turn => new Vector2(turn, 1f))),
@@ -63,7 +64,7 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
         Seq<View> guides = from mark in marked
                            from along in toSeq(PhysicalAxis.Items)
                            select (View)new Mark(new ValueTrack.Line(along).Across((float)mark.Share, AxisRange.Unit)) { Style = mark.Role };
-        Grips<T> grips = FieldGrips.Fixed<T>(
+        Grips<T> grips = Grips.Of<T>(
             value => {
                 Seq<double> numbers = measured.Numbers.Read(value).Strict();
                 return Grips.Numbered(toSeq(Range(0, numbers.Count / 2)).Map(pair => new Vector2(scale.Share(numbers[2 * pair]), scale.Share(numbers[2 * pair + 1]))));
@@ -83,14 +84,14 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
             },
         }.Drawn(PlotPlane.Cartesian.Unit, ground + guides);
 
-        static Option<int> Paired(Key key, Seq<double> numbers) => FieldGrips.Channel(key).Filter(pair => pair < numbers.Count / 2);
+        static Option<int> Paired(Key key, Seq<double> numbers) => Grips.Index(key).Filter(pair => pair < numbers.Count / 2);
 
-        Option<T> Place(T value, Key key, Vector2 at, StepSize size)
+        Option<T> Place(T value, Grip grip, KeyModifiers modifiers)
             => from numbers in Some(measured.Numbers.Read(value).Strict())
-               from pair in Paired(key, numbers)
+               from pair in Paired(grip.Key, numbers)
                from written in measured.Numbers.Written(value, numbers.Map((held, index) => (index - 2 * pair) switch {
-                   0 => At(held, at.X, size),
-                   1 => At(held, at.Y, size),
+                   0 => At(held, grip.At.X, modifiers.StepSize),
+                   1 => At(held, grip.At.Y, modifiers.StepSize),
                    _ => held,
                })).ToOption()
                select written;
@@ -99,15 +100,15 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
     }
 
     private static Grips<T> Directed(Numbers<T> numbers)
-        => FieldGrips.Fixed<T>(
+        => Grips.Of<T>(
             value => numbers.Read(value) is [var x, var y, ..]
-                ? [new Grip(Grips.Keyed(0), new Vector2((float)(double.Atan2Pi(y, x) * 0.5d + 1d) % 1f, (float)double.Min(double.Hypot(x, y), 1d)))]
+                ? Grips.Numbered([new Vector2((float)(double.Atan2Pi(y, x) * 0.5d + 1d) % 1f, (float)double.Min(double.Hypot(x, y), 1d))])
                 : [],
-            (value, key, at, _) => {
-                double radius = double.Clamp(at.Y, 0d, 1d);
-                (double sin, double cos) = double.SinCosPi(at.X * 2d);
+            (value, grip, _) => {
+                double radius = double.Clamp(grip.At.Y, 0d, 1d);
+                (double sin, double cos) = double.SinCosPi(grip.At.X * 2d);
                 return numbers.Read(value) switch {
-                    [_, _, ..] held when key == Grips.Keyed(0) => numbers.Written(value, held.Map((coordinate, axis) => axis switch {
+                    [_, _, ..] held => numbers.Written(value, held.Map((coordinate, axis) => axis switch {
                         0 => radius * cos,
                         1 => radius * sin,
                         2 => double.CopySign(double.Sqrt(1d - radius * radius), coordinate),

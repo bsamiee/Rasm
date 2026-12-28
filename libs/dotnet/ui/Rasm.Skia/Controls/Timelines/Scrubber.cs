@@ -1,4 +1,3 @@
-using System.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
@@ -26,25 +25,24 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
         => playhead.Bind(static head => head.Value).Filter(float.IsFinite)
             .Map<View>(at => new Mark(Figure.Grid.At(along, at)) { Inspect = false, Style = StyleRole.Needle }).ToSeq();
 
-    public override View Build(BuildContext context) {
+    public override View Drawn(Context context) {
         PhysicalAxis along = Plane.Along;
         AxisRange display = Plane.Axis.Domain;
         SequenceDomain domain = Domain.IfNone(Scale.Free);
         AxisRange bounds = (Bounds || Domain.Bind(static held => held.DisplayRange)).IfNone(display);
-        Key key = Grips.Keyed(0);
         Seq<View> needle = Needle(Playhead, along);
         View track = Playhead.Settable
-            ? new Interaction.Drag<float>(Playhead with { Value = Playhead.Value || Playhead.Default || Some(Placed(display.From)) }, new Grips<float>(
-                at => [new Grip(key, along.With(Plane.Center, at))],
-                (current, targets, modifiers) => (targets.Head.Map(grip => Placed(along.Of(grip.At), Snaps(modifiers))).IfNone(current), [])) {
-                Placed = Some<Func<float, Vector2, Option<Key>, KeyModifiers, Option<(float Value, Key Key)>>>((_, at, _, modifiers) => Some((Placed(along.Of(at), Snaps(modifiers)), key))),
-                Incremented = Some<Func<float, Key, int, StepSize, KeyModifiers, Option<float>>>((current, _, steps, size, modifiers) =>
-                    Some(domain.StepBy(current, steps, size, display, bounds, Snaps(modifiers)))),
-                Endpoint = Some<Func<float, Key, int, Option<float>>>((current, _, sign) => Some(domain.EndOf(current, sign, display, bounds))),
-                Assigned = Some<Func<float, Key, double, Option<float>>>((_, _, value) => double.IsFinite(value) ? Some(Placed(value)) : None),
+            ? new Interaction.Drag<float>(Playhead with { Value = Playhead.Value || Playhead.Default || Some(Placed(display.From)) }, Grips.Of<float>(
+                at => Grips.Numbered([along.With(Plane.Center, at)]),
+                (_, grip, modifiers) => Placed(along.Of(grip.At), modifiers.StepSize != StepSize.Fine)) with {
+                Adjusted = Some((float current, Key _, Adjustment change) => Some(change switch {
+                    Adjustment.Step step => domain.StepBy(current, step.Count, step.StepSize, display, bounds, step.StepSize != StepSize.Fine),
+                    Adjustment.End end => domain.EndOf(current, end.Sign, display, bounds),
+                    Adjustment.Number number => Placed(number.Value),
+                })),
             }) { Fine = Fine, Detents = Detents.Map(at => along.With(Plane.Center, at)).Strict() }.Drawn(Plane, needle)
             : new Layers(needle);
-        return new Plotted(Plane, Ground.Add(track.Grown()).Map<Positioned>(static view => view)) {
+        return new Plotted(Plane, Ground.Add(track.Grown()).Map<Pinned>(static view => view)) {
             Guides = Guides.IfNone(() => [domain.Ruled(along, context.Format)]),
             Style = StyleRole.Lane,
             Behavior = Behavior.None with { Interaction = Navigation.Map<Interaction>(static part => part) },
@@ -52,6 +50,4 @@ public sealed record Scrubber(PlotPlane.Track Plane, Bound<float> Playhead) : Vi
 
         float Placed(double at, bool snap = true) => domain.Quantize(at, display, bounds, snap);
     }
-
-    internal static bool Snaps(KeyModifiers modifiers) => !modifiers.HasFlag(KeyModifiers.Option);
 }

@@ -258,7 +258,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             HostSignal.Received received => Responded(held => Untaken(held, received.Event, held.Mount.Received(held.Presented, received.Event, received.Pane, Now))),
             HostSignal.Staged staged => Stepped(held =>
                 from settled in Settled(held, held.Mount.Measured(staged.Stage, held.Mount.Theme, Now))
-                let released = staged.Stage.Phase == StagePhase.Active ? (settled.Next, Dispatch: Dispatch.Empty)
+                let released = staged.Stage.Activity == Activity.Active ? (settled.Next, Dispatch: Dispatch.Empty)
                     : Unheld(settled.Next with { Pending = None }, static _ => true)
                 select (released.Next, settled.Dispatch.Combine(released.Dispatch))).Map(static _ => false),
             HostSignal.Appeared appeared => Stepped(held =>
@@ -390,12 +390,12 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         return mount.Pointers.Hover.Head.Match(Some: path => {
             Seq<Key> segments = new Key.Path(path).Segments;
             return mount.Laid.Map.Owners(path).Choose(owner => owner.Interaction is Interaction.Choose choose
-                ? choose.Tiles(owner.Layout).Find(tile => path.StartsWith(tile.Layout.Path)).Map(static tile => tile.Key)
+                ? new ChoiceTiles(choose, owner.Layout).Under(path).Map(static tile => tile.Key)
                 : None).Head
                 || mount.Laid.Map.Node(path).Bind(static layout => layout.View.Case<View.Mark>()).Bind(static mark => mark.Key)
                 || s_properties.Find(property => segments.Window(property.Segments.Count).Any(run => run.SequenceEqual(property.Segments))).Map(static property => property.Key)
                 || path.Rev().Find(static key => key is Key.Named or Key.Path);
-        }, None: () => mount.Pointers.Capture.IsSome || held.State.Hidden || mount.Stage.Phase != StagePhase.Active ? None : held.SceneHover);
+        }, None: () => mount.Pointers.Capture.IsSome || held.State.Hidden || mount.Stage.Activity != Activity.Active ? None : held.SceneHover);
     }
 
     private static Fin<(Held Next, Dispatch Dispatch)> Settled(Held held, (Mount Next, Dispatch Dispatch) stepped)

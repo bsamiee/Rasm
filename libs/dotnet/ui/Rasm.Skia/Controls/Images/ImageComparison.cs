@@ -113,7 +113,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
     private Seq<(Key Key, ComparedPicture Picture)> Keyed
         => Pictures.Map(static (picture, index) => (picture.Key.IfNone(() => new Key.Ordinal((uint)index)), picture)).Strict();
 
-    public override View Build(BuildContext context) {
+    public override View Drawn(Context context) {
         Option<Factor> aspect = Pictures.Choose(picture => picture.Picture.Size.Bind(size =>
             picture.Registration.IfNone(ImageRegistration.Whole).DisplayExtent(size, picture.Rules.IfNone(Rules)))).Head
             .Bind(static extent => Factor.Validated(extent.X / extent.Y).ToOption());
@@ -133,7 +133,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
 
     // --- [MODES]
 
-    internal View Staged(BuildContext context, Option<Factor> aspect, bool mirrors, Func<ComparedPicture, Option<ImageRendering>, View> place, Stage stage) {
+    internal View Staged(Context context, Option<Factor> aspect, bool mirrors, Func<ComparedPicture, Option<ImageRendering>, View> place, Stage stage) {
         Seq<(Key Key, ComparedPicture Picture)> pictures = Keyed;
         return (Shown, pictures) switch {
             (_, []) => Empty,
@@ -172,7 +172,7 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
         }
     }
 
-    internal TrackPartition Partitioned(BuildContext context) {
+    internal TrackPartition Partitioned(Context context) {
         Seq<Key> keys = Keyed.Map(static held => held.Key).Strict();
         return Partition.IfNone(() => Shown switch {
             ComparisonMode.Slices slices => slices.Shared(keys.Count,
@@ -217,9 +217,9 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
 
     private Seq<View> Captioned(Seq<Option<string>> names) {
         Vector2 ground = Shown.Along.Map(horizontal: Vector2.UnitY, vertical: Vector2.Zero);
-        Seq<Positioned> captions = names.Map((name, index) => name.Map(text => {
+        Seq<Pinned> captions = names.Map((name, index) => name.Map(text => {
             Vector2 at = names.Count is 1 ? UnitPoint.Bottom.Vector : Shown.Along.With(ground, (float)index / (names.Count - 1));
-            return new Positioned(at, new Text(text) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.OverlayCaption }) { Align = UnitPoint.Clamped(at) };
+            return new Pinned(at, new Text(text) { Role = TypeRole.Label, MaxLines = 1, Style = StyleRole.OverlayCaption }) { Align = UnitPoint.Clamped(at) };
         })).Somes().Strict();
         return Captions && Face.IsNone && !captions.IsEmpty ? [new Plotted(ImageView.Plane, captions).Grown()] : [];
     }
@@ -238,12 +238,8 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
         }).Strict();
 
         Grips<Fraction> Divider(float least, float most) {
-            Fraction Held(double to) => Fraction.Clamped((float)double.Clamp(to, least, most));
-            Grips<Fraction> grips = Grips.Fixed(Lens<Fraction, Vector2>.New(held => along.With(Vector2.Zero, held), to => _ => Held(along.Of(to))));
-            return grips with {
-                Placed = grips.Placed.Filter(_ => follows),
-                Assigned = Some<Func<Fraction, Key, double, Option<Fraction>>>((_, _, to) => double.IsFinite(to) ? Some(Held(to)) : None),
-            };
+            Grips<Fraction> grips = Grips.Fixed(Lens<Fraction, Vector2>.New(held => along.With(Vector2.Zero, held), to => _ => Fraction.Clamped(float.Clamp(along.Of(to), least, most))));
+            return grips with { Placed = grips.Placed.Filter(_ => follows) };
         }
     }
 }
