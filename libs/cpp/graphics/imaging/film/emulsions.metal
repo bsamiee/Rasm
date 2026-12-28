@@ -710,7 +710,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     output.write(float4(Film_table{table}.dyes(settings.frame.stage, image.read(at) + (metal::is_null_texture(fast) ? float4(0.0F) : grained())), 0.0F), at);
 }
 
-[[stitchable]] auto picture_grain(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
+[[stitchable]] auto imaging_picture_grain(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
     const auto picture = parameters_of<Picture_grain>(step);
     return apply_picture_grain(color, float2(position), picture.grain, picture.chroma, picture.scan);
 }

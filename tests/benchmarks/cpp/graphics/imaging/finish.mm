@@ -92,7 +92,7 @@ auto film_grain(const Compute_harness& harness, const benchmark::State& state) -
         [&](id<MTLTexture> draws) {
             return stitched_of(harness,
                 extent,
-                std::array{step("picture_grain",
+                std::array{step("imaging_picture_grain",
                     Picture_grain{
                         .scan = table_handle(draws),
                         .grain =

@@ -163,6 +163,6 @@ extension imaging_density_picture: ColorRecord {
 }
 
 extension Picture_grain: ColorRecord {
-    public static let function = "picture_grain"
+    public static let function = "imaging_picture_grain"
     public static let alpha = metal_pixel_alpha.premultiplied
 }
