@@ -147,21 +147,23 @@ public sealed record StyleMetrics {
 
     // --- [PLACEMENT]
 
+    [Description("Where the arrows and text of one dimension go. Its text reads as the practice says, or as you state for this one")]
     public (bool ArrowsOutside, bool TextOutside, Angle TextAngle, UnitsNet.Length TextOffset, UnitsNet.Length TailExtension) PlaceDimension(
-        UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle) {
+        UnitsNet.Length modelSpan, (UnitsNet.Length Width, UnitsNet.Length Height) paperText, Angle lineAngle, Option<ReadingDirection> reading = default) {
         UnitsNet.Length span = QuantityValue.IsFinite(modelSpan.Value)
             ? Scale.ToPaper(UnitsNet.Length.From(QuantityValue.Abs(modelSpan.Value), modelSpan.Unit))
             : UnitsNet.Length.Zero;
         Angle axis = ReadableAngle(lineAngle);
         UnitsNet.Length width = SheetBounds.Positive(paperText.Width) ? paperText.Width : UnitsNet.Length.Zero;
         UnitsNet.Length height = SheetBounds.Positive(paperText.Height) ? paperText.Height : UnitsNet.Length.Zero;
-        (Angle textAngle, UnitsNet.Length offset, UnitsNet.Length label) = Convention.Dimensions.Unidirectional
-            ? (Angle.Zero, UnitsNet.Length.Zero, axis.Degrees switch {
+        (Angle textAngle, UnitsNet.Length offset, UnitsNet.Length label) = reading.IfNone(Convention.Dimensions.Reading) switch {
+            ReadingDirection.Aligned => (axis, height / 2 + Dimensions.TextGap, width),
+            ReadingDirection.Unidirectional => (Angle.Zero, UnitsNet.Length.Zero, axis.Degrees switch {
                 var degrees when degrees == QuantityValue.Zero => width,
                 var degrees when degrees == 90 => height,
                 _ => width * double.Abs(double.Cos(axis.Radians.ToDouble())) + height * double.Abs(double.Sin(axis.Radians.ToDouble())),
-            })
-            : (axis, height / 2 + Dimensions.TextGap, width);
+            }),
+        };
         UnitsNet.Length gap = Dimensions.TextGap * 2;
         UnitsNet.Length arrows = Dimensions.ArrowLength * (Dimensions.Start.Shape.InwardReach + Dimensions.End.Shape.InwardReach);
         (bool arrowsOutside, bool textOutside) = (span >= arrows + label + gap, span >= label + gap, span >= arrows + gap) switch {
