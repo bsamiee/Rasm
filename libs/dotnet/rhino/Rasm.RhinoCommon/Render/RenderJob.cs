@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Microsoft.VisualStudio.Threading;
-using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -118,7 +117,7 @@ public sealed record MaterialOverride(Action<Material> Shade, Guid Provider) {
             from shaded in IO.lift(() => Shade(encoded))
             from colored in IO.lift(() => encoded.IsPhysicallyBased switch {
                 true => ignore(encoded.PhysicallyBased.BaseColor = Color4f.ApplyGamma(encoded.PhysicallyBased.BaseColor, 1f / gamma)),
-                false => ignore(encoded.DiffuseColor = RhinoTheme.ToColor(Color4f.ApplyGamma(new Color4f(encoded.DiffuseColor), 1f / gamma).ToUnicolour())),
+                false => ignore(encoded.DiffuseColor = RhinoTheme.ToColor(RhinoTheme.ToUnicolour(Color4f.ApplyGamma(new Color4f(encoded.DiffuseColor), 1f / gamma)))),
             })
             from render in use(() => RenderMaterial.FromMaterial(encoded, doc))
             from prepared in Contents.Ready(doc, Some(render))
@@ -172,10 +171,10 @@ public sealed unsafe record RenderJob {
         internal Option<Size> Pixels { get; init; }
 
         internal IO<Unit> Listen(RhinoDoc doc)
-            => from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Within(ended =>
+            => from ends in RenderEvents.Finished.In(doc).Within(ended =>
                    _changes.SwapIO(held => (ended.Succeeded ? held.Failed.Remove(ended.Session) : held.Failed.TryAdd(ended.Session), held.Clones, held.Closed)).Bind(_ => Changed))
-               from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>().WithHeadless().Within(clone =>
-                   _changes.SwapIO(held => Traced(held.Clones, clone.To) == clone.From ? held : (held.Failed, held.Clones.AddOrUpdate(clone.From, clone.To), held.Closed)).Bind(_ => Changed))
+               from clones in RenderEvents.WindowCloned.Within(clone =>
+                   _changes.SwapIO(held => Traced(held.Clones, clone.NewSessionId) == clone.OldSessionId ? held : (held.Failed, held.Clones.AddOrUpdate(clone.OldSessionId, clone.NewSessionId), held.Closed)).Bind(_ => Changed))
                from closing in DocumentEvents.Closing.In(doc).Signal().Within(_ => _changes.SwapIO(held => (held.Failed, held.Clones, true)).Bind(_ => Changed))
                select unit;
 
@@ -208,7 +207,7 @@ public sealed unsafe record RenderJob {
                 .Bind(found => IO.lift(Conversions.Required(found, subject: Started)));
 
         private IO<Option<RenderSession>> Observe(RenderSession current)
-            => current.Events.Of<RenderWindowEvent.SessionStateChanged>().WithHeadless().Within(_ => Changed)
+            => current.Changed(RenderWindowChange.State).Within(_ => Changed)
                 .Bind(_ => (from state in current.State
                             from held in _changes.ValueIO
                             from done in state.Status switch {
@@ -426,7 +425,7 @@ public sealed unsafe record RenderJob {
             _ => Fault.Of(RhinoReason.Unsupported, settings.BackgroundStyle),
         };
 
-        Color Between(int row) => RhinoTheme.ToColor(Color4f.ApplyGamma(top.BlendTo((float)row / picture.Height, bottom), 1f / gamma).ToUnicolour());
+        Color Between(int row) => RhinoTheme.ToColor(RhinoTheme.ToUnicolour(Color4f.ApplyGamma(top.BlendTo((float)row / picture.Height, bottom), 1f / gamma)));
     }
 
     // --- [SESSIONS]

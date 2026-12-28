@@ -70,8 +70,8 @@ public sealed class ViewportCaptureTests(Fixtures fixtures) {
         static DisplayModeDefinition Shown(float gamma)
             => new(nameof(ViewportCaptureTests), DisplayModeDescription.RenderedId) {
                 Style = new ViewportStyle {
-                    Workflow = new ViewportWorkflow {
-                        Source = DisplayPipelineAttributes.LinearWorkflowUsages.Custom, Colors = true, Textures = true, InputGamma = 2.2f, FrameBuffer = true, OutputGamma = gamma,
+                    LinearWorkflow = new ViewportLinearWorkflow {
+                        Source = DisplayPipelineAttributes.LinearWorkflowUsages.Custom, InputColors = true, InputTextures = true, InputGamma = 2.2f, OutputImage = true, OutputGamma = gamma,
                     },
                 },
             };

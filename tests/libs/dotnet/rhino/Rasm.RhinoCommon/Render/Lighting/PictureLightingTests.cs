@@ -33,10 +33,10 @@ public sealed class PictureLightingTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         DisplayModeDefinition own = new(nameof(PictureLightingTests), DisplayModeDescription.ShadedId) {
             Style = new ViewportStyle {
-                Front = new ViewportFace { Source = ViewportFaceSource.Assigned },
+                Front = new ViewportFace { Source = ViewportFaceSource.RenderMaterial },
                 Lighting = new ViewportLighting { Scheme = DisplayPipelineAttributes.LightingSchema.SceneLighting },
                 Shadows = new ViewportShadows { Visible = false },
-                Workflow = new ViewportWorkflow { Source = DisplayPipelineAttributes.LinearWorkflowUsages.Custom, Colors = true, Textures = true, InputGamma = 1f },
+                LinearWorkflow = new ViewportLinearWorkflow { Source = DisplayPipelineAttributes.LinearWorkflowUsages.Custom, InputColors = true, InputTextures = true, InputGamma = 1f },
             },
         };
         (PictureLighting model, Seq<LightingDifference> before, Seq<LightingDifference> after) = await RhinoHost.RunAsync(RhinoHost.Native(

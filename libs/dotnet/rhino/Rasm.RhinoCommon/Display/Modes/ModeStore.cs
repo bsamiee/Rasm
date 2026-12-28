@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Rasm.Storage.Files;
@@ -14,7 +15,7 @@ namespace Rasm.RhinoCommon.Display.Modes;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class ModeStore {
-    private static readonly Atom<HashSet<Guid>> s_published = Atom(HashSet<Guid>());
+    private static readonly Atom<HashMap<Guid, Option<ViewportStyle>>> s_published = Atom(HashMap<Guid, Option<ViewportStyle>>());
 
     // --- [READS]
 
@@ -26,24 +27,15 @@ internal static class ModeStore {
                     .Head.Map(static mode => mode.Id).ToFin(Fault.Of(RhinoReason.Missing, nameof(Concept))))).Bracket())
             .OnMainThread;
 
-    internal static IO<ModeTable> Keys(Guid id) => DisplayModes.With(id, Rows);
-
     internal static IO<Option<ModeTable>> Existing(Guid id)
-        => Keys(id).Map(Some) | @catch(static error => error.Only(RhinoReason.Missing), IO.pure(Option<ModeTable>.None));
+        => DisplayModes.With(id, Rows).Map(Some) | @catch(static error => error.Only(RhinoReason.Missing), IO.pure(Option<ModeTable>.None));
 
-    internal static IO<T> WithBasis<T>(Guid id, Option<DisplayModeBasis> basis, Func<DisplayModeDescription, IO<T>> body)
-        => DisplayModes.With(id, draft => {
-            IO<Unit> factory = IO.lift(() => Write(draft, builtIn: true));
-            return basis.Match(
-                Some: selected => selected switch {
-                    DisplayModeBasis.Registered => unitIO,
-                    DisplayModeBasis.Factory => factory,
-                    _ => IO.fail<Unit>(Fault.Of(RhinoReason.Invalid, selected)),
-                },
-                None: () => Native.Available ? factory | @catch(static error => error.Only(RhinoReason.Missing), unitIO) : unitIO) >> body(draft);
-        });
+    internal static IO<T> With<T>(Guid id, bool shipped, Func<DisplayModeDescription, IO<T>> body) => DisplayModes.With(id, draft => (shipped ? Shipped(draft) : unitIO) >> body(draft));
 
-    internal static IO<ModeTable> Basis(Guid id, Option<DisplayModeBasis> basis) => WithBasis(id, basis, Rows);
+    private static IO<Unit> Shipped(DisplayModeDescription draft) => IO.lift(() => Write(draft, builtIn: true));
+
+    private static IO<T> Based<T>(Guid id, bool registered, Func<DisplayModeDescription, IO<T>> body)
+        => DisplayModes.With(id, draft => (registered || !Native.Available ? unitIO : Shipped(draft) | @catch(static error => error.Only(RhinoReason.Missing), unitIO)) >> body(draft));
 
     internal static IO<ModeTable> Rows(DisplayModeDescription draft)
         => (Native.Available
@@ -65,23 +57,19 @@ internal static class ModeStore {
             }), read.Settings)))
             : Rows(draft).Bind(rows => IO.lift(() => (ModeSettings.Read(draft.DisplayAttributes, rows, new ViewportStyle()), default(rhino_mode_settings))))).OnMainThread;
 
-    internal static IO<ViewportStyle> Unstored(Guid id) => DisplayModes.With(id, draft => Style(draft).Map(ModeSettings.Unstored));
-
-    internal static bool IsPublished(Guid id) => s_published.Value.Contains(id);
-
     internal static IO<DisplayModeDefinition> Defined(Guid id, ModeTable rows, Option<ViewportStyle> read)
         => from catalog in DisplayModes.Catalog
-           from basis in IO.lift(() => Seq(rows.Rows.Find(ModeKey.DerivedFrom).Bind(parseGuid), Some(id)).Somes()
+           from basis in IO.lift(() => Seq(rows.Id(ModeKey.DerivedFrom), Some(id)).Somes()
                .Find(found => catalog.Exists(mode => mode.Id == found)).IfNone(static () => DisplayModeDescription.ShadedId))
-           from whole in read.Match(Some: IO.pure, None: () => WithBasis(basis, None, draft => Overlay(draft, rows.Unregistered) >> Style(draft)))
+           from whole in read.Match(Some: IO.pure, None: () => Based(basis, registered: false, draft => Overlay(draft, rows.Unregistered) >> Style(draft)))
            let style = whole with { Background = whole.Background with { Picture = whole.Background.Picture.Filter(File.Exists) } }
-           from styled in WithBasis(basis, None, draft => Staged(draft, style, [], static (stated, typed) => ModePatch.Of(stated, typed))
+           from styled in Based(basis, registered: false, draft => Staged(draft, style, [], static (stated, typed) => ModePatch.Of(stated, typed))
                .Bind(staged => Overlay(draft, staged.Patch.Table)) >> Rows(draft))
            select new DisplayModeDefinition(rows.Rows.Find(ModeKey.Name).IfNone(id.ToString("D")), basis) {
                Identity = id,
                InMenu = rows.Rows.Find(ModeKey.AddToMenu).Bind(ModeValue.ReadFlag).IfNone(noneValue: true),
                Style = style,
-               Rows = rows.Unregistered.Rows.Filter((key, text) => styled.Rows.Find(key) != Some(text)).Map(static text => (ModeValue)text),
+               Rows = rows.Unregistered.Rows.Filter((key, text) => styled.Rows.Find(key) != Some(text)),
            };
 
     // --- [STAGING]
@@ -91,8 +79,7 @@ internal static class ModeStore {
             (from held in Shown(draft)
              let change = style - ModeSettings.Read(draft.DisplayAttributes, ModeTable.Unconfigured, held.Style, constants: true)
              let settings = Settled(held.Settings, held.Style.Contours, change)
-             from lights in change.Lighting.Lights.Traverse(rig => rig.Map((light, index) => light.Id == Guid.Empty ? light with { Id = LightId(draft, index) } : light).Strict()
-                 .MapM(static light => Scopes.Acquired(IO.lift(light.Geometry)))).As()
+             from lights in change.Lighting.Lights.Traverse(static rig => rig.Map(static (light, index) => Scopes.Acquired(IO.lift(() => light.Geometry(LightId(index))))).Strict().MapM(identity)).As()
              from written in when(settings.IsSome || lights.IsSome, IO.lift(() => Write(draft, lights: lights, settings: settings))).As()
              from rows in IO.lift(() => ModeSettings.Write(draft.DisplayAttributes, change))
              select rows).Bracket();
@@ -114,11 +101,10 @@ internal static class ModeStore {
             .Filter(static whole => whole.Enabled == Some(value: true));
     }
 
-    internal static Guid LightId(DisplayModeDescription draft, int index)
-        => Uuid.NewNameBased(draft.Id, index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    internal static Guid LightId(int index) => Uuid.NewNameBased(Guid.Empty, index.ToString(CultureInfo.InvariantCulture));
 
     private static IO<Unit> Relit(DisplayModeDescription draft, Seq<(Guid Id, Light Light)> before)
-        => DisplayModes.LightRig(draft, loaded => loaded.MapM(row => before.Find(held => held.Id == row.Id && held.Id != Guid.Empty).Match(
+        => Read(draft, loaded => loaded.Lights.MapM(row => before.Find(held => held.Id == row.Id && held.Id != Guid.Empty).Match(
                 Some: held => Scopes.Acquired(Calls.Copied(held.Light, copy =>
                     (copy.Direction, copy.Diffuse, copy.Specular) = (row.Light.Direction, row.Light.Diffuse, row.Light.Specular))),
                 None: () => IO.pure(row.Light)))
@@ -136,36 +122,45 @@ internal static class ModeStore {
         => table.Rows.IsEmpty ? unitIO : IO.lift(() => Write(draft, table)).OnMainThread;
 
     private static IO<T> Configured<T>(DisplayModeDefinition mode, Option<FolderPath> package, Func<DisplayModeDescription, ModeTable, ModePatch, IO<T>> body)
-        => WithBasis(mode.Base, mode.Basis, draft =>
+        => Based(mode.Base, mode.AsRegistered, draft =>
             from required in mode.Pipeline.Traverse(pipeline => Native.Available
                 ? IO.lift(() => Native.Value<Unit>(pipeline.Id, _ => HostNative.rhino_display_pipeline_find(pipeline.Id)))
                 : IO.fail<Unit>(Native.Unavailable)).As()
             from staged in Staged(draft, mode.Style.Implied(), mode.Steps, (stated, typed) => mode.Overrides(stated, typed, package))
             from overlaid in Native.Available ? Overlay(draft, staged.Patch.Table) : unitIO
             from canonical in staged.Patch.Table.Rows.IsEmpty || !Native.Available ? IO.pure(staged.Rows.With(staged.Patch.Table)) : Rows(draft)
+            from accepted in IO.lift(() => staged.Patch.Verify(mode.Base, canonical))
             from result in body(draft, canonical, staged.Patch)
             select result);
 
-    internal static IO<(ModeTable Rows, ViewportStyle Native, ModePatch Patch)> Prepared(DisplayModeDefinition mode, FolderPath package)
+    internal static IO<(ModeTable Rows, ViewportStyle Unstored, ModePatch Patch)> Prepared(DisplayModeDefinition mode, FolderPath package)
         => Configured(mode, Some(package), static (draft, rows, patch) => Style(draft).Map(style => (rows, ModeSettings.Unstored(style), patch)));
 
-    internal static IO<T> Preview<T>(Guid id, DisplayModeDefinition mode, Func<DisplayModeDescription, IO<T>> body)
-        => Configured(mode, None, (draft, rows, patch) => IO.lift(() => patch.Verify(id, rows)) >> body(draft));
+    internal static IO<T> Preview<T>(DisplayModeDefinition mode, Func<DisplayModeDescription, IO<T>> body) => Configured(mode, None, (draft, _, _) => body(draft));
 
-    internal static IO<T> Detached<T>(DisplayModeDefinition mode, ModeTable table, ViewportStyle native, Func<DisplayModeDescription, IO<T>> body)
-        => WithBasis(mode.Base, mode.Basis, draft =>
+    internal static IO<T> Detached<T>(DisplayModeDefinition mode, ModeTable table, ViewportStyle unstored, Func<DisplayModeDescription, IO<T>> body)
+        => Based(mode.Base, mode.AsRegistered, draft =>
             from staged in Staged(draft, mode.Style.Implied(), mode.Steps, static (_, _) => ModePatch.Empty)
-            from overlaid in DisplayModes.LightRig(draft, before => Overlay(draft, table.Unregistered) >> Relit(draft, before))
-            from restored in Applied(draft, native)
+            from overlaid in Read(draft, before => Overlay(draft, table.Unregistered) >> Relit(draft, before.Lights))
+            from restored in Applied(draft, unstored)
             from result in body(draft)
             select result);
 
+    // --- [PUBLISHED]
+
+    internal static IO<ViewportStyle> Unstored(Guid id, ViewportStyle stated, bool live)
+        => s_published.Value.Find(id).Filter(_ => live).Match(
+            Some: published => DisplayModes.With(id, draft => Style(draft).Map(ModeSettings.Unstored)).Map(shown => shown.Rebased(published.IfNone(stated), stated)),
+            None: () => IO.pure(stated with { Lighting = new ViewportLighting() }));
+
+    internal static IO<Unit> Stated(Guid id, ViewportStyle unstored)
+        => when(Native.Available, s_published.SwapIO(held => held.AddOrUpdate(id, Some(unstored))).Map(unit)).As();
+
     // --- [UPDATES]
 
-    internal static IO<Option<Guid>> Restore(Guid id)
-        => WithBasis(id, Some(DisplayModeBasis.Factory), Publish);
+    internal static IO<Option<Guid>> Restore(Guid id) => With(id, shipped: true, Publish);
 
-    internal static IO<Option<Guid>> Edit(Guid id, ViewportStyle style, HashMap<ModeKey, ModeValue> rows, Seq<Step<DisplayModeDescription>> steps) {
+    internal static IO<Option<Guid>> Edit(Guid id, ViewportStyle style, HashMap<ModeKey, string> rows, Seq<Step<DisplayModeDescription>> steps) {
         return (style.IsEmpty && rows.IsEmpty && steps.IsEmpty, Native.Available) switch {
             (true, _) => IO.pure(Option<Guid>.None),
             (_, true) => DisplayModes.With(id, draft =>
@@ -183,17 +178,17 @@ internal static class ModeStore {
         };
 
         IO<(ModeTable Rows, ModePatch Patch)> Edited(DisplayModeDescription draft)
-            => Staged(draft, style.Implied(), steps, (stated, typed) => ModePatch.Of(ModeValue.Overlaid(stated, rows), typed));
+            => Staged(draft, style.Implied(), steps, (stated, typed) => ModePatch.Of(ModeValue.Overlaid(stated, ModeValue.Stated(rows)), typed));
 
         IO<Option<Guid>> Reimported((ModeTable Rows, ModePatch Patch) staged)
-            => from before in Keys(id)
+            => from before in DisplayModes.With(id, Rows)
                from after in Imported(id, Some(before), staged.Patch with { Table = staged.Rows.With(staged.Patch.Table) })
                select Conversions.Present(after != before, id);
     }
 
-    internal static IO<Option<Guid>> Apply(Guid id, DisplayModeDefinition mode, Option<ModeTable> live, ModePatch patch, ViewportStyle native)
+    internal static IO<Option<Guid>> Apply(Guid id, DisplayModeDefinition mode, Option<ModeTable> live, ModePatch patch, ViewportStyle unstored)
         => Native.Available
-            ? Detached(mode, patch.Table, native, source => Installed(id, mode.Base, live.IsSome, persistent: true, target =>
+            ? Detached(mode, patch.Table, unstored, source => Installed(id, mode.Base, live.IsSome, persistent: true, target =>
                 IO.lift(() => Write(target, patch.Table.Registered, appearance: source)) >>
                 Rows(target).Bind(rows => IO.lift(() => patch.Verify(id, rows))) >> Publish(target)))
             : Imported(id, live, patch).Map(after => Conversions.Present(live != Some(after), id));
@@ -215,12 +210,12 @@ internal static class ModeStore {
 
     internal static IO<Unit> Delete(Guid id)
         => IO.lift(() => Fault.Unless(DisplayModeDescription.DeleteDisplayMode(id), RhinoReason.Declined, id)).OnMainThread
-            >> s_published.SwapIO(ids => ids.Remove(id)).Map(unit);
+            >> s_published.SwapIO(held => held.Remove(id)).Map(unit);
 
     private static unsafe IO<Option<Guid>> Publish(DisplayModeDescription draft)
         => (from published in IO.lift(() => Native.Value<rhino_mode_publication>(draft.Id,
                 value => HostNative.rhino_display_mode_publish((DisplayAttrsMgrListDesc*)Pointer(draft), value), draft))
-            from held in s_published.SwapIO(ids => ids.TryAdd(draft.Id))
+            from noted in s_published.SwapIO(held => held.TryAdd(draft.Id, Option<ViewportStyle>.None))
             from signaled in when(published is rhino_mode_publication.payload, IO.lift(() => DisplayModes.Raise([draft.Id]))).As()
             select Conversions.Present(published is not rhino_mode_publication.unchanged, draft.Id)).OnMainThread.Uninterrupted;
 

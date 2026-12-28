@@ -3,10 +3,10 @@ using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
-using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Settings;
 using Rasm.Storage.Files;
 using Rhino.Display;
 using Rhino.Render;
@@ -24,7 +24,7 @@ internal static class PhysicalEditor {
         => Row.Of(Property.Of(read) with { Domain = _ => new Domain<double>.Measured(scale ?? Scale.Percent) });
 
     private static Field<PhysicalMaterial, Unicolour> Color(Expression<Func<PhysicalMaterial, Color4f>> read)
-        => Row.Of(Property.Of(read).Mapped(static color => color.ToUnicolour(), static color => color.ToColor4f()));
+        => Row.Of(Property.Of(read).Mapped(static color => RhinoTheme.ToUnicolour(color), static color => RhinoTheme.ToColor4f(color)));
 
     private static Field<T, double> Distance<T>(Expression<Func<T, UnitsNet.Length>> read, Scale? scale = null) where T : notnull
         => Row.Of(Property.Of(read).Mapped(static length => length.Meters.ToDouble(),

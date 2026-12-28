@@ -3,9 +3,9 @@ using MaterialStudio.Surfaces;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Editing.Values;
-using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.Skia;
 using Rasm.Skia.Accessibility;
@@ -174,7 +174,7 @@ internal static class MaterialBar {
         return (MaterialGallery.Picture(state, state.Shown).Map<View>(static picture => new LivePicture(picture))
             || state.Shown.Appearance.Bind(static held => Optional(held as PhysicalMaterial)).Map<View>(static physical => new View.Layers {
                 Style = ElementStyle.Styled(StudioTheme.Swatch, new ViewStyle {
-                    Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(physical.BaseColor.ToUnicolour()))),
+                    Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(RhinoTheme.ToUnicolour(physical.BaseColor)))),
                 }),
             })).Map(view => view with { Width = side, Height = side }).ToSeq();
     }

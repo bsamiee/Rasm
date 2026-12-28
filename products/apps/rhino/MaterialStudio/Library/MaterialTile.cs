@@ -5,12 +5,12 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Designs;
-using Rasm.RhinoCommon.Display;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
+using Rasm.RhinoCommon.Settings;
 using Rasm.Skia.Controls.Images;
 using Rhino;
 using Rhino.Display;
@@ -188,7 +188,7 @@ internal closed record MaterialTile {
            }
            select look;
 
-    private static Appearance Plain(Color4f color) => Appearance.Of(Palette.Of(color.ToUnicolour()));
+    private static Appearance Plain(Color4f color) => Appearance.Of(Palette.Of(RhinoTheme.ToUnicolour(color)));
 
     // --- [PICTURES]
 
