@@ -397,7 +397,7 @@ private struct SkySurface: SurfaceEffect {
             history.map { history in
                 let settings = metal_accumulation(
                     interval: Float(time - previous.time), half_life: max(history.halfLife, 0), response: 0, clip: max(history.deviations, 0), certainty: .infinity, separation: .infinity,
-                    turn: .infinity)
+                    turn: .infinity, exposure: 1)
                 return EffectLibrary.pass(
                     "cloud_history", textures: [output, current, previous.picture, moments, previous.moments], buffers: [.value(settings), .value(frame), .value(previous.settings), .value(radius)])
             }

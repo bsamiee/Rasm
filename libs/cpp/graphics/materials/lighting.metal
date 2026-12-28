@@ -2,11 +2,11 @@
 #include <metal_raytracing>
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
-#include "graphics/shading/lights.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/light/sources.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/sampling.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/textures.h"
+#include "graphics/shading/light/transport.h"
 #include "lighting.h"
 #include "lit_texel.h"
 

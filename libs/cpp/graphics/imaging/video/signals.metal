@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "graphics/shading/varying.h"
 #include "signals.h"
 

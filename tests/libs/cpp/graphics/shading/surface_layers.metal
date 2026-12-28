@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/fiber.h"
-#include "graphics/shading/surface_layers.h"
+#include "graphics/shading/surfaces/fiber.h"
+#include "graphics/shading/surfaces/layers.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

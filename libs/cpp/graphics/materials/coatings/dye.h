@@ -42,8 +42,8 @@ typedef struct ROLE(wear, 0.3F) material_stain {
 
 #include "graphics/materials/structure/relief.h"
 #include "graphics/materials/weathering/handling.h"
-#include "graphics/shading/pigment.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/boolean_model.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

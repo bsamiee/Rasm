@@ -1,8 +1,8 @@
 #include "graphics/effects/image_pair.h"
 #include "graphics/effects/transitions/motion.h"
 #include "graphics/effects/transitions/orders.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/textures.h"
 #include "overlay_surface.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

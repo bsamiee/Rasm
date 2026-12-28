@@ -2,7 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/hash.h"
+#include "graphics/shading/random/hash.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

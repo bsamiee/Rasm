@@ -1,5 +1,5 @@
 #include "fracture.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 
 namespace {
 

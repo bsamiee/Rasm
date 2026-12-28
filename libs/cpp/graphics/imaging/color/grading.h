@@ -4,8 +4,8 @@
 #include "graphics/shading/primitives.h"
 #include "transfers.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/perceptual.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/color/perceptual.h"
+#include "graphics/shading/textures.h"
 #include "steps.h"
 #include "tone.h"
 #endif

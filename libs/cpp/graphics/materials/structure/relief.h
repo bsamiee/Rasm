@@ -3,7 +3,7 @@
 #include "graphics/materials/stage.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/noise.h"
+#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #endif
 

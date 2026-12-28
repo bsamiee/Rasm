@@ -12,8 +12,8 @@
 
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/vector/contours.h"
 #include "graphics/vector/pictures/interface_digest.h"
 

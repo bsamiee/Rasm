@@ -1,14 +1,14 @@
 #pragma once
 
-#include "graphics/shading/hash.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/light/transport.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/medium.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/light/media.h"
 #include "sky.h"
 #endif
 

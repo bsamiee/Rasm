@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/filters/distance_transform.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/textures.h"
 #include "stippling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

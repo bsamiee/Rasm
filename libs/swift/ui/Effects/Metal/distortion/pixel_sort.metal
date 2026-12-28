@@ -2,7 +2,7 @@
 #include "graphics/effects/warp.h"
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/color/grading.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

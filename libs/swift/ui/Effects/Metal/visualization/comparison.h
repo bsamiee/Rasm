@@ -3,9 +3,9 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/visualization.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/perceptual.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

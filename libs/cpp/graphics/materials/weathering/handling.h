@@ -92,7 +92,7 @@ typedef struct ROLE(wear, 0.3F) material_dust {
 
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/relief.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/boolean_model.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

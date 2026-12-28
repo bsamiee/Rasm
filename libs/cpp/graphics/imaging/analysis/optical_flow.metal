@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "optical_flow.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

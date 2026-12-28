@@ -2,12 +2,12 @@
 
 #include "effects.hpp"
 #include "graphics/effects/marks.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/lines.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/fields/lines.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/textures.h"
 #include "graphics/vector/bezier.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

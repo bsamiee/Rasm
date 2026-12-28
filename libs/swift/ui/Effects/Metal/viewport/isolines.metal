@@ -1,8 +1,8 @@
 #include <SwiftUI/SwiftUI_Metal.h>
 
-#include "graphics/shading/blend.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/lines.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/lines.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

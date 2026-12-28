@@ -13,7 +13,7 @@
 #include "graphics/effects/coverage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/scatter.h"
+#include "graphics/shading/fields/scatter.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

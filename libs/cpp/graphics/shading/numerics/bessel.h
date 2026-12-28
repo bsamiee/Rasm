@@ -1,7 +1,7 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/dual.h"
+#include "dual.h"
 #include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

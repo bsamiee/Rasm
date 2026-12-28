@@ -4,7 +4,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/fields/gradient_noise.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

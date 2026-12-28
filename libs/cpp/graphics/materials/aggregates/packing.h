@@ -6,7 +6,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
-#include "graphics/shading/gradient_noise.h"
+#include "graphics/shading/fields/gradient_noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "matrix.h"
 #endif

@@ -2,11 +2,11 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/spectra.h"
-#include "graphics/shading/substances.h"
+#include "graphics/shading/color/spectra.h"
+#include "graphics/shading/surfaces/substances.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color.h"
+#include "graphics/shading/color/spaces.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

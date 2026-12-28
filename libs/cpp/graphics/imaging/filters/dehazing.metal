@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
 #include "dehazing.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/grid.h"
-#include "graphics/shading/projections.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/camera.h"
+#include "graphics/shading/textures.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 #include "graphics/effects/marks.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/textures.h"
 #include "overlay_surface.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

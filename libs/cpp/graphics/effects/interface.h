@@ -173,7 +173,7 @@ static_assert(sizeof(shader_hold_fill) == 96U && alignof(shader_hold_fill) == 16
 static_assert(sizeof(shader_scan_reveal) == 80U && alignof(shader_scan_reveal) == 16U);
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields.h"
+#include "graphics/shading/fields/signed_distance.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

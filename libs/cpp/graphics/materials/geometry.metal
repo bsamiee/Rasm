@@ -1,8 +1,8 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/dual.h"
+#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/geometry.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "lighting.h"
 
 namespace {

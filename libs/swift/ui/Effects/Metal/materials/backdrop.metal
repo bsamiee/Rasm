@@ -3,12 +3,12 @@
 #include "effect.h"
 #include "graphics/effects/background.h"
 #include "graphics/imaging/procedural/patterns.h"
-#include "graphics/shading/color.h"
-#include "graphics/shading/fields.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/perceptual.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/random/sequences.h"
-#include "graphics/shading/surface_layers.h"
+#include "graphics/shading/surfaces/layers.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

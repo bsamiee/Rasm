@@ -1,7 +1,7 @@
 #include <metal_stdlib>
 
 #include "defocus.h"
-#include "graphics/shading/grid.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/instantiation.h"
 
 namespace {

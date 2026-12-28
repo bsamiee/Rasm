@@ -12,7 +12,7 @@
 #include "graphics/pacing/pace.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/transport.h"
+#include "graphics/shading/light/transport.h"
 #include "neighbor_grid.h"
 #include "ocean.h"
 #include "particles.h"

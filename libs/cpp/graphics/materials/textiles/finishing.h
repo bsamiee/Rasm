@@ -27,8 +27,8 @@ typedef struct ROLE(finish, 0.5F) material_folds {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/coatings/dye.h"
-#include "graphics/shading/gradient_noise.h"
-#include "graphics/shading/strewing.h"
+#include "graphics/shading/fields/gradient_noise.h"
+#include "graphics/shading/fields/boolean_model.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

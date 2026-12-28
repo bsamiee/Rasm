@@ -4,10 +4,10 @@
 #include "graphics/effects/coverage.h"
 #include "graphics/effects/glass.h"
 #include "graphics/effects/interface.h"
-#include "graphics/shading/blend.h"
-#include "graphics/shading/lines.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/optics.h"
+#include "graphics/shading/color/blending.h"
+#include "graphics/shading/fields/lines.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/light/optics.h"
 #include "graphics/shading/random/sequences.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

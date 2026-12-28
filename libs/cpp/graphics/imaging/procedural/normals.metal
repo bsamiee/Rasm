@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/grid.h"
-#include "graphics/shading/hash.h"
-#include "graphics/shading/noise.h"
-#include "graphics/shading/sampling.h"
+#include "graphics/shading/kernel.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/fields/noise.h"
+#include "graphics/shading/textures.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
