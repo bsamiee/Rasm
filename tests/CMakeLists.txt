@@ -18,6 +18,7 @@ endif()
 # --- [SUITES] ---------------------------------------------------------------------------
 
 add_subdirectory(libs/cpp/data/handles)
+add_subdirectory(libs/cpp/data/outcomes)
 add_subdirectory(libs/cpp/graphics/materials/limits)
 add_subdirectory(libs/cpp/graphics/materials/listing)
 if(APPLE AND NOT CMAKE_OSX_ARCHITECTURES)
