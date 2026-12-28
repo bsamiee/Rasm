@@ -99,9 +99,10 @@ namespace {
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr auto wall_rows = material_stored_rows(material_property_wall, material_property_wall_depth, material_property_second_wall, material_property_second_wall_depth, material_property_drop_slope);
+constexpr auto sheet_rows = material_stored_rows(material_property_sheet_ior, material_property_sheet_height, material_property_sheet_color, material_property_reverse_color);
 constexpr auto wanted_rows = (material_stored_rows(material_property_pores) - 1U)
                              | material_stored_rows(material_property_glint_density, material_property_coarse_glint_density, material_property_slope_covariance, material_property_sky)
-                             | wall_rows;
+                             | wall_rows | sheet_rows;
 constexpr auto coat_row = material_row(material_property_coat_height);
 constexpr auto usual_texels = 1024U;
 constexpr auto most_usual_cells = 1024U;
@@ -688,7 +689,8 @@ auto opened(const material_surface& surface, const material_domain& domain, cons
 auto delivered(const graphics::scheduling::Memory& memory, material_bake& bake, const material_domain& domain, const Progress& progress) -> std::expected<Surface_rows, Failure> {
     const auto texel = domain.placement.texel;
     return bake.measure(wanted_rows, progress).and_then([&](const std::optional<material_measure>& measure) -> std::expected<Surface_rows, Failure> {
-        const auto varying = measure->most.surface.transmission.w > 0.0F ? measure->varying : measure->varying & ~wall_rows;
+        const auto visible = measure->most.surface.transmission.w > 0.0F ? measure->varying : measure->varying & ~wall_rows;
+        const auto varying = measure->most.sheet_coverage > 0.0F ? visible | material_stored_rows(material_property_coat_height, material_property_sheet_height) : visible & ~sheet_rows;
         const auto described = [&](id<MTLTexture> _Nullable image) {
             return Surface_rows{.texel = measure->least, .row_mask = varying, .rows = image, .extent = {texel * static_cast<float>(domain.width), texel * static_cast<float>(domain.height)}};
         };
@@ -718,12 +720,14 @@ auto measured(const Library& library, Surface_rows surface) -> std::expected<Sur
         Storing storing{.memory = library.queue->memory()};
         const id<MTLTexture> ranges = storing.image({.format = MTLPixelFormatRG32Float, .extent = MTLSizeMake(level_side(rows.width, 1U), level_side(rows.height, 1U), 1U), .levels = levels});
         const id<MTLBuffer> whole = storing.room<packed_float2>(1U, MTLResourceStorageModeShared);
+        const auto ground = material_row_slice(surface.row_mask, coat_row);
+        const auto layer = surface.varies(material_property_sheet_height) ? material_row_slice(surface.row_mask, material_row(material_property_sheet_height)) : ground;
         const auto narrowed = [&](Schedule& schedule, std::size_t level) {
             return schedule.run(Pass{
                 .kernel = {.name = "material_relief_ranges"},
                 .grid = MTLSizeMake(level_side(ranges.width, level), level_side(ranges.height, level), 1U),
                 .textures = {level == 0U ? rows : nil, level > 0U ? levels_of(ranges, level - 1U) : nil, levels_of(ranges, level)},
-                .arguments = {{.slot = 0U, .value = bytes(material_row_slice(surface.row_mask, coat_row))}, {.slot = 1U, .value = Range{.buffer = whole}}}
+                .arguments = {{.slot = 0U, .value = bytes(simd_uint2{ground, layer})}, {.slot = 1U, .value = Range{.buffer = whole}}}
             });
         };
         return std::move(storing.outcome)
@@ -732,7 +736,7 @@ auto measured(const Library& library, Surface_rows surface) -> std::expected<Sur
                 const auto found = data::outcomes::borrowed(static_cast<const packed_float2*>(whole.contents)).value_or(packed_float2{});
                 const auto farthest = std::max(std::abs(found.x), std::abs(found.y));
                 surface.margin = margin_share * std::min(across / static_cast<float>(rows.width), down / static_cast<float>(rows.height));
-                const bool stands = std::isfinite(farthest) && farthest > surface.margin;
+                const bool stands = std::isfinite(farthest) && (farthest > surface.margin || layer != ground);
                 surface.heights = stands ? found : packed_float2{};
                 surface.ranges = stands ? ranges : nil;
                 return std::move(surface);
