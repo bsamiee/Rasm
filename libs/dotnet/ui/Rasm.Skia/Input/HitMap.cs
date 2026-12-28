@@ -179,7 +179,7 @@ internal sealed record HitMap {
            where !source.Exists(carried => carried == target || (carried.StartsWith(target) && Lift.At(tree, carried).Exists(lift => Lift.At(tree, target) == Some(lift))))
            from layout in tree.Index.Find(target).ToSeq()
            from drop in layout.Drop.ToSeq()
-           let child = over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1)))
+           let child = Item(tree, target, over) || over.At(target.Count).Bind(_ => tree.Index.Find(over.Take(target.Count + 1)))
            from frame in (child.Bind(held => tree.Frame(held.Path)) | tree.Frame(target)).ToSeq()
            from placement in layout.View.MainAxis.Match(
                Some: axis => Some(Placement.At(axis.Of(frame.Size) > 0f
@@ -187,6 +187,11 @@ internal sealed record HitMap {
                    : Fraction.Half, drop.Nests)),
                None: static () => Some(Placement.Inside)).ToSeq()
            select (Target: target, Drop: drop, Child: child.Bind(static held => held.View.Key), Placement: placement);
+
+    private static Option<LayoutNode> Item(PaneTree tree, Seq<Key> target, Seq<Key> over)
+        => over.Inits.Filter(path => path.Count >= target.Count).Choose(tree.Index.Find)
+            .Choose(node => node.View.Behavior.Interaction.Bind(held => held is Interaction.Choose choose ? new ChoiceTiles(choose, node).Under(over) : None))
+            .Head.Map(static tile => tile.Layout);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
