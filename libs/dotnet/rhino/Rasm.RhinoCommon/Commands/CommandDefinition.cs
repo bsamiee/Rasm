@@ -197,7 +197,7 @@ internal closed record OptionGrammar {
                 StateShape.Value { Type: var type } when type == typeof(string) => new QuotedText(new TextRules()),
                 StateShape.Value { Notation.IsSome: true } => QuantityOf(Scale.Free, current),
                 StateShape.Choice { Items: var items } => Words(items.Map(static item => item.Identifier)),
-                StateShape.Cases { Variants: var variants } => Words(variants.Map(static variant => variant.Shape.Type.Name)),
+                StateShape.Cases { Variants: var variants } => Words(variants.Map(static variant => variant.Identifier)),
                 StateShape.Maybe { Inner: var inner } => inner.Read(new MaybeGrammar()),
                 StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping => new Any(),
             },

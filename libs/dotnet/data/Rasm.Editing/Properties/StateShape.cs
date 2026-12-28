@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
 using System.Globalization;
 using System.Reflection;
@@ -38,32 +37,46 @@ public closed partial record StateShape {
     }
 
     public sealed record Cases : StateShape {
-        private readonly Seq<(string Name, ITypeShape Shape)> _variants;
-        private readonly Lazy<Seq<(string Name, StateShape Shape)>> _resolved;
+        private readonly Seq<(string Name, string Identifier, ITypeShape Shape)> _types;
+        private readonly Lazy<Seq<StateShape>> _typed;
+        private readonly Lazy<Seq<(string Name, string Identifier, object Item)>> _members;
+        private readonly Lazy<Seq<(string Name, string Identifier, StateShape Shape)>> _variants;
         private readonly Lazy<Seq<object>> _instances;
         private readonly (Func<int, object, Option<object>> Marshal, Func<object, Option<(int Index, object Payload)>> Unmarshal) _marshaling;
 
-        internal Cases(Seq<(string Name, ITypeShape Shape)> variants,
+        internal Cases(ITypeShape root, Seq<(string Name, string Identifier, ITypeShape Shape)> cases,
             Option<(Func<int, object, Option<object>> Marshal, Func<object, Option<(int Index, object Payload)>> Unmarshal)> marshaling = default) {
-            _variants = variants;
-            _resolved = new(() => _variants.Map(static held => (held.Name, Of(held.Shape))).Strict());
+            _types = cases.Map(static held => held.Identifier).Distinct().Count == cases.Count
+                ? cases : cases.Map(static held => (held.Name, held.Shape.Type.FullName ?? held.Identifier, held.Shape)).Strict();
+            _typed = new(() => _types.Map(static held => Of(held.Shape)).Strict());
+            _members = new(() => ClosedRecord.Members(root.Type));
+            _variants = new(() => (_types.Map((held, index) => (held.Name, held.Identifier, Shape: Typed[index]))
+                + _members.Value.Map(held => (held.Name, held.Identifier, Shape: Opened(root, new Constant(root, held.Item))))).Strict());
             _instances = new(() => Variants.Choose((index, held) => held.Shape.Seeded().Bind(payload => Marshal(index, payload))).Strict());
             _marshaling = marshaling.IfNone(() => {
-                Seq<(Type Type, int Index)> types = variants.Map(static (held, index) => (held.Shape.Type, index)).Strict();
+                Seq<(Type Type, int Index)> types = cases.Map(static (held, index) => (held.Shape.Type, index)).Strict();
                 return (
                     (index, payload) => types.At(index).Filter(held => held.Type.IsInstanceOfType(payload)).Map(_ => payload),
                     value => (types.Find(held => held.Type == value.GetType()) || types.Find(held => held.Type.IsInstanceOfType(value))).Map(held => (held.Index, value)));
             });
         }
 
-        public Seq<(string Name, StateShape Shape)> Variants => _resolved.Value;
+        public Seq<(string Name, string Identifier, StateShape Shape)> Variants => _variants.Value;
         public Seq<object> Instances => _instances.Value;
+        internal Seq<StateShape> Typed => _typed.Value;
 
-        public bool HasPayloads => _variants.Exists(variant => !variant.Shape.Type.IsAssignableTo(Type));
+        public bool HasPayloads => _types.Exists(held => !held.Shape.Type.IsAssignableTo(Type));
 
-        public Option<(int Index, object Payload)> Unmarshal(object value) => _marshaling.Unmarshal(value);
+        public Option<(int Index, object Payload)> Unmarshal(object value)
+            => _marshaling.Unmarshal(value) || _members.Value.Map((held, index) => (Index: _types.Count + index, Payload: held.Item)).Find(held => held.Payload.Equals(value));
 
-        public Option<object> Marshal(int index, object payload) => _marshaling.Marshal(index, payload);
+        public Option<object> Marshal(int index, object payload)
+            => index < _types.Count ? _marshaling.Marshal(index, payload) : _members.Value.At(index - _types.Count).Map(static held => held.Item);
+
+        private sealed record Constant(ITypeShape Root, object Item) : IShapeReader<StateShape> {
+            public StateShape Read<T>() where T : notnull
+                => new Record([]) { Source = Root, Make = Some<Making>(new MakingConstant<T>((T)Item)), Seeded = () => Some(Item) };
+        }
     }
 
     public sealed record Sequence : StateShape {
@@ -119,9 +132,8 @@ public closed partial record StateShape {
                 var day when day == typeof(NodaTime.LocalDate) => Measured(new Notation.Time(NodaTime.Duration.FromDays(1))),
                 var time when time.Assembly == typeof(NodaTime.Duration).Assembly => Measured(new Notation.Time(NodaTime.Duration.FromSeconds(1))),
                 var colour when colour.IsAssignableTo(typeof(Unicolour)) => Measured(None),
-                { IsAbstract: true } root when objectShape.Provider is ReflectionTypeShapeProvider
-                    && ExpandClosed(root, []).Choose(type => Optional(objectShape.GetAssociatedTypeShape(type))).Strict() is { IsEmpty: false } cases
-                    => Some<StateShape>(Cased(objectShape, cases)),
+                { IsAbstract: true } root when objectShape.Provider is ReflectionTypeShapeProvider && ClosedRecord.Below(root) is { IsEmpty: false } below
+                    => Some<StateShape>(Cased(objectShape, below)),
                 _ => Option<StateShape>.None,
             }));
 
@@ -137,8 +149,8 @@ public closed partial record StateShape {
                 complexValueObject: static (_, _) => None,
                 keylessSmartEnum: static (source, held) => held.Items.Value is { Count: > 0 } items
                     ? Some<StateShape>(Chosen(source, toSeq(items).Map(static item => (item.Identifier, item.Item)).Strict())) : None,
-                regularUnion: static (source, held) => Some(toSeq(held.TypeMembers).Filter(static type => !type.IsAbstract).Map(type => Related(source, type)).Strict())
-                    .Filter(static variants => !variants.IsEmpty).Map<StateShape>(variants => Cased(source, variants))))
+                regularUnion: static (source, held) => Some(toSeq(held.TypeMembers).Strict())
+                    .Filter(static types => types.Exists(static type => !type.IsAbstract)).Map<StateShape>(types => Cased(source, types))))
                 || KeyedType(shape.Type).Filter(key => key != shape.Type).Map(key => Of(Related(shape, key)) with { Source = shape });
 
         public override object? VisitEnum<TEnum, TUnderlying>(IEnumTypeShape<TEnum, TUnderlying> enumShape, object? state = null)
@@ -166,8 +178,8 @@ public closed partial record StateShape {
             Getter<TUnion, int> index = unionShape.GetGetUnionCaseIndex();
             Seq<(Func<object, Option<object>> Marshal, Func<TUnion, Option<object>> Unmarshal)> cases = toSeq(unionShape.UnionCases)
                 .Choose(held => held.Accept(this) is ValueTuple<Func<object, Option<object>>, Func<TUnion, Option<object>>> pair ? Some(pair) : None).Strict();
-            Cases cased = new(
-                toSeq(unionShape.UnionCases).Map(static held => (Titled([held.UnionCaseType.AttributeProvider], held.Name), held.UnionCaseType)).Strict(),
+            Cases cased = new(unionShape,
+                toSeq(unionShape.UnionCases).Map(static held => (Titled([held.UnionCaseType.AttributeProvider], held.Name), held.Name, held.UnionCaseType)).Strict(),
                 Some<(Func<int, object, Option<object>>, Func<object, Option<(int, object)>>)>((
                     (at, payload) => cases.At(at).Bind(held => held.Marshal(payload)),
                     value => value is TUnion union
@@ -200,21 +212,9 @@ public closed partial record StateShape {
             };
         }
 
-        private static Seq<Type> ExpandClosed(Type current, LanguageExt.HashSet<Type> seen)
-            => seen.Contains(current)
-                ? []
-                : toSeq(current.CustomAttributes)
-                    .Filter(static attribute => string.Equals(attribute.AttributeType.FullName, typeof(IsClosedTypeAttribute).FullName, StringComparison.Ordinal))
-                    .Bind(static attribute => toSeq(attribute.NamedArguments))
-                    .Filter(static argument => string.Equals(argument.MemberName, nameof(IsClosedTypeAttribute.DerivedTypes), StringComparison.Ordinal))
-                    .Bind(static argument => argument.TypedValue.Value switch {
-                        IEnumerable<CustomAttributeTypedArgument> entries => toSeq(entries).Choose(static entry => entry.Value is Type derived ? Some(derived) : None),
-                        _ => [],
-                    })
-                    .Bind(derived => derived.IsAbstract ? ExpandClosed(derived, seen.TryAdd(current)) : Seq(derived));
-
-        private static Cases Cased(ITypeShape shape, Seq<ITypeShape> cases)
-            => new(cases.Map(static held => (Titled([held.AttributeProvider], held.Type.Name), held)).Strict()) { Source = shape };
+        private static Cases Cased(ITypeShape shape, Seq<Type> below)
+            => new(shape, below.Filter(held => ClosedRecord.Offers(shape.Type, held)).Map(held => Related(shape, held))
+                .Map(static held => (Titled([held.AttributeProvider], held.Type.Name), held.Type.Name, held)).Strict()) { Source = shape };
     }
 
     private sealed record Optioning(ITypeShape Shape, ITypeShape Inner) : IShapeReader<StateShape> {
