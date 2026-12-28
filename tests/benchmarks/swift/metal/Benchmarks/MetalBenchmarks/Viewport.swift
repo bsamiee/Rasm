@@ -22,7 +22,8 @@ private let side = 64
 
 private func boxes(on device: any MTLDevice) async throws(RenderingError) -> ModelScene {
     let faces: [[UInt32]] = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
-    let corners = (0..<8).map { corner in SIMD3<Float>(0.25, 0.25, 0) + 0.5 * SIMD3(Float(corner & 1), Float(corner >> 1 & 1), Float(corner >> 2 & 1)) }
+    let ends: [Float] = [0, 0.5]
+    let corners = ends.flatMap { z in ends.flatMap { y in ends.map { x in SIMD3<Float>(0.25 + x, 0.25 + y, z) } } }
     let mesh = try await SurfaceMesh(positions: .single(corners), triangles: faces.flatMap { face in [0, 1, 2, 0, 2, 3].map { corner in face[corner] } }, on: device)
     let objects = (0..<(side * side)).map { index in
         var place = matrix_identity_double4x4
@@ -37,9 +38,9 @@ private func tubes(_ count: Int) -> [SurfaceTube] {
     var random = SeededGenerator(seed: UInt64(count))
     return (0..<count).map { _ in
         let start = SIMD4<Float>(.random(in: 4..<60, using: &random), .random(in: 4..<60, using: &random), 0, 0.3)
-        let end = start + SIMD4(SIMD3.random(in: -4..<4, using: &random), 0)
-        return SurfaceTube(
-            start: start, startHandle: simd_mix(start, end, SIMD4(repeating: 0.33)) + SIMD4(0, 2, 0, 0.1), endHandle: simd_mix(start, end, SIMD4(repeating: 0.66)) - SIMD4(0, 2, 0, 0.1), end: end)
+        let way = SIMD4<Float>(SIMD3.random(in: -4..<4, using: &random), 0)
+        let bend = SIMD4<Float>(0, 2, 0, 0.1)
+        return SurfaceTube(start: start, startHandle: start + 0.33 * way + bend, endHandle: start + 0.66 * way - bend, end: start + way)
     }
 }
 
@@ -88,9 +89,10 @@ extension Workload {
         model("512-tubes", ModelStyle()) { stage in ModelScene([ModelObject(id: 0, mesh: try await SurfaceMesh(tubes: tubes(512), on: stage.device))]) }
         Self("ModelLines", "4096-segments-in-pencil") { stage in
             var random = SeededGenerator(seed: 4_096)
-            let ends = (0..<4_096).flatMap { _ in
-                let start = SIMD3<Float>(0, 0, -4) + SIMD3(2, 1.5, 1) * SIMD3.random(in: -1..<1, using: &random)
-                return [start, start + 0.6 * SIMD3.random(in: -1..<1, using: &random)]
+            let ends = (0..<4_096).flatMap { _ -> [SIMD3<Float>] in
+                let (place, way) = (SIMD3<Float>.random(in: -1..<1, using: &random), SIMD3<Float>.random(in: -1..<1, using: &random))
+                let start = SIMD3<Float>(0, 0, -4) + SIMD3<Float>(2, 1.5, 1) * place
+                return [start, start + 0.6 * way]
             }
             let mesh = try await SurfaceMesh(positions: .single(ends), triangles: [], lines: (0..<4_096).map { line in SIMD2(UInt32(2 * line), UInt32(2 * line + 1)) }, on: stage.device)
             let (scene, session) = (ModelScene([ModelObject(id: 1, mesh: mesh)]), ComputeEffectSession(device: stage.device))
@@ -108,7 +110,8 @@ extension Workload {
         Self("ModelCloud", "16384-splats-of-degree-3") { stage in
             var random = SeededGenerator(seed: 16_384)
             let splats = (0..<16_384).map { _ in
-                SplatCloud.Splat(center: SIMD3(0, 0, -4.5) + SIMD3(1.8, 1.2, 1) * SIMD3<Float>.random(in: -1..<1, using: &random), opacity: 0.75, axes: simd_float3x3(diagonal: SIMD3(repeating: 0.08)))
+                let place = SIMD3<Float>(1.8, 1.2, 1) * SIMD3<Float>.random(in: -1..<1, using: &random)
+                return SplatCloud.Splat(center: SIMD3<Float>(0, 0, -4.5) + place, opacity: 0.75, axes: simd_float3x3(diagonal: SIMD3(repeating: 0.08)))
             }
             let harmonics = (0..<(16 * splats.count)).map { index in SplatCloud.Harmonic(index % 16 == 0 ? SIMD3<Float>.random(in: 0.3..<0.9, using: &random) : SIMD3(0.05, -0.04, 0.03)) }
             let (cloud, surface) = (ModelCloud(try SplatCloud(splats, harmonics: harmonics, degree: .cubic, on: stage.device)), try await stage.surface())

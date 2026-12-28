@@ -120,7 +120,10 @@ extension Renderer {
 // --- [MEASURES] ------------------------------------------------------------------------
 
 extension Raster<SIMD4<Float16>> {
-    var light: Double { values.reduce(0) { total, texel in total + Double(texel.x) + Double(texel.y) + Double(texel.z) } / Double(3 * values.count) }
+    var light: Double {
+        let sum = values.reduce(SIMD4<Double>.zero) { total, texel in total + SIMD4<Double>(texel) }
+        return (sum.x + sum.y + sum.z) / Double(3 * values.count)
+    }
 
     var detail: Double {
         let steps = values.indices.dropLast(width).reduce(0.0) { total, index in
@@ -132,7 +135,10 @@ extension Raster<SIMD4<Float16>> {
     }
 
     func changed(from other: Self) -> Double {
-        let count = zip(values, other.values).count { own, held in simd_reduce_max(simd_abs(SIMD4<Float>(own) - SIMD4<Float>(held))) > 1 / 255 }
+        let count = zip(values, other.values).count { own, held in
+            let apart: SIMD4<Float> = simd_abs(SIMD4<Float>(own) - SIMD4<Float>(held))
+            return apart.max() > 1 / 255
+        }
         return Double(count) / Double(values.count)
     }
 }
