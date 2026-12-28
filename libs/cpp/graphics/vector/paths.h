@@ -17,7 +17,7 @@ enum : uint32_t { vector_none = ~0U, vector_pixel_steps = 1U << 11U, vector_curv
 
 // --- [OUTLINES]
 
-typedef enum vector_verb : uint8_t {
+typedef enum __attribute__((enum_extensibility(closed))) vector_verb : uint8_t {
     vector_verb_move MEANING("A point, where a contour starts"),
     vector_verb_line MEANING("A point"),
     vector_verb_quadratic MEANING("A control point and an end"),
