@@ -23,13 +23,13 @@ private let marker = Image(size: CGSize(width: 1, height: 1)) { _ in }
 
 private let interfaceEffects = [
     EffectCase(InterfaceEffect.PointerLight(pointer: .init(position: center)), answer: changes(light: 1.00001...1.2, detail: 0.95...1.05, touched: 0.002...0.2)),
-    EffectCase(InterfaceEffect.ContrastVeil(text: .white), answer: changes(light: 0.05...0.999, detail: 0.05...1.1, touched: 0.05...1, balance: 0.02...1.3)),
+    EffectCase(Scrim(text: .white), answer: changes(light: 0.05...0.999, detail: 0.05...1.1, touched: 0.05...1, balance: 0.02...1.3)),
     EffectCase(
         InterfaceEffect.Spotlight(regions: [SurfaceRegion(CGRect(x: 0.3 * extent.width, y: 0.3 * extent.height, width: 0.4 * extent.width, height: 0.4 * extent.height), radius: 12)]),
         answer: changes(light: 0.15...0.7, detail: 0.1...0.8, touched: 0.7...0.95, balance: 0.05...0.9)),
     EffectCase(InterfaceEffect.VoiceOrb(activity: VoiceOrbActivity(state: .speaking, level: 0.6)), answer: changes(light: 0.5...2, detail: 0.3...1.1, touched: 0.05...0.98, balance: 0.2...1.6)),
-    EffectCase(InterfaceEffect.PixelLoupe(center: center, zoom: 8), answer: changes(light: 0.8...1.2, detail: 0.7...1.1, touched: 0.0005...0.5)),
-    EffectCase(InterfaceEffect.LiquidLevel(level: 0.55), answer: changes(light: 0.4...1.6, detail: 0.3...1.1, touched: 0.4...0.75, balance: 0.2...1.4)),
+    EffectCase(PixelLoupe(center: center, zoom: 8), answer: changes(light: 0.8...1.2, detail: 0.7...1.1, touched: 0.0005...0.5)),
+    EffectCase(LiquidLevel(level: 0.55), answer: changes(light: 0.4...1.6, detail: 0.3...1.1, touched: 0.4...0.75, balance: 0.2...1.4)),
     EffectCase(InterfaceEffect.HoldFill(progress: 0.6, press: center), answer: changes(light: 0.4...1.8, detail: 0.2...1.1, touched: 0.05...0.98, balance: 0.1...1.4)),
     EffectCase(
         InterfaceEffect.ScanReveal(progress: 0.5, analysis: marker),

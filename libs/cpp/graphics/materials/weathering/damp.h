@@ -3,62 +3,196 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "growth.h"
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { material_tide_years = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef struct material_capillary_rise {
+    float thickness PARAMETER(parameter_unit_meter, 0.01F, 100.0F, "Thickness of the wall. A thick one feeds its faces longer, so water climbs with the root of it") USUAL(0.1F, 1.0F);
+    float suction PARAMETER(parameter_unit_meter,
+        0.0F,
+        0.1F,
+        "Depth of water a dry piece of the wall draws up in its first minute on a wet tray, units and joints together. 0.0003 for a dense limestone, 0.001 for brick in lime, 0.002 for a soft molded "
+        "brick") USUAL(0.0001F, 0.003F);
+    float water_content PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Share of its volume that water fills where it is soaked, near 0.85 of its open pores") USUAL(0.15F, 0.35F);
+    float evaporation PARAMETER(parameter_unit_meter,
+        0.0F,
+        20.0F,
+        "Depth of water the air takes in a year from an open tray, summed over the two faces: 0.55 for an English garden, 0.85 for Rome and 0.05 for a closed cellar, each per face. Under a tight "
+        "render a tenth of that") USUAL(0.05F, 2.0F);
+    float season PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that rate midsummer adds and midwinter takes away") USUAL(0.0F, 0.8F);
+    float variety PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Deviation of the logarithm of that rate between years") USUAL(0.0F, 0.4F);
+} material_capillary_rise;
+
+static_assert(sizeof(material_capillary_rise) == 24U && alignof(material_capillary_rise) == 4U);
+
 typedef struct ROLE(wear, 1.5F) material_rising_damp {
-    float height PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Mean height above the foot that water climbs to through the pores") USUAL(0.1F, 1.5F);
+    material_capillary_rise wall MEANING("How the wall draws water and how the air takes it, which together set the height");
+    material_deposit salt MEANING("Look of the dry salt");
+    float years PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Time its foot has stood in wet ground, each whole year ending in midwinter") USUAL(0.0F, 300.0F);
     float foot PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Distance of the foot from the origin of the material along gravity, where no object states what it stands on");
-    float wander PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Deviation of the line the water climbs to from that height") USUAL(0.0F, 0.3F);
+    float unevenness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Deviation of the line over its height, as stones and joints draw unlike") USUAL(0.0F, 0.3F);
     float reach PARAMETER(parameter_unit_meter, 0.001F, 100.0F, "Distance over which the line rises and falls") USUAL(0.3F, 3.0F);
-    float fringe PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Height below the line over which the wall goes from soaked to dry") USUAL(0.05F, 0.4F);
-    float band PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Distance from the line within which the water dries and leaves its salt") USUAL(0.02F, 0.2F);
-    float salt PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of salt left at the line") USUAL(0.0F, 0.001F);
-    float crumbling PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of the softest wall that salt turned to loose grains at the line") USUAL(0.0F, 0.01F);
-    float softening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its hardness the wall behind those grains lost");
-    float patchiness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of the salt between places") USUAL(0.0F, 1.0F);
+    float fringe PARAMETER(parameter_unit_meter, 0.0001F, 10.0F, "Height over which the face passes from damp to dry at the line") USUAL(0.01F, 0.15F);
+    float salinity PARAMETER(parameter_unit_kilogram_per_cubic_meter, 0.0F, 1000.0F, "Salt in the water it draws: 0.06 from clean ground, 1 from a farmyard, 30 from the sea") USUAL(0.02F, 30.0F);
+    float solubility PARAMETER(parameter_unit_kilogram_per_cubic_meter,
+        0.0001F,
+        10000.0F,
+        "Salt that water can hold, the more soluble drying closer under the line: 2.6 for gypsum, 195 for sodium sulfate, 360 for common salt, 876 for sodium nitrate") USUAL(0.01F, 900.0F);
+    float bloom PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that dries on the face, most of it where the air is still and damp. The rest dries within and bursts the wall");
+    float lifetime PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Mean time a bloom stays on the face before wind, rain or a brush takes it") USUAL(0.1F, 100.0F);
+    float deliquescence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share that melts in water it draws from the air and keeps the wall dark, as nitrates and chlorides do in a damp room");
+    float bursting PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Depth of matter as hard as limestone broken loose by each depth of solid salt within, more from softer matter and less from harder")
+        USUAL(0.0F, 20.0F);
+    float softening PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its hardness the matter behind that break lost");
+    float soaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its hardness the wall lacks while water fills its pores, half for bare earth and none for fired clay");
+    float clinging PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of loose grains and salt the face holds before they fall") USUAL(0.0001F, 0.003F);
+    float patchiness PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Deviation of the logarithm of the salt between places") USUAL(0.0F, 1.2F);
     float patch PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Size of the largest place with more salt or less") USUAL(0.02F, 0.3F);
-    packed_float3 color COLOR("Color of the dry salt, linear Rec.709");
-    float hiding PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light turned back per meter of loose grains and salt") USUAL(5000.0F, 100000.0F);
-    uint32_t seed MEANING("Draw of the line and its patches");
+    uint32_t seed MEANING("Draw of the years, the line and its patches");
     STAGE
 } material_rising_damp;
 
+static_assert(sizeof(material_rising_damp) == 196U && __builtin_offsetof(material_rising_damp, years) == 128U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline float material_capillary_drying(const material_capillary_rise wall, const float wetness) {
+    return 2.0F * wall.evaporation * __builtin_expf(-wall.variety * wetness) / (wall.water_content * wall.thickness);
+}
+
+static inline float material_capillary_swing(const material_capillary_rise wall) {
+    const float year = 6.2831853F;
+    const float drying = material_capillary_drying(wall, 0.0F);
+    return wall.season * drying / __builtin_sqrtf(drying * drying + year * year);
+}
+
+static inline float material_capillary_height(const material_capillary_rise wall, const float years, const float wetness, const float swing) {
+    const float minutes = 525949.0F;
+    const float balance = 10.0F;
+    const float lost = material_capillary_drying(wall, wetness) * years;
+    const float held = lost > 0.001F ? (1.0F - __builtin_expf(-lost)) / lost : 1.0F - 0.5F * lost;
+    const float drawn = wall.suction * __builtin_sqrtf(minutes * years * held * (1.0F + swing)) / wall.water_content;
+    return 2.0F * balance * drawn / (drawn + __builtin_sqrtf(drawn * drawn + 4.0F * balance * balance));
+}
+
 #ifdef __METAL_VERSION__
 
+#include "fronts.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_rising_damp::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_rising_damp::operator()(const Surface_state held) const -> Surface_state {
+    struct Tide_marks {
+        float wettest;
+        float aged;
+        Dual<2> kept;
+        Dual<2> mark;
+        Dual<2> dried;
+        Dual<2> bloomed;
+    };
+
+    constexpr float crystal_density = 2200.0F;
+    constexpr float surface_dry = 0.3F;
+    constexpr float softest = 0.05F;
+    constexpr float2 alike(0.95F, 0.31225F);
+    constexpr float wettest_year = 5.2F;
+    constexpr float highest_place = 4.0F;
     const Surface_location at = held.site;
     const auto& around = held.surroundings;
-    const float pixel = at.footprint();
-    const auto climbed = [&] {
-        const float2 gravity = around.facing.xy;
-        const float standing = metal::isfinite(around.contact_height) ? around.contact_height : foot - metal::dot(at.point.xy, gravity);
-        const Dual<2> above(standing, -gravity * float2(metal::length(at.dx), metal::length(at.dy)));
-        const Wander line = ::wander(at.point, reach, brownian, 1.0F, pixel, branch(seed, 1U));
-        const Dual<2> beyond = above - height - along(line.relief(0), at) * (wander / line.deviation);
-        const Dual<2> soaked = 1.0F - smootherstep(saturate(beyond * (1.0F / fringe) + 1.0F));
-        const float gathered = patchiness * patch > 0.0F ? uneven(at.point, patch, brownian, patchiness, pixel, branch(seed, 2U)) : 1.0F;
-        const Dual<2> dried = exp(-squared(beyond * (1.0F / band)));
-        const Dual<2> crust = dried * (salt * gathered);
-        const Dual<2> crumbled = dried * (1.0F - min(held.hardness, 1.0F)) * (crumbling * gathered);
-        const Dual<2> loose = around.loose + crumbled + crust;
-        const float3 matter = safe_div(around.matter * around.loose.value + held.surface.base.rgb * crumbled.value + float3(color) * crust.value, float3(loose.value), around.matter);
-        const auto grains = with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(matter, 1.0F), 1.0F);
-        return held.replaced(grains, shading::removed_share(loose.value * hiding), held.constituent + 1U)
-            .with<&Surface_state::surroundings, &Surface_state::height, &Surface_state::coat, &Surface_state::moisture, &Surface_state::hardness>(
-                with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, loose, matter),
-                held.height - crumbled,
-                held.coat + crust,
-                max(held.moisture.field(), soaked),
-                held.hardness * (1.0F - dried * softening));
+    const float2 gravity = around.facing.xy;
+    const float standing = around.contact_height < FLT_MAX ? around.contact_height : foot - metal::dot(at.point.xy, gravity);
+    const Dual<2> above(standing, -gravity * float2(metal::length(at.dx), metal::length(at.dy)));
+    const float swing = material_capillary_swing(wall);
+    const auto soaked = [&]() __attribute__((always_inline)) {
+        const Unit_fields draws = unevenness > 0.0F ? unit_fields(at, reach, brownian, branch(seed, 1U)) : Unit_fields{};
+        const auto year_draws = [&](const uint year) { return unit_draws(seed, year, 2U).xyz; };
+        const auto beneath = [&](const float height, const uint year) {
+            const float2 own = alike.y * bearing(math_tau * year_draws(year).y);
+            const Dual<2> stray = draws[0] * alike.x + draws[1] * own.x + draws[2] * own.y;
+            return max(1.0F + stray * unevenness, 0.0F) * height - above;
+        };
+        const auto reached = [&](const Dual<2>& depth) { return smootherstep(saturate(depth * (1.0F / fringe) + 1.0F)); };
+
+        const float strength = metal::min(salinity / solubility, 1.0F);
+        const float fall = 1.0F - metal::sqrt((1.0F - swing) / (1.0F + swing));
+        const float fading = 1.0F / metal::max(lifetime, FLT_EPSILON);
+        const auto marked = [&](const float height, const float rank, const uint year, const Tide_marks& before) __attribute__((always_inline)) {
+            const float band = height * (fall + strength) + fringe;
+            const Dual<2> depth = beneath(height, year);
+            const Dual<2> mark = before.kept * reached(depth) * exp(max(depth, 0.0F) * (-1.0F / band)) * (height / (band + 0.5F * fringe));
+            return Tide_marks{rank, before.aged, before.kept * (1.0F - reached(depth - height * strength)), mark, before.dried, before.bloomed};
+        };
+        const auto passed = [&](const uint index, const Tide_marks before) __attribute__((always_inline)) {
+            const float ago = float(index);
+            const float elapsed = years - ago;
+            const bool alone = index < uint(material_tide_years);
+            const float span = alone ? metal::min(elapsed, 1.0F) : elapsed;
+            const uint year = alone ? uint(years) - index : 0U;
+            const float rank = metal::min(metal::powr(year_draws(year).x, 1.0F / metal::max(span, 1.0F)), 1.0F - FLT_EPSILON);
+            const Tide_marks found = rank > before.wettest ? marked(material_capillary_height(wall, elapsed, normal_quantile(rank), swing), rank, year, before) : before;
+            const float left = metal::exp(-ago * fading) * span * shading::survival_integral(span * fading);
+            return Tide_marks{found.wettest, found.aged + found.mark.value * left * (ago + 0.5F * span), found.kept, found.mark, found.dried + found.mark * span, found.bloomed + found.mark * left};
+        };
+
+        const uint now = uint(years);
+        const float drying = material_capillary_drying(wall, 0.0F);
+        const float lag = metal::precise::atan2(math_tau, drying);
+        const float height = material_capillary_height(wall, years, normal_quantile(year_draws(now).x), swing * metal::cos(math_tau * metal::fract(years) - lag));
+        const Dual<2> depth = beneath(height, now);
+        const Dual<2> wet = reached(depth) * (1.0F - (1.0F - surface_dry) * saturate(above / max(depth + above, fringe)));
+        const Tide_marks marks = fold(Steps<material_tide_years + 1>(metal::ceil(years)), Tide_marks{.kept = 1.0F - reached(depth - height * strength)}, passed);
+
+        const float gathered = uneven(at.point, patch, brownian, patchiness, at.footprint(), branch(seed, 3U));
+        const Dual<2> supplied = min(held.pores * (1.0F / wall.water_content), 1.0F) * (0.5F * gathered * wall.evaporation * salinity / crystal_density);
+        const float crystallized = 1.0F - deliquescence;
+        const Dual<2> bloomed = marks.bloomed * supplied * (crystallized * safe_div(bloom, 1.0F - salt.porosity));
+        const Dual<2> broken = marks.dried * supplied * (crystallized * (1.0F - bloom) * bursting) * (material_texel_unformed().hardness / max(held.hardness, softest));
+        const Dual<2> burst = saturating_growth(broken, 0.5F * wall.thickness);
+        const Dual<2> brine = marks.dried * supplied * (2.0F * deliquescence * crystal_density / (solubility * wall.water_content * wall.thickness));
+
+        const Dual<2> loosened = burst + bloomed;
+        const Dual<2> clung = saturating_growth(loosened, clinging);
+        const float white = safe_div(bloomed.value, loosened.value);
+        const Dual<2> loose = around.loose + clung;
+        const float3 grains = metal::mix(held.surface.base.rgb, float3(salt.fresh.color), white);
+        const float3 matter = safe_div(around.matter * around.loose.value + grains * clung.value, float3(loose.value), around.matter);
+        const Deposit film{clung * white, safe_div(marks.aged, marks.bloomed.value), {}, 0.0F};
+        const float hidden = film.hiding(salt);
+        const float powdered = shading::removed_share(clung.value * (1.0F - white) * salt.scattering);
+        const auto face = with<&metal_surface_properties::roughness, &metal_surface_properties::diffuse_roughness>(
+            held.surface, metal::mix(held.surface.roughness, 1.0F, powdered), metal::mix(held.surface.diffuse_roughness, 1.0F, powdered));
+        return held.with<&Surface_state::surface,
+            &Surface_state::constituent,
+            &Surface_state::surroundings,
+            &Surface_state::height,
+            &Surface_state::coat,
+            &Surface_state::moisture,
+            &Surface_state::hardness,
+            &Surface_state::deposit,
+            &Surface_state::age>(hidden > FLT_EPSILON ? shade_deposit(face, salt, film) : face,
+            hidden > 0.5F ? held.constituent + 1U : held.constituent,
+            with<&Surface_surroundings::loose, &Surface_surroundings::matter>(around, loose, matter),
+            held.height - burst,
+            held.coat - burst + clung,
+            max(max(held.moisture.field(), wet), min(brine, 1.0F)),
+            held.hardness * (1.0F - wet * soaking) * (1.0F - saturated_share(burst * (1.0F / finest_relief)) * softening),
+            held.deposit + (1.0F - held.deposit) * hidden,
+            metal::min(held.age, safe_div(years * clinging, burst.value, INFINITY)));
     };
-    return height > 0.0F && held.pores.value > 0.0F ? climbed() : held;
+    const float highest = material_capillary_height(wall, years, wettest_year, swing) * (1.0F + highest_place * unevenness);
+    return highest > 0.0F && above.value < highest + fringe && held.pores.value > 0.0F ? soaked() : held;
 }
 
 #endif

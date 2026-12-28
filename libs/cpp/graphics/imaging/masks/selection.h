@@ -13,9 +13,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Selection_limit : uint32_t { selection_limit_terms = 32U } Selection_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Selection_limit : uint32_t { selection_limit_terms = 32U } Selection_limit;
 
-typedef enum Selection_measure : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Selection_measure : uint32_t {
     selection_measure_light MEANING("Luminance in stops"),
     selection_measure_mean_light MEANING("Root mean square of the channels in stops"),
     selection_measure_peak_light MEANING("Brightest channel in stops"),
@@ -36,13 +36,13 @@ typedef enum Selection_measure : uint32_t {
     selection_measure_facing MEANING("Cosine between a stored normal and the axis")
 } Selection_measure;
 
-typedef enum Selection_answer : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Selection_answer : uint32_t {
     selection_answer_window MEANING("Whole between the bounds, with an edge of twice the softness centered on each"),
     selection_answer_outside MEANING("Whole beyond the bounds, with the same edges"),
     selection_answer_value MEANING("The measured value itself, held between 0 and 1")
 } Selection_answer;
 
-typedef enum Selection_join : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Selection_join : uint32_t {
     selection_join_start MEANING("The term alone"),
     selection_join_add MEANING("The greater of the two"),
     selection_join_least MEANING("The lesser of the two"),
@@ -52,7 +52,7 @@ typedef enum Selection_join : uint32_t {
     selection_join_unite MEANING("The share that either covers, as for unrelated edges")
 } Selection_join;
 
-typedef enum Selection_place : uint32_t { selection_place_canvas, selection_place_layer } Selection_place;
+typedef enum __attribute__((enum_extensibility(closed))) Selection_place : uint32_t { selection_place_canvas, selection_place_layer } Selection_place;
 
 typedef struct Selection_key {
 #ifdef __METAL_VERSION__

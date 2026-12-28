@@ -1,14 +1,14 @@
 #pragma once
 
-#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "spectra.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/properties.h"
+#include "spaces.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------

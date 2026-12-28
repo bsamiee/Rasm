@@ -5,6 +5,7 @@
 #include "slots.h" // IWYU pragma: export
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/relief/domain.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/random/hash.h"
@@ -34,9 +35,17 @@ typedef enum __attribute__((enum_extensibility(closed))) material_role : uint32_
 struct Surface_state;
 #define STAGE auto operator()(const Surface_state held) const->Surface_state;
 #define JOIN auto operator()(const Surface_state held, const Surface_state second, const Dual<2> area) const->Surface_state;
+#define WEAR \
+    auto lost(const Surface_state held) const -> Dual<2>; \
+    auto operator()(const Surface_state held, const Dual<2> taken) const->Surface_state;
+#define BREAK \
+    auto lost(const Surface_state held) const -> Surface_loss; \
+    auto operator()(const Surface_state held, const Surface_state found) const->Surface_state;
 #else
 #define STAGE
 #define JOIN
+#define WEAR
+#define BREAK
 #endif
 
 #ifdef __METAL_VERSION__
@@ -150,13 +159,15 @@ struct Unit_identity {
     uint place MEANING("Its address in the layout, which a replacement inherits") = 0U;
     uint kind MEANING("Name of its kind, as stretcher, header, glazed or plug") = 0U;
     uint lot MEANING("Name of its lot, which reordering a list leaves alone") = 0U;
+    float standing MEANING("Place within its batch from 0 to 1, as bottom to top of a kiln") = 0.0F;
 };
 
 struct Surface_unit {
     Unit_identity own{};
     Unit_identity neighbor MEANING("Unit across the nearest joint, element 0 where none is in reach"){};
-    Surface_location within MEANING("Sample in the unit's own frame: x along its length, y across its height, z out of its laid face, from the middle of that face"){};
-    metal::packed_float3 half_extent MEANING("Finished half length, height and depth, with joint, setback and growth taken off"){INFINITY, INFINITY, INFINITY};
+    Surface_location within MEANING("Sample in the unit's own frame: x along its length, y up across its height, z out of its laid face, from the middle of that face"){};
+    metal::packed_float3 half_extent MEANING(
+        "Finished half length, height and depth, with joint, setback and growth taken off. The depth is infinite until the layout knows it"){INFINITY, INFINITY, INFINITY};
     metal::packed_float3 center MEANING("Middle of the whole unit in wall coordinates, y up, the same in every repeat of a tile"){0.0F, 0.0F, 0.0F};
     metal::packed_float3 along MEANING("Direction of its length in wall coordinates"){1.0F, 0.0F, 0.0F};
     metal::packed_float3 neighbor_center MEANING("Middle of the neighbor in wall coordinates"){0.0F, 0.0F, 0.0F};
@@ -165,7 +176,6 @@ struct Surface_unit {
     metal::packed_float2 period MEANING("Repeat of the layout, 0 where it does not repeat"){0.0F, 0.0F};
     metal::packed_int3 address MEANING("Place along its course, course, and layer into the wall"){0, 0, 0};
     float projection MEANING("Meters its kind or figure stands proud of the wall line, before tolerance, tilt and bow") = 0.0F;
-    float standing MEANING("Place within its batch from 0 to 1, as bottom to top of a kiln") = 0.0F;
     float layers MEANING("Units lying over each other here, 1 where none laps") = 1.0F;
     float mirrored MEANING("-1 where a mirror of the pattern turned the unit over, 1 elsewhere") = 1.0F;
     uint sawn MEANING("1 where the nearest side was cut after the unit was made, 0 where it was molded") = 0U;
@@ -173,7 +183,7 @@ struct Surface_unit {
     uint joint MEANING("Division that parts it from the unit beside, so a bed, a perpend, a ring and a panel edge can be pointed apart") = 0U;
     Differential broken MEANING("Share of the texel broken"){};
     Differential break_depth MEANING("Meters the break lies under the finished face"){};
-    Dual<2> opening MEANING("Distance to the nearest opening through the layout, positive inside it") = INFINITY;
+    Dual<2> opening MEANING("Distance to the nearest opening through the layout, below 0 inside it") = INFINITY;
 };
 
 struct Surface_state {
@@ -187,7 +197,7 @@ struct Surface_state {
     Dual<2> edge;
     Dual<2> bed;
     Dual<2> gap;
-    float gap_depth;
+    float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
     Dual<2> pores;
     Differential moisture;
     float oxide;
@@ -201,10 +211,14 @@ struct Surface_state {
     uint constituent;
     Dual<2> constituent_edge MEANING("Meters to the border of the grain in view, negative inside, the lowest number where the body has none") = -FLT_MAX;
     float constituent_breadth MEANING("Meters that grain is wide, infinite where the body has none") = INFINITY;
+    Dual<2> constituent_cleavage MEANING("Meters to the plane that grain splits along, through its middle, 0 where the body has none"){};
+    Dual<2> recess MEANING("Meters the face lies below the ground a groove, a scratch or an engraving was cut into"){};
+    Band_spectrum conductor MEANING("Reflectance of the metal in 8 bands, 0 where only its color is known"){};
     float taken MEANING("Meters events took off here so far") = 0.0F;
     Differential strain{};
     Surface_corner corner{};
     Dual<2> hardness MEANING("Mohs over 10") = material_texel_unformed().hardness;
+    float body_hardness MEANING("Mohs over 10, mean over the face the grain in view lies in, 0 where it is all one matter") = 0.0F;
     Dual<2> pore_depth MEANING("Meters the open pores reach below the face"){};
     float heat MEANING("Kelvin the piece reached in firing, 0 where it was never fired") = 0.0F;
     float age MEANING("Years since this face was laid or opened, infinite where it is as old as the body") = INFINITY;
@@ -223,6 +237,8 @@ struct Surface_state {
     }
 
     auto shape(float reach) const -> Surface_shape;
+
+    auto metal_bands() const -> Band_spectrum { return conductor.total() > 0.0F ? conductor : Band_spectrum::reflecting(surface.conductor.rgb); }
 
     [[gnu::always_inline]] auto dominated_by(const metal_surface_properties other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
 
@@ -271,7 +287,16 @@ template <typename Stage>
 [[gnu::always_inline]] static inline auto unformed(const Surface_location at,
     const Surface_surroundings surroundings = {.sky = float3(material_texel_unformed().sky), .visibility = Dual<2>(material_texel_unformed().visibility)},
     const Pattern_period period = {}) -> Surface_state {
-    return {.surface = dielectric_surface(), .surroundings = surroundings, .site = at, .stock = at, .period = period, .edge = material_texel_unformed().edge_distance, .bed = -INFINITY};
+    return {
+        .surface = dielectric_surface(),
+        .surroundings = surroundings,
+        .site = at,
+        .stock = at,
+        .period = period,
+        .edge = material_texel_unformed().edge_distance,
+        .bed = -INFINITY,
+        .unit = {.within = at * float3(1.0F, -1.0F, 1.0F), .period = period.length}
+    };
 }
 
 [[gnu::always_inline]] static inline auto texel_of(const Surface_state held, const float coverage) -> material_texel {
@@ -337,7 +362,7 @@ template <typename Stage>
         .constituent_edge = held.constituent_edge.value,
         .constituent_breadth = near(held.constituent_breadth),
         .joint_width = held.gap.value,
-        .joint_depth = held.gap_depth,
+        .joint_depth = metal::abs(held.gap_depth),
         .glint_density = held.glint_density,
         .glint_roughness = held.glint_roughness,
         .spread_slope = reach > 0.0F ? held.shape(reach).slope : base.slope,

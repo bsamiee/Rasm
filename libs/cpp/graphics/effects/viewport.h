@@ -109,36 +109,6 @@ typedef struct shader_splat_view {
     uint32_t degree MEANING("Highest band of spherical harmonics");
 } shader_splat_view;
 
-typedef struct shader_occlusion {
-    metal_depth_view camera;
-    metal_occlusion_parameters occlusion;
-} shader_occlusion;
-
-typedef struct shader_contact_shadow {
-    metal_depth_view camera;
-    simd_float3 light;
-    metal_contact_parameters contact;
-    float length PARAMETER("m", 0.000001F, INFINITY, "Reach of the shadow toward the light");
-    float normal_bias PARAMETER("m", 0.0F, INFINITY, "Height above its surface a ray starts at");
-    uint32_t seed;
-} shader_contact_shadow;
-
-typedef struct shader_ground_reflection {
-    metal_depth_view camera;
-    viewport_plane plane;
-    simd_float4 environment;
-    float reach PARAMETER("m", 0.00001F, INFINITY, "Farthest thing the ground mirrors");
-    float thickness PARAMETER("m", 0.000001F, INFINITY, "Depth given to a surface seen from one side");
-    float steps PARAMETER("1", 8.0F, 128.0F, "Cells a ray crosses");
-    float reflectance PARAMETER("1", 0.0F, 1.0F, "Share of light mirrored straight on");
-    float plane_tolerance PARAMETER("m", 0.00001F, INFINITY, "Distance from the plane at which a surface still belongs to the ground");
-    float normal_bias PARAMETER("m", 0.0F, INFINITY, "Height above the ground a ray starts at");
-    float roughness PARAMETER("1", 0.0F, 1.0F, "Polish of the ground, 0 for a mirror");
-    float edge_fade PARAMETER("1", 0.0F, 0.5F, "Share of the picture over which reflections fade at its edges");
-    float normal_alignment PARAMETER("1", 0.0F, 1.0F, "Cosine of the angle to the plane up to which a surface belongs to the ground");
-    float distance_fade_start PARAMETER("1", 0.0F, 1.0F, "Share of the reach from which reflections fade, 1 for never");
-} shader_ground_reflection;
-
 typedef struct shader_isoline_band {
     metal_isolines lines;
     shader_texture_channel channel;
@@ -207,9 +177,6 @@ static_assert(sizeof(shader_draft_lines) == 352U && alignof(shader_draft_lines) 
 static_assert(sizeof(shader_xray) == 200U && alignof(shader_xray) == 4U);
 static_assert(sizeof(shader_glass_layers) == 208U && alignof(shader_glass_layers) == 16U);
 static_assert(sizeof(shader_splat_view) == 224U && alignof(shader_splat_view) == 16U);
-static_assert(sizeof(shader_occlusion) == 204U && alignof(shader_occlusion) == 4U);
-static_assert(sizeof(shader_contact_shadow) == 240U && alignof(shader_contact_shadow) == 16U);
-static_assert(sizeof(shader_ground_reflection) == 288U && alignof(shader_ground_reflection) == 16U);
 static_assert(sizeof(shader_isoline_band) == 52U && alignof(shader_isoline_band) == 4U);
 static_assert(sizeof(shader_angle_bands) == 20U && alignof(shader_angle_bands) == 4U);
 static_assert(sizeof(shader_reflection_lines) == 240U && alignof(shader_reflection_lines) == 16U);

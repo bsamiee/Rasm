@@ -10,7 +10,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum field_operation : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_operation : uint32_t {
     field_operation_over MEANING("The second, so the share and the mask mix the two"),
     field_operation_sum,
     field_operation_difference MEANING("The first less the second"),

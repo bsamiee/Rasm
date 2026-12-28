@@ -410,7 +410,7 @@ static inline auto sample_orientation(const float3 draw, const float alignment) 
     return metal::float3x3(aside * turn.x + across * turn.y, across * turn.x - aside * turn.y, pole);
 }
 
-static inline auto particle_frame(const uint key, const float alignment) -> metal::float3x3 { return sample_orientation(unit_draws(pcg(uint3(key, 3U, 0U))), alignment); }
+static inline auto particle_frame(const uint key, const float alignment) -> metal::float3x3 { return sample_orientation(unit_draws(key, 3U).xyz, alignment); }
 
 static inline auto particle_exponent(const float roundness) -> float { return 1.0F + metal::mix(M_SQRT2_F, 1.0F, roundness) / roundness; }
 
@@ -859,7 +859,7 @@ inline auto material_packing::operator()(const Surface_location cast_face, const
     const auto grip = [&](const Particle_site site, const Placement& place, const Dual<2> support) {
         const Dual<2> beneath = Pores ? place.center : place.center + min(opened, max(support - seating(site), 0.0F));
         const Dual<2> buried = immersed(0.5F - beneath * safe_div(0.5F, place.height));
-        const float draw = unit_draws(pcg(uint3(site.depths.w, 1U, 0U))).x;
+        const float draw = unit_draws(site.depths.w, 1U).x;
         const Dual<2> needed = wash.hold + exposure.hold_spread * (2.0F * draw - 1.0F);
         const Dual<2> reserve = buried - needed;
         const Dual<2> kept = reserve.variance > 0.0F ? exceeding(reserve, 0.0F) : metal::length_squared(reserve.slope) > 0.0F ? coverage(-reserve) : Dual<2>(float(reserve.value >= 0.0F));
@@ -1031,7 +1031,7 @@ inline auto material_packing::operator()(const Surface_location cast_face, const
         };
         const auto [vacancy, bottom] = bond.kept.value < 1.0F ? hollow() : Socket{};
         const Dual<2> top = lost ? bottom : face;
-        const float3 apart = (unit_draws(pcg(uint3(site.depths.w, 2U, 0U))) - 0.5F) * (radius * float(1U << 10U));
+        const float3 apart = (unit_draws(site.depths.w, 2U).xyz - 0.5F) * (radius * float(1U << 10U));
         const Dual<2> sill = binder + cover.climb;
         const Dual<2> solid = cover.share.value > 0.5F ? mix(face, sill, 1.0F - cover.share) : mix(sill, face, cover.share);
         const Dual<2> relief_at_face = bond.kept * (solid - cover.groove) + vacancy * bottom + (1.0F - bond.kept - vacancy) * binder;
@@ -1140,7 +1140,7 @@ inline auto material_aggregate::weight() const -> float4 {
 inline auto material_aggregate::mineral(const uint element, const uint grade) const -> uint { return mineral(Aggregate_sample{.grade = grade, .element = element}, weight()); }
 
 inline auto material_aggregate::mineral(const Aggregate_sample found, const float4 weights) const -> uint {
-    const float rank = unit_draws(pcg(uint3(found.element, packing.seed, 4U))).x;
+    const float rank = unit_draws(found.element, packing.seed, 4U).x;
     return weighted_index(Steps<material_particle_kinds>(), rank, weights[found.grade], [&](const uint index) { return weight(index)[found.grade]; });
 }
 

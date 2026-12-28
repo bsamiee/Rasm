@@ -206,7 +206,7 @@
                 },
                 "distortion": 0.000046,
                 "distortion_reach": 0.043,
-                "hairs": { "strands": { "length": 0.00235, "width": 0.000048, "orientation": 0.7854, "crossing": 1.5708, "orientation_spread": 0.48, "curvature_spread": 380.0, "density": 0.026 }, "paling": 0.48, "curl": 180.0 },
+                "hairs": { "strands": { "length": 0.00235, "width": 0.000048, "orientation": 0.7854, "crossing": 1.5708, "orientation_spread": 0.48, "curvature_spread": 420.5, "density": 0.026 }, "paling": 0.48 },
                 "backing": 1.0,
                 "lining": [0.165, 0.09, 0.04],
                 "lining_roughness": 0.63

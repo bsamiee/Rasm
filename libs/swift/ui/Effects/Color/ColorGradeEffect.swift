@@ -179,7 +179,7 @@ public enum ColorGradeEffect: Sendable {
             return EffectDraw(ColorFunction.tone, record, reach: .square(record.radius))
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let levels = max(1, Int(log2(max(1, radius / frame.context.pixelLength)).rounded()))
             var local = ImageLocalTone(gains: Array(repeating: held(clarity, -1...2), count: levels))
@@ -362,7 +362,7 @@ public enum ColorGradeEffect: Sendable {
             }
         }
 
-        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
             let matte = matte(in: frame.context)
             switch mode {

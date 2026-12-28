@@ -17,7 +17,7 @@ file(
 function(material_stages units)
     set(found "")
     foreach(unit IN LISTS ARGN)
-        file(STRINGS "${unit}" declarations REGEX "^MATERIAL_(FIELD_STAGE|STAGE|JOIN)\\(" LIMIT_COUNT 1)
+        file(STRINGS "${unit}" declarations REGEX "^MATERIAL_(FIELD_STAGE|STAGE|JOIN|WEAR|BREAK)\\(" LIMIT_COUNT 1)
         if(declarations)
             list(APPEND found "${unit}")
         endif()

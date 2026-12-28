@@ -185,7 +185,7 @@ public enum FieldSimulation: Sendable {
             let mask = try session.resources(of: Coverage.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
                 try allocator.texture(width: width, height: height, pixelFormat: .r16Float, label: "Simulation.Obstacles")
             }
-            try coverage.encode(EffectTextures(source: source, destination: mask, session: session), image: image, in: EffectFrame(covering: mask, context: context), into: &graph)
+            try coverage.encode(EffectTextures(source: source, picture: image, destination: mask, session: session), in: EffectFrame(covering: mask, context: context), into: &graph)
             return mask
         }
     }

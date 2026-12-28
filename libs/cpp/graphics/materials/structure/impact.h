@@ -101,7 +101,7 @@ inline auto material_star::kinked(const uint crack, const Dual<2> octave) const 
         const float size = metal::exp2(-float(level));
         const Dual<2> run = octave * (1.0F / size);
         const float whole = metal::floor(run.value);
-        const auto knot = [&](const float place) { return 2.0F * unit_draws(pcg(uint3(crack, level, as_type<uint>(int(place))))).x - 1.0F; };
+        const auto knot = [&](const float place) { return 2.0F * unit_draws(crack, level, as_type<uint>(int(place))).x - 1.0F; };
         const float start = knot(whole);
         return held + ((run - whole) * (knot(whole + 1.0F) - start) + start) * (0.5F * size);
     });
@@ -118,7 +118,7 @@ inline auto material_star::seated(const material_blow blow, const uint key, cons
 
 inline auto material_star::crossing(const uint sector, const int band) const -> Concentric_crack {
     const float offset = unit_draws(uint2(sector)).x;
-    const float2 draw = unit_draws(pcg(uint3(sector, as_type<uint>(band), 4U))).xy;
+    const float2 draw = unit_draws(sector, as_type<uint>(band), 4U).xy;
     const float order = float(band) + unevenness * (draw.x - 0.5F);
     const float distance = first * metal::powr(growth, metal::max(order - offset, 0.0F));
     return {order, distance, order > offset && draw.y < concentric * metal::exp(-distance / reach)};

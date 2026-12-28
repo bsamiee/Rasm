@@ -58,7 +58,7 @@ inline auto material_asphalt::operator()(const Surface_state substrate) const ->
         const float amplitude = stones.face.amplitude;
         const auto weather_aggregate = [&](const Particle_mineral mineral, const Aggregate_sample aggregate_sample, const Dual<2> face) -> Particle_finish {
             const auto abrade_coarse_aggregate = [&]() -> Particle_finish {
-                const float4 draw = unit_draws(pcg(uint4(aggregate_sample.element, seed, 1U, 0U)));
+                const float4 draw = unit_draws(aggregate_sample.element, seed, 1U);
                 const float coated = film * lognormal(adhesion, normal_quantile(draw.x));
                 const Dual<2> reached = aggregate_sample.crown + face + mineral.relief - (amplitude + coated - traffic);
                 const Dual<2> bare = film == 0.0F || draw.y < stripping ? Dual<2>(1.0F) : coverage(-reached);

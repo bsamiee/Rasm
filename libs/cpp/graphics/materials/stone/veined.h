@@ -81,7 +81,7 @@ typedef struct ROLE(substance, 1.5F) material_veined {
 template <typename Flecks>
 inline auto material_ground::under(const Rock_place& at, const Flecks flecks) const -> Overlay {
     constexpr uint crystals = 2U;
-    const float4 draw = unit_draws(pcg(uint4(at.element, seed, 0U, 0U)));
+    const float4 draw = unit_draws(at.element, seed);
     const float own = share * (variety > 0.0F ? lognormal(variety, normal_quantile(draw.x)) : 1.0F);
     const material_constituent bed = at.element != 0U && draw.y < clasts && clast.stated() ? clast : matrix;
     const auto read = [&](const Surface_location place, const Overlay& specks) {
@@ -92,8 +92,8 @@ inline auto material_ground::under(const Rock_place& at, const Flecks flecks) co
         };
         const Dual<2> fraction = own > 0.0F ? enriched() : Dual<2>();
         const auto body = fraction.value > 0.0F ? mixed<Mixing::intimate>(bed, impurity, fraction.value) : bed;
-        const float firm = metal::mix(Overlay::resistance(bed), Overlay::resistance(impurity), fraction.value);
-        return specks.over(with<&material_constituent::hardness>(body, firm), 1.0F, mix(bed.relief, impurity.relief, fraction));
+        const float hardness = bed.hardness * impurity.hardness > 0.0F ? body.hardness : bed.hardness;
+        return specks.over(with<&material_constituent::hardness>(body, hardness), 1.0F, mix(bed.relief, impurity.relief, fraction));
     };
     const Overlay face = read(at.stock, flecks(at.stock));
     const material_constituent skin = face.constituent();

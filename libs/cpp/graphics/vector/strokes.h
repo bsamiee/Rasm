@@ -264,7 +264,7 @@ template <typename Emit>
         const float2 tuft = stroke.bristle_length * safe_normalize(outward);
         const auto edge = [&](const uint index) { return index == bristles ? to : metal::mix(from, to, float(index) / float(bristles)); };
         const auto tip = [&](const uint index) {
-            const float draw = unit_draws(pcg(uint3(seed, index, 0U))).x;
+            const float draw = unit_draws(seed, index).x;
             return brushed ? draw * draw * tuft : cap == vector_cap_square ? outward : float2(0.0F);
         };
         const float2 reached = fold(Steps<most_bristles>(bristles), from, [&](const uint index, const float2 held) {
@@ -670,7 +670,7 @@ template <typename Emit>
         joined.x,
         joined.y
     };
-    run_outline(stroke, curve, body, banding, branch(pcg(uint3(piece.shape, index, 0U)).x, piece.dash), shown, tolerance, emit);
+    run_outline(stroke, curve, body, banding, branch(branch(piece.shape, index), piece.dash), shown, tolerance, emit);
     const auto join = [&] {
         const Cubic_curve following = moved(place.next);
         join_outline(stroke, Corner{curve.end, curve.direction(1.0F), following.start, following.direction(0.0F)}, banding(1.0F), continuous, shown, tolerance, emit);

@@ -190,7 +190,10 @@ auto write_tree(std::span<const field_tree_leaf> leaves, std::span<const field_w
     const auto ordered = beyond<field_tree_leaf>(nodes, leaves.size());
     const auto rows = beyond<field_waypoint>(ordered, waypoints.size());
     const auto hulls = leaves | std::views::transform(Box::of) | std::ranges::to<std::vector>();
-    const auto order = along_curve(hulls);
+    const auto pieces =
+        std::views::indices(hulls.size() / 2UZ) | std::views::transform([&](std::size_t piece) { return hulls[2UZ * piece].joined(hulls[2UZ * piece + 1UZ]); }) | std::ranges::to<std::vector>();
+    const auto order =
+        along_curve(pieces) | std::views::transform([](std::uint32_t piece) static { return std::array{2U * piece, 2U * piece + 1U}; }) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::transform(order, ordered.begin(), [&](std::uint32_t leaf) { return leaves[leaf]; });
     std::ranges::copy(waypoints, rows.begin());
     std::ranges::copy(extents, beyond<field_path_extent>(rows, extents.size()).begin());

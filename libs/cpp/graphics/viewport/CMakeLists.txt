@@ -2,7 +2,7 @@ project(rasm-viewport VERSION 0.1.0 DESCRIPTION "Draw a frame of a model from a 
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-set(package_dependencies rasm-shading)
+set(package_dependencies rasm-imaging rasm-shading)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

@@ -63,7 +63,7 @@ template <typename Read>
 inline auto material_identity::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
     const uint owner = mixed_word(mixed_word(held.object.object) + held.object.instance);
-    const float4 draw = unit_draws(pcg(uint4(key(held), seed, uint(source), owner)));
+    const float4 draw = unit_draws(key(held), seed, uint(source), owner);
     const float rank = population.rank(draw.x, float3(held.unit.center).xy, float2(held.unit.period), branch(seed, 1U));
     return Field_sample(float4(rank, normal_quantile(rank), draw.y, draw.z));
 }

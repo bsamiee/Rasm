@@ -17,15 +17,12 @@ enum : uint32_t {
     vector_grid_limit = 1U << 11U,
     vector_tile_segments = 1U << 6U,
     vector_dense_window = 1U << 8U,
-    vector_distance_window = 1U << 13U,
     vector_sample_rows = 16U,
     vector_sample_columns = 32U,
     vector_dense_segments = vector_sample_columns * vector_tile_segments
 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [TILES]
 
 typedef struct vector_tile_range {
     simd_uint2 first;
@@ -111,41 +108,6 @@ typedef struct vector_mask_cursor {
     uint32_t rows[vector_sample_rows];
 } vector_mask_cursor;
 
-// --- [DISTANCES]
-
-typedef struct vector_distance_request {
-    uint32_t shape;
-    float reach;
-} vector_distance_request;
-
-typedef struct vector_distance_cursor {
-    packed_float2 offset;
-    float distance;
-    uint32_t visited;
-    uint16_t column;
-    uint16_t row;
-    uint32_t path;
-    uint32_t level;
-    int32_t winding;
-} vector_distance_cursor;
-
-typedef struct vector_exposure {
-    uint8_t first MEANING("Part of each eighth of the segment within its tile that divides inside from outside, from first to last of 255, none where last is less")[8];
-    uint8_t last[8];
-} vector_exposure;
-
-typedef struct vector_exposure_cursor {
-    uint32_t first;
-    int32_t positive;
-    int32_t negative;
-    uint8_t part;
-    uint8_t stage;
-    uint8_t before;
-    uint8_t lower;
-} vector_exposure_cursor;
-
-static_assert(sizeof(vector_distance_request) == 8U && alignof(vector_distance_request) == 4U);
-static_assert(sizeof(vector_distance_cursor) == 32U && alignof(vector_distance_cursor) == 4U && vector_grid_limit <= 1U << 16U);
 static_assert(sizeof(vector_tile_range) == 16U && alignof(vector_tile_range) == 8U);
 static_assert(sizeof(vector_placement) == 72U && alignof(vector_placement) == 8U);
 static_assert(__builtin_offsetof(vector_placement, shown) == 16U && __builtin_offsetof(vector_placement, first_tile) == 32U);
@@ -158,8 +120,6 @@ static_assert(sizeof(vector_tile_row) == 12U && alignof(vector_tile_row) == 4U);
 static_assert(sizeof(vector_tile_reference) == 8U && alignof(vector_tile_reference) == 4U);
 static_assert(sizeof(vector_dense_request) == 8U && alignof(vector_dense_request) == 4U);
 static_assert(sizeof(vector_segment) == 32U && alignof(vector_segment) == 4U);
-static_assert(sizeof(vector_exposure) == 16U && alignof(vector_exposure) == 1U);
-static_assert(sizeof(vector_exposure_cursor) == 16U && alignof(vector_exposure_cursor) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

@@ -331,7 +331,7 @@ struct Film_mark {
         const float web = fold(Steps<6U>(), 0.0F, [&](const uint level, const float thickest) {
             const float arms = trunks * float(1U << level);
             const float place = turned * arms;
-            const float4 arm = unit_draws(pcg(uint4(uint(place), level, key, 0U)));
+            const float4 arm = unit_draws(uint(place), level, key);
             const float lean = 0.35F * noise(float2(reach, 53.0F * kind.width * metal::floor(place)), 9.0F * kind.width * metal::exp2(0.5F * float(level)), 5U);
             const float offset = (metal::fract(place) - metal::mix(0.35F, 0.65F, arm.x) - lean) * math_tau * reach / arms;
             const float born = metal::saturate((reach / kind.width - spacing * arms * arm.w / math_tau) / 4.0F);

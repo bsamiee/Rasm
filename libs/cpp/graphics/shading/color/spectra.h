@@ -1,8 +1,8 @@
 #pragma once
 
-#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "spaces.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -430,7 +430,7 @@ constexpr constant float3 fraunhofer_wavelengths(0.6562725F, 0.5875618F, 0.48613
 constexpr constant float color_span = 0.1F;
 constexpr constant float lobe_reach = 3.0F;
 constexpr constant float3 daylight_luminosity(10.67666F, 0.1930196F, 0.07642117F);
-constexpr constant float3 primary_photons(0.937077F, 0.524087F, 0.426177F);
+constexpr constant float3 primary_photons(0.924862F, 0.524086F, 0.435111F);
 constexpr constant float2 daylight_grid(0.3F, 0.01F);
 constexpr constant packed_float3 daylight_components[] = {
     packed_float3(0.04F, 0.02F, 0.0F),
@@ -483,14 +483,9 @@ constexpr constant packed_float3 daylight_components[] = {
     packed_float3(68.6F, -11.2F, 7.4F),
     packed_float3(65.0F, -10.4F, 6.8F)
 };
-constexpr constant float2 primary_grid(0.38F, 0.01F);
+constexpr constant float2 primary_grid(0.43F, 0.01F);
 constexpr constant packed_float3 primary_spectra[] = {
-    packed_float3(0.26293F, 0.0F, 0.73707F),
-    packed_float3(0.22034F, 0.0F, 0.77966F),
-    packed_float3(0.17777F, 0.0F, 0.82223F),
-    packed_float3(0.13532F, 0.0F, 0.86468F),
-    packed_float3(0.09339F, 0.0F, 0.90661F),
-    packed_float3(0.0534F, 0.0F, 0.9466F),
+    packed_float3(0.0777F, 0.0F, 0.9223F),
     packed_float3(0.01949F, 0.0F, 0.98051F),
     packed_float3(0.0F, 0.0F, 1.0F),
     packed_float3(0.0F, 0.01176F, 0.98824F),

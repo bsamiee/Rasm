@@ -9,9 +9,14 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Jpeg_limit : uint32_t { jpeg_limit_generations = 8U, jpeg_limit_tile_width = 32U, jpeg_limit_tile_height = 16U, jpeg_limit_steps = 128U } Jpeg_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Jpeg_limit : uint32_t {
+    jpeg_limit_generations = 8U,
+    jpeg_limit_tile_width = 32U,
+    jpeg_limit_tile_height = 16U,
+    jpeg_limit_steps = 128U
+} Jpeg_limit;
 
-typedef enum Jpeg_color_code : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Jpeg_color_code : uint32_t {
     jpeg_color_code_luminance = 0x01U,
     jpeg_color_code_rgb = 0x03U,
     jpeg_color_code_cmyk = 0x04U,

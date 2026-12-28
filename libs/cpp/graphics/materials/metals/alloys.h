@@ -63,7 +63,7 @@ inline auto material_grains::operator()(const Surface_state held) const -> Surfa
     const material_crystals ingot{.confluent = 1U, .seed = seed};
     const Surface_location at = held.stock;
     const auto exposed = [&](const Crystallite grain) -> Tooled_relief {
-        const float4 draw = unit_draws(pcg(uint4(grain.key, 0U, 0U, 0U)));
+        const float4 draw = unit_draws(grain.key);
         const float3 tilt(slope * metal::sqrt(draw.y) * bearing(math_tau * draw.z), 0.0F);
         const auto plane = [&](const float3 normal) { return Dual<2>(metal::dot(grain.frame * grain.local, normal), at.differential(normal)); };
         const auto twinned = [&]() -> Tooled_relief {

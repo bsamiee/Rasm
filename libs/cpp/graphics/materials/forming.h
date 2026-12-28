@@ -10,9 +10,9 @@
 #include "graphics/imaging/relief/domain.h"
 #include "graphics/shading/fields/evaluation.h"
 #include "graphics/shading/fields/site.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/dual.h"
+#include "loss.h"
 #include "stage.h"
 #endif
 
@@ -71,6 +71,15 @@ struct Stage_controls {
         const Field_sample sample = followed.samples[texel];
         return sample.lane(followed.lane);
     }
+
+    static auto change(const Dual<2> level) -> float { return metal::sqrt(metal::length_squared(level.slope) + level.slope_variance()); }
+
+    static auto step(const Dual<2> level) -> float {
+        constexpr float least_share = 0x1p-10F;
+        return metal::max(change(level), least_share * metal::abs(level.value));
+    }
+
+    auto carried() const -> uint { return material_is_carried ? following.followed.count : 0U; }
 
     [[gnu::always_inline]] auto at(const uint moved, const float step) const -> Stage {
         Stage own = record;
@@ -145,13 +154,11 @@ static inline auto whole_piece(const thread Surface_state& held) -> Surface_loca
 
 template <typename Stage, typename Form>
 [[gnu::always_inline]] static inline auto formed_following(const Stage_controls<Stage> controls, device Surface_state& after, const Form form) -> void {
-    constexpr float least_share = 0x1p-10F;
-    const uint moves = material_is_carried ? controls.following.followed.count : 0U;
+    const uint moves = controls.carried();
     const Carried_relief carried = fold(Steps<field_controls_limit + 1U>(moves + 1U), Carried_relief{}, [&](const uint round, const Carried_relief held) __attribute__((always_inline)) {
         const uint entry = round - 1U;
         const Dual<2> level = round > 0U ? controls.level(entry) : Dual<2>();
-        const float change = metal::sqrt(metal::length_squared(level.slope) + level.slope_variance());
-        const float step = metal::max(change, least_share * metal::abs(level.value));
+        const float step = controls.step(level);
         const auto moved = [&]() __attribute__((always_inline)) -> Carried_relief {
             const Surface_state found = form(controls.at(entry, step));
             const auto settled = [&]() -> Carried_relief {
@@ -163,7 +170,7 @@ template <typename Stage, typename Form>
             };
             return round > 0U ? settled() : (after = found, held);
         };
-        return round == 0U || change > 0.0F ? moved() : held;
+        return round == 0U || controls.change(level) > 0.0F ? moved() : held;
     });
     const auto carry = [&] {
         const Dual<2> height = after.height;
@@ -174,25 +181,58 @@ template <typename Stage, typename Form>
     moves > 0U ? carry() : void();
 }
 
+template <typename Stage>
+[[gnu::always_inline]] static inline auto depth_following(const Stage_controls<Stage> controls, const Surface_state held, const Dual<2> depth) -> Dual<2> {
+    return fold(Steps<field_controls_limit>(controls.carried()), depth, [&](const uint entry, const Dual<2> sum) __attribute__((always_inline)) {
+        const Dual<2> level = controls.level(entry);
+        const float step = controls.step(level);
+        const auto moved = [&]() __attribute__((always_inline)) { return sum + level.mapped(0.0F, (depth_in(controls.at(entry, step).lost(held)).value - depth.value) / step); };
+        return controls.change(level) > 0.0F ? moved() : sum;
+    });
+}
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-template <typename Stage, uint Surfaces = Stage::surfaces>
+template <typename Stage, uint Surfaces = Stage::surfaces, uint Loss = material_loss_none>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
     constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
     const device Surface_state* before [[buffer(3)]],
     device Surface_state* after [[buffer(4)]],
-    const device Surface_state* second [[buffer(5)]]) {
+    const device Surface_state* second [[buffer(5)]],
+    constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
+    const uint index = Bake_pixel{region}.index;
+    const auto past = [&] { return Stage_history{history, index}; };
+    const auto run = [&]() __attribute__((always_inline)) {
+        const Surface_location stock = before[index].stock;
+        const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
+        const auto form = [&](const Stage& own) __attribute__((always_inline)) {
+            if constexpr (Surfaces == 2U) {
+                return formed_after<Loss>(own, held, past, second[index]);
+            } else {
+                return formed_after<Loss>(own, held, past);
+            }
+        };
+        material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, after[index], form) : void(after[index] = form(record));
+        material_has_losses ? past().settle(stock, held.stock, after[index]) : void();
+    };
+    const bool skips = material_has_losses ? past().skipped() : false;
+    skips ? void() : run();
+}
+
+template <typename Stage>
+[[kernel]] void material_lost(const device Stage& record [[buffer(0)]],
+    constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
+    constant Material_region& region [[buffer(2)]],
+    const device Surface_state* before [[buffer(3)]],
+    device Differential* losses [[buffer(4)]],
+    device Surface_location* places [[buffer(5)]]) {
     const uint index = Bake_pixel{region}.index;
     const Surface_state held = before[index];
-    const auto form = [&](const Stage& own) __attribute__((always_inline)) {
-        if constexpr (Surfaces == 2U) {
-            return own(held, second[index]);
-        } else {
-            return own(held);
-        }
-    };
-    material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, after[index], form) : void(after[index] = form(record));
+    const auto controls = [&] { return Stage_controls<Stage>{record, following, index}; };
+    const auto loss = material_is_varied ? controls().at(~0U, 0.0F).lost(held) : record.lost(held);
+    losses[index] = material_is_varied ? depth_following(controls(), held, depth_in(loss)) : depth_in(loss);
+    keep_place(loss, places, index);
 }
 
 template <typename... Type>
@@ -209,17 +249,29 @@ template <typename... Type>
     const float2 extent = float2(region.extent.x, region.extent.y) * region.placement.texel;
     const Material_host host{held, surfaces, region, {pictures, extent}, texel};
     const Field_site at(whole ? whole_piece(held) : held.site);
-    fields_read(chain, Field_types<void, Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
+    fields_read(chain, Field_types<Type...>{}, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
         const uint place = read.step().result;
         place != 0U ? void(after[(place - 1U) * region.stride * region.stride + texel.index] = whole ? Field_sample(found.value) : found) : void();
         return count + 1U;
     });
 }
 
-#define MATERIAL_STAGE(stage) INSTANTIATE_KERNEL(#stage, material_formed, stage)
+#define MATERIAL_STAGE(stage) INSTANTIATE(#stage, kernel, material_formed, stage)
+
+#define MATERIAL_WEAR(stage) \
+    INSTANTIATE(#stage, kernel, material_formed, stage, 1U, material_loss_worn); \
+    INSTANTIATE(#stage "_worn", kernel, material_lost, stage)
+
+#define MATERIAL_BREAK(stage) \
+    INSTANTIATE(#stage, kernel, material_formed, stage, 1U, material_loss_broken); \
+    INSTANTIATE(#stage "_broken", kernel, material_lost, stage)
 
 #else
 
 #define MATERIAL_STAGE(stage) typedef stage material_formed_##stage
+
+#define MATERIAL_WEAR(stage) typedef stage material_worn_##stage
+
+#define MATERIAL_BREAK(stage) typedef stage material_broken_##stage
 
 #endif

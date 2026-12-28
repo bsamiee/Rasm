@@ -15,9 +15,9 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum mesh_status : uint32_t { mesh_status_done, mesh_status_invalid, mesh_status_missing, mesh_status_out_of_memory, mesh_status_cancelled, mesh_status_failed } mesh_status;
+typedef enum __attribute__((enum_extensibility(closed))) mesh_status : uint32_t { mesh_status_done, mesh_status_invalid, mesh_status_missing, mesh_status_out_of_memory, mesh_status_cancelled, mesh_status_failed } mesh_status;
 
-typedef enum mesh_space : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) mesh_space : uint32_t {
     mesh_space_scene MEANING("Axes all bodies share, from an origin the caller chose near them"),
     mesh_space_body MEANING("Axes of the shape itself in meters, which move and turn with its body"),
     mesh_space_texture MEANING("Along rising u, along rising v and outward at each site")

@@ -45,7 +45,7 @@ inline auto material_printed_concrete::operator()(const Surface_state substrate)
     const auto section = [&](const Dual<2> place) { return 1.0F - powr(abs(2.0F * (place - metal::floor(place.value)) - 1.0F), fullness); };
     const Dual<2> bead_profile = mix(mean, seen.value > 0.0F ? swept(section, level) : Dual<2>(), seen);
     const auto restart_profile = [&] {
-        const float shift = stagger * unit_draws(pcg(uint3(key, 3U, 0U))).x;
+        const float shift = stagger * unit_draws(key, 3U).x;
         const Dual<2> through = plane_axis(at, float2(1.0F, 0.0F)) / run + shift;
         const auto feed = [&](const Dual<2> phase) {
             const Dual<2> after = run * (phase - metal::floor(phase.value));
@@ -61,7 +61,7 @@ inline auto material_printed_concrete::operator()(const Surface_state substrate)
     const Dual<2> strayed = stray * seen.value > 0.0F ? undulation(at, reach, branch(key, 1U)) * (stray * seen) : Dual<2>();
     const Dual<2> nozzle_marks = tear * grain > 0.0F ? ruggedness(at, float3(stretch * grain, grain, grain), persistence, branch(seed, 2U)) * tear : Dual<2>();
     const Surface_state skin = substrate >> paste;
-    const float shade = lognormal(tone * seen.value, normal_quantile(unit_draws(pcg(uint3(key, 2U, 0U))).x));
+    const float shade = lognormal(tone * seen.value, normal_quantile(unit_draws(key, 2U).x));
     const Dual<2> face = bead_profile * (bulge + strayed) + nozzle_marks;
     return skin.with<&Surface_state::surface, &Surface_state::element>(retoned(skin.surface, shade), key).raised(face * feed_fraction);
 }

@@ -1,0 +1,43 @@
+{
+    "effect_precipitation": {
+        "shower": {
+            "wind": { "velocity": [3.0, 0.0, 1.0], "roughness": 0.03, "gustiness": 0.15, "gust_length": 25.0, "gust_life": 12.0, "seed": 1 },
+            "fall": { "rate": 8.0, "frozen": 0.0, "temperature": 270.0, "mist": 0.0002, "seed": 1 },
+            "streak": { "longest": 10000.0, "tail_width": 1.0, "tail_opacity": 1.0, "head_opacity": 1.0, "falloff": 1.0, "softness": 0.0 },
+            "count": 1.0,
+            "width": 1.0,
+            "pace": 1.0,
+            "sway": 0.0,
+            "curtains": 0.25,
+            "ringing": 0.35,
+            "tint": [1.0, 1.0, 1.0],
+            "light": 0.0,
+            "nearest": 1.0,
+            "farthest": 60.0,
+            "shutter": 0.0166667,
+            "aperture": 0.0,
+            "focus": 10.0,
+            "sheets": 3
+        },
+        "drizzle": { "base": "shower", "wind": { "velocity": [1.0, 0.0, 0.3], "gustiness": 0.08 }, "fall": { "rate": 0.8, "mist": 0.001 }, "curtains": 0.1, "farthest": 30.0 },
+        "downpour": { "base": "shower", "wind": { "velocity": [6.0, 0.0, 2.0], "gustiness": 0.22 }, "fall": { "rate": 45.0, "mist": 0.0015 }, "curtains": 0.45 },
+        "squall": { "base": "downpour", "wind": { "velocity": [16.0, 0.0, 5.0], "gustiness": 0.3, "gust_length": 18.0, "gust_life": 5.0 }, "fall": { "rate": 70.0, "mist": 0.004 }, "curtains": 0.7 },
+        "frozen_moment": { "base": "shower", "fall": { "rate": 25.0 }, "shutter": 0.000125, "aperture": 0.012, "focus": 2.5, "nearest": 0.6, "farthest": 20.0 },
+        "sleet": { "base": "shower", "fall": { "rate": 4.0, "frozen": 0.5, "temperature": 272.0 }, "sway": 0.01 },
+        "flurry": {
+            "base": "shower",
+            "wind": { "velocity": [0.8, 0.0, 0.2], "gustiness": 0.25, "gust_length": 6.0, "gust_life": 6.0 },
+            "fall": { "rate": 0.4, "frozen": 1.0, "temperature": 258.0, "mist": 0.0 },
+            "streak": { "softness": 0.35 },
+            "sway": 0.035,
+            "ringing": 0.0,
+            "nearest": 0.6,
+            "farthest": 40.0,
+            "shutter": 0.008
+        },
+        "snowfall": { "base": "flurry", "wind": { "velocity": [1.5, 0.0, 0.5] }, "fall": { "rate": 2.0, "temperature": 270.5, "mist": 0.0005 }, "farthest": 60.0 },
+        "blizzard": { "base": "snowfall", "wind": { "velocity": [17.0, 0.0, 6.0], "gustiness": 0.3, "gust_length": 15.0, "gust_life": 4.0 }, "fall": { "rate": 4.0, "temperature": 262.0, "mist": 0.01 }, "curtains": 0.7, "sway": 0.01 },
+        "backlit": { "base": "downpour", "light": 1.5, "ringing": 0.6, "curtains": 0.3 },
+        "drawn": { "base": "shower", "streak": { "longest": 0.25, "tail_width": 0.4, "tail_opacity": 0.15, "head_opacity": 0.9, "falloff": 1.25, "softness": 0.6 }, "count": 0.3, "width": 2.5, "curtains": 0.0, "ringing": 0.0, "light": 1.0, "shutter": 0.0333333 }
+    }
+}

@@ -56,7 +56,7 @@ typedef struct material_figure {
     float scatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cuts in ranks at 0, strewn at 1");
     float spread PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of size, large cuts overrunning small ones");
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const uint field) const -> struct Figure_relief;
+    auto operator()(const Surface_location at, const uint field) const -> Dual<2>;
 #endif
 } material_figure;
 
@@ -68,7 +68,7 @@ typedef struct ROLE(finish, 0.2F) material_face {
     uint32_t seed MEANING("Draw of the face");
     STAGE
 #ifdef __METAL_VERSION__
-    auto operator()(const Surface_location at, const uint field) const -> struct Figure_relief;
+    auto operator()(const Surface_location at, const uint field) const -> Dual<2>;
 #endif
 } material_face;
 
@@ -148,9 +148,10 @@ typedef struct ROLE(substance, 0.2F) material_solid {
 
 struct Figure_relief {
     Dual<2> height;
-    float3 spread;
+    float3 spread = 0.0F;
 
-    friend auto operator+(const Figure_relief a, const Figure_relief b) -> Figure_relief { return {a.height + b.height, a.spread + b.spread}; }
+    Figure_relief(const Dual<2> relief)
+        : height(relief) {}
 };
 
 struct Inclusion_optics {
@@ -201,7 +202,7 @@ static inline auto swelled(const Surface_location at, const float draw, const ma
     return swell.height > 0.0F && swell.width > 0.0F ? waved() : Dual<2>(0.0F);
 }
 
-inline auto material_figure::operator()(const Surface_location at, const uint field) const -> Figure_relief {
+inline auto material_figure::operator()(const Surface_location at, const uint field) const -> Dual<2> {
     constexpr float sharpest = 0x1p-6F;
     constexpr float fading = 4.0F;
     const float window = 1.5F - 0.5F * scatter;
@@ -229,22 +230,19 @@ inline auto material_figure::operator()(const Surface_location at, const uint fi
             return joined(held, (spread * draw.z - powr(x * x + y * y, 0.5F * crest) - unmet) * near(x) * near(y) + unmet);
         });
         const float seen = frequency_clamp(metal::max(metal::length(across.slope), metal::length(along.slope)));
-        const float lost = (1.0F - seen * seen) * depth * depth * 4.0F * crest * crest / (2.0F * crest - 1.0F);
-        const auto pushed = [](const Dual<2> axis) { return float3(axis.slope * axis.slope, axis.slope.x * axis.slope.y); };
-        return Figure_relief{(met * metal::exp2(crest) + 1.0F) * (seen * depth), lost * (pushed(across) + pushed(along))};
+        const float power = depth * depth * 4.0F * crest * crest / (2.0F * crest - 1.0F);
+        return (met * metal::exp2(crest) + 1.0F) * (seen * depth) + hidden(across, power, seen) + hidden(along, power, seen);
     };
-    return depth != 0.0F && rate.x > 0.0F ? impressed() : Figure_relief{Dual<2>(0.0F), float3(0.0F)};
+    return depth != 0.0F && rate.x > 0.0F ? impressed() : Dual<2>();
 }
 
-inline auto material_face::operator()(const Surface_location at, const uint field) const -> Figure_relief {
-    return fold(Steps<material_solid_figures>(), Figure_relief{swelled(at, draw, swell, leveled_melt, field), float3(0.0F)}, [&](const uint index, const Figure_relief held) {
-        return held + figures[index](at, branch(field, index + 1U));
-    });
+inline auto material_face::operator()(const Surface_location at, const uint field) const -> Dual<2> {
+    return fold(
+        Steps<material_solid_figures>(), swelled(at, draw, swell, leveled_melt, field), [&](const uint index, const Dual<2> held) { return held + figures[index](at, branch(field, index + 1U)); });
 }
 
 inline auto material_face::operator()(const Surface_state held) const -> Surface_state {
-    const Figure_relief relief = (*this)(held.site, seed);
-    return grown_over(held.with<&Surface_state::surface>(roughened(with<&metal_surface_properties::roughness>(held.surface, roughness), relief.spread, held.site)), relief.height);
+    return grown_over(held.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(held.surface, roughness)), (*this)(held.site, seed));
 }
 
 // --- [INTERNAL_STRUCTURE]
@@ -387,25 +385,24 @@ inline auto material_clefts::operator()(const Surface_state held) const -> Surfa
 // --- [LAYERING]
 
 inline auto material_solid::formed(const Surface_state held, const Dual<2> relief) const -> Surface_state {
-    const Figure_relief front = faces[0](held.stock, faces[0].seed);
-    const Figure_relief back = faces[1](held.stock, branch(faces[1].seed, uint(material_solid_figures) + 1U));
+    const Dual<2> front = faces[0](held.stock, faces[0].seed);
+    const Dual<2> back = faces[1](held.stock, branch(faces[1].seed, uint(material_solid_figures) + 1U));
     const float streak = swelled(held.stock, faces[1].draw, cords, leveled_melt, branch(faces[1].seed, uint(material_solid_figures) + 2U)).value;
-    const float whole = metal::max(thickness + relief.value + front.height.value + back.height.value + streak, 0.0F);
+    const float whole = metal::max(thickness + relief.value + front.value + back.value + streak, 0.0F);
     const material_medium medium = zoning.active(whole) ? zoning.dispersed(held, matrix, whole) : matrix;
     const auto through = [&] {
         const float3 passed = metal::exp(-whole * medium.extinction());
         const auto sheet = shading::Sheet::clear(float3(normal_reflectance(medium.ior)), passed);
         const float returned = rec709_luma(sheet.transmitted * passed);
-        const float rear = returned / (1.0F + returned);
-        const float2 widths(faces[0].roughness, faces[1].roughness);
-        const float2 alpha = widths * widths;
-        const float roughness = metal::sqrt(metal::sqrt(metal::dot(alpha * alpha, float2(1.0F - rear, rear))));
-        return float4(metal::mix(front.spread, back.spread, rear), roughness);
+        return returned / (1.0F + returned);
     };
-    const bool distinct = faces[0].roughness != faces[1].roughness || metal::any(front.spread != back.spread);
-    const float4 finish = whole > 0.0F && distinct ? through() : float4(front.spread, faces[0].roughness);
-    const auto face = roughened(dielectric_surface(float3(1.0F), finish.w), finish.xyz, held.site);
-    return held.raised(relief + front.height).with<&Surface_state::surface, &Surface_state::constituent>(medium.filling(face, whole), uint(material_solid_constituent_matrix)) >> inclusions;
+    const auto apart = [&](const int axis) { return metal::any(front.slope_covariance[axis] != back.slope_covariance[axis]); };
+    const float rear = whole > 0.0F && (faces[0].roughness != faces[1].roughness || apart(0) || apart(1)) ? through() : 0.0F;
+    const float2 widths(faces[0].roughness, faces[1].roughness);
+    const float2 alpha = widths * widths;
+    const auto face = dielectric_surface(float3(1.0F), metal::sqrt(metal::sqrt(metal::dot(alpha * alpha, float2(1.0F - rear, rear)))));
+    const Dual<2> seen = with<&Dual<2>::slope_covariance>(front, front.slope_covariance * (1.0F - rear) + back.slope_covariance * rear);
+    return held.raised(relief + seen).with<&Surface_state::surface, &Surface_state::constituent>(medium.filling(face, whole), uint(material_solid_constituent_matrix)) >> inclusions;
 }
 
 template <uint Count, typename Body>

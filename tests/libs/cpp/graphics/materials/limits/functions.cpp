@@ -2,6 +2,8 @@
 
 #include <metal_stdlib>
 
+#include "graphics/materials/aggregates/marks.h"
+#include "graphics/materials/weathering/damp.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "graphics/shading/surfaces/properties.h"
@@ -31,10 +33,31 @@ auto mixed(const Surface& first, const Surface& second, const float share) -> Su
     return __builtin_bit_cast(Surface, phase_mixed(__builtin_bit_cast(metal_surface_properties, first), __builtin_bit_cast(metal_surface_properties, second), share));
 }
 
+auto pressed(const Marks& marks, const std::array<float, 2> at, const float texel) -> float {
+    const material_marks struck{
+        .clustering = {.reach = float3(2.5F, 2.5F, 0.0F), .contrast = marks.contrast},
+        .share = marks.share,
+        .size = 1.0F,
+        .least = 0.5F,
+        .abundance = 1.0F,
+        .depth = 0.25F,
+        .easing = marks.easing,
+        .stretch = marks.stretch,
+        .turn = 0.5F,
+        .halvings = marks.halvings,
+        .seed = 7U
+    };
+    return -struck.landed(Surface_location{float3(at[0], at[1], 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)}).rise.value;
+}
+
 auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<float, 3> {
     const auto vector = [](const std::array<float, 3>& held) { return float3(held[0], held[1], held[2]); };
     const float3 normal = shading::Tangent_plane{vector(plane.across), vector(plane.down), vector(plane.outward)}.tilted(float2(slope[0], slope[1]));
     return {normal.x, normal.y, normal.z};
+}
+
+auto damp_height(const Wall wall, const float years) -> float {
+    return material_capillary_height({.thickness = wall.thickness, .suction = wall.suction, .water_content = wall.water_content, .evaporation = wall.evaporation}, years, 0.0F, 0.0F);
 }
 
 }

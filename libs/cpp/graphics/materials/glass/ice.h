@@ -225,9 +225,7 @@ static inline auto refrozen(const Surface_state held, const material_ice_glaze g
 // --- [LAYERING]
 
 inline auto material_ice::operator()(const Surface_state held) const -> Surface_state {
-    const bool sawn = blocks.size.x > 0.0F;
-    const Laid_unit laid = sawn ? blocks.laid(held) : Laid_unit{.state = held, .within = held.stock};
-    const Surface_state frozen = laid.state >> body;
+    const Surface_state frozen = recessed(blocks.laid(held)) >> body;
     const bool grained = columns.breadth > 0.0F;
     const bool loose = grained && columns.parting > 0.0F;
     const Ice_crystal crystal = loose ? Ice_crystal::of(columns, growth, frozen) : Ice_crystal{};
@@ -238,7 +236,7 @@ inline auto material_ice::operator()(const Surface_state held) const -> Surface_
     const Surface_state thawed = loose ? crystal.loosened(columns, floating) : floating;
     const Surface_state skated = cuts.strokes.active() ? thawed >> cuts : thawed;
     const Surface_state finished = refrozen(skated, glaze, body.matrix) >> frost;
-    return sawn ? laid.clipped(finished) : finished;
+    return pierced(finished);
 }
 
 #endif

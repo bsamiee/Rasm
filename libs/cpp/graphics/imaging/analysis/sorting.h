@@ -16,13 +16,13 @@ enum { sort_row_texels = 1U << 12U, radix_digits = 1U << 8U, radix_threads = 1U 
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_row_sort_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_row_sort_role : uint32_t {
     imaging_row_sort_role_table MEANING("Table whose rows are sorted, each by itself"),
     imaging_row_sort_role_keys MEANING("Keys of the table, with its extent. The table is its own where absent"),
     imaging_row_sort_role_sorted
 } imaging_row_sort_role;
 
-typedef enum Span_place : uint32_t { span_place_outside, span_place_member, span_place_start } Span_place;
+typedef enum __attribute__((enum_extensibility(closed))) Span_place : uint32_t { span_place_outside, span_place_member, span_place_start } Span_place;
 
 typedef struct imaging_row_sort {
     int32_t channel MEANING("Lane of the keys to sort by, counted from 1 and below 0 for the greatest first. 0 for the spans of a table of lines");

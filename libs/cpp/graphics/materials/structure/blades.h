@@ -1,7 +1,6 @@
 #pragma once
 
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
@@ -18,16 +17,6 @@ struct Blade_shape {
     auto margin(const Dual<2> half_width) const -> Dual<2> {
         const Dual<2> from_side = abs(beside) - half_width * fullness;
         return max(from_side, max(-along, along - length));
-    }
-
-    [[gnu::always_inline]] auto area(const Dual<2> half_width) const -> Dual<2> { return band_coverage(beside, half_width * fullness) * band_coverage(along - 0.5F * length, 0.5F * length); }
-
-    [[gnu::always_inline]] auto ribbing(const float radius, const float count, const float lean, const float pixel) const -> Dual<2> {
-        const float spacing = safe_div(length, count);
-        const Dual<2> side = run * length - abs(beside) * lean;
-        const Dual<2> nearest = side - metal::rint(side.value * count / length) * spacing;
-        const float fine = count > 0.0F ? frequency_clamp(pixel * count / length) : 0.0F;
-        return max(band_coverage(beside, radius), mix(metal::saturate(radius * count / length), band_coverage(nearest, 0.5F * radius), fine));
     }
 };
 

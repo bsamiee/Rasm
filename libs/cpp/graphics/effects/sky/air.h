@@ -21,7 +21,7 @@ extern "C" {
 
 // --- [MATTER]
 
-typedef enum effect_sky_profile : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_sky_profile : uint32_t {
     effect_sky_profile_falling MEANING("Full up to its height, then divided by e for each thickness of rise"),
     effect_sky_profile_layer MEANING("Full at its height and gone a thickness above and below it")
 } effect_sky_profile;

@@ -29,18 +29,18 @@ typedef struct material_pass {
 #endif
 } material_pass;
 
-typedef struct material_parting {
+typedef struct material_parting_line {
     material_undulation waver MEANING("Stray of the line, its waves measured along it");
     float width PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width of the flash at its foot, 0 for none") USUAL(0.001F, 0.006F);
     float height PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Height of the flash where the halves of a mold met") USUAL(0.0002F, 0.002F);
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance from one line to the next, 0 for a single one");
     float offset PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Distance of the line from the middle of the piece") USUAL(-0.5F, 0.5F);
     float angle PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of the line");
-} material_parting;
+} material_parting_line;
 
 typedef struct ROLE(finish, 0.1F) material_finish {
     material_undulation undulations MEANING("Waves of the stock, which every tool follows")[material_undulation_count];
-    material_parting parting MEANING("Flash of a casting, standing above its skin until a pass grinds it back");
+    material_parting_line parting MEANING("Flash of a casting, standing above its skin until a pass grinds it back");
     material_pass passes MEANING("Tools in the order they were used, each cutting through the marks before it")[material_finish_passes];
     uint32_t seed MEANING("Draw of the workpiece");
 #ifdef __METAL_VERSION__

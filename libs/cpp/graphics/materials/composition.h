@@ -44,6 +44,8 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
     const Dual<2> solid = held_by(first.surface.opacity, second.surface.opacity);
     const Dual<2> open = held_by(first.pores.value, second.pores.value);
     const thread Surface_state& seen = first.dominated_by(second.surface, share.value) ? second : first;
+    const auto borne = [](const thread Surface_state& held) { return held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value; };
+    const auto alloyed = [&] { return mix(first.metal_bands(), second.metal_bands(), weighed(first.surface.conductor.a, second.surface.conductor.a).weights.y); };
     const float density = mean(first.glint_density, second.glint_density);
     const float width = safe_div(mean(first.glint_density * first.glint_roughness * first.glint_roughness, second.glint_density * second.glint_roughness * second.glint_roughness), density);
     const auto& a = first.surroundings;
@@ -78,10 +80,13 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
         &Surface_state::height,
         &Surface_state::coat,
         &Surface_state::displacement,
+        &Surface_state::recess,
+        &Surface_state::conductor,
         &Surface_state::pores,
         &Surface_state::pore_depth,
         &Surface_state::moisture,
         &Surface_state::hardness,
+        &Surface_state::body_hardness,
         &Surface_state::heat,
         &Surface_state::oxide,
         &Surface_state::deposit,
@@ -94,10 +99,13 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
         mix(first.height, second.height, share),
         mix(first.coat, second.coat, share, carried),
         mean(first.displacement, second.displacement),
+        mix(first.recess, second.recess, share),
+        first.surface.conductor.a + second.surface.conductor.a > 0.0F ? alloyed() : seen.conductor,
         mix(first.pores, second.pores, share),
         mix(first.pore_depth, second.pore_depth, open),
         blended_field(first.moisture, second.moisture, open),
         mix(first.hardness, second.hardness, solid),
+        first.body_hardness + second.body_hardness > 0.0F ? metal::mix(borne(first), borne(second), solid.value) : 0.0F,
         weighed(float(first.heat > 0.0F), float(second.heat > 0.0F)).mean(first.heat, second.heat),
         mean(first.oxide, second.oxide),
         mean(first.deposit, second.deposit),

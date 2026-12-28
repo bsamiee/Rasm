@@ -2,6 +2,7 @@ module ImagingLayout {
     use SchedulingLayout
     use ShadingLayout
     umbrella "."
+    exclude header "analysis/pyramids.hpp"
     exclude header "analysis/stripes.hpp"
     exclude header "analysis/structure_tensor.hpp"
     exclude header "filters/distance_transform.hpp"

@@ -93,7 +93,7 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
             const float octave = metal::floor(doubling.value);
             const Dual<2> around = turn(dx, dy);
             const auto wave = [&](const float level) {
-                const float2 draw = unit_draws(pcg(uint3(seed, index, as_type<uint>(int(level))))).xy;
+                const float2 draw = unit_draws(seed, index, as_type<uint>(int(level))).xy;
                 return cospi((around * metal::exp2(level) + draw.x) * 2.0F) * (1.0F + contrast * cospi((around * lobes + draw.y) * 2.0F));
             };
             const Dual<2> finer = smoothstep(0.0F, 1.0F, doubling - octave);

@@ -18,7 +18,7 @@ typedef struct Sample_region {
     int32_t bottom;
 } Sample_region;
 
-typedef enum Measured_quantity : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Measured_quantity : uint32_t {
     measured_quantity_color MEANING("Red, green, blue and light"),
     measured_quantity_light MEANING("Light, greatest channel, least channel and the spread between those two"),
     measured_quantity_clipping MEANING("1 for each channel outside the limits, then 1 where any is"),
@@ -27,13 +27,13 @@ typedef enum Measured_quantity : uint32_t {
                                     "the slope weighed by its own length")
 } Measured_quantity;
 
-typedef enum Measured_band : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Measured_band : uint32_t {
     measured_band_none,
     measured_band_limits MEANING("Light from the least to the greatest stated"),
     measured_band_ranks MEANING("Light between two texels of the first row of the table of ranks")
 } Measured_band;
 
-typedef enum Measured_column : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Measured_column : uint32_t {
     measured_column_mean,
     measured_column_deviation MEANING("Standard deviation of each lane"),
     measured_column_least,

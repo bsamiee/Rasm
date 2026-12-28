@@ -2,8 +2,8 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "halftones.h"
 #include "processes.h"
-#include "screens.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -16,7 +16,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Separation_table {
+typedef enum __attribute__((enum_extensibility(closed))) Separation_table {
     separation_table_coarsest MEANING("Colors along a side of the first table. Each next one doubles its steps and starts from the last") = 3U,
     separation_table_side = 33U
 } Separation_table;
@@ -24,7 +24,7 @@ typedef enum Separation_table {
 typedef struct Halftone {
     metal_table_texture films MEANING("Tones of the plates over every color, 33 rows for each four plates, as `imaging_separation_table` solves them");
     metal_table_texture inks MEANING("Solved inks, as `imaging_ink_table` writes them");
-    metal_table_texture thresholds MEANING("Screens of all plates one below another, as `screen_thresholds` writes them");
+    metal_table_texture thresholds MEANING("Screens of all plates one below another, as `imaging_screen_thresholds` writes them");
     packed_float2 corner MEANING("Place on the sheet of the picture's first corner, meters");
     Print_process process MEANING("The plates follow it");
 } Halftone;
@@ -54,7 +54,7 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
         const Print_screen screen = plate.screen;
         const float spread = plate.press.spread;
         const float2 at = registered(place, plate_register(plate, branch(landing, index)), plate.stretch);
-        const float edge = exposed_edge(plate, halftone.thresholds, index, [&](const float2) { return tone; }, at, texel, branch(chance, index), Screen_bend{float2(0.0F), metal::float2x2(0.0F)});
+        const float edge = exposed_edge(plate, halftone.thresholds, index, [&](const float2) { return tone; }, at, texel, branch(chance, index), Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}});
         const float share = screened_coverage(screen, edge, edge * texel - spread, spread, texel, texel);
         const float around = metal::mix(spread_tone(screen, area_tone(tone, plate.press.depth), spread), share, dot_contrast(screen, process.stock.scattering));
         const float film = tone_film(tone, plate.press.depth);
@@ -67,7 +67,7 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
         return fold(Steps<4U>(metal::subsat(process.count, 4U * group)), held, [&](const uint lane, const Printed_light under) { return struck(4U * group + lane, tones[lane], under); });
     };
     const Printed_light light = fold(Steps<(plate_limit_count + 3U) / 4U>(print_groups(process)), Printed_light{1.0F, 0.0F, 0.0F}, grouped);
-    return float4(metal::saturate(printed_reflectance(sheet_bands(process.stock), light).color()), color.a);
+    return float4(printed_reflectance(sheet_bands(process.stock), light).color(), color.a);
 }
 
 #endif

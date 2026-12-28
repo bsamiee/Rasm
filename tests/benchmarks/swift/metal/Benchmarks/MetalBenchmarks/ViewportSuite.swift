@@ -91,11 +91,11 @@ private func drawing(on share: ClosedRange<Float>) -> @Sendable (_ shade: Pictur
 }
 
 private let visibilityPasses: [NamedPass<VisibilityFrame>] = {
-    let occlusion = shader_occlusion.standard.with { record in
+    let occlusion = viewport_occlusion.standard.with { record in
         record.occlusion.slices = 3
         record.occlusion.steps = 4
     }
-    let shadow = shader_contact_shadow.standard.with { $0.contact.steps = 8 }
+    let shadow = viewport_shadow.contact.with { $0.contact.steps = 8 }
     return [
         NamedPass(name: "ambientOcclusion", tags: ["steps": "\(occlusion.occlusion.steps)"], answer: holding(red: 0.05...0.9999)) { view, target throws(RenderingError) in
             try occlusion.with { $0.occlusion.frame = view.sequence }.passes(view.surface, camera: view.camera, through: view.intermediate, into: target)
@@ -122,10 +122,10 @@ private let visibilityPasses: [NamedPass<VisibilityFrame>] = {
     ]
         + [8, 32].map { steps in
             NamedPass(name: "groundReflection", tags: ["steps": "\(steps)"], answer: drawing(on: 1e-4...1)) { view, target throws(RenderingError) in
-                let reflection = shader_ground_reflection.standard.with { record in
+                let reflection = viewport_reflection.ground.with { record in
                     record.steps = Float(steps)
                     record.reflectance = 0.75
-                    record.plane_tolerance = 0.35
+                    record.tolerance = 0.35
                 }
                 return [try reflection.pass(view.surface, on: view.ground, depth: view.depthPyramid, color: view.colorPyramid, camera: view.camera, into: target)]
             }

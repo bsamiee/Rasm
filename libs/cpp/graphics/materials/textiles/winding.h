@@ -43,7 +43,7 @@ inline auto material_winding::operator()(const Surface_state held) const -> Surf
     const float along = form.radius > 0.0F ? metal::abs(cord.turn) : safe_div(1.0F, metal::abs(strand.ply_twist), strand.reach);
     const auto rowed = [&](const float side) { return Laid_rows::fitted(heading + 0.5F * side * crossing, along, pitch, held.period); };
     const metal::array<Laid_rows, 2> turns{{rowed(1.0F), rowed(-1.0F)}};
-    const auto offset = [&](const uint layer) { return 0.5F + (crossing > 0.0F ? unit_draws(pcg(uint3(layer, seed, 1U))).x : 0.5F * float(layer & 1U)); };
+    const auto offset = [&](const uint layer) { return 0.5F + (crossing > 0.0F ? unit_draws(layer, seed, 1U).x : 0.5F * float(layer & 1U)); };
 
     const auto near = [&](const float2 point, const metal::float2x2 footprint) {
         const auto covered = [&](const uint layer, const Cloth_sample above) {

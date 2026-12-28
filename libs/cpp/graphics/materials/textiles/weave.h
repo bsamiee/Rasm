@@ -226,7 +226,7 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const material_yarn& yarn = system.yarn;
         const uint key = yarn_key(side, number);
         const auto spun = [&]() -> Yarn_feed {
-            const float2 draw = unit_draws(pcg(uint3(key, 0U, 7U)).xy);
+            const float2 draw = unit_draws(key, 0U, 7U).xy;
             const float length = lognormal(system.count_spread, normal_quantile(draw.x));
             const float reach = length * yarn.reach;
             const auto strand = with<&material_yarn::diameter, &material_yarn::reach, &material_yarn::twist, &material_yarn::ply_twist, &material_yarn::slubs, &material_yarn::slub_length>(

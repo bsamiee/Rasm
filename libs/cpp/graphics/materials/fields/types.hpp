@@ -13,7 +13,11 @@ namespace graphics::materials {
 // --- [TYPES] ---------------------------------------------------------------------------
 
 template <typename Record>
-inline constexpr std::array surface_field_members{field_member{.kind = field_member_kind_surface, .offset = __builtin_offsetof(Record, surface), .size = 0U}};
+inline constexpr std::array<field_member, 0U> surface_field_members{};
+
+template <typename Record>
+    requires requires { &Record::surface; }
+inline constexpr std::array surface_field_members<Record>{field_member{.kind = field_member_kind_surface, .offset = __builtin_offsetof(Record, surface), .size = 0U}};
 
 template <typename Record>
 constexpr auto surface_field_type(const char* name) -> field_type {

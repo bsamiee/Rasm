@@ -465,7 +465,7 @@ static inline auto mixed(const material_leaf_tissue first, const material_leaf_t
 }
 
 inline auto material_variegation::passed(const Dual<2> beside, const Dual<2> edge, const Leaf_net veins, const uint field) const -> float {
-    const float uneven = 1.0F + flaming * veins.resolved * (2.0F * unit_draws(pcg(uint3(veins.interval, field, 7U))).x - 1.0F);
+    const float uneven = 1.0F + flaming * veins.resolved * (2.0F * unit_draws(veins.interval, field, 7U).x - 1.0F);
     const float front = reach * uneven * (1.0F - tongues * (1.0F - veins.cushion.value));
     const float away = origin == material_variegation_origin_midrib ? beside.value : -edge.value;
     return reach > 0.0F ? metal::smoothstep(-0.1F, 0.1F, (front - away) / reach) : 0.0F;
@@ -558,7 +558,7 @@ inline auto material_leaf::operator()(const Surface_state held) const -> Surface
     const Leaf_mark bitten = damage.grazing * damage.bite > 0.0F && blade_edge.value < pixel ? eaten() : Leaf_mark{};
     const Dual<2> chewed = max(edge, min(bitten.rim, net.veins.nearest - 0.25F * damage.bite));
     const float grazable = coverage(0.25F * damage.bite - net.veins.nearest, pixel).value;
-    const float rotten = metal::mix(damage.skeleton, float(unit_draws(pcg(uint3(net.areole, veins.seed, 6U))).x < damage.skeleton), net.fine);
+    const float rotten = metal::mix(damage.skeleton, float(unit_draws(net.areole, veins.seed, 6U).x < damage.skeleton), net.fine);
     const float standing = coverage(blade_edge).value * (1.0F - bitten.cover.value * grazable) * (1.0F - rotten * (1.0F - net.veins.cover.value));
     const float stalked = outline.stalk * veins.midrib > 0.0F ? (band_coverage(blade.aside, 0.5F * veins.midrib) * coverage(blade.behind)).value : 0.0F;
     const float occupied = metal::max(standing, stalked);

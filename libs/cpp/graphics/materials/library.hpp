@@ -221,8 +221,9 @@ inline auto levels_of(id<MTLTexture> _Nullable texture, std::size_t first, std::
 
 inline constexpr std::string_view weathering_stage = "material_weathering";
 
-inline auto stage_kernel(const std::string& stage, bool varied) -> scheduling::Kernel {
-    return {.name = stage, .constants = {{.index = 0U, .value = static_cast<std::uint32_t>(varied), .type = MTLDataTypeBool}}};
+inline auto stage_kernel(const std::string& stage, bool varied, bool losing = false) -> scheduling::Kernel {
+    return {.name = stage,
+        .constants = {{.index = 0U, .value = static_cast<std::uint32_t>(varied), .type = MTLDataTypeBool}, {.index = 3U, .value = static_cast<std::uint32_t>(losing), .type = MTLDataTypeBool}}};
 }
 
 struct Program {

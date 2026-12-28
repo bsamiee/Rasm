@@ -9,7 +9,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum field_basis : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_basis : uint32_t {
     field_basis_site MEANING("Where the point lies in the work"),
     field_basis_stock MEANING("Where it lies in the body its piece was cut from, so a mark runs through a cut and turns with the piece"),
     field_basis_piece MEANING("From the middle of its piece, along the axes of the piece"),

@@ -329,7 +329,7 @@ struct Scene {
         const Medium medium = path_medium(path);
         const float3 extinction = medium.extinction();
         const bool scatters = metal::any(medium.scattering > 0.0F);
-        const float4 random = unit_draws(pcg(uint4(key, 0U, 0U, 0U)));
+        const float4 random = unit_draws(key);
         const float3 weight = metal::abs(float3(path.throughput));
         const float3 share = safe_div(weight, float3(weight.x + weight.y + weight.z), float3(1.0F / 3.0F));
         const float chosen = extinction[uint(random.x >= share.x) + uint(random.x >= share.x + share.y)];
@@ -353,7 +353,7 @@ struct Scene {
             const float3 direction = cone_sample(basis(path.direction), cosine, random.w);
             const float3 carried(reached.throughput);
             const float chance = survival(carried, path.walked);
-            const bool survives = unit_draws(pcg(uint4(key, 1U, 0U, 0U))).x < chance;
+            const bool survives = unit_draws(key, 1U).x < chance;
             return with<&material_path::origin,
                 &material_path::direction,
                 &material_path::density,
@@ -392,7 +392,7 @@ struct Scene {
         const float3 back = is_miss(far) ? float3(0.0F) : float3(path.throughput) * slab.below;
         const float2 weight(rec709_luma(metal::abs(front)), rec709_luma(metal::abs(back)));
         const float portion = safe_div(weight.x, weight.x + weight.y, 1.0F);
-        const bool returned = unit_draws(pcg(uint4(key, 0U, 0U, 0U))).x < portion;
+        const bool returned = unit_draws(key).x < portion;
         const auto state = weight.x + weight.y > 0.0F ? material_path_state(path.state & ~material_path_state_scattered) : material_path_state_ended;
         return {
             with<&material_path::direction, &material_path::throughput, &material_path::state>(
@@ -543,7 +543,7 @@ OPENING auto material_path_opening(const uint geometry [[geometry_id]],
     const device material_part* parts [[user_data_buffer]],
     ray_data uint& draw [[payload]]) -> bool {
     const device material_part& part = parts[geometry];
-    return unit_draws(pcg(uint3(draw, geometry, primitive))).x < row_at(part, triangle_place(part, primitive, share), opacity_row)[opacity_lane];
+    return unit_draws(draw, geometry, primitive).x < row_at(part, triangle_place(part, primitive, share), opacity_row)[opacity_lane];
 }
 
 OPENING auto material_shadow_cutout(const uint geometry [[geometry_id]],

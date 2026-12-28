@@ -646,32 +646,26 @@ extension CoordinateWarp {
         } ?? .unchanged
     }
 
-    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        try encode(textures, image: image, limit: nil, coverage: nil, in: frame, into: &graph)
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(textures, limit: nil, in: frame, into: &graph) }
+
+    public func encode(_ textures: EffectTextures, limitedBy limit: EffectLimit, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try encode(textures, limit: limit, in: frame, into: &graph)
     }
 
-    public func encode(
-        _ textures: EffectTextures, image: (any MTLTexture)?, limitedBy limit: EffectLimit, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) { try encode(textures, image: image, limit: limit, coverage: coverage, in: frame, into: &graph) }
-
-    private func encode(
-        _ textures: EffectTextures, image: (any MTLTexture)?, limit: EffectLimit?, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph
-    ) throws(RenderingError) {
+    private func encode(_ textures: EffectTextures, limit: EffectLimit?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
         let pixels = CGSize(width: source.width, height: source.height)
         try textures.destination.requireExtent(of: [source])
         let stored = frame.context.destination.stored(in: source.pixelFormat)
         let output = frame.context.destination.stored(in: textures.destination.pixelFormat)
-        switch isEnabled(context: frame.context, budget: frame.budget)
-            ? warp(in: EffectFrame(size: pixels, context: frame.context, budget: frame.budget), pointLength: 1 / frame.context.pixelLength) : nil
-        {
+        switch warp(in: EffectFrame(size: pixels, context: frame.context, budget: frame.budget), pointLength: 1 / frame.context.pixelLength) {
         case nil: try graph.transferEffect(source, into: textures.destination, context: frame.context)
         case let warp?:
-            let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(coverage, over: textures.destination, context: frame.context, session: textures.session, into: &graph) }
+            let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(textures.mask, over: textures.destination, context: frame.context, session: textures.session, into: &graph) }
             let varying = warp.share.record(at: frame.context.time)
             let placed = shader_effect_frame(frame.context, in: source.pixelFormat, size: 0)
             let applies = varying.least != 1 && varying.coverage.kind != .constant
-            let modulation = try varying.picture(image, session: textures.session, into: &graph)
+            let modulation = try varying.picture(textures.picture, session: textures.session, into: &graph)
             let field: (any MTLTexture)? =
                 switch (applies, mask) {
                 case (false, nil): nil

@@ -9,7 +9,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum field_lane : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_lane : uint32_t {
     field_lane_x,
     field_lane_y,
     field_lane_z,

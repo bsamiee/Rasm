@@ -25,7 +25,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const uint2 position = grid_position();
     const float texel = scan.texel_size;
     const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
-    const uint field = pcg(uint3(scan.seed, 0U, 0U)).x;
+    const uint field = branch(scan.seed, 0U);
 
     const float from_spine = point.x - scan.spine;
     const float reach = metal::abs(from_spine) / scan.gutter_reach;
@@ -94,7 +94,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const float texel = copier.texel_size;
     const float2 page = float2(texture_extent(output)) * texel;
     const float2 point = pixel_offset(position, float2(texture_extent(output))) * texel;
-    const uint field = pcg(uint3(copier.seed, 0U, 0U)).x;
+    const uint field = branch(copier.seed, 0U);
     const float2 source = rotation(-copier.skew) * (point - float2(copier.shift)) / copier.enlargement;
     const auto darkness = [&](const float2 step, const float level) {
         const float4 seen = original.sample(smooth, (source + step) / page + 0.5F, metal::level(level));

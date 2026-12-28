@@ -10,7 +10,7 @@ enum { chart_patch_taps = 64 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Reduction : uint32_t { reduction_mean, reduction_minimum, reduction_maximum } Reduction;
+typedef enum __attribute__((enum_extensibility(closed))) Reduction : uint32_t { reduction_mean, reduction_minimum, reduction_maximum } Reduction;
 
 typedef struct Luminance_samples {
     packed_float3 weights;

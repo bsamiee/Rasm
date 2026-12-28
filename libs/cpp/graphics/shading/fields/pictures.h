@@ -14,7 +14,7 @@
 
 // --- [SLOTS]
 
-typedef enum field_picture_content : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_picture_content : uint32_t {
     field_picture_content_data MEANING("Numbers, taken as they are stored"),
     field_picture_content_color MEANING("Color, taken into linear Rec.709")
 } field_picture_content;
@@ -33,7 +33,7 @@ typedef struct SLOT(picture) field_picture_slot {
 
 // --- [PICTURES]
 
-typedef enum field_sampling : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) field_sampling : uint32_t {
     field_sampling_smooth MEANING("Curve over four texels each way whose slope runs on, for relief and masks"),
     field_sampling_linear,
     field_sampling_nearest MEANING("The texel a point lies in, for pieces, regions and other numbers that never mix"),
