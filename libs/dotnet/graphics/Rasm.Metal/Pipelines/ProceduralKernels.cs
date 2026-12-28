@@ -80,27 +80,7 @@ internal static class ProceduralKernels {
                     source = source, frame = noise.Frame, seed = noise.Seed.Parameters(), fourth_coordinate = noise.FourthCoordinate,
                 }))),
             ProceduralField.STMap => Fault.Of(ImagingReason.Unsupported, nameof(ProceduralField.STMap)),
-            ProceduralField.DensityLayer layer =>
-                from noise in layer.Source.Parameters(layer.Time)
-                from bend in layer.Warp is 0f ? default(metal_noise_source_parameters) : (layer.Source with { Basis = layer.WarpBasis }).Parameters(layer.Time)
-                let vortex = layer.Vortex.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) })
-                select (Work)new Work.Kernel(KernelRecord.Of(bind => new imaging_density_picture {
-                    paint = new imaging_density_transfer {
-                        colors = bind(ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer)),
-                        glow = layer.Glow.Map(ramp => bind(ColorKernels.Table(ramp.Samples.AsSpan(), layer.Encoding.Transfer))).IfNone(default(metal_table_texture)),
-                        extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, toward = new Vector3(layer.Lighting, 0f), shadow = layer.Shadow,
-                        lit = layer.Lit, risen = layer.Risen, level = layer.Level,
-                    },
-                    cover = new metal_varying_parameters { value = 1f, least = 1f },
-                    matter = new imaging_noise_density {
-                        noise = noise, bend = bend, seed = layer.Seed.Parameters(), bend_reach = layer.Warp,
-                        vortex_radius = vortex.Radius, vortex_twist = (float)vortex.Twist.Revolutions, vortex_tunnel = vortex.Tunnel, vortex_turns = vortex.Turns(layer.Time),
-                        vortex_arms = (uint)vortex.Arms,
-                        envelope = layer.Envelope.Map(static envelope => new Vector3(Vector2.One / new Vector2(envelope.Width, envelope.Height), 0f)).IfNone(Vector3.Zero),
-                        contrast = layer.Contrast, bank = layer.Bank,
-                    },
-                    frame = layer.Frame,
-                }).Called(ShaderFunction.ImagingDensity)),
+            ProceduralField.DensityLayer layer => Formed(layer, generated.Extent),
             ProceduralField.Flame { Shape: var shape } flame => Dispatch(
                 bind => new Flame {
                     glow = bind(ColorKernels.Table(flame.Glow.Samples.AsSpan(), flame.Encoding.Transfer)), frame = flame.Frame, seed = flame.Seed.Parameters(),
@@ -122,13 +102,7 @@ internal static class ProceduralKernels {
                 falloff = field.Falloff, grain = field.Grain,
                 hue = field.Hue, seed = field.Seed.Parameters(),
             }, [field.Points]),
-            ProceduralField.Grid { Settings: var grid } layer => Dispatch(new Grid_layer {
-                frame = layer.Frame, seed = layer.Seed.Parameters(), band = layer.Band,
-                pattern = grid.Pattern.Map(lines: Grid_pattern_code.lines, checker: Grid_pattern_code.checker, brick: Grid_pattern_code.brick,
-                    dots: Grid_pattern_code.dots, hexagon: Grid_pattern_code.hexagon, triangle: Grid_pattern_code.triangle),
-                row_height = grid.Cell, brick_width = grid.Cell * (float)grid.Aspect, offset = grid.Offset, offset_frequency = grid.OffsetPeriod,
-                squash = (float)grid.Squash, squash_frequency = grid.SquashPeriod, mortar_size = grid.LineWidth.Share, color_spread = (float)grid.ColorSpread,
-            }, [ColorKernels.Table(layer.Encoding, grid.LineColor, grid.CellColor, grid.AlternateColor)]),
+            ProceduralField.Grid layer => Ruled(layer, generated.Extent),
             ProceduralField.ShapeLayer shape => Dispatch(shape.Style.Parameters(shape.Frame, shape.Seed, shape.Band),
                 [shape.Distances, ColorKernels.Table(shape.Encoding, shape.Style.Outline.Cons(shape.Style.Fill.ToSeq()))]),
             ProceduralField.Bolt bolt => Bolts.Encode(bolt, generated.Extent),
@@ -142,6 +116,55 @@ internal static class ProceduralKernels {
             seed = normals.Seed.Parameters(),
             has_lines = normals.Lines.IsSome.Flag, lines = normals.Lines.IfNone(0),
         });
+
+    private static Work Formed(ProceduralField.DensityLayer layer, PixelExtent extent) {
+        VortexField vortex = layer.Vortex.IfNone(static () => VortexField.Default with { Radius = ShortSideLength.Create(0f) });
+        imaging_density_picture picture = new() {
+            paint = new imaging_density_transfer {
+                extinction = new Vector3(layer.Extinction.IfNone(-1f)), absorbed = 1f, toward = new Vector3(layer.Lighting, 0f), shadow = layer.Shadow,
+                lit = layer.Lit, risen = layer.Risen, level = layer.Level,
+            },
+            cover = 1f,
+            matter = new imaging_noise_density {
+                noise = layer.Source.At(layer.Time, layer.Seed), bend = layer.Bend.At(layer.Time, layer.Seed), bend_reach = layer.Warp,
+                vortex_radius = vortex.Radius, vortex_twist = (float)vortex.Twist.Revolutions, vortex_tunnel = vortex.Tunnel, vortex_turns = vortex.Turns(layer.Time),
+                vortex_arms = (uint)vortex.Arms,
+                envelope = layer.Envelope.Map(static envelope => new Vector3(Vector2.One / new Vector2(envelope.Width, envelope.Height), 0f)).IfNone(Vector3.Zero),
+                contrast = layer.Contrast, bank = layer.Bank,
+            },
+            frame = layer.Frame,
+        };
+        return Work.Draw((
+            Picture: picture, Colors: ColorKernels.Table(layer.Colors.Samples.AsSpan(), layer.Encoding.Transfer),
+            Glow: layer.Glow.Map(ramp => ColorKernels.Table(ramp.Samples.AsSpan(), layer.Encoding.Transfer))), extent, static (scope, held, shown) =>
+                scope.Record(nameof(Planners.imaging_density_plan), _ => new imaging_density { picture = held.Picture }, (imaging_density_role.shown, shown),
+                    [(imaging_density_role.colors, held.Colors), (imaging_density_role.glow, held.Glow)]));
+    }
+
+    private static unsafe Work Ruled(ProceduralField.Grid layer, PixelExtent extent) {
+        Grid grid = layer.Settings;
+        float cell = grid.Cell;
+        imaging_courses laid = grid.Pattern.Map(
+            lines: new imaging_courses(), checker: new imaging_courses { alternating = 1u }, brick: new imaging_courses(), dots: new imaging_courses { dotted = 1u },
+            hexagon: new imaging_courses { cell = imaging_courses_cell.hexagon }, triangle: new imaging_courses { cell = imaging_courses_cell.triangle }) with {
+            width = (float)grid.Aspect,
+            offset = grid.Offset,
+            offset_every = uint.CreateSaturating(grid.OffsetPeriod),
+            squash = (float)grid.Squash,
+            squash_every = uint.CreateSaturating(grid.SquashPeriod),
+        };
+        bool open = grid.Pattern == GridPattern.Lines || grid.Pattern == GridPattern.Dots;
+        imaging_ornament_picture picture = new() {
+            frame = layer.Frame * Matrix3x2.CreateScale(1f / cell),
+            strap = new shading_ornament_strap { width = (1u + laid.dotted) * grid.LineWidth.Share / cell, crown = 1f, seed = layer.Seed.Hashed },
+            kinds = laid.alternating, spread = open || laid.alternating is 1u ? 0f : (float)grid.ColorSpread, edge = layer.Band / cell,
+        };
+        Seq<Vector4> inks = Seq(grid.LineColor, grid.CellColor, grid.AlternateColor).Map(layer.Encoding.Gamut.Linear);
+        return Work.Draw((Picture: picture, Laid: laid, Colors: ColorKernels.Table((open ? [inks[0], Vector4.Zero, Vector4.Zero] : inks).AsSpan(), layer.Encoding.Transfer)), extent,
+            static (scope, held, shown) => scope.Record(nameof(Planners.imaging_ornament_plan),
+                pins => new imaging_ornament { picture = held.Picture, courses = pins.Of<imaging_courses>(new[] { held.Laid }) }, (imaging_ornament_role.shown, shown),
+                [(imaging_ornament_role.colors, held.Colors)]));
+    }
 
     private static Work.Kernel Striped(ProceduralField.Stripes stripes) {
         (double sine, double cosine) = double.SinCos(stripes.Bend.Radians);

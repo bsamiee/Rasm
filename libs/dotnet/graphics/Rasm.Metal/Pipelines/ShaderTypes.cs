@@ -28,7 +28,7 @@ internal enum ShaderFunction {
     ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
     EffectPrismPicture, EffectPopulationLayer, EffectPopulationLayerVaried, EffectStarField, EffectStarFieldVaried, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
     EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingColorMoves,
-    ImagingCubicUpsample, ImagingDeband, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,
+    ImagingCubicUpsample, ImagingDeband, ImagingDefectsFound, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte,
     ImagingExtremum, ImagingExtremumRuns, ImagingFilmDamage, ImagingFilmExposure, ImagingFilmGate,
     ImagingFlickerRemoved, ImagingFringesRemoved,
     ImagingGamutFit, ImagingLightLeak, ImagingNoiseDeviations,
