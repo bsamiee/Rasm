@@ -20,12 +20,7 @@ struct Front {
         return float4(2.0F * value.x - 1.0F, value.yzw);
     }
 
-    auto flux(const int2 side) const -> float2 {
-        const float here = read(int2(0)).x;
-        const float x = read(int2(side.x, 0)).x;
-        const float y = read(int2(0, side.y)).x;
-        const float corner = read(side).x;
-        const float2 slope = float2(side) * float2(x + corner - here - y, y + corner - here - x) / (2.0F * pitch);
+    auto flux(const float2 slope) const -> float2 {
         const float angle = 6.0F * (metal::precise::atan2(slope.y, slope.x) - rotation);
         const float energy = 1.0F + anisotropy * metal::cos(angle);
         const float change = -6.0F * anisotropy * metal::sin(angle);
@@ -41,8 +36,11 @@ struct Front {
         const float2 south = read(int2(0, -1)).xy;
         const float2 north = read(int2(0, 1)).xy;
         const float3 corners = fold(Steps<4U>(), float3(0.0F), [&](const uint index, const float3 sum) {
-            const int2 side = 2 * int2(index & 1U, index >> 1U) - 1;
-            return sum + float3(read(side).xy, metal::dot(float2(side), flux(side)));
+            const int2 side = 2 * int2(uint2(index & 1U, index >> 1U)) - 1;
+            const float2 corner = read(side).xy;
+            const float difference = (side.x > 0 ? east.x : west.x) - (side.y > 0 ? north.x : south.x);
+            const float2 slope = float2(side) * (corner.x - center.x + float2(difference, -difference)) / (2.0F * pitch);
+            return sum + float3(corner, metal::dot(float2(side), flux(slope)));
         });
         const float2 laplace = (4.0F * (north + south + east + west) + corners.xy - 20.0F * center) / (6.0F * pitch * pitch);
         const float angle = metal::precise::atan2(north.x - south.x, east.x - west.x) - rotation;
@@ -58,7 +56,7 @@ struct Front {
     auto reached() const -> float {
         const float distance = fold(Steps<8U>(), INFINITY, [&](const uint side, const float least) {
             const uint corner = side < 4U ? side : side + 1U;
-            const int2 offset = int2(corner % 3U, corner / 3U) - 1;
+            const int2 offset = int2(uint2(corner % 3U, corner / 3U)) - 1;
             const float before = read(offset).w;
             return before >= 0.0F ? metal::min(least, before + metal::length(float2(offset) * grid.spacing.xy)) : least;
         });
@@ -108,7 +106,7 @@ struct Front {
     const float dt = open ? growth.step.interval * ice.pace : 0.0F;
     const float solid = open ? metal::saturate(here.x + (saturation > 0.0F ? dt * rate.x : 0.0F)) : 0.0F;
     const float aspect = metal::max(1.0F, kinetics.y / metal::max(kinetics.x, FLT_EPSILON));
-    const float basal = metal::min(1.0F, 0.02F * kinetics.y * aspect) * metal::max(here.y, 0.0F) * here.x;
+    const float basal = saturation > 0.0F ? metal::min(1.0F, 0.02F * kinetics.y * aspect) * metal::max(here.y, 0.0F) * here.x : 0.0F;
     const float left = here.y + dt * (rate.y - basal) - (solid - here.x);
     const float supplied = metal::mix(ice.drive * feed, left, metal::exp(-ice.supply * growth.step.interval));
     const bool border = metal::any((at.xy == 0U || at.xy + 1U == uint2(grid.cells.xy)) && !grid.joined.xy);

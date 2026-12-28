@@ -54,11 +54,11 @@ auto barriers(float temperature) -> packed_float2 {
 auto planned(const simulation_crystal_step& frame, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     constexpr auto stable = 0.8 * 0.8 * 0.8 / (4.0 * 3.0);
     const auto cells = std::to_array(frame.cells);
-    const auto steps = std::max(1.0, std::ceil(double{frame.interval} * frame.parameters.pace / stable));
+    const auto pace = double{frame.parameters.pace};
     return scheduling::every(bounded(frame.domain, cells),
         scheduling::within_limits(frame),
         scheduling::within("cells", cells[2], 1U, 1U, 3U),
-        scheduling::within("interval", frame.interval, 0.0, frame.parameters.pace > 0.0F ? 4096.0 * stable / frame.parameters.pace : scheduling::greatest_finite))
+        scheduling::within("interval", frame.interval, 0.0, pace > 0.0 ? 4096.0 * stable / pace : scheduling::greatest_finite))
         .transform([&] {
             Plan plan{request, simulation_crystal_role_state};
             const auto read = [&](simulation_crystal_role role) { return plan.supplied(role, grid_of(scheduling_format_any, cells)); };
@@ -80,7 +80,7 @@ auto planned(const simulation_crystal_step& frame, const scheduling_request& req
                 return first;
             };
             const auto start = state.previous != Resource::none && height.previous != Resource::none ? Front{state.previous, height.previous} : begin();
-            const auto count = static_cast<std::uint32_t>(steps);
+            const auto count = static_cast<std::uint32_t>(std::max(1.0, std::ceil(double{frame.interval} * pace / stable)));
             const auto faces = barriers(frame.parameters.temperature);
             const std::array drafts{blank(), blank()};
             const auto at = [&](std::uint32_t index) { return index == 0U ? start : index == count ? Front{state.next, height.next} : drafts[index % drafts.size()]; };
