@@ -92,10 +92,12 @@ def install_surface(
 def sheet_mesh(
     maps: MaterialMaps, points: NDArray[numpy.float64], normals: Plane, quads: NDArray[numpy.int32], chart: Plane, namespace: str, /, *, meters_per_unit: float = 1.0, scope: ExitStack | None = None
 ) -> Outcome[bpy.types.Mesh | None]:
-    """Close a suspended sheet around its outline and openings, returning None where no quad is covered.
+    """Close a suspended sheet around its outline and openings.
 
-    Supply a row-major grid with UVs at each vertex. Each quad starts at the upper left and runs down first.
-    Face heights follow the normals from the undisplaced grid.
+    The grid runs across then down. Each quad starts at the upper left and runs down first.
+
+    Returns:
+        A mesh displaced along the grid normals, or None where no quad is covered.
     """
     cover = maps.sampled("sheet_coverage")
     if cover is None or cover.max() < 0.5:
