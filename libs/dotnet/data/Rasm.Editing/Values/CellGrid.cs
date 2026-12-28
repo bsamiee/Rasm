@@ -147,7 +147,7 @@ public sealed record CellGrid<T>(int Columns, ImmutableArray<T> Cells) where T :
 
     public CellGrid<T> Part(CellSpan span) {
         CellSpan part = span.Within(Whole);
-        return Arranged(part.Columns, part.Rows, at => Cells[Index(part.First + at)]);
+        return Cells.IsEmpty ? this : Arranged(part.Columns, part.Rows, at => Cells[Index(part.First + at)]);
     }
 
     public CellGrid<T> Placed(CellGrid<T> part, CellPlace first)
