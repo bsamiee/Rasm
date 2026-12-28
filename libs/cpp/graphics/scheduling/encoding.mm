@@ -275,10 +275,6 @@ auto unit_count(std::size_t length) -> std::size_t { return length / transfer_un
 
 }
 
-auto kernels_of(std::span<const std::reference_wrapper<const Pass>> passes) -> std::vector<Kernel> {
-    return passes | std::views::transform([](const Pass& pass) static { return pass.kernel; }) | std::ranges::to<std::vector>();
-}
-
 auto transfer_of(const Fill& fill) -> std::expected<Transfer, Failure> {
     const auto length = bytes_of(fill.range);
     return Transfer{.work = fill, .touched = {{.resource = fill.range.buffer, .written = true}}, .bytes = length, .units = unit_count(length)};
@@ -333,6 +329,14 @@ auto need_of(const Pipelines& pipelines, const Pass& pass) -> std::expected<Need
     return pipelines.known(pass.kernel).transform(compiled).value_or(std::expected<Need, Failure>{Need{.unmeasured = true}});
 }
 
+auto need_of(const Pipelines& pipelines, const Drawing& drawing) -> std::expected<Need, Failure> {
+    return valid_drawing(drawing).transform([&] {
+        const auto cost = cost_of(pipelines, drawing);
+        const auto seconds = cost.known() ? cost.estimate(work_of(drawing, extent_of(drawing))) : 0.0;
+        return Need{.accesses = storages(accesses_of(drawing)), .seconds = seconds, .indivisible = seconds, .unmeasured = !cost.known()};
+    });
+}
+
 auto need_of(const Transfer& transfer, const Cost& cost) -> Need {
     const auto work = static_cast<double>(transfer.bytes);
     const auto parts = static_cast<double>(std::max(transfer.units, 1UZ));
@@ -351,7 +355,8 @@ auto need_of(const Pipelines& pipelines, const Cost& transfers, const Step& step
             return command.bytes > 0U ? timed : lent(command.touched);
         },
         [&](const Framework& framework) { return lent(framework.touched); },
-        [](const Mapping&) static { return Need{}; }
+        [](const Mapping&) static { return Need{}; },
+        [&](const Drawing& drawing) { return need_of(pipelines, drawing); }
     });
 }
 
@@ -404,7 +409,8 @@ auto expected_seconds(const Pipelines& pipelines, const std::shared_ptr<Timing>&
         [&](const Copy& copy) { return transfer_of(copy).transform(moved).value_or(0.0); },
         [&](const Command& command) { return priced(transfers->read(), static_cast<double>(command.bytes)); },
         [](const Framework&) static { return unmeasured_seconds; },
-        [](const Mapping&) static { return unmeasured_seconds; }
+        [](const Mapping&) static { return unmeasured_seconds; },
+        [&](const Drawing& drawing) { return valid_drawing(drawing).transform([&] { return priced(cost_of(pipelines, drawing), work_of(drawing, extent_of(drawing))); }).value_or(0.0); }
     });
 }
 
@@ -415,8 +421,7 @@ auto demand(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers
 }
 
 auto demand(Pipelines& pipelines, std::span<const Pass> passes) -> std::expected<Demand, Failure> {
-    const auto wanted = passes_of(passes);
-    return pipelines.prepare(kernels_of(wanted)).and_then([&] { return summed(wanted, [&](const Pass& pass) { return need_of(pipelines, pass); }); });
+    return pipelines.prepare(kernels_of(passes)).and_then([&] { return summed(passes_of(passes), [&](const Pass& pass) { return need_of(pipelines, pass); }); });
 }
 
 auto load(Pipelines& pipelines, std::span<const Pass> passes, scheduling_pace pace) -> double {
@@ -455,7 +460,7 @@ auto bind_arguments(const Pass& pass, const Pipeline& pipeline, simd_ulong3 orig
 
 }
 
-auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const Pass>> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained)
+auto record(const Pipelines& pipelines, std::span<const std::reference_wrapper<const Pass>> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained)
     -> std::expected<Workloads, Failure> {
     Workloads workloads{};
     History history{};
@@ -507,7 +512,6 @@ auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const P
     };
     const auto countable = [](const Pass& pass) static { return !pass.counted || pass.counted->groups; };
     return valid({{.holds = std::ranges::all_of(passes, countable), .reason = "a Metal 3 encoder reads a count of groups from a buffer, never one of threads"}})
-        .and_then([&] { return pipelines.ready(kernels_of(passes)); })
         .and_then([&] {
             return data::outcomes::each(std::views::enumerate(passes), [&](const auto& entry) {
                 const auto& [step, held] = entry;
@@ -520,7 +524,7 @@ auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const P
 }
 
 auto encoded(Pipelines& pipelines, std::span<const Pass> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained) -> std::expected<void, Failure> {
-    return record(pipelines, passes_of(passes), encoder, retained).transform([](const Workloads&) static {});
+    return pipelines.ready(kernels_of(passes)).and_then([&] { return record(pipelines, passes_of(passes), encoder, retained); }).transform([](const Workloads&) static {});
 }
 
 // --- [COMMAND_SLOTS]
@@ -532,11 +536,13 @@ auto Command_slot::open(id<MTLDevice> device) -> std::expected<std::unique_ptr<C
     slots.initializeBindings = YES;
     NSError* error = nil;
     const id<MTLResidencySet> resident = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&error];
-    const id<MTL4ArgumentTable> table = [device newArgumentTableWithDescriptor:slots error:&error];
     const id<MTLBuffer> constants = [device newBufferWithLength:constant_bytes options:MTLResourceStorageModeShared];
-    const bool whole = resident != nil && table != nil && constants != nil;
-    return whole ? std::expected<std::unique_ptr<Command_slot>, Failure>{std::make_unique<Command_slot>(Command_slot{.resident = resident, .table = table, .constants = constants})}
-                 : failure(error, "command memory ran out", Cause::out_of_memory);
+    const auto opened = [&](std::size_t) { return required<id<MTL4ArgumentTable>>([device newArgumentTableWithDescriptor:slots error:&error], error, "command memory ran out", Cause::out_of_memory); };
+    return (resident != nil && constants != nil ? std::expected<void, Failure>{} : failure(error, "command memory ran out", Cause::out_of_memory))
+        .and_then([&] { return data::outcomes::traverse(std::views::indices(std::tuple_size_v<decltype(stages)> + 1U), opened); })
+        .transform([&](const std::vector<id<MTL4ArgumentTable>>& tables) {
+            return std::make_unique<Command_slot>(Command_slot{.resident = resident, .table = tables.back(), .stages = {tables[0], tables[1], tables[2]}, .constants = constants});
+        });
 }
 
 auto Command_slot::retain(id<MTLAllocation> allocation) -> void {
@@ -557,6 +563,7 @@ auto Command_slot::retire() -> void {
     [resident commit];
     [resources removeAllObjects];
     encodings.clear();
+    drawn.clear();
     history = {};
     backing = nil;
     queue = nil;
@@ -639,17 +646,8 @@ auto Command_slot::dispatch(const Pass& pass, const Pipeline& pipeline, std::spa
         });
 }
 
-auto Command_slot::leave(const Framework& framework, std::span<const Storage> accesses) -> std::expected<void, Failure> {
-    const auto fence = filled(framework.fence);
-    order(accesses);
-    [encoder barrierAfterStages:MTLStageAll beforeQueueStages:MTLStageAll visibilityOptions:every_write];
-    std::ranges::for_each(fence, [&](id<MTLFence> held) { [encoder updateFence:held afterEncoderStages:MTLStageAll]; });
-    [std::exchange(encoder, nil) endEncoding];
-    encodings.emplace_back(std::bind_front(framework.encode, commands))();
-    encoder = [commands computeCommandEncoder];
-    std::ranges::for_each(fence, [&](id<MTLFence> held) { [encoder waitForFence:held beforeEncoderStages:MTLStageAll]; });
-    [encoder barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageAll visibilityOptions:every_write];
-    return encoder != nil ? std::expected<void, Failure>{} : failure(Cause::out_of_memory, "command memory ran out");
+auto Command_slot::lend(const Framework& framework, std::span<const Storage> accesses) -> std::expected<void, Failure> {
+    return leave(accesses, framework.fence, [&] { encodings.emplace_back(std::bind_front(framework.encode, commands))(); });
 }
 
 }

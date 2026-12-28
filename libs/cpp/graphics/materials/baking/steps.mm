@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "data/outcomes/borrowed.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/schedule.hpp"
 
 using graphics::scheduling::Cause;
@@ -56,7 +57,6 @@ auto Forming_queue::tell(const Progress& progress, double work, double most) con
 }
 
 auto Forming_queue::batch(const Program& program, double piece, const Progress& progress) -> std::expected<void, Failure> {
-    const auto& library = *program.library;
     std::vector<Forming_task> taken{};
     double work{};
     const auto run = [&] {
@@ -70,10 +70,9 @@ auto Forming_queue::batch(const Program& program, double piece, const Progress& 
     };
     const auto take = [&] -> std::expected<void, Failure> { return stopped(data::outcomes::borrowed(progress.cancelled)) ? failure(Cause::cancelled, "the caller stopped the work") : run(); };
     const auto ready = [&] { return !tasks_.empty() && work < piece && !tasks_.front().alone && (taken.empty() || !tasks_.front().waits); };
-    const auto formed = [&] {
-        Schedule schedule{*library.machine, library.queue, pace_, program.backing, {.cancelled = progress.cancelled}};
-        recorder_.send = [&](const Pass& pass) { return schedule.run(pass); };
-        return schedule.finish([&] { return repeated(ready, take); });
+    const auto form = [&](Schedule& schedule) {
+        recorder_.send = [&schedule](const Pass& pass) { return schedule.run(pass); };
+        return repeated(ready, take);
     };
     const auto settle = [&] {
         each_of(taken, &Forming_task::settled);
@@ -87,7 +86,7 @@ auto Forming_queue::batch(const Program& program, double piece, const Progress& 
         owner_.stop();
         tasks_.insert(tasks_.begin(), std::make_move_iterator(again.begin()), std::make_move_iterator(again.end()));
     };
-    auto outcome = formed();
+    auto outcome = program.library->queue->submit(form, {.pace = pace_, .retained = program.backing, .cancelled = progress.cancelled});
     outcome ? settle() : outcome.error().cause == Cause::cancelled ? restore() : owner_.forget();
     return outcome;
 }

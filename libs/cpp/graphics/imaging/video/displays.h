@@ -138,9 +138,9 @@ PRESET Display_primaries display_primaries_p3 = {.red = {0.68F, 0.32F}, .green =
 #pragma clang diagnostic ignored "-Wold-style-cast"
 
 static inline Display_view display_view_shown(Display_view view, const float rate, const double seconds) {
-    const double pictures = (seconds + view.opening) * rate;
+    const double pictures = (seconds + (double)view.opening) * (double)rate;
     const uint32_t whole = pictures < 1.0 ? 0U : pictures < 4294967295.0 ? (uint32_t)pictures : 0xFFFFFFFFU;
-    view.opening = rate > 0.0F ? (float)((pictures - whole) / rate) : view.opening;
+    view.opening = rate > 0.0F ? (float)((pictures - (double)whole) / (double)rate) : view.opening;
     view.refresh += whole;
     return view;
 }

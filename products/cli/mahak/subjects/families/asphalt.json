@@ -2,7 +2,7 @@
     {
         "name": "polyhaven-asphalt-02",
         "title": "Asphalt 02_Poly Haven",
-        "formed": [{ "stage": "material_bed", "base": "cracked_asphalt", "cracks": { "network": { "across": 1.3, "along": 3.0, "share": 0.5, "aperture": 0.012 }, "filling": { "body": { "color": [0.02, 0.02, 0.018] } } }, "fines": { "body": { "color": [0.116, 0.11, 0.098] } } }]
+        "formed": [{ "stage": "material_bed", "base": "cracked_asphalt", "cracks": { "network": { "spacing": 1.3, "length": 3.0, "share": 0.5, "aperture": 0.012 }, "filling": { "body": { "color": [0.02, 0.02, 0.018] } } }, "fines": { "body": { "color": [0.116, 0.11, 0.098] } } }]
     },
     {
         "name": "polyhaven-asphalt-pit-lane",
@@ -18,7 +18,7 @@
             {
                 "stage": "material_bed",
                 "base": "cracked_asphalt",
-                "cracks": { "network": { "attitude": { "strike": 0.0 }, "across": 0.13, "along": 1.8, "share": 0.95, "aperture": 0.02, "aperture_spread": 1.0, "finest": 0.34 }, "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] } } },
+                "cracks": { "network": { "attitude": { "strike": 0.0 }, "spacing": 0.13, "length": 1.8, "share": 0.95, "aperture": 0.02, "aperture_spread": 1.0, "finest": 0.34 }, "filling": { "body": { "color": [0.36, 0.32, 0.28] }, "margin": { "color": [0.3, 0.27, 0.24] } } },
                 "fines": { "body": { "color": [0.105, 0.098, 0.088] } }
             }
         ]

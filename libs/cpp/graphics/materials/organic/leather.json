@@ -8,8 +8,6 @@
         "glove": { "rows": { "pitch": [0.0044, 0.0022], "division": 1.0, "stagger": 0.5 }, "radius": 0.000425, "lip": 9e-5, "thickness": 0.0008 }
     },
     "material_dye": { "cognac": { "color": [0.2, 0.055, 0.014], "depth": 0.9, "absorption": 0.6, "mottling": 0.3, "reach": 0.03, "seed": 2 }, "logwood": { "color": [0.013, 0.013, 0.014], "depth": 2.2, "absorption": 0.3, "mottling": 0.05, "reach": 0.05, "seed": 2 } },
-    "material_film": {
-        "pigment": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.2 }], "thickness": 2.2e-5, "leveling": 0.0001, "cling": 0.35, "unevenness": 0.08, "reach": 0.15, "roughness": 0.45, "ior": 1.5 },
-        "patent": { "thickness": 0.00012, "leveling": 0.006, "cling": 0.5, "unevenness": 0.05, "reach": 0.05, "roughness": 0.05, "ior": 1.5 }
-    }
+    "material_film": { "pigment": { "thickness": 2.2e-5, "leveling": 0.0001, "cling": 0.35, "roughness": 0.45, "ior": 1.5 }, "patent": { "thickness": 0.00012, "leveling": 0.006, "cling": 0.5, "roughness": 0.05, "ior": 1.5 } },
+    "material_pigmentation": { "ivory_black": { "colorants": [{ "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.2 }] } }
 }

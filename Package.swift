@@ -391,8 +391,8 @@ let exported: [(target: Target, suite: Suite?)] = [
 
 let layouts: [Target] = [
     .target(
-        name: "ChartsLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/charts",
-        exclude: ["bins.metal", "flow.metal", "marks.metal", "scaled.metal", "series.metal"], sources: ["bins.cpp", "scaled.cpp"], publicHeadersPath: ".",
+        name: "ChartsLayout", dependencies: ["SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/charts",
+        exclude: ["bins.metal", "flow.metal", "marks.metal", "scaled.metal", "series.metal"], sources: ["bins.cpp", "scaled.cpp", "series.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]), .systemLibrary(name: "Denoising", path: "libs/cpp/graphics/denoising"),
     .systemLibrary(name: "Meshes", path: "libs/cpp/geometry/meshes"),
     .target(
@@ -408,8 +408,8 @@ let layouts: [Target] = [
         exclude: [
             "analysis", "camera/bloom.metal", "camera/defocus.metal", "camera/flares.cpp", "camera/flares.metal", "camera/glare.cpp", "camera/glare.metal", "camera/lens.metal",
             "camera/motion_blur.cpp", "camera/motion_blur.metal", "camera/point_spread.cpp", "camera/point_spread.metal", "camera/sensors.cpp", "camera/sensors.metal", "camera/vignetting.metal",
-            "color", "depth", "film", "masks", "painting", "patterns", "print", "procedural", "relief", "video", "warping/coordinate_maps.metal", "warping/pixel_sort.cpp", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal", "filters/affine_grid.metal", "filters/antialiasing.metal",
-            "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal", "filters/distance_transform.metal", "filters/downsampling.metal",
+            "color", "depth", "film", "masks", "painting", "patterns", "print", "procedural", "relief", "video", "warping/coordinate_maps.metal", "warping/pixel_sort.cpp", "warping/pixel_sort.metal", "warping/resampling.metal", "warping/strokes.metal", "filters/antialiasing.metal",
+            "filters/bilateral_grid.metal", "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal", "filters/distance_transform.metal", "filters/downsampling.metal",
             "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal", "filters/outlines.metal", "filters/repair.metal",
             "filters/restoration.metal", "filters/sharpening.metal", "presentation.metal", "relighting.cpp", "relighting.metal"
         ], sources: ["pixel_format.m", "camera/defocus.cpp", "filters/blur.cpp", "warping/meshes.cpp", "warping/resampling.cpp", "warping/strokes.cpp"], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
@@ -429,7 +429,7 @@ let layouts: [Target] = [
     .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
-        exclude: ["chains.metal", "compositing.metal", "contours.metal", "coverage.metal", "glyphs.metal", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
+        exclude: ["chains.metal", "compositing.metal", "contours.metal", "coverage.metal", "glyphs.metal", "hands.json", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
         sources: ["contours.cpp", "drawings.cpp", "fitting.cpp", "glyphs.cpp", "hands.cpp", "hatching.cpp", "nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .target(

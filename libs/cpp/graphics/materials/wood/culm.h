@@ -49,7 +49,8 @@ typedef struct material_culm_nodes {
     float spacing PARAMETER(parameter_unit_meter, 0.0F, 2.0F, "Distance from one node to the next, 0 for a stalk without") USUAL(0.1F, 0.4F);
     float stray PARAMETER(parameter_unit_one, 0.0F, 0.5F, "Farthest a node stands from an even distance, in distances") USUAL(0.05F, 0.3F);
     float width PARAMETER(parameter_unit_meter, 0.0001F, 0.1F, "Distance from the rim of the fallen sheath up to the ridge above it") USUAL(0.002F, 0.01F);
-    float rise PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height the skin swells at that ridge") USUAL(0.0F, 0.002F);
+    float rise PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height the skin swells at that ridge where no branch grew, near 0 for moso") USUAL(0.0F, 0.002F);
+    float branched_rise PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height it swells above a node that carries a bud or a branch") USUAL(0.0005F, 0.003F);
     float lip PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height the rim stands") USUAL(0.0F, 0.001F);
     float sway PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Distance the strands stray sideways as they cross it") USUAL(0.0005F, 0.004F);
     float dusting PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the skin that wax hides just below the rim");
@@ -107,6 +108,7 @@ typedef struct ROLE(finish, 0.5F) material_lashing {
 
 struct Culm_node {
     Dual<2> swell = 0.0F;
+    Dual<2> ridge MEANING("Meters the skin swells above the rim") = 0.0F;
     Dual<2> rim = 0.0F;
     Dual<2> dust = 0.0F;
     Dual<2> bud = 0.0F;
@@ -159,8 +161,11 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
         const float4 draw = unit_draws(int4(place, 1, 0, 0), stalk);
         const Dual<2> above = along - (number + stray * (2.0F * draw.x - 1.0F)) * pitch;
         const auto dusted = [&] { return shape_coverage(above) * exp(min(above, 0.0F) / dust_reach) * dusting; };
+        const bool branched = draw.y < buds && bud > 0.0F;
+        const Dual<2> swell = mound(above - width, 0.5F * width, pixel);
         const Culm_node ringed{
-            .swell = max(held.swell, mound(above - width, 0.5F * width, pixel)),
+            .swell = max(held.swell, swell),
+            .ridge = max(held.ridge, swell * (branched ? branched_rise : rise)),
             .rim = max(held.rim, mound(above, 0.15F * width, pixel)),
             .dust = dusting * dust_reach > 0.0F ? max(held.dust, dusted()) : held.dust,
             .bud = held.bud,
@@ -173,7 +178,7 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
             const Dual<2> run = shape_coverage(-above, width) * saturate(1.0F - above / pitch) * exp(-squared(beside / (0.4F * radius)));
             return with<&Culm_node::bud, &Culm_node::channel>(ringed, max(held.bud, spear), max(held.channel, run));
         };
-        return draw.y < buds && bud > 0.0F ? budded() : ringed;
+        return branched ? budded() : ringed;
     });
 }
 
@@ -251,7 +256,8 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
     const auto toned = [&](const packed_float3 color) { return reflectance_scaled(float3(color), float3(shade)); };
     const float3 vascular = reflectance_scaled(float3(strand), float3(shade * metal::exp(piece.y)));
     const float3 tissue = metal::mix(metal::mix(toned(ground), toned(lining), lined.value), toned(nodes.color), metal::max(crossing.value * (1.0F - lined.value), sealed.value));
-    const float3 bare = metal::mix(metal::mix(toned(skin), toned(nodes.color), node.swell.value), toned(nodes.scar), metal::max(node.rim.value, node.bud.value));
+    const float ridged = safe_div(node.ridge.value, metal::max(nodes.rise, nodes.branched_rise));
+    const float3 bare = metal::mix(metal::mix(toned(skin), toned(nodes.color), ridged), toned(nodes.scar), metal::max(node.rim.value, node.bud.value));
     const float waxed = node.dust.value * covered.value;
 
     // --- [SURFACE]
@@ -265,13 +271,11 @@ inline auto material_poles::spacings() const -> metal::array<Pattern_steps, 1> {
     const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
         face, float4(lumen_light(vascular, mouth), 1.0F), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
     const auto finished = phase_mixed(face, lumen, pore.share.value);
-    const Dual<2> ridges = node.swell * nodes.rise + node.rim * nodes.lip + node.bud * (0.25F * nodes.bud) - node.channel * (nodes.groove * radius);
+    const Dual<2> ridges = node.ridge + node.rim * nodes.lip + node.bud * (0.25F * nodes.bud) - node.channel * (nodes.groove * radius);
     const Dual<2> relief = ridges * outer + sealed * max(-stem[2], 0.0F) + bundle * (fibers.swelling * (1.0F - share)) - pore.depth;
     const Dual<2> walls = mix(fibers.spread(at, heading, (1.0F - share.value) * (1.0F - covered.value)), Dual<2>(), pore.share);
     const uint kind = sealed.value > 0.5F || (lined.value < 0.5F && node.swell.value > 0.5F) ? material_stalk_node : lined.value > 0.5F ? material_stalk_hollow : material_stalk_internode;
-    const Surface_state cut_open = held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(
-                                           finished, kind, mix(1.0F - solid, 1.0F, pore.share), pore.depth, wood_hardness.x + solid * wood_hardness.y)
-                                       .raised(relief + walls);
+    const Surface_state cut_open = Wood_sample::celled(held.with<&Surface_state::surface, &Surface_state::constituent>(finished, kind), solid, pore).raised(relief + walls);
     const Surface_state grown = cut_open.with<&Surface_state::height>(cut_open.height + fibers.tilted(at, heading, normal) * ((1.0F - pore.share.value) * (1.0F - covered.value)));
 
     // --- [AGE]

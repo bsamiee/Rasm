@@ -55,10 +55,10 @@ struct Plate {
 
 auto lines_over(const Plate& plate, const vector_hatch& hatch) -> std::vector<std::array<simd_double2, 2>> {
     const auto area = plate.outline();
-    const auto size = vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_evenodd, nullptr, 0U, nullptr);
+    const auto size = vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_even_odd, nullptr, 0U, nullptr);
     REQUIRE(size > 0U);
     std::vector<std::max_align_t> storage(size / sizeof(std::max_align_t) + 1U);
-    REQUIRE(vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_evenodd, storage.data(), size, nullptr) == size);
+    REQUIRE(vector_paths_hatch(&hatch, 1U, &area, vector_fill_rule_even_odd, storage.data(), size, nullptr) == size);
     const auto& made = *reinterpret_cast<const vector_paths*>(storage.data());
     const auto needs = vector_paths_outline(made, nullptr, nullptr, nullptr);
     REQUIRE(needs.curve_count == made.verb_count / 2U);

@@ -206,6 +206,12 @@ struct Wipe_field {
         return wipe.cell <= 0.0F ? Piece{.center = point} : wipe.hexagonal != 0U || wipe.jitter <= 0.0F ? regular() : scattered();
     }
 
+    auto named(const Transition_location at) const -> float {
+        constexpr int along = 1 << 12;
+        const int2 cell = piece(at.point()).key.xy & (along - 1);
+        return wipe.cell > 0.0F ? float(cell.y * along + cell.x + 1) : 0.0F;
+    }
+
     auto guided(const float shape, const float2 uv) const -> float {
         const float level = metal::saturate(wipe.influence > 0.0F ? metal::mix(shape, pictures.coverage(wipe.guide, metal::saturate(uv)), wipe.influence) : shape);
         const auto repeated = [&] {

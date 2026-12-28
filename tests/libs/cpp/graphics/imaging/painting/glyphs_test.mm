@@ -44,7 +44,7 @@ auto glyph_page(std::uint32_t count, std::uint32_t areas) -> imaging_glyph_page 
         .shaping = 1.0F,
         .evenness = 0.0F,
         .follow = 0.0F,
-        .cell = {.x = side, .y = side},
+        .cell = {side, side},
         .side = side,
         .count = count,
         .areas = areas,

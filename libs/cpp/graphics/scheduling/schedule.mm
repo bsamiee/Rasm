@@ -106,11 +106,11 @@ auto Schedule::report(double share) -> void {
 auto Schedule::perform(std::ranges::random_access_range auto steps, Portion portion) -> std::expected<void, Failure> {
     return record([&] {
         auto& pipelines = machine_.pipelines();
-        const auto passes = passes_of(steps);
+        const auto kernels = kernels_of(steps);
         landed_ = std::fmax(landed_, portion.first);
         until_ = portion.last;
-        const bool known = std::ranges::all_of(passes, [&](const Pass& pass) { return pipelines.known(pass.kernel).has_value(); });
-        const auto ready = [&] { return pipelines.ready(kernels_of(passes), data::outcomes::borrowed(timeline_.cancelled)); };
+        const bool known = std::ranges::all_of(kernels, [&](const Kernel& kernel) { return pipelines.known(kernel).has_value(); });
+        const auto ready = [&] { return pipelines.ready(kernels, data::outcomes::borrowed(timeline_.cancelled)); };
         return (known ? std::expected<void, Failure>{} : submit()).and_then(ready).and_then([&] {
             const auto measured = timeline_.share == nullptr
                                       ? std::vector<double>{}
@@ -137,7 +137,7 @@ auto Schedule::encode(const Step& step) -> std::expected<void, Failure> {
     return step.visit<std::expected<void, Failure>>(data::outcomes::Overloaded{
         [&](const Fill& fill) { return transfer_of(fill).and_then(moved); },
         [&](const Copy& copy) { return transfer_of(copy).and_then(moved); },
-        [&](const data::outcomes::One_of<Pass, Command, Framework, Mapping> auto& work) { return encode(work); }
+        [&](const data::outcomes::One_of<Pass, Command, Framework, Mapping, Drawing> auto& work) { return encode(work); }
     });
 }
 
@@ -176,11 +176,25 @@ auto Schedule::encode_partition(const Charge& charge, const Pass& pass, const Pi
 
 auto Schedule::attempt(std::span<const Step> steps) -> std::expected<void, Failure> {
     trial_ = true;
-    return record([&] { return data::outcomes::each(passes_of(steps), [&](const Pass& pass) { return attempt(pass); }); });
+    const auto drawings = [&] {
+        return data::outcomes::each(
+            steps | std::views::transform([](const Step& step) static { return drawing_of(step); }) | std::views::join, [&](const Drawing& drawing) { return attempt(drawing); });
+    };
+    return record([&] { return data::outcomes::each(passes_of(steps), [&](const Pass& pass) { return attempt(pass); }).and_then(drawings); });
+}
+
+auto Schedule::grow(const Timing& timing, simd_ulong3 least, simd_ulong3 whole, std::invocable<simd_ulong3> auto run) -> std::expected<void, Failure> {
+    constexpr auto telling_share = 0.125;
+    const auto next = [&](simd_ulong3 part) {
+        return std::invoke(run, part).and_then([&] { return submit(true); }).transform([&] {
+            const bool tells = simd_equal(part, whole) || timing.tried().seconds >= telling_share * static_cast<double>(pace_.command);
+            return tells ? std::nullopt : std::optional{simd_min(whole, part * 2U)};
+        });
+    };
+    return data::outcomes::iterate(simd_min(least, whole), next).transform([](simd_ulong3) static {});
 }
 
 auto Schedule::attempt(const Pass& pass) -> std::expected<void, Failure> {
-    constexpr auto telling_share = 0.125;
     const auto& pipeline = pipeline_of(pass.kernel);
     const auto timing = pipeline.timing(pass.workload);
     const auto grown_from = [&](simd_ulong3 group) {
@@ -188,21 +202,27 @@ auto Schedule::attempt(const Pass& pass) -> std::expected<void, Failure> {
         const auto axes = divisible_axes(pass, pipeline);
         const simd_ulong3 permitted{axes & 1U, (axes >> 1U) & 1U, (axes >> 2U) & 1U};
         const auto touched = charge(accesses_of(pass, pipeline), timing, dispatch_work(pipeline.state(), group, extent, pass.weight));
-        const auto within = [&](simd_ulong3 part) { return simd_min(extent, part * permitted + extent * (1U - permitted)); };
         const auto run_middle = [&](simd_ulong3 part) {
             const simd_ulong3 first = (extent - part) / 2U / group * group;
             const auto dispatched = [&] { return frame_->dispatch(pass, pipeline, touched.accesses, group, grid_dimensions(pass.origin) + first, part); };
-            return encode_within_budget(touched, dispatch_work(pipeline.state(), group, part, pass.weight), dispatched).and_then([&] { return submit(true); });
+            return encode_within_budget(touched, dispatch_work(pipeline.state(), group, part, pass.weight), dispatched);
         };
-        const auto next = [&](simd_ulong3 part) {
-            return run_middle(part).transform([&] {
-                const bool tells = simd_equal(part, extent) || timing->tried().seconds >= telling_share * static_cast<double>(pace_.command);
-                return tells ? std::nullopt : std::optional{within(part * 2U)};
-            });
-        };
-        return data::outcomes::iterate(within(group), next).transform([](simd_ulong3) static {});
+        return grow(*timing, group * permitted + extent * (1U - permitted), extent, run_middle);
     };
     return timing->read().known() ? std::expected<void, Failure>{} : threadgroup_size(pass, pipeline).and_then(grown_from);
+}
+
+auto Schedule::attempt(const Drawing& drawing) -> std::expected<void, Failure> {
+    constexpr simd_ulong3 least{64U, 64U, 1U};
+    const auto& pipelines = machine_.pipelines();
+    const auto grown = [&] {
+        const auto timing = timing_of(pipelines, drawing);
+        const auto extent = extent_of(drawing);
+        const auto touched = charge(accesses_of(drawing), timing, work_of(drawing, extent));
+        const auto run_middle = [&](simd_ulong3 part) { return encode_within_budget(touched, work_of(drawing, part), [&] { return frame_->draw(pipelines, drawing, touched.accesses, part); }); };
+        return timing->read().known() ? std::expected<void, Failure>{} : grow(*timing, least, extent, run_middle);
+    };
+    return valid_drawing(drawing).and_then(grown);
 }
 
 auto Schedule::encode_transfer(const Charge& charge, const Transfer& transfer, NSRange part) -> std::expected<void, Failure> {
@@ -231,7 +251,18 @@ auto Schedule::encode(const Command& command) -> std::expected<void, Failure> {
 
 auto Schedule::encode(const Framework& framework) -> std::expected<void, Failure> {
     const auto touched = charge(framework.touched, {}, 0.0);
-    return encode_in_separate_buffer(touched, [&] { return frame_->leave(framework, touched.accesses); });
+    return encode_in_separate_buffer(touched, [&] { return frame_->lend(framework, touched.accesses); });
+}
+
+auto Schedule::encode(const Drawing& drawing) -> std::expected<void, Failure> {
+    const auto drawn = [&] {
+        const auto& pipelines = machine_.pipelines();
+        const auto extent = extent_of(drawing);
+        const auto work = work_of(drawing, extent);
+        const auto touched = charge(accesses_of(drawing), timing_of(pipelines, drawing), work);
+        return encode_within_budget(touched, work, [&] { return frame_->draw(pipelines, drawing, touched.accesses, extent); });
+    };
+    return valid_drawing(drawing).and_then(drawn);
 }
 
 auto Schedule::encode(const Mapping& mapping) -> std::expected<void, Failure> {

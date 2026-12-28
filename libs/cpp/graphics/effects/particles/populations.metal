@@ -59,10 +59,8 @@ static inline auto thread_place(constant population_emission& emission, const ui
     });
 }
 
-[[kernel]] void population_part(device population_element* const elements [[buffer(0)]],
-    constant population_emission& emission [[buffer(1)]],
-    constant population_draw& draw [[buffer(2)]],
-    const uint index [[thread_position_in_grid]]) {
+[[kernel]] void population_part(device population_element* const elements [[buffer(0)]], constant population_emission& emission [[buffer(1)]], constant population_draw& draw [[buffer(2)]]) {
+    const uint index = grid_index().x;
     const auto crowded = [&] { return population_crowded(emission.population, scattered(elements[index]), emission.clearance, emission.contact, Scatter_frame{transform(emission.within)}); };
     each(Steps<1>(uint(index < metal::min(draw.count, draw.capacity) && crowded())), [&](const uint) { elements[index].share = 0.0F; });
 }

@@ -83,6 +83,7 @@ static_assert(sizeof(MTL4TimestampHeapEntry) == sizeof(std::uint64_t) && sizeof(
 
 struct Lent_buffer {
     NSMutableSet<id<MTLAllocation>>* resources{[NSMutableSet new]};
+    std::vector<Pipeline> drawn{};
     Workloads workloads{};
     std::optional<NSUInteger> span{};
 };
@@ -139,6 +140,10 @@ auto record(Command_slot& slot, Pipelines& pipelines, const std::shared_ptr<Timi
             });
         });
     };
+    const auto drawn = [&](const Drawing& drawing) {
+        const auto extent = extent_of(drawing);
+        return slot.draw(pipelines, drawing, storages(accesses_of(drawing), index), extent).transform([&] { slot.workloads.add(timing_of(pipelines, drawing), work_of(drawing, extent)); });
+    };
     return step.visit<std::expected<void, Failure>>(data::outcomes::Overloaded{
         [&](const Pass& pass) { return nonempty(pass) ? dispatched(pass) : std::expected<void, Failure>{}; },
         [&](const Fill& fill) { return transfer_of(fill).transform(moved); },
@@ -149,20 +154,22 @@ auto record(Command_slot& slot, Pipelines& pipelines, const std::shared_ptr<Timi
             return {};
         },
         [&](const Framework& framework) {
-            return whole ? slot.leave(framework, storages(framework.touched, index)) : refused("work of another framework takes a command buffer, never an open encoder");
+            return whole ? slot.lend(framework, storages(framework.touched, index)) : refused("work of another framework takes a command buffer, never an open encoder");
         },
-        [&](const Mapping&) { return refused("sparse tiles change on the queue, between command buffers"); }
+        [&](const Mapping&) { return refused("sparse tiles change on the queue, between command buffers"); },
+        [&](const Drawing& drawing) { return whole ? drawn(drawing) : refused("a draw takes a command buffer, never an open encoder"); }
     });
 }
 
 // --- [METAL_3]
 
-enum class Kind : std::uint8_t { pass, transfer, lent };
+enum class Kind : std::uint8_t { pass, transfer, drawing, lent };
 
 auto kind_of(const Step& step) -> Kind {
     return step.visit<Kind>(data::outcomes::Overloaded{
         [](const Pass&) static { return Kind::pass; },
         [](const data::outcomes::One_of<Fill, Copy> auto&) static { return Kind::transfer; },
+        [](const Drawing&) static { return Kind::drawing; },
         [](const data::outcomes::One_of<Command, Framework, Mapping> auto&) static { return Kind::lent; }
     });
 }
@@ -183,7 +190,7 @@ auto moved(std::span<const Step> steps, id<MTLBlitCommandEncoder> encoder, NSMut
         return step.visit<std::expected<void, Failure>>(data::outcomes::Overloaded{
             [&](const Fill& fill) { return transfer_of(fill).transform(encode); },
             [&](const Copy& copy) { return transfer_of(copy).transform(encode); },
-            [&](const data::outcomes::One_of<Pass, Command, Framework, Mapping> auto&) { return untouched; }
+            [&](const data::outcomes::One_of<Pass, Command, Framework, Mapping, Drawing> auto&) { return untouched; }
         });
     });
 }
@@ -230,7 +237,7 @@ auto Queue::prepare(std::span<const Step> steps, const Submission& submission) c
         return needed.unmeasured == 0U ? std::expected<Demand, Failure>{needed}
                                        : submit([&](Schedule& schedule) { return schedule.attempt(steps); }, submission).and_then([&] { return demand(steps); });
     };
-    return prepare(kernels_of(passes_of(steps)), data::outcomes::borrowed(submission.cancelled)).and_then([&] { return demand(steps); }).and_then(tried);
+    return prepare(kernels_of(steps), data::outcomes::borrowed(submission.cancelled)).and_then([&] { return demand(steps); }).and_then(tried);
 }
 
 // --- [LENT_COMMANDS] -------------------------------------------------------------------
@@ -299,9 +306,10 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
     const auto earlier = [&](id<MTLCommandBuffer> buffer) {
         const auto lent = std::make_shared<Lent_buffer>();
         lent->span = lending->stopwatch.samples() != nil ? lending->stopwatch.take() : std::nullopt;
-        const auto runs = steps | std::views::chunk_by([](const Step& left, const Step& right) static { return kind_of(left) == kind_of(right); }) | std::views::transform([](auto run) static {
-            return std::span{run};
-        }) | std::ranges::to<std::vector>();
+        const auto runs = steps
+                          | std::views::chunk_by([](const Step& left, const Step& right) static { return kind_of(left) == kind_of(right) && kind_of(left) != Kind::drawing; })
+                          | std::views::transform([](auto run) static { return std::span{run}; })
+                          | std::ranges::to<std::vector>();
         const auto fenced = [&](auto encoder, auto operation) {
             return with_encoder(encoder, "the command buffer opened no encoder", [&](auto open) {
                 const auto fence = filled(lending->fence);
@@ -325,7 +333,23 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
                     return scheduling::record(pipelines, passes_of(run), encoder, lent->resources).transform([&](const Workloads& added) { lent->workloads.append(added); });
                 });
             };
-            return kind_of(run.front()) == Kind::transfer ? transfers() : dispatches();
+            const auto draws = [&](const Drawing& drawing) {
+                MTLRenderPassDescriptor* const descriptor = render_pass(drawing);
+                MTLRenderPassSampleBufferAttachmentDescriptor* const samples = descriptor.sampleBufferAttachments[0];
+                samples.sampleBuffer = start || end ? lending->stopwatch.samples() : nil;
+                samples.startOfVertexSampleIndex = start.value_or(MTLCounterDontSample);
+                samples.endOfVertexSampleIndex = MTLCounterDontSample;
+                samples.startOfFragmentSampleIndex = MTLCounterDontSample;
+                samples.endOfFragmentSampleIndex = end.value_or(MTLCounterDontSample);
+                return with_encoder([buffer renderCommandEncoderWithDescriptor:descriptor], "the command buffer opened no encoder", [&](id<MTLRenderCommandEncoder> encoder) {
+                    return scheduling::record(pipelines, drawing, encoder, lending->fence, lent->resources).transform([&](std::vector<Pipeline> used) {
+                        lent->drawn.append_range(std::move(used));
+                        lent->workloads.add(timing_of(pipelines, drawing), work_of(drawing, extent_of(drawing)));
+                    });
+                });
+            };
+            const auto drawing = drawing_of(run.front());
+            return drawing ? draws(*drawing) : kind_of(run.front()) == Kind::transfer ? transfers() : dispatches();
         };
         const auto recorded = data::outcomes::each(std::views::enumerate(runs), [&](const auto& entry) {
             const auto& [index, run] = entry;
@@ -358,7 +382,7 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
         const bool recordable = std::ranges::none_of(steps, [](const Step& step) static { return kind_of(step) == Kind::lent; });
         return conforms(@protocol(MTL4CommandBuffer))           ? latest(static_cast<id<MTL4CommandBuffer>>(commands), nil)
                : conforms(@protocol(MTL4ComputeCommandEncoder)) ? within(static_cast<id<MTL4ComputeCommandEncoder>>(commands))
-               : conforms(@protocol(MTLCommandBuffer)) ? (recordable ? earlier(static_cast<id<MTLCommandBuffer>>(commands)) : refused("a Metal 3 command buffer takes passes, fills and copies"))
+               : conforms(@protocol(MTLCommandBuffer)) ? (recordable ? earlier(static_cast<id<MTLCommandBuffer>>(commands)) : refused("a Metal 3 command buffer takes passes, draws, fills and copies"))
                : conforms(@protocol(MTLComputeCommandEncoder)) ? (passes ? encoder(static_cast<id<MTLComputeCommandEncoder>>(commands)) : refused("a Metal 3 compute encoder takes passes alone"))
                                                                : failure(Cause::invalid, "commands are a command buffer or a compute encoder");
     };
@@ -369,7 +393,7 @@ auto Queue::encode(std::span<const Step> steps, id<NSObject> commands, schedulin
                            ? std::format("{} passes have no time on this device yet. Prepare them before recording", needed.unmeasured)
                            : std::format("the work is predicted to take {:.1f} ms, longer than one command of {:.1f} ms", needed.seconds * 1.0e3, normalized_pace(pace).command * 1.0e3F);
             };
-            return (needed.fits(pace) ? pipelines.ready(kernels_of(passes_of(steps))) : failure(Cause::unsupported, refused())).and_then(recorded);
+            return (needed.fits(pace) ? pipelines.ready(kernels_of(steps)) : failure(Cause::unsupported, refused())).and_then(recorded);
         });
     });
 }

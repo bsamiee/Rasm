@@ -43,7 +43,7 @@ TEST_CASE("Seed 7 puts its dapples where every host puts them, under the shade o
     constexpr imaging_reference_lighting lighting{
         .tint = {.color = {.x = 1.0F, .y = 0.5F, .z = 0.25F}},
         .level = 0.1F,
-        .gradient = {.x = 0.5F, .y = -0.25F},
+        .gradient = {0.5F, -0.25F},
         .vignette = 0.4F,
         .rim = {.amount = 0.8F, .radius = 0.75F, .falloff = 2.0F, .gel = {.color = {.x = 0.0F, .y = 1.0F, .z = 0.5F}}},
         .blinds = {.slats = 1.5F, .shade = 0.25F},

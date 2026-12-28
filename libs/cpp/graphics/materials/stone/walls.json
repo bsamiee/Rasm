@@ -384,7 +384,7 @@
             "stages": [
                 { "stage": "material_units", "base": "ashlar" },
                 { "stage": "material_granite", "base": "rosa_porrino" },
-                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.016, "wavelength": 0.3 }, "margin": { "blades": [{ "base": "boaster", "lay": { "angle": 1.5708 } }], "width": 0.025, "depth": 0.035, "shoulder": 0.02 } },
+                { "stage": "material_dressing", "base": "split", "depth": 0.0, "breaking": { "amplitude": 0.016, "wavelength": 0.3 }, "margin": { "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }], "width": 0.025, "depth": 0.035, "shoulder": 0.02 } },
                 { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.06, 0.06, 0.06] } } },
                 { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.27, 0.25, 0.22] } }, "joint": { "recess": 0.036, "splay": 0.0, "hollow": 0.0 }, "smear": 0.0 }
             ]

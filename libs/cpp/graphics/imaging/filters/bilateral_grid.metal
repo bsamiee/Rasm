@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "affine_grid.h"
+#include "bilateral_grid.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/primitives.h"
@@ -8,7 +8,7 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void affine_grid(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_bilateral_grid(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d_array<float, metal::access::sample> grid [[texture(2)]],
     constant Affine_grid& parameters [[buffer(0)]]) {
@@ -18,7 +18,7 @@
     const auto graded = [&] {
         const float2 place = shading::sample_position(at) / float2(texture_extent(output));
         const float last = float(grid.get_array_size() / 2U - 1U);
-        const float light = luminance(color, float3(parameters.luminance));
+        const float light = parameters.light(color);
         const float depth = last * metal::saturate(safe_div(light - parameters.range.x, parameters.range.y - parameters.range.x));
         const float lower = metal::floor(depth);
         const auto coefficient = [&](const uint part) {

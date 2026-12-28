@@ -196,7 +196,7 @@ typedef struct material_usage {
     OPERATION(library_open, \
         material_status, \
         (uint64_t interface_digest, \
-            void* _Nullable device MEANING("MTLDevice, null to read and edit designs without compiling them"), \
+            void* _Nullable queue MEANING("MTL4CommandQueue of the caller, whose order and share of the GPU every library on it keeps to. Null to read and edit designs without compiling them"), \
             const material_shaders* shaders, \
             size_t count, \
             const char* _Nullable archives MEANING("Folder of compiled pipelines, null to compile each time"), \

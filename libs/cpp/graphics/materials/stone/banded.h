@@ -113,6 +113,7 @@ typedef struct ROLE(substance, 1.0F) material_banded_stone {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/cellular.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -393,8 +394,8 @@ static inline auto included(const Rock_texture host, const Inclusion_population 
             const Dual<3> inside = body + kind.shell * radius;
             const Dual<3> fracture = kind.opening > 0.0F ? found.local[1] - radius * (1.0F - 2.0F * kind.opening) : Dual<3>(-INFINITY);
             const auto section = [&](const float rim) {
-                const Dual<2> outside = coverage(max(body - rim, fracture).pulled_back(at.pixel));
-                const Dual<2> hollow = kind.shell > 0.0F ? coverage(max(inside + rim, fracture).pulled_back(at.pixel)) : Dual<2>();
+                const Dual<2> outside = shape_coverage(max(body - rim, fracture).pulled_back(at.pixel));
+                const Dual<2> hollow = kind.shell > 0.0F ? shape_coverage(max(inside + rim, fracture).pulled_back(at.pixel)) : Dual<2>();
                 return max(outside - hollow, 0.0F);
             };
             const auto hollowed = [&] {

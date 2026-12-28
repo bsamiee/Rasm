@@ -19,6 +19,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "bronze" },
             { "stage": "material_finish", "base": "cast" },
+            { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
             { "stage": "material_tarnish", "base": "fresh" }
         ]
     },
@@ -29,6 +30,7 @@
         "formed": [
             { "stage": "material_alloy", "base": "bronze" },
             { "stage": "material_finish", "base": "cast_pitted" },
+            { "stage": "material_grain_structure", "base": "cast", "slope": 0.005 },
             { "stage": "material_tarnish", "base": "handled" }
         ]
     },

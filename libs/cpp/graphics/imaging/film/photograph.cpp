@@ -255,8 +255,8 @@ auto roles(std::uint64_t named, std::initializer_list<film_role> among) -> doubl
 }
 
 auto carried(std::string_view place, const Film_wear& wear) -> std::expected<void, scheduling_refusal> {
-    const auto last_point = [](const Film_marks& mark) static { return mark.shape == film_mark_code_path ? double{mark.first_point} + double{mark.points} : 0.0; };
-    const auto points = std::ranges::fold_left(listed(wear.marks, wear.mark_count) | std::views::transform(last_point), 0.0, std::ranges::max);
+    const auto last_point = [](const Film_marks& mark) static { return mark.shape == film_mark_code_path ? std::uint64_t{mark.first_point} + mark.points : std::uint64_t{0U}; };
+    const auto points = std::ranges::fold_left(listed(wear.marks, wear.mark_count) | std::views::transform(last_point), std::uint64_t{0U}, std::ranges::max);
     return within(place, wear.mark_count, 0.0, film_damage_limit_populations).and_then([&] { return within(place, wear.event_count, 0.0, film_damage_limit_events); }).and_then([&] {
         return within(place, points, 0.0, wear.point_count);
     });

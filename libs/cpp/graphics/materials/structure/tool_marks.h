@@ -41,7 +41,6 @@ typedef struct material_cut {
     uint32_t teeth PARAMETER(parameter_unit_one, 0, material_cutter_teeth, "Edges of the cutter, the runout repeating after as many cuts, 0 for cuts that differ at random");
     uint32_t interval PARAMETER(parameter_unit_one, 0, 4096, "Cuts from one score of the proud tooth to the next");
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     auto tip() const -> float { return metal::max(nose * flank, FLT_MIN); }
 
     auto profile(const float side) const -> float { return flank * side * side / (metal::sqrt(side * side + tip() * tip()) + tip()); }
@@ -104,6 +103,7 @@ ROWS(material_tool_marks);
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"

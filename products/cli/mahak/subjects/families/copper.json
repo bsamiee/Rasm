@@ -60,7 +60,8 @@
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "copper" },
-            { "stage": "material_finish", "base": "cast" }
+            { "stage": "material_finish", "base": "cast" },
+            { "stage": "material_tarnish", "base": "fresh" }
         ]
     },
     {

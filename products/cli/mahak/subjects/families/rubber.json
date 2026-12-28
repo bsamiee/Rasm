@@ -43,7 +43,7 @@
             {
                 "stage": "material_granules",
                 "base": "sports_floor",
-                "bed": { "steepness": 0.45, "lines": { "across": 0.017, "along": 0.024, "finest": 0.0018, "aperture": 0.0006 } },
+                "bed": { "steepness": 0.45, "lines": { "spacing": 0.017, "length": 0.024, "finest": 0.0018, "aperture": 0.0006 } },
                 "kinds": [
                     { "color": [0.012, 0.012, 0.014], "share": 0.35 },
                     { "color": [0.034, 0.038, 0.055], "share": 0.2 },

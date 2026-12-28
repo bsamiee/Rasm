@@ -5,63 +5,63 @@
                 { "opening": 0.0095, "passing": 1.0 },
                 { "opening": 0.00635, "passing": 0.62 },
                 { "opening": 0.0032, "passing": 0.22 },
-                { "opening": 0.0016, "passing": 0.08 }
-            ],
-            "finest": 0.0008
+                { "opening": 0.0016, "passing": 0.08 },
+                { "opening": 0.0008, "passing": 0.0 }
+            ]
         },
         "terrazzo_venetian": {
             "sieves": [
                 { "opening": 0.0286, "passing": 1.0 },
                 { "opening": 0.0159, "passing": 0.42 },
                 { "opening": 0.0064, "passing": 0.12 },
-                { "opening": 0.0016, "passing": 0.06 }
-            ],
-            "finest": 0.0008
+                { "opening": 0.0016, "passing": 0.06 },
+                { "opening": 0.0008, "passing": 0.0 }
+            ]
         },
         "concrete": {
             "sieves": [
                 { "opening": 0.019, "passing": 1.0 },
                 { "opening": 0.0095, "passing": 0.72 },
                 { "opening": 0.0024, "passing": 0.42 },
-                { "opening": 0.0012, "passing": 0.24 }
-            ],
-            "finest": 0.0006
+                { "opening": 0.0012, "passing": 0.24 },
+                { "opening": 0.0006, "passing": 0.0 }
+            ]
         },
         "dense_asphalt": {
             "sieves": [
                 { "opening": 0.0125, "passing": 1.0 },
                 { "opening": 0.0063, "passing": 0.68 },
                 { "opening": 0.0024, "passing": 0.42 },
-                { "opening": 0.0012, "passing": 0.24 }
-            ],
-            "finest": 0.0006
+                { "opening": 0.0012, "passing": 0.24 },
+                { "opening": 0.0006, "passing": 0.0 }
+            ]
         },
         "gravel": {
             "sieves": [
                 { "opening": 0.0375, "passing": 1.0 },
                 { "opening": 0.019, "passing": 0.55 },
                 { "opening": 0.0095, "passing": 0.2 },
-                { "opening": 0.0048, "passing": 0.06 }
-            ],
-            "finest": 0.0024
+                { "opening": 0.0048, "passing": 0.06 },
+                { "opening": 0.0024, "passing": 0.0 }
+            ]
         },
         "sand": {
             "sieves": [
                 { "opening": 0.0024, "passing": 1.0 },
                 { "opening": 0.0012, "passing": 0.86 },
                 { "opening": 0.0006, "passing": 0.52 },
-                { "opening": 0.0003, "passing": 0.17 }
-            ],
-            "finest": 0.00015
+                { "opening": 0.0003, "passing": 0.17 },
+                { "opening": 0.00015, "passing": 0.0 }
+            ]
         },
         "trapped_air": {
             "sieves": [
                 { "opening": 0.008, "passing": 1.0 },
                 { "opening": 0.004, "passing": 0.75 },
                 { "opening": 0.002, "passing": 0.45 },
-                { "opening": 0.001, "passing": 0.2 }
-            ],
-            "finest": 0.0005
+                { "opening": 0.001, "passing": 0.2 },
+                { "opening": 0.0005, "passing": 0.0 }
+            ]
         }
     },
     "material_particle_shape": {

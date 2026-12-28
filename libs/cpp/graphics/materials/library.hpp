@@ -23,6 +23,7 @@
 #include "design.hpp"
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/scheduling/outcome.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "materials.h"
 #include "program.h"
@@ -37,16 +38,15 @@
 namespace graphics::materials {
 
 struct Library : std::enable_shared_from_this<Library> {
-    Library(std::shared_ptr<const Catalog> listed, std::unique_ptr<scheduling::Machine> owner, id<MTL4CommandQueue> commands)
-        : catalog{std::move(listed)}, machine{std::move(owner)}, queue{commands}, state_size{stride("material_placed", 4U)}, share_size{stride("material_varied", 6U)} {}
+    Library(std::shared_ptr<const Catalog> listed, std::shared_ptr<const scheduling::Queue> opened)
+        : catalog{std::move(listed)}, queue{std::move(opened)}, state_size{stride("material_placed", 4U)}, share_size{stride("material_varied", 6U)} {}
 
     std::shared_ptr<const Catalog> catalog;
-    std::unique_ptr<scheduling::Machine> machine;
-    id<MTL4CommandQueue> queue;
+    std::shared_ptr<const scheduling::Queue> queue;
     std::size_t state_size;
     std::size_t share_size;
 
-    auto device() const -> id<MTLDevice> { return machine->device(); }
+    auto device() const -> id<MTLDevice> { return queue->device(); }
 
     auto longest_side() const -> std::uint32_t;
 
@@ -55,13 +55,6 @@ struct Library : std::enable_shared_from_this<Library> {
     auto rows(id<MTLTexture> _Nullable texture, std::uint64_t mask, MTLTextureUsage usage) const -> bool;
 
     auto stride(const std::string& kernel, NSUInteger slot) const -> std::size_t;
-};
-
-struct Baked_rows {
-    material_texel texel;
-    std::uint64_t row_mask;
-    id<MTLTexture> _Nullable rows;
-    packed_float2 extent;
 };
 
 }
@@ -77,7 +70,7 @@ namespace graphics::materials {
 
 // --- [LIBRARIES]
 
-auto opened(id<MTLDevice> _Nullable device, std::span<const material_shaders> sources, const std::string& archives, std::uint64_t digest)
+auto opened(id<MTL4CommandQueue> _Nullable queue, std::span<const material_shaders> sources, const std::string& archives, std::uint64_t digest)
     -> std::expected<std::unique_ptr<material_library>, scheduling::Failure>;
 
 auto on_device(const material_library& library [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Library>, scheduling::Failure>;
@@ -178,9 +171,6 @@ auto library_of(const material_program& program [[clang::lifetimebound]]) -> con
 
 auto compile_program(const Library& library, Built made, id _Nullable backing = nil)
     -> std::expected<std::unique_ptr<material_program, std::constant_wrapper<material_program_destroy>>, scheduling::Failure>;
-
-auto rasterized(const material_program& program, const material_domain& domain, const material_environment& environment, scheduling_pace pace, std::uint64_t wanted)
-    -> std::expected<Baked_rows, graphics::scheduling::Failure>;
 
 }
 

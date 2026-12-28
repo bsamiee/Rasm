@@ -1,0 +1,44 @@
+{
+    "chains": {
+        "water_gilding": {
+            "synonyms": ["burnished gilding"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_paint", "coats": [{ "name": "bole", "base": "red_bole" }] },
+                { "stage": "material_metal_leaf", "base": "burnished_gold" }
+            ]
+        },
+        "oil_gilding": {
+            "synonyms": ["mordant gilding"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_paint", "coats": [{ "name": "size", "base": "oil_size" }] },
+                { "stage": "material_metal_leaf", "base": "matte_gold" }
+            ]
+        },
+        "antique_gilding": {
+            "synonyms": ["rubbed gilding"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_paint", "coats": [{ "name": "bole", "base": "red_bole" }] },
+                { "stage": "material_metal_leaf", "base": "rubbed_gold" }
+            ]
+        },
+        "silver_gilding": {
+            "synonyms": ["silver leaf"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_paint", "coats": [{ "name": "bole", "base": "black_bole" }] },
+                { "stage": "material_metal_leaf", "base": "silver" }
+            ]
+        },
+        "dutch_metal": {
+            "synonyms": ["composition leaf", "schlagmetal"],
+            "width": 0.2,
+            "stages": [
+                { "stage": "material_paint", "coats": [{ "name": "bole", "base": "red_bole" }] },
+                { "stage": "material_metal_leaf", "base": "composition" }
+            ]
+        }
+    }
+}

@@ -20,6 +20,10 @@ typedef struct Hatch_layer {
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in strokes");
     float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the rows from the form, 0 along it and a quarter turn around it");
     packed_float2 crowding MEANING("Share of the tone rows and strokes take by moving closer, 0 for an even distance");
+    float phase PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of the rows in spacings. At 0.5 they lie in the gaps of a layer with the same rows");
+    uint32_t counted PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Layer whose rows count the strokes, from 1, so each lies in the middle of a gap of that layer. 0 counts them by the pitch");
+    float tremor PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of the width along a row, as a share of it") USUAL(0.0F, 0.3F);
+    float tremor_length PARAMETER(parameter_unit_one, 0.1F, 100.0F, "Distance between its swells, in spacings") USUAL(0.5F, 4.0F);
 } Hatch_layer;
 
 typedef struct Hatching {
@@ -40,9 +44,9 @@ typedef struct Engraving {
     Hatch_layer layers[2];
 } Engraving;
 
-static_assert(sizeof(Hatch_layer) == 80U && alignof(Hatch_layer) == 4U);
+static_assert(sizeof(Hatch_layer) == 96U && alignof(Hatch_layer) == 4U);
 static_assert(sizeof(Hatching) == 72U && alignof(Hatching) == 4U);
-static_assert(sizeof(Engraving) == 232U && alignof(Engraving) == 4U);
+static_assert(sizeof(Engraving) == 264U && alignof(Engraving) == 4U);
 
 // --- [LAYERS]
 
@@ -67,6 +71,10 @@ PRESET Hatch_layer hatch_layer_sketched = {
     .pitch = 6.8F
 };
 PRESET Hatch_layer hatch_layer_dotted = {.marks = {.width = 0.8F, .full = 1.0F, .breaking = 0.6F, .taper = {0.15F, 0.15F}}, .spacing = 6.0F, .pitch = 2.0F, .stagger = 0.5F};
+
+PRESET Hatch_layer hatch_layer_engraved_dots = {
+    .marks = {.length = 0.4F, .width = 0.4F, .full = 0.4F, .pressure = {0.0F, 1.0F}, .taper = {1.0F, 0.0F}}, .spacing = 6.0F, .pitch = 1.0F, .angle = 0.4363323F, .phase = 0.5F, .counted = 1U
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -99,27 +107,53 @@ static inline auto straight_hatching(const Hatching record, const Hatch_layer la
     return {{{float2(rows.cell.x - layer.stagger * rows.cell.y, rows.cell.y), along * pixel, rows.across * pixel}, 0.0F}, {}};
 }
 
-template <typename Layers, typename Rows>
-static inline auto hatched(const Hatching record, const Layers layers, const Rows rows, const float2 shift, const float darkness) -> float {
+struct Even_ground {
+    auto operator()(const uint, const Hatch_layer) const -> float2 { return float2(1.0F); }
+};
+
+template <typename Layers, typename Rows, typename Ground = Even_ground>
+static inline auto hatched(const Hatching record, const Layers layers, const Rows rows, const float2 shift, const float darkness, const Ground ground = {}) -> float {
     constexpr float darkest = 0.999F;
-    const auto stated = [&](const uint index) {
+    const auto crosses = [&](const uint index, const Hatch_layer layer) { return layer.counted > 0U && layer.counted <= record.layers && layer.counted != index + 1U; };
+    const auto placed = [&](const Hatch_layer layer, const Ruled_place found) {
+        return Ruled_place{found.cell + float2(metal::dot(found.along, shift), metal::dot(found.across, shift) - layer.phase), found.along, found.across};
+    };
+    const auto counted = [&](const uint index, const Hatch_layer layer, const Ruled_place own) {
+        const auto gaps = [&] {
+            const uint other = layer.counted - 1U;
+            const Hatch_layer by = layers(other);
+            const Ruled_place crossed = placed(by, rows(other, by).rows.place);
+            return Ruled_place{float2(crossed.cell.y + 0.5F, own.cell.y), crossed.across, own.across};
+        };
+        return crosses(index, layer) ? gaps() : own;
+    };
+    const auto stated = [&](const uint index, const float dark) {
         const Hatch_layer layer = layers(index);
-        return metal::min(stroke_share(layer.marks, layer.pitch, darkness), darkest);
+        const auto beside = [&] {
+            const Hatch_layer by = layers(layer.counted - 1U);
+            const float gap = 1.0F - metal::min(stroke_share(by.marks, by.pitch, darkness * ground(layer.counted - 1U, by).x), darkest);
+            const float pitch = counted(index, layer, placed(layer, rows(index, layer).rows.place)).pitch();
+            return metal::min(stroke_share(layer.marks, pitch, dark) / gap, stroke_width(layer.marks, dark));
+        };
+        return metal::min(crosses(index, layer) ? beside() : stroke_share(layer.marks, layer.pitch, dark), darkest);
     };
     const Steps<hatch_most_layers> drawn(record.layers);
-    const float laid = record.toning > 0.0F ? fold(drawn, 0.0F, [&](const uint index, const float held) { return held + metal::log(1.0F - stated(index)); }) : 0.0F;
+    const float laid =
+        record.toning > 0.0F ? fold(drawn, 0.0F, [&](const uint index, const float held) { return held + metal::log(1.0F - stated(index, darkness * ground(index, layers(index)).x)); }) : 0.0F;
     const float share = laid < 0.0F ? metal::mix(1.0F, metal::log(1.0F - metal::min(darkness, darkest)) / laid, record.toning) : 1.0F;
     const float bare = fold(drawn, 1.0F, [&](const uint index, const float held) {
         Hatch_layer layer = layers(index);
-        const float own = stated(index);
+        const float2 under = ground(index, layer);
+        const float dark = darkness * under.x;
+        const float own = dark > 0.0F ? stated(index, dark) : 0.0F;
         const auto inked = [&] {
             const auto found = rows(index, layer);
-            const Ruled_place ruled = found.rows.place;
-            const float width = stroke_width(layer.marks, darkness) * (1.0F - metal::powr(1.0F - own, share)) / own;
-            const float evened = stroke_ends(layer.marks, darkness) ? width : found.rows.evened(width);
-            const Ruled_place place{ruled.cell + float2(metal::dot(ruled.along, shift), metal::dot(ruled.across, shift)), ruled.along, ruled.across};
-            layer.marks.width *= evened / stroke_width(layer.marks, darkness);
-            return held * (1.0F - stroke_coverage(layer.marks, place, darkness, branch(record.seed, index), found.number));
+            const Ruled_place place = counted(index, layer, placed(layer, found.rows.place));
+            const float width = stroke_width(layer.marks, dark) * (1.0F - metal::powr(1.0F - own, share)) / own;
+            const float evened = stroke_ends(layer.marks, dark) ? width : found.rows.evened(width);
+            const uint field = branch(record.seed, index);
+            layer.marks.width *= evened * metal::max(under.y, 0.0F) / stroke_width(layer.marks, dark);
+            return held * (1.0F - (crosses(index, layer) ? stroke_coverage(layer.marks, place, dark, field) : stroke_coverage(layer.marks, place, dark, field, found.number)));
         };
         return own > 0.0F ? inked() : held;
     });

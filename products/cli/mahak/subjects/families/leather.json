@@ -68,7 +68,7 @@
         "title": "Plain Leather_Textures",
         "width": 0.2,
         "formed": [
-            { "stage": "material_hide", "base": "calf", "folds": { "base": "folded", "steepness": 0.55, "lines": { "across": 0.02, "along": 0.06, "finest": 0.0022, "turn": 0.9, "spread": 0.8, "share": 0.85, "gathered": 0.75 } }, "grain": { "base": "calf", "steepness": 0.12 } },
+            { "stage": "material_hide", "base": "calf", "folds": { "base": "folded", "steepness": 0.55, "lines": { "spacing": 0.02, "length": 0.06, "finest": 0.0022, "turn": 0.9, "spread": 0.8, "share": 0.85, "gathered": 0.75 } }, "grain": { "base": "calf", "steepness": 0.12 } },
             { "stage": "material_dye", "base": "cognac", "color": [0.0821, 0.0285, 0.0138], "depth": 1.0, "absorption": 0.25, "mottling": 0.04, "reach": 0.05 },
             { "stage": "material_currying", "base": "fatliquor" },
             { "stage": "material_coating", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.37 } }
@@ -90,7 +90,7 @@
         "title": "Wrinkled Top Grade Leather, Brown_9247_Poliigon",
         "width": 0.3,
         "formed": [
-            { "stage": "material_hide", "base": "calf", "folds": { "steepness": 0.6, "lines": { "attitude": { "strike": 1.5 }, "turn": 0.25, "along": 0.09, "finest": 0.0029, "gathered": 0.45 } }, "follicles": [{ "base": "cattle", "radius": 6e-5, "groups": { "pitch": [0.0009, 0.0008] } }] },
+            { "stage": "material_hide", "base": "calf", "folds": { "steepness": 0.6, "lines": { "attitude": { "strike": 1.5 }, "turn": 0.25, "length": 0.09, "finest": 0.0029, "gathered": 0.45 } }, "follicles": [{ "base": "cattle", "radius": 6e-5, "groups": { "pitch": [0.0009, 0.0008] } }] },
             { "stage": "material_dye", "base": "cognac", "color": [0.0142, 0.00302, 0.00202], "depth": 1.0, "absorption": 0.25, "mottling": 0.08, "reach": 0.05 },
             { "stage": "material_currying", "base": "fatliquor" },
             { "stage": "material_coating", "film": { "base": "patent", "thickness": 2e-5, "leveling": 0.0001, "roughness": 0.55 } }

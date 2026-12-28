@@ -5,7 +5,7 @@
             "width": 0.3,
             "stages": [
                 { "stage": "material_composite", "base": "twill_carbon" },
-                { "stage": "material_coating", "base": "lacquer" }
+                { "stage": "material_paint", "coats": [{ "name": "finish", "base": "lacquer" }] }
             ]
         },
         "sawn_boat_panel": {

@@ -22,7 +22,7 @@
             "joint": { "recess": 0.003, "hollow": 0.0008, "fullness": 2.0, "shed": 1.5708, "feather": 3.0, "splay": 0.003 },
             "smear": 0.03,
             "reach": 0.005,
-            "raggedness": 0.6,
+            "hurst": 0.74,
             "tooling": 0.57,
             "seed": 9
         },
@@ -40,7 +40,7 @@
             "crumble": 0.04,
             "smear": 0.07,
             "reach": 0.014,
-            "raggedness": 0.6,
+            "hurst": 0.74,
             "adhesion": { "response": { "knots": [{ "at": 0.0, "value": [0.2, 0.0, 0.0, 0.0] }] } },
             "seed": 9
         },
@@ -52,7 +52,7 @@
             "crumble": 0.035,
             "smear": 0.04,
             "reach": 0.012,
-            "raggedness": 0.6,
+            "hurst": 0.74,
             "tooling": 0.34,
             "adhesion": { "response": { "knots": [{ "at": 0.0, "value": [0.5, 0.0, 0.0, 0.0] }] } },
             "seed": 9

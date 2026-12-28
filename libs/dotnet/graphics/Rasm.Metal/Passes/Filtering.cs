@@ -188,7 +188,7 @@ internal static class Filtering {
                from blurred in coarse ? target.Scope.Scratch(reduced.Extent, (int)target.Source.FeatureChannels).Map<MPSImage>(static image => image)
                    : IO.pure(target.Destination)
                from filtered in Separate(new Target(target.Scope, reduced.Image, blurred, reduced.Extent), new ImageFilter.Separable(row, column, border))
-               from upsampled in coarse ? target.Scope.Dispatch("cubic_upsample", target.Destination, [blurred]) : IO.pure(unit)
+               from upsampled in coarse ? target.Scope.Dispatch("imaging_cubic_upsample", target.Destination, [blurred]) : IO.pure(unit)
                select upsampled).Bracket();
     }
 

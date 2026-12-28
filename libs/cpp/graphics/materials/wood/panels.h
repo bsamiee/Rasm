@@ -143,18 +143,16 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
 }
 
 [[gnu::always_inline]] inline auto material_panel_substance::sheeted(const Laid_ply ply, const Surface_state start) const -> Surface_state {
-    const Surface_state sheet = wood.grown(start, veneer.cut(start)).state;
+    const Wood_sample sheet = wood.grown(start, veneer.cut(start));
     const auto checked = [&] {
         const Lumen_sample crack = checks.opened(start.stock, ply.ply.thickness, start.element);
         const float mouth = lumen_mouth(1.0F - metal::abs(start.stock.normal().z), 1.0F);
+        const auto face = sheet.state.surface;
         const auto lumen = with<&metal_surface_properties::base, &metal_surface_properties::specular, &metal_surface_properties::roughness>(
-            sheet.surface, float4(lumen_light(sheet.surface.base.rgb, mouth), sheet.surface.base.a), float4(sheet.surface.specular.rgb, sheet.surface.specular.a * mouth), 1.0F);
-        return sheet
-            .with<&Surface_state::surface, &Surface_state::pores, &Surface_state::pore_depth>(
-                phase_mixed(sheet.surface, lumen, crack.share.value), mix(sheet.pores, Dual<2>(1.0F), crack.share), sheet.pore_depth * (1.0F - crack.share) + crack.depth)
-            .raised(-crack.depth);
+            face, float4(lumen_light(face.base.rgb, mouth), face.base.a), float4(face.specular.rgb, face.specular.a * mouth), 1.0F);
+        return Wood_sample::celled(sheet.state.with<&Surface_state::surface>(phase_mixed(face, lumen, crack.share.value)), sheet.solid, sheet.pore.crossed(crack)).raised(-crack.depth);
     };
-    return checks.spacing * checks.width * checks.depth * ply.ply.thickness > 0.0F ? checked() : sheet;
+    return checks.spacing * checks.width * checks.depth * ply.ply.thickness > 0.0F ? checked() : sheet.state;
 }
 
 // --- [MATS]
@@ -206,9 +204,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const float3 toned = reflectance_scaled(float3(fibers.body.color), float3(metal::exp(fibers.contrast * matted.value) * safe_div(density.value, fibers.face_density, 1.0F)));
     const float3 sawn = toned * (1.0F - end_shade * random * (1.0F - upright) * (1.0F - solid.value));
     const auto surface = with<&metal_surface_properties::diffuse_roughness>(recolored(fibers.body.surface(), sawn), 1.0F);
-    return start
-        .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::pore_depth, &Surface_state::hardness>(
-            surface, uint(material_wood_grain), 1.0F - solid, (1.0F - solid) * fibers.bundle, wood_hardness.x + solid * wood_hardness.y)
+    return Wood_sample::celled(start.with<&Surface_state::surface, &Surface_state::constituent>(surface, uint(material_wood_grain)), solid, Lumen_sample{})
         .raised((1.0F - solid) * matted * fibers.fuzz);
 }
 

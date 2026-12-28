@@ -177,6 +177,7 @@ typedef struct ROLE(substance, 1.0F) material_bark {
 
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/detachment.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/coverage.h"
@@ -355,7 +356,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
 
 [[gnu::always_inline]] inline auto material_bark_plates::fallen(const Surface_location place, const float turning, const uint field) const -> Shed_bark {
     constexpr float falls = 3.5F;
-    constexpr float outline = 0.6F;
+    constexpr float outline = 0.74F;
     constexpr float widest = 2.0F;
 
     struct Fall {
@@ -390,7 +391,7 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
     const float window = falls * interval;
     const auto dated = [&](const float draw) { return since + (season > 0.0F ? season * metal::floor(draw * window / season) : draw * window); };
     const float stray = metal::min(widest * raggedness, 1.0F);
-    const Dual<2> ragged = raggedness > 0.0F ? max(ruggedness(at, float3(size[1]), outline, branch(field, 1U)) * raggedness, -stray) : Dual<2>();
+    const Dual<2> ragged = raggedness > 0.0F ? max(rough(at, size[1], outline, branch(field, 1U)) * raggedness, -stray) : Dual<2>();
     const auto parted = [&](const Fall before, const Boolean_element<2> plate) {
         const Dual<2> edge = (length(plate.local) + ragged - 1.0F) * plate.radius;
         return before.met(dated(plate.draw.y), shape_coverage(edge), edge * safe_div(pixel, metal::length(edge.slope)));

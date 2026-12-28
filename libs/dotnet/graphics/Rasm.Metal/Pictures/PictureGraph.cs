@@ -310,7 +310,7 @@ internal sealed class PictureGraph {
             ? ProceduralKernels.Generated(pass).Bind(work => Lower(pass, work))
             : PixelExtent.Validated(extent.Width / step, extent.Height / step).Bind(size => {
                 Vector2 scale = extent.Point(Vector2.One) / size.Point(Vector2.One);
-                return Digest(new Picture.Kernel(new PixelKernel(typeof(KernelDispatch).Assembly, "cubic_upsample", 16L), [new Picture.Generated(size, field(Matrix3x2.CreateScale(scale)))], extent));
+                return Digest(new Picture.Kernel(new PixelKernel(typeof(KernelDispatch).Assembly, "imaging_cubic_upsample", 16L), [new Picture.Generated(size, field(Matrix3x2.CreateScale(scale)))], extent));
             });
     }
 

@@ -37,8 +37,8 @@ struct Ground {
 // --- [REFUSALS]
 
 auto accepted(const imaging_erosion& asked, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr double least = std::numeric_limits<float>::min();
-    constexpr double most = std::numeric_limits<float>::max();
+    constexpr auto least = static_cast<double>(std::numeric_limits<float>::min());
+    constexpr auto most = static_cast<double>(std::numeric_limits<float>::max());
     const auto& [domain, process] = asked;
     return within("width", request.width, 1.0, relief_side)
         .and_then([&] { return within("height", request.height, 1.0, relief_side); })
@@ -164,9 +164,9 @@ auto eroded(const imaging_erosion& asked, const scheduling_request& request) -> 
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 
-imaging_erosion_levels imaging_erosion_levels_of(const imaging_erosion* const erosion, const std::uint32_t width, const std::uint32_t height) { return levels_over(*erosion, width, height); }
+imaging_erosion_levels imaging_erosion_levels_of(const imaging_erosion* const erosion, const std::uint32_t width, const std::uint32_t height) noexcept { return levels_over(*erosion, width, height); }
 
 size_t imaging_erosion_plan(
-    const imaging_erosion* const erosion, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) {
+    const imaging_erosion* const erosion, const scheduling_request* const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) noexcept {
     return stated([&] { return accepted(*erosion, *request).transform([&] { return eroded(*erosion, *request); }); }, storage, size, refusal);
 }

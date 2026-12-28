@@ -57,9 +57,9 @@
                                 { "opening": 0.14, "passing": 1.0 },
                                 { "opening": 0.075, "passing": 0.78 },
                                 { "opening": 0.038, "passing": 0.42 },
-                                { "opening": 0.018, "passing": 0.16 }
-                            ],
-                            "finest": 0.008
+                                { "opening": 0.018, "passing": 0.16 },
+                                { "opening": 0.008, "passing": 0.0 }
+                            ]
                         },
                         "shape": "river",
                         "volume": 0.62,
@@ -100,9 +100,9 @@
                                 { "opening": 0.016, "passing": 1.0 },
                                 { "opening": 0.0125, "passing": 0.72 },
                                 { "opening": 0.008, "passing": 0.14 },
-                                { "opening": 0.004, "passing": 0.03 }
-                            ],
-                            "finest": 0.002
+                                { "opening": 0.004, "passing": 0.03 },
+                                { "opening": 0.002, "passing": 0.0 }
+                            ]
                         },
                         "shape": { "base": "crushed", "flatness": 0.41 },
                         "volume": 0.7,
@@ -136,9 +136,9 @@
                                 { "opening": 0.1, "passing": 1.0 },
                                 { "opening": 0.045, "passing": 0.75 },
                                 { "opening": 0.02, "passing": 0.4 },
-                                { "opening": 0.009, "passing": 0.15 }
-                            ],
-                            "finest": 0.004
+                                { "opening": 0.009, "passing": 0.15 },
+                                { "opening": 0.004, "passing": 0.0 }
+                            ]
                         },
                         "shape": "weathered",
                         "volume": 0.42,
@@ -170,9 +170,9 @@
                                 { "opening": 0.02, "passing": 1 },
                                 { "opening": 0.011, "passing": 0.75 },
                                 { "opening": 0.006, "passing": 0.45 },
-                                { "opening": 0.003, "passing": 0.2 }
-                            ],
-                            "finest": 0.0015
+                                { "opening": 0.003, "passing": 0.2 },
+                                { "opening": 0.0015, "passing": 0.0 }
+                            ]
                         },
                         "shape": "weathered",
                         "volume": 0.68,
@@ -206,9 +206,9 @@
                                 { "opening": 0.055, "passing": 1 },
                                 { "opening": 0.038, "passing": 0.55 },
                                 { "opening": 0.026, "passing": 0.2 },
-                                { "opening": 0.017, "passing": 0.05 }
-                            ],
-                            "finest": 0.011
+                                { "opening": 0.017, "passing": 0.05 },
+                                { "opening": 0.011, "passing": 0.0 }
+                            ]
                         },
                         "shape": { "base": "crushed", "flatness": 0.34, "flatness_spread": 0.12, "breakage": 0.9, "facets": 0.38 },
                         "volume": 0.75,
@@ -240,9 +240,9 @@
                                 { "opening": 0.04, "passing": 1 },
                                 { "opening": 0.026, "passing": 0.6 },
                                 { "opening": 0.016, "passing": 0.15 },
-                                { "opening": 0.009, "passing": 0.03 }
-                            ],
-                            "finest": 0.005
+                                { "opening": 0.009, "passing": 0.03 },
+                                { "opening": 0.005, "passing": 0.0 }
+                            ]
                         },
                         "shape": "river",
                         "volume": 0.72,
@@ -344,9 +344,9 @@
                                 { "opening": 0.01, "passing": 1.0 },
                                 { "opening": 0.0085, "passing": 0.6 },
                                 { "opening": 0.007, "passing": 0.25 },
-                                { "opening": 0.0058, "passing": 0.06 }
-                            ],
-                            "finest": 0.005
+                                { "opening": 0.0058, "passing": 0.06 },
+                                { "opening": 0.005, "passing": 0.0 }
+                            ]
                         },
                         "shape": "crushed",
                         "volume": 0.72,
@@ -379,9 +379,9 @@
                                 { "opening": 0.045, "passing": 1.0 },
                                 { "opening": 0.03, "passing": 0.62 },
                                 { "opening": 0.018, "passing": 0.28 },
-                                { "opening": 0.009, "passing": 0.06 }
-                            ],
-                            "finest": 0.005
+                                { "opening": 0.009, "passing": 0.06 },
+                                { "opening": 0.005, "passing": 0.0 }
+                            ]
                         },
                         "shape": "weathered",
                         "volume": 0.86,
@@ -415,9 +415,9 @@
                                 { "opening": 0.063, "passing": 1.0 },
                                 { "opening": 0.05, "passing": 0.845 },
                                 { "opening": 0.04, "passing": 0.475 },
-                                { "opening": 0.0315, "passing": 0.13 }
-                            ],
-                            "finest": 0.0224
+                                { "opening": 0.0315, "passing": 0.13 },
+                                { "opening": 0.0224, "passing": 0.0 }
+                            ]
                         },
                         "shape": "crushed",
                         "volume": 0.56,
@@ -448,9 +448,9 @@
                                 { "opening": 0.02, "passing": 1.0 },
                                 { "opening": 0.01, "passing": 0.72 },
                                 { "opening": 0.004, "passing": 0.45 },
-                                { "opening": 0.002, "passing": 0.3 }
-                            ],
-                            "finest": 0.001
+                                { "opening": 0.002, "passing": 0.3 },
+                                { "opening": 0.001, "passing": 0.0 }
+                            ]
                         },
                         "shape": "river",
                         "volume": 0.42,
@@ -484,9 +484,9 @@
                                 { "opening": 0.005, "passing": 1.0 },
                                 { "opening": 0.0036, "passing": 0.66 },
                                 { "opening": 0.0025, "passing": 0.34 },
-                                { "opening": 0.0016, "passing": 0.12 }
-                            ],
-                            "finest": 0.001
+                                { "opening": 0.0016, "passing": 0.12 },
+                                { "opening": 0.001, "passing": 0.0 }
+                            ]
                         },
                         "shape": "river",
                         "volume": 0.63,
@@ -527,9 +527,9 @@
                                 { "opening": 0.009, "passing": 1.0 },
                                 { "opening": 0.005, "passing": 0.7 },
                                 { "opening": 0.0025, "passing": 0.45 },
-                                { "opening": 0.0012, "passing": 0.2 }
-                            ],
-                            "finest": 0.0006
+                                { "opening": 0.0012, "passing": 0.2 },
+                                { "opening": 0.0006, "passing": 0.0 }
+                            ]
                         },
                         "shape": "weathered",
                         "volume": 0.05,
@@ -571,9 +571,9 @@
                                 { "opening": 0.045, "passing": 1.0 },
                                 { "opening": 0.02, "passing": 0.7 },
                                 { "opening": 0.009, "passing": 0.42 },
-                                { "opening": 0.004, "passing": 0.2 }
-                            ],
-                            "finest": 0.002
+                                { "opening": 0.004, "passing": 0.2 },
+                                { "opening": 0.002, "passing": 0.0 }
+                            ]
                         },
                         "shape": "weathered",
                         "volume": 0.36,
@@ -607,9 +607,9 @@
                                 { "opening": 0.016, "passing": 1.0 },
                                 { "opening": 0.008, "passing": 0.8 },
                                 { "opening": 0.004, "passing": 0.5 },
-                                { "opening": 0.002, "passing": 0.25 }
-                            ],
-                            "finest": 0.001
+                                { "opening": 0.002, "passing": 0.25 },
+                                { "opening": 0.001, "passing": 0.0 }
+                            ]
                         },
                         "shape": "weathered",
                         "volume": 0.5,
@@ -646,9 +646,9 @@
                                 { "opening": 0.035, "passing": 1.0 },
                                 { "opening": 0.016, "passing": 0.75 },
                                 { "opening": 0.007, "passing": 0.45 },
-                                { "opening": 0.003, "passing": 0.2 }
-                            ],
-                            "finest": 0.0015
+                                { "opening": 0.003, "passing": 0.2 },
+                                { "opening": 0.0015, "passing": 0.0 }
+                            ]
                         },
                         "shape": "weathered",
                         "volume": 0.16,
@@ -683,9 +683,9 @@
             "cracks": {
                 "network": {
                     "walls": { "amplitude": 0.00917, "wavelength": 0.3, "hurst": 0.7, "ductility": 0.6 },
-                    "across": 1.04,
-                    "along": 1.04,
-                    "down": 0.16,
+                    "spacing": 1.04,
+                    "length": 1.04,
+                    "depth": 0.16,
                     "closing": 0.5,
                     "turn": 0.9,
                     "spread": 0.6,
@@ -723,9 +723,9 @@
                                 { "opening": 0.016, "passing": 1.0 },
                                 { "opening": 0.008, "passing": 0.8 },
                                 { "opening": 0.004, "passing": 0.5 },
-                                { "opening": 0.002, "passing": 0.25 }
-                            ],
-                            "finest": 0.001
+                                { "opening": 0.002, "passing": 0.25 },
+                                { "opening": 0.001, "passing": 0.0 }
+                            ]
                         },
                         "shape": "weathered",
                         "volume": 0.5,
@@ -783,8 +783,8 @@
                 "network": {
                     "walls": { "amplitude": 0.00931, "wavelength": 0.3, "hurst": 0.62, "ductility": 0.1 },
                     "attitude": { "strike": 1.5708 },
-                    "across": 0.26,
-                    "along": 1.6,
+                    "spacing": 0.26,
+                    "length": 1.6,
                     "turn": 0.12,
                     "spread": 0.9,
                     "bend": 0.15,
@@ -803,7 +803,7 @@
                     "branch_angle": 0.45,
                     "branch_length": 0.3,
                     "seed": 5,
-                    "down": 0.04,
+                    "depth": 0.04,
                     "closing": 0.3
                 },
                 "filling": "grit"
@@ -820,9 +820,9 @@
                                 { "opening": 0.02, "passing": 1.0 },
                                 { "opening": 0.014, "passing": 0.45 },
                                 { "opening": 0.0024, "passing": 0.42 },
-                                { "opening": 0.0012, "passing": 0.2 }
-                            ],
-                            "finest": 0.0006
+                                { "opening": 0.0012, "passing": 0.2 },
+                                { "opening": 0.0006, "passing": 0.0 }
+                            ]
                         },
                         "shape": { "base": "crushed", "flatness": 0.41 },
                         "volume": 0.6,
@@ -833,8 +833,8 @@
                         "seed": 7
                     },
                     "parts": [
-                        { "kind": { "body": { "color": [0.25, 0.077, 0.04], "roughness": 0.6, "ior": 1.55 }, "figure": { "color": [0.34, 0.15, 0.095], "roughness": 0.6, "ior": 1.55 }, "variety": 0.24, "clouding": 0.3, "veining": 0.02, "pitch": 0.004, "stretch": 1.2 }, "share": 0.86, "fining": -1.2 },
-                        { "kind": "basalt", "share": 0.1, "fining": 0.4 },
+                        { "kind": { "body": { "color": [0.25, 0.077, 0.04], "roughness": 0.6, "ior": 1.55 }, "figure": { "color": [0.34, 0.15, 0.095], "roughness": 0.6, "ior": 1.55 }, "variety": 0.24, "clouding": 0.3, "veining": 0.02, "pitch": 0.004, "stretch": 1.2 }, "share": 0.86, "fining": -0.89 },
+                        { "kind": "basalt", "share": 0.1, "fining": 0.22 },
                         { "kind": "granite", "share": 0.04, "fining": 0.3 }
                     ]
                 },
@@ -858,9 +858,9 @@
                                 { "opening": 0.0125, "passing": 0.95 },
                                 { "opening": 0.0095, "passing": 0.52 },
                                 { "opening": 0.00475, "passing": 0.24 },
-                                { "opening": 0.00236, "passing": 0.2 }
-                            ],
-                            "finest": 0.0012
+                                { "opening": 0.00236, "passing": 0.2 },
+                                { "opening": 0.0012, "passing": 0.0 }
+                            ]
                         },
                         "volume": 0.76,
                         "seed": 93
@@ -881,9 +881,9 @@
                                 { "opening": 0.016, "passing": 1.0 },
                                 { "opening": 0.0112, "passing": 0.55 },
                                 { "opening": 0.008, "passing": 0.16 },
-                                { "opening": 0.004, "passing": 0.1 }
-                            ],
-                            "finest": 0.002
+                                { "opening": 0.004, "passing": 0.1 },
+                                { "opening": 0.002, "passing": 0.0 }
+                            ]
                         },
                         "volume": 0.7,
                         "seed": 95
@@ -899,8 +899,8 @@
             "cracks": {
                 "network": {
                     "walls": { "amplitude": 0.005, "wavelength": 0.12, "hurst": 0.65, "ductility": 0.1 },
-                    "across": 0.32,
-                    "along": 0.32,
+                    "spacing": 0.32,
+                    "length": 0.32,
                     "turn": 0.9,
                     "spread": 0.8,
                     "bend": 0.2,
@@ -914,7 +914,7 @@
                     "zone": 1.6,
                     "zoning": 0.9,
                     "seed": 96,
-                    "down": 0.04,
+                    "depth": 0.04,
                     "closing": 0.3
                 },
                 "motion": { "rise": 0.0015, "tilt": 0.02 },
@@ -929,9 +929,9 @@
             "cracks": {
                 "network": {
                     "walls": { "amplitude": 0.00843, "wavelength": 0.4, "hurst": 0.65, "ductility": 0.15 },
-                    "across": 1.8,
-                    "along": 1.8,
-                    "down": 0.04,
+                    "spacing": 1.8,
+                    "length": 1.8,
+                    "depth": 0.04,
                     "closing": 0.3,
                     "turn": 0.15,
                     "spread": 0.5,
@@ -955,8 +955,8 @@
                 "network": {
                     "walls": { "amplitude": 0.00931, "wavelength": 0.3, "hurst": 0.62, "ductility": 0.1 },
                     "attitude": { "strike": 1.5708 },
-                    "across": 2.6,
-                    "along": 6.0,
+                    "spacing": 2.6,
+                    "length": 6.0,
                     "turn": 0.12,
                     "spread": 0.9,
                     "bend": 0.15,
@@ -992,9 +992,9 @@
                                 { "opening": 0.0063, "passing": 1.0 },
                                 { "opening": 0.004, "passing": 0.7 },
                                 { "opening": 0.002, "passing": 0.45 },
-                                { "opening": 0.001, "passing": 0.25 }
-                            ],
-                            "finest": 0.0005
+                                { "opening": 0.001, "passing": 0.25 },
+                                { "opening": 0.0005, "passing": 0.0 }
+                            ]
                         },
                         "seed": 100
                     },
@@ -1016,9 +1016,9 @@
                                 { "opening": 0.05, "passing": 1.0 },
                                 { "opening": 0.0375, "passing": 0.72 },
                                 { "opening": 0.025, "passing": 0.3 },
-                                { "opening": 0.019, "passing": 0.08 }
-                            ],
-                            "finest": 0.0095
+                                { "opening": 0.019, "passing": 0.08 },
+                                { "opening": 0.0095, "passing": 0.0 }
+                            ]
                         },
                         "volume": 0.68,
                         "alignment": 0.6,

@@ -1,5 +1,7 @@
 #include "memory.hpp"
 
+#import <Metal/MTLTypes.h>
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -9,8 +11,12 @@
 #include <ranges>
 #include <vector>
 
-using graphics::scheduling::Kernel;
-using graphics::scheduling::Pipeline;
+#include "graphics/scheduling/queue.hpp"
+#include "graphics/scheduling/schedule.hpp"
+
+using graphics::scheduling::Demand;
+using graphics::scheduling::Pass;
+using graphics::scheduling::Step;
 
 namespace graphics::materials {
 
@@ -29,21 +35,23 @@ auto seconds_of(const Stages& stages, const Memory_plan& plan) -> double {
     const auto& surveys = stages.surveys;
     const auto& program = *stages.program;
     const auto& domain = stages.recorder.domain;
-    auto& pipelines = program.library->machine->pipelines();
-    const auto count = parts_of(domain.all(), plan.part).size();
-    const auto estimate = [&](const Kernel& kernel, std::uint64_t workload, double texels) {
-        return pipelines.known(kernel).transform([&](const Pipeline& pipeline) { return pipeline.timing(workload)->read().estimate(texels); }).value_or(std::numeric_limits<double>::infinity());
-    };
-    const auto formed = [&](std::size_t surface, double texels) {
-        return std::ranges::fold_left(program.upstream[surface], estimate({.name = "material_placed"}, 0U, texels), [&](double held, std::size_t index) {
+    const auto unknown = std::numeric_limits<double>::infinity();
+    const auto parts = parts_of(domain.all(), plan.part).size();
+    std::vector<Step> steps{};
+    const auto form = [&](std::size_t surface, const Window& over, std::size_t times) {
+        const auto grid = MTLSizeMake(static_cast<std::size_t>(over.size.x), static_cast<std::size_t>(over.size.y) * times, 1U);
+        steps.emplace_back(Pass{.kernel = {.name = "material_placed"}, .grid = grid});
+        steps.append_range(program.upstream[surface] | std::views::transform([&](std::size_t index) {
             const auto& node = program.surfaces.nodes[index];
-            return held + estimate(stage_kernel(node.stage, !node.made.controls.empty()), stages.workloads[index], texels);
-        });
+            return Step{Pass{.kernel = stage_kernel(node.stage, !node.made.controls.empty()), .grid = grid, .workload = stages.workloads[index]}};
+        }));
     };
-    return std::ranges::fold_left(surveys.held, formed(program.surfaces.nodes.size(), domain.all().texels()), [&](double held, const Relief_survey& survey) {
-        const auto texels = surveys.whole(survey) ? domain.all().texels() : static_cast<double>(count) * surveys.window_over(survey, centered(domain, plan.part)).texels();
-        return held + formed(survey.source, texels);
+    form(program.surfaces.nodes.size(), domain.all(), 1U);
+    std::ranges::for_each(surveys.held, [&](const Relief_survey& survey) {
+        const bool whole = surveys.whole(survey);
+        form(survey.source, whole ? domain.all() : surveys.window_over(survey, centered(domain, plan.part)), whole ? 1U : parts);
     });
+    return program.library->queue->demand(steps).transform([=](const Demand& needed) { return needed.unmeasured > 0U ? unknown : needed.seconds; }).value_or(unknown);
 }
 
 }

@@ -175,7 +175,7 @@ internal static class EffectKernels {
 
     private static Work.Kernel Antialiased(Antialias record, Finishing.Antialiasing edges, PixelExtent extent)
         => Dispatch(record, [
-            edges.Picture, new Picture.Kernel(new PixelKernel<Antialias>(record) { Entry = "antialias_signal" }, [edges.Picture], extent), edges.Protection.IfNone(Clear),
+            edges.Picture, new Picture.Kernel(new PixelKernel<Antialias>(record) { Entry = "imaging_antialias_signal" }, [edges.Picture], extent), edges.Protection.IfNone(Clear),
         ], taps: 7L + 4L * edges.Search);
 
     private static Gain_encode Gains(GainMap map, Vector3 luminance = default) {

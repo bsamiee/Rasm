@@ -16,8 +16,11 @@ internal import ShadingLayout
         var path = ""
         var offset = 0
         var list: (rows: UInt32, row: UInt32)?
+        var isNested = false
 
-        func inside(_ name: String, at offset: Int) -> Self { Self(path: path.isEmpty ? name : "\(path).\(name)", offset: self.offset + offset, list: list) }
+        func inside(_ name: String, at offset: Int) -> Self {
+            Self(path: path.isEmpty ? name : "\(path).\(name)", offset: self.offset + offset, list: list, isNested: isNested)
+        }
     }
 
     private struct Written {
@@ -124,7 +127,7 @@ internal import ShadingLayout
     @unsafe private func written(
         _ member: StatedRecord.Member, of type: String, into held: UnsafeMutableRawPointer, at place: Place, off surfaces: [UInt32: UInt32]
     ) throws(RenderingError) -> Written {
-        let inside = place.inside(name(of: member.offset, in: type), at: member.offset)
+        let inside = place.inside(location(of: member, in: type), at: member.offset)
         let target = unsafe held + inside.offset
         switch member.content {
         case .bytes(let bytes): unsafe bytes.copyBytes(to: UnsafeMutableRawBufferPointer(start: target, count: bytes.count))
@@ -132,7 +135,7 @@ internal import ShadingLayout
         case .surface(let named):
             switch surfaces[named] {
             case let number?: unsafe target.storeBytes(of: number, as: UInt32.self)
-            case nil: throw .functionNotFound([inside.path])
+            case nil: throw .refused(RenderingError.Refusal(.unknown, at: inside.path, stating: "\(inside.path) names a surface its stage does not stand on"))
             }
         case .response(let stated): unsafe target.storeBytes(of: response(stated), as: field_response.self)
         case .guide(let following, let extent):
@@ -144,14 +147,14 @@ internal import ShadingLayout
         case .list(let rows, let count): unsafe list(count == 0 ? nil : arena.copy(rows), count: count, at: target)
         case .part(let part): return try unsafe written(part, into: held, at: inside, off: surfaces)
         case .rows(let records):
-            try RenderingError.require(place.list == nil || !records.contains(where: \.hasControls), .parameters)
+            try require(place.list == nil || !records.contains(where: \.hasControls), at: inside)
             let stride = records.first.map { row in size(of: row) } ?? 0
             let first = unsafe arena.room(records.count * stride)
             unsafe list(records.isEmpty ? nil : first, count: records.count, at: target)
             let parts = try unsafe records.enumerated().map { entry throws(RenderingError) in
                 let list = place.list ?? (UInt32(inside.offset) + 1, UInt32(entry.offset))
                 return try unsafe written(
-                    entry.element, into: first + entry.offset * stride, at: Place(path: "\(inside.path)[\(entry.offset)]", offset: 0, list: list), off: surfaces)
+                    entry.element, into: first + entry.offset * stride, at: Place(path: "\(inside.path)[\(entry.offset)]", offset: 0, list: list, isNested: place.list != nil), off: surfaces)
             }
             return unsafe Written(parts)
         }
@@ -159,7 +162,7 @@ internal import ShadingLayout
     }
 
     @unsafe private func followed(_ control: FieldControl, at place: Place, off surfaces: [UInt32: UInt32]) throws(RenderingError) -> field_control {
-        try RenderingError.require(place.list == nil || control.row == nil, .parameters)
+        try require(place.list == nil || control.row == nil, at: place)
         let following = control.following
         let named: (rows: UInt32, row: UInt32)? = control.row.map { row in (UInt32(place.offset + row.list) + 1, UInt32(row.index)) }
         let list = named ?? place.list ?? (0, 0)
@@ -193,12 +196,29 @@ internal import ShadingLayout
         unsafe target.storeBytes(of: field_knot_rows(first: row, count: UInt32(count), offset: 0), as: field_knot_rows.self)
     }
 
-    private func name(of offset: Int, in type: String) -> String {
-        let holding = library.stages[type]?.parameters.values.last { parameter in parameter.offset <= offset }
+    private func location(of member: StatedRecord.Member, in type: String) -> String {
+        let holding = library.stages[type]?.parameters.values.last { parameter in parameter.offset <= member.offset }
         return holding.map { parameter in
-            let size = parameter.part.flatMap { part in library.stages[part]?.size } ?? parameter.lanes * parameter.width
-            return parameter.count == 0 || size == 0 ? parameter.name : "\(parameter.name)[\((offset - parameter.offset) / size)]"
+            let part = parameter.kind == .part ? parameter.part.flatMap { part in library.stages[part] } : nil
+            let stride = part?.size ?? parameter.lanes * parameter.width
+            let (index, offset) = stride == 0 ? (0, 0) : (member.offset - parameter.offset).quotientAndRemainder(dividingBy: stride)
+            let name = parameter.count == 0 ? parameter.name : "\(parameter.name)[\(index)]"
+            let inner: String? =
+                switch (part, member.content) {
+                case (nil, _): nil
+                case (let part?, .part(let record)) where part.name == record.type: nil
+                case (let part?, .part): part.name
+                case (let part?, _): offset == 0 && size(of: member.content) >= part.size ? nil : part.name
+                }
+            return inner.map { part in "\(name).\(location(of: StatedRecord.Member(offset: offset, content: member.content), in: part))" } ?? name
         } ?? ""
+    }
+
+    private func require(_ fits: Bool, at place: Place) throws(RenderingError) {
+        switch fits {
+        case true: ()
+        case false: throw .refused(RenderingError.Refusal(.unfit, at: place.path, stating: "\(place.path) lies in a list inside a list, where no control follows a field"))
+        }
     }
 
     // --- [PRESETS]
@@ -213,22 +233,24 @@ internal import ShadingLayout
             let start = unsafe adopt(preset, named: "\(record.type).\(record.preset ?? "")")
             unsafe target.copyMemory(from: node.record, byteCount: node.size)
             unsafe renumber(record.type, at: target, by: start)
-            let replaced = record.members.map { member in (name: name(of: member.offset, in: record.type), bytes: member.offset..<(member.offset + size(of: member.content))) }
-            let varied = record.controls.filter { control in control.row == nil }.map { control in
-                control.offset..<(control.offset + control.lanes * Int(parameter_scalar_size(control.scalar)))
+            let replaced = record.members.map { member in (name: location(of: member, in: record.type), bytes: member.offset..<(member.offset + size(of: member.content))) }
+            let varied = record.controls.map { control in
+                (list: control.row.map { row in row.list }, row: control.row.map { row in row.index }, bytes: span(control.offset, control.lanes, control.scalar))
             }
-            let stated = replaced.map(\.bytes) + varied
             let kept = unsafe UnsafeBufferPointer(start: node.controls, count: node.control_count).filter { control in
-                !stated.contains { bytes in bytes.contains(control.rows == 0 ? Int(control.offset) : Int(control.rows) - 1) }
+                let bytes = unsafe span(Int(control.offset), Int(control.lanes), control.scalar)
+                let (list, row): (Int?, Int?) = unsafe control.rows == 0 ? (nil, nil) : (Int(control.rows) - 1, Int(control.row))
+                return !replaced.contains { member in list.map { place in member.bytes.contains(place) } ?? member.bytes.overlaps(bytes) }
+                    && !varied.contains { stated in stated.list == list && stated.row == row && stated.bytes.overlaps(bytes) }
             }
-            try RenderingError.require(place.list == nil || kept.allSatisfy { control in control.rows == 0 }, .parameters)
+            try require(place.list == nil || kept.isEmpty || !place.isNested && kept.allSatisfy { control in unsafe control.rows == 0 }, at: place)
             let entries = unsafe UnsafeBufferPointer(start: node.entries, count: node.entry_count).compactMap { entry -> material_entry? in
                 let named = unsafe String(cString: entry.place)
                 return unsafe named.isEmpty || replaced.contains { member in named == member.name || named.hasPrefix("\(member.name).") || named.hasPrefix("\(member.name)[") }
                     ? nil : material_entry(place: text(place.path.isEmpty ? named : "\(place.path).\(named)"), name: entry.name, base: entry.base, source: entry.source)
             }
             return unsafe Written(entries: entries, controls: kept.map { control in unsafe moved(control, by: start, in: place) })
-        case (nil, nil): throw .functionNotFound(["\(record.type).\(record.preset ?? "")"])
+        case (nil, nil): throw .refused(RenderingError.Refusal(.unknown, at: place.path, stating: "\(record.type) has no preset \(record.preset ?? "")"))
         }
     }
 
@@ -296,6 +318,8 @@ internal import ShadingLayout
             }
         }
     }
+
+    private func span(_ offset: Int, _ lanes: Int, _ scalar: parameter_scalar) -> Range<Int> { offset..<(offset + lanes * Int(parameter_scalar_size(scalar))) }
 
     private func shifted(_ number: UInt32, by start: UInt32) -> UInt32 { number == 0 ? 0 : number + start }
 

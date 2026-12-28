@@ -154,7 +154,7 @@ struct Lit_surface {
     }
 
     template <typename Lobes, typename Around>
-    [[gnu::always_inline]] auto lit(const thread Response<Lobes>& response, const Around around, const float white_luminance) const -> float3 {
+    [[gnu::always_inline]] auto lit(const thread Response<Lobes>& response, const Around around, const float white_luminance) const -> Seen_light {
         const metal::float2x3 colors = reflectances();
         const float3 returned = metal::saturate(colors[0] + colors[1]);
         const float3 reaching = safe_div(float3(seen), 1.0F - returned * (1.0F - seen));
@@ -166,16 +166,16 @@ struct Lit_surface {
                 const float away = metal::acos(metal::clamp(metal::dot(shown.axis, open), -1.0F, 1.0F));
                 const float spread = metal::atan(metal::max(shown.slope(), Mirror_lobe::narrowest));
                 const float share = metal::smoothstep(-spread, spread, rim - away);
-                return {lobe, float3(share), contribution((1.0F - share) * returned * reaching, [&] { return around.arriving(opened(outward), Glints{}); })};
+                return {lobe, float3(share), contribution((1.0F - share) * returned * reaching, [&] { return around.received(opened(outward), Cosine_response{}).radiance; })};
             };
             const bool hides = seen < 1.0F && metal::dot(shown.axis, outward) > 0.0F;
             return !hides ? Foreground{lobe} : lobe.diffuse ? Foreground{opened(lobe.axis), reaching} : parted();
         };
-        return response.lit(Occluded_surroundings{around, sheltered}) + safe_div(response.emitted(), float3(white_luminance));
+        return response.lit(Occluded_surroundings{around, sheltered}) + Seen_light{safe_div(response.emitted(), float3(white_luminance)), float3(0.0F)};
     }
 
     template <typename Around>
-    [[gnu::always_inline]] auto lit(const Around around, const float3 toward, const float exterior_ior, const float white_luminance) const -> float3 {
+    [[gnu::always_inline]] auto lit(const Around around, const float3 toward, const float exterior_ior, const float white_luminance) const -> Seen_light {
         return lit(viewed_from(toward, exterior_ior), around, white_luminance);
     }
 

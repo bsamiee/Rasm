@@ -9,6 +9,46 @@ extern "C++" {
 #else
 #include <simd/simd.h> // IWYU pragma: export
 #endif
+#elif !__STDC_HOSTED__ || !__has_include(<math.h>)
+#include <stdint.h>
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef struct packed_float2 {
+    float x;
+    float y;
+} packed_float2;
+
+typedef struct packed_float4 {
+    float x;
+    float y;
+    float z;
+    float w;
+} packed_float4;
+
+typedef struct simd_float2 {
+    alignas(2U * sizeof(float)) float x;
+    float y;
+} simd_float2;
+
+typedef struct simd_uint2 {
+    alignas(2U * sizeof(uint32_t)) uint32_t x;
+    uint32_t y;
+} simd_uint2;
+
+typedef struct simd_float3 {
+    alignas(4U * sizeof(float)) float x;
+    float y;
+    float z;
+} simd_float3;
+
+typedef struct simd_float4 {
+    alignas(4U * sizeof(float)) float x;
+    float y;
+    float z;
+    float w;
+} simd_float4;
+
 #else
 #include <stdint.h>
 
@@ -156,6 +196,9 @@ VECTOR_LANES(float, simd_float2)
 VECTOR_LANES(float, simd_float3)
 VECTOR_LANES(float, simd_float4)
 VECTOR_LANES(float, simd_float8)
+VECTOR_LANES(double, simd_double2)
+VECTOR_LANES(double, simd_double3)
+VECTOR_LANES(double, simd_double4)
 
 #undef VECTOR_LANES
 

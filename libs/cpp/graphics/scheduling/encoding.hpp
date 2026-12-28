@@ -8,6 +8,7 @@
 #include <simd/simd.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <chrono>
 #include <concepts>
@@ -19,6 +20,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -118,6 +120,7 @@ struct Command_slot {
     id<MTL4CommandBuffer> commands{};
     id<MTLResidencySet> resident;
     id<MTL4ArgumentTable> table;
+    std::array<id<MTL4ArgumentTable>, std::tuple_size_v<decltype(Draw::stages)>> stages;
     id<MTLBuffer> constants;
     dispatch_group_t commit_returned{dispatch_group_create()};
     dispatch_semaphore_t gpu_completed{dispatch_semaphore_create(0)};
@@ -126,6 +129,7 @@ struct Command_slot {
     History history{};
     NSMutableSet<id<MTLAllocation>>* resources{[NSMutableSet new]};
     std::vector<std::function<void()>> encodings{};
+    std::vector<Pipeline> drawn{};
     Residents own{};
     Residents in_flight{};
     Workloads workloads{};
@@ -158,7 +162,11 @@ struct Command_slot {
 
     auto order(std::span<const Storage> accesses) -> void;
 
-    auto leave(const Framework& framework, std::span<const Storage> accesses) -> std::expected<void, Failure>;
+    auto leave(std::span<const Storage> accesses, id<MTLFence> _Nullable fence, std::invocable auto operation) -> std::expected<void, Failure>;
+
+    auto lend(const Framework& framework, std::span<const Storage> accesses) -> std::expected<void, Failure>;
+
+    auto draw(const Pipelines& pipelines, const Drawing& drawing, std::span<const Storage> accesses, simd_ulong3 part) -> std::expected<void, Failure>;
 
     auto dispatch(const Pass& pass, const Pipeline& pipeline, std::span<const Storage> accesses, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure>;
 };
@@ -189,6 +197,8 @@ auto storages(std::span<const Access> accesses, std::size_t step = 0U) -> std::v
 
 auto accesses_of(const Pass& pass, const Pipeline& pipeline) -> std::vector<Access>;
 
+auto accesses_of(const Drawing& drawing) -> std::vector<Access>;
+
 // --- [GRIDS]
 
 auto grid_dimensions(MTLSize size) -> simd_ulong3;
@@ -203,6 +213,23 @@ auto dispatch_work(id<MTLComputePipelineState> state, simd_ulong3 group, simd_ul
 
 auto threadgroup_size(const Pass& pass, const Pipeline& pipeline) -> std::expected<simd_ulong3, Failure>;
 
+// --- [DRAWS]
+
+auto valid_drawing(const Drawing& drawing) -> std::expected<void, Failure>;
+
+auto extent_of(const Drawing& drawing) -> simd_ulong3;
+
+auto work_of(const Drawing& drawing, simd_ulong3 part) -> double;
+
+auto timing_of(const Pipelines& pipelines, const Drawing& drawing) -> std::shared_ptr<Timing>;
+
+auto cost_of(const Pipelines& pipelines, const Drawing& drawing) -> Cost;
+
+auto render_pass(const Drawing& drawing) -> MTLRenderPassDescriptor*;
+
+auto record(const Pipelines& pipelines, const Drawing& drawing, id<MTLRenderCommandEncoder> encoder, id<MTLFence> _Nullable fence, NSMutableSet<id<MTLAllocation>>* retained)
+    -> std::expected<std::vector<Pipeline>, Failure>;
+
 // --- [STEPS]
 
 inline auto pass_of(const Pass& pass) -> std::optional<const Pass&> { return pass; }
@@ -210,9 +237,13 @@ inline auto pass_of(const Pass& pass) -> std::optional<const Pass&> { return pas
 inline auto pass_of(const Step& step) -> std::optional<const Pass&> {
     return step.visit<std::optional<const Pass&>>(data::outcomes::Overloaded{
         [](const Pass& pass) static { return std::optional<const Pass&>{pass}; },
-        [](const data::outcomes::One_of<Fill, Copy, Command, Framework, Mapping> auto&) static { return std::optional<const Pass&>{}; }
+        [](const data::outcomes::One_of<Fill, Copy, Command, Framework, Mapping, Drawing> auto&) static { return std::optional<const Pass&>{}; }
     });
 }
+
+inline auto drawing_of(const Pass&) -> std::optional<const Drawing&> { return std::nullopt; }
+
+inline auto drawing_of(const Step& step) -> std::optional<const Drawing&> { return data::outcomes::borrowed(std::get_if<Drawing>(&step)); }
 
 auto passes_of(const auto& steps) -> std::vector<std::reference_wrapper<const Pass>> {
     std::vector<std::reference_wrapper<const Pass>> passes{};
@@ -220,7 +251,14 @@ auto passes_of(const auto& steps) -> std::vector<std::reference_wrapper<const Pa
     return passes;
 }
 
-auto kernels_of(std::span<const std::reference_wrapper<const Pass>> passes) -> std::vector<Kernel>;
+auto kernels_of(const auto& steps) -> std::vector<Kernel> {
+    std::vector<Kernel> kernels{};
+    std::ranges::for_each(steps, [&](const auto& step) {
+        std::ranges::for_each(pass_of(step), [&](const Pass& pass) { kernels.insert(kernels.end(), nonempty(pass) ? 1U : 0U, pass.kernel); });
+        std::ranges::for_each(drawing_of(step), [&](const Drawing& drawing) { kernels.append_range(drawing.draws | std::views::transform(&Draw::kernel)); });
+    });
+    return kernels;
+}
 
 auto transfer_of(const Fill& fill) -> std::expected<Transfer, Failure>;
 
@@ -232,8 +270,23 @@ auto expected_seconds(const Pipelines& pipelines, const std::shared_ptr<Timing>&
 
 auto demand(const Pipelines& pipelines, const std::shared_ptr<Timing>& transfers, std::span<const Step> steps) -> std::expected<Demand, Failure>;
 
-auto record(Pipelines& pipelines, std::span<const std::reference_wrapper<const Pass>> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained)
+auto record(const Pipelines& pipelines, std::span<const std::reference_wrapper<const Pass>> passes, id<MTLComputeCommandEncoder> encoder, NSMutableSet<id<MTLAllocation>>* _Nullable retained)
     -> std::expected<Workloads, Failure>;
+
+// --- [COMMAND_SLOTS]
+
+auto Command_slot::leave(std::span<const Storage> accesses, id<MTLFence> _Nullable fence, std::invocable auto operation) -> std::expected<void, Failure> {
+    const auto fences = filled(fence);
+    order(accesses);
+    [encoder barrierAfterStages:MTLStageAll beforeQueueStages:MTLStageAll visibilityOptions:every_write];
+    std::ranges::for_each(fences, [&](id<MTLFence> held) { [encoder updateFence:held afterEncoderStages:MTLStageAll]; });
+    [std::exchange(encoder, nil) endEncoding];
+    std::invoke(std::move(operation));
+    encoder = [commands computeCommandEncoder];
+    std::ranges::for_each(fences, [&](id<MTLFence> held) { [encoder waitForFence:held beforeEncoderStages:MTLStageAll]; });
+    [encoder barrierAfterQueueStages:MTLStageAll beforeStages:MTLStageAll visibilityOptions:every_write];
+    return encoder != nil ? std::expected<void, Failure>{} : failure(Cause::out_of_memory, "command memory ran out");
+}
 
 // --- [TRANSFER_ENCODING]
 

@@ -9,6 +9,7 @@
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/primitives.h"
 #include "motion_blur.hpp"
+#include "motion_plan.h"
 
 namespace graphics::imaging {
 
@@ -30,7 +31,7 @@ constexpr metal_packed_float4x4 still_camera{.rows = {{1.0F, 0.0F, 0.0F, 0.0F}, 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto accepted(const imaging_motion_blur_scene& scene) -> std::expected<void, scheduling_refusal> {
-    constexpr double unbounded = std::numeric_limits<float>::max();
+    constexpr auto unbounded = double{std::numeric_limits<float>::max()};
     const auto& blur = scene.blur;
     return within("blur.taps", blur.taps, 1.0, imaging_motion_blur_tap_limit)
         .and_then([&] { return within("blur.reach", blur.reach, 0.0, unbounded); })
@@ -56,7 +57,7 @@ auto planned(const imaging_motion_blur_scene& scene, const scheduling_request& r
                         supplied(imaging_motion_blur_role_depth),
                         supplied(imaging_motion_blur_role_behind),
                         supplied(imaging_motion_blur_role_exposed)},
-                .records = {Record{scene.blur}, Record{tiles}, scene.blur.poses > 0U ? Record{listed(scene.poses, scene.blur.poses)} : Record{still_camera}}});
+                .records = {Record{scene.blur}, scene.blur.poses > 0U ? Record{tiles, listed(scene.poses, scene.blur.poses)} : Record{tiles, still_camera}}});
         return plan;
     });
 }

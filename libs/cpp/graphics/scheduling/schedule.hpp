@@ -31,6 +31,7 @@
 #include "outcome.hpp"
 #include "pace.h"
 #include "pipelines.hpp"
+#include "plan.h"
 
 #pragma clang assume_nonnull begin
 
@@ -83,6 +84,40 @@ struct Pass {
     std::uint64_t workload{};
 };
 
+struct Target {
+    id<MTLTexture> texture;
+    std::size_t level{};
+    std::size_t plane{};
+    bool cleared{};
+    simd_float4 clear{};
+};
+
+struct Stage_arguments {
+    std::vector<id<MTLTexture> _Nullable> textures{};
+    std::vector<Argument> arguments{};
+};
+
+struct Draw {
+    Kernel kernel;
+    MTLSize grid{};
+    MTLSize origin{};
+    std::array<Stage_arguments, scheduling_stage_object + 1U> stages{};
+    std::vector<id<MTLAllocation>> reached{};
+    std::vector<id<MTLAllocation>> written{};
+    std::optional<MTLSize> group{};
+    std::vector<Group_memory> memory{};
+    double weight{1.0};
+    std::optional<Range> counted{};
+};
+
+struct Drawing {
+    std::vector<Target> colors{};
+    std::optional<Target> depth{};
+    std::vector<Draw> draws{};
+
+    auto continues(const Drawing& later) const -> bool;
+};
+
 struct Access {
     id<MTLAllocation> resource;
     bool written{};
@@ -116,7 +151,7 @@ struct Mapping {
     std::vector<MTL4UpdateSparseTextureMappingOperation> tiles;
 };
 
-struct Step : std::variant<Pass, Fill, Copy, Command, Framework, Mapping> {
+struct Step : std::variant<Pass, Fill, Copy, Command, Framework, Mapping, Drawing> {
     using variant::variant;
 };
 
@@ -223,6 +258,8 @@ private:
 
     auto attempt(std::span<const Step> steps) -> std::expected<void, Failure>;
     auto attempt(const Pass& pass) -> std::expected<void, Failure>;
+    auto attempt(const Drawing& drawing) -> std::expected<void, Failure>;
+    auto grow(const Timing& timing, simd_ulong3 least, simd_ulong3 whole, std::invocable<simd_ulong3> auto run) -> std::expected<void, Failure>;
 
     auto pipeline_of(const Kernel& kernel) -> const Pipeline&;
     auto charge(std::span<const Access> accesses, std::shared_ptr<Timing> timing, double work) -> Charge;
@@ -234,6 +271,7 @@ private:
     auto encode(const Command& command) -> std::expected<void, Failure>;
     auto encode(const Framework& framework) -> std::expected<void, Failure>;
     auto encode(const Mapping& mapping) -> std::expected<void, Failure>;
+    auto encode(const Drawing& drawing) -> std::expected<void, Failure>;
 
     auto encode_partition(const Charge& charge, const Pass& pass, const Pipeline& pipeline, simd_ulong3 group, simd_ulong3 origin, simd_ulong3 extent) -> std::expected<void, Failure>;
     auto encode_transfer(const Charge& charge, const Transfer& transfer, NSRange part) -> std::expected<void, Failure>;

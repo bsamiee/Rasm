@@ -18,9 +18,11 @@
 #include <span>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "outcome.hpp"
+#include "plan.h"
 
 #pragma clang assume_nonnull begin
 
@@ -61,6 +63,25 @@ struct Chain {
     auto operator<=>(const Chain&) const = default;
 };
 
+struct Color_target {
+    MTLPixelFormat format{};
+    scheduling_blend blend{};
+    bool written{true};
+
+    auto operator<=>(const Color_target&) const = default;
+};
+
+struct Raster {
+    std::string vertex;
+    std::string object{};
+    std::vector<Color_target> targets{};
+    scheduling_primitive primitive{scheduling_primitive_triangle};
+    scheduling_comparison comparison{scheduling_comparison_always};
+    bool deepens{};
+
+    auto operator<=>(const Raster&) const = default;
+};
+
 struct Kernel {
     std::string name;
     std::vector<Constant> constants{};
@@ -68,6 +89,7 @@ struct Kernel {
     std::optional<Chain> chain{};
     id<MTLLibrary> _Nullable library{};
     std::optional<std::uint32_t> omitted{};
+    std::optional<Raster> raster{};
 
     auto operator<(const Kernel& other) const -> bool;
 };
@@ -127,11 +149,22 @@ private:
     mutable std::mutex lock_{};
 };
 
+struct Raster_state {
+    id<MTLRenderPipelineState> pipeline;
+    id<MTLDepthStencilState> depth;
+};
+
+struct Pipeline_state : std::variant<id<MTLComputePipelineState>, Raster_state> {
+    using variant::variant;
+};
+
 class Pipeline {
 public:
-    explicit Pipeline(id<MTLComputePipelineState> compiled, std::optional<std::chrono::duration<double>> built = {});
+    explicit Pipeline(Pipeline_state compiled, std::optional<std::chrono::duration<double>> built = {});
 
-    auto state() const -> id<MTLComputePipelineState> { return state_; }
+    auto state() const -> id<MTLComputePipelineState> { return std::get<id<MTLComputePipelineState>>(state_); }
+
+    auto raster() const -> const Raster_state& { return std::get<Raster_state>(state_); }
 
     auto built() const -> std::optional<std::chrono::duration<double>> { return built_; }
 
@@ -161,7 +194,7 @@ private:
         auto begun() const -> std::shared_ptr<Timing>;
     };
 
-    id<MTLComputePipelineState> state_;
+    Pipeline_state state_;
     std::optional<std::chrono::duration<double>> built_;
     std::bitset<buffer_slots> written_buffers_{};
     std::bitset<texture_slots> written_textures_{};
@@ -206,8 +239,10 @@ private:
     auto function(const Kernel& kernel, const Function& wanted, NSString* _Nullable specialized = nil) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto stitched(const Kernel& kernel, const Chain& chain) const -> std::expected<MTL4FunctionDescriptor*, Failure>;
     auto built(std::span<const Kernel> kernels, std::optional<const std::uint32_t&> cancelled, std::predicate<const Compilation&, const Kernel&> auto enough) -> std::expected<void, Failure>;
-    auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Failure>;
-    auto archived(MTL4ComputePipelineDescriptor* descriptor) -> id<MTLComputePipelineState> _Nullable;
+    auto describe_raster(const Kernel& kernel, const Raster& raster, MTL4FunctionDescriptor* fragment, MTL4StaticLinkingDescriptor* _Nullable linking) const
+        -> std::expected<MTL4PipelineDescriptor*, Failure>;
+    auto describe_pipeline(const Kernel& kernel) const -> std::expected<MTL4PipelineDescriptor*, Failure>;
+    auto archived(const Kernel& kernel, MTL4PipelineDescriptor* descriptor) -> std::optional<Pipeline_state>;
     auto renew_archives() -> void;
 
     id<MTL4Compiler> compiler_;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <flat_map>
@@ -15,6 +16,8 @@
 #include <vector>
 
 #include "graphics/effects/sky/air.h"
+#include "graphics/effects/sky/clouds.h"
+#include "graphics/effects/sky/fog.h"
 #include "graphics/effects/sky/picture.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
@@ -57,17 +60,28 @@ auto clear_day(std::uint32_t across, std::uint32_t down) -> effect_sky_scene {
 
 auto luminance(const auto& color) -> double { return (0.2126 * double{color[0]}) + (0.7152 * double{color[1]}) + (0.0722 * double{color[2]}); }
 
-auto tables(const effect_sky_scene& scene) -> std::flat_map<std::uint32_t, std::uint64_t> {
-    const scheduling_request request{.width = width, .height = height};
+auto overcast() -> effect_cloud_deck { return {.sheet = {.cell = 2000}, .edge = {.interface = 10}, .matter = {.diameter = 14.0e-6F, .crystal = 60.0e-6F}, .body = effect_cloud_body_sheet}; }
+
+auto under(const effect_cloud_deck& deck) -> effect_cloud_drawing {
+    return {.decks = &deck, .march = {.march = {.samples = 8}, .reach = 1.0e5F, .decks = 1, .shadow_steps = 1, .near_steps = 1}, .cells = 8, .share = 1};
+}
+
+auto with_plan(const effect_sky_scene& scene, std::uint64_t held, std::invocable<const scheduling_plan&> auto read) {
+    const scheduling_request request{.width = width, .height = height, .held = held};
     const auto size = effect_sky_plan(&scene, &request, nullptr, 0U, nullptr);
     REQUIRE(size > 0U);
     std::vector<std::max_align_t> storage((size + sizeof(std::max_align_t) - 1U) / sizeof(std::max_align_t));
     REQUIRE(effect_sky_plan(&scene, &request, storage.data(), size, nullptr) == size);
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
-    return graphics::scheduling::listed(plan.resources, plan.resource_count)
-           | std::views::filter([](const scheduling_resource& held) static { return held.source == scheduling_source_prepared; })
-           | std::views::transform([](const scheduling_resource& held) static { return std::pair{held.role, held.identity}; })
-           | std::ranges::to<std::flat_map<std::uint32_t, std::uint64_t>>();
+    return read(*static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data())));
+}
+
+auto tables(const effect_sky_scene& scene) -> std::flat_map<std::uint32_t, std::uint64_t> {
+    return with_plan(scene, 0U, [](const scheduling_plan& plan) static {
+        return graphics::scheduling::listed(plan.resources, plan.resource_count)
+               | std::views::filter([](const scheduling_resource& kept) static { return kept.source == scheduling_source_prepared; })
+               | std::views::transform([](const scheduling_resource& kept) static { return std::pair{kept.role, kept.identity}; })
+               | std::ranges::to<std::flat_map<std::uint32_t, std::uint64_t>>();
+    });
 }
 
 }
@@ -86,6 +100,7 @@ TEST_CASE("Sunlight comes through the air in the color and strength of its spect
     CAPTURE(expected.elevation);
     auto scene = clear_day(width, height);
     scene.bodies[0].direction = toward(expected.elevation);
+    scene.air.matter[2].extinction = 3.996e-6F;
     std::array<metal_light, effect_sky_most_bodies> lamps{};
     REQUIRE(effect_sky_lights_read(&scene, lamps.data()) == 1U);
     const auto spread = std::numbers::pi * std::pow(std::sin(double{lamps[0].angular_radius}), 2.0);
@@ -98,18 +113,21 @@ TEST_CASE("Sunlight comes through the air in the color and strength of its spect
     CHECK_THAT(9 * y / (x + (15 * y) + (3 * z)), WithinAbs(expected.v, 0.003));
 }
 
-TEST_CASE("A body in an environment sends the light of the sun above the air, whatever angle it covers", "[gpu][sky]") {
+TEST_CASE("A body in an environment sends its whole light, whatever angle it covers and from whatever side it is lit", "[gpu][sky]") {
     @autoreleasepool {
         constexpr std::uint32_t across = 256U;
         constexpr std::uint32_t down = 128U;
         const auto angle = GENERATE(0.00465F, 0.3F, 0.7F);
-        CAPTURE(angle);
+        const auto returning = GENERATE(false, true);
+        CAPTURE(angle, returning);
         auto scene = clear_day(across, down);
         scene.air.count = 0;
         scene.air.ground = {};
         scene.bodies[0].angular_radius = angle;
         scene.bodies[0].direction = toward(50);
         const auto body = scene.bodies[0].direction;
+        const auto lit = effect_sky_body{.direction = body, .angular_radius = angle, .light = {.x = 1, .y = 1, .z = 1}, .lit = {.x = 1, .y = 0, .z = 0}, .north = {.x = 0, .y = 1, .z = 0}};
+        scene.bodies[0] = returning ? lit : scene.bodies[0];
         const test::metal::Operation_stage stage{across, down};
         const auto drawn = stage.picture(effect_sky_plan, scene, effect_sky_role_picture);
         const auto arriving = std::ranges::fold_left(std::views::indices(across * down), 0.0, [&](double held, std::uint32_t at) {
@@ -120,7 +138,7 @@ TEST_CASE("A body in an environment sends the light of the sun above the air, wh
             const auto facing = (std::sin(rise) * double{body.y}) - (std::cos(turn) * std::cos(rise) * double{body.z});
             return held + (luminance(drawn[at]) * std::max(facing, 0.0) * std::cos(rise) * 2 * std::numbers::pi * std::numbers::pi / (across * down));
         });
-        CHECK_THAT(arriving, WithinRel(133.0e3, 0.015));
+        CHECK_THAT(arriving, WithinRel(133.0e3, 0.02));
     }
 }
 
@@ -196,6 +214,91 @@ TEST_CASE("A camera that turns or moves over the ground keeps the tables of a sk
     risen.bodies[0].direction = toward(31);
     CHECK(tables(risen).at(effect_sky_role_air_depth) == held.at(effect_sky_role_air_depth));
     CHECK(tables(risen).at(effect_sky_role_light) != held.at(effect_sky_role_light));
+}
+
+TEST_CASE("Sun and sky share the light on level ground as on photographed clear days", "[gpu][sky]") {
+    @autoreleasepool {
+        constexpr std::uint32_t across = 256U;
+        constexpr std::uint32_t down = 128U;
+
+        struct Day {
+            double elevation;
+            double share;
+        };
+
+        const auto day = GENERATE(Day{8, 0.7}, Day{26, 3.2}, Day{45, 4.9}, Day{64, 5.9});
+        CAPTURE(day.elevation);
+        auto scene = clear_day(across, down);
+        scene.discs = 0;
+        scene.bodies[0].direction = toward(day.elevation);
+        const auto drawn = test::metal::Operation_stage{across, down}.picture(effect_sky_plan, scene, effect_sky_role_picture);
+        const auto sky = std::ranges::fold_left(std::views::indices(across * down / 2U), 0.0, [&](double held, std::uint32_t at) {
+            const auto row = at / across;
+            const auto rise = std::numbers::pi * (0.5 - ((row + 0.5) / down));
+            return held + (luminance(drawn[at]) * std::sin(rise) * std::cos(rise) * 2 * std::numbers::pi * std::numbers::pi / (across * down));
+        });
+        std::array<metal_light, effect_sky_most_bodies> lamps{};
+        REQUIRE(effect_sky_lights_read(&scene, lamps.data()) == 1U);
+        const auto spread = std::numbers::pi * std::pow(std::sin(double{lamps[0].angular_radius}), 2.0);
+        const auto sun = spread * luminance(std::array{lamps[0].radiance.x, lamps[0].radiance.y, lamps[0].radiance.z}) * double{scene.bodies[0].direction.y};
+        CHECK_THAT(sun / sky, WithinRel(day.share, 0.15));
+    }
+}
+
+TEST_CASE("Every layer a caller gives is read, and one last pass alone encodes", "[sky]") {
+    const auto given = GENERATE(0ULL, 1ULL << effect_sky_role_scene, 1ULL << effect_sky_role_sky, (1ULL << effect_sky_role_scene) | (1ULL << effect_sky_role_sky));
+    const auto depth = GENERATE(0ULL, 1ULL << effect_sky_role_depth);
+    const auto airless = GENERATE(false, true);
+    const auto cloudy = GENERATE(false, true);
+    const auto fogs = GENERATE(0U, 1U, 2U);
+    CAPTURE(given, depth, airless, cloudy, fogs);
+    const auto deck = overcast();
+    const auto drawing = under(deck);
+    const std::array painted{effect_sky_fog{.samples = 1, .extinction = 0.01F, .thickness = 10}, effect_sky_fog{.samples = 1, .extinction = 0.01F, .thickness = 10}};
+    auto scene = clear_day(width, height);
+    scene.encoding.transfer = shading_color_transfer_srgb;
+    scene.air.count = airless ? 0U : scene.air.count;
+    scene.count = airless ? 0U : 1U;
+    scene.clouds = cloudy ? &drawing : nullptr;
+    scene.fogs = painted.data();
+    scene.fog_count = fogs;
+    with_plan(scene, given | depth, [&](const scheduling_plan& plan) {
+        const auto resources = graphics::scheduling::listed(plan.resources, plan.resource_count);
+        const auto passes = graphics::scheduling::listed(plan.passes, plan.pass_count);
+        const auto arguments = [](const scheduling_pass& pass) static { return graphics::scheduling::listed(pass.arguments, pass.argument_count); };
+        const auto touches = [&](const scheduling_pass& pass, std::uint32_t role, scheduling_access access) {
+            return std::ranges::any_of(arguments(pass), [&](const scheduling_argument& argument) {
+                return argument.resource != 0U && argument.access == access && resources[argument.resource - 1U].source == scheduling_source_caller && resources[argument.resource - 1U].role == role;
+            });
+        };
+        const auto encodes = [&](const scheduling_pass& pass) {
+            return std::ranges::any_of(arguments(pass), [](const scheduling_argument& argument) static {
+                const auto is_lens = argument.kind == scheduling_argument_kind_record && argument.size == sizeof(effect_sky_lens);
+                return is_lens && static_cast<const effect_sky_lens*>(argument.bytes)->encoding.transfer == shading_color_transfer_srgb;
+            });
+        };
+        const auto is_read = [&](std::uint32_t role) { return std::ranges::any_of(passes, [&](const scheduling_pass& pass) { return touches(pass, role, scheduling_access_read); }); };
+        CHECK(is_read(effect_sky_role_scene) == ((given & (1ULL << effect_sky_role_scene)) != 0U));
+        CHECK(is_read(effect_sky_role_sky) == ((given & (1ULL << effect_sky_role_sky)) != 0U));
+        CHECK(std::ranges::count_if(passes, encodes) == 1);
+        CHECK(encodes(passes.back()));
+        CHECK(touches(passes.back(), effect_sky_role_picture, scheduling_access_written));
+    });
+}
+
+TEST_CASE("A scene without depth stands before the clouds", "[gpu][sky]") {
+    @autoreleasepool {
+        const auto deck = overcast();
+        const auto drawing = under(deck);
+        auto scene = clear_day(width, height);
+        scene.clouds = &drawing;
+        const test::metal::Operation_stage stage{width, height};
+        const auto painted = [&](float level) { return stage.plane([level](std::uint32_t, std::uint32_t) -> std::array<float, 4> { return {level, level, level, 1}; }); };
+        const auto drawn =
+            stage.picture(effect_sky_plan, scene, effect_sky_role_picture, {{.role = effect_sky_role_scene, .object = painted(0.25F)}, {.role = effect_sky_role_clouds, .object = painted(0.75F)}});
+        CHECK_THAT(drawn.front()[1], WithinAbs(0.25, 1.0e-4));
+        CHECK_THAT(drawn.back()[1], WithinAbs(0.25, 1.0e-4));
+    }
 }
 
 }

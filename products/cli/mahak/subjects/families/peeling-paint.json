@@ -238,8 +238,8 @@
                 "cracks": {
                     "network": {
                         "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
-                        "across": 0.01,
-                        "along": 0.14,
+                        "spacing": 0.01,
+                        "length": 0.14,
                         "attitude": { "strike": 1.5708 },
                         "turn": 0.2,
                         "spread": 0.8,
@@ -296,8 +296,8 @@
                 "cracks": {
                     "network": {
                         "walls": { "amplitude": 0.000447, "wavelength": 0.03, "hurst": 0.9 },
-                        "across": 0.03,
-                        "along": 0.09,
+                        "spacing": 0.03,
+                        "length": 0.09,
                         "attitude": { "strike": 1.5708 },
                         "turn": 0.2,
                         "spread": 0.8,

@@ -90,13 +90,23 @@ typedef struct material_unit_totals {
     uint32_t corners;
 } material_unit_totals;
 
+typedef enum __attribute__((enum_extensibility(closed))) material_unit_listing : uint32_t {
+    material_unit_listing_whole MEANING("Every unit can be listed"),
+    material_unit_listing_undivided MEANING("The stage lays one undivided piece"),
+    material_unit_listing_turned MEANING("The pattern lies at an angle, and the edges of a wall would cut its units aslant"),
+    material_unit_listing_arched MEANING("An arch cuts the pattern"),
+    material_unit_listing_drawn MEANING("Its units are drawn by halving blocks or in fans"),
+    material_unit_listing_crossed MEANING("The edges of the wall cross units with more or other sides than a rectangle")
+} material_unit_listing;
+
 typedef struct material_unit_measure {
-    packed_float3 smallest MEANING("Least sides of an uncut unit, each with the narrowest joint beside it");
+    material_unit_listing listing;
+    packed_float3 smallest MEANING("Least sides of an uncut unit, each with the narrowest joint beside it. Of a cell, the sides of the squares it is searched in");
     packed_float3 low MEANING("Corner of what the layout fills on the wall, minus infinity where it runs on");
     packed_float3 high;
 } material_unit_measure;
 
-static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 36U);
+static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 40U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
 static_assert(sizeof(material_set_unit) == 88U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_unit_object) == 64U && alignof(material_unit_object) == 8U);

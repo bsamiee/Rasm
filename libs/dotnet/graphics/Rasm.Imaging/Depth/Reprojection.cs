@@ -4,6 +4,7 @@ using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
 
 namespace Rasm.Imaging.Depth;
 

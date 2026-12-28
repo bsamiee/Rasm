@@ -4,9 +4,7 @@
 #include <metal_stdlib>
 #else
 #include <stdint.h> // IWYU pragma: export
-#if __STDC_HOSTED__ && __has_include(<math.h>)
 #include "vectors.h" // IWYU pragma: export
-#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -30,43 +28,6 @@ typedef metal::texture2d<float, metal::access::read> metal_table_texture;
 typedef metal::texture3d<float, metal::access::sample> metal_table_texture_3d;
 #define DEVICE_POINTER(type) const device type*
 #else
-#if !__STDC_HOSTED__ || !__has_include(<math.h>)
-typedef struct packed_float2 {
-    float x;
-    float y;
-} packed_float2;
-
-typedef struct packed_float4 {
-    float x;
-    float y;
-    float z;
-    float w;
-} packed_float4;
-
-typedef struct simd_float2 {
-    alignas(2U * sizeof(float)) float x;
-    float y;
-} simd_float2;
-
-typedef struct simd_uint2 {
-    alignas(2U * sizeof(uint32_t)) uint32_t x;
-    uint32_t y;
-} simd_uint2;
-
-typedef struct simd_float3 {
-    alignas(4U * sizeof(float)) float x;
-    float y;
-    float z;
-} simd_float3;
-
-typedef struct simd_float4 {
-    alignas(4U * sizeof(float)) float x;
-    float y;
-    float z;
-    float w;
-} simd_float4;
-#endif
-
 typedef struct packed_float3 {
     float x;
     float y;

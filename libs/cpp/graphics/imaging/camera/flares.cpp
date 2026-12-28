@@ -45,7 +45,7 @@ template <std::ranges::range Rows>
 auto each_accepted(const Rows& rows, auto accept) -> std::expected<void, scheduling_refusal> {
     return std::ranges::fold_left(std::views::enumerate(rows), std::expected<void, scheduling_refusal>{}, [&](const auto& held, const auto& numbered) {
         const auto& [index, row] = numbered;
-        return held.and_then([&] { return std::invoke(accept, row, static_cast<std::uint32_t>(index)); });
+        return held.and_then([&] { return std::invoke(accept, row, static_cast<std::uint32_t>(index) + 1U); });
     });
 }
 

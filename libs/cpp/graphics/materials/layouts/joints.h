@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
@@ -46,7 +47,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
     float parting PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance over which mortar holds to a unit, 0 letting it fall out anywhere") USUAL(0.001F, 0.01F);
     float smear PARAMETER(parameter_unit_one, 0.0F, 0.999F, "Share of the arris mortar was left on") USUAL(0.0F, 0.2F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance a smear spreads from the joint") USUAL(0.004F, 0.03F);
-    float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of a hole and of a smear each halving keeps") USUAL(0.4F, 0.7F);
+    float hurst PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Hurst exponent of the outline of a hole and of a smear, 1 for smooth bays and 0.4 for a border that breaks into islands") USUAL(0.4F, 1.0F);
     float tooling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How firmly a jointer compacts the wet paste and drags exposed sand");
     material_guide adhesion PARAMETER(parameter_unit_one,
         0.0F,
@@ -138,7 +139,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
     const auto worked = [&] {
         const auto fallen = [&] {
             const Dual<2> detached = parting > 0.0F ? smootherstep(saturate(held.edge * (1.0F / parting))) : Dual<2>(1.0F);
-            const Dual<2> failed = positive_share(ruggedness(held.site, crumble, raggedness, branch(seed, 1U)) + normal_quantile(missing), 1.0F / farthest_deviation);
+            const Dual<2> failed = patches(rough(held.site, crumble, hurst, branch(seed, 1U)), missing, 1.0F / farthest_deviation);
             return failed * detached * cavity;
         };
         const Dual<2> hole = missing * crumble > 0.0F ? fallen() : Dual<2>();
@@ -156,7 +157,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
         const Dual<2> drag = pressure.value * mortar.sand.size * mortar.sand.share > 0.0F ? tooled() : Dual<2>();
         const Surface_state filling = mortar.formed(recessed, {.pressed = pressure, .openness = 1.0F - pressure, .standing = 1.0F - pressure}).surface().raised(drag);
         const auto smeared = [&] {
-            const Dual<2> thickness = max(ruggedness(held.site, 2.0F * reach, raggedness, seed) - bare + min(held.edge, 0.0F) * (1.0F / reach), 0.0F);
+            const Dual<2> thickness = positive_part(rough(held.site, 2.0F * reach, hurst, seed) - bare + min(held.edge, 0.0F) * (1.0F / reach));
             const Dual<2> share = -expm1(thickness * -farthest_deviation);
             const Surface_state residue =
                 filling.with<&Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::gap_depth>(held.height, held.coat, held.edge, held.gap_depth).raised(mortar.sand.size);

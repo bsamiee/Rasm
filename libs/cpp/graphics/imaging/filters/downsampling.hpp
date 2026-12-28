@@ -25,7 +25,8 @@ constexpr auto level_of(scheduling_resource content, std::uint32_t level) -> sch
 
 constexpr auto most_levels(const scheduling_resource& content) -> std::uint32_t { return static_cast<std::uint32_t>(std::bit_width(std::max(content.extent[0], content.extent[1]))); }
 
-inline auto downsampled(scheduling::Plan& plan, scheduling::Resource picture, scheduling_resource content, std::uint32_t levels, std::uint32_t restrained = 0U, float restraint = 1.0F)
+inline auto downsampled(
+    scheduling::Plan& plan, scheduling::Resource picture, scheduling_resource content, std::uint32_t levels, std::uint32_t restrained = 0U, float restraint = 1.0F, bool repeats = false)
     -> scheduling::Resource {
     constexpr std::uint16_t farthest_tap = 3U;
     content.levels = std::clamp(levels, 1U, most_levels(content));
@@ -40,7 +41,7 @@ inline auto downsampled(scheduling::Plan& plan, scheduling::Resource picture, sc
                     .access = scheduling_access_read,
                     .level = level,
                     .reach = {farthest_tap + 1U, farthest_tap + 1U}}},
-            {.records = {scheduling::Record{Imaging_downsample{.restraint = level < restrained ? restraint : 0.0F}}}});
+            {.records = {scheduling::Record{Imaging_downsample{.restraint = level < restrained ? restraint : 0.0F, .repeats = repeats ? 1U : 0U}}}});
     });
     return held;
 }

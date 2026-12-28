@@ -18,6 +18,13 @@ enum { effect_layer_most_regions = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+typedef enum __attribute__((enum_extensibility(closed))) effect_layer_outline_source : uint32_t {
+    effect_layer_outline_source_bounds,
+    effect_layer_outline_source_regions,
+    effect_layer_outline_source_alpha,
+    effect_layer_outline_source_shape
+} effect_layer_outline_source;
+
 typedef struct effect_layer_region {
     simd_float4 rectangle MEANING("Origin and size in points");
     simd_float4 radii MEANING("Corners in points: top left, top right, bottom left, bottom right");
@@ -44,6 +51,28 @@ static inline simd_float4 effect_layer_bounds_joined(const simd_float4 held, con
     joined.z = right - joined.x;
     joined.w = bottom - joined.y;
     return joined;
+}
+
+MEANING("Regions that hold back light as a window or a blind does: the wall around its opening, then the bars between its panes")
+
+static inline uint32_t effect_layer_window_bars(const uint32_t columns, const uint32_t rows) { return 1U + (columns > 1U ? columns - 1U : 0U) + (rows > 1U ? rows - 1U : 0U); }
+
+MEANING("One of those regions. The opening is an origin and size in points, the wall as wide as stated at least")
+
+static inline effect_layer_region effect_layer_window_bar(const simd_float4 opening, const uint32_t columns, const uint32_t rows, const float bar, const float wall, const uint32_t index) {
+    const uint32_t across = columns > 1U ? columns : 1U;
+    const uint32_t down = rows > 1U ? rows : 1U;
+    const float narrow = opening.z < opening.w ? opening.z : opening.w;
+    const float hole = narrow / (narrow + 2.0F * wall);
+    const float grown = 0.5F * (1.0F - 1.0F / hole);
+    const float column = opening.x + opening.z * (float)index / (float)across - 0.5F * bar;
+    const float row = opening.y + opening.w * ((float)index - (float)(across - 1U)) / (float)down - 0.5F * bar;
+    const simd_float4 around = {opening.x + grown * opening.z, opening.y + grown * opening.w, opening.z / hole, opening.w / hole};
+    const simd_float4 upright = {column, opening.y, bar, opening.w};
+    const simd_float4 level = {opening.x, row, opening.z, bar};
+    const effect_layer_region frame = {.rectangle = around, .hole = hole};
+    const effect_layer_region between = {.rectangle = index < across ? upright : level};
+    return index == 0U ? frame : between;
 }
 #endif
 
@@ -173,6 +202,16 @@ template <typename Rows, typename Carried, typename Fill>
         };
         return held.counts(region_outside(point, region)) ? nearby() : held;
     });
+}
+
+MEANING("Distance to the outline of a layer at the place of a site. Its opacity has a distance where one region reads it from the picture beside the layer")
+
+static inline auto outline_contour(const Site at, const effect_layer_outline_source source, const float flow, const device effect_layer_region* const regions, const uint count) -> Shape_contour {
+    const float2 point = at.position - at.bounds.xy;
+    const auto joined = [&] {
+        return regions_joined(point, [=](const uint index) { return regions[index]; }, count, Shape_join<float>{flow, 0.0F}, [](const uint, const Shape_contour) { return 0.0F; }).contour();
+    };
+    return source == effect_layer_outline_source_bounds ? region_contour(point, {.rectangle = float4(float2(0.0F), at.bounds.zw)}) : count == 1U ? region_contour(at, regions[0]) : joined();
 }
 
 #endif

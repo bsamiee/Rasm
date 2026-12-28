@@ -129,7 +129,7 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
     const auto wanted = [&](std::uint32_t index) { return plan.wants(imaging_padding_role_padded + index); };
     const auto side = [&](imaging_padding_role mask, imaging_padding_role first) {
         const imaging_distance_transform covered{
-            .threshold = asked.threshold, .first = 1U << asked.channel, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {.x = 1.0F, .y = 1.0F}
+            .threshold = asked.threshold, .first = 1U << asked.channel, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {1.0F, 1.0F}
         };
         const auto marked = plan.required(mask, whole);
         return Seam_side{.mask = marked, .sites = Nearest_sites::of(plan, covered, marked, whole.extent[0], whole.extent[1]).storage, .planes = each_plane([&](std::uint32_t index) {
@@ -156,8 +156,8 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
         const auto rows = plan.required(imaging_padding_role_continuations, buffer(count * sizeof(imaging_continuation)));
         imaging_carried_planes carried{
             .source = asked.corner,
-            .output = {.x = asked.corner.x + asked.first.x, .y = asked.corner.y + asked.first.y},
-            .beyond = leaves ? asked.beyond : packed_float2{.x = static_cast<float>(asked.corner.x), .y = static_cast<float>(asked.corner.y)},
+            .output = {asked.corner.x + asked.first.x, asked.corner.y + asked.first.y},
+            .beyond = leaves ? asked.beyond : packed_float2{static_cast<float>(asked.corner.x), static_cast<float>(asked.corner.y)},
             .coverage = asked.channel
         };
         std::ranges::copy(asked.lanes, std::ranges::begin(carried.lanes));

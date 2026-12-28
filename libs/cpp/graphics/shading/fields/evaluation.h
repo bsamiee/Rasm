@@ -218,7 +218,7 @@ template <typename Record, typename Host, typename... Type>
     thread uchar* const bytes = reinterpret_cast<thread uchar*>(&driven);
     fields_read(chain, types, at, host, 0U, [&](const uint count, const auto read, const Field_sample found) __attribute__((always_inline)) {
         const device field_follower* const following = read.followers() + read.step().own;
-        each(Steps<field_controls_limit>(read.step().followers), [&](const uint index) {
+        each(Steps<field_controls_limit>(uint(read.step().followers)), [&](const uint index) {
             const uint place = following[index].offset - first;
             const auto stored = [&] { with<&field_control::offset>(following[index].control(), place).store(following[index].answer(found), bytes); };
             const bool followed = field_reach(following[index].reach) == reach && place < sizeof(Record);

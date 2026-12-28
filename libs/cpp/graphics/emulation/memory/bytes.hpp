@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
-#include <type_traits>
+#include <utility>
 
 namespace graphics::emulation {
 
@@ -18,7 +18,7 @@ public:
 
     ~Bytes();
 
-    auto data() const -> std::byte* { return first_.get(); }
+    auto data() const [[clang::lifetimebound]] -> std::byte* { return first_.get(); }
 
     auto size() const -> std::size_t { return size_; }
 

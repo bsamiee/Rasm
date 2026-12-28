@@ -110,7 +110,7 @@ inline auto spreading_light(const Fourier_tiles record, const float4 color) -> f
     output.write(pixel.a > 0.0F ? restored() : pixel, position);
 }
 
-[[kernel]] void cubic_upsample(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]]) {
+[[kernel]] void imaging_cubic_upsample(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]]) {
     const uint2 position = grid_position();
     const float2 scale = float2(texture_extent(input)) / float2(texture_extent(output));
     output.write(cubic_bspline(input, (float2(position) + 0.5F) * scale, scale != 1.0F), position);

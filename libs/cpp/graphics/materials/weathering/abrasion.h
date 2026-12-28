@@ -329,7 +329,7 @@ inline auto material_abrasive::pressed(const Surface_location at) const -> Dual<
 }
 
 [[gnu::always_inline]] inline auto Abrasion::finished(const Surface_state held, const Abraded& worked) const -> Surface_state {
-    const float solid = 1.0F - held.pores.value * safe_div(held.pore_depth.value, held.pore_depth.value + worked.scratch);
+    const float solid = 1.0F - held.opened().value * safe_div(held.pore_depth.value, held.pore_depth.value + worked.scratch);
     const bool scored = worked.scratch * solid > 0.0F && passes.first[worked.scratcher].grit * passes.first[worked.scratcher].scratches > 0.0F;
     const auto cut = [&] {
         const material_abrasive pass = passes.first[worked.scratcher];

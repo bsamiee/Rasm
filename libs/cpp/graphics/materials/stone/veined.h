@@ -29,7 +29,6 @@ typedef struct material_ground {
     material_grain grain MEANING("Crystals that interlock where the rock grew anew");
     uint32_t seed MEANING("Draw of the block");
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/coverage.h"
     template <typename Flecks>
     auto under(const struct Rock_place& at, const Flecks flecks) const -> struct Overlay;
 #endif
@@ -67,6 +66,7 @@ typedef struct ROLE(substance, 1.5F) material_veined {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"

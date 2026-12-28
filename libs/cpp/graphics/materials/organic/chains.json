@@ -134,7 +134,7 @@
             "stages": [
                 { "stage": "material_hide", "base": "cow", "drum": { "depth": 0.0 }, "milling": 0.0 },
                 { "stage": "material_dye", "base": "logwood" },
-                { "stage": "material_coating", "film": "pigment", "seed": 1 }
+                { "stage": "material_paint", "coats": [{ "name": "finish", "film": "pigment", "pigments": "ivory_black", "seed": 1 }] }
             ]
         },
         "patent_leather": {
@@ -143,7 +143,7 @@
             "stages": [
                 { "stage": "material_hide", "base": "calf" },
                 { "stage": "material_dye", "base": "logwood" },
-                { "stage": "material_coating", "film": "patent", "seed": 2 }
+                { "stage": "material_paint", "coats": [{ "name": "finish", "film": "patent", "seed": 2 }] }
             ]
         },
         "saffiano_leather": {
@@ -153,7 +153,7 @@
                 { "stage": "material_hide", "base": "calf" },
                 { "stage": "material_dye", "base": "logwood" },
                 { "stage": "material_embossing", "base": "saffiano" },
-                { "stage": "material_coating", "film": "pigment", "seed": 3 }
+                { "stage": "material_paint", "coats": [{ "name": "finish", "film": "pigment", "pigments": "ivory_black", "seed": 3 }] }
             ]
         },
         "mock_crocodile_leather": {
@@ -163,7 +163,7 @@
                 { "stage": "material_hide", "base": "calf" },
                 { "stage": "material_dye", "base": "cognac" },
                 { "stage": "material_embossing", "base": "crocodile" },
-                { "stage": "material_coating", "film": "patent", "seed": 6 }
+                { "stage": "material_paint", "coats": [{ "name": "finish", "film": "patent", "seed": 6 }] }
             ]
         },
         "tooled_leather": {
@@ -202,7 +202,7 @@
                 { "stage": "material_hide", "base": "calf" },
                 { "stage": "material_dye", "base": "logwood" },
                 { "stage": "material_embossing", "base": "haircell" },
-                { "stage": "material_coating", "film": "pigment", "seed": 4 },
+                { "stage": "material_paint", "coats": [{ "name": "finish", "film": "pigment", "pigments": "ivory_black", "seed": 4 }] },
                 { "stage": "material_perforation", "base": "car_seat" }
             ]
         },
@@ -228,7 +228,7 @@
                     "opening": 0.6,
                     "crushing": { "base": "crushed", "size": 0.12, "count": 4, "slope": 0.1, "evenness": 0.4, "patch": 0.2, "width": 0.0008, "wear": 0.5, "seed": 14 },
                     "stiffness": { "thickness": 0.0012, "relaxation": 0.03, "softness": 0.5, "crossing": 0.01 },
-                    "face": { "core": [0.42, 0.27, 0.16], "baring": 0.6, "whitening": 0.1, "roughness": 0.7, "tuft": 0.0005, "nap": 0.00002 }
+                    "face": { "core": [0.42, 0.27, 0.16], "baring": 0.6, "whitening": 0.1, "roughness": 0.7, "tuft": 0.0005, "nap": 2e-5 }
                 },
                 { "stage": "material_leather_wear", "base": "strap" }
             ]
@@ -240,26 +240,25 @@
                 { "stage": "material_hide", "base": "calf" },
                 { "stage": "material_dye", "base": "cognac" },
                 {
-                    "stage": "material_coating",
-                    "film": {
-                        "colorants": [
-                            { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.2 },
-                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.02 }
-                        ],
-                        "thickness": 6e-5,
-                        "leveling": 0.0003,
-                        "cling": 0.35,
-                        "unevenness": 0.15,
-                        "reach": 0.05,
-                        "roughness": 0.42,
-                        "ior": 1.5
-                    },
-                    "cracks": {
-                        "network": { "walls": "grain", "across": 0.02, "along": 0.035, "turn": 0.5, "spread": 0.7, "bend": 0.3, "share": 0.9, "aperture": 0.00035, "aperture_spread": 0.6, "scaling": 0.8, "bias": 0.4, "zone": 0.05, "zoning": 1.2, "division": 0.85, "seed": 21, "finest": 0.0017 },
-                        "motion": { "curl": 6e-5, "curl_reach": 0.0008 }
-                    },
-                    "loss": { "fronts": { "preference": { "reach": 0.002, "clustering": 1.4, "cluster": 0.05 }, "sites": { "spacing": 0.02, "delay": 5.0, "speed": 0.0015, "speed_spread": 1.5, "raggedness": 0.5 }, "grain": 0.01, "seed": 22 }, "dose": 1.2, "breakage": 0.8, "scatter": 0.0015 },
-                    "seed": 5
+                    "stage": "material_paint",
+                    "coats": [
+                        {
+                            "name": "finish",
+                            "film": { "thickness": 6e-5, "leveling": 0.0003, "cling": 0.35, "roughness": 0.42, "ior": 1.5 },
+                            "pigments": {
+                                "colorants": [
+                                    { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.2 },
+                                    { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.02 }
+                                ]
+                            },
+                            "cracks": {
+                                "network": { "walls": "grain", "spacing": 0.02, "length": 0.035, "turn": 0.5, "spread": 0.7, "bend": 0.3, "share": 0.9, "aperture": 0.00035, "aperture_spread": 0.6, "scaling": 0.8, "bias": 0.4, "zone": 0.05, "zoning": 1.2, "division": 0.85, "seed": 21, "finest": 0.0017 },
+                                "motion": { "curl": 6e-5, "curl_reach": 0.0008 }
+                            },
+                            "loss": { "fronts": { "preference": { "reach": 0.002, "clustering": 1.4, "cluster": 0.05 }, "sites": { "spacing": 0.02, "delay": 5.0, "speed": 0.0015, "speed_spread": 1.5, "raggedness": 0.5 }, "grain": 0.01, "seed": 22 }, "breakage": 0.8, "scatter": 0.0015, "age": 1.2 },
+                            "seed": 5
+                        }
+                    ]
                 }
             ]
         }

@@ -77,15 +77,13 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
 }
 
 auto measured_rows(Plan& plan, const Measured_pictures& pictures, std::span<const Imaging_measured> rows, Resource table, std::uint32_t first) -> Resource {
-    const auto side = [](std::int32_t first, std::int32_t end) static { return static_cast<std::uint32_t>(std::max(end - first, 0)); };
     const auto read = [](std::uint32_t slot, Resource picture) static {
         return scheduling_argument{.kind = scheduling_argument_kind_texture, .slot = slot, .resource = std::to_underlying(picture), .access = scheduling_access_read};
     };
     std::ranges::for_each(std::views::indices(rows.size()), [&](std::size_t index) {
         auto row = rows[index];
         row.row = first + static_cast<std::uint32_t>(index);
-        const auto width = side(row.region.left, row.region.right);
-        const auto height = side(row.region.top, row.region.bottom);
+        const auto [width, height] = region_extent(row.region);
         const auto parts = plan.scratch(scheduling::buffer(measured_scratch_bytes(width, height), true));
         plan.add({.function = "imaging_measured",
                      .grid = {measured_tiles(width), measured_tiles(height), 1U},

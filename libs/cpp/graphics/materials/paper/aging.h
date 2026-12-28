@@ -62,7 +62,7 @@ typedef struct ROLE(wear, 0.3F) material_cockling {
 inline auto material_paper_aging::operator()(const Surface_state held) const -> Surface_state {
     constexpr float ragged = 0.35F;
     const auto creeping = [&] {
-        const Dual<2> drift = ruggedness(held.stock, float3(8.0F * reach), metal::exp2(-brownian), seed);
+        const Dual<2> drift = rough(held.stock, 8.0F * reach, brownian, seed);
         return rim * metal::exp(metal::min(held.edge.value, 0.0F) / reach * metal::exp(ragged * drift.value));
     };
     const float dose = yellowing + (rim > 0.0F ? creeping() : 0.0F);

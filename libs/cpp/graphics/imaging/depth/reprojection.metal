@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/camera/motion_blur.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/kernel.h"

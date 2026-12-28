@@ -47,7 +47,7 @@
             {
                 "stage": "material_fractures",
                 "base": "hairlines",
-                "network": { "across": 0.45, "along": 0.45, "turn": 0.4, "spread": 0.6, "share": 1.0, "aperture": 0.0012, "finest": 0.04, "division": 0.9 },
+                "network": { "spacing": 0.45, "length": 0.45, "turn": 0.4, "spread": 0.6, "share": 1.0, "aperture": 0.0012, "finest": 0.04, "division": 0.9 },
                 "filling": { "body": { "color": [0.2, 0.19, 0.18] }, "rise": -0.0004, "open": 0.0, "margin": { "color": [0.24, 0.23, 0.21], "roughness": 0.9, "ior": 1.5 }, "margin_width": 0.009, "margin_spread": 0.6 }
             }
         ]
@@ -71,9 +71,9 @@
                                     { "opening": 0.026, "passing": 1 },
                                     { "opening": 0.018, "passing": 0.5 },
                                     { "opening": 0.011, "passing": 0.1 },
-                                    { "opening": 0.005, "passing": 0.03 }
-                                ],
-                                "finest": 0.002
+                                    { "opening": 0.005, "passing": 0.03 },
+                                    { "opening": 0.002, "passing": 0.0 }
+                                ]
                             },
                             "segregation": 0.8,
                             "patch": 0.22
@@ -131,9 +131,9 @@
                                     { "opening": 0.0125, "passing": 1 },
                                     { "opening": 0.008, "passing": 0.55 },
                                     { "opening": 0.004, "passing": 0.15 },
-                                    { "opening": 0.002, "passing": 0.04 }
-                                ],
-                                "finest": 0.001
+                                    { "opening": 0.002, "passing": 0.04 },
+                                    { "opening": 0.001, "passing": 0.0 }
+                                ]
                             },
                             "volume": 0.6
                         }
@@ -223,9 +223,9 @@
                                 { "opening": 0.002, "passing": 1 },
                                 { "opening": 0.0012, "passing": 0.75 },
                                 { "opening": 0.0007, "passing": 0.45 },
-                                { "opening": 0.0004, "passing": 0.2 }
-                            ],
-                            "finest": 0.0002
+                                { "opening": 0.0004, "passing": 0.2 },
+                                { "opening": 0.0002, "passing": 0.0 }
+                            ]
                         }
                     }
                 }
@@ -251,9 +251,9 @@
                                 { "opening": 0.002, "passing": 1 },
                                 { "opening": 0.0012, "passing": 0.75 },
                                 { "opening": 0.0007, "passing": 0.45 },
-                                { "opening": 0.0004, "passing": 0.2 }
-                            ],
-                            "finest": 0.0002
+                                { "opening": 0.0004, "passing": 0.2 },
+                                { "opening": 0.0002, "passing": 0.0 }
+                            ]
                         }
                     }
                 }

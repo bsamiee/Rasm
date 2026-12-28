@@ -242,7 +242,7 @@ auto weighed(std::span<const Facing> faces, std::invocable<const Facing&> auto v
 auto faces_of(const Light_weights& light, std::span<const float> facings) -> std::vector<Facing> {
     constexpr auto side = std::size_t{imaging_light_facing_side};
     const auto lanes = [&](std::size_t index) { return facings.subspan(4U * index).first<4>(); };
-    const auto seen = std::views::indices(facings.size() / 4U) | std::views::filter([&](std::size_t index) { return lanes(index)[3] > 0.0F; });
+    const auto seen = std::views::indices(facings.size() / 4U) | std::views::filter([&](std::size_t index) { return lanes(index)[3] > 0.0F; }) | std::ranges::to<std::vector>();
     const auto total = std::ranges::fold_left(seen, 0.0F, [&](float held, std::size_t index) { return held + lanes(index)[3]; });
     const auto faces = seen | std::views::transform([&](std::size_t index) {
         const auto texel = lanes(index);
@@ -368,7 +368,7 @@ auto warmth(simd_float2 color) -> Warmth {
     constexpr auto rounds = 9U;
     const auto apart = [color](float mired) { return simd_length(color - glowing(mired)); };
     const auto nearest = std::ranges::fold_left(std::views::indices(rounds), simd_make_float2(0.5F * (coolest + warmest), 0.5F * (warmest - coolest)), [&](simd_float2 held, std::uint32_t) {
-        const auto tried = std::views::indices(steps + 1U) | std::views::transform([held](std::uint32_t step) {
+        const auto tried = std::views::indices(steps + 1U) | std::views::transform([=](std::uint32_t step) {
             return std::clamp(held.x + held.y * (2.0F * static_cast<float>(step) / static_cast<float>(steps) - 1.0F), coolest, warmest);
         });
         return simd_make_float2(*std::ranges::min_element(tried, {}, apart), 0.3F * held.y);

@@ -45,6 +45,42 @@ private:
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 
+struct Strand_closing {
+    int lines MEANING("Strands that differ before the tile comes round");
+    int2 step MEANING("Sides of the tile crossed from one of those rounds to the next") = 0;
+    int2 loop MEANING("Sides crossed before a strand meets itself") = 0;
+    float2 along MEANING("Meters along the strand each side takes") = 0.0F;
+
+    static auto of(const int2 moved, const float2 along) -> Strand_closing {
+        struct Division {
+            int2 left;
+            int2 across;
+            int2 down;
+        };
+
+        const Division found = fold(
+            Steps<40U>(),
+            Division{moved, int2(1, 0), int2(0, 1)},
+            [](const uint, const Division held) {
+                const int whole = held.left.x / held.left.y;
+                const auto next = [&](const int2 pair) { return int2(pair.y, pair.x - whole * pair.y); };
+                return Division{next(held.left), next(held.across), next(held.down)};
+            },
+            [](const Division held) { return held.left.y != 0; });
+        const int lines = found.left.x;
+        return {metal::abs(lines), int2(found.across.x, found.down.x) * (lines < 0 ? -1 : 1), lines != 0 ? int2(moved.y, -moved.x) / lines : int2(1, 0), along};
+    }
+
+    auto round() const -> float { return metal::abs(metal::dot(along, float2(loop))); }
+
+    auto shift(const float number) const -> float {
+        const int home = wrapped_index(int(number), lines);
+        const int2 sides = lines > 0 ? step * ((home - int(number)) / lines) : int2(0);
+        const int turns = loop.x != 0 ? sides.x / loop.x : 0;
+        return metal::dot(along, float2(sides - loop * turns));
+    }
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto material_plaiting::form(const uint way) const -> Cord_form {
@@ -100,23 +136,27 @@ inline auto material_plaiting::operator()(const Surface_state held) const -> Sur
                 const float reach = loosest * form(way).breadth + pixel;
                 const float first = own.below(place - reach) + 1.0F;
                 const float between = own.members > 1U ? own.spacing : own.pitch;
-                const Dual<2> along(metal::dot(site, turn[0]), turn[0] * weave.stated);
+                const metal::float2x2 sides(weave.cell * float2(weave.steps[0]), weave.cell * float2(weave.steps[1]));
+                const Strand_closing closing = Strand_closing::of(int2(int(weave.moved(way, sides[0])), int(weave.moved(way, sides[1]))), turn[0] * sides);
+                const Dual<2> run(metal::dot(site, turn[0]), turn[0] * weave.stated);
                 const auto laid = [&](const uint index, const Cloth_sample stack) {
                     const float number = first + float(index);
                     const float center = own.center(number);
-                    const Crossing_contacts contacts = weave.met(way, number, along.value);
-                    const Dual<2> lift = contacts.lift(along);
-                    const Crossing_contact nearest = contacts.nearest(along.value);
+                    const Crossing_contacts contacts = weave.met(way, number, run.value);
+                    const Dual<2> lift = contacts.lift(run);
+                    const Crossing_contact nearest = contacts.nearest(run.value);
+                    const float shift = closing.shift(number);
+                    const Dual<2> along = run + shift;
                     const Crossing_contact other = nearest.place == contacts.before.place ? contacts.after : contacts.before;
                     const Crossing_contact high = nearest.side > 0.0F ? nearest : other;
                     const auto crown = [&]() -> Strand_crown {
                         const Strand_way beyond = way_of(high.way);
                         const float apart = beyond.pitch / (float(beyond.members) * metal::abs(metal::dot(turn[0], beyond.turn()[1])));
-                        return {high.place, high.lift + own.rise, apart, pcg(uint3(high.way, weave.numbered(high.way, high.number), 14U)).x};
+                        return {high.place + shift, high.lift + own.rise, apart, pcg(uint3(high.way, weave.numbered(high.way, high.number), 14U)).x};
                     };
                     const Cut_stretch cut = cut_stretch(ways.first[way].stretches, point, held.period.length, along, 0.5F * between, [&](const float2 at) {
                         const float2 stated = weave.stated * at;
-                        return float2(metal::dot(stated, turn[0]), metal::dot(stated, turn[1]) - center);
+                        return float2(metal::dot(stated, turn[0]) + shift, metal::dot(stated, turn[1]) - center);
                     });
                     const Cloth_sample seen = strung(cords,
                         named(way),
@@ -129,7 +169,8 @@ inline auto material_plaiting::operator()(const Surface_state held) const -> Sur
                             .lift = lift,
                             .key = pcg(uint4(weave.numbered(way, number), seed, way, 10U)).x,
                             .pitch = between,
-                            .crown = high.side > 0.0F ? crown() : Strand_crown{}},
+                            .crown = high.side > 0.0F ? crown() : Strand_crown{},
+                            .round = closing.round()},
                         {.point = point, .heading = turn[0], .pixel = pixel},
                         footprint);
                     const float sunk = metal::max(own.rise - lift.value, 0.0F);

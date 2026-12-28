@@ -50,8 +50,8 @@
             "source": "Charcoal 2.3 mm deep after 30 minutes of contact with a hot plate: PMC9182028",
             "cracks": {
                 "walls": { "amplitude": 0.000461, "wavelength": 0.012, "hurst": 0.8 },
-                "across": 0.075,
-                "along": 0.09,
+                "spacing": 0.075,
+                "length": 0.09,
                 "turn": 0.12,
                 "spread": 0.7,
                 "bend": 0.2,
@@ -67,7 +67,7 @@
                 "taper": 0.5,
                 "segment": 1.0,
                 "seed": 31,
-                "down": 0.0028,
+                "depth": 0.0028,
                 "closing": 0.5
             },
             "motion": { "rise": 0.0004, "tilt": 0.02, "curl_reach": 0.01 },
@@ -138,12 +138,6 @@
         "antique": { "base": "brown", "tint": [0.12, 0.05, 0.018] },
         "ebonized": { "base": "brown", "tint": [0.086, 0.076, 0.093] },
         "gray_stain": { "base": "brown", "tint": [0.42, 0.45, 0.52], "uptake": 0.6, "depth": 0.0003, "roughness": 0.5 }
-    },
-    "material_grain_filling": {
-        "lime": { "filler": { "color": [0.72, 0.7, 0.66], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "share": 0.7 },
-        "white_paste": { "filler": { "color": [0.74, 0.72, 0.68], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "share": 0.5, "veil": 0.45 },
-        "ceruse": { "filler": { "color": [0.62, 0.62, 0.62], "roughness": 0.9, "ior": 1.5, "hardness": 0.2 }, "share": 0.8, "veil": 0.6 },
-        "dark_putty": { "filler": { "color": [0.02, 0.017, 0.014], "roughness": 0.5, "ior": 1.5, "hardness": 0.25 }, "share": 0.97, "least": 0.002 }
     },
     "material_abrasive": {
         "wire_on_wood": { "removal": 0.0006, "reference": 0.16, "selectivity": 2.0, "pad": 0.02, "unevenness": 0.25, "hardness": 0.55, "roughness": 0.75, "seed": 51 },

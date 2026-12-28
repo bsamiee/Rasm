@@ -28,9 +28,9 @@ extern "C" {
 typedef enum __attribute__((enum_extensibility(closed))) effect_sky_role : uint32_t {
     effect_sky_role_picture MEANING("The scene seen through the air, with the sky behind it, or the sky alone where no scene is given"),
     effect_sky_role_scene MEANING("Light of the scene, premultiplied, which the caller gives"),
-    effect_sky_role_depth MEANING("Depth of the scene, coded as the view states, which the caller gives. Without it the scene stands before all the air"),
+    effect_sky_role_depth MEANING("Depth of the scene, coded as the view states, which the caller gives. Without it the scene stands before all air and cloud, and painted fog covers it whole"),
     effect_sky_role_cover MEANING("Share of the picture the sky shows in, which the caller gives"),
-    effect_sky_role_sky MEANING("The sky behind everything, linear"),
+    effect_sky_role_sky MEANING("The sky behind everything, premultiplied and linear. One the caller gives takes the place of the one drawn"),
     effect_sky_role_air MEANING("Light the air sends from before the scene, linear. None where nothing stands, as the sky holds it there"),
     effect_sky_role_transmission MEANING("Share of the scene's light that passes the air"),
     effect_sky_role_distances MEANING("Mean distance that light comes from in meters, and the mean of its square"),
@@ -125,6 +125,6 @@ static inline auto scene_distance(const constant effect_sky_lens& lens, const Ra
     return shading::surface_distance(lens.view, sight, depth, texel);
 }
 
-static inline auto finished(const float3 color, const constant effect_sky_lens& lens) -> float3 { return display_encoded(metal::min(color, lens.most), lens.encoding); }
+static inline auto finished(const float4 color, const constant effect_sky_lens& lens) -> float4 { return display_encoded(float4(metal::min(color.rgb, lens.most), color.a), lens.encoding); }
 
 #endif

@@ -126,7 +126,7 @@ typedef struct imaging_film_gate_motion {
 static_assert(sizeof(imaging_film_gate_motion) == 12U && alignof(imaging_film_gate_motion) == 4U);
 static_assert(sizeof(Film_marks) == 136U && alignof(Film_marks) == 4U);
 static_assert(sizeof(Film_event) == 16U && sizeof(Film_point) == 16U && sizeof(Film_marking) == 72U && sizeof(Film_slip) == 12U);
-static_assert(sizeof(Film_damage) == 112U && alignof(Film_damage) == 4U && sizeof(Film_gate) == 144U && alignof(Film_gate) == 4U);
+static_assert(sizeof(Film_damage) == 112U && alignof(Film_damage) == 4U && sizeof(Film_gate) == 140U && alignof(Film_gate) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -730,7 +730,7 @@ struct Film_mark {
 
 // --- [SEARCH]
 
-struct Film_population {
+struct Nearby_marks {
     uint order;
     bool scattered;
     float2 center;
@@ -759,7 +759,7 @@ struct Film_marked {
 
     auto median(const thread Film_marks& kind) const -> float { return kind.size > 0.0F ? kind.size : float(metal::max(kind.span.count, 1U)) * pitch(); }
 
-    auto population(const uint order, const float2 point, const float2 half_box) const -> Film_population {
+    auto nearby(const uint order, const float2 point, const float2 half_box) const -> Nearby_marks {
         constexpr float square_centimeter = 1.0e+8F;
         constexpr float narrowest = 16.0F;
         constexpr uint widest = 256U;
@@ -803,7 +803,7 @@ struct Film_marked {
         };
     }
 
-    [[gnu::always_inline]] auto candidate(const thread Film_population& held, const uint step) const -> Film_candidate { return held.scattered ? strewn(held, step) : set(held, step); }
+    [[gnu::always_inline]] auto candidate(const thread Nearby_marks& held, const uint step) const -> Film_candidate { return held.scattered ? strewn(held, step) : set(held, step); }
 
     [[gnu::always_inline]] auto wear(const Film_found found, const float2 point, const Film_layers layers) const -> float4 {
         const Film_marks kind = rows.marks[found.kind];
@@ -828,12 +828,12 @@ struct Film_marked {
 
     auto worn(const float2 point, const Film_layers layers) const -> float4 {
         constexpr uint budget = 0x10000U;
-        const auto opened = [&](const uint order) __attribute__((always_inline)) { return population(order, point, float2(0.0F)); };
+        const auto opened = [&](const uint order) __attribute__((always_inline)) { return nearby(order, point, float2(0.0F)); };
         return fold_groups(Steps<budget>(),
             metal::min(marking.marks, uint(film_damage_limit_populations)),
             float4(0.0F),
             opened,
-            [&](const thread Film_population& held, const uint step, const float4 sum) __attribute__((always_inline)) {
+            [&](const thread Nearby_marks& held, const uint step, const float4 sum) __attribute__((always_inline)) {
                 const Film_candidate near = candidate(held, step);
                 return near.kept ? sum + wear(near.found, point, layers) : sum;
             });
@@ -851,7 +851,7 @@ private:
         return kind.gathering > 0.0F ? metal::saturate((level() - kind.gathering) / (ramp * (1.0F - kind.gathering))) * bursting(kind) : 1.0F;
     }
 
-    [[gnu::always_inline]] auto strewn(const thread Film_population& held, const uint step) const -> Film_candidate {
+    [[gnu::always_inline]] auto strewn(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
         const Film_marks kind = rows.marks[held.order];
         const Film_frame frame = marking.frame;
         const uint slot = step % held.slots;
@@ -873,7 +873,7 @@ private:
         return {{at, words.w, held.order}, metal::all(metal::abs(apart) < held.margin) && float(slot) + where.z < wanted()};
     }
 
-    [[gnu::always_inline]] auto set(const thread Film_population& held, const uint step) const -> Film_candidate {
+    [[gnu::always_inline]] auto set(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
         const Film_marks kind = rows.marks[held.order];
         const float copy = held.first_copy + float(step);
         const uint key = pcg(uint3(held.field, uint(copy), 1U)).x;

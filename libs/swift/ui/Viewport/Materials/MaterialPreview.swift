@@ -32,6 +32,7 @@ public struct MaterialPreview: View {
     private struct Request: Equatable, Sendable {
         let program: ObjectIdentifier
         let studio: ObjectIdentifier?
+        let lighting: UInt64?
         let form: Form
         let framing: MaterialViewport.Framing
         let meters: Float
@@ -116,7 +117,7 @@ public struct MaterialPreview: View {
             case nil, .some: .views(views)
             }
         return Request(
-            program: ObjectIdentifier(program), studio: studio.map(ObjectIdentifier.init), form: form, framing: framing, meters: meters, width: Int((size.width * scale).rounded()),
+            program: ObjectIdentifier(program), studio: studio.map(ObjectIdentifier.init), lighting: studio?.revision, form: form, framing: framing, meters: meters, width: Int((size.width * scale).rounded()),
             height: Int((size.height * scale).rounded()), quality: quality)
     }
 

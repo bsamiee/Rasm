@@ -347,7 +347,7 @@ auto gathered(const Stand& stand, material_scene& scene, const material_lighting
     return each(std::views::indices(passes), [&](std::uint32_t pass) {
         auto next = shot;
         next.samples = std::min(samples_at_once, stand.samples - pass * samples_at_once);
-        const auto given = test::material::answer([&](const material_error** error) { return material_scene_render(&scene, &lighting, &next, 1U, &picture, scheduling_pace_shared, error); });
+        const auto given = test::material::answer([&](const material_error** error) { return material_scene_render(&scene, &lighting, &next, 1U, &picture, scheduling_pace_shared, nullptr, error); });
         return test::metal::require(given.status == material_status_done, Compute_failure::command, given.message);
     });
 }
@@ -377,7 +377,7 @@ auto draw(const Stand& stand, const Shown_design& design, const Drawing& drawing
         };
         return lit(stand, light).and_then([&](const std::shared_ptr<material_lighting>& lighting) {
             return made<material_scene, material_scene_destroy>([&](auto into, auto error) {
-                return material_scene_create(&stand.library.handle(), shapes.data(), shapes.size(), into, error);
+                return material_scene_create(&stand.library.handle(), shapes.data(), shapes.size(), nullptr, into, error);
             }).and_then([&](const std::shared_ptr<material_scene>& scene) {
                 return test::metal::present([stand.device newTextureWithDescriptor:descriptor], Compute_failure::texture, "Cannot allocate a picture").and_then([&](id<MTLTexture> radiance) {
                     return gathered(stand, *scene, *lighting, shot_of(stated, design.side), radiance).and_then([&] { return kept(radiance); });

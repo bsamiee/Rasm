@@ -280,7 +280,7 @@ static inline auto between_tows(const float2 pitch) {
     const Laid_ply first = layup.laid(0U, stack);
     const bool woven = first.ply.body == material_ply_body_sheet && stack.depth > 0.0F && metal::max(cloth.warp.yarn.diameter, cloth.weft.yarn.diameter) > 0.0F;
     const bool bundled = first.ply.body == material_ply_body_mat && chopped.chips.active();
-    const bool aired = air.volume * air.grading.openings().x > 0.0F;
+    const bool aired = air.volume * air.grading.coarsest() > 0.0F;
     const auto matrix = layup.adhesive.surface();
     const auto wet = [&](const float3 dry, const material_fiber fiber, const float load) { return wetted_fibers(dry, fiber, resin.index(), load, float3(layup.adhesive.color)); };
     const auto scattered = [&](const float coarsening, const float density, const uint seed) {
@@ -329,8 +329,8 @@ static inline auto between_tows(const float2 pitch) {
                 return over + (1.0F - over) * (shape_coverage(rim - 1.0F) - shape_coverage(rim - critical));
             };
             const auto merged = [&](const Dual<2> over, const Dual<2> found, const Boolean_level sieve) { return over + (1.0F - over) * (found * sieve.seen + sieve.covered() * ring); };
-            const float largest = air.grading.openings().x;
-            const Boolean_model law{.share = 1.5F * air.volume * (cover + crown) / air.grading.diameter(), .size = largest, .least = air.grading.finest / largest, .levels = 2U};
+            const float largest = air.grading.coarsest();
+            const Boolean_model law{.share = 1.5F * air.volume * (cover + crown) / air.grading.diameter(), .size = largest, .least = air.grading.finest() / largest, .levels = 2U};
             return boolean_fold<2>(law, site, branch(air.seed, 1U), Dual<2>(), caught, merged);
         };
         const float trapped = aired ? bubbled().value : 0.0F;

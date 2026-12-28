@@ -52,12 +52,12 @@ MEANING("Whole number whose share of a length lies nearest the length over times
 
 static inline float pattern_repeat_count(const float times, const float whole) {
     const float count = (times - whole) * (2.0F * whole + 1.0F) > whole ? whole + 1.0F : whole;
-    return count < 0x1p24F ? count : 0x1p24F;
+    return count < 16777216.0F ? count : 16777216.0F;
 }
 
 MEANING("Largest change that still closes a pattern for an author who allows a stretch. At 1 every pattern closes")
 
-static inline float pattern_most_change(const float stretch) { return stretch < 1.0F ? stretch + 0x1p-14F : 0x1p100F; }
+static inline float pattern_most_change(const float stretch) { return stretch < 1.0F ? stretch + 1.0F / 16384.0F : 1.0e30F; }
 
 // --- [FITTING]
 

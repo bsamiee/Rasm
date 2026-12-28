@@ -57,6 +57,7 @@ typedef struct ROLE(wear, 0.2F) material_frost_damage {
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/constituents.h"
+#include "graphics/materials/structure/roughness.h"
 #include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -154,7 +155,7 @@ inline auto material_frost::operator()(const Surface_state held) const -> Surfac
     const float cornered = metal::exp(-safe_div(inward, arris, INFINITY));
     const float open = soaked * metal::saturate(1.0F - held.hardness.value) * metal::mix(face, 1.0F, cornered);
     const auto burst = [&] {
-        const Dual<2> stray = raggedness > 0.0F ? raggedness * ruggedness(held.stock, breadth, metal::exp2(-brownian), branch(seed, 1U)) : Dual<2>();
+        const Dual<2> stray = raggedness > 0.0F ? raggedness * rough(held.stock, breadth, brownian, branch(seed, 1U)) : Dual<2>();
         const auto broken = [&](const Dual<2> depth, const Boolean_element<2> scale) {
             const Dual<2> inside = (1.0F + stray - length(scale.local)) * scale.radius;
             return scale.draw.z < open ? depth + max(min(inside, 2.0F * thickness * scale.radius), 0.0F) : depth;

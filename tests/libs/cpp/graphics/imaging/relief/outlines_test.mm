@@ -159,7 +159,7 @@ TEST_CASE("Values go on past a chart as the surface does, in this tile or the ne
 
         // --- [REQUEST]
 
-        imaging_carried_planes carried{.source = first, .output = first, .beyond = {.x = static_cast<float>(first.x) + tiles, .y = static_cast<float>(first.y)}};
+        imaging_carried_planes carried{.source = first, .output = first, .beyond = {static_cast<float>(first.x) + tiles, static_cast<float>(first.y)}};
         std::ranges::fill(std::span{carried.lanes}.first(2U), imaging_carried_lane{.turn = imaging_turn_vector_down, .lanes = {0U, 1U}, .scale = 1.0F});
         carried.lanes[3] = {.turn = imaging_turn_kept};
         std::ranges::fill(std::span{carried.lanes}.subspan(4U, 2U), imaging_carried_lane{.turn = imaging_turn_vector_up, .lanes = {0U, 1U}, .scale = 0.5F, .bias = 0.5F});
@@ -169,17 +169,17 @@ TEST_CASE("Values go on past a chart as the surface does, in this tile or the ne
         carried.lanes[10] = {.turn = imaging_turn_vector_down, .lanes = {4U, 2U}, .scale = 1.0F};
         const auto continued = [&](std::uint32_t x, std::uint32_t y, packed_float2 texel, packed_float2 across, packed_float2 below) {
             return imaging_continuation{
-                .at = {.x = first.x + x, .y = first.y + y}, .texel = {.x = static_cast<float>(first.x) + tiles + texel.x, .y = static_cast<float>(first.y) + texel.y}, .right = across, .down = below
+                .at = {first.x + x, first.y + y}, .texel = {static_cast<float>(first.x) + tiles + texel.x, static_cast<float>(first.y) + texel.y}, .right = across, .down = below
             };
         };
         const std::array reached{
-            continued(2U, 0U, {.x = 0.75F, .y = 0.5F}, {.x = 0.0F, .y = 1.0F}, {.x = -1.0F, .y = 0.0F}),
-            continued(3U, 1U, {.x = 0.1F, .y = 1.5F}, {.x = -2.0F, .y = 0.0F}, {.x = 0.0F, .y = 2.0F}),
-            continued(6U, 0U, {.x = 1.5F, .y = 0.5F}, {.x = 0.0F, .y = -1.0F}, {.x = 1.0F, .y = 0.0F}),
-            continued(3U, 0U, {.x = 1.5F, .y = 0.5F}, {.x = 0.0F, .y = 1.0F}, {.x = 1.0F, .y = 0.0F})
+            continued(2U, 0U, {0.75F, 0.5F}, {0.0F, 1.0F}, {-1.0F, 0.0F}),
+            continued(3U, 1U, {0.1F, 1.5F}, {-2.0F, 0.0F}, {0.0F, 2.0F}),
+            continued(6U, 0U, {1.5F, 0.5F}, {0.0F, -1.0F}, {1.0F, 0.0F}),
+            continued(3U, 0U, {1.5F, 0.5F}, {0.0F, 1.0F}, {1.0F, 0.0F})
         };
         constexpr float nowhere = std::numeric_limits<float>::max();
-        const std::array ended{continued(2U, 0U, {.x = nowhere, .y = nowhere}, {}, {}), continued(3U, 1U, {.x = -30.0F, .y = 0.5F}, {.x = 1.0F, .y = 0.0F}, {.x = 0.0F, .y = 1.0F})};
+        const std::array ended{continued(2U, 0U, {nowhere, nowhere}, {}, {}), continued(3U, 1U, {-30.0F, 0.5F}, {1.0F, 0.0F}, {0.0F, 1.0F})};
 
         // --- [EXPECTATIONS]
 

@@ -20,13 +20,21 @@ typedef struct Delivery_lane {
 typedef struct Delivery_lanes {
     Delivery_lane each[material_plane_lanes];
     uint32_t count;
-    uint32_t reserved[3];
+    uint32_t formed MEANING("1 to give 1 for the coverage of every texel that was formed, on a chart or past it");
+    uint32_t reserved[2];
 } Delivery_lanes;
 
 typedef struct Texel_range {
     uint32_t least MEANING("Least value of each lane so far, as a whole number in the order of the values")[material_texel_lanes];
     uint32_t most[material_texel_lanes];
 } Texel_range;
+
+#ifdef __cplusplus
+struct Reduced_area {
+    Material_area area MEANING("Every formed texel counted whole, so the two sides of a seam average alike");
+    float covered MEANING("Coverage of those texels, which one past a chart adds nothing to");
+};
+#endif
 
 static_assert(sizeof(Delivery_lanes) == 80U && sizeof(Texel_range) == 2U * sizeof(material_texel));
 
@@ -58,6 +66,12 @@ static inline auto note_range(device Texel_range& range, const material_texel he
 
 // --- [PLANES]
 
+template <typename Row>
+static inline auto delivered_value(const constant Delivery_lanes& lanes, const Row row, const uint property) -> float4 {
+    const float4 held = property_value(row, property);
+    return property == material_property_coverage ? (lanes.formed != 0U ? float4(held != 0.0F) : metal::max(held, 0.0F)) : held;
+}
+
 static inline auto delivered_lane(const float4 value, const Delivery_lane lane, const float) -> float { return value[lane.lane] * lane.scale + lane.bias; }
 
 static inline auto delivered_lane(const float4 value, const Delivery_lane lane, const uint) -> uint {
@@ -80,7 +94,7 @@ static inline auto delivered(const constant Delivery_lanes& lanes, const Row row
     const Delivered none{~0U, float4(0.0F), metal::vec<Channel, 4>(Channel(0), Channel(0), Channel(0), Channel(1))};
     return fold(Steps<material_plane_lanes>(lanes.count), none, [&](const uint channel, const Delivered held) {
         const Delivery_lane lane = lanes.each[channel];
-        const float4 value = lane.property == held.property ? held.value : property_value(row, lane.property);
+        const float4 value = lane.property == held.property ? held.value : delivered_value(lanes, row, lane.property);
         const auto here = uint4(0U, 1U, 2U, 3U) == channel;
         return Delivered{lane.property, value, metal::select(held.channels, metal::vec<Channel, 4>(delivered_lane(value, lane, Channel(0))), here)};
     }).channels;

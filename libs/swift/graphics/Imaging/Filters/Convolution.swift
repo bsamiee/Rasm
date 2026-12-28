@@ -110,7 +110,7 @@ public struct ImageConvolution: Sendable {
             let column = try weights(image.height, reduced.texture.height)
             let across = try Self(size: SIMD2(Int32(row.count), 1), weights: row, across: border, down: border)
             let down = try Self(size: SIMD2(1, Int32(column.count)), weights: column, across: border, down: border)
-            let enlarged = halvings > 0 ? [ImageGPU.kernel("cubic_upsample", into: image, reading: [reduced.texture])] : []
+            let enlarged = halvings > 0 ? [ImageGPU.kernel("imaging_cubic_upsample", into: image, reading: [reduced.texture])] : []
             return try reduced.passes + across.passes(from: reduced.texture, into: scratch) + down.passes(from: scratch, into: reduced.texture) + enlarged
         }
     }

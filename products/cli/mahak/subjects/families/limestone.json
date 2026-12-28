@@ -17,7 +17,8 @@
                                     { "opening": 0.26, "passing": 1 },
                                     { "opening": 0.09, "passing": 0.72 },
                                     { "opening": 0.03, "passing": 0.46 },
-                                    { "opening": 0.01, "passing": 0.2 }
+                                    { "opening": 0.01, "passing": 0.2 },
+                                    { "opening": 0.004, "passing": 0.0 }
                                 ]
                             },
                             "shape": "crushed",
@@ -113,6 +114,14 @@
                 "minerals": { "quartz": { "body": { "color": [0.42, 0.33, 0.23] } }, "iron": { "body": { "color": [0.36, 0.17, 0.11] }, "beds": { "contrast": 1.6 } }, "clay": { "body": { "color": [0.17, 0.13, 0.09] } }, "feldspar": { "body": { "color": [0.55, 0.48, 0.38] } } },
                 "strata": { "sand": { "content": [0.24, 0.07, 0.18] } },
                 "layering": { "beds": { "thickness": 0.2 } }
+            },
+            {
+                "stage": "material_dressing",
+                "base": "drafted",
+                "blows": [{ "share": 4.6, "size": 0.025, "least": 1.0, "halvings": 2, "abundance": 0.75, "nesting": 1.0, "depth": 0.16, "spread": 0.6, "easing": 0.8, "stretch": 0.5, "ridge": 0.0002, "seed": 7 }],
+                "margin": { "width": 0.025, "shoulder": 0.012 },
+                "reference": 0.0,
+                "bruising": 0.6
             },
             { "stage": "material_pointing", "base": "lime", "mortar": { "body": { "color": [0.4, 0.31, 0.21] } }, "joint": { "recess": 0.002 }, "smear": 0.25, "reach": 0.03 },
             { "stage": "material_growth", "base": "soot", "fronts": { "preference": { "facing": [0, 1.5, 0.3] } }, "age": 14 }

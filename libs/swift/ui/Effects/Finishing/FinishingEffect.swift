@@ -114,7 +114,7 @@ public enum FinishingEffect: Sendable {
             let size = frame.bounds.size
             let side = Float(max(1, min(size.width, size.height)))
             let record = ImagingLayout.Deband(
-                radius: min(radius.held(from: 0, or: 0) * side, Float(max(size.width, size.height))), threshold: threshold.held(from: 0, or: 0), dither: dither.held(from: 0, or: 0))
+                radius: min(radius.held(from: 0, or: 0) * side, Float(max(size.width, size.height))), threshold: threshold.held(from: 0, or: 0), dither: dither.held(from: 0, or: 0), step: 1 / 255)
             return EffectDraw(FinishingFunction.deband, record, reach: .square(record.radius))
         }
     }
@@ -126,7 +126,7 @@ public enum FinishingEffect: Sendable {
 
         private func record(budget: EffectBudget, encoded: Bool) -> Antialias {
             Antialias(
-                luminance: .init(Gamut.sRGB.luminanceWeights), threshold: min(threshold.held(from: 0, or: 0.06), 1), search: UInt32(max(1, Double(searchLength) * budget.sampleScale)),
+                light: .init(Gamut.sRGB.luminanceWeights), threshold: min(threshold.held(from: 0, or: 0.06), 1), search: UInt32(max(1, Double(searchLength) * budget.sampleScale)),
                 encoded: encoded ? 1 : 0)
         }
 
@@ -146,8 +146,8 @@ public enum FinishingEffect: Sendable {
                 try allocator.texture(width: source.width, height: source.height, pixelFormat: .rg16Float, label: "Finishing.EdgeSignal")
             }
             let passes = [
-                Pass("antialias_signal", bindings: Pass.bindings([signal, source], buffers: [settings]), library: .imaging),
-                Pass("antialias", bindings: Pass.bindings([textures.destination, source, signal, textures.picture], buffers: [settings]), library: .imaging)
+                Pass("imaging_antialias_signal", bindings: Pass.bindings([signal, source], buffers: [settings]), library: .imaging),
+                Pass("imaging_antialias", bindings: Pass.bindings([textures.destination, source, signal, textures.picture], buffers: [settings]), library: .imaging)
             ]
             try EffectLibrary.encode(passes, into: &graph, label: "Effects.Antialias")
         }

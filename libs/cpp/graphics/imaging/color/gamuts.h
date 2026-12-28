@@ -67,12 +67,11 @@ inline auto gamut_fit_applied(const float3 color, const Imaging_gamut_fit fit) -
     const float3 lab = rgb_to_oklab(color, inverse ? fit.target : fit.source);
     const float lightness = inverse ? lab.x : metal::clamp(lab.x, 0.0F, metal::precise::powr(fit.peak, 1.0F / 3.0F));
     const float chroma = metal::length(lab.yz);
-    const float3 hue = lab_to_lms * float3(0.0F, lab.yz / metal::max(chroma, FLT_MIN));
+    const float2 hue = lab.yz / metal::max(chroma, FLT_MIN);
     const auto edge = [&](const metal_working_gamut gamut) {
-        const metal::float3x3 shown = gamut_conversion(rec709_gamut, gamut) * lms_to_rgb;
+        const metal::float3x3 shown = gamut_conversion(rec709_gamut, gamut);
         const auto inside = [&](const float reach) {
-            const float3 lms = lightness + reach * hue;
-            const float3 light = shown * (lms * lms * lms);
+            const float3 light = shown * oklab_to_rgb(float3(lightness, reach * hue));
             return metal::all(light >= 0.0F && light <= fit.peak);
         };
         return fold(Steps<halvings>(), 0.0F, [&](const uint step, const float held) {

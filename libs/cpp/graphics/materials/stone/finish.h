@@ -38,7 +38,6 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
 
 #include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/fractures.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"

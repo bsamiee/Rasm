@@ -49,7 +49,10 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_transition_role 
     effect_transition_role_first_depth MEANING("Depth of the first picture from 0 at its nearest point to 1, in red, for the parallax"),
     effect_transition_role_second_depth,
     effect_transition_role_guide MEANING("Moment each place changes, in red, where the guide of the wipe reads a picture"),
-    effect_transition_role_picture MEANING("The finished picture")
+    effect_transition_role_picture MEANING("The finished picture"),
+    effect_transition_role_arrival MEANING(
+        "Share of the transition at which each place starts to change, how fast that share rises to the right and down in one meter, and the number of the piece the "
+        "place belongs to, 0 for none, for whatever follows the change")
 } effect_transition_role;
 
 // --- [PICTURES]
@@ -376,6 +379,9 @@ static_assert(sizeof(effect_transition_shatter) == 72U && alignof(effect_transit
 static_assert(sizeof(effect_transition) == 976U && alignof(effect_transition) == 16U && __builtin_offsetof(effect_transition, prisms) == 896U);
 
 #undef COSTS
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wold-style-cast"
 
 // --- [SHARED]
 
@@ -767,6 +773,8 @@ MEANING("Passes that carry one picture into the next. Answers the bytes the plan
     const effect_transition* _Nonnull transition, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif
+
+#pragma clang diagnostic pop
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
