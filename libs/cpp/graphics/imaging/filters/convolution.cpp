@@ -42,6 +42,7 @@ using scheduling::Reach;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
+using scheduling::standing_whole;
 using scheduling::within;
 using scheduling::within_limits;
 
@@ -321,22 +322,21 @@ auto planned(const imaging_convolution& convolution, const scheduling_request& r
         Plan plan{request, imaging_convolution_role_picture};
         const auto any = plan.picture(scheduling_format_any);
         const auto scene = plan.supplied(imaging_convolution_role_scene, any);
+        const auto stated = standing_whole(plane(scheduling_format_any, convolution.width, convolution.height));
         const auto taps = std::uint64_t{convolution.width} * convolution.height;
         const auto directly = [&] {
-            const auto spread = plan.supplied(imaging_convolution_role_spread, plane(scheduling_format_any, convolution.width, convolution.height));
+            const auto spread = plan.supplied(imaging_convolution_role_spread, stated);
             plan.output({.function = "imaging_convolution_taps", .weight = static_cast<float>(taps)},
                 as_role(imaging_convolution_role_picture, any),
                 {.resources = {scene, spread}, .records = {Record{convolution}}, .reach = reach_of(convolution)});
         };
         const auto in_tiles = [&] {
             const auto tiling = tiled(convolution, request);
-            const auto spectrum = kept_spectrum(plan, imaging_convolution_role_spectrum, tiling, [&](Plan& made) {
-                return made.supplied(imaging_convolution_role_spread, plane(scheduling_format_any, convolution.width, convolution.height));
-            });
+            const auto spectrum = kept_spectrum(plan, imaging_convolution_role_spectrum, tiling, [&](Plan& made) { return made.supplied(imaging_convolution_role_spread, stated); });
             spread_in_tiles(plan, tiling, request, scene, spectrum, plan.result(imaging_convolution_role_picture, any));
         };
-        const auto stated = plan.holds(imaging_convolution_role_spectrum) || plan.wants(imaging_convolution_role_spectrum);
-        taps <= std::uint64_t{convolution_direct_taps} && !stated ? directly() : in_tiles();
+        const bool transformed = plan.holds(imaging_convolution_role_spectrum) || plan.wants(imaging_convolution_role_spectrum);
+        taps <= std::uint64_t{convolution_direct_taps} && !transformed ? directly() : in_tiles();
         return plan;
     });
 }
@@ -366,8 +366,9 @@ auto spread_sized(const imaging_deconvolution& stated, const scheduling_request&
 
 auto spread_of(Plan& plan, const imaging_deconvolution& settings) -> Resource {
     const auto [width, height, noise, smoothness] = settings.filter;
-    const auto given = plan.supplied(imaging_deconvolution_role_spread, plane(scheduling_format_any, width, height));
-    return given != Resource::none ? given : plan.run({.function = "imaging_shake_spread"}, plane(scheduling_format_rgba16_float, width, height), {.records = {Record{settings.shake}}});
+    const auto given = plan.supplied(imaging_deconvolution_role_spread, standing_whole(plane(scheduling_format_any, width, height)));
+    return given != Resource::none ? given
+                                   : plan.run({.function = "imaging_shake_spread"}, standing_whole(plane(scheduling_format_rgba16_float, width, height)), {.records = {Record{settings.shake}}});
 }
 
 auto restoring_filter(Plan& plan, const imaging_deconvolution& settings, const Tiling& restoring, const scheduling_request& request) -> Resource {
@@ -385,7 +386,7 @@ auto restoring_filter(Plan& plan, const imaging_deconvolution& settings, const T
                             .unit = scheduling_unit_groups,
                             .group = {samples / std::uint32_t{convolution_lane_samples}, 1U, 1U},
                             .cut = scheduling_axis_flags_all},
-            plane(scheduling_format_rgba32_float, restoring.stated.width, restoring.stated.height),
+            standing_whole(plane(scheduling_format_rgba32_float, restoring.stated.width, restoring.stated.height)),
             {.resources = {waves}, .records = {record}, .constants = {side}});
     });
 }
