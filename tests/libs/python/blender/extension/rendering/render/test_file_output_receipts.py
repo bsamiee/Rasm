@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import bpy
-from expression import NOTHING, Some
+from expression import Some
 
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import add_file_output
@@ -28,7 +28,7 @@ def test_multilayer_receipt_tracks_real_file_and_ignores_muted_outputs(camera_sc
     namespace = "receipts"
     labels = FileLabels(layer=layer, output=Output.BEAUTY, channels={"R": "red"})
     items = FileItems(items={"beauty": FileItem(name="Image", socket_type="RGBA", label="Beauty")}, labels=labels)
-    settled(items.apply(node, namespace, NOTHING, ExitStack()))
+    settled(items.apply(node, namespace, None, ExitStack()))
     tree = node.id_data
     assert isinstance(tree, bpy.types.CompositorNodeTree)
     source = next(node for node in tree.nodes if isinstance(node, bpy.types.NodeGroupInput))
