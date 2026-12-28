@@ -3,6 +3,7 @@ using Rasm.Editing;
 using Rasm.Editing.Values;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Layout;
+using Rasm.Traversals;
 using SkiaSharp;
 
 namespace Rasm.Skia.NodeGraphs;
@@ -153,7 +154,7 @@ public sealed class PlacedGraph {
         Seq<PlacedBox<GraphNode>> targets = toSeq(nodes.Choose(_nodes.Find).OrderBy(target => axis.Of(target.Box.Location))).Strict();
         float start = targets.Head.Map(first => axis.Of(first.Box.Location)).IfNone(0f);
         float gap = (targets.Last.Map(last => axis.End(last.Box)).IfNone(0f) - start - targets.Sum(target => axis.Of(target.Box.Size))) / int.Max(1, targets.Count - 1);
-        return toHashMap(targets.Zip(targets.Scan(start, (cursor, target) => cursor + axis.Of(target.Box.Size) + gap),
+        return toHashMap(targets.Offsets(start, (cursor, target) => cursor + axis.Of(target.Box.Size) + gap,
             (target, at) => (target.Value.Key, axis.With(target.Box.Location, at))));
     }
 

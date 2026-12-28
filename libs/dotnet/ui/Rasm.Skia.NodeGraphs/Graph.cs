@@ -103,13 +103,14 @@ internal sealed record Slot(GraphNode Node, Port Port, bool Output, int Index) {
 }
 
 public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
-    private sealed class Lookup(Graph graph) {
+    private sealed class Lookup(Graph graph, Seq<Slot> slots) {
         internal ILookup<Key, GraphNode> Nodes { get; } = graph.Nodes.ToLookup(static node => node.Key);
-        internal ILookup<PortKey, Slot> Slots { get; } = graph.Nodes.Bind(static node => node.Slots).ToLookup(static slot => slot.Key);
+        internal ILookup<PortKey, Slot> Slots { get; } = slots.ToLookup(static slot => slot.Key);
+        internal Lazy<ILookup<Key, Slot>> Identities { get; } = new(() => slots.ToLookup(static slot => slot.Key.Identity));
         internal ILookup<Key, Wire> Wires { get; } = graph.Wires.ToLookup(static wire => wire.Identity);
         internal ILookup<PortKey, Wire> WiresByPort { get; } = Incidence(graph.Wires, static port => port);
         internal ILookup<Key, Wire> WiresByNode { get; } = Incidence(graph.Wires, static port => port.Node);
-        internal HashMap<Key, uint> Types { get; } = toHashMap(graph.Nodes.Bind(static node => node.Slots).Map(static slot => slot.Port.Type).Distinct()
+        internal HashMap<Key, uint> Types { get; } = toHashMap(slots.Map(static slot => slot.Port.Type).Distinct()
             .Map(static (type, index) => (type, (uint)index)));
         internal Lazy<IBidirectionalGraph<Key, SEquatableEdge<Key>>> Topology { get; } = new(() => {
             ILookup<Key, SEquatableEdge<Key>> edges = graph.Wires.Filter(wire => graph.FindNode(wire.From.Node).IsSome && graph.FindNode(wire.To.Node).IsSome)
@@ -135,7 +136,7 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     public HashSet<Key> Collapsed { get; init; }
 
-    private Lookup Held => s_lookups.GetValue(this, static graph => new Lookup(graph));
+    private Lookup Held => s_lookups.GetValue(this, static graph => new Lookup(graph, graph.Nodes.Bind(static node => node.Slots).Strict()));
 
     // --- [TOPOLOGY]
 
@@ -173,7 +174,7 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
 
     internal Option<Slot> FindSlot(PortKey key) => toSeq(Held.Slots[key]).Head;
 
-    internal Option<Slot> SlotAt(Key identity) => Nodes.Bind(static node => node.Slots).Find(slot => slot.Key.Identity == identity);
+    internal Option<Slot> SlotAt(Key identity) => toSeq(Held.Identities.Value[identity]).Head;
 
     internal bool IsLoose(Wire wire) => FindPort(wire.To).ForAll(static port => !port.Required);
 
@@ -199,13 +200,15 @@ public sealed record Graph(Seq<GraphNode> Nodes, Seq<Wire> Wires) {
                from apart in Fault.Unless(Schema.SelfLoops || joined.From.Node != joined.To.Node, GraphReason.SelfLoop, target.Title)
                from fit in Schema.Accepts(source.Port, target.Port)
                from single in Fault.Unless(kept.FindWire(joined.Identity).IsNone && Schema.Parallel.Switch(
-                   (kept.Wires, joined),
-                   forbidden: static held => !held.Wires.Exists(other => other.From.Node == held.joined.From.Node && other.To.Node == held.joined.To.Node),
-                   distinctPorts: static held => !held.Wires.Exists(other => other.From == held.joined.From && other.To == held.joined.To),
-                   allowed: static _ => true), GraphReason.Repeated, target.Title)
-               let others = target.Room is 1 ? kept.Wires.Filter(other => other.To != joined.To).Strict() : kept.Wires
-               from leaving in Fault.Unless(others.Filter(other => other.From == joined.From).Take(source.Room).Count < source.Room, GraphReason.Full, source.Title)
-               from arriving in Fault.Unless(others.Filter(other => other.To == joined.To).Take(target.Room).Count < target.Room, GraphReason.Full, target.Title)
+                   forbidden: () => !kept.Held.WiresByNode[joined.From.Node].Any(other => other.From.Node == joined.From.Node && other.To.Node == joined.To.Node),
+                   distinctPorts: () => !kept.Held.WiresByPort[joined.From].Any(other => other.From == joined.From && other.To == joined.To),
+                   allowed: static () => true), GraphReason.Repeated, target.Title)
+               let incoming = target.Room is int.MaxValue ? 0 : kept.Held.WiresByPort[joined.To].Count(other => other.To == joined.To)
+               let replaces = target.Room is 1 && incoming > 0
+               from leaving in Fault.Unless(source.Room is int.MaxValue || kept.Held.WiresByPort[joined.From]
+                   .Count(other => other.From == joined.From && (!replaces || other.To != joined.To)) < source.Room, GraphReason.Full, source.Title)
+               from arriving in Fault.Unless(replaces || incoming < target.Room, GraphReason.Full, target.Title)
+               let others = replaces ? kept.Wires.Filter(other => other.To != joined.To).Strict() : kept.Wires
                let next = kept with { Wires = others.Add(joined) }
                from ordered in Fault.Unless(!Schema.Acyclic || (joined.From.Node != joined.To.Node && (others.Count == Wires.Count && IsAcyclic
                    ? Topology.ShortestPath(joined.To.Node, joined.From.Node, cancellationToken: CancellationToken.None).IsNone : next.IsAcyclic)), GraphReason.Cycle, target.Title)

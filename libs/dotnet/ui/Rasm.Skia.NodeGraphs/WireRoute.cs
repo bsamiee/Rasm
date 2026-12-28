@@ -202,7 +202,7 @@ internal sealed class WireRouter(Seq<PlacedPort> ports, Seq<(Key Owner, SKRect B
 
     private (RectilinearEdgeRouter Router, HashMap<PortKey, FloatingPort> Ends) Built(bool avoids, float clearance) {
         (_, float hitWidth) = layout.WireSize();
-        Seq<(Key Owner, Shape Shape)> boxes = obstacles.Map(static box => (box.Owner, new Shape(CurveFactory.CreateRectangle(
+        Seq<(Key Owner, Shape Shape)> boxes = !avoids ? [] : obstacles.Map(static box => (box.Owner, new Shape(CurveFactory.CreateRectangle(
             new Rectangle(box.Bounds.Left, box.Bounds.Top, box.Bounds.Right, box.Bounds.Bottom))))).Strict();
         HashMap<Key, Shape> owned = boxes.Fold(HashMap<Key, Shape>(), static (map, box) => map.TryAdd(box.Owner, box.Shape));
         Seq<(PortKey Key, Shape Shape, FloatingPort End)> ends = ports.Map(port => {

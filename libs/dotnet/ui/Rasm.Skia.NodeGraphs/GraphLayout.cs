@@ -154,7 +154,8 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
             graph.Nodes.Map(node => (node.Key, SizeOf(node.Key), node.Rank)).Strict(),
             toSeq(graph.Topology.Edges).Map(static edge => (edge.Source, edge.Target)).Strict(),
             layout.Kind == GraphLayoutKind.Compound ? graph.Frames.Map(static frame => frame.Nodes).Strict() : [], layout, facing);
-        return Around(s_solved.TryGet(structure, out HashMap<Key, Vector2> solved) ? solved : Kept(), placed);
+        HashMap<Key, Vector2> positions = s_solved.TryGet(structure, out HashMap<Key, Vector2> solved) ? solved : Kept();
+        return placed.IsEmpty ? positions : Around(positions, placed);
 
         HashMap<Key, Vector2> Kept() {
             HashMap<Key, Vector2> made = Solved(facing);
@@ -167,7 +168,7 @@ internal sealed class NodePlacement(Graph graph, GraphLayout layout, HashMap<Key
     private HashMap<Key, Vector2> Around(HashMap<Key, Vector2> solved, HashMap<Key, Vector2> placed) {
         bool tiered = layout.Kind == GraphLayoutKind.Layered || layout.Kind == GraphLayoutKind.Compound;
         HashMap<Key, Vector2> following = solved.Map((key, at) => placed.Find(key).IfNone(() => at + Drift(key)));
-        if (!layout.RemoveOverlaps || placed.IsEmpty)
+        if (!layout.RemoveOverlaps)
             return following;
 
         SpatialIndex<Key> taken = SpatialIndex.Of(toSeq(placed.Keys).Map(key => (SKRect.Inflate(BoxOf(following, key), Gap.X, Gap.Y), key)));
