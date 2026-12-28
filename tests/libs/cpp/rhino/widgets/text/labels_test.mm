@@ -12,6 +12,7 @@
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/text/labels.hpp"
+#include "rhino_host/top_view.hpp"
 #include "testing/string_makers.hpp"
 
 namespace rhino::widgets {
@@ -49,17 +50,32 @@ TEST_CASE("Offscreen labels lose their place and equal priorities keep drawing o
     CHECK_THAT(candidates | std::views::transform(&Candidate::verdict), Catch::Matchers::RangeEquals(expected));
 }
 
-TEST_CASE("Words stand on a plate drawn before them, and give way to one that hides their place or that they only drift over", "[rhino][display]") {
-    constexpr double level = 10.0;
-    const auto [plate, depth, left, expected] = GENERATE(table<std::uint32_t, double, double, Verdict>(
-        {{0U, level, 0.0, Verdict::accepted}, {2U, level, 0.0, Verdict::refused}, {0U, 2.0 * level, 0.0, Verdict::refused}, {0U, level, 45.0, Verdict::refused}}));
-    CAPTURE(plate, depth, left);
+TEST_CASE("Words stand on a tilted plate drawn before them, and give way to one that hides their place or that they only drift over", "[rhino][display]") {
+    constexpr double middle = 200.0;
+    constexpr test::Top_view top{.port = {400, 400}, .pixels_per_unit = 1.0, .eye = 200.0, .depth = {1.0, 400.0}};
+    const auto [plate, left, behind, expected] = GENERATE(table<std::uint32_t, double, double, Verdict>(
+        {{0U, 230.0, 0.0, Verdict::accepted}, {2U, 230.0, 0.0, Verdict::refused}, {0U, 230.0, 5.0, Verdict::refused}, {0U, 245.0, 0.0, Verdict::refused}}));
+    CAPTURE(plate, left, behind);
+    const View view{.viewport = top.projection(), .port = ON_4iRect{0, 0, 400, 400}, .dpi = 1.0};
+    REQUIRE(view.viewport.has_value());
     Rows rows{};
     rows.facts.resize(3U);
-    Candidate words{.anchor = {.box = ON_BoundingBox{ON_3dPoint{left, 0.0, 0.0}, ON_3dPoint{left + 20.0, 10.0, 0.0}}}, .root = ON_2dPoint{left + 10.0, 5.0}, .depth = depth, .part = 1U};
+    const double across = left + 10.0;
+    Candidate words{
+        .anchor = {.box = ON_BoundingBox{ON_3dPoint{left, middle, 0.0}, ON_3dPoint{left + 20.0, middle + 10.0, 0.0}}},
+        .root = ON_3dPoint{across, middle + 5.0, top.eye + (across - middle) + behind},
+        .part = 1U
+    };
     std::array board{Label_slot{.candidate = words, .list = {}, .rows = rows}};
-    const std::array panels{Panel_footprint{.box = ON_BoundingBox{ON_3dPoint{-50.0, -50.0, 0.0}, ON_3dPoint{50.0, 50.0, 0.0}}, .corners = {}, .list = {}, .depth = level, .part = plate}};
-    resolve_candidates(board, {}, panels, {.port = ON_4iRect{-200, -200, 200, 200}, .dpi = 1.0});
+    const std::array panels{Panel_footprint{
+        .box = ON_BoundingBox{ON_3dPoint{middle - 50.0, middle - 50.0, 0.0}, ON_3dPoint{middle + 50.0, middle + 50.0, 0.0}},
+        .corners = {},
+        .list = {},
+        .plane = ON_Plane{ON_3dPoint::Origin, ON_3dVector{1.0, 0.0, -1.0}, ON_3dVector::YAxis},
+        .farthest = top.eye + 50.0,
+        .part = plate
+    }};
+    resolve_candidates(board, {}, panels, view);
     CHECK(words.verdict == expected);
 }
 
