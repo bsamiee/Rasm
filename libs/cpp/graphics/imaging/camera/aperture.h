@@ -167,8 +167,8 @@ MEANING("Blades on each side of a direction whose edges can still lie nearer tha
     const float cosine = (nearest * nearest + curvature * curvature - 1.0F) / (2.0F * nearest * curvature);
     const float met = SCALAR(acos)(cosine > 1.0F ? 1.0F : cosine < -1.0F ? -1.0F : cosine);
     const int32_t wanted = STATIC_CAST(int32_t, SCALAR(ceil)((met + iris.skew) / sector + 0.5F));
-    const int32_t half = imaging_iris_blades(iris) / 2;
-    return wanted < half ? wanted : half;
+    const int32_t opposite = imaging_iris_blades(iris) / 2;
+    return wanted < opposite ? wanted : opposite;
 }
 
 MEANING("The rim of an opening, ready to be measured in any direction") static inline imaging_iris_boundary imaging_iris_bounds(const metal_iris_parameters iris) {
