@@ -89,7 +89,7 @@ internal static class ColorKernels {
                 source = fit.Source.Parameters(), target = fit.Target.Parameters(), onset = fit.Onset, peak = fit.Peak, inverted = fit.Inverted.Flag,
             }).Called(ShaderFunction.ImagingGamutFit)],
             ColorTransform.SelectiveColor selective => Call(KernelRecord.Of(bind => new Selective_color_parameters {
-                families = selective.Inks.Hues.IsEmpty ? default : bind(Families(selective.Inks.Hues)), count = (uint)selective.Inks.Hues.Count,
+                families = selective.Inks.Hues.IsEmpty ? default : bind(Knotted(Families(selective.Inks.Hues))),
                 whites = Ink(selective.Inks.Whites), neutrals = Ink(selective.Inks.Neutrals), blacks = Ink(selective.Inks.Blacks),
                 luminance = selective.Working.Luminance, middle = Metering.MiddleGray, reach = selective.Inks.Reach, response = selective.Response, monochrome = selective.Monochrome,
             })),
@@ -115,7 +115,7 @@ internal static class ColorKernels {
                 return new Aces_parameters { tables = bind(tables), rendering = rendering, inverted = aces.Inverted.Flag };
             })),
             ColorTransform.Eetf eetf => Call(KernelRecord.Of(new Eetf_parameters {
-                source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = new() { white = (float)eetf.White.Nits },
+                source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, white = (float)eetf.White.Nits,
             })),
             ColorTransform.Photoreceptor receptor => Call(KernelRecord.Of(bind => {
                 Seq<FrameStatistic> statistics = receptor.Statistics;
@@ -184,9 +184,11 @@ internal static class ColorKernels {
 
     private static Ink_change Ink(InkChange change) => new() { ink = change.Ink, black = change.Black };
 
-    private static Fin<PixelFrame> Families(Seq<(float Center, InkChange Change)> hues) {
-        Seq<(float Center, InkChange Change)> ordered = toSeq(hues.OrderBy(static hue => hue.Center)).Strict();
-        return PixelFrame.Row([.. ordered.Map(static hue => new Vector4(hue.Change.Ink, hue.Change.Black)), .. ordered.Map(static hue => new Vector4(hue.Center, 0f, 0f, 0f))], new PixelContent.Values(), ordered.Count);
+    [Description("Density each channel gains by hue. A family holds its ink with a slope of 0, and those of a turn before and after lead across its ends")]
+    private static Seq<(Arr<Vector3> Knots, Option<float> Period)> Families(Seq<(float Center, InkChange Change)> hues) {
+        Seq<(float Center, Vector3 Density)> around = toSeq(Seq(-1f, 0f, 1f).Bind(turn => hues.Map(hue => (Center: hue.Center + turn, Density: hue.Change.Ink + new Vector3(hue.Change.Black))))
+            .OrderBy(static hue => hue.Center)).Strict();
+        return Seq(0, 1, 2).Map(channel => (toArray(around.Map(hue => new Vector3(hue.Center, hue.Density[channel], 0f))), Some(0f)));
     }
 
     private static unsafe (Aces_rendering Rendering, Picture Tables) Rendered((float Peak, Gamut Limit) display) {
