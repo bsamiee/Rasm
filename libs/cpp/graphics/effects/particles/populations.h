@@ -540,7 +540,8 @@ extern "C" {
     const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Whether a pixel of a picture this wide and high can visit every place the layer asks for. Past that the picture would miss elements. "
-                         "Where not, the refusal names the control to change, its value and the nearest one that passes") bool
+                         "Where not, the refusal names the control to change, its value and the nearest one that passes. "
+                         "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
 effect_population_layer_fits(const effect_population_layer* layer, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Turns the elements a population wrote out into sprites for effect_sprites_plan, those of farther layers behind those of nearer ones") size_t effect_population_sprites_plan(

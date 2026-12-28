@@ -499,7 +499,8 @@ extern "C" {
 #pragma clang assume_nonnull begin
 
 [[gnu::nothrow]] MEANING("Whether a pixel of a picture this wide and high can visit every place the field asks for. Past that the picture would miss stars. "
-                         "Where not, the refusal names the control to change, its value and the nearest one that passes") bool
+                         "Where not, the refusal names the control to change, its value and the nearest one that passes. "
+                         "Ask with a crowding of 0 where the density follows a field, as a level crowded at the density the record states is walked where the field lowers it") bool
 effect_star_field_fits(const effect_star_field* field, uint32_t width, uint32_t height, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
