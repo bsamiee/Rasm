@@ -123,13 +123,13 @@ public closed record VectorSegment(Complex End) {
         };
 
         Fin<ParametricCurve> Bezier(Seq<Complex> rest)
-            => ControlNet.Bezier([rest.Count], start.Cons(rest).Map(Flat).Strict()).Bind(ParametricCurve.Spline.Validated).Map<ParametricCurve>(static spline => spline);
+            => ControlNet.Bezier([rest.Count], start.Cons(rest).Map(static at => at.Raised).Strict()).Bind(ParametricCurve.Spline.Validated).Map<ParametricCurve>(static spline => spline);
 
-        static Fin<ParametricCurve> Elliptical(EllipticalArc arc)
-            => ParameterSpan.Validated(double.Sign(arc.Sweep) * arc.Start, double.Sign(arc.Sweep) * arc.Start + double.Abs(arc.Sweep))
-                .Bind(angle => ParametricCurve.Spline.Ellipse(Flat(arc.Center), Flat(arc.AxisX), Flat(double.Sign(arc.Sweep) * arc.AxisY), angle)).Map<ParametricCurve>(static spline => spline);
-
-        static Vector3D<double> Flat(Complex at) => new(at.Real, at.Imaginary, 0d);
+        static Fin<ParametricCurve> Elliptical(EllipticalArc arc) {
+            double way = double.Sign(arc.Sweep);
+            return ParametricCurve.Spline.Ellipse(arc.Center.Raised, arc.AxisX.Raised, (way * arc.AxisY).Raised, ParameterSpan.Of(way * arc.Start, way * (arc.Start + arc.Sweep)))
+                .Map<ParametricCurve>(static spline => spline);
+        }
     }
 
     internal Seq<VectorSegment> Cubics(Complex start, double tolerance)
