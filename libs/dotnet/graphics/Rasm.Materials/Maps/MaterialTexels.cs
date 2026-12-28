@@ -75,10 +75,6 @@ public static class MaterialTexels {
         public int Size => (int)parameter_scalar_size(scalar);
     }
 
-    extension(material_scalar scalar) {
-        public int Size => (int)material_scalar_size(scalar);
-    }
-
     // --- [PROPERTIES]
 
     extension(material_property property) {
