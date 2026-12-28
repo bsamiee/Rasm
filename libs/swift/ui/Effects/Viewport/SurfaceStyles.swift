@@ -193,7 +193,7 @@ extension viewport_tone_table: CameraRecord {
 
     public static let captured = Self(
         camera: .init(), across: .init(tone: .right, range: SIMD2(-1, 1)), down: .init(tone: .up, range: SIMD2(1, -1)), light: packed_float3(x: 0.4, y: 0.6, z: 0.7), turn: 0, material: 1,
-        highlight: 0, shininess: 32)
+        highlight: 0, shininess: 32, colors: 0)
 
     public static let lit = Self.captured.with { table in
         table.across = .init(tone: .light, range: SIMD2(-1, 1))
