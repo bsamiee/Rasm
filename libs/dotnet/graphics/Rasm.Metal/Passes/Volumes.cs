@@ -41,7 +41,7 @@ internal static class LitVolumes {
             new effect_volume_scene {
                 view = scene.View.Parameters(camera: Atmospheres.Upright(held.Camera), seed: new HashSeed(0, 0u, held.Stream).Parameters(), frame: 0u),
                 volumes = pins.Of<effect_volume>(scene.Volumes.Map(volume => Placed(volume, held)).ToArray()), volume_count = (uint)scene.Volumes.Count,
-                lamps = pins.Of<metal_light>(scene.Lamps.Map(Shining).ToArray()), lamp_count = (uint)scene.Lamps.Count,
+                lamps = pins.Of<metal_light>(scene.Lamps.Map(LampRecords.Parameters).ToArray()), lamp_count = (uint)scene.Lamps.Count,
                 accumulation = new metal_accumulation { exposure = 1f },
             },
         });
@@ -72,24 +72,4 @@ internal static class LitVolumes {
         float apart = 2f * float.Atan2(turn.Y, turn.X);
         return new Vector3((sum + apart) / 2f, 2f * float.Atan2(float.Hypot(turn.X, turn.Y), float.Hypot(turn.Z, turn.W)), (sum - apart) / 2f);
     }
-
-    // --- [LAMPS]
-
-    private static metal_light Shining(VolumeLamp lamp)
-        => lamp switch {
-            VolumeLamp.Distant sun => new() {
-                shape = metal_light_shape.distant, center = Vector3.Normalize(Atmospheres.Upright(sun.Direction)), angular_radius = (float)sun.Radius.Radians, radiance = sun.Radiance,
-            },
-            VolumeLamp.Sphere globe => new() { shape = metal_light_shape.sphere, center = Atmospheres.Upright(globe.Center), across = new Vector3((float)globe.Radius.Meters, 0f, 0f), radiance = globe.Radiance },
-            VolumeLamp.Face face => new() {
-                shape = face.Round ? metal_light_shape.ellipse : metal_light_shape.rectangle, center = Atmospheres.Upright(face.Center), across = Atmospheres.Upright(face.Across),
-                up = Atmospheres.Upright(face.Up), focus = face.Focus, radiance = face.Radiance,
-            },
-            VolumeLamp.Tube tube => new() {
-                shape = metal_light_shape.tube, center = Atmospheres.Upright((tube.Start + tube.End) / 2f), across = Atmospheres.Upright(tube.End - tube.Start) / 2f,
-                up = (float)tube.Radius.Meters * Beside(Atmospheres.Upright(tube.End - tube.Start)), radiance = tube.Radiance,
-            },
-        };
-
-    private static Vector3 Beside(Vector3 way) => Vector3.Normalize(Vector3.Cross(way, float.Abs(way.Y) < 0.9f * way.Length() ? Vector3.UnitY : Vector3.UnitX));
 }

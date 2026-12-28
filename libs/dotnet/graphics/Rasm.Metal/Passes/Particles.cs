@@ -60,7 +60,7 @@ internal static class Particles {
                 incandescence = particles.Incandescence, fade = particles.Fade, fringe = particles.Fringe, twinkle = particles.Twinkle, twinkle_rate = particles.TwinkleRate,
                 nearest = particles.Scene.Map(static held => held.Nearest).IfNone(0f), haze = particles.Haze, cooling = particles.Cooling,
                 emitter = particles.Emitter, launch = particles.Launch, rim = particles.Rim, cat_eye = particles.CatEye,
-                drop_range = particles.DropRange, gravity = particles.Gravity,
+                gravity = particles.Gravity,
                 band = (uint)band, covering = particles.Covering.Flag,
                 color_count = (uint)particles.Colors.Samples.Length, coating_count = (uint)particles.Coating.Samples.Length, glow_count = (uint)particles.Glow.Samples.Length,
             };

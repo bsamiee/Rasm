@@ -178,7 +178,7 @@ public closed record ProceduralField {
         PointScatter Elements, float Softness, Vector2 Velocity, NoiseBasis Wind, float Eddy, float Evolution, float Depth, float DepthVariation, float FocusPlane,
         Iris Aperture, float Fringe, double Shutter, float Fade, bool Covering, RampTable Colors, RampTable Coating, RampTable Glow, float Incandescence,
         float Twinkle, float TwinkleRate, float Turbulence, float Defocus, Option<float> Radiance, float Cooling, float Haze, Option<(Picture Depth, float Nearest)> Scene,
-        GaussLegendreRule Integration, ColorEncoding Encoding, Vector4 Emitter, float Launch, float Rim, float CatEye, float DropRange, float Gravity = 0f) : ProceduralField {
+        GaussLegendreRule Integration, ColorEncoding Encoding, Vector4 Emitter, float Launch, float Rim, float CatEye, float Gravity = 0f) : ProceduralField {
 
         public double Focal => double.Pow(Depth, -(double)FocusPlane);
 
@@ -189,7 +189,7 @@ public closed record ProceduralField {
             int strata = Emitter.Z > 0f || (Velocity == Vector2.Zero && Gravity is 0f) || spread is 0d || Depth is 1f ? 1 : 4;
             double side = extent.ShortSide;
             double pixel = 1d / side;
-            double radius = Elements.Largest(0) * double.Max(1d, DropRange);
+            double radius = Elements.Largest(0);
             double focal = Focal;
             return toSeq(Range(0, Elements.Places.Levels)).Bind(layer => {
                 double middle = (layer + 0.5d) / Elements.Places.Levels;
@@ -281,6 +281,15 @@ public closed record ProceduralField {
         public Option<Picture> Depth { get; init; }
         public Seq<VolumeGrid> Grids { get; init; }
     }
+
+    [Description("What a storm lets fall between a camera and the scene. Linear Rec.709")]
+    public sealed record Weather(Skies.Weather Settings, Camera Camera, [property: Description("Seconds since the storm began")] double Time) : ProceduralField {
+        public Option<Picture> Scene { get; init; }
+        public Option<Picture> Depth { get; init; }
+    }
+
+    [Description("A picture seen through a wet pane, whose drops a renderer keeps from frame to frame")]
+    public sealed record WetPane(Skies.WetPane Settings, Picture Scene, [property: Description("Seconds since the storm began")] double Time, NodaTime.Duration Step) : ProceduralField;
 
     [Description("A bolt through places before a camera, over the scene where one is given. Linear Rec.709")]
     public sealed record Bolt(Lightning Settings, Camera Camera, Seq<Vector3> Places) : ProceduralField {

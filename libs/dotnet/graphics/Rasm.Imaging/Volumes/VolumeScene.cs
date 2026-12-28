@@ -8,7 +8,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Shading;
-using UnitsNet;
 
 namespace Rasm.Imaging.Volumes;
 
@@ -50,27 +49,6 @@ public sealed partial record Volume {
     internal bool Moves => (Wind != Vector3.Zero || Change is not 0f) && Variation > 0f || (Form is VolumeForm.Flame && Rise is not 0f);
 }
 
-// --- [LIGHTS]
-
-[Description("A lamp that shines into volumes. Its radiance is the light of its face in the values of the picture, linear Rec.709")]
-public closed record VolumeLamp {
-    [Description("So far away that its light comes from one direction, as the sun")]
-    public sealed record Distant([property: Description("Direction toward it in the world")] Vector3 Direction, Vector3 Radiance) : VolumeLamp {
-        public Angle Radius { get; init; } = Angle.FromDegrees(0.2665d);
-    }
-
-    public sealed record Sphere(Vector3 Center, UnitsNet.Length Radius, Vector3 Radiance) : VolumeLamp;
-
-    [Description("A flat face that shines along across × up")]
-    public sealed record Face(
-        Vector3 Center, [property: Description("Half its width in meters, along the world")] Vector3 Across, [property: Description("Half its height")] Vector3 Up, Vector3 Radiance) : VolumeLamp {
-        [Description("Cuts its corners into an ellipse")] public bool Round { get; init; }
-        [Description("Power of the cosine off its axis. 0 shines evenly, as a softbox does, more gathers the light into a beam"), Range(0d, 1024d), Usual(0d, 16d)] public float Focus { get; init; }
-    }
-
-    public sealed record Tube(Vector3 Start, Vector3 End, UnitsNet.Length Radius, Vector3 Radiance) : VolumeLamp;
-}
-
 // --- [SCENE]
 
 [Description("Fog, smoke, steam, ink and fire in boxes around a scene in meters, with the shafts of the lamps that shine through them. Sizes run along x, y and z of a box, y up and z against the second axis of the world")]
@@ -89,7 +67,7 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public Seq<Volume> Volumes { get; init; }
 
     [Description("Lamps, screens and the sun"), MaxLength(64)]
-    public Seq<VolumeLamp> Lamps { get; init; }
+    public Seq<EffectLamp> Lamps { get; init; }
 
     [Description("Light from above and below, and the care the volumes are drawn with")]
     public VolumeView View { get; init; } = s_daylit;
