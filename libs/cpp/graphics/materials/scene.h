@@ -69,7 +69,11 @@ typedef struct SUBJECT(light) material_light_rig {
     void* _Nullable panorama MEANING("Equirectangular map of the surroundings in linear light, its middle row level, null for the backdrop");
     metal_studio backdrop MEANING("Surroundings without a panorama");
     metal_packed_quaternion turn PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Rotation from the scene to the panorama, all 0 for none");
-    packed_float3 gain PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Factor on the radiance of the surroundings") USUAL(0.0F, 4.0F);
+    packed_float3 gain PARAMETER(parameter_unit_one,
+        0.0F,
+        INFINITY,
+        "Factor on the radiance of the surroundings. Most outdoor maps are balanced for daylight of about 5,300 K and look too blue beside a computed sky or a lamp stated in kelvin, which 1.15, 1, "
+        "0.8 undoes") USUAL(0.0F, 4.0F);
     float sun PARAMETER(parameter_unit_one,
         0.0F,
         INFINITY,
