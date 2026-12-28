@@ -68,6 +68,7 @@
         },
         "hexagon_stars": {
             "title": "Six-pointed stars",
+            "source": "Bourgoin 1879, Les éléments de l’art arabe, plate 1, upper figure, https://archive.org/details/gri_33125012261786: equal circles on a triangular net, divided in six and joined two by two",
             "design": { "form": "contact", "corners": [0.8660254, 0.5, 0.0, 1.0, -0.8660254, 0.5, -0.8660254, -0.5, 0.0, -1.0, 0.8660254, -0.5], "tiles": [{ "corners": 6 }], "along": [1.7320508, 0.0], "up": [0.8660254, 1.5] },
             "strap": { "base": "interlace", "contact": 1.0471976 },
             "size": 1
@@ -171,8 +172,15 @@
             "strap": { "width": 0.06, "gap": 0, "weave": 0, "dip": 0 },
             "size": 8.472136
         },
+        "hexagon_triangle_two_point": {
+            "base": "hexagon_triangle_stars",
+            "title": "Hexagons and triangles met at two points a side",
+            "source": "Bourgoin 1879, Les éléments de l’art arabe, plate 2, lower figure, https://archive.org/details/gri_33125012261786: small hexagons 0.66 of their spacing over six measured",
+            "design": { "split": -0.1666667, "tiles": [{ "corners": 6, "skip": 2 }, { "corners": 3 }] }
+        },
         "rosette_sixteen": {
             "title": "Rosette of sixteen",
+            "source": "A construction: sixteen points joined five by five. Bourgoin 1879, https://archive.org/details/gri_33125012261786, joins them four by four or six by six",
             "design": {
                 "form": "contact",
                 "corners": [
@@ -184,6 +192,8 @@
             "strap": { "base": "interlace", "contact": 0.9773844, "width": 0.06, "gap": 0.015 },
             "size": 1
         },
+        "rosette_sixteen_fours": { "base": "rosette_sixteen", "title": "Rosette of sixteen, joined by fours", "source": "Bourgoin 1879, https://archive.org/details/gri_33125012261786: sixteen points joined four by four", "design": { "tiles": [{ "corners": 16, "skip": 4 }] }, "strap": { "contact": 0.7853982 } },
+        "rosette_sixteen_sixes": { "base": "rosette_sixteen", "title": "Rosette of sixteen, joined by sixes", "source": "Bourgoin 1879, https://archive.org/details/gri_33125012261786: sixteen points joined six by six", "design": { "tiles": [{ "corners": 16, "skip": 6 }] }, "strap": { "contact": 1.1780972 } },
         "plait_two": {
             "title": "Plait of two strands",
             "source": "Meyer, Handbook of Ornament, plate 87, figures 1 to 3, for plaits that turn at an angle, https://archive.org/details/handbookoforname00meyeuoft",
@@ -220,7 +230,14 @@
             "strap": { "width": 0 }
         },
         "running_bond": { "base": "grid", "title": "Running bond", "synonyms": ["stretcher bond", "brick"], "source": "Brickwork, Wikipedia, after Lloyd 1925 and Brunskill 1997", "design": { "courses": { "length": 3, "offset": 0.5, "offset_every": 2 } } },
-        "third_bond": { "title": "Third bond", "synonyms": ["raking third bond"], "design": { "form": "sides", "corners": [0.0, 0.0, 3.0, 0.0, 3.0, 1.0, 0.0, 1.0], "tiles": [{ "corners": 4 }], "along": [3.0, 0.0], "up": [1.0, 1.0] }, "strap": "joint", "size": 1 },
+        "third_bond": {
+            "title": "Third bond",
+            "source": "Reid 2004, Teaching Mathematics through Brick Patterns, Nexus Network Journal 6, pp. 113 to 123, https://doi.org/10.1007/s00004-004-0022-7: a third of a brick the same way in every course",
+            "synonyms": ["raking third bond"],
+            "design": { "form": "sides", "corners": [0.0, 0.0, 3.0, 0.0, 3.0, 1.0, 0.0, 1.0], "tiles": [{ "corners": 4 }], "along": [3.0, 0.0], "up": [1.0, 1.0] },
+            "strap": "joint",
+            "size": 1
+        },
         "hexagon": { "title": "Hexagons", "synonyms": ["honeycomb"], "design": { "form": "sides", "corners": [0.8660254, 0.5, 0.0, 1.0, -0.8660254, 0.5, -0.8660254, -0.5, 0.0, -1.0, 0.8660254, -0.5], "tiles": [{ "corners": 6 }], "along": [1.7320508, 0.0], "up": [0.8660254, 1.5] }, "strap": "joint", "size": 1 },
         "triangle": {
             "title": "Triangles",
@@ -251,6 +268,7 @@
         "dots": { "title": "Dots", "design": { "form": "drawn", "arcs": [{ "from": [-0.0005, 0.0], "to": [0.0005, 0.0] }], "along": [1.0, 0.0], "up": [0.0, 1.0] }, "strap": { "base": "line", "width": 0.2 }, "size": 1 },
         "seven_treasures": {
             "title": "Overlapping circles",
+            "source": "Dolmetsch 1898, The Historic Styles of Ornament, plate of Japanese lacquer, scan leaf 50, https://archive.org/details/HistoricStylesOfOrnament, CC0",
             "synonyms": ["shippo"],
             "design": {
                 "form": "drawn",
@@ -304,6 +322,7 @@
         },
         "truchet": {
             "title": "Truchet tiles",
+            "source": "Smith and Boucher 1987, Leonardo 20, p. 373, https://doi.org/10.2307/1578535, for the arcs",
             "design": {
                 "form": "joins",
                 "corners": [0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
