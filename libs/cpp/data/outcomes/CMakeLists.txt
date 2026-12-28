@@ -1,4 +1,4 @@
-project(rasm-outcomes VERSION 0.1.0 DESCRIPTION "Steps over values that can be absent or refused, from one condition to a stream of rows")
+project(rasm-outcomes VERSION 0.1.0 DESCRIPTION "Chain steps over std::expected and std::optional, and walk rows up to the first one that fails")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
