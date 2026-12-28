@@ -4,11 +4,13 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Input;
+using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Panels;
 using Rasm.Skia.Sessions;
@@ -35,6 +37,8 @@ public sealed class FormTests(RasterFixture raster) {
     internal sealed record Lamp(double Power, Extent Position);
 
     internal sealed record Shelf(Seq<string> Timbers);
+
+    internal sealed record Workshop(Shelf Shelf);
 
     private static readonly SKSize s_size = new(320f, 200f);
 
@@ -215,6 +219,24 @@ public sealed class FormTests(RasterFixture raster) {
         _ = form.First(raster.Context).Map(static run => run.Run());
 
         Assert.Equal(expected, string.Concat(opened.Value));
+    }
+
+    // --- [LISTS]
+
+    [Fact]
+    public void ARowOfItemsKeepsEveryChangeMadeToItsListInsideALargerState() {
+        Atom<Seq<string>> dropped = Atom(Seq<string>());
+        Items<Shelf, string> timbers = Row.Each(static (Shelf state) => state.Timbers)
+            .Styled(static (_, list) => list with { Lifted = Some<Func<Seq<Seq<string>>, DataTransfer>>(static moving => string.Join(", ", moving.Flatten())) })
+            .Styled((state, list) => list with { Dropped = Some(Drop.Of<string>((text, _, _) => Observe(dropped)($"{text} beside {state.Timbers.Count}"))) });
+        Group<Workshop> shelf = new Group<Shelf>(timbers).Under(Property.Of(static (Workshop state) => state.Shelf));
+        Form<Workshop> form = new(Held(new Workshop(new Shelf(["Ash", "Yew"]))), shelf);
+
+        CollectionView<string> list = Assert.Single(Flattened(form, raster.Context).OfType<CollectionView<string>>());
+        _ = Assert.Single(list.Dropped.ToSeq()).Accepted("Oak", None, Placement.After).ThrowIfFail().Run();
+
+        Assert.Equal("Ash, Yew", Assert.Single(list.Lifted.ToSeq())([["Ash"], ["Yew"]]).Value);
+        Assert.Equal<string>(["Oak beside 2"], dropped.Value);
     }
 
     // --- [ARRANGEMENTS]
