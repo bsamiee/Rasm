@@ -11,7 +11,7 @@ import msgspec
 from rasm.textures.errors import MaterialXError
 from rasm.textures.materialx.documents import data_library, length_units
 from rasm.textures.materialx.graph import component_count
-from rasm.textures.materialx.networks import connect, Network, node_definition, Operand, stated_input
+from rasm.textures.materialx.networks import Network, Operand
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -44,28 +44,19 @@ class SurfaceLane(msgspec.Struct, frozen=True):
     high: float = 1.0
 
 
-class Tile(msgspec.Struct, frozen=True):
-    """A set repeating with the first UV chart, with the meters one tile covers across and down where they are known."""
-
-    size: tuple[float, float] | None = None
-
-
-class Chart(msgspec.Struct, frozen=True):
-    """A bake lying once in the named UV chart of its object."""
-
-    name: str
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def surface_document(name: str, terms: Mapping[str, tuple[float | SurfaceLane, ...]], placement: Tile | Chart, /, *, height: float | SurfaceLane | None = None) -> Document:
+def surface_document(
+    name: str, terms: Mapping[str, tuple[float | SurfaceLane, ...]], /, *, uv_map: str | None = None, size: tuple[float, float] | None = None, height: float | SurfaceLane | None = None
+) -> Document:
     """Builds a document that shades one material with OpenPBR, its lengths given in meters.
 
     Args:
         name: Name of the material.
         terms: Components of OpenPBR inputs by input name, colors in linear Rec.709, normals and tangents as vectors in the tangent frame.
-        placement: Repeat of the images, or the chart they were baked on.
+        uv_map: Chart the images were baked on, `None` for images that repeat with the first one.
+        size: Meters one repeat covers across and down, where they are known.
         height: Relief of the outer surface.
 
     Returns:
@@ -79,25 +70,25 @@ def surface_document(name: str, terms: Mapping[str, tuple[float | SurfaceLane, .
     document.setColorSpace("lin_rec709")
     material = document.addMaterialNode(document.createValidChildName(name))
     network = Network(document)
-    definition = node_definition(document, OPENPBR, SURFACE_SHADER_TYPE_STRING, {})
+    definition = network.definition(OPENPBR, SURFACE_SHADER_TYPE_STRING)
 
     @cache
     def coordinates() -> Node:
-        return network.node("geompropvalue", "vector2", "chart", geomprop=placement.name if isinstance(placement, Chart) else "")
+        return network.node("geompropvalue", "vector2", "chart", geomprop=uv_map or "")
 
     @cache
     def image(texture: Texture, /) -> Node:
         name, file = texture.path.rpartition(".")[0], {"file": texture.path}
-        match placement:
-            case Tile(size=None):
+        match uv_map, size:
+            case None, None:
                 node = network.node("image", texture.kind, name, **file)
-            case Tile(size=(across, down)):
+            case None, (across, down):
                 node = network.node("tiledimage", texture.kind, name, **file, realworldimagesize=(across, down), realworldtilesize=(across, down))
                 for key in ("realworldimagesize", "realworldtilesize"):
-                    _measured(stated_input(node, key), "meter")
-            case Chart():
+                    _measured(network.stated(node, key), "meter")
+            case _:
                 node = network.node("image", texture.kind, name, **file, texcoord=coordinates(), uaddressmode="clamp", vaddressmode="clamp")
-        stated_input(node, "file").setColorSpace("srgb_texture" if texture.color else "raw")
+        network.stated(node, "file").setColorSpace("srgb_texture" if texture.color else "raw")
         return node
 
     @cache
@@ -128,12 +119,12 @@ def surface_document(name: str, terms: Mapping[str, tuple[float | SurfaceLane, .
         unit = OPENPBR_LENGTHS.get(term)
         match unit, port.getDefaultGeomPropString():
             case str(), _:
-                _measured(connect(owner, port, operand(tuple(_scaled(component, 1.0 / length_units()[unit]) for component in components), kind, term)), unit)
+                _measured(network.connect(owner, port, operand(tuple(_scaled(component, 1.0 / length_units()[unit]) for component in components), kind, term)), unit)
             case _, "Nworld" | "Tworld":
                 encoded = operand(tuple(_scaled(component, 0.5, 0.5) for component in components), kind, f"{term}_encoded")
-                connect(owner, port, network.node("normalmap", kind, term, **{"in": encoded}))
+                network.connect(owner, port, network.node("normalmap", kind, term, **{"in": encoded}))
             case _:
-                connect(owner, port, operand(components, kind, term))
+                network.connect(owner, port, operand(components, kind, term))
 
     def surface(label: str, /, **fixed: bool) -> Node:
         node = network.node(OPENPBR, SURFACE_SHADER_TYPE_STRING, label, **fixed)
@@ -155,7 +146,7 @@ def surface_document(name: str, terms: Mapping[str, tuple[float | SurfaceLane, .
     material.setConnectedNode(SURFACE_SHADER_TYPE_STRING, shader)
     if height is not None:
         relief = network.node("displacement", DISPLACEMENT_SHADER_TYPE_STRING, "relief", displacement=channel(height) if isinstance(height, SurfaceLane) else height)
-        _measured(stated_input(relief, "displacement"), "meter")
+        _measured(network.stated(relief, "displacement"), "meter")
         material.setConnectedNode(DISPLACEMENT_SHADER_TYPE_STRING, relief)
     return document
 
@@ -175,4 +166,4 @@ def _measured(port: Input, unit: str, /) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["OPENPBR", "OPENPBR_LENGTHS", "Chart", "SurfaceLane", "Texture", "Tile", "surface_document"]
+__all__ = ["OPENPBR", "OPENPBR_LENGTHS"]

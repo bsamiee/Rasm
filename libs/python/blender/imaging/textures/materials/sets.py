@@ -25,7 +25,7 @@ from rasm.textures.errors import TextureReason
 from rasm.textures.materials.derived import with_derived
 from rasm.textures.materials.listing import Plane, Transform
 from rasm.textures.materials.maps import MaterialMaps
-from rasm.textures.materialx.surfaces import Chart, surface_document, SurfaceLane, Texture, Tile
+from rasm.textures.materialx.surfaces import surface_document, SurfaceLane, Texture
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -221,7 +221,7 @@ class TextureProfile(msgspec.Struct, frozen=True, dict=True):
             losses.extend(Fault.of(TextureReason.OMITTED, stem, member=name))
         rows, columns = maps.extent
         span = (maps.pitch * columns, maps.pitch * rows) if maps.pitch is not None else None
-        return surface_document(f"material_{stem}", terms, Tile(span) if maps.uv_map is None else Chart(maps.uv_map), height=height), tuple(losses)
+        return surface_document(f"material_{stem}", terms, uv_map=maps.uv_map, size=span, height=height), tuple(losses)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
