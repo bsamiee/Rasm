@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable
 from functools import partial
 from typing import Final, override
 
+from bl_ui.properties_compositor import SCENE_PT_compositor_effects
 from bl_ui.space_image import IMAGE_HT_header
 from bl_ui.space_node import NODE_HT_header
 from bl_ui.space_view3d import VIEW3D_HT_header
@@ -24,7 +25,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import assigned
 from rasm.editors.elements.menus import Append
-from rasm.editors.elements.panels import Panel, PanelCopy, Sidebar
+from rasm.editors.elements.panels import Beside, Panel, PanelCopy, Sidebar
 from rasm.editors.interface.panels import EditorRegion
 from rasm.editors.layout.buttons import OperatorButton
 from rasm.editors.layout.containers import aligned
@@ -37,9 +38,10 @@ from rasm.editors.screens.areas import EditorArea
 from rasm.editors.screens.arrangements import Arrangement, EditorPlacement, EditorState
 from rasm.lights.sun import SceneSun
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.render.node_previews.controls import NodePreview
 from rasm.render.paths.templates import ScenePaths
 
-from .catalog import CATEGORY, effect_chain
+from .catalog import effect_chain
 from .color.looks import film_controls
 from .effects.finish.instruments import Difference, difference
 from .quick_grade import quick_grade
@@ -53,11 +55,13 @@ from .review.viewer import hold_original, IMAGE_SPACE
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
+CATEGORY: Final = "Darkroom"
 VIEW_SPACE: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("type",), bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
 COMPOSITOR: Final = Equals(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
 TAB: Final = EditorState.of(bpy.types.Region, {("active_panel_category",): CATEGORY}, "UI")
 EFFECT_MENU: Final = effect_chain.rows.commands.menu
 daylight: Final = SceneSun()
+node_previews: Final = NodePreview()
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -256,6 +260,9 @@ panels: Final = (
 )
 declarations: Final[tuple[Declaration, ...]] = (
     *panels,
+    Panel(section=effect_chain.stack_editor.section(), at=Beside(SCENE_PT_compositor_effects)),
+    node_previews,
+    Panel(section=node_previews.section(), at=Sidebar(space=NODE_HT_header.bl_space_type, category=CATEGORY, icon="IMAGE_DATA"), condition=Some(node_previews.condition)),
     Append(target=IMAGE_HT_header, rows=(OperatorButton(target=show_darkroom, keywords={"text": CATEGORY}),), condition=Some(PICTURE)),
     *(
         Keymap(

@@ -16,7 +16,7 @@ _registration = Registration(
     __name__,
     (
         PreferencesPage(),
-        *effect_chain.declarations,
+        effect_chain,
         *export.declarations,
         *queue.declarations,
         *looks.declarations,

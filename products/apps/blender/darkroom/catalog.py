@@ -1,29 +1,9 @@
-"""Darkroom effect order, scene-linear boundary, and compositor services."""
+"""Darkroom's effects in the order they process a render."""
 
 from typing import Final
 
-from bl_ui.properties_compositor import SCENE_PT_compositor_effects
-from bl_ui.space_node import NODE_HT_header
-from expression import Some
-import msgspec
-
-from rasm.addons.registration.declarations import Declaration
-from rasm.compositing.effects.entries import Enabled, Pinned, StackEnd
-from rasm.compositing.effects.installation import CompositorEffect
-from rasm.compositing.effects.order import Phase, StageBorder
-from rasm.compositing.effects.registration import SceneEffects
-from rasm.compositing.panels.effects import EntryEditor
-from rasm.compositing.panels.layer_stack import LayerStackEditor
-from rasm.compositing.preparation.render import StagedRender
-from rasm.compositing.previews.effects import EffectTiles
-from rasm.compositing.sequencer.strips import Strips
-from rasm.compositing.stacks.layers import PINNED
-from rasm.compositing.stacks.registration import LayerStacks
-from rasm.editors.elements.panels import Beside, Panel, Sidebar
-from rasm.render.files.routing import RoutingRow
-from rasm.render.node_previews.controls import NodePreview
-from rasm.render.previews.scene import PreviewScene
-from rasm.render.sets.locks import ENTRY_LOCKS, EntryLocks
+from rasm.compositing.effects.order import Phase
+from rasm.compositing.registration import EffectChain
 
 from .color.stock import looks
 from .effects.finish.ascii_art import ascii_art
@@ -66,69 +46,11 @@ from .effects.optics.projections import kaleidoscope, panorama, polar_coordinate
 from .effects.optics.shapes import shapes
 from .effects.optics.warps import transform
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-CATEGORY: Final = "Darkroom"
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class EffectChain(msgspec.Struct, frozen=True, kw_only=True):
-    """Effect catalog and its registered services."""
-
-    rows: SceneEffects
-    render: StagedRender
-    tiles: EffectTiles
-    stacks: LayerStacks
-    stack_editor: LayerStackEditor
-    editor: EntryEditor
-    declarations: tuple[Declaration, ...]
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-
-def composed(leading: tuple[Phase, ...], trailing: tuple[Phase, ...], closing: CompositorEffect, /) -> EffectChain:
-    """Registers placement, stacks, staging, and previews against one phase order."""
-    before, after = (frozenset(effect.kind for phase in phases for rank in phase.ranked for effect in rank) for phases in (leading, trailing))
-    rows = SceneEffects(
-        phases=(*leading, *trailing),
-        pinned=(PINNED, Pinned(ownership=RoutingRow.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))),
-        borders=(StageBorder(leading=before, trailing=after, description="Scene-linear effects stay ahead of image formation"),),
-    )
-
-    stacks = LayerStacks(rows=rows, filtering=Some(filtering))
-    stack_service = Some(stacks.bound)
-    render = StagedRender(rows=rows, stacks=stack_service)
-    tiles = EffectTiles(rows=rows, closing=Some(closing), preview=PreviewScene(render=render), stacks=stack_service)
-    stack_editor = LayerStackEditor(stacks=stacks, before=Some(closing), looks=looks, view=formed_view, tile=Some(tiles.icon))
-    editor = EntryEditor(rows=rows, header=(ENTRY_LOCKS.row(()),), leading=(tiles,), trailing=(EntryLocks(),))
-    nodes = NodePreview()
-    return EffectChain(
-        rows=rows,
-        render=render,
-        tiles=tiles,
-        stacks=stacks,
-        stack_editor=stack_editor,
-        editor=editor,
-        declarations=(
-            rows,
-            stacks,
-            stack_editor,
-            render,
-            tiles,
-            Strips(rows=rows),
-            nodes,
-            editor,
-            Panel(section=stack_editor.section(), at=Beside(SCENE_PT_compositor_effects)),
-            Panel(section=nodes.section(), at=Sidebar(space=NODE_HT_header.bl_space_type, category=CATEGORY, icon="IMAGE_DATA"), condition=Some(nodes.condition)),
-        ),
-    )
-
-
 tones: Final = (tone_curve, tony, neutral, photoreceptor, film_stock)
-effect_chain: Final = composed(
-    (
+effect_chain: Final = EffectChain(
+    phases=(
         Phase(
             key="optics",
             members=(
@@ -180,8 +102,6 @@ effect_chain: Final = composed(
                 grain,
             ),
         ),
-    ),
-    (
         Phase(key="formation", members=(tones, (view_transform,), (peak_mapping,))),
         Phase(
             key="finish",
@@ -203,5 +123,8 @@ effect_chain: Final = composed(
             ),
         ),
     ),
-    view_transform,
+    closing=view_transform,
+    looks=looks,
+    view=formed_view,
+    filtering=filtering,
 )
