@@ -156,30 +156,32 @@ auto farthest(packed_float2 extent) -> float { return extent.x > 0.0F && extent.
 
 auto kinds() -> std::span<const field_type> {
     static const std::array listed{
-        kind_of<field_value>("field_value", {.constant = [](const void* record, const packed_float4*, packed_float4* value) -> std::uint32_t {
+        kind_of<field_value>("field_value", {.constant = [](const void* record, const packed_float4*, std::size_t, packed_float4* value) -> std::uint32_t {
             *value = loaded<field_value>(record).value;
             return 1U;
         }}),
         kind_of<field_time>("field_time",
             {.derived = 1U,
-                .constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
-                    const auto moved = field_time_moved(loaded<field_time>(record), inputs[0].x, inputs[0].z);
+                .constant = [](const void* record, const packed_float4* inputs, std::size_t count, packed_float4* value) -> std::uint32_t {
+                    const packed_float4 clock = borrowed(inputs, count)[0];
+                    const auto moved = field_time_moved(loaded<field_time>(record), clock.x, clock.z);
                     *value = moved;
                     return moved.z == 0.0F ? 1U : 0U;
                 },
                 .moving = [](const void* record) -> std::uint32_t { return loaded<field_time>(record).pace != 0.0F ? 1U : 0U; }}),
-        kind_of<field_ramp>("field_ramp", {.constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
+        kind_of<field_ramp>("field_ramp", {.constant = [](const void* record, const packed_float4* inputs, std::size_t count, packed_float4* value) -> std::uint32_t {
             const auto held = loaded<field_ramp>(record);
-            *value = field_ramp_measured(held, inputs[0].x);
+            *value = field_ramp_measured(held, borrowed(inputs, count)[0].x);
             return held.along != 0U ? 1U : 0U;
         }}),
         kind_of<field_combination>("field_combination",
             {.derived = 1U,
-                .constant = [](const void* record, const packed_float4* inputs, packed_float4* value) -> std::uint32_t {
+                .constant = [](const void* record, const packed_float4* inputs, std::size_t count, packed_float4* value) -> std::uint32_t {
                     const auto held = loaded<field_combination>(record);
-                    const auto first = routed(lanes_of(inputs[0]), held.first_lane);
-                    const auto second = held.second != 0U ? routed(lanes_of(inputs[1]), held.second_lane) : lanes_of(held.other);
-                    const auto mask = held.mask != 0U ? routed(lanes_of(inputs[2]), held.mask_lane) : std::array{1.0F, 1.0F, 1.0F, 1.0F};
+                    const auto given = borrowed(inputs, count);
+                    const auto first = routed(lanes_of(given[0]), held.first_lane);
+                    const auto second = held.second != 0U ? routed(lanes_of(given[1]), held.second_lane) : lanes_of(held.other);
+                    const auto mask = held.mask != 0U ? routed(lanes_of(given[2]), held.mask_lane) : std::array{1.0F, 1.0F, 1.0F, 1.0F};
                     const auto lane = [&](std::size_t index) {
                         return std::lerp(first[index], field_combination_joined(held.operation, first[index], second[index], held.softness), held.share * mask[index]);
                     };
@@ -439,7 +441,7 @@ auto planned(const field_graph& graph, const std::vector<Planned>& before, std::
                        | std::views::transform([&](const field_member& held) { return number(held) != 0U && before[number(held) - 1UZ].constant ? packed(*before[number(held) - 1UZ].constant) : now; })
                        | std::ranges::to<std::vector>();
     packed_float4 value{};
-    const bool even = varying.empty() && plan.own.empty() && type.constant != nullptr && type.constant(plan.record.data(), given.data(), &value) != 0U;
+    const bool even = varying.empty() && plan.own.empty() && type.constant != nullptr && type.constant(plan.record.data(), given.data(), given.size(), &value) != 0U;
     const bool surfaced = std::ranges::contains(borrowed(type.members, type.member_count), field_member_kind_surface, &field_member::kind);
     plan.constant = even ? std::optional{lanes_of(value)} : std::nullopt;
     plan.fault =
