@@ -1,4 +1,6 @@
+using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
 using Rasm.Editing.Values;
 using Rasm.Materials;
@@ -6,26 +8,52 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Meshes;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.DocObjects;
 using UnitsNet.Units;
 using Wacton.Unicolour.Datasets;
 
 namespace MaterialStudio.Editing;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+internal sealed record BuildingSite {
+    internal const double Driven = double.Pi / 6d;
+
+    public double RainFrom { get; init; }
+    public double Slant { get; init; }
+    public Option<double> Ground { get; init; }
+    public Seq<Guid> Shelter { get; init; }
+
+    internal SurfaceMeasurement On(RhinoDoc doc, Plane compass, SurfaceMeasurement usual) {
+        ((double east, double north), (double level, double down)) = (double.SinCos(RainFrom), double.SinCos(Slant));
+        Vector3d fall = -level * (north * compass.YAxis + east * compass.XAxis) - down * Vector3d.ZAxis;
+        return usual with {
+            Measures = usual.Measures with { Rain = usual.Measures.Rain with { Fall = new System.Numerics.Vector3((float)fall.X, (float)fall.Y, (float)fall.Z) } },
+            Ground = Ground.Map(static height => UnitsNet.Length.FromMeters(Quantities.Exact(height))),
+            Shelter = Some(Shelter.Filter(id => doc.Layers.FindId(id) is { IsDeleted: false }).Map(static id => new ComponentRef<Layer>(id)).Strict()).Filter(static layers => !layers.IsEmpty)
+                .Map<ObjectTarget>(layers => new ObjectTarget.Intersect([usual.Shelter, new ObjectTarget.On(layers) { Sublayers = true }])).IfNone(usual.Shelter),
+        };
+    }
+}
 
 internal sealed record BuildingReading(Seq<MeasuredObject> Walls, Seq<MeasuredProperty> Measures) {
     private const double Extremes = 0.02;
@@ -47,6 +75,10 @@ internal sealed record BuildingReading(Seq<MeasuredObject> Walls, Seq<MeasuredPr
 
     public bool IsMeasuring { get; init; }
     public Option<Error> Refusal { get; init; }
+    public Option<double> Ground { get; init; }
+    public Plane Compass { get; init; } = Plane.WorldXY;
+
+    internal BoundingBox Bounds => Walls.Fold(BoundingBox.Empty, static (box, wall) => BoundingBox.Union(box, wall.Mesh.GetBoundingBox(wall.Placement)));
 
     internal static BuildingReading Of(Seq<MeasuredObject> walls)
         => new(walls, Asked.Choose(measure => MeasuredSurface.Spread(walls.Map(static wall => wall.Surface), measure.Property, measure.Lane).ToOption()
@@ -64,10 +96,11 @@ internal sealed record BuildingReading(Seq<MeasuredObject> Walls, Seq<MeasuredPr
 internal sealed class Building {
     private const double Finest = 1d / 256d;
 
-    internal static ObjectForming Forming { get; } = new(new SurfaceMeasurement(
+    private static readonly ObjectForming s_forming = new(new SurfaceMeasurement(
         UnitsNet.Length.FromMeters(Finest), new SurfaceMeasures(BuildingReading.Asked.Map(static measure => measure.Property).Strict())));
 
     private readonly RhinoDoc _document;
+    private readonly Atom<BuildingSite> _site = Atom(new BuildingSite());
     private readonly Atom<Seq<SurfaceTarget>> _asked = Atom(Seq<SurfaceTarget>());
     private readonly Ref<BuildingReading> _reading = Ref(BuildingReading.Empty);
 
@@ -77,17 +110,35 @@ internal sealed class Building {
 
     internal static IO<BuildingReading> Read(RhinoDoc doc) => Of(doc)._reading.ValueIO;
 
-    internal static HostEvent<Unit> Changed(RhinoDoc doc) => HostEvent.Of(Of(doc)._reading).Signal();
+    internal static IO<BuildingSite> Site(RhinoDoc doc) => Of(doc)._site.ValueIO;
+
+    internal static HostEvent<Unit> Changed(RhinoDoc doc) => HostEvent.Of(Of(doc)._reading).Signal() + HostEvent.Of(Of(doc)._site).Signal();
+
+    internal static DocumentData<BuildingSite> Stored { get; } = new(DictionaryCodec.Json<BuildingSite>(nameof(BuildingSite), version: 1), new BuildingSite(), static (doc, _) => Site(doc), Put);
+
+    private static IO<Unit> Put(RhinoDoc doc, BuildingSite site) => Of(doc)._site.SwapIO(_ => site).Map(unit);
+
+    internal static IO<Unit> Place(RhinoDoc doc, string label, BuildingSite site) => UndoRecords.Write(doc, label, Site(doc), held => Put(doc, held), site);
+
+    internal static int Side => s_forming.Side;
+
+    private static IO<Plane> Compass(RhinoDoc doc) => EarthAnchor.Read(doc, static anchor => Fin.Succ(anchor.GetModelCompass())).Map(static placed => placed.IfNone(Plane.WorldXY));
+
+    internal static IO<ObjectForming> Forming(RhinoDoc doc)
+        => from site in Site(doc)
+           from compass in Compass(doc)
+           from measurement in IO.lift(() => site.On(doc, compass, s_forming.Measurement)).OnMainThread
+           select s_forming with { Measurement = measurement };
 
     internal static IO<Unit> Ask(RhinoDoc doc, Seq<SurfaceTarget> walls)
         => Of(doc)._asked.SwapMaybeIO(held => Conversions.Present(held != walls, walls)).Map(unit);
 
-    internal static IO<Unit> Load { get; } = when(IO.lift(static () => DesignMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => Forming.Follow(doc))).As();
+    internal static IO<Unit> Load { get; } = when(IO.lift(static () => DesignMaterial.Forming.IsSucc), DocumentEvents.Each(static doc => ObjectForming.Follow(doc, Forming(doc), HostEvent.Of(Of(doc)._site).Signal()))).As();
 
     internal static IO<Unit> Follow(RhinoDoc doc)
         => from building in IO.lift(() => Of(doc))
            from released in Scopes.Released(building.Settled(BuildingReading.Empty))
-           from measured in (HostEvent.Of(building._asked).Signal() + DocumentEvents.ModelChanged(doc).Choose(_ => Conversions.Present(!building._asked.Value.IsEmpty, unit)))
+           from measured in (HostEvent.Of(building._asked).Signal() + HostEvent.Of(building._site).Signal() + DocumentEvents.ModelChanged(doc).Choose(_ => Conversions.Present(!building._asked.Value.IsEmpty, unit)))
                .Within(_ => building.Renewed, Rasm.RhinoCommon.Documents.Events.Delivery.Latest)
            select unit;
 
@@ -100,15 +151,18 @@ internal sealed class Building {
     private IO<Unit> Measured(Seq<SurfaceTarget> walls)
         => from reached in new MaterialTarget.Surfaces(walls).Reached(_document)
            from held in _reading.ValueIO
-           from stale in Forming.Measurement.Stale(_document, held.Walls)
-           from settled in stale.IsEmpty && held.Covers(reached) ? Told(static now => now with { IsMeasuring = false, Refusal = None }) : Replaced(reached)
+           from forming in Forming(_document)
+           from stale in forming.Measurement.Stale(_document, held.Walls)
+           from settled in stale.IsEmpty && held.Covers(reached) ? Told(static now => now with { IsMeasuring = false, Refusal = None }) : Replaced(forming.Measurement, reached)
            select settled;
 
-    private IO<Unit> Replaced(Seq<ReachedSurface> reached)
+    private IO<Unit> Replaced(SurfaceMeasurement measurement, Seq<ReachedSurface> reached)
         => (from earlier in _reading.Exchange(static held => held with { IsMeasuring = true, Refusal = None })
-            from made in Scopes.Acquired(Forming.Measurement.Measure(_document, reached, earlier.Walls), fresh => SurfaceMeasurement.Dropped(fresh, earlier.Walls))
+            from made in Scopes.Acquired(measurement.Measure(_document, reached, earlier.Walls), fresh => SurfaceMeasurement.Dropped(fresh, earlier.Walls))
             from read in IO.lift(() => BuildingReading.Of(made)).OffMainThread
-            from settled in Settled(read)
+            from ground in measurement.Level(_document)
+            from compass in Compass(_document)
+            from settled in Settled(read with { Ground = ground, Compass = compass })
             select settled).BracketFail();
 
     private IO<Unit> Told(Func<BuildingReading, BuildingReading> change) => _reading.Exchange(change).Map(static _ => unit);
@@ -116,13 +170,34 @@ internal sealed class Building {
     private IO<Unit> Settled(BuildingReading next)
         => _reading.Exchange(_ => next).Bind(prior => SurfaceMeasurement.Dropped(prior.Walls, next.Walls));
 
-    // --- [COLORS]
+    // --- [VIEW]
 
-    internal static Widget Model(WidgetState<StudioState> state)
-        => (from held in state.Value.Measured.Colored(state.Value.Bench.Colored)
-            where state.Value.Bench.Guided && state.Session.Shows(StudioTools.Edit)
-            select Widget.Deferred(held.Measure, MeasuredObject.Show(state.Value.Document, state.Value.Measured.Walls, held.Measure.Property, held.Colors, held.Measure.Lane)
-                .Map(static _ => Widget.Empty), requiredForPresentation: false)).IfNone(Widget.Empty);
+    internal static Widget Model(WidgetState<StudioState> state) {
+        BuildingReading measured = state.Value.Measured;
+        return !state.Value.Bench.Guided || !state.Session.Shows(StudioTools.Edit) ? Widget.Empty
+            : (measured.Walls.IsEmpty ? Widget.Empty : Sited(state, measured, measured.Bounds)) + measured.Colored(state.Value.Bench.Colored).Map(held => Widget.Deferred(held.Measure,
+                MeasuredObject.Show(state.Value.Document, measured.Walls, held.Measure.Property, held.Colors, held.Measure.Lane).Map(static _ => Widget.Empty), requiredForPresentation: false)).IfNone(Widget.Empty);
+    }
+
+    private static Widget Sited(WidgetState<StudioState> state, BuildingReading measured, BoundingBox bounds) {
+        const double Around = 0.6;
+        Bound<double> ground = state.Of(s_ground.Member);
+        Point3d foot = bounds.Center with { Z = ground.Value.IfNone(bounds.Min.Z) };
+        Ray3d rise = new(bounds.Corner(minX: true, minY: true, minZ: true) with { Z = 0d }, Vector3d.ZAxis);
+        WidgetRole role = state.Value.Site.Ground.IsSome || measured.Ground.IsSome ? WidgetRole.Line : WidgetRole.Guide;
+        Bound<double> height = state.Of(s_slant.Member.Mapped(static slant => double.Pi / 2d - slant, static up => Fin.Succ(double.Pi / 2d - up),
+            Some<Func<StudioState, Domain<double>>>(static _ => new Domain<double>.Measured(Scale.Angle.Within(0d, double.Pi / 2d)))));
+        return Manipulators.Sky(state.Of(s_from.Member), height, measured.Compass with { Origin = foot }, Around * double.Hypot(bounds.Diagonal.X, bounds.Diagonal.Y), falls: true)
+            + Handles.Along(ground, rise).Arrowed(new Plane(rise.Position, rise.Direction), 6d, 18d)
+            + Widget.Deferred((nameof(BuildingSite.Ground), foot.Z, measured.Walls.Map(static wall => wall.Alone), role), IO.lift(() => {
+                Seq<Primitive> crossed = measured.Walls.Bind(wall => Crossed(wall, new Plane(foot, Vector3d.ZAxis))).Strict();
+                return crossed.IsEmpty ? Widget.Empty : new WidgetPart(crossed) { Role = role };
+            }).OffMainThread, requiredForPresentation: false);
+
+        static Seq<Primitive> Crossed(MeasuredObject wall, Plane ground)
+            => wall.Placement.TryGetInverse(out Transform back) && ground.Transform(back)
+                ? Conversions.Rows(Rhino.Geometry.Intersect.Intersection.MeshPlane(wall.Mesh, ground)).Map<Primitive>(line => new Primitive.Path(toSeq(line).Map(at => (ScalarPoint)(wall.Placement * at)).Strict())) : [];
+    }
 
     // --- [FORMING]
 
@@ -140,11 +215,37 @@ internal sealed class Building {
         IO<Unit> alone = Commits.Commit(state.Document, label, edit);
         IO<Seq<ReachedSurface>> unformed = Shared(state, walls.Filter(static wall => wall.Overrides != new MaterialOverrides(wall.Overrides.Usual)).Map(static wall => wall.Placed).Strict());
         return unformed.Bind(shared => shared.IsEmpty ? alone
-            : Forming.Assign(state.Document, shared, (label, edit)).Map(static _ => unit)
+            : Forming(state.Document).Bind(forming => forming.Assign(state.Document, shared, (label, edit))).Map(static _ => unit)
                 | @catch(static error => !error.IsCancellation, error => unformed.Bind(left => unless(left.IsEmpty, alone).As()).Map(_ => Session.Failed(error, nameof(ObjectForming)))));
     }
 
     // --- [CONTROLS]
+
+    private static readonly Field<StudioState, double> s_from = Row.Of<StudioState, double>("Rain comes from", static state => Some(state.Site.RainFrom),
+        static (state, from) => state with { Site = state.Site with { RainFrom = from, Slant = state.Site.Slant > 0d ? state.Site.Slant : BuildingSite.Driven } },
+        static _ => new Domain<double>.Measured(Scale.Angle.Within(0d, double.Tau) with {
+            Curve = new ScaleCurve.Periodic(double.Tau),
+            Detents = Seq("North", "Northeast", "East", "Southeast", "South", "Southwest", "West", "Northwest").Map(static (side, index) => new Detent(index * double.Pi / 4d, side)).Strict(),
+        })) with {
+        Shown = static state => state.Bench.Guided,
+        Help = "Clockwise from north, as the model's earth anchor has it, or from the y axis. Rain that fell straight down slants once it has a side. The ring on the ground turns it too.",
+    };
+
+    private static readonly Field<StudioState, double> s_slant = Row.Of<StudioState, double>("Rain slants", static state => Some(state.Site.Slant),
+        static (state, slant) => state with { Site = state.Site with { Slant = slant } }, static _ => new Domain<double>.Measured(Scale.Angle.Within(0d, double.Pi / 2d) with { Usual = Some((0d, double.Pi / 3d)) })) with {
+        Shown = static state => state.Bench.Guided,
+        Help = "Angle off the vertical. The harder the wind, the further up a wall the rain reaches.",
+    };
+
+    private static readonly Field<StudioState, double> s_ground = Row.Of<StudioState, double>("Ground at",
+        static state => state.Site.Ground || (state.Measured.Ground || Conversions.Present(!state.Measured.Walls.IsEmpty, state).Map(static held => held.Measured.Bounds.Min.Z))
+            .Map(height => Quantities.From(height, state.Units.Length).Meters.ToDouble()),
+        static (state, height) => state with { Site = state.Site with { Ground = Some(height) } }, static _ => new Domain<double>.Measured(Scale.Length)) with {
+        Shown = static state => state.Bench.Guided && !state.Measured.Walls.IsEmpty,
+        Help = "Height the ground meets the walls at. Splash and damp rise from it. Drag the line on the wall, or type it. Until then Rhino's ground plane is the ground.",
+    };
+
+    private static Option<string> Named(StudioState state, Guid layer) => Optional(state.Document.Layers.FindId(layer)).Map(static found => found.FullPath);
 
     private static MaterialTarget Walls(StudioState state) => new MaterialTarget.Surfaces(state.Targets);
 
@@ -161,7 +262,24 @@ internal sealed class Building {
             (_, { Walls.IsEmpty: true }) => "Select the walls to measure.",
             _ => None,
         }),
-        Row.Run<StudioState>("Form on These Walls", static state => Forming.Assign(state.Document, Walls(state)).Bind(static made =>
+        s_from, s_slant, s_ground,
+        StudioTools.Note("No ground", static state => Conversions.Present(state.Bench.Guided && !state.Measured.Walls.IsEmpty && state.Site.Ground.IsNone && state.Measured.Ground.IsNone,
+            "Rhino's ground plane is off, so nothing splashes the walls. Set the height above to give them a ground.")),
+        Row.Change<StudioState>("Use Rhino's Ground Plane", static state => state with { Site = state.Site with { Ground = None } }) with { Shown = static state => state.Bench.Guided && state.Site.Ground.IsSome },
+        Row.Each<StudioState, Guid>("Counts as shelter", static state => Some(state.Site.Shelter), static (state, layers) => state with { Site = state.Site with { Shelter = layers } }) with {
+            Ordered = false,
+            Shown = static state => state.Bench.Guided && !state.Site.Shelter.IsEmpty,
+            Face = static (state, id) => new Item<Guid>(Named(state, id).IfNone("Layer that is gone")),
+            Help = "What stands on these layers and those under them keeps rain and sky off the walls, wets them and is dripped on. Without one, everything visible does.",
+        },
+        StudioTools.Note("Shelter", static state => Conversions.Present(state.Bench.Guided && state.Site.Shelter.IsEmpty, "Everything visible counts as shelter.")),
+        Row.Choose<StudioState, Guid>("Narrow Shelter to a Layer", static state => toSeq(state.Document.Layers).Filter(layer => !layer.IsDeleted && !state.Site.Shelter.Contains(layer.Id)).Map(static layer => layer.Id).Strict(),
+            static (state, id) => state with { Site = state.Site with { Shelter = state.Site.Shelter.Add(id) } }) with {
+            Shown = static state => state.Bench.Guided,
+            Face = static (state, id) => new Item<Guid>(Named(state, id).IfNone(id.ToString())),
+        },
+        Row.Change<StudioState>("Count Everything Visible", static state => state with { Site = state.Site with { Shelter = [] } }) with { Shown = static state => state.Bench.Guided && !state.Site.Shelter.IsEmpty },
+        Row.Run<StudioState>("Form on These Walls", static state => Forming(state.Document).Bind(forming => forming.Assign(state.Document, Walls(state))).Bind(static made =>
             IO.lift(Fault.Unless(!made.IsEmpty, RhinoReason.Missing, nameof(DesignMaterial))))) with {
             Shown = static state => DesignMaterial.Forming.IsSucc && state.Bench.Guided && !state.Selected.IsEmpty && !state.Selected.ForAll(static row => row.IsFormed),
             Help = "Give the selected walls maps of their own, sheltered, rained on and worn as they stand here. They keep the shared design, and form again when the building changes.",

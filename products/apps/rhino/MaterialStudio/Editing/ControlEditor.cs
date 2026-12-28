@@ -62,7 +62,8 @@ internal static class ControlEditor {
     private static IO<(InfluenceProbe Probe, Mesh Mesh)> Own(StudioState studio, MaterialFinish finish, SelectedSurface wall)
         => from reached in new MaterialTarget.Surfaces(wall.Target).Reached(studio.Document)
            from surface in IO.lift(reached.Head.ToFin(Fault.Of(RhinoReason.Missing, wall.Target)))
-           from own in Building.Forming.Influence(studio.Document, surface, finish, Texels)
+           from forming in Building.Forming(studio.Document)
+           from own in forming.Influence(studio.Document, surface, finish, Texels)
            select own;
 
     private static Option<string> Place(MaterialDesign design, Key hovered) {

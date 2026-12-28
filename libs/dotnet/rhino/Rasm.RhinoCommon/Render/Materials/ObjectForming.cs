@@ -166,14 +166,17 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
         Forms again whatever an edit of the model or of a design reaches, for as long as the scope lasts, objects in view first. Only faces whose own surroundings, strokes or units changed are formed.
         A newer edit ends the work of an older one. A copy of an object gets maps of its own once. Where a person takes those back by undo, it keeps the maps it was copied with
         """)]
-    public IO<Unit> Follow(RhinoDoc doc)
+    public IO<Unit> Follow(RhinoDoc doc) => Follow(doc, IO.pure(this));
+
+    [Description("The same where what counts around a building changes too, as the side the rain comes from. Each change forms again what it reaches")]
+    public static IO<Unit> Follow(RhinoDoc doc, IO<ObjectForming> forming, params Seq<HostEvent<Unit>> changed)
         => from measured in Scopes.Acquired(IO.lift(static () => Ref(Seq<MeasuredObject>())), static held => held.Exchange(static _ => []).Bind(static left => SurfaceMeasurement.Dropped(left, [])))
            from offered in IO.lift(static () => Atom(HashSet<(Guid Owner, UInt128 Sheet)>()))
-           from followed in (DocumentEvents.ModelChanged(doc)
+           from followed in (changed.Fold(DocumentEvents.ModelChanged(doc), static (held, next) => held + next)
                    + Contents.Changes.In(doc).Choose(change => Conversions.Present(change.Kind is RenderContentKind.Material
                        && change.Content.ForAll(id => doc.RenderMaterials.Find(id) is not FormedMaterial), unit))
                    + new HostEvent<Unit>(nameof(Follow), static deliver => IO.lift(() => deliver(unit))))
-               .Within(_ => Renewed(doc, measured, offered), Delivery.Latest)
+               .Within(_ => forming.Bind(held => held.Renewed(doc, measured, offered)), Delivery.Latest)
            select unit;
 
     private IO<Unit> Renewed(RhinoDoc doc, Ref<Seq<MeasuredObject>> held, Atom<HashSet<(Guid Owner, UInt128 Sheet)>> offered)

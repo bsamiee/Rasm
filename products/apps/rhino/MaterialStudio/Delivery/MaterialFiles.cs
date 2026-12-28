@@ -198,7 +198,8 @@ internal static class MaterialFiles {
     private static IO<Unit> Baked(StudioState state, OfferedFile offered, SurfaceTarget target)
         => from format in IO.lift(offered.Format.ToFin(Fault.Of(RhinoReason.Missing, nameof(MaterialFormat))))
            from file in Ask(state.Document, FileChoice.Save, $"Save {format.Name}", format.Written)
-           from read in Building.Forming.Maps(state.Document, target, state.Bench.Delivery.Texels, format.Properties, state.Bench.Delivery.Side)
+           from forming in Building.Forming(state.Document)
+           from read in forming.Maps(state.Document, target, state.Bench.Delivery.Texels, format.Properties, state.Bench.Delivery.Side)
            from saved in (format switch {
                GltfMaterials gltf => gltf with { Shape = read.Shape },
                UsdMaterials usd => usd with { Shape = read.Shape },

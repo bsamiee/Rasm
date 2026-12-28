@@ -47,16 +47,20 @@ public static class Manipulators {
             + Handles.Reach(radius, angle, plane).Gripped(grip => grip with { Readout = Some(Readout.Of($"{radius}<{angle}")) });
     }
 
-    public static Widget Sun(Bound<double> azimuth, Bound<double> altitude, Plane ground, double radius) {
-        Circle ring = new(ground, radius);
-        Track arc = Track.Along(new Arc(new Plane(ground.Origin, ground.XAxis, ground.ZAxis), radius, double.Pi / 2d));
-        PartMotion facing = new PartMotion.Rotate(azimuth, ground);
-        Handle sun = Handles.Along(altitude, arc).Gripped(grip => grip with { Motions = facing.Cons(grip.Motions) });
+    [Description("Turns and tilts where something comes from in the sky, as the sun or the wind: clockwise from north, and up from the ground. The compass has east along its first axis and north along its second, as an earth anchor has it. The arrow points there, or in from there where it falls")]
+    public static Widget Sky(Bound<double> azimuth, Bound<double> altitude, Plane compass, double radius, bool falls = false) {
+        Plane clockwise = new(compass.Origin, compass.YAxis, compass.XAxis);
+        Circle ring = new(clockwise, radius);
+        Track arc = Track.Along(new Arc(new Plane(compass.Origin, compass.YAxis, compass.ZAxis), radius, double.Pi / 2d));
+        PartMotion facing = new PartMotion.Rotate(azimuth, clockwise);
+        Handle source = Handles.Along(altitude, arc).Gripped(grip => grip with { Motions = facing.Cons(grip.Motions) });
         return Ticks(new Primitive.Ruler(Track.Around(ring), Graduation.Compass(DimensionStyle.AngleDisplayFormat.DecimalDegrees)))
             + Handles.Around(azimuth, ring)
-            + (Ticks(new Primitive.Ruler(arc, Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) with { Motions = [facing], Group = Some(sun.Grip) })
-            + sun
-            + new WidgetPart(new Primitive.Path(ground.Origin, ScalarPoint.Of(sun.Grip)) { End = DimensionStyle.ArrowType.SolidTriangle }) { Role = WidgetRole.Guide };
+            + (Ticks(new Primitive.Ruler(arc, Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) with { Motions = [facing], Group = Some(source.Grip) })
+            + source
+            + new WidgetPart((falls ? new Primitive.Path(ScalarPoint.Of(source.Grip), compass.Origin) : new Primitive.Path(compass.Origin, ScalarPoint.Of(source.Grip))) with {
+                End = DimensionStyle.ArrowType.SolidTriangle,
+            }) { Role = WidgetRole.Guide };
     }
 
     public static Widget SunPath(Bound<SunWindow> window, SunSite site, Sphere dome, Option<NodaTime.Duration> sampling = default) {

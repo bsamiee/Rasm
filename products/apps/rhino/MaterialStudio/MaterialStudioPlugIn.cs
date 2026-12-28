@@ -22,6 +22,7 @@ internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
             + (OperatingSystem.IsMacOS() ? Seq(RenderRegistrations.Viewport<FormedView>()) : []),
         Commands = [StudioPanel.Command],
         Startup = OperatingSystem.IsMacOS() ? [DisplayModes.Declared(IO.pure(Seq(FormedView.Mode)))] : [],
+        Stored = [Building.Stored],
         Load = [SavedDesigns.Load, Building.Load, DocumentEvents.Each(static doc => UnfoldedPlacement.Follow(doc, "Lay the New Faces"))],
         Toolbars = new RuiFile { Toolbars = [new ToolbarDefinition(StudioPanel.Command.Presentation, [[StudioPanel.Command.Item()]])] },
     };

@@ -72,7 +72,21 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
 
     public Option<Guid> Viewport { get; init; }
 
+    [Description("Whether Rhino's ground plane is the ground, where it is on and no other height is stated")]
     public bool GroundPlane { get; init; } = true;
+
+    [Description("Height of the ground over the origin of the model, in place of Rhino's ground plane")]
+    public Option<UnitsNet.Length> Ground { get; init; }
+
+    [Description("Height of the ground objects are measured over, in units of the model. None where there is no ground")]
+    public IO<Option<double>> Level(RhinoDoc doc)
+        => Ground.Match(
+            Some: height => IO.lift(() => Some(Quantities.As(height, doc.ModelUnits))),
+            None: () => RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(plane => (GroundPlane && plane.Enabled, plane.AutoAltitude) switch {
+                (false, _) => Option<double>.None,
+                (true, true) => Conversions.Present(doc.Objects.BoundingBox.IsValid, doc.Objects.BoundingBox.Min.Z),
+                (true, false) => Some(plane.Altitude),
+            }).Bracket()));
 
     // --- [CHANGES]
 
@@ -99,11 +113,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
                Gap = Some(Measures.Gap.Meters.ToDouble() / meters), Among = Shelter, Viewport = Viewport,
            }
            from scene in neighbors.Find(tolerances, doc, new ObjectTarget.Ids(owners.Distinct().Strict()))
-           from ground in RenderSettingsSource.Read(doc, settings => use(() => settings.GroundPlane).Map(plane => (GroundPlane && plane.Enabled, plane.AutoAltitude) switch {
-               (false, _) => Option<double>.None,
-               (true, true) => Conversions.Present(doc.Objects.BoundingBox.IsValid, doc.Objects.BoundingBox.Min.Z),
-               (true, false) => Some(plane.Altitude),
-           }).Bracket())
+           from ground in Level(doc)
            let bodies = scene.Subject + scene.Around
            from keys in IO.lift(() => bodies.Map(static body => (Body: body, body.Object.Path, Key: Key(body))).Strict()).OnMainThread
            select new Scene(tolerances, meters, neighbors, ground, bodies, asked.Map(wanted => keys.Find(row => row.Path == wanted.Path).Map(row => {

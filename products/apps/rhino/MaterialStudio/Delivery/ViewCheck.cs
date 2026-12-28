@@ -44,7 +44,7 @@ internal sealed record ViewedMaterial(MaterialResolution Found, MaterialResoluti
             (true, false, false) => LocalText.Write("{found}. It has {width, number} texels and needs {needed, number}.", sizes),
             (false, _, _) when Ready.Design.IsSome => LocalText.Write(
                 "{found}. The maps of this wall are {width, number} by {height, number} texels and this view needs {across, number} by {up, number}. More texels in its design form them finer, up to {most, number} on the longer side.",
-                sizes.Add(("most", Building.Forming.Side))),
+                sizes.Add(("most", Building.Side))),
             (false, _, _) => LocalText.Write("{found}. Its images are {width, number} by {height, number} pixels and this view needs {across, number} by {up, number}. Only larger images help.", sizes),
         };
     }

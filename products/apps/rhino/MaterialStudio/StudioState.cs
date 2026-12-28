@@ -185,9 +185,10 @@ internal sealed record StudioState {
                 from tried in (bench.Hovered || bench.Tried).Traverse(subject => model.Resolved(subject)).As()
                 from gallery in MaterialGallery.Read(doc)
                 from measured in Building.Read(doc)
+                from site in Building.Site(doc)
                 from stretched in UnfoldedPlacement.Stale(doc).Read
                 from realtime in IO.lift(() => doc.Views.ActiveView?.RealtimeDisplayMode is not null)
-                let state = model with { Held = held, Edited = held, Rival = rival, Tried = tried, Gallery = gallery, Measured = measured, Stretched = stretched, Realtime = realtime }
+                let state = model with { Held = held, Edited = held, Rival = rival, Tried = tried, Gallery = gallery, Measured = measured, Site = site, Stretched = stretched, Realtime = realtime }
                 from reached in Conversions.Present(state.Differs, state).Bind(static shown => shown.Bench.Aimed.Map(static over => over.Target)
                     || shown.Bench.SettingOut.Bind(static held => held.Walls()) || shown.Reach.Target(shown)).Match(
                     Some: Reached, None: static () => IO.pure(Seq<ReachedSurface>()))
@@ -240,6 +241,7 @@ internal sealed record StudioState {
     internal Option<Candidate> Tried { get; private init; }
     internal GalleryContents Gallery { get; private init; } = new();
     internal BuildingReading Measured { get; private init; } = BuildingReading.Empty;
+    internal BuildingSite Site { get; init; } = new();
     internal Seq<Guid> Stretched { get; private init; }
     internal Seq<ReachedSurface> Reached { get; private init; }
     internal bool Realtime { get; private init; }
@@ -396,6 +398,7 @@ internal sealed record StudioState {
     private IO<Unit> Write(string label, StudioState next) {
         IO<Unit> written = when(Bench.Subject != next.Bench.Subject, Take(Document, label, next.Bench.Subject)).As()
             >> when(Bench != next.Bench, Bring(_ => next.Bench)).As()
+            >> when(Site != next.Site, Building.Place(Document, label, next.Site)).As()
             >> when(Appearance != next.Appearance || Name != next.Name, next.Appearance.Traverse(appearance => Stored.Match(
                 Some: entry => Commits.Commit(Document, label, entry.Content(Document).Bind(content =>
                     when(Appearance != next.Appearance, appearance.Write(content)).As()
