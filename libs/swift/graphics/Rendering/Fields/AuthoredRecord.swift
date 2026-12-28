@@ -200,7 +200,7 @@ extension RecordLayout {
     }
 }
 
-extension MemoryLayout where T: BitwiseCopyable {
+extension MemoryLayout {
     package static func place(of member: PartialKeyPath<T>) -> Int {
         switch offset(of: member) {
         case let offset?: offset

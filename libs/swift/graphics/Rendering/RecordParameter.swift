@@ -8,7 +8,19 @@ public import ParametersLayout
 
 public protocol ListedRecord: Ranged where Frame == Void {
     static var listing: String { get }
-    static var layout: RecordLayout { get }
+    static var storage: RecordStorage<Self> { get }
+}
+
+public struct RecordStorage<Record>: Sendable {
+    let layout: RecordLayout
+
+    public init() where Record: BitwiseCopyable { layout = RecordLayout(of: Record.self) }
+
+    fileprivate func answered(_ value: Record) -> (held: Record, refusals: [RenderingError.Refusal]) {
+        var record = value
+        let refusals = withUnsafeMutableBytes(of: &record) { bytes in unsafe layout.hold(in: bytes, at: String(describing: Record.self)) }
+        return (record, refusals)
+    }
 }
 
 @MemberwiseInit(.package) public struct RecordParameter: Equatable, Sendable {
@@ -94,12 +106,16 @@ extension RecordParameter {
     }
 }
 
-extension ListedRecord where Self: BitwiseCopyable {
-    public static var layout: RecordLayout { RecordLayout(of: Self.self) }
+extension ListedRecord {
+    public static var layout: RecordLayout { storage.layout }
 
     public static var parameters: OrderedDictionary<String, RecordParameter> {
         OrderedDictionary(layout.fields.compactMap { field in field.parameter.map { parameter in (field.name, parameter) } }) { first, _ in first }
     }
+
+    public var held: Self { Self.storage.answered(self).held }
+
+    public func refusals(in _: Void) -> [RenderingError.Refusal] { Self.storage.answered(self).refusals }
 
     public static func parameter(_ member: KeyPath<Self, some FieldNumber>) -> RecordParameter? {
         let place = MemoryLayout<Self>.place(of: member)
@@ -113,16 +129,6 @@ extension ListedRecord where Self: BitwiseCopyable {
     public static func held<Number: BinaryFloatingPoint>(_ number: Number, at member: KeyPath<Self, some FieldNumber>) -> Number {
         parameter(member).map { parameter in min(max(number, Number(parameter.limits.lowerBound)), Number(parameter.limits.upperBound)) } ?? number
     }
-
-    private var answered: (held: Self, refusals: [RenderingError.Refusal]) {
-        var record = self
-        let refusals = RecordLayout(of: Self.self).hold(&record)
-        return (record, refusals)
-    }
-
-    public var held: Self { answered.held }
-
-    public func refusals(in _: Void) -> [RenderingError.Refusal] { answered.refusals }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

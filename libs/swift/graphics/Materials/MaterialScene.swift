@@ -434,7 +434,7 @@ extension MaterialSurface: Equatable {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension material_view: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}
+extension material_view: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static var storage: RecordStorage<Self> { .init() } }
 
 extension MaterialLibrary {
     public var rigs: OrderedDictionary<String, Preset> { stages[String(describing: shading_light_rig.self)]?.presets ?? [:] }

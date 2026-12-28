@@ -118,6 +118,7 @@ def controls: . as $book | ($ARGS.named.protocols | split(" ")) as [$stored, $li
       def text: "    public static var listing: String { ##\"\(tojson)\"## }";
       ($book.records | keys | shown as $record | $book.records[$record].fields as $fields | select(any($fields[]?; .notes != {}))
           | "\nextension \($record)\(if $record | marked($book) == "" then conforming($stored; ["Decodable", "Encodable", "Equatable"]) else conforming($listed | if . == null then . else "@unsafe \(.)" end; []) end) {",
+            (select($listed != null) | "    public static var storage: RecordStorage<Self> { .init() }"),
             ([$fields[] | {path: .name} + (try member($book; $fields; false) catch empty) | del(.refused, .counts) | (.cases | values) |= stated_cases] | text), "}"),
       ($book.enumerations | keys | shown as $enum | "\nextension \($enum)\(conforming($chosen; ["Decodable", "Encodable"])) {", ($book.enumerations[$enum].cases | stated_cases | text),
           (if $chosen == null then empty else "    public init(from decoder: any Decoder) throws(any Error) { self = try .read(from: decoder) }", "    public func encode(to encoder: any Encoder) throws(any Error) { try write(to: encoder) }" end), "}");

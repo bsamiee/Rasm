@@ -188,7 +188,7 @@ extension ViewportSurfaces {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension viewport_occlusion: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}
+extension viewport_occlusion: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static var storage: RecordStorage<Self> { .init() } }
 
 extension Camera {
     public func depth(of positions: any MTLTexture, in graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {

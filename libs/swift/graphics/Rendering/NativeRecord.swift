@@ -5,9 +5,9 @@ internal import Foundation
 
 public protocol NativeRecord: ListedRecord, Codable, Editable, Equatable { init() }
 
-extension NativeRecord { public static var listing: String { "[]" } }
+extension NativeRecord {
+    public static var listing: String { "[]" }
 
-extension NativeRecord where Self: BitwiseCopyable {
     private var bytes: Data { withUnsafeBytes(of: self) { bytes in unsafe Data(bytes) } }
 
     public static func == (left: Self, right: Self) -> Bool {

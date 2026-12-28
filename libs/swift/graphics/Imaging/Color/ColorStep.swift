@@ -451,7 +451,10 @@ extension ColorStep: Codable {
 
 // --- [RECORDS]
 
-extension imaging_affine: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.affine }
+extension imaging_affine: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
+    public static let code = imaging_color_step_code.affine
+    public static var storage: RecordStorage<Self> { .init() }
+}
 extension imaging_range: ColorStepRecord { public static let code = imaging_color_step_code.range }
 extension imaging_exposure_stops: ColorStepRecord { public static let code = imaging_color_step_code.exposure }
 extension imaging_primary: ColorStepRecord { public static let code = imaging_color_step_code.primary }
@@ -459,13 +462,19 @@ extension imaging_cdl: ColorStepRecord { public static let code = imaging_color_
 extension imaging_wheels: ColorStepRecord { public static let code = imaging_color_step_code.wheels }
 extension imaging_tone: ColorStepRecord { public static let code = imaging_color_step_code.tone }
 extension imaging_rgb_curve: ColorStepRecord { public static let code = imaging_color_step_code.rgb_curve }
-extension imaging_hue_curve: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.hue_curve }
+extension imaging_hue_curve: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
+    public static let code = imaging_color_step_code.hue_curve
+    public static var storage: RecordStorage<Self> { .init() }
+}
 extension imaging_selective_grade: ColorStepRecord { public static let code = imaging_color_step_code.selective_grade }
 extension imaging_color_moves: ColorStepRecord { public static let code = imaging_color_step_code.color_moves }
 extension imaging_selective_color: ColorStepRecord { public static let code = imaging_color_step_code.selective_color }
 extension imaging_ramp: ColorStepRecord { public static let code = imaging_color_step_code.ramp }
 extension imaging_cube: ColorStepRecord { public static let code = imaging_color_step_code.cube }
-extension imaging_channel_curve: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.channel_curve }
+extension imaging_channel_curve: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
+    public static let code = imaging_color_step_code.channel_curve
+    public static var storage: RecordStorage<Self> { .init() }
+}
 extension imaging_night_sight: ColorStepRecord { public static let code = imaging_color_step_code.night_sight }
 extension imaging_gamut_compression: ColorStepRecord { public static let code = imaging_color_step_code.gamut_compression }
 extension imaging_gamut_fit: ColorStepRecord { public static let code = imaging_color_step_code.gamut_fit }
@@ -481,7 +490,10 @@ extension imaging_color_fill: ColorStepRecord { public static let code = imaging
 extension imaging_screen_key: ColorStepRecord { public static let code = imaging_color_step_code.screen_key }
 extension imaging_threshold_matte: ColorStepRecord { public static let code = imaging_color_step_code.threshold_matte }
 extension imaging_quantized: ColorStepRecord { public static let code = imaging_color_step_code.quantized }
-extension imaging_channels: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable { public static let code = imaging_color_step_code.channels }
+extension imaging_channels: ColorStepRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {
+    public static let code = imaging_color_step_code.channels
+    public static var storage: RecordStorage<Self> { .init() }
+}
 extension imaging_film: ColorStepRecord { public static let code = imaging_color_step_code.film }
 extension imaging_vignette: ColorStepRecord { public static let code = imaging_color_step_code.vignette }
 
