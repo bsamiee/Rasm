@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Drafting.Annotation;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -139,6 +140,32 @@ public closed record CalloutMark {
         }
     }
 
+    [Description("The length of a line that bends, measured beside it, with the caption at its middle and turned with it")]
+    public sealed record Curved(Seq<Point2d> Along, double Offset, ColorBinding Ink) : CalloutMark {
+        public Option<(Readout Text, double Size)> Caption { get; init; }
+        public double Width { get; init; } = 1.2d;
+        public (double Overrun, double Weight) Witness { get; init; } = (3d, 0.7d);
+
+        internal Seq<CalloutMark> Lines() {
+            using PolylineCurve path = new(Along.Map(static at => new Point3d(at.X, at.Y, 0d)));
+            return Along.Count > 1 && path.NormalizedLengthParameter(0.5d, out double middle) ? Drawn(path, middle) : [];
+        }
+
+        private Seq<CalloutMark> Drawn(PolylineCurve path, double middle) {
+            double side = double.CopySign(1d, Offset);
+            Vector3d turn = path.TangentAt(middle);
+            Vector2d Flat(Vector3d along) => new(along.X, along.Y);
+            Point2d Beside(double at, double by) => new Point2d(path.PointAt(at)) + by * Normal(Flat(path.TangentAt(at)));
+            return [
+                new Path(Along.Map((_, index) => Beside(index, Offset)).Strict(), Ink, Width),
+                .. Seq(0d, Along.Count - 1d).Map<CalloutMark>(end => new Path([Beside(end, 0d), Beside(end, Offset + side * Witness.Overrun)], Ink, Width * Witness.Weight)),
+                .. Caption.Map<CalloutMark>(words => new Label(Beside(middle, Offset + side * words.Size), words.Text, Ink, words.Size) {
+                    Angle = double.Ieee754Remainder(double.Atan2(turn.Y, turn.X), double.Pi),
+                }).ToSeq(),
+            ];
+        }
+    }
+
     public sealed record Graduated(Point2d From, Point2d To, Graduation Division, double Span, Func<int, (double Length, double Width, ColorBinding Ink)> Appearance) : CalloutMark {
         public double MinimumSpacing { get; init; } = 1d;
 
@@ -211,6 +238,7 @@ public closed record CalloutMark {
         => this switch {
             Dimension dimension => dimension.Lines(drafting),
             Angular angular => angular.Lines(PixelTolerance / dpi),
+            Curved curved => curved.Lines(),
             Graduated scale => scale.Ticks(radius),
             Grid grid => grid.Ruled(radius),
             Path or Dot or Label => [this],

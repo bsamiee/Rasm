@@ -382,7 +382,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
                        Strokes = Seq(new Stroke(new ColorValue.Fixed(color))),
                        Lengths = [(LengthProperty.Stroke, diameter)],
                    })),
-            CalloutMark.Path or CalloutMark.Dot or CalloutMark.Label or CalloutMark.Dimension or CalloutMark.Angular or CalloutMark.Graduated or CalloutMark.Grid => Option<Positioned>.None,
+            CalloutMark.Path or CalloutMark.Dot or CalloutMark.Label or CalloutMark.Dimension or CalloutMark.Angular or CalloutMark.Curved or CalloutMark.Graduated or CalloutMark.Grid => Option<Positioned>.None,
         };
 
     // --- [LETTERING]

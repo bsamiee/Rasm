@@ -18,7 +18,6 @@ using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.Geometry.Intersect;
 using SkiaSharp;
 
 namespace Arches.Viewport.Inspection;
@@ -48,6 +47,13 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         => Measured(from, to, offset, text, active: false) with { Caption = Some((text, 10.5d)), Width = 1d };
 
     private static CalloutMark.Label Lettered(Point2d at, Readout text, double size = 11d) => new(at, text, GuideDrawing.Ink, size);
+
+    private static CalloutMark.Path Area(Seq<Point2d> outline, ColorBinding ink, double shade, double width = 0d)
+        => new(outline, ink, width) { Closed = true, Fill = GuideDrawing.Faded(ink, shade) };
+
+    private static CalloutMark.Path Dashed(Seq<Point2d> through, ColorBinding ink, double width = 1d) => new(through, ink, width) { Dash = DashPattern.Of(4d, 3d) };
+
+    private static Seq<Point2d> Quad((Line Front, Line Back) plan, Func<Point3d, Point2d> at) => Seq(plan.Front.From, plan.Front.To, plan.Back.To, plan.Back.From).Map(at).Strict();
 
     private Option<CalloutPlacement> Drawn(WidgetState<ArchState> widget, Point3d source, double radius, Readout title, double scale, Seq<CalloutMark> marks,
         Option<Primitive.Inset.Model> model = default, Option<Key> occurrence = default, [System.Runtime.CompilerServices.CallerMemberName] string role = "") {
@@ -85,18 +91,15 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         Avoid = [State.Arch.Span.Start, State.Arch.Top, State.Arch.Span.End],
     };
 
-    private bool Foreshortened(Arch bay, double pixels) {
-        double span = bay.Length * pixels / Screen.Dpi;
-        return span < 130d
-            || Client(bay.Span.Start).DistanceTo(Client(bay.Span.End)) / Screen.Dpi < double.Min(68d, 0.24d * span)
-            || double.Abs(bay.Facing.ZAxis * Viewport.CameraDirection) < 0.24d;
+    private bool Foreshortened(Arch bay) {
+        double span = Viewport.GetWorldToScreenScale(bay.Span.Frame.Origin, out double pixels) ? bay.Length * pixels / Screen.Dpi : 0d;
+        return span < 130d || !Screen.Measure(new Line(bay.Span.Start, bay.Span.End), bay.Facing).Exists(seen => seen.Length >= double.Min(68d, 0.24d * span) && seen.Facing >= 0.24d);
     }
 
     // --- [INSPECTION]
 
     internal Option<CalloutPlacement> Inspect(WidgetState<ArchState> widget)
-        => Short < 188d ? None : Sight(widget).Bind(bay =>
-            Viewport.GetWorldToScreenScale(bay.Span.Frame.Origin, out double pixels) ? Chosen(widget, bay, pixels) : None);
+        => Short < 188d ? None : Sight(widget).Bind(bay => Chosen(widget, bay));
 
     private Option<Arch> Sight(WidgetState<ArchState> widget) {
         Seq<Arch> bays = State.Arch.Stood;
@@ -117,8 +120,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         }
     }
 
-    private Option<CalloutPlacement> Chosen(WidgetState<ArchState> widget, Arch subject, double pixels) {
-        bool foreshortened = Foreshortened(subject, pixels);
+    private Option<CalloutPlacement> Chosen(WidgetState<ArchState> widget, Arch subject) {
+        bool foreshortened = Foreshortened(subject);
         Option<Key> field = ArchParts.Field(widget);
         bool left = widget.Active(ArchParts.Left.Value);
         bool depth = widget.Active(ArchParameters.Depth);
@@ -166,67 +169,56 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
 
     // --- [ORTHOGRAPHIC]
 
-    private Option<CalloutPlacement> Plan(WidgetState<ArchState> widget, Arch bay, double side, bool depthActive) {
-        double end = (side + 1d) / 2d;
-        return bay.Ring.Bind(ring => Draw(ring, bay.Footprint(), bay.Footprint(outsideRing: true)));
-
-        Option<CalloutPlacement> Draw(ArchRing ring, (Line Front, Line Back) plan, (Line Front, Line Back) outside) {
+    private Option<CalloutPlacement> Plan(WidgetState<ArchState> widget, Arch bay, double side, bool depthActive)
+        => bay.Ring.Bind(ring => {
+            (Line Front, Line Back) plan = bay.Footprint();
+            (Line Front, Line Back) outside = bay.Footprint(outsideRing: true);
+            double end = (side + 1d) / 2d;
             Point3d pivot = plan.Front.PointAt(end);
             Point2d Project(Point3d at) => new((at - pivot) * bay.Facing.XAxis, (at - pivot) * bay.Inward);
-            Point3d back = plan.Back.PointAt(end);
-            double depth = ring.Depth;
-            Point2d front = Project(outside.Front.PointAt(end));
-            Point2d rear = Project(back);
-            Point2d far = Project(outside.Back.PointAt(end));
-            Point2d square = new(0d, depth);
-            double angle = side < 0d ? ring.LeftJamb : ring.RightJamb;
-            return Fitted(widget, back, "Jamb plan", Radius - 22d, [Point2d.Origin, front, rear, far, square], (project, scale) => {
-                (Point2d a, Point2d b, Point2d rightAngle) = (project(Point2d.Origin), project(front), project(square));
-                (Point2d c, Point2d d) = (project(rear), project(far));
+            (Point2d front, Point2d rear, Point2d far, Point2d square) = (Project(outside.Front.PointAt(end)), Project(plan.Back.PointAt(end)), Project(outside.Back.PointAt(end)), new Point2d(0d, ring.Depth));
+            return Fitted(widget, plan.Back.PointAt(end), "Jamb plan", Radius - 22d, [Point2d.Origin, front, rear, far, square], (project, scale) => {
+                (Point2d a, Point2d b, Point2d c, Point2d d, Point2d rightAngle) = (project(Point2d.Origin), project(front), project(rear), project(far), project(square));
                 ColorBinding turnInk = depthActive ? GuideDrawing.Ink : GuideDrawing.Active;
                 Seq<CalloutMark> splay = rightAngle.DistanceTo(c) <= 1d
                     ? [Lettered(c + (d - c) / 2d + new Vector2d(0d, 12d), Readout.Of($"Back opening  {Readout.Length(plan.Back.Length)}"), 10.5d)]
                     : [
                         Measured(rightAngle, c, double.CopySign(10d, rear.X), Readout.Length(double.Abs(rear.X)), !depthActive),
-                        new CalloutMark.Angular(a, double.Pi / 2d, -side * angle, double.Min(Radius / 2d, 0.55d * depth * scale), turnInk) { Caption = Some((Readout.Angle(angle), 10.5d)), Width = 1.45d },
+                        new CalloutMark.Angular(a, double.Pi / 2d, -side * (side < 0d ? ring.LeftJamb : ring.RightJamb), double.Min(Radius / 2d, 0.55d * ring.Depth * scale), turnInk) {
+                            Caption = Some((Readout.Angle(side < 0d ? ring.LeftJamb : ring.RightJamb), 10.5d)), Width = 1.45d,
+                        },
                         new CalloutMark.Dot(c, 2.7d, turnInk),
                     ];
                 return [
-                    new CalloutMark.Path([a, b, d, c], GuideDrawing.Ink, 1.15d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.08d) },
-                    new CalloutMark.Path([a, rightAngle], GuideDrawing.Ink, 1d) { Dash = DashPattern.Of(4d, 3d) },
+                    Area([a, b, d, c], GuideDrawing.Ink, 0.08d, 1.15d),
+                    Dashed([a, rightAngle], GuideDrawing.Ink),
                     new CalloutMark.Path(depthActive ? [a, rightAngle] : [a, c], GuideDrawing.Active, 1.55d),
-                    Measured(a, rightAngle, side * (13d + double.Max(0d, -side * rear.X * scale)), Readout.Length(depth), depthActive),
+                    Measured(a, rightAngle, side * (13d + double.Max(0d, -side * rear.X * scale)), Readout.Length(ring.Depth), depthActive),
                     Noted(a, b, -side * 10d, Readout.Length(double.Abs(front.X))),
                     .. splay,
                 ];
             });
-        }
-    }
+        });
 
     private Option<CalloutPlacement> RowPlan(WidgetState<ArchState> widget, Point2d cursor) {
         Arch arch = State.Arch;
         Point2d Project(Point3d point) => new((point - arch.Span.Frame.Origin) * arch.Span.Frame.XAxis, (point - arch.Span.Frame.Origin) * arch.Inward);
         Seq<(Line Front, Line Back)> plans = arch.Stood.Map(static bay => bay.Footprint(outsideRing: true)).Strict();
-        Seq<Point2d> corners = plans.Bind(plan => Seq(plan.Front.From, plan.Front.To, plan.Back.From, plan.Back.To).Map(Project));
-        Seq<(double Distance, int Index)> candidates = plans.Map((plan, index) => (cursor.DistanceTo(Client(plan.Front.PointAt(0.5d))), index));
-        return candidates.Head.Bind(_ => Draw(candidates.MinBy(static candidate => candidate.Distance).Index));
+        bool pier = widget.Active(ArchParameters.Pier);
+        return plans.Head.Bind(_ => Draw(Range(0, plans.Count).MinBy(index => cursor.DistanceTo(Client(plans[index].Front.PointAt(0.5d))))));
 
-        Option<CalloutPlacement> Draw(int selected) => Fitted(widget, plans[selected].Front.PointAt(0.5d), "Row plan", Radius - 23d, corners, (project, _) => {
+        Option<CalloutPlacement> Draw(int selected) => Fitted(widget, plans[selected].Front.PointAt(0.5d), "Row plan", Radius - 23d, plans.Bind(plan => Quad(plan, Project)), (project, _) => {
             Point2d At(Point3d point) => project(Project(point));
-            bool pier = widget.Active(ArchParameters.Pier);
             Seq<CalloutMark> shells = plans.Map(CalloutMark (plan, index) => {
                 bool active = index == selected;
                 ColorBinding ink = active && !pier ? GuideDrawing.Active : GuideDrawing.Ink;
-                return plan.Front == plan.Back
-                    ? new CalloutMark.Path([At(plan.Front.From), At(plan.Front.To)], ink, active ? 1.8d : 1.15d)
-                    : new CalloutMark.Path([At(plan.Front.From), At(plan.Front.To), At(plan.Back.To), At(plan.Back.From)], ink,
-                        active ? 1.4d : 0.85d) { Closed = true, Fill = GuideDrawing.Faded(ink, active ? 0.15d : 0.06d) };
+                return plan.Front == plan.Back ? new CalloutMark.Path([At(plan.Front.From), At(plan.Front.To)], ink, active ? 1.8d : 1.15d)
+                    : Area(Quad(plan, At), ink, active ? 0.15d : 0.06d, active ? 1.4d : 0.85d);
             });
             int pair = int.Min(selected, plans.Count - 2);
             return pair < 0 ? shells : shells.Add(Gap(plans[pair].Front.To, plans[pair + 1].Front.From));
 
-            CalloutMark Gap(Point3d from, Point3d to)
-                => Measured(At(from), At(to), -12d, Readout.Of($"Between the feet  {Readout.Length(from.DistanceTo(to))}"), pier);
+            CalloutMark Gap(Point3d from, Point3d to) => Measured(At(from), At(to), -12d, Readout.Of($"Between the feet  {Readout.Length(from.DistanceTo(to))}"), pier);
         });
     }
 
@@ -250,14 +242,11 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         Seq<Point2d> extent = bays.Bind(bay => bay.Contour.Add(bay.Span.Start).Add(bay.Span.End).Map(Project)) + backs.Flatten();
         return bays.Head.Bind(first => Fitted(widget, source, "Elevation", Radius - 20d, extent, (project, _) => {
             Point2d At(Point3d point) => project(Project(point));
-            Seq<CalloutMark> backEdges = backs.Map<CalloutMark>(outline =>
-                new CalloutMark.Path(outline.Map(project), GuideDrawing.Faded(GuideDrawing.Ink, 0.6d), 0.8d) { Dash = DashPattern.Of(3d, 3d) });
             Seq<CalloutMark> faces = bays.Bind(bay => {
                 Point2d Front(Complex point) => At(bay.At(point));
                 Option<UnitAddress> lit = from at in selected.Filter(_ => bay == subject) from section in bay.Section from stone in section.Stones.At(at) select stone.Address;
                 return ArchStone.Shown(bay).Map(CalloutMark (stone) => lit == Some(stone.Unit.Address)
-                        ? new CalloutMark.Path(stone.Face.Map(Front), GuideDrawing.Active, 1.5d) { Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.18d) }
-                        : new CalloutMark.Path(stone.Face.Map(Front), GuideDrawing.Ink, 0.9d) { Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.07d) })
+                        ? Area(stone.Face.Map(Front), GuideDrawing.Active, 0.18d, 1.5d) : Area(stone.Face.Map(Front), GuideDrawing.Ink, 0.07d, 0.9d))
                     .Add(new CalloutMark.Path(bay.Shape.Profile.Line.Sampled().Map(Front), rising && bay == subject ? GuideDrawing.Active : GuideDrawing.Ink, 1.35d));
             });
             bool row = bays.Count > 1;
@@ -268,16 +257,14 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
                 ? [Measured(At(first.Span.End), At(bays[1].Span.Start), 12d, Readout.Of($"Pier  {Readout.Length(first.Span.End.DistanceTo(bays[1].Span.Start))}"),
                     widget.Active(ArchParameters.Pier))]
                 : [
-                    .. first.Stilt > 0d ? Seq<CalloutMark>(new CalloutMark.Path([
-                        At(from + first.Up * first.Stilt), At(to + first.Up * first.Stilt),
-                    ], stilting ? GuideDrawing.Active : GuideDrawing.Ink, 0.85d) { Dash = DashPattern.Of(4d, 3d) }) : [],
+                    .. first.Stilt > 0d ? Seq<CalloutMark>(Dashed([At(from + first.Up * first.Stilt), At(to + first.Up * first.Stilt)], stilting ? GuideDrawing.Active : GuideDrawing.Ink, 0.85d)) : [],
                     .. selected.Map(index => Lettered(At(first.Facing.PointAt(-0.19d * first.Length, rise / 2d)),
                         Readout.Of($"Stone {ThrustSolutions.Numbered(index + 1)}"))).ToSeq(),
                     Measured(At(springing), At(first.Top), 0d, Readout.Length(rise), rising),
                     Measured(At(first.Span.Frame.Origin), At(springing), 0d, Readout.Length(first.Stilt), stilting),
                     new CalloutMark.Dot(At(first.Top), 2.7d, rising ? GuideDrawing.Active : GuideDrawing.Ink),
                 ];
-            return [.. backEdges, .. faces, Measured(At(from), At(to), -10d, Readout.Length(from.DistanceTo(to)), spanning), .. measures];
+            return [.. backs.Map<CalloutMark>(outline => Dashed(outline.Map(project), GuideDrawing.Faded(GuideDrawing.Ink, 0.6d), 0.8d)), .. faces, Measured(At(from), At(to), -10d, Readout.Length(from.DistanceTo(to)), spanning), .. measures];
         }));
     }
 
@@ -312,7 +299,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
                 (_, true, _, _) => JointWidth(),
                 (_, _, var wide, _) when ring || wide || widget.Active(ArchParameters.StoneCount) || widget.Field.IsSome =>
                     Draw(new Joint(inner[0], inner[^1]), inner + outer.Rev(), Readout.Of($"Stone {ThrustSolutions.Numbered(stone + 1)}"),
-                        (face, _) => Blocked(widget, arch, section, stone, face, wide ? None : Some(ring)), whole: true),
+                        (face, _) => Blocked(arch, section, stone, face, wide ? None : Some(ring)), whole: true),
                 (_, _, _, true) => Across(section.Across(stone is 0 ? section.Beds[0] : section.Beds[^1]), "Foot", "Foot, cut through"),
                 _ => Across(section.Across(NearestStation(section, Projected, cursor)), "Ring", "Ring, cut through"),
             };
@@ -378,27 +365,24 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
     private static Seq<CalloutMark> Keyed(DocumentUnits units, Arch arch, RingSection section, int k, Func<Complex, Point2d> face, Joint crown, double radius) {
         (double from, double to) = section.Spans[k];
         Seq<Point2d> top = section.Stones[k].Outlines(ArchStone.Drawn).Extrados.Map(face).Strict();
+        Seq<Point2d> flush = section.Extrados(from, to).Map(face);
         (Point2d a, Point2d b) = (face(crown.Intrados), face(crown.Extrados));
         double added = crown.Span.Imaginary * arch.Length;
-        double height = (crown.Extrados.Imaginary - arch.Shape.Profile.Rise) * arch.Length;
-        Seq<Point2d> flush = section.Extrados(from, to).Map(face);
-        Vector2d delta = b - a;
-        Seq<CalloutMark> drawn = [
-            new CalloutMark.Path(top + flush.Rev(), GuideDrawing.Active, 0d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.11d), Hatch = s_hatch },
-            new CalloutMark.Path(flush, GuideDrawing.Ink, 1.15d) { Dash = DashPattern.Of(5d, 3d) },
-            new CalloutMark.Path(top, GuideDrawing.Active, 1.75d),
-        ];
         double projection = section.Ring.KeyProjection * arch.Length;
         bool pointed = double.Abs(projection - added) >= Quantities.As(units.Resolution.Length, units.Length) / 2d;
         static Seq<CalloutMark> Caption(double x, Readout label, double value) => [Lettered(new Point2d(x, 7d), label, 10.5d), Lettered(new Point2d(x, -7d), Readout.Length(value))];
-        return delta.Length > 2d && added > 0d
-            ? drawn + Seq<CalloutMark>(
+        return [
+            Area(top + flush.Rev(), GuideDrawing.Active, 0.11d) with { Hatch = s_hatch },
+            Dashed(flush, GuideDrawing.Ink, 1.15d),
+            new CalloutMark.Path(top, GuideDrawing.Active, 1.75d),
+            .. a.DistanceTo(b) > 2d && added > 0d ? [
                 new CalloutMark.Dimension(a, b, 0d, GuideDrawing.Ink, GuideDrawing.Active),
-                new CalloutMark.Graduated(a, b, Graduation.Linear(units, 9d * added / delta.Length), added,
-                    static index => (index % 5 is 0 ? -6d : -3d, 0.95d, GuideDrawing.Ink)))
-                + Caption(-0.47d * radius, pointed ? "Projection" : "At tip", pointed ? projection : added)
-                + Caption(0.47d * radius, pointed ? "At tip" : "Height", pointed ? added : height)
-            : drawn.Add(Lettered(Point2d.Origin, "Level with the ring"));
+                new CalloutMark.Graduated(a, b, Graduation.Linear(units, 9d * added / a.DistanceTo(b)), added,
+                    static index => (index % 5 is 0 ? -6d : -3d, 0.95d, GuideDrawing.Ink)),
+                .. Caption(-0.47d * radius, pointed ? "Projection" : "At tip", pointed ? projection : added),
+                .. Caption(0.47d * radius, pointed ? "At tip" : "Height", pointed ? added : (crown.Extrados.Imaginary - arch.Shape.Profile.Rise) * arch.Length),
+            ] : Seq<CalloutMark>(Lettered(Point2d.Origin, "Level with the ring")),
+        ];
     }
 
     private static Seq<CalloutMark> Opened(double length, RingSection section, int k, Func<Complex, Point2d> face, Complex first, Complex second, double radius) {
@@ -409,79 +393,43 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         Vector2d along = b - a;
         Vector2d normal = along.IsTiny() ? Vector2d.Zero : new Vector2d(-along.Y, along.X) / along.Length;
         double side = double.CopySign(1d, normal * (middle - Point2d.Origin));
-        Seq<CalloutMark> drawn = [
-            new CalloutMark.Path([a, b, next, previous], GuideDrawing.Active, 0d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.18d), Hatch = s_hatch },
+        (Readout within, Readout without) = (Readout.Of($"Inside  {Readout.Length(inside * length)}"), Readout.Of($"Outside  {Readout.Length(outside * length)}"));
+        return [
+            Area([a, b, next, previous], GuideDrawing.Active, 0.18d) with { Hatch = s_hatch },
             new CalloutMark.Path([a, previous], GuideDrawing.Active, 1.6d),
             new CalloutMark.Path([b, next], GuideDrawing.Active, 1.6d),
+            .. (double.Max(inside, outside), along.Length) switch {
+                ( <= ArchProfile.Tolerance, _) => Seq<CalloutMark>(new CalloutMark.Path([Point2d.Origin, middle], GuideDrawing.Active, 1.45d), Lettered(new Point2d(0d, -20d), "No mortar")),
+                (_, < 1d) => Seq<CalloutMark>(Lettered(new Point2d(0d, 10d), within), Lettered(new Point2d(0d, -10d), without)),
+                _ => Seq(Dashed([Point2d.Origin, middle], GuideDrawing.Faded(GuideDrawing.Ink, 0.75d)), Measured(a, b, -side * 12d, within),
+                    previous.DistanceTo(next) >= 1d ? (CalloutMark)Noted(previous, next, side * 12d, without)
+                        : Lettered(Point2d.Origin + normal * (0.58d * side * radius), without) with { Angle = double.Atan2(along.Y, along.X) }),
+            },
         ];
-        Readout insideWidth = Readout.Of($"Inside  {Readout.Length(inside * length)}");
-        Readout outsideWidth = Readout.Of($"Outside  {Readout.Length(outside * length)}");
-        Seq<CalloutMark> dimensions = (double.Max(inside, outside), along.Length) switch {
-            ( <= ArchProfile.Tolerance, _) => [new CalloutMark.Path([Point2d.Origin, middle], GuideDrawing.Active, 1.45d), Lettered(new Point2d(0d, -20d), "No mortar")],
-            (_, < 1d) => [Lettered(new Point2d(0d, 10d), insideWidth), Lettered(new Point2d(0d, -10d), outsideWidth)],
-            _ => [
-                new CalloutMark.Path([Point2d.Origin, middle], GuideDrawing.Faded(GuideDrawing.Ink, 0.75d), 1d) { Dash = DashPattern.Of(4d, 3d) },
-                Measured(a, b, -side * 12d, insideWidth),
-                .. previous.DistanceTo(next) >= 1d
-                    ? Seq<CalloutMark>(Noted(previous, next, side * 12d, outsideWidth))
-                    : Seq<CalloutMark>(Lettered(Point2d.Origin + normal * (0.58d * side * radius), outsideWidth) with { Angle = double.Atan2(along.Y, along.X) }),
-            ],
-        };
-        return drawn + dimensions;
     }
 
-    private static Seq<CalloutMark> Blocked(WidgetState<ArchState> widget, Arch arch, RingSection section, int k, Func<Complex, Point2d> face, Option<bool> ring) {
+    private static Seq<CalloutMark> Blocked(Arch arch, RingSection section, int k, Func<Complex, Point2d> face, Option<bool> ring) {
         double middle = (section.Beds[k] + section.Beds[k + 1]) / 2d;
         (Seq<Complex> inner, Seq<Complex> outer) = section.Stones[k].Outlines(ArchStone.Drawn);
         (Seq<Point2d> within, Seq<Point2d> without) = (inner.Map(face).Strict(), outer.Map(face).Strict());
-        Complex tip = outer.MaxBy(static point => point.Imaginary);
         (double inside, double outside) = section.Stones[k].Lengths;
+        ColorBinding edge = GuideDrawing.Faded(GuideDrawing.Ink, 0.8d);
         return [
-            new CalloutMark.Path(within + without.Rev(), GuideDrawing.Active, 0d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.09d) },
+            Area(within + without.Rev(), GuideDrawing.Active, 0.09d),
             new CalloutMark.Path([within[0], without[0]], GuideDrawing.Active, 1.55d),
             new CalloutMark.Path([within[^1], without[^1]], GuideDrawing.Active, 1.55d),
-            new CalloutMark.Path(within, GuideDrawing.Faded(GuideDrawing.Ink, 0.8d), 1d),
-            new CalloutMark.Path(without, GuideDrawing.Faded(GuideDrawing.Ink, 0.8d), 1d),
-            .. EdgeDimension(widget, without, 7d, Readout.Of($"Outside  {Readout.Length(outside * arch.Length)}"), GuideDrawing.Ink),
-            .. EdgeDimension(widget, within, -7d, Readout.Of($"Inside  {Readout.Length(inside * arch.Length)}"), GuideDrawing.Active),
+            new CalloutMark.Path(within, edge, 1d),
+            new CalloutMark.Path(without, edge, 1d),
+            new CalloutMark.Curved(without, 7d, GuideDrawing.Ink) { Caption = Some((Readout.Of($"Outside  {Readout.Length(outside * arch.Length)}"), 10.5d)) },
+            new CalloutMark.Curved(within, -7d, GuideDrawing.Active) { Caption = Some((Readout.Of($"Inside  {Readout.Length(inside * arch.Length)}"), 10.5d)) },
             .. ring.Match(
                 Some: thick => Seq(
                     Lettered(new Point2d(0d, 7d), Readout.Of($"Stone {ThrustSolutions.Numbered(k + 1)}")),
                     Lettered(new Point2d(0d, -7d), thick
                         ? Readout.Of($"Ring  {Readout.Length(Complex.Abs(section.Outer(middle) - section.Inner(middle)) * arch.Length)}")
                         : Readout.Of($"Joint  {Readout.Length(section.Ring.Joint * arch.Length)}"), 10.5d)),
-                None: () => Seq(Lettered(Point2d.Origin, Readout.Of($"Height  {Readout.Length((tip.Imaginary - arch.Shape.Profile.Rise) * arch.Length)}")))),
+                None: () => Seq(Lettered(Point2d.Origin, Readout.Of($"Height  {Readout.Length((outer.MaxBy(static point => point.Imaginary).Imaginary - arch.Shape.Profile.Rise) * arch.Length)}")))),
         ];
-    }
-
-    private static Seq<CalloutMark> EdgeDimension(WidgetState<ArchState> widget, Seq<Point2d> edge, double offset, Readout caption, ColorBinding ink) {
-        return (from path in ParametricCurve.Spline.Polyline(edge.Map(static point => new Point3d(point.X, point.Y, 0d).ToVector3D())).ToOption()
-                from theme in widget.Theme
-                select MeasuredEdge(path, theme)).IfNone([]);
-
-        Seq<CalloutMark> MeasuredEdge(ParametricCurve path, SolvedTheme theme) {
-            double length = path.Domain.End;
-            double middle = length / 2d;
-            static Vector2d Normal(CurvePoint place) => new(-place.Velocity.Y, place.Velocity.X);
-            static Point2d At(CurvePoint place, double distance) => new Point2d(place.Position.X, place.Position.Y) + distance * Normal(place);
-
-            CalloutMark.Label label = new(At(path.Evaluate(middle), offset), caption, ink, 10.5d);
-            SKRect bounds = caption.Measure(theme, new WidgetStyle { FontSize = Some<Scalar>(label.Size) }).Bounds;
-            Vector2d normal = double.CopySign(1d, offset) * Normal(path.Evaluate(middle));
-            Vector2d along = new(normal.Y, -normal.X);
-            double clear = bounds.Height / 2d + 2d * theme.Stem;
-            double shift = double.Max(0d, (length - bounds.Width) / 2d);
-            return [
-                new CalloutMark.Path(path.Joins.Map(at => At(path.Evaluate(at), offset)).Strict(), ink, 1.2d),
-                .. Seq(path.Evaluate(0d), path.Evaluate(length)).Map<CalloutMark>(end => new CalloutMark.Path(
-                    [At(end, 0d), At(end, offset + double.CopySign(3d, offset))], GuideDrawing.Faded(ink, 0.65d), 0.85d)),
-                label with {
-                    Center = label.Center + clear * normal,
-                    Angle = double.Ieee754Remainder(double.Atan2(along.Y, along.X), double.Pi),
-                    Offsets = [Vector2d.Zero, shift * along, -shift * along, bounds.Height * normal, -2d * clear * normal],
-                },
-            ];
-        }
     }
 
     private Option<CalloutPlacement> ForceDetail(WidgetState<ArchState> widget, Arch bay, RingSection section, int bayIndex, RingStability standing, BedThrust selected) {
@@ -491,7 +439,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         return CalloutProjection.Fit(bay.Facing, anchor, [bay.At(joint.Intrados), bay.At(joint.Extrados)], 0.47d * Radius).Bind(fit => {
             Point2d Face(Complex point) => fit.Project(bay.At(point));
             Seq<CalloutMark> context = Seq(index - 1, index).Choose(stone => stone >= 0 && stone < section.Ring.Count ? Some(section.Stones[stone].Face.Flattened(ArchStone.Drawn)[0]) : None)
-                .Map<CalloutMark>(face => new CalloutMark.Path(face.Map(Face), GuideDrawing.Faded(GuideDrawing.Ink, 0.67d), 0.9d) { Closed = true, Fill = GuideDrawing.Faded(GuideDrawing.Ink, 0.08d) });
+                .Map<CalloutMark>(face => Area(face.Map(Face), GuideDrawing.Faded(GuideDrawing.Ink, 0.67d), 0.08d, 0.9d));
             Readout name = ThrustSolutions.Address(selected, Conversions.Present(State.Bays > 1, bayIndex));
             Readout title = selected.Result.Faces.IsEmpty ? name : Readout.Of($"{name} · The face it presses hardest");
             return Drawn(widget, anchor, Radius, title, fit.PointsPerUnit, [
@@ -507,71 +455,51 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         (Point2d a, Point2d b) = (face(bed.Intrados), face(bed.Extrados));
         double thickness = Complex.Abs(bed.Span) * arch.Length;
         double margin = 0.58d * radius;
-        Option<Fin<RingStability>> solution = selected.Map(static held => Fin.Succ(held.Solution)) | ThrustSolutions.Known(arch);
-        return a.DistanceTo(b) >= 1d ? solution.Map(result => result.Match(Succ: Traced, Fail: error => Seq<CalloutMark>(
-                Lettered(new Point2d(0d, -margin), ThrustSolutions.Unavailable(arch, error), 10.5d) with { Ink = ThrustDrawing.Ink(BedPressure.Departure) })))
-            .IfNone(() => Seq<CalloutMark>(Lettered(new Point2d(0d, -margin), "Working out the exact thrust", 10.5d)))
-            .Add(Measured(a, b, 14d, Readout.Of($"{label}  {Readout.Length(thickness)}"), active: selected.IsNone) with { CaptionAngle = 0d })
-            : [];
+        CalloutMark.Label Foot(Readout words, ColorBinding ink, double size = 10.5d) => new(new Point2d(0d, -margin), words, ink, size);
+        return a.DistanceTo(b) < 1d ? [] : (selected.Map(static held => Fin.Succ(held.Solution)) | ThrustSolutions.Known(arch)).Match(
+                Some: result => result.Match(Succ: Traced, Fail: error => Seq<CalloutMark>(Foot(ThrustSolutions.Unavailable(arch, error), ThrustDrawing.Ink(BedPressure.Departure)))),
+                None: () => Seq<CalloutMark>(Foot("Working out the exact thrust", GuideDrawing.Ink)))
+            .Add(Measured(a, b, 14d, Readout.Of($"{label}  {Readout.Length(thickness)}"), active: selected.IsNone) with { CaptionAngle = 0d });
 
         Seq<CalloutMark> Traced(RingStability standing) {
-            Seq<CalloutMark> bands = standing.Thirds.Map<CalloutMark>(band => {
+            Option<JointThrust> exact = selected.Map(static held => held.Bed.Governing);
+            Option<(double Eccentricity, BedPressure Pressure)> met = selected.Map(static held => (held.Bed.Governing.Eccentricity, held.Bed.Pressure)) | standing.Meeting(bed);
+            return standing.Thirds.Map<CalloutMark>(band => {
                 ColorBinding ink = ThrustDrawing.Ink(band.Pressure);
-                return new CalloutMark.Path((band.Inside + band.Outside.Rev()).Map(face), ink, 0.65d) {
-                    Closed = true, Fill = GuideDrawing.Faded(ink, 0.16d), Hatch = (7d, 0.55d, GuideDrawing.Faded(ink, 0.36d)),
-                };
-            });
-            Seq<CalloutMark> traces = standing.Traces.Bind(segment => {
-                Seq<Point2d> path = segment.Points.Map(face).Strict();
-                Option<DashPattern> dash = ThrustDrawing.Dash(segment.Pressure);
-                return Seq<CalloutMark>(new CalloutMark.Path(path, s_paper, 3.9d) { Dash = dash },
-                    new CalloutMark.Path(path, ThrustDrawing.Ink(segment.Pressure), 2.25d) { Dash = dash });
-            });
-            Option<(double At, BedPressure Pressure, Option<JointThrust> Exact)> crossing = selected.Match(
-                Some: held => Some(((1d + held.Bed.Governing.Eccentricity) / 2d, held.Bed.Pressure, Some(held.Bed.Governing))),
-                None: () => Crossing(standing, bed));
-            return bands + traces + crossing.ToSeq().Bind(row => Contact(row.At, row.Pressure, row.Exact, standing.Weight));
+                return Area((band.Inside + band.Outside.Rev()).Map(face), ink, 0.16d, 0.65d) with { Hatch = (7d, 0.55d, GuideDrawing.Faded(ink, 0.36d)) };
+            })
+                + standing.Traces.Bind(run => {
+                    CalloutMark.Path path = new(run.Points.Map(face).Strict(), ThrustDrawing.Ink(run.Pressure), 2.25d) { Dash = ThrustDrawing.Dash(run.Pressure) };
+                    return Seq<CalloutMark>(path with { Stroke = s_paper, Width = 3.9d }, path);
+                })
+                + met.ToSeq().Bind(row => Contact(row.Eccentricity, row.Pressure, exact, standing.Weight));
         }
 
-        Seq<CalloutMark> Contact(double at, BedPressure pressure, Option<JointThrust> exact, double weight) {
+        Seq<CalloutMark> Contact(double eccentricity, BedPressure pressure, Option<JointThrust> exact, double weight) {
             ColorBinding ink = ThrustDrawing.Ink(pressure);
-            double clamped = double.IsFinite(at) ? double.Clamp(at, 0d, 1d) : 0.5d;
-            Point2d edge = face(bed.Intrados + bed.Span * clamped);
-            double clearance = exact.Map(joint => joint.EdgeClearance * arch.Length).IfNone(() => double.Min(at, 1d - at) * thickness);
-            Readout words = ThrustSolutions.Contact(exact.Map(static joint => joint.Normal).IfNone(1d), clearance, 2d * at - 1d);
-            Point2d resultant = double.IsFinite(at) ? face(bed.Intrados + bed.Span * at) : edge;
-            bool showDeparture = pressure is BedPressure.Departure && resultant.IsValid && resultant.DistanceTo(Point2d.Origin) < 0.78d * radius
-                && resultant.DistanceTo(edge) >= 2d;
-            Point2d hit = showDeparture ? resultant : edge;
-            Seq<CalloutMark> marker = pressure switch {
-                BedPressure.Departure => [new CalloutMark.Path([hit + new Vector2d(-3d, -3d), hit + new Vector2d(3d, 3d)], ink, 1.9d),
-                    new CalloutMark.Path([hit + new Vector2d(-3d, 3d), hit + new Vector2d(3d, -3d)], ink, 1.9d)],
-                BedPressure.Central => [new CalloutMark.Dot(hit, 4.35d, s_paper), new CalloutMark.Dot(hit, 2.95d, ink)],
-                BedPressure.Eccentric or BedPressure.Edge => [new CalloutMark.Dot(hit, 4.35d, s_paper), new CalloutMark.Dot(hit, 3.4d, ink), new CalloutMark.Dot(hit, 1.9d, s_paper)],
-            };
-            return (showDeparture ? [new CalloutMark.Path([edge, hit], ink, 1.15d) { Dash = DashPattern.Of(2d, 2d) }, .. marker] : marker)
-                .Add(new CalloutMark.Label(new Point2d(0d, -margin), words, ink, 11d))
-                + exact.Map<CalloutMark>(joint => Lettered(new Point2d(0d, margin),
-                    Readout.Of($"Pressing {ThrustSolutions.Percent(joint.Normal / weight)}   Sliding {ThrustSolutions.Percent(joint.Shear / weight)}"), 10.5d)).ToSeq();
+            Point2d edge = face(bed.At(double.IsFinite(eccentricity) ? double.Clamp(eccentricity, -1d, 1d) : 0d));
+            Point2d resultant = double.IsFinite(eccentricity) ? face(bed.At(eccentricity)) : edge;
+            bool departs = pressure is BedPressure.Departure && resultant.IsValid && resultant.DistanceTo(Point2d.Origin) < 0.78d * radius && resultant.DistanceTo(edge) >= 2d;
+            Point2d hit = departs ? resultant : edge;
+            double clearance = exact.Map(joint => joint.EdgeClearance * arch.Length).IfNone(() => (1d - double.Abs(eccentricity)) / 2d * thickness);
+            return [
+                .. departs ? Seq<CalloutMark>(new CalloutMark.Path([edge, hit], ink, 1.15d) { Dash = DashPattern.Of(2d, 2d) }) : [],
+                .. pressure switch {
+                    BedPressure.Departure => Seq(1d, -1d).Map<CalloutMark>(way => new CalloutMark.Path([hit - 3d * new Vector2d(1d, way), hit + 3d * new Vector2d(1d, way)], ink, 1.9d)),
+                    BedPressure.Central => Seq<CalloutMark>(new CalloutMark.Dot(hit, 4.35d, s_paper), new CalloutMark.Dot(hit, 2.95d, ink)),
+                    BedPressure.Eccentric or BedPressure.Edge => Seq<CalloutMark>(new CalloutMark.Dot(hit, 4.35d, s_paper), new CalloutMark.Dot(hit, 3.4d, ink), new CalloutMark.Dot(hit, 1.9d, s_paper)),
+                },
+                Foot(ThrustSolutions.Contact(exact.Map(static joint => joint.Normal).IfNone(1d), clearance, eccentricity), ink, 11d),
+                .. exact.Map(joint => Lettered(new Point2d(0d, margin),
+                    Readout.Of($"Pressing {ThrustSolutions.Percent(joint.Normal / weight)}   Sliding {ThrustSolutions.Percent(joint.Shear / weight)}"), 10.5d)).ToSeq(),
+            ];
         }
-    }
-
-    private static Option<(double At, BedPressure Pressure, Option<JointThrust> Exact)> Crossing(RingStability standing, Joint bed) {
-        static Point3d Point(Complex point) => new(point.Real, point.Imaginary, 0d);
-        Line bedLine = new(Point(bed.Intrados), Point(bed.Extrados));
-        return standing.Traces.Bind(span => span.Points.Zip(span.Points.Tail)
-            .Choose(pair => Intersection.LineLine(bedLine, new Line(Point(pair.First), Point(pair.Second)), out double at, out double station)
-                && double.IsFinite(at) && station is >= -ArchProfile.Tolerance and <= 1d + ArchProfile.Tolerance
-                    ? Some((At: at, span.Pressure, Exact: Option<JointThrust>.None)) : None))
-            .Map(static row => Some(row)).DefaultIfEmpty(None).MinBy(static row => row.Map(static held => double.Abs(held.At - 0.5d)).IfNone(double.PositiveInfinity));
     }
 
     // --- [MOVEMENT]
 
     public Option<CalloutPlacement> Moved(Arch before, WidgetState<ArchState> widget)
-        => Short >= 250d && (widget.Inspecting || !Viewport.GetWorldToScreenScale(State.Arch.Span.Frame.Origin, out double pixels) || Foreshortened(State.Arch, pixels))
-            ? Sectioned(widget, before)
-            : None;
+        => Short >= 250d && (widget.Inspecting || Foreshortened(State.Arch)) ? Sectioned(widget, before) : None;
 
     private Option<CalloutPlacement> Sectioned(WidgetState<ArchState> widget, Arch before) {
         bool turn = double.Abs(double.Ieee754Remainder(State.Heading - before.Span.Heading, double.Tau)) > RhinoMath.SqrtEpsilon;
@@ -581,8 +509,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         Point2d Project(Point3d point) => upright ? new Point2d((point - Point3d.Origin) * across, point.Z) : new Point2d(point.X, point.Y);
         Seq<Point2d> Outline(Arch arch) {
             Vector3d through = arch.Inward * arch.Depth;
-            (Line front, Line back) = upright ? (new Line(arch.Span.Frame.Origin, arch.Top), new Line(arch.Span.Frame.Origin + through, arch.Top + through)) : arch.Footprint();
-            return Seq(front.From, front.To, back.To, back.From).Map(Project).Strict();
+            return Quad(upright ? (new Line(arch.Span.Frame.Origin, arch.Top), new Line(arch.Span.Frame.Origin + through, arch.Top + through)) : arch.Footprint(), Project);
         }
 
         (Seq<Point2d> previous, Seq<Point2d> live) = (Outline(before), Outline(State.Arch));
@@ -597,8 +524,8 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
         return Fitted(widget, anchor, upright ? "Section" : "Plan", 2d * Radius / 2.85d, previous + live, (project, _) => {
             (Seq<Point2d> from, Seq<Point2d> to) = (previous.Map(project).Strict(), live.Map(project).Strict());
             return [
-                new CalloutMark.Path(from.Add(from[0]), GuideDrawing.Faded(GuideDrawing.Ink, 0.7d), 1d) { Dash = DashPattern.Of(4d, 3d) },
-                new CalloutMark.Path(to, GuideDrawing.Active, 1.25d) { Fill = GuideDrawing.Faded(GuideDrawing.Active, 0.16d) },
+                Dashed(from.Add(from[0]), GuideDrawing.Faded(GuideDrawing.Ink, 0.7d)),
+                Area(to, GuideDrawing.Active, 0.16d, 1.25d),
                 new CalloutMark.Path([to[0], to[1]], GuideDrawing.Active, 1.9d),
                 new CalloutMark.Path([from[index], to[index]], GuideDrawing.Ink, 1.1d),
                 new CalloutMark.Dot(to[index], 2.6d, GuideDrawing.Active),
