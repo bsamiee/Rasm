@@ -223,17 +223,10 @@ private:
         std::ranges::for_each(std::views::indices(marks + 1U), [&](std::size_t mark) {
             plan_.steps.push_back({.work = Forming_work::depths, .first = first, .count = rows.size(), .mark = mark});
             const auto formed = form_rows(chain, rows, mark);
-            plan_.steps.push_back(
-                {.work = Forming_work::merge,
-                    .node = shown.node,
-                    .before = formed,
-                    .replaced = shown.after,
-                    .after = ++values_,
-                    .spanned = end.spanned,
-                    .kept = mark == marks ? ++plan_.depths : 0U,
-                    .worn = 1U,
-                    .mark = mark});
-            shown.after = values_;
+            Forming_step merged{.work = Forming_work::merge, .node = shown.node, .before = formed, .replaced = shown.after, .spanned = end.spanned, .worn = 1U, .mark = mark};
+            merged.kept = mark == marks ? ++plan_.depths : 0U;
+            merged.after = shown.after = ++values_;
+            plan_.steps.push_back(std::move(merged));
         });
         chain.states.at(end) = shown.after;
         shown.kept = plan_.depths;

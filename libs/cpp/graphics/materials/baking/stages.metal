@@ -30,12 +30,8 @@
         };
         state[index] = share < 1.0F ? beside() : found;
     };
-    const auto keep = [&] {
-        const Dual<2> coat = state[index].coat;
-        tops[index] = Differential(coat);
-    };
     share > 0.0F ? merge() : void();
-    tops != nullptr ? keep() : void();
+    tops != nullptr ? void(tops[index] = Differential(Dual<2>(state[index].coat))) : void();
 }
 
 [[kernel]] void material_sampled(constant uint& count [[buffer(1)]],

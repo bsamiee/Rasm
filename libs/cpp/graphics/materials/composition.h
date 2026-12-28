@@ -157,11 +157,10 @@ static inline auto restored(const Field_sample sample, const float2) -> float2 {
 
 static inline auto restored(const Field_sample sample, const float3) -> float3 { return sample.value.xyz; }
 
-static inline auto restored(const Field_sample sample, const Dual<2>) -> Dual<2> { return sample.lane(field_lane_x); }
-
-static inline auto restored(const Field_sample sample, const Differential) -> Differential { return sample.lane(field_lane_x); }
-
-static inline auto restored(const Field_sample sample, const Filtered) -> Filtered { return sample.lane(field_lane_x); }
+template <typename T>
+static inline auto restored(const Field_sample sample, const T) -> T {
+    return sample.lane(field_lane_x);
+}
 
 static inline auto spread_of(const Surface_state first, const Surface_state second, const float4 share, const float4 occupied) -> float4 {
     const float4 step = second.spreading() - first.spreading();
