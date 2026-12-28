@@ -936,12 +936,8 @@ auto field_graph_lower(const field_graph* const graph, const field_storage* _Nul
         });
 }
 
-auto field_distribution_range(const field_distribution* const distribution) noexcept -> packed_float2 {
-    return distribution->count != 0U ? packed_float2{number_of(~distribution->below), number_of(distribution->above)} : packed_float2{0.0F, 0.0F};
-}
-
 auto field_distribution_value(const field_distribution* const distribution, const float share) noexcept -> float {
-    const auto range = field_distribution_range(distribution);
+    const auto range = distribution->count != 0U ? packed_float2{number_of(~distribution->below), number_of(distribution->above)} : packed_float2{0.0F, 0.0F};
     std::array<std::uint64_t, field_distribution_bins> through{};
     std::inclusive_scan(std::begin(distribution->bins), std::end(distribution->bins), through.begin(), std::plus{}, std::uint64_t{});
     const double wanted = std::clamp(static_cast<double>(share), 0.0, 1.0) * static_cast<double>(through.back());
