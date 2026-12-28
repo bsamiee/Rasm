@@ -27,7 +27,7 @@ from rasm.nodes.expressions.conditions import menu_switch, where
 from rasm.nodes.expressions.values import combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math, vector_rotate
 from rasm.nodes.groups.definitions import node_group
 from rasm.nodes.interfaces.controls import item_key
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.analysis.metering import Extent, Samples
 from rasm.rasters.color.lattices import cube_split, Lattice, Rational

@@ -130,7 +130,7 @@ class AnamorphicStreak(msgspec.Struct, frozen=True, kw_only=True):
 
     use: PanelToggle = False
     length: Annotated[Input[NonNegative], msgspec.Meta(description="Reach of each half over greater frame side")] = 0.6
-    thickness: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the line over greater frame side")] = 0.004
+    width: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the line over greater frame side")] = 0.004
     rotation: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn from horizontal", extra={"unit": "rad"})] = 0.0
     light: Annotated[Emission, msgspec.Meta(description="Light from the middle of the line to its ends")] = Emission(
         kind=SpectrumKind.TINT, tint=Tint(start=(0.04, 0.34, 1.0, 1.0), end=(0.04, 0.34, 1.0, 1.0)), intensity=0.0
@@ -245,7 +245,7 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
         drawn = (
             (self.hotspot, coverage(edge, diameter, self.hotspot.feather, pixel), fading(distance, self.radius)[0]),
             (burst, math("MAXIMUM", math("MULTIPLY_ADD", streak, 2.0, -1.0), 0.0) ** burst.sharpness * burst_left, burst_tone),
-            (line, coverage(math("MULTIPLY_ADD", line.thickness, -0.5, abs(turned["Y"])), Some(line.thickness), 0.0, pixel) * line_left, line_tone),
+            (line, coverage(math("MULTIPLY_ADD", line.width, -0.5, abs(turned["Y"])), Some(line.width), 0.0, pixel) * line_left, line_tone),
             (ring, coverage(math("MULTIPLY_ADD", ring.width, -0.5, abs(across)), Some(ring.width), ring.feather, pixel), math("ADD", across / ring.width, 0.5, clamp=True)),
         )
 

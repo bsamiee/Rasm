@@ -23,7 +23,7 @@ from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch, switch, where
 from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr, Input, math, vector_math
 from rasm.nodes.groups.definitions import node_group
-from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.items import MenuItem
 from rasm.nodes.interfaces.sockets import Fixed, NodeInput
 from rasm.rasters.analysis.metering import Extent, Samples
 from rasm.rasters.color.colorimetry import WhitePoint

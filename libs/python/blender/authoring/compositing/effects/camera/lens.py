@@ -7,7 +7,7 @@ import sys
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Error, Ok, option, try_downcast
+from expression import Error, Ok, option, Some, try_downcast
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -25,6 +25,7 @@ from rasm.compositing.operations.coordinates import Border, shorter, WarpSamplin
 from rasm.compositing.operations.filters import blurred, bokeh_blurred, iris_convolved
 from rasm.compositing.operations.masks import MaskShape
 from rasm.compositing.operations.optics import chief_ray, confusion, dispersed, Iris, lens_mapped
+from rasm.compositing.operations.shapes import coverage
 from rasm.compositing.panels.effect_commands import EffectForm
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.structs import context_member
@@ -35,7 +36,7 @@ from rasm.nodes.expressions.textures import MapRange
 from rasm.nodes.expressions.values import combine_color, Component, Expr, Input, math, mix, set_alpha
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.items import MenuItem
-from rasm.rasters.arithmetic import ARRAYS
+from rasm.rasters.arithmetic import ARRAYS, smoothstep
 from rasm.rasters.camera.lenses import Radial
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile
@@ -70,8 +71,8 @@ class TiltShift(msgspec.Struct, frozen=True, kw_only=True):
 
     center: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point the band passes through in frame fractions")] = (0.5, 0.5)
     rotation: Annotated[Input[float], msgspec.Meta(ge=-pi / 2.0, le=pi / 2.0, description="Band turn from horizontal", extra={"unit": "rad"})] = 0.0
-    width: Annotated[Input[NonNegative], msgspec.Meta(description="Band width over greater frame side")] = 0.16875
-    feather: Annotated[Input[NonNegative], msgspec.Meta(description="Distance outside the band to full blur")] = 0.140625
+    width: Annotated[Input[NonNegative], msgspec.Meta(description="Band width over greater frame side")] = 0.309375
+    feather: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the fade across each edge of the band over greater frame side")] = 0.140625
 
 
 class Defocus(CompositorRecord, frozen=True, kw_only=True):
@@ -96,15 +97,15 @@ class Defocus(CompositorRecord, frozen=True, kw_only=True):
         projected = confusion(inputs.layer("Depth"), self.depth_of_field.f_stop, inputs.frame.meters, cap)
         spread = blurred(projected, frame.pixel_size(cap), socket_type=bpy.types.NodeSocketFloat)
 
-        across = abs(frame.about(band.center, band.rotation)["Y"])
-        leaving = math("DIVIDE", math("MULTIPLY_ADD", band.width, -0.5, across), band.feather, clamp=True)
+        beyond = abs(frame.about(band.center, band.rotation)["Y"]) - math("MULTIPLY", band.width, 0.5)
+        sharp = smoothstep(coverage(beyond, Some(band.width), band.feather, 1.0 / frame.greater))
 
         radius = menu_switch(
             self.focus,
             {
                 FocusMode.DEPTH_OF_FIELD: math("MINIMUM", spread, projected),
                 FocusMode.RADIAL: (1.0 - self.radial.coverage(frame)) * cap,
-                FocusMode.TILT_SHIFT: leaving * cap,
+                FocusMode.TILT_SHIFT: (1.0 - sharp) * cap,
                 FocusMode.UNIFORM: math("MULTIPLY", cap, 1.0),
             },
         )
