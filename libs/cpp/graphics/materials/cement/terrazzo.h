@@ -75,7 +75,7 @@ typedef struct ROLE(substance, 0.5F) material_terrazzo {
     const Surface_state panel = faced(panels.laid(held));
     const bool divided = metal::isfinite(panel.bed.value);
     const bool between = divided && slabs != 0U;
-    const Surface_state gap = divided ? joint.bedded(panel).with<&Surface_state::stock, &Surface_state::period>(held.stock, held.period) : panel;
+    const Surface_state gap = divided ? joint.bedded(panel).with<&Surface_state::period>(held.period) : panel;
     const thread Surface_state& ground = between ? gap : panel;
     const thread Surface_state& other = between ? panel : gap;
     const bool drawn = figure.field != 0U;
