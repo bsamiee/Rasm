@@ -2,7 +2,6 @@
 #include "chipping.h"
 #include "crests.h"
 #include "detachment.h"
-#include "engraving.h"
 #include "filling.h"
 #include "folding.h"
 #include "fractures.h"
@@ -20,7 +19,6 @@
 MATERIAL_STAGE(material_application);
 MATERIAL_LOSS(material_chipping);
 MATERIAL_STAGE(material_crests);
-MATERIAL_LOSS(material_engraving, &material_engraving::figure, &material_engraving::chips);
 MATERIAL_STAGE(material_filling);
 MATERIAL_STAGE(material_folding);
 MATERIAL_STAGE(material_flow);
