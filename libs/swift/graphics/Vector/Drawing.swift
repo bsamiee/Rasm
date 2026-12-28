@@ -113,7 +113,7 @@ public final class VectorDrawing: Sendable {
     }
 }
 
-// --- [ROWS] ----------------------------------------------------------------------------
+// --- [ROWS]
 
 struct VectorRows {
     private(set) var paths: [vector_path] = []

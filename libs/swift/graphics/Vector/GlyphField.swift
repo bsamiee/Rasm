@@ -67,8 +67,6 @@ public struct GlyphField: Sendable {
     private let texels: any MTLBuffer
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension GlyphField {
     public init(_ glyphs: [(outline: GlyphOutline, clipTransform: simd_float4x4)], color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) {
         try self.init(glyphs.enumerated().map { rank, glyph in Shaped(shape: .outline(glyph.outline), transform: glyph.clipTransform, rank: rank) }, color: color, on: device)
@@ -135,7 +133,7 @@ extension GlyphField {
     }
 }
 
-// --- [SHAPING] -------------------------------------------------------------------------
+// --- [SHAPING]
 
 extension GlyphField {
     package static func ranks<Index: Comparable & Hashable>(_ ranges: some Sequence<ClosedRange<Index>>) -> [Index: Int] {

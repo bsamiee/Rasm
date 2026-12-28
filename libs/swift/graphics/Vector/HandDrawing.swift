@@ -36,7 +36,7 @@ internal import simd
     public var light: SIMD3<Float> = SIMD3(0.2126, 0.7152, 0.0722)
 }
 
-// --- [LEVEL_LINES] ---------------------------------------------------------------------
+// --- [LEVEL_LINES]
 
 extension VectorContours {
     public func traced(in field: any MTLTexture, along slopes: (any MTLTexture)? = nil, on ring: FrameRing) async throws(RenderingError) -> [(level: Int, path: VectorPath)] {
@@ -69,7 +69,7 @@ extension VectorContours {
     }
 }
 
-// --- [HATCHED_DRAWINGS] ----------------------------------------------------------------
+// --- [HATCHED_DRAWINGS]
 
 private struct Shade: Sendable {
     let texels: [SIMD4<Float>]

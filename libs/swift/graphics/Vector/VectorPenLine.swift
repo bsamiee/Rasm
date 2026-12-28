@@ -11,8 +11,6 @@ public struct VectorPenLine: Equatable, Sendable {
     public let samples: [vector_pen_sample]
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension VectorPenLine {
     public static func fitted(to hand: [vector_pen_sample], by smoothing: vector_smoothing = .clean) throws(RenderingError) -> Self {
         try made { storage, size, refusal in
@@ -54,6 +52,8 @@ extension VectorPenLine {
         return zip(outlines, zip(ends, ends.dropFirst())).map { path, own in Self(path: path, samples: Array(samples[own.0..<own.1])) }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension VectorPath {
     public static func hatched(_ area: [Self], by hatches: [vector_hatch], rule: vector_fill_rule = .nonzero) throws(RenderingError) -> [Self] {

@@ -81,17 +81,6 @@ public struct VectorPath: Hashable, Sendable {
     }
 }
 
-extension vector_end {
-    public static let round = Self(cap: .round)
-    public static let butt = Self(cap: .butt)
-
-    public init(cap: vector_cap, taper: Float = 0, reach: Float = 0, stray: Float = 0, arrow: SIMD2<Float> = .zero, arrowLean: Float = 0) {
-        self.init(cap: cap, taper: taper, reach: reach, stray: stray, arrow: arrow, arrow_lean: arrowLean)
-    }
-
-    func scaled(by factor: Float) -> Self { Self(cap: cap, taper: taper * factor, reach: reach * factor, stray: stray, arrow: arrow * factor, arrowLean: arrow_lean) }
-}
-
 @MemberwiseInit(.public) public struct VectorStrokeStyle: Equatable, Sendable {
     @MemberwiseInit(.public) public struct Width: Equatable, Sendable {
         public var position: Float
@@ -299,6 +288,17 @@ extension CGPath {
         }
         return elements
     }
+}
+
+extension vector_end {
+    public static let round = Self(cap: .round)
+    public static let butt = Self(cap: .butt)
+
+    public init(cap: vector_cap, taper: Float = 0, reach: Float = 0, stray: Float = 0, arrow: SIMD2<Float> = .zero, arrowLean: Float = 0) {
+        self.init(cap: cap, taper: taper, reach: reach, stray: stray, arrow: arrow, arrow_lean: arrowLean)
+    }
+
+    func scaled(by factor: Float) -> Self { Self(cap: cap, taper: taper * factor, reach: reach * factor, stray: stray, arrow: arrow * factor, arrowLean: arrow_lean) }
 }
 
 extension vector_verb {

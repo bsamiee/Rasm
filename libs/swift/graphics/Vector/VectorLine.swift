@@ -40,8 +40,6 @@ private struct Pen {
     let lean: SIMD2<Float>
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension VectorLine {
     public static func points(along segment: VectorSegment, from first: Float = 1, to last: Float = 1, tolerance: Float = 0.25) -> [Point] {
         func placed(_ point: SIMD2<Float>) -> CGPoint { CGPoint(x: CGFloat(point.x), y: CGFloat(point.y)) }

@@ -30,34 +30,6 @@ public import VectorLayout
     package var gathers: Bool = false
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension vector_sketch {
-    public static let once = Self(passes: 1, overshoot: 0, wobble: 0, wavelength: 0, end_pressure: 1, pressing: 1, fading: 0, fading_reach: 0, seed: 0)
-
-    public static let pencil = Self(passes: 2, overshoot: 4, wobble: 0.6, wavelength: 1, end_pressure: 0.6, pressing: 1, fading: 0, fading_reach: 0, seed: 83)
-}
-
-extension vector_medium {
-    fileprivate static let even = {
-        var medium = Self()
-        (medium.compliance, medium.response, medium.pigment) = (1_000, 0.01, 1)
-        return medium
-    }()
-}
-
-extension VectorStrokeStyle {
-    package func scaled(by factor: Float) -> Self {
-        var style = self
-        (style.dashes, style.dashPhase, style.dashFade) = (dashes.map { length in length * factor }, dashPhase * factor, dashFade * factor)
-        (style.offset, style.start, style.end) = (offset * factor, start.scaled(by: factor), end.scaled(by: factor))
-        (style.bristleWidth, style.bristleLength) = (bristleWidth * factor, bristleLength * factor)
-        return style
-    }
-}
-
-extension VectorStrokeStyle: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { record(width: 1, firstDash: 0, firstWidth: 0).refusals + profile.flatMap(\.refusals) } }
-
 extension VectorRibbons {
     package func pass(
         _ runs: [(ribbons: Pass.Argument, grid: Pass.MeshGrid)], into target: any MTLTexture, load: MTLLoadAction = .load, label: String, graph: inout PassGraph
@@ -106,3 +78,31 @@ extension VectorRibbons {
             fragmentBindings: painted.merging(laid) { _, laid in laid }, sharedBindings: shared.merging(sketches) { _, own in own })
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension vector_sketch {
+    public static let once = Self(passes: 1, overshoot: 0, wobble: 0, wavelength: 0, end_pressure: 1, pressing: 1, fading: 0, fading_reach: 0, seed: 0)
+
+    public static let pencil = Self(passes: 2, overshoot: 4, wobble: 0.6, wavelength: 1, end_pressure: 0.6, pressing: 1, fading: 0, fading_reach: 0, seed: 83)
+}
+
+extension vector_medium {
+    fileprivate static let even = {
+        var medium = Self()
+        (medium.compliance, medium.response, medium.pigment) = (1_000, 0.01, 1)
+        return medium
+    }()
+}
+
+extension VectorStrokeStyle {
+    package func scaled(by factor: Float) -> Self {
+        var style = self
+        (style.dashes, style.dashPhase, style.dashFade) = (dashes.map { length in length * factor }, dashPhase * factor, dashFade * factor)
+        (style.offset, style.start, style.end) = (offset * factor, start.scaled(by: factor), end.scaled(by: factor))
+        (style.bristleWidth, style.bristleLength) = (bristleWidth * factor, bristleLength * factor)
+        return style
+    }
+}
+
+extension VectorStrokeStyle: Ranged { public func refusals(in _: Void) -> [RenderingError.Refusal] { record(width: 1, firstDash: 0, firstWidth: 0).refusals + profile.flatMap(\.refusals) } }
