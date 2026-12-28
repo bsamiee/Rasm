@@ -41,8 +41,6 @@ public struct ViewportPlane: Equatable, Sendable {
     public var tolerance: Float = 0.000_1
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 extension ViewportSection {
     func record(seen view: shading_camera_view, from origin: SIMD3<Double>) throws(RenderingError) -> viewport_section {
         let limit = Int(viewport_section_most_planes)
@@ -52,6 +50,8 @@ extension ViewportSection {
         return viewport_section(camera: view, cut: cut, tolerance: max(0, tolerance))
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension packed_float3 {
     var vector: SIMD3<Float> { SIMD3(x, y, z) }

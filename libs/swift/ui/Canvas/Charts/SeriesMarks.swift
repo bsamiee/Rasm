@@ -236,7 +236,7 @@ public enum SeriesPlotStyle: Sendable {
     private func rule(at position: Position.PrimitivePlottable) -> RuleMark { style.isVertical ? RuleMark(y: .value(titles.position, position)) : RuleMark(x: .value(titles.position, position)) }
 }
 
-// --- [SCREEN] --------------------------------------------------------------------------
+// --- [SCREEN]
 
 extension SeriesMarks {
     func layers(on frame: ChartFrame, over size: CGSize) throws(RenderingError) -> [any ChartLayer] {
@@ -336,7 +336,7 @@ extension SeriesMarks {
     }
 }
 
-// --- [CURVES] --------------------------------------------------------------------------
+// --- [CURVES]
 
 extension SeriesPlotStyle.Interpolation {
     fileprivate var method: InterpolationMethod {

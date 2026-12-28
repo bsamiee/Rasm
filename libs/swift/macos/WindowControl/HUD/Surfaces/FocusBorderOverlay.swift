@@ -327,8 +327,6 @@ struct FocusBorderSurface: View {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [LOOKS]
 
 extension FocusBorderConfiguration {
@@ -409,7 +407,7 @@ extension FocusBorderConfiguration {
     }
 }
 
-// --- [FADES]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension OverlaySurface {
     fileprivate func fade(to opacity: Float, lasting duration: CFTimeInterval, from initial: Float? = nil) {

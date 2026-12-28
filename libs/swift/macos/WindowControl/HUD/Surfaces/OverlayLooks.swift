@@ -80,6 +80,21 @@ struct OverlayOutline {
     func dismiss(animated: Bool) { panels.values.forEach { panel in panel.dismiss(animated: animated) } }
 }
 
+extension OverlayLighting {
+    var angle: Angle { .degrees(Double(angleDegrees.isFinite ? angleDegrees : Self().angleDegrees)) }
+
+    func shade(or standard: Float) -> Float { ambient.flatMap { level in level.isFinite ? min(max(level, 0), 1) : nil } ?? standard }
+
+    func glass(thickness: Float, strength: Float) -> LayerSurface? {
+        let toward = SIMD3(Float(0.6 * cos(angle.radians)), Float(0.6 * sin(angle.radians)), 0.8)
+        let lamp = LayerLamp(placement: .distant(toward: toward, radius: .radians(0.28)), intensity: 2.4 * strength)
+        return thickness > 0
+            ? LayerSurface(
+                profile: LayerProfile(rise: .points(Double(thickness)), width: .share(0.125), cornerShare: 1), material: .glass(roughness: 0.24, dispersion: 0),
+                backing: LayerBacking(thickness: .points(Double(thickness))), lighting: LayerLighting(lamps: [lamp], room: LayerRoom(intensity: 0.36 * strength))) : nil
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [NUMBERS]
@@ -100,18 +115,3 @@ extension BezelRadii {
 // --- [STYLES]
 
 extension LayerBody { var still: Self { with { layer in layer.styles = styles.map { style in style.with { style in style.line?.cyclesPerSecond = 0 } } } } }
-
-extension OverlayLighting {
-    var angle: Angle { .degrees(Double(angleDegrees.isFinite ? angleDegrees : Self().angleDegrees)) }
-
-    func shade(or standard: Float) -> Float { ambient.flatMap { level in level.isFinite ? min(max(level, 0), 1) : nil } ?? standard }
-
-    func glass(thickness: Float, strength: Float) -> LayerSurface? {
-        let toward = SIMD3(Float(0.6 * cos(angle.radians)), Float(0.6 * sin(angle.radians)), 0.8)
-        let lamp = LayerLamp(placement: .distant(toward: toward, radius: .radians(0.28)), intensity: 2.4 * strength)
-        return thickness > 0
-            ? LayerSurface(
-                profile: LayerProfile(rise: .points(Double(thickness)), width: .share(0.125), cornerShare: 1), material: .glass(roughness: 0.24, dispersion: 0),
-                backing: LayerBacking(thickness: .points(Double(thickness))), lighting: LayerLighting(lamps: [lamp], room: LayerRoom(intensity: 0.36 * strength))) : nil
-    }
-}

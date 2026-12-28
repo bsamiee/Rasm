@@ -243,7 +243,7 @@ public struct ChartData<Position: Plottable & Sendable>: ExpressibleByArrayLiter
 
 extension ChartData: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { lhs.series == rhs.series && lhs.supplied == rhs.supplied } }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [SERIES]
 
 extension ChartData {
     var names: OrderedDictionary<Int, String> { OrderedDictionary(uniqueKeysWithValues: series.lazy.filter { series in !series.observations.isEmpty }.map { series in (series.id, series.name) }) }
@@ -309,7 +309,7 @@ extension ChartData {
     }
 }
 
-// --- [BARS] ----------------------------------------------------------------------------
+// --- [BARS]
 
 extension ChartData {
     func place(of position: Position.PrimitivePlottable, inBands isBanded: Bool) -> Double? { isBanded ? supplied.firstIndex(of: position).map(Double.init) : offset(of: position) }

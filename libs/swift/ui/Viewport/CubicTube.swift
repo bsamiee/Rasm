@@ -53,7 +53,7 @@ private struct TubeStation {
     }
 }
 
-// --- [SWEEPING] ------------------------------------------------------------------------
+// --- [SWEEPING]
 
 extension CubicTube {
     private static let finest = 256
@@ -102,6 +102,8 @@ extension CubicTube {
         return Array(stations.dropFirst().reductions(begun) { held, station in station.turned(from: held) })
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ViewportMesh {
     public init(tubes: [CubicTube], sides: Int = 12, within tolerance: Float = 0.001, from origin: SIMD3<Double> = .zero, on device: any MTLDevice) throws(RenderingError) {

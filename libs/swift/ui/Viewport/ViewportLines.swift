@@ -50,7 +50,7 @@ public struct ViewportLines: Sendable {
     }
 }
 
-// --- [ROOM] ----------------------------------------------------------------------------
+// --- [SAMPLES]
 
 extension ViewportLines {
     private func samples(through camera: Camera, over extent: SIMD2<Float>, beyond margin: Float, aside: SIMD2<Float>, every spacing: Float) throws(RenderingError) -> Int {
@@ -78,7 +78,7 @@ extension ViewportLines {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [DRAWING]
 
 extension ViewportLines {
     public func drafted(

@@ -57,9 +57,7 @@ struct SurfaceRole: RawRepresentable, Hashable, Sendable {
     init(_ role: some RawRepresentable<UInt32>) { rawValue = role.rawValue }
 }
 
-extension viewport_occlusion: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}
-
-// --- [ROLES] ---------------------------------------------------------------------------
+// --- [ROLES]
 
 extension ViewportSurfaces {
     var bound: [SurfaceRole: Pass.Plan.Resource?] {
@@ -96,22 +94,7 @@ extension ViewportSurfaces {
     }
 }
 
-extension Camera {
-    public func depth(of positions: any MTLTexture, in graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
-        let texture = try ViewportSurfaces.plane(.depth32Float, SIMD2(positions.width, positions.height), usage: [.renderTarget, .shaderRead], label: "Viewport.Depth", graph: &graph)
-        let descriptor = MTL4RenderPassDescriptor()
-        descriptor.depthAttachment.texture = texture
-        descriptor.depthAttachment.loadAction = .dontCare
-        descriptor.depthAttachment.storeAction = .store
-        let draw = Pass.RenderCommand.draw(
-            .functions(vertex: "viewport_fullscreen_vertex", fragment: "viewport_scene_depth", library: ViewportSurfaces.library), .primitives(.triangle, vertexCount: 3),
-            fragmentBindings: [.texture(0): .texture(positions), .buffer(0): .value(try view(of: positions))],
-            state: RenderState(depthStencil: try positions.device.depthStencilState(.always, writes: true)))
-        return (texture, .render(descriptor: descriptor, label: "Viewport.Depth") { draw })
-    }
-}
-
-// --- [MEASURES] ------------------------------------------------------------------------
+// --- [MEASURES]
 
 extension ViewportSurfaces {
     public func measured(_ measure: viewport_measure, under lamps: [shading_light] = [], behind scene: Points? = nil, into values: any MTLTexture) throws(RenderingError) -> Pass.Plan {
@@ -203,7 +186,26 @@ extension ViewportSurfaces {
     }
 }
 
-// --- [SCALES] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension viewport_occlusion: NativeRecord, @retroactive Decodable, @retroactive Encodable, @retroactive Equatable {}
+
+extension Camera {
+    public func depth(of positions: any MTLTexture, in graph: inout PassGraph) throws(RenderingError) -> (texture: any MTLTexture, pass: Pass) {
+        let texture = try ViewportSurfaces.plane(.depth32Float, SIMD2(positions.width, positions.height), usage: [.renderTarget, .shaderRead], label: "Viewport.Depth", graph: &graph)
+        let descriptor = MTL4RenderPassDescriptor()
+        descriptor.depthAttachment.texture = texture
+        descriptor.depthAttachment.loadAction = .dontCare
+        descriptor.depthAttachment.storeAction = .store
+        let draw = Pass.RenderCommand.draw(
+            .functions(vertex: "viewport_fullscreen_vertex", fragment: "viewport_scene_depth", library: ViewportSurfaces.library), .primitives(.triangle, vertexCount: 3),
+            fragmentBindings: [.texture(0): .texture(positions), .buffer(0): .value(try view(of: positions))],
+            state: RenderState(depthStencil: try positions.device.depthStencilState(.always, writes: true)))
+        return (texture, .render(descriptor: descriptor, label: "Viewport.Depth") { draw })
+    }
+}
+
+// --- [SCALES]
 
 extension ColorScale {
     public static func reflectionLines(

@@ -4,15 +4,13 @@ public import Rendering
 internal import ShadingLayout
 public import ViewportLayout
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension viewport_texture {
     public static func repeated(every tile: Float, as map: viewport_texture_map = .color) -> Self {
         Self(camera: .init(), frame: .init(), tile: tile, turn: 0, sharpness: 4, shifting: 1, turning: 1, blend: 2, relief: 1, material: viewport_every_surface, map: map, seed: 0)
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ViewportSurfaces {
     public func textured(with picture: any MTLTexture, version: UInt64? = nil, as texture: viewport_texture, on plane: ViewportPlane = .upright, graph: inout PassGraph) throws(RenderingError) -> Self

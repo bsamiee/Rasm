@@ -260,8 +260,6 @@ private struct ProxyAnimationView: View {
     }
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 // --- [REGIONS]
 
 extension WindowTravel {
