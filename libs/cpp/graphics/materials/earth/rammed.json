@@ -23,10 +23,9 @@
                     { "name": "quartz", "kind": "quartz", "share": 0.1, "fining": 0.2 }
                 ]
             },
-            "exposure": { "recess": 0.0035, "fillet": 0.0008, "hold": 0.2, "hold_spread": 0.12 },
+            "exposure": { "recess": 0.0035, "fillet": 0.0008, "hold": 0.2, "hold_spread": 0.12, "residue": 0.4 },
             "face": { "amplitude": 0.00018, "wavelength": 0.006, "hurst": 0.7, "ductility": 0.5 },
-            "roughness": 0.9,
-            "dusting": 0.4
+            "roughness": 0.9
         },
         "clayey_gravel": {
             "base": "ochre_gravel",

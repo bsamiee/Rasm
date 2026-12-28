@@ -19,7 +19,7 @@
                 "base": "river_pebbles",
                 "fines": { "body": { "color": [0.075, 0.085, 0.016] }, "pitch": 0.012, "relief": 0.0022, "speckle": 0.3 },
                 "stones": {
-                    "exposure": { "recess": 0.016 },
+                    "exposure": { "recess": 0.016, "residue": 0.35 },
                     "aggregate": {
                         "packing": {
                             "volume": 0.55,
@@ -35,8 +35,7 @@
                             "film": 0.008
                         },
                         "parts": { "limestone": { "share": 0.05 }, "sandstone": { "share": 0.55 }, "verona": { "share": 0.1 } }
-                    },
-                    "dusting": 0.35
+                    }
                 }
             }
         ]

@@ -1596,6 +1596,7 @@ template <typename Finish, typename... Around>
         exposure.level + (worn.value - worn).without_unresolved_variance());
     const material_packing poured = with<&material_packing::volume>(packing, weight(0.0F) > 0.0F ? packing.volume : 0.0F);
     const Dual<2> losing = exposure.losing();
+    const float left = exposure.settings.residue * metal::saturate(1.0F - worn.value / finest_relief);
     const float body_hardness = poured.volume > 0.0F ? hardness(binder.body_hardness > 0.0F ? binder.body_hardness : binder.hardness.value) : binder.body_hardness;
 
     struct Laid {
@@ -1605,9 +1606,11 @@ template <typename Finish, typename... Around>
 
     const auto finished = [&](const thread Surface_state& host, const thread Particle_mineral& stone, const thread Aggregate_sample& place, const Dual<2> share, const uint constituent) {
         const Particle_finish work = finish(stone, place);
-        const bool named = place.share.value > 0.0F && host.dominated_by(work.surface, share.value);
+        const auto patchy = [&] { return positive_share(undulation(place.stock, 0.5F * place.breadth, branch(place.element, 1U)) + normal_quantile(left)).value; };
+        const metal_surface_properties filmed = left > 0.0F ? phase_mixed(work.surface, binder.surface, left < 1.0F && place.share.value > 0.0F ? patchy() : left) : work.surface;
+        const bool named = place.share.value > 0.0F && host.dominated_by(filmed, share.value);
         const Dual<2> area = with<&Dual<2>::variance>(share, share.value * (1.0F - share.value));
-        const Surface_state face = host.replaced(work.surface, share, constituent, host.pores)
+        const Surface_state face = host.replaced(filmed, share, constituent, host.pores)
                                        .with<&Surface_state::wear, &Surface_state::hardness>(
                                            metal::max(host.wear, work.wear * share.value), stone.hardness.value > 0.0F ? mix(host.hardness, stone.hardness, area) : host.hardness);
         const uint element = host.element != 0U && place.element != 0U ? branch(host.element, place.element) : place.element;
@@ -1644,12 +1647,7 @@ template <typename Finish, typename... Around>
 }
 
 [[gnu::always_inline]] inline auto material_aggregate::operator()(const Particle_bed bed, const Particle_exposure exposure) const -> Surface_state {
-    const float left = exposure.settings.residue * metal::saturate(1.0F - metal::max(bed.state.surroundings.worn.value, 0.0F) / finest_relief);
-    return (*this)(bed, exposure, [&](const thread Particle_mineral& stone, const thread Aggregate_sample& found) {
-        const auto patchy = [&] { return positive_share(undulation(found.stock, 0.5F * found.breadth, branch(found.element, 1U)) + normal_quantile(left)).value; };
-        const auto filmed = [&] { return phase_mixed(stone.surface, bed.state.surface, left < 1.0F && found.share.value > 0.0F ? patchy() : left); };
-        return Particle_finish{.surface = left > 0.0F ? filmed() : stone.surface};
-    });
+    return (*this)(bed, exposure, [](const thread Particle_mineral& stone, const thread Aggregate_sample&) { return Particle_finish{.surface = stone.surface}; });
 }
 
 // --- [MIX]
