@@ -169,7 +169,10 @@ type Sky = OvercastSky | ClearSky | PhotographedSky
 
 
 class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
-    """Light of a photographed sky by pixel, its middle away from the camera: rays to the right, up and back, light, solid angle above the horizon, and what each primary weighs in luminance."""
+    """Light of a photographed sky by pixel: rays to the right, up and back from its middle, light, solid angle above the horizon, and what each primary weighs in luminance.
+
+    Angles count from the middle of the picture toward its right and from the horizon up.
+    """
 
     rays: NDArray[numpy.float64]
     light: NDArray[numpy.float64]
@@ -178,8 +181,8 @@ class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
     @property
     def glow(self) -> Angle:
-        """Middle of its light."""
-        return _angle(self._middle(self.light @ self.weights))
+        """Way to the middle of its light."""
+        return _way(self._middle(self.light @ self.weights))
 
     def level(self, brightest: float | None) -> float:
         """Returns the light it puts on a level card with nothing brighter than a limit."""
@@ -193,10 +196,10 @@ class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
             return self._middle(luminance * (self.rays @ toward > math.cos(math.radians(degrees))))
 
         toward = reduce(centered, (0.8, 0.8, 0.8), self.rays.reshape(-1, 3)[(luminance * (self.solid > 0.0)).argmax()])
-        near = numpy.where(self.solid > 0.0, self.rays @ toward, -1.0)
-        disc, ring = near > math.cos(math.radians(1.2)), (near <= math.cos(math.radians(1.2))) & (near > math.cos(math.radians(2.0)))
+        apart = numpy.where(self.solid > 0.0, numpy.arccos(numpy.clip(self.rays @ toward, -1.0, 1.0)), math.pi)
+        disc, ring = apart < math.radians(1.2), numpy.abs(apart - math.radians(1.6)) <= math.radians(0.4)
         beside = numpy.median(self.light[ring], axis=0) if ring.any() else numpy.zeros(3)
-        found = _angle(toward), numpy.asarray(self.solid[disc] @ (self.light[disc] - beside), dtype=numpy.float64), float(beside.max())
+        found = _way(toward), numpy.asarray(self.solid[disc] @ (self.light[disc] - beside), dtype=numpy.float64), float(beside.max())
         return Some(found).filter(lambda _: float(luminance[disc].max(initial=0.0)) > contrast * float(beside @ self.weights))
 
     def _middle(self, luminance: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:
@@ -207,9 +210,9 @@ class SkyPicture(ArrayRecord, frozen=True, kw_only=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _angle(ray: NDArray[numpy.float64], /) -> Angle:
+def _way(ray: NDArray[numpy.float64], /) -> Angle:
     right, up, back = ray.tolist()
-    return Angle(azimuth=math.atan2(right, back), elevation=math.atan2(up, math.hypot(right, back)))
+    return Angle(azimuth=math.atan2(right, -back), elevation=math.atan2(up, math.hypot(right, back)))
 
 
 def _scattered[V: Elementwise, B](toward: V, rise: V, ns: Namespace[V, B], /) -> V:

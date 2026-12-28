@@ -212,7 +212,7 @@ def sky_surface(placed: PlacedSky, frame: Matrix, /) -> Expr:
             rotation, share = math.pi - sun.azimuth, sky.haze_share
             toward = vector_math("DOT_PRODUCT", along, tuple(SunPosition.toward(numpy.asarray(rotation), numpy.asarray(sun.elevation)).tolist()))
             molecules = numpy.array([numpy.interp(math.degrees(sun.elevation), HAZELESS[:, 0], primary) for primary in HAZELESS[:, 1:].T])
-            level, whole = (light / (light @ BT709_RGB_TO_XYZ[1]) for light in (molecules, sky.light[1]))
+            level, whole = (light / (light @ BT709_RGB_TO_XYZ[1]) for light in (molecules, msgspec.structs.replace(sky, altitude=0.0).light[1]))
             haze = numpy.maximum(whole - (1.0 - share) * level, 0.0)
             settings: dict[str, Value] = {"sun_disc": False, "sun_elevation": sun.elevation, "sun_rotation": rotation, "altitude": max(altitude, 0.0), "aerosol_density": 0.0}
             drawn = (1.0 - share) * math.exp(altitude / 10_300.0) / float(molecules @ BT709_RGB_TO_XYZ[1])
@@ -227,10 +227,10 @@ def _projected(sky: PhotographedSky, ray: Expr, /) -> Expr:
     path = Path(bpy.path.abspath(sky.file))
     match sky.projection:
         case Equirectangular() as whole if whole == Equirectangular():
-            return panorama(path, -math.pi / 2.0, vector=ray)
+            return pictured(bpy.types.ShaderNodeTexEnvironment, path, ray, {"texture_mapping.rotation": (0.0, 0.0, -math.pi / 2.0)})
         case projection:
             s, t, held = projection.to_image((ray["X"], ray["Z"], -ray["Y"], values.math("ADD", 1.0, 0.0)), array_api)
-            return pictured(path, combine_xyz(s, t), {"extension": "EXTEND"}) * held
+            return pictured(bpy.types.ShaderNodeTexImage, path, combine_xyz(s, t), {"extension": "EXTEND"}) * held
 
 
 def sky_texture(settings: Mapping[str, Value], vector: Input = None, /) -> Expr:
@@ -238,16 +238,10 @@ def sky_texture(settings: Mapping[str, Value], vector: Input = None, /) -> Expr:
     return Expr.of(bpy.types.ShaderNodeTexSky, vector, socket="Color", socket_type=bpy.types.NodeSocketColor, members={"texture_mapping.rotation": (0.0, 0.0, 0.0), **settings})
 
 
-def pictured(shown: bpy.types.Image | Path | None, vector: Input = None, members: Mapping[str, Value] = MappingProxyType({}), /) -> Expr:
-    """Builds the node of an image or a file, an empty one where nothing is chosen."""
-    empty = Expr.of(bpy.types.ShaderNodeTexImage, vector, socket="Color", socket_type=bpy.types.NodeSocketColor, members={"image": None, **members})
-    return empty if shown is None else image_texture(shown, vector, members=members)
-
-
-def panorama(shown: bpy.types.Image | Path | None, rotation: float | None, /, *, vector: Input = None, projection: str = "EQUIRECTANGULAR") -> Expr:
-    """Builds the node that wraps an image around the scene, turned counterclockwise by an angle, or left to what keys it at none."""
-    turned: dict[str, Value] = {} if rotation is None else {"texture_mapping.rotation": (0.0, 0.0, rotation)}
-    return msgspec.structs.replace(pictured(shown, vector, {"projection": projection, **turned}), kind=bpy.types.ShaderNodeTexEnvironment)
+def pictured(kind: type[bpy.types.Node], shown: bpy.types.Image | Path | None, vector: Input, members: Mapping[str, Value], /) -> Expr:
+    """Builds a node of an image or a file, an empty one where nothing is chosen."""
+    empty = Expr.of(kind, vector, socket="Color", socket_type=bpy.types.NodeSocketColor, members={"image": None, **members})
+    return empty if shown is None else msgspec.structs.replace(image_texture(shown, vector, members=members), kind=kind)
 
 
 # --- [RAYS]
@@ -263,20 +257,17 @@ def _ray_slots(environment: Environment, /) -> Expr:
             case BackdropSource.COLOR:
                 return (*backdrop.color[:], 1.0)
             case BackdropSource.HDRI:
-                return panorama(shown, None if backdrop.use_sun else backdrop.rotation, projection=backdrop.projection).keyed(key)
+                fixed: dict[str, Value] = {} if backdrop.use_sun else {"texture_mapping.rotation": (0.0, 0.0, backdrop.rotation)}
+                return pictured(bpy.types.ShaderNodeTexEnvironment, shown, None, {"projection": backdrop.projection, **fixed}).keyed(key)
             case BackdropSource.GRADIENT:
                 return mix(window["Y"], (*backdrop.bottom[:], 1.0), (*backdrop.top[:], 1.0)).keyed(key)
             case BackdropSource.IMAGE:
-                return pictured(shown, window).keyed(key)
+                return pictured(bpy.types.ShaderNodeTexImage, shown, window, {}).keyed(key)
             case None:
                 model, sky = backdrop.sky_model, backdrop.sky
-                scattering = {field: Descriptor(root=Sky, prop=SKY[field]).read(sky) for field in SKY_FIELDS[model]}
-                legacy = (
-                    {"sun_direction": tuple(map(float, SunPosition.toward(numpy.asarray(sky.sun_rotation), numpy.asarray(sky.sun_elevation))))}
-                    if "sun_direction" in scattering and not sky.is_property_set("sun_direction")
-                    else {}
-                )
-                return sky_texture({"sky_type": model, **scattering, **legacy}).keyed(key)
+                toward = tuple(SunPosition.toward(numpy.asarray(sky.sun_rotation), numpy.asarray(sky.sun_elevation)).tolist())
+                stated = {field: toward if field == "sun_direction" and not sky.is_property_set(field) else Descriptor(root=Sky, prop=SKY[field]).read(sky) for field in SKY_FIELDS[model]}
+                return sky_texture({"sky_type": model, **stated}).keyed(key)
 
     def background(source: Input, backdrop: Backdrop) -> Expr:
         color = tinted(mix(1.0, source, (*backdrop.tint[:], 1.0), blend="MULTIPLY"), backdrop.temperature if backdrop.use_temperature else None)

@@ -162,12 +162,9 @@ class Rig(Case, frozen=True, kw_only=True):
         """
         sky, luminance = PhotographedSky(file=str(path), white_balance=white_balance, projection=projection or Equirectangular()), BT709_RGB_TO_XYZ[1]
 
-        def bearing(way: Angle) -> float:
-            return math.remainder(math.pi - way.azimuth, math.tau)
-
         def lit(picture: SkyPicture, way: Angle, beam: NDArray[numpy.float64], brightest: float) -> Outcome[Self]:
             sun, kept, rise = Angle(elevation=way.elevation), picture.level(brightest), math.sin(way.elevation)
-            held = msgspec.structs.replace(sky, bearing=bearing(way), brightest=brightest, level=kept)
+            held = msgspec.structs.replace(sky, bearing=way.azimuth, brightest=brightest, level=kept)
             day, clearest = (ClearSky(sun=sun, haze=depth, altitude=altitude).light for depth in (haze, 0.0))
             (sunlight, skylight), (most, least) = (day @ luminance).tolist(), (clearest @ luminance).tolist()
             gain, limit = (sunlight * rise + skylight) / (float(beam @ picture.weights) * rise + kept), math.sqrt(2.0) * most * rise / least
@@ -179,7 +176,7 @@ class Rig(Case, frozen=True, kw_only=True):
             )
 
         def read(picture: SkyPicture) -> Outcome[Self]:
-            alone = msgspec.structs.replace(sky, bearing=bearing(picture.glow), level=picture.level(None))
+            alone = msgspec.structs.replace(sky, bearing=picture.glow.azimuth, level=picture.level(None))
             return picture.sun(1.0 if clipped else 20.0).map(lambda found: lit(picture, *found)).default_with(lambda: Ok(cls(color_strength=1.0, lights=(), sky=alone)))
 
         return sky.picture(config).bind(read)
@@ -276,23 +273,21 @@ class Rig(Case, frozen=True, kw_only=True):
         def meters(radii: float) -> Outcome[float]:
             return _finite(self, "meters", lambda: radii * radius)
 
-        def leveled(stated: Sky) -> Outcome[Sky]:
+        def lit(stated: Sky, tint: Rgb) -> Outcome[PlacedSky]:
             match stated:
                 case PhotographedSky(level=None, brightest=brightest):
-                    return stated.picture(config).map(lambda picture: msgspec.structs.replace(stated, level=picture.level(brightest)))
+                    level = stated.picture(config).map(lambda picture: picture.level(brightest))
                 case _:
-                    return Ok(stated)
-
-        def lit(held: Sky, tint: Rgb) -> Outcome[PlacedSky]:
-            strength = _finite(held, "world radiance", lambda: self.illuminance / LUMENS_PER_WATT * math.exp2(held.stops) / (held.level or 0.0))
-            return strength.map(lambda watts: PlacedSky(sky=msgspec.structs.replace(held, color=tint), strength=watts))
+                    level = Ok(stated.level or 0.0)
+            strength = level.bind(lambda held: _finite(stated, "world radiance", lambda: self.illuminance / LUMENS_PER_WATT * math.exp2(stated.stops) / held))
+            return strength.map(lambda watts: PlacedSky(sky=msgspec.structs.replace(stated, color=tint), strength=watts))
 
         def placed(tints: tuple[Rgb, ...], distance: float, cards: tuple[PlacedCard, ...]) -> Outcome[PlacedRig]:
             lights = accumulated(
                 self.irradiance(light).map(lambda irradiance: PlacedLight(light=msgspec.structs.replace(light, color=tint), distance=distance, irradiance=irradiance))
                 for light, tint in zip(self.lights, tints)
             )
-            dome: Outcome[PlacedSky | None] = Ok(None) if sky is None else leveled(sky).bind(lambda held: lit(held, tints[-1]))
+            dome: Outcome[PlacedSky | None] = Ok(None) if sky is None else lit(sky, tints[-1])
             return combined(lights, dome).map(lambda lamps, held: PlacedRig(lights=lamps, cards=cards, sky=held))
 
         cards = accumulated(meters(card.distance).map(lambda distance: PlacedCard(card=card, distance=distance)) for card in self.cards)
