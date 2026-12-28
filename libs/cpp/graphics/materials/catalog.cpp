@@ -484,7 +484,7 @@ auto Catalog::describe() -> std::expected<void, Failure> {
                     .synonyms = called.data(),
                     .synonym_count = called.size(),
                     .source = look.source.empty() ? nullptr : look.source.c_str(),
-                    .node = graph.nodes,
+                    .node = &look.graph.described.front(),
                     .fields = graph.fields,
                     .field_count = graph.field_count,
                 };
