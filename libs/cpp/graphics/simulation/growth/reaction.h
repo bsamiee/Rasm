@@ -7,6 +7,9 @@
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
+#include "graphics/shading/fields/pictures.h"
+#include "graphics/simulation/followed_rows.h"
+#include "graphics/simulation/world.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -23,7 +26,8 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_mod
 typedef struct simulation_reaction_parameters {
     simulation_reaction_model model;
     float spacing PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Distance between neighboring marks of a grown pattern, or between the arms of a spiral");
-    float speed PARAMETER(parameter_unit_meter_per_second, 0.0F, __FLT_MAX__, "Speed at which it takes bare ground");
+    float speed PARAMETER(
+        parameter_unit_meter_per_second, 0.0F, __FLT_MAX__, "Speed at which a straight front takes bare ground. One around a small start is about a fifth slower, and one along the grain faster");
     packed_float2 rates PARAMETER(parameter_unit_one, 0.0F, 0.2F, "Feed and kill of Gray and Scott, or the threshold a pulse has to pass and how fast the ground recovers behind it")
         LANES("feed or threshold", "kill or recovery");
     float ratio PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Spread of the slower substance over that of the faster") USUAL(0.25F, 0.5F);
@@ -103,6 +107,20 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_reaction_qua
     simulation_reaction_quantities
 } simulation_reaction_quantity;
 
+typedef struct simulation_reaction_scene {
+    simulation_reaction_parameters parameters;
+    uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
+    const simulation_body* _Nullable bodies MEANING("What the pattern cannot enter");
+    size_t body_count PARAMETER(parameter_unit_one, 0, simulation_most_bodies, "Bodies given");
+    simulation_fields follows MEANING("Fields that shapes and numbers of the bodies follow");
+    METAL_OBJECT(MTLTexture) _Nullable raised MEANING("Volume texture of where it starts, once it is first named and again after each period. It adds to what has grown");
+    METAL_OBJECT(MTLTexture) _Nullable rates MEANING("Volume texture of the two rates, in place of those of the parameters");
+    METAL_OBJECT(MTLTexture) _Nullable pace MEANING("Volume texture of the share of the speed at each place, from 0 to 1");
+    METAL_OBJECT(MTLTexture) _Nullable grain MEANING("Volume texture of the grain, in place of that of the parameters");
+} simulation_reaction_scene;
+
+typedef struct simulation_reaction simulation_reaction;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __cplusplus
@@ -111,6 +129,24 @@ extern "C" {
 
 [[gnu::nothrow]] MEANING("Divides a frame into steps short enough to be stable, so the same time gives the same pattern at any frame rate") size_t simulation_reaction_plan(
     const simulation_reaction_step* frame, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+// --- [SOLVER]
+
+[[gnu::nothrow]] scheduling_status simulation_reaction_create(simulation_world* world,
+    const simulation_domain* domain,
+    float cell PARAMETER(
+        parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a cell. Marks that rest take about nine to a spacing and pulses forty. A coarser grid is refused with the least spacing it holds"),
+    const simulation_reaction_scene* scene,
+    simulation_reaction* _Nullable* _Nonnull reaction,
+    void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Holds from the next frame the world solves. What has grown stays") scheduling_status simulation_reaction_edit(
+    simulation_reaction* reaction, const simulation_reaction_scene* scene, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] MEANING("Fills a volume with a quantity of a frame, at the slot the volume already names. The frame keeps its texture") scheduling_status simulation_reaction_field_read(
+    const simulation_reaction* reaction, const simulation_frame* frame, simulation_reaction_quantity quantity, field_picture* volume, void* _Nullable* _Nullable error);
+
+[[gnu::nothrow]] void simulation_reaction_destroy(simulation_reaction* _Nullable reaction);
 
 #ifdef __cplusplus
 }

@@ -180,6 +180,19 @@ static inline auto dithered(const float4 value, const uint4 place, const uint tu
     return float4(half4(value + float(HALF_EPSILON) * magnitude * (draws - 0.5F)));
 }
 
+// --- [PICTURES]
+
+static inline auto is_open(const Grid_cells openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
+
+static inline auto pictured(const Grid_field picture, const Grid grid, const float3 place, const float4 otherwise) -> float4 {
+    const auto read = [&] {
+        const float3 margin = 0.5F / float3(metal::min(uint3(grid.cells), Grid::extent(picture)));
+        const float3 share = place / float3(grid.cells);
+        return picture.sample(grid_linear, metal::select(metal::clamp(share, margin, 1.0F - margin), share, grid.joined));
+    };
+    return metal::is_null_texture(picture) ? otherwise : read();
+}
+
 // --- [DERIVATIVES]
 
 static inline auto axis_unit(const uint axis) -> int3 { return int3(axis == 0U, axis == 1U, axis == 2U); }

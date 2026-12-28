@@ -23,8 +23,9 @@ static_assert(padded == tile_side + 2U * rings);
 
 struct Reaction_ground {
     half4 links;
-    half3 local;
-    half open;
+    half4 local;
+
+    auto open() const -> bool { return local.w > 0.5H; }
 };
 
 static_assert(sizeof(Reaction_ground) == 16U);
@@ -45,10 +46,10 @@ struct Tile {
             const uint next = uint(int(slot) + (side % 2U == 0U ? offsets[link] : -offsets[link]));
             const Reaction_ground there = ground[next];
             const float along = 0.5F * (float(here.links[link]) + float(there.links[link]));
-            return sum + float(there.open > 0.5H) * float2(along, even_links[link]) * (amounts[next] - held);
+            return sum + float(there.open()) * float2(along, even_links[link]) * (amounts[next] - held);
         };
         const float2 spread = fold(Steps<8U>(), float2(0.0F), gathered);
-        const float3 local = float3(here.local);
+        const float3 local = float3(here.local.xyz);
         const auto replicating = [&] {
             const float eaten = held.y * held.x * held.x;
             return float2(ratio * spread.x + eaten - (local.y + local.z) * held.x, spread.y - eaten + local.y * (1.0F - held.y));
@@ -79,12 +80,6 @@ static inline auto spread_links(const float2 cell, const float2 grain, const flo
     const float least = metal::min(straight.x, straight.y);
     const float shared = metal::min(metal::max(least / 3.0F, metal::abs(crossed)), least);
     return float4(straight - shared, 0.5F * (shared + crossed), 0.5F * (shared - crossed));
-}
-
-static inline auto is_open(const Grid_cells openness, const uint3 cell) -> bool { return metal::is_null_texture(openness) || openness.read(cell).w > 0.5F; }
-
-static inline auto pictured(const Grid_field picture, const Grid grid, const float3 place, const float2 otherwise) -> float2 {
-    return metal::is_null_texture(picture) ? otherwise : picture.sample(grid_linear, grid.coordinate(place)).rg;
 }
 
 // --- [FRONT]
@@ -124,8 +119,9 @@ static inline auto traveled(const Grid_cells before, const Grid grid, const int3
     const Grid grid = Grid::of(leg.domain, links);
     const float3 place = float3(cell) + 0.5F;
     const auto parameters = leg.parameters;
-    links.write(spread_links(grid.spacing.xy / leg.unit, pictured(grain, grid, place, float2(parameters.grain)), parameters.stretch), cell);
-    local.write(float4(metal::saturate(pictured(pace, grid, place, float2(1.0F)).x), pictured(rates, grid, place, float2(parameters.rates)), float(is_open(openness, cell))), cell);
+    links.write(spread_links(grid.spacing.xy / leg.unit, pictured(grain, grid, place, float4(float2(parameters.grain), 0.0F, 0.0F)).xy, parameters.stretch), cell);
+    local.write(
+        float4(metal::saturate(pictured(pace, grid, place, float4(1.0F)).x), pictured(rates, grid, place, float4(float2(parameters.rates), 0.0F, 0.0F)).xy, float(is_open(openness, cell))), cell);
 }
 
 [[kernel]] void simulation_reaction_raise(Grid_output after [[texture(0)]],
@@ -142,7 +138,7 @@ static inline auto traveled(const Grid_cells before, const Grid grid, const int3
     constexpr uint most_span = 2U * most_reach + 1U;
     const auto widest = [&](const uint index, const float2 most) {
         const float2 offset = float2(uint2(index % span.x, index / span.x)) - float2(taps);
-        const auto read = [&] { return pictured(raised, grid, float3(cell) + 0.5F + float3(offset, 0.0F), float2(0.0F)); };
+        const auto read = [&] { return pictured(raised, grid, float3(cell) + 0.5F + float3(offset, 0.0F), float4(0.0F)).xy; };
         return metal::length_squared(offset / reach) <= 1.0F ? metal::max(most, read()) : most;
     };
     const float2 start = is_open(openness, cell) ? metal::saturate(fold(Steps<most_span * most_span>(span.x * span.y), float2(0.0F), widest)) : float2(0.0F);
@@ -166,15 +162,12 @@ static inline auto traveled(const Grid_cells before, const Grid grid, const int3
     const float4 even_links = spread_links(grid.spacing.xy / leg.unit, float2(0.0F), 1.0F);
     const bool inside = grid.holds(cell);
     const bool bare = metal::any((cell < 0) & grid.open_below) || metal::any((cell >= grid.cells) & grid.open_above);
-    const auto stored = [&] {
-        const float4 own = local.read(uint3(cell));
-        return Reaction_ground{half4(links.read(uint3(cell))), half3(own.xyz), half(own.w)};
-    };
+    const auto stored = [&] { return Reaction_ground{half4(links.read(uint3(cell))), half4(local.read(uint3(cell)))}; };
     const float4 held = inside ? before.read(uint3(cell)) : float4(resting(), 0.0F, 0.0F);
-    ground[slot] = inside ? stored() : Reaction_ground{half4(even_links), half3(0.0H), half(bare)};
+    ground[slot] = inside ? stored() : Reaction_ground{half4(even_links), half4(0.0H, 0.0H, 0.0H, half(bare))};
     amounts[slot] = held.xy;
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const bool open = inside && ground[slot].open > 0.5H;
+    const bool open = inside && ground[slot].open();
     const uint last = fold(Steps<rings>(leg.steps), 0U, [&](const uint step, const uint) {
         const threadgroup float2* const from = amounts + (step % 2U) * padded_cells;
         const bool known = open && metal::all(lane > step) && metal::all(lane + step + 1U < padded);

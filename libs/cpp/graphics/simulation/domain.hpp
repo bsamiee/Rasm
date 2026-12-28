@@ -25,6 +25,7 @@
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/fields/pictures.h"
 #include "library.hpp"
+#include "world.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -45,6 +46,13 @@ struct Enclosure {
     id<MTLTexture> _Nullable walls{};
     id<MTLTexture> _Nullable skins{};
 };
+
+struct Standing {
+    Enclosure enclosure{};
+    std::shared_ptr<const Lease> lease{};
+};
+
+enum class Skins : std::uint8_t { none, resisting, warming };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -171,6 +179,23 @@ inline auto walled(const simulation_domain& domain, const Bodies& bodies, const 
             .weight = static_cast<double>(rows.count)
         };
     });
+}
+
+inline auto stood(Step& step, const simulation_domain& domain, const Bodies& bodies, MTLSize cells, Skins skins, const Standing& before, std::vector<std::shared_ptr<const Lease>>& leases)
+    -> std::expected<Standing, scheduling::Failure> {
+    const auto placed = [&] {
+        Fresh fresh{step.pool};
+        const auto image = [&](bool wanted) { return wanted ? fresh.image(volume(MTLPixelFormatRGBA16Float, cells)) : nil; };
+        const Enclosure enclosure{.faces = image(true), .walls = image(skins != Skins::none), .skins = image(skins == Skins::warming)};
+        return fresh.lease().and_then([&](const std::shared_ptr<const Lease>& lease) {
+            leases.push_back(lease);
+            return walled(domain, bodies, enclosure, {.time = step.moment.start(), .interval = step.moment.interval})
+                .and_then([&](const scheduling::Pass& pass) { return step.schedule.run(pass); })
+                .transform([&] { return Standing{.enclosure = enclosure, .lease = lease}; });
+        });
+    };
+    const bool stays = !step.begins && !bodies.moving;
+    return !stays && !bodies.held.empty() ? placed() : std::expected<Standing, scheduling::Failure>{stays ? before : Standing{}};
 }
 
 }
