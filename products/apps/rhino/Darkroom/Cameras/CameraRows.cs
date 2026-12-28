@@ -113,7 +113,7 @@ internal static class CameraRows {
                 Button("Camera.RemoveMotion", CameraMotion.Stilled(doc, entry.Id)),
             ]) { Gap = Gap.Inner }).ToSeq(),
         ], motion.Map<View>(static series => PanelLayout.Note(Wording.Write(LocalText.Culture, "Camera.Length",
-            ("duration", Timed(series.Duration.TotalSeconds)), ("rate", series.Rate))))) with {
+            ("duration", Timed(series.Duration.TotalSeconds)), ("rate", series.Rate)))).ToSeq()) with {
             Key = new Key.Named(nameof(CameraRows)).Under(Item.KeyOf(entry.Id)),
         };
     }
@@ -185,7 +185,7 @@ internal static class CameraRows {
         RhinoDoc doc = workspace.Document;
         CameraPath drawn = path.Drawn();
         string title = path.Target ? "Camera.TargetPath" : "Camera.EyePath";
-        bool planned = workspace.View.PlanPath == Some((entry.Id, path.Target));
+        bool planned = workspace.View.PlanPath == Some((Entry: entry.Id, path.Target));
         IO<Unit> show = CameraNavigation.Stop(doc) >> Workspace.Write(doc, view => view with { Entry = Some(entry.Id), ShowViewport = true });
         return PanelLayout.Section(Wording.Write(LocalText.Culture, title), [
             PanelLayout.Note(drawn switch {

@@ -183,14 +183,14 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
             Presentation = Some<Func<Content<ImageSource>, View>>(content => content.Drawn(image =>
                 (from snapshot in KeyPlanSnapshot.Held(Room.Document, key)
                  from overhead in snapshot.Overhead
-                 select Drawn(image, snapshot, overhead)).IfNone(() => new Image(image).Grown()))),
+                 select (View)Drawn(image, snapshot, overhead)).IfNone(() => new Image(image).Grown()))),
             BoxSizing = BoxSizing == BoxSizing.Content
                 ? new BoxSizing(new Sizing.Fixed(new StyleLength { Controls = 2.5f }), Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) }
                 : BoxSizing,
         };
     }
 
-    private View Drawn(ImageSource image, KeyPlanSnapshot snapshot, CameraView overhead) {
+    private CameraPlan Drawn(ImageSource image, KeyPlanSnapshot snapshot, CameraView overhead) {
         bool interactive = Behavior.Interaction.IsNone;
         DocumentUnits units = snapshot.Model.Units;
         Key chosen = KeyPlanSnapshot.KeyOf(Room.Chosen.Map(static entry => entry.Id));
@@ -202,12 +202,12 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
         return new CameraPlan(overhead, KeyPlanSnapshot.Points, cameras) {
             Model = Some(image),
             Traces = interactive ? snapshot.Tracks : [],
-            Marks = toSeq(cues).Map(static row => (row.Key, At: row.Value.Cue.Eye)).Strict(),
+            Marks = cues.AsIterable().ToSeq().Map(static row => (row.Key, At: row.Value.Cue.Eye)).Strict(),
             Stations = Stations,
             Fields = Room.View.CameraFields && interactive,
             Interactive = interactive,
             Hovered = Hover,
-            Chosen = toHashSet(chosen.Cons(toSeq(cues).Filter(row => Room.View.CameraFrame == Some((row.Value.Entry.Id, row.Value.Cue.Stop.Frame))).Map(static row => row.Key))),
+            Chosen = toHashSet(chosen.Cons(cues.AsIterable().ToSeq().Filter(row => Room.View.CameraFrame == Some((Entry: row.Value.Entry.Id, row.Value.Cue.Stop.Frame))).Map(static row => row.Key))),
             Described = (key, nearby) => (cues.Find(key).Map(held => Cue(held.Entry, held.Cue, nearby.Choose(cues.Find).Map(static peer => peer.Cue).Strict()))
                 || located.Find(key).Map(camera => Inspection(camera, nearby.Choose(located.Find).Strict(), units))).IfNone((Behavior.None, AccessibilityProperties.Empty)),
             North = Conversions.Present(interactive && snapshot.Model.Compass.IsSome, Wording.Write(LocalText.Culture, "Views.North")),
@@ -231,7 +231,7 @@ internal sealed record KeyPlan(Workspace Room) : View.Component {
         Option<QueuedRender> entry = Queued(camera.Key);
         Seq<(QueuedRender Entry, CameraView Camera, string Name)> group = nearby.Choose(peer => Queued(peer.Key).Map(queued => (Entry: queued, peer.Camera, Name: Caption(queued, peer.Camera)))).Strict();
         Seq<(QueuedRender Entry, CameraView Camera, string Name)> choices = group.Count < 2 ? [] : group.Map((choice, index) =>
-            group.Count(peer => string.Equals(peer.Name, choice.Name, StringComparison.Ordinal)) > 1
+            group.Where(peer => string.Equals(peer.Name, choice.Name, StringComparison.Ordinal)).Skip(1).Any()
                 ? choice with { Name = string.Create(LocalText.Culture, $"{choice.Name} ({index + 1})") } : choice).Strict();
         string label = choices.IsEmpty ? Overlays.CameraName(Room, entry) : Wording.Write(LocalText.Culture, "Views.OverlappingCameras", ("count", choices.Count));
         return (Behavior.None with {

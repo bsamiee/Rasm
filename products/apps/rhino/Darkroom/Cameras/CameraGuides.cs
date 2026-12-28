@@ -56,7 +56,7 @@ internal static class CameraGuides {
 
     internal static Widget CueStations(Workspace workspace, QueuedRender entry, Seq<KeyPlanCue> cues)
         => new(cues.Map(cue => new WidgetPart(new Primitive.Grip(cue.Eye) { Marker = Some(GripUserInterfaceObjectShape.Square) }) {
-            Role = workspace.View.CameraFrame == Some((entry.Id, cue.Stop.Frame)) ? WidgetRole.Caught : WidgetRole.Tick,
+            Role = workspace.View.CameraFrame == Some((Entry: entry.Id, cue.Stop.Frame)) ? WidgetRole.Caught : WidgetRole.Tick,
             Input = new PartInput.Press(new StateEdit((_, _) => cue.Visit(workspace, entry, cues.Filter(peer => peer.Eye == cue.Eye)))) { Key = Some(cue.KeyIn(entry)) },
             Tooltip = CameraRows.CueLabel(workspace, entry, cue.Stop),
             Style = new WidgetStyle { Reveal = WidgetReveal.Always, PickboxRadius = 8d, OccludedOpacity = 0.7d },
