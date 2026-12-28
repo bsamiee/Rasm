@@ -11,12 +11,12 @@ public sealed class FractionTests {
     [Fact]
     public void AFractionHoldsBothEndsOfItsRangeAndRefusesWhatLiesPastThem() {
         Assert.All(Seq(0f, 1f), static value => Assert.Equal(value, (float)Fraction.Validated(value).ThrowIfFail()));
-        Assert.All(Seq(-float.Epsilon, float.BitIncrement(1f), float.NaN), static value => Expect.FailedReason(Fraction.Validated(value), EditingReason.Range));
+        Assert.All(Seq(-float.Epsilon, float.BitIncrement(1f), float.NaN, float.PositiveInfinity, float.NegativeInfinity), static value => Expect.FailedReason(Fraction.Validated(value), EditingReason.Range));
     }
 
     [Fact]
-    public void AFactorRefusesZeroAndWhatIsNoFiniteNumber()
-        => Assert.All(Seq(0f, float.PositiveInfinity, float.NaN), static value => Expect.FailedReason(Factor.Validated(value), EditingReason.Range));
+    public void ACheckedFactorRefusesZeroNegativeAndNonfiniteInputs()
+        => Assert.All(Seq(0f, -float.Epsilon, float.NaN, float.PositiveInfinity, float.NegativeInfinity), static value => Expect.FailedReason(Factor.Validated(value), EditingReason.Range));
 
     [Theory]
     [InlineData(-5f, 0f)]
@@ -30,7 +30,7 @@ public sealed class FractionTests {
 
     [Fact]
     public void UndefinedProgressCannotMoveEvenAStationaryFractionToZero()
-        => Assert.All(Seq(float.PositiveInfinity, float.NaN), static progress => Assert.Equal(None, Fraction.Half.Toward(Fraction.Half, progress)));
+        => Assert.All(Seq(float.PositiveInfinity, float.NegativeInfinity, float.NaN), static progress => Assert.Equal(None, Fraction.Half.Toward(Fraction.Half, progress)));
 
     [Fact]
     public void APartitionSpansTheWholeRangeInEqualIntervals()

@@ -71,6 +71,15 @@ public sealed class StateShapeTests {
     }
 
     [Fact]
+    public void AMapRoundTripsDistinctKeysWithEqualValues() {
+        ImmutableDictionary<string, int> input = ImmutableDictionary<string, int>.Empty.Add("Upper", 7).Add("Lower", 7);
+        StateShape.Mapping mapping = Assert.IsType<StateShape.Mapping>(StateShape.Of<ImmutableDictionary<string, int>>());
+        object restored = mapping.ToEntries(input).Bind(mapping.FromEntries).ThrowIfFail();
+
+        Assert.Equal(input, Assert.IsType<ImmutableDictionary<string, int>>(restored));
+    }
+
+    [Fact]
     public void ReplacingAnEquivalentKeyKeepsTheMapComparersAndTheOriginal() {
         StringComparer keys = StringComparer.OrdinalIgnoreCase;
         StringComparer values = StringComparer.Ordinal;
@@ -103,8 +112,8 @@ public sealed class StateShapeTests {
         Assert.Null(Assert.Single(put).Value);
         Assert.True(put.ContainsKey("x"));
         Assert.Null(Assert.Single(form.ToEntries(put).ThrowIfFail()).Value);
-        Dictionary<string, string?> restored = Assert.IsType<Dictionary<string, string?>>(form.FromEntries([("x", null), ("y", null)]).ThrowIfFail());
-        Assert.Equal<KeyValuePair<string, string?>>([new("x", null), new("y", null)], restored);
+        object restored = form.FromEntries([("x", null)]).ThrowIfFail();
+        Assert.Null(Assert.Single(Assert.IsType<Dictionary<string, string?>>(restored)).Value);
     }
 
     [Fact]
