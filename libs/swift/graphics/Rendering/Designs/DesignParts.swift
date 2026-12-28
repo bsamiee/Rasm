@@ -64,6 +64,14 @@ package final class DesignParts: Sendable {
         return try RenderingError.designing(String(describing: type(of: value))) { try JSONDecoder().decode(JSONValue.self, from: encoder.encode(value)) }
     }
 
+    internal func encoded(_ value: some Encodable, at place: String) throws(RenderingError) -> JSONValue {
+        let steps = DesignStep.steps(to: place)
+        switch value {
+        case let field as Field where steps.count != 2 || steps.first != .name(Field.section): return try stated(field)
+        case let value: return try encoded(value)
+        }
+    }
+
     package func decoded<Value: Decodable>(_: Value.Type = Value.self, from stated: JSONValue, at place: String) throws(RenderingError) -> Value {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -273,7 +281,7 @@ extension Field: Codable, SharedPart {
 
 extension JSONValue {
     internal var mentions: Set<String> {
-        Set(leaves().flatMap { place, value in [value.text] + (place.hasPrefix("variants.") ? place.split { letter in ".[]".contains(letter) }.map { name in String(name) } : []) })
+        Set(leaves().flatMap { place, value in [value.string].compactMap(\.self) + (place.hasPrefix("variants.") ? place.split { letter in ".[]".contains(letter) }.map { name in String(name) } : []) })
     }
 }
 

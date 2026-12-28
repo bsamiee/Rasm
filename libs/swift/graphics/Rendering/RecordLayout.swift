@@ -264,6 +264,7 @@ extension RecordLayout.Content {
         case (let list as any FieldRows, _): self = .rows(rows(list), width: size)
         case _ where isPicture: self = .scalars(.opaque, width: size, stating: parameter)
         case (let vector as any SIMD, _): self = lanes(vector)
+        case (is packed_float3, _): self = .scalars(.real, width: MemoryLayout<Float>.size, count: size / MemoryLayout<Float>.size, stating: parameter)
         case (is any BinaryFloatingPoint, _): self = .scalars(.real, width: size, stating: parameter)
         case (is any BinaryInteger, _), (is Bool, _): self = .scalars(.integer, width: size, isSigned: isSigned(type(of: prototype.zero)), stating: parameter)
         case (_, (.enum?, true)) where [1, 2, 4, 8].contains(size): self = .scalars(.integer, width: size, stating: parameter)

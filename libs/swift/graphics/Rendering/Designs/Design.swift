@@ -79,8 +79,8 @@ extension Design {
     public func setting<Value: Codable>(_ place: String = "", to value: Value, knowing catalog: DesignCatalog = [:]) throws(RenderingError) -> Self {
         try changed(at: place, knowing: catalog) { parts throws(RenderingError) in
             let earlier = content.value(at: place)
-            let read = earlier.flatMap { earlier in try? parts.encoded(parts.decoded(Value.self, from: earlier, at: place)) }
-            let made = try parts.encoded(value)
+            let read = earlier.flatMap { earlier in try? parts.encoded(parts.decoded(Value.self, from: earlier, at: place), at: place) }
+            let made = try parts.encoded(value, at: place)
             let kept = earlier.flatMap { earlier in read.map { read in made.keeping(earlier, readAs: read) } }
             return try content.setting(kept ?? made, at: place)
         }
@@ -151,7 +151,7 @@ extension Design {
     }
 
     public var clips: [String: URL] {
-        let named = content.leaves().filter { place, _ in place.hasSuffix(".clip") }.map { _, value in (value.text, URL(naming: value.text, relativeTo: directory)) }
+        let named = content.leaves().compactMap { place, value in place.split(separator: ".").last == "clip" ? value.string : nil }.map { path in (path, URL(naming: path, relativeTo: directory)) }
         return Dictionary(named) { first, _ in first }
     }
 
@@ -161,7 +161,7 @@ extension Design {
     }
 
     public func matches(_ query: String) -> Bool {
-        let words = content.leaves().map { place, value in "\(place) \(value.text)" }.joined(separator: " ").replacing("_", with: " ")
+        let words = content.leaves().map { place, value in "\(place) \(value.string ?? "")" }.joined(separator: " ").replacing("_", with: " ")
         return query.split(whereSeparator: \.isWhitespace).allSatisfy { word in words.localizedStandardContains(word) }
     }
 }
