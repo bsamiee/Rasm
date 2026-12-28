@@ -14,6 +14,8 @@ Tags:
     - { Name: Sort_metric, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
     - { Name: Reduction, EnumKind: CFClosedEnum }
+    - { Name: Pyramid_reduction, EnumKind: CFClosedEnum }
+    - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
     - { Name: Composited_limit, EnumKind: CFClosedEnum }
     - { Name: Mask_operation_code, EnumKind: CFClosedEnum }

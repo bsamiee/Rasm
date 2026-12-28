@@ -89,13 +89,16 @@ internal static class ColorKernels {
                     opacity = bind(opacity),
                 };
             })),
-            ColorTransform.ToneCurve curve => [Shaped(curve, input).Called(curve, curve.Shape)],
+            ColorTransform.ToneCurve curve => [Shaped(curve, input)],
             ColorTransform.Aces aces => [AcesTables.Encode(aces)],
             ColorTransform.Eetf eetf => Call(Parameters.Of(new Eetf_parameters {
                 source = (float)eetf.Source.Nits, peak = (float)eetf.Peak.Nits, black = eetf.Black, knee_offset = eetf.KneeOffset, signal = eetf.Signal.Range.Parameters(),
             })),
             ColorTransform.PbrNeutral neutral => Call(Parameters.Of(new Tone_curve_parameters { inverted = neutral.Inverted.Flag })),
-            ColorTransform.AcesFitted fitted => Call(Parameters.Of(new Tone_curve_parameters { inverted = fitted.Inverted.Flag })),
+            ColorTransform.AcesFitted fitted => [Rational(new Tone_curve_rational_parameters {
+                tone_curve = new Tone_curve_parameters { inverted = fitted.Inverted.Flag }, exposure = 0.6f, white = 1f, ceiling = 1f,
+                numerator = new Vector2(2.51f, 0.03f), denominator = new Vector3(2.43f, 0.59f, 0.14f),
+            })],
             ColorTransform.NegativeDesaturation or ColorTransform.GamutCheck => Call(Parameters.NoArguments),
             ColorTransform.Photoreceptor receptor => Call(Parameters.Of(bind => {
                 Seq<FrameStatistic> statistics = receptor.Statistics;
@@ -182,25 +185,36 @@ internal static class ColorKernels {
 
     private static Vector3 Wheel(GradingRgbm wheel) => new Vector3(wheel.Red, wheel.Green, wheel.Blue) * wheel.Master;
 
-    private static Parameters Shaped(ColorTransform.ToneCurve curve, PixelPass input)
+    private static KernelDispatch Shaped(ColorTransform.ToneCurve curve, PixelPass input)
         => (curve.Shape, new Tone_curve_parameters { preserve_hue = curve.PreserveHue, inverted = curve.Inverted.Flag }, input) switch {
-            (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(sigmoid.Parameters(tone, Metering.MiddleGray)),
-            (ToneCurveShape.Segmented segmented, var tone, _) => Parameters.Of(segmented.Parameters(tone)),
+            (ToneCurveShape.Sigmoid sigmoid, var tone, _) => Parameters.Of(sigmoid.Parameters(tone, Metering.MiddleGray, Metering.MiddleGray)).Called("tone_curve_sigmoid"),
+            (ToneCurveShape.Peak peak, var tone, _) => Parameters.Of(new Tone_curve_sigmoid_parameters {
+                tone_curve = tone, white = peak.White, exponent = peak.Contrast * peak.White / (peak.White - peak.ShownGray), skew = 1f,
+                middle_gray = Metering.MiddleGray, shown_gray = peak.ShownGray,
+            }).Called("tone_curve_sigmoid"),
+            (ToneCurveShape.Segmented segmented, var tone, _) => Parameters.Of(segmented.Parameters(tone)).Called("tone_curve_segmented"),
             (ToneCurveShape.Drago drago, var tone, var pass) => Parameters.Of(bind => {
                 (metal_table_texture statistic, float white) = Leveled(drago.White, pass, bind);
-                return new Tone_curve_drago_parameters { statistic = statistic, tone_curve = tone, white = white, bias = drago.Bias, scale = drago.Scale };
-            }),
-            (ToneCurveShape.Peak peak, var tone, _) => Parameters.Of(peak.Parameters(tone, Metering.MiddleGray)),
-            (ToneCurveShape.Reinhard, var tone, _) => Parameters.Of(tone),
-            (ToneCurveShape.ReinhardExtended extended, var tone, var pass) => Parameters.Of(bind => {
-                (metal_table_texture statistic, float white) = Leveled(extended.White, pass, bind);
-                return new Tone_curve_reinhard_extended_parameters { statistic = statistic, tone_curve = tone, white = white };
-            }),
-            (ToneCurveShape.Hable hable, var tone, var pass) => Parameters.Of(bind => {
-                (metal_table_texture statistic, float white) = Leveled(hable.White, pass, bind);
-                return hable.Parameters(statistic, tone, white);
-            }),
+                return new Tone_curve_logarithmic_parameters { statistic = statistic, tone_curve = tone, white = white, bias = drago.Bias, scale = drago.Scale };
+            }).Called("tone_curve_logarithmic"),
+            (ToneCurveShape.Reinhard, var tone, _) => Rational(Reinhard(tone) with { white = float.PositiveInfinity }),
+            (ToneCurveShape.ReinhardExtended extended, var tone, var pass) => Rational(Reinhard(tone), extended.White, pass),
+            (ToneCurveShape.Hable hable, var tone, var pass) => Rational(new Tone_curve_rational_parameters {
+                tone_curve = tone, exposure = 1f, role = Tone_curve_white.scaled, ceiling = float.MaxValue,
+                numerator = new Vector2(hable.A * (1f - hable.E / hable.F), hable.B * (hable.C - hable.E / hable.F)), denominator = new Vector3(hable.A, hable.B, hable.D * hable.F),
+            }, hable.White, pass),
         };
+
+    private static Tone_curve_rational_parameters Reinhard(Tone_curve_parameters tone)
+        => new() { tone_curve = tone, exposure = 1f, role = Tone_curve_white.bent, ceiling = float.MaxValue, numerator = Vector2.UnitY, denominator = new Vector3(0f, 1f, 1f), mirrored = true.Flag };
+
+    private static KernelDispatch Rational(Tone_curve_rational_parameters curve) => Parameters.Of(curve).Called("tone_curve_rational");
+
+    private static KernelDispatch Rational(Tone_curve_rational_parameters curve, WhiteLevel level, PixelPass input)
+        => Parameters.Of(bind => {
+            (metal_table_texture statistic, float white) = Leveled(level, input, bind);
+            return curve with { statistic = statistic, white = white };
+        }).Called("tone_curve_rational");
 
     private static (metal_table_texture Statistic, float Value) Leveled(WhiteLevel level, PixelPass input, Func<TextureBinding, metal_table_texture> bind)
         => level switch {

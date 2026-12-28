@@ -75,7 +75,14 @@ auto cube_texture_of(const Compute_harness& harness, std::uint32_t size) -> std:
 auto grade_chain(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     return stitched_of(harness,
         extent_of(state),
-        std::array{step("unpremultiply"), step("primary", default_primary), step("gamut_compression", default_gamut), step("aces_fitted"), step("transfer_gamma", default_gamma), step("premultiply")},
+        std::array{
+            step("unpremultiply"),
+            step("primary", default_primary),
+            step("gamut_compression", default_gamut),
+            step("tone_curve_rational", tone_curve_aces_fitted({})),
+            step("transfer_gamma", default_gamma),
+            step("premultiply")
+        },
         {.alpha = metal_pixel_alpha_premultiplied});
 }
 
