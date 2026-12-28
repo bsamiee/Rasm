@@ -2,7 +2,7 @@ use core::iter;
 use core::ops::RangeInclusive;
 
 use calamine::Dimensions;
-use itertools::Itertools;
+use itertools::Itertools as _;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,9 +53,7 @@ impl Pagination {
         (repeated_rows as usize <= count).then_some(()).ok_or(PaginationError::Titles { rows: count, repeated: repeated_rows })?;
         (printable_height_points.is_finite() && printable_height_points > 0.0).then_some(()).ok_or(PaginationError::PrintableHeight(printable_height_points))?;
         (scale_percent > 0).then_some(()).ok_or(PaginationError::Scale)?;
-        iter::zip(top..=bottom, heights).try_for_each(|(row, &points)| {
-            (points.is_finite() && points >= 0.0).then_some(()).ok_or(PaginationError::RowHeight { row, points })
-        })?;
+        iter::zip(top..=bottom, heights).try_for_each(|(row, &points)| (points.is_finite() && points >= 0.0).then_some(()).ok_or(PaginationError::RowHeight { row, points }))?;
 
         let scale = f64::from(scale_percent) / 100.0;
         let sum = |heights: &[f64]| heights.iter().map(|height| height * scale).fold((0.0, 0.0), add).0;
@@ -64,18 +62,20 @@ impl Pagination {
         let fits_page = |height| fits(height, printable_height_points);
 
         let body = top.checked_add(repeated_rows);
-        let mut groups = groups.into_iter().map(|group| match body.is_some_and(|first| first <= *group.start() && !group.is_empty() && *group.end() <= bottom) {
-            true => Ok(group),
-            false => Err(PaginationError::Group(group)),
-        }).collect::<Result<Vec<_>, _>>()?;
+        let mut groups = groups
+            .into_iter()
+            .map(|group| if body.is_some_and(|first| first <= *group.start() && !group.is_empty() && *group.end() <= bottom) { Ok(group) } else { Err(PaginationError::Group(group)) })
+            .collect::<Result<Vec<_>, _>>()?;
         groups.sort_unstable_by_key(|group| *group.start());
-        let mut groups = groups.into_iter().coalesce(|left, right| match right.start() <= left.end() {
-            true => Ok(*left.start()..=*left.end().max(right.end())),
-            false => Err((left, right)),
-        }).peekable();
+        let mut groups = groups
+            .into_iter()
+            .coalesce(|left, right| if right.start() <= left.end() { Ok(*left.start()..=*left.end().max(right.end())) } else { Err((left, right)) })
+            .peekable();
 
         let index = |row| (row - top) as usize;
-        let breaks = body.into_iter().flat_map(|first| first..=bottom)
+        let breaks = body
+            .into_iter()
+            .flat_map(|first| first..=bottom)
             .scan(None, |covered, row| {
                 let group = groups.next_if(|group| *group.start() == row).map(|group| {
                     let end = *group.end();
@@ -123,18 +123,25 @@ impl Pagination {
 
     pub fn pages(&self) -> impl Iterator<Item = RangeInclusive<u32>> + '_ {
         let Dimensions { start: (top, _), end: (bottom, _) } = self.page.area;
-        iter::zip(iter::once(top).chain(self.breaks.iter().copied()), self.breaks.iter().map(|next| next - 1).chain(iter::once(bottom)))
-            .map(|(first, last)| first..=last)
+        iter::zip(iter::once(top).chain(self.breaks.iter().copied()), self.breaks.iter().map(|next| next - 1).chain(iter::once(bottom))).map(|(first, last)| first..=last)
     }
 
     #[cfg(feature = "ods")]
     pub fn set_ods_print_ranges(&self, sheet: &mut spreadsheet_ods::Sheet) {
         let Dimensions { start: (_, left), end: (_, right) } = self.page.area;
         sheet.clear_print_ranges();
-        self.pages().map(|rows| spreadsheet_ods::CellRange::local(*rows.start(), left, *rows.end(), right))
-            .for_each(|area| sheet.add_print_range(area));
+        self.pages().map(|rows| spreadsheet_ods::CellRange::local(*rows.start(), left, *rows.end(), right)).for_each(|area| sheet.add_print_range(area));
         match self.title_rows() {
-            Some(rows) => sheet.set_header_rows(*rows.start(), *rows.end()),
+            Some(rows) => {
+                sheet.set_header_rows(*rows.start(), *rows.end());
+                let mut row = *rows.start();
+                while row <= *rows.end() {
+                    let vacant = sheet.range((row, 0)..=(row, u32::MAX)).next().is_none();
+                    vacant.then(|| sheet.set_value(row, left, spreadsheet_ods::Value::Empty));
+                    let Some(next) = row.checked_add(sheet.row_repeat(row).max(1)) else { break };
+                    row = next;
+                }
+            }
             None => sheet.clear_header_rows(),
         }
     }

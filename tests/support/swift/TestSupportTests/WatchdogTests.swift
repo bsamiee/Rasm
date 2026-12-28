@@ -20,9 +20,12 @@ private enum Hang: CaseIterable, Codable {
 
 private func block() { DispatchSemaphore(value: 0).wait() }
 
-private func expectOverdue(_ work: String, _ body: () async -> Void) async {
+private func expectOverdue(_ work: String, _ body: () async -> ExitTest.Result?) async {
     await withKnownIssue {
-        await body()
+        let result = await body()
+        let diagnostic = String(decoding: result?.standardErrorContent ?? [], as: UTF8.self)
+        #expect(diagnostic.contains(#fileID))
+        #expect(diagnostic.contains(work))
     } matching: { issue in
         issue.comments.contains { comment in comment.rawValue.hasPrefix(work) }
     }
@@ -32,17 +35,27 @@ private func expectOverdue(_ work: String, _ body: () async -> Void) async {
 
 struct WatchdogTests {
     @Test(arguments: Hang.allCases) private func endsAProcessThatCannotEndItself(hang: Hang) async {
-        await expectOverdue("A hang ran past its limit of 0.2 seconds") {
-            await #expect(processExitsWith: .exitCode(EXIT_FAILURE)) { [hang] in await Watchdog(limit: .milliseconds(200)).run("A hang") { await hang.start() } }
+        await expectOverdue("A hang spent 0.2 seconds at the head of the queue") {
+            await #expect(processExitsWith: .exitCode(EXIT_FAILURE), observing: [\.standardErrorContent]) { [hang] in await Watchdog(limit: .milliseconds(200)).run("A hang") { await hang.start() } }
         }
     }
 
     @Test func namesTheWorkThatHangsAndNotTheWorkThatEnded() async {
-        await expectOverdue("The second ran past") {
-            await #expect(processExitsWith: .exitCode(EXIT_FAILURE)) {
+        await expectOverdue("The second spent 0.2 seconds at the head of the queue") {
+            await #expect(processExitsWith: .exitCode(EXIT_FAILURE), observing: [\.standardErrorContent]) {
                 let watchdog = Watchdog(limit: .milliseconds(200))
-                await watchdog.run("The first") {}
-                await watchdog.run("The second") { await Hang.endlessLoop.start() }
+                let (starts, start) = AsyncStream<Void>.makeStream()
+                let second = await watchdog.run("The first") {
+                    let pending = Task {
+                        await watchdog.run("The second") {
+                            start.yield()
+                            _ = await Result(catching: Task.waitForCancellation)
+                        }
+                    }
+                    _ = await starts.first { _ in true }
+                    return pending
+                }
+                await second.value
             }
         }
     }

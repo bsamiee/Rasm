@@ -2,18 +2,21 @@ public import Metal
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct Texels<Value: BitwiseCopyable & Sendable>: Sendable {
+public struct Texels<Value: FullyInhabited & Sendable>: Sendable {
     public let format: MTLPixelFormat
 
-    public init(_ format: MTLPixelFormat) { self.format = format }
+    private init(_ format: MTLPixelFormat) { self.format = format }
 }
 
 public enum AllocationError: Error, Equatable {
     case buffer(bytes: Int)
+    case bufferSize(count: Int, stride: Int, available: Int)
     case image(width: Int, height: Int)
+    case mipLevel(Int, count: Int)
     case overrun(bytesPastEnd: Int)
     case texture(MTLPixelFormat, width: Int, height: Int)
     case unreadable(MTLPixelFormat, as: MTLPixelFormat, storage: MTLStorageMode)
+    case unreadableBuffer(MTLStorageMode)
 }
 
 // --- [FORMATS] -------------------------------------------------------------------------
@@ -49,8 +52,8 @@ extension MTLDevice {
         _ texels: Texels<Value>, _ width: Int, _ height: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storage: MTLStorageMode = .shared
     ) throws(AllocationError) -> any MTLTexture {
         let texture = try self.texture(texels.format, width, height, usage: usage, storage: storage)
-        switch storage {
-        case .shared, .managed: [UInt8](repeating: .max, count: width * height * MemoryLayout<Value>.stride).withUnsafeBytes { bytes in unsafe texture.fill(bytes) }
+        switch texture.storageMode {
+        case .shared: [UInt8](repeating: .max, count: width * height * MemoryLayout<Value>.stride).withUnsafeBytes { bytes in unsafe texture.fill(bytes) }
         default: ()
         }
         return texture
@@ -59,7 +62,11 @@ extension MTLDevice {
     public func texture(
         _ format: MTLPixelFormat, _ width: Int, _ height: Int, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storage: MTLStorageMode = .shared
     ) throws(AllocationError) -> any MTLTexture {
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+        let descriptor =
+            switch (width, height) {
+            case (1..., 1...): MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
+            default: throw AllocationError.texture(format, width: width, height: height)
+            }
         (descriptor.storageMode, descriptor.usage) = (storage, usage)
         return switch makeTexture(descriptor: descriptor) {
         case let texture?: texture
@@ -70,47 +77,74 @@ extension MTLDevice {
 
 extension MTLTexture {
     public func raster<Value>(_ texels: Texels<Value>, level: Int = 0) throws(AllocationError) -> Raster<Value> {
-        let (width, height) = (max(1, width >> level), max(1, height >> level))
-        return switch (pixelFormat, storageMode) {
-        case (texels.format, .shared), (texels.format, .managed):
-            Raster(
-                width: width, height: height,
-                values: unsafe Array(unsafeUninitializedCapacity: width * height) { values, count in
-                    unsafe values.baseAddress.map { start in unsafe getBytes(start, bytesPerRow: width * MemoryLayout<Value>.stride, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: level) }
-                    count = width * height
-                })
-        default: throw .unreadable(pixelFormat, as: texels.format, storage: storageMode)
+        let (width, height) =
+            switch level {
+            case 0..<mipmapLevelCount where pixelFormat == texels.format && storageMode == .shared && textureType == .type2D && !isFramebufferOnly:
+                (max(1, self.width >> level), max(1, self.height >> level))
+            case 0..<mipmapLevelCount: throw AllocationError.unreadable(pixelFormat, as: texels.format, storage: storageMode)
+            default: throw AllocationError.mipLevel(level, count: mipmapLevelCount)
+            }
+        let values = unsafe [Value](unsafeUninitializedCapacity: width * height) { values, count in
+            unsafe getBytes(values.baseAddress.unsafelyUnwrapped, bytesPerRow: width * MemoryLayout<Value>.stride, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: level)
+            count = width * height
         }
+        return Raster(width: width, height: height, values: values)
     }
 
     fileprivate func fill(_ bytes: UnsafeRawBufferPointer) {
-        unsafe bytes.baseAddress.map { start in unsafe replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: start, bytesPerRow: bytes.count / height) }
+        unsafe replace(region: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0, withBytes: bytes.baseAddress.unsafelyUnwrapped, bytesPerRow: height == 1 ? 0 : bytes.count / height)
     }
 }
 
 // --- [BUFFERS] -------------------------------------------------------------------------
 
+extension MemoryLayout {
+    fileprivate static func byteCount(_ count: Int, margin: Int = 0, within limit: Int) throws(AllocationError) -> Int {
+        switch margin {
+        case 0...limit where 0...((limit - margin) / stride) ~= count: count * stride + margin
+        default: throw .bufferSize(count: count, stride: stride, available: limit)
+        }
+    }
+}
+
 extension MTLDevice {
     public func buffer<Value: BitwiseCopyable>(_ values: [Value]) throws(AllocationError) -> any MTLBuffer {
-        let buffer = values.withUnsafeBytes { bytes in unsafe bytes.baseAddress.flatMap { start in unsafe makeBuffer(bytes: start, length: bytes.count, options: .storageModeShared) } }
+        let length = try MemoryLayout<Value>.byteCount(values.count, within: maxBufferLength)
+        let buffer = values.withUnsafeBytes { bytes in length > 0 ? unsafe makeBuffer(bytes: bytes.baseAddress.unsafelyUnwrapped, length: length, options: .storageModeShared) : nil }
         return switch buffer {
         case let buffer?: buffer
-        case nil: throw .buffer(bytes: values.count * MemoryLayout<Value>.stride)
+        case nil: throw .buffer(bytes: length)
         }
     }
 
-    public func output<Value: BitwiseCopyable>(of _: Value.Type, count: Int, margin: Int = 4_096) throws(AllocationError) -> any MTLBuffer {
-        try buffer([UInt8](repeating: .max, count: count * MemoryLayout<Value>.stride + margin))
+    public func output<Value: ConvertibleFromBytes>(of _: Value.Type, count: Int, margin: Int = 4_096) throws(AllocationError) -> any MTLBuffer {
+        let length = try MemoryLayout<Value>.byteCount(count, margin: margin, within: maxBufferLength)
+        let buffer = length > 0 ? makeBuffer(length: length, options: .storageModeShared) : nil
+        switch buffer {
+        case let buffer?:
+            _ = unsafe buffer.contents().initializeMemory(as: UInt8.self, repeating: .max, count: length)
+            return buffer
+        case nil: throw .buffer(bytes: length)
+        }
     }
 }
 
 extension MTLBuffer {
-    public func values<Value: BitwiseCopyable>(_: Value.Type, count: Int) throws(AllocationError) -> [Value] {
-        let bytes = unsafe UnsafeRawBufferPointer(start: contents(), count: length)
-        let end = count * MemoryLayout<Value>.stride
+    public func values<Value: ConvertibleFromBytes>(_: Value.Type, count: Int) throws(AllocationError) -> [Value] {
+        let end = try MemoryLayout<Value>.byteCount(count, within: length)
+        defer { withExtendedLifetime(self) {} }
+        let bytes =
+            switch storageMode {
+            case .shared: unsafe UnsafeRawBufferPointer(start: contents(), count: length)
+            default: throw AllocationError.unreadableBuffer(storageMode)
+            }
         return switch unsafe bytes.dropFirst(end).firstIndex(where: { byte in byte != .max }) {
         case let index?: throw .overrun(bytesPastEnd: index - end)
-        case nil: unsafe Array(UnsafeRawBufferPointer(rebasing: bytes.prefix(end)).bindMemory(to: Value.self))
+        case nil:
+            unsafe Array(unsafeUninitializedCapacity: count) { values, initialized in
+                unsafe UnsafeMutableRawBufferPointer(values).copyMemory(from: bytes.extracting(first: end))
+                initialized = count
+            }
         }
     }
 }

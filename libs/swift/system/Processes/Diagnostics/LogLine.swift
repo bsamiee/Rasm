@@ -44,10 +44,7 @@ private final class LinesFromEnd: Sequence, IteratorProtocol {
     private var held = Data()
     private(set) var failure: Errno?
 
-    init(of descriptor: FileDescriptor, maxLineBytes: Int) throws(Errno) {
-        let stat = try descriptor.stat()
-        (self.descriptor, self.maxLineBytes, start, blockSize) = (descriptor, maxLineBytes, stat.size, stat.preferredIOBlockSize)
-    }
+    init(of descriptor: FileDescriptor, stat: Stat, maxLineBytes: Int) { (self.descriptor, self.maxLineBytes, start, blockSize) = (descriptor, maxLineBytes, stat.size, stat.preferredIOBlockSize) }
 
     func next() -> Data? {
         switch (held.lastIndex(of: LogLine.newline), start) {
@@ -58,7 +55,11 @@ private final class LinesFromEnd: Sequence, IteratorProtocol {
         case (nil, 1...) where held.count < maxLineBytes:
             let length = LogLine.readSize(available: start, preferred: blockSize, buffered: held.count, limit: maxLineBytes)
             do throws(Errno) {
-                held = try descriptor.readData(fromAbsoluteOffset: start - length, length: Int(length)) + held
+                let bytes = try descriptor.readData(fromAbsoluteOffset: start - length, length: Int(length))
+                switch bytes.count {
+                case Int(length): held = bytes + held
+                default: throw .ioError
+                }
                 start -= length
                 return next()
             } catch {
@@ -89,9 +90,11 @@ private final class FollowedFile: Sequence, IteratorProtocol, Sendable {
                 let stat = try descriptor.stat()
                 (offset, bytes) = stat.size < offset ? (0, Data()) : (offset, bytes)
                 let length = LogLine.readSize(available: stat.size - offset, preferred: stat.preferredIOBlockSize, buffered: bytes.count, limit: maxLineBytes)
-                let read = try descriptor.readData(fromAbsoluteOffset: offset, length: Int(length))
-                (file, offset, bytes) = (Result(catching: descriptor.path)[case: \.success]?.url ?? file, offset + Int64(read.count), bytes + read)
+                let read = length > 0 ? try descriptor.readData(fromAbsoluteOffset: offset, length: Int(length)) : Data()
                 isDeleted = read.isEmpty && stat.linkCount == 0
+                file = read.isEmpty ? file : Result(catching: descriptor.path)[case: \.success]?.url ?? file
+                offset += Int64(read.count)
+                bytes.append(read)
                 return read.isEmpty ? nil : try line(of: descriptor, maxLineBytes: maxLineBytes)
             }
         }
@@ -105,7 +108,7 @@ private final class FollowedFile: Sequence, IteratorProtocol, Sendable {
     private let writes: Task<Void, Never>
 
     init?(_ candidate: (url: URL, identity: Stat.Identity), offset: Int64, maxLineBytes: Int, wrote: AsyncStream<Void>.Continuation) throws(any Error) {
-        let owner = OwnedFileDescriptor(try FileDescriptor.open(candidate.url.localPath, .readOnly, options: [.nonBlocking, .closeOnExec]))
+        let owner = OwnedFileDescriptor(try FileDescriptor.open(candidate.url.localPath, .readOnly, options: [.nonBlocking, .noFollow, .closeOnExec]))
         let stat = try owner.descriptor.stat()
         switch stat.type {
         case .regular where stat.identity == candidate.identity:
@@ -152,7 +155,7 @@ private struct FollowedFiles: Sendable {
         files.forEach { file in offsets[file.identity] = file.isDeleted ? nil : file.offset }
         let followed = files.filter { file in !file.isDeleted }
         let existing = Set(followed.map(\.identity))
-        let candidates = (changed[case: \.success] ?? []).map { url in (url: url, status: Result { () throws(FileError) in try url.status() }) }
+        let candidates = (changed[case: \.success] ?? []).map { url in (url: url, status: Result { () throws(FileError) in try url.status(followingLinks: false) }) }
         let pending = candidates.compactMap { candidate -> (url: URL, identity: Stat.Identity)? in
             switch candidate.status {
             case .success(let stat?) where stat.type == .regular && !existing.contains(stat.identity): (candidate.url, stat.identity)
@@ -236,17 +239,23 @@ extension LogLine {
         let read = files.reduce(into: initial) { held, file in
             let floor = held.found.count < limit ? earliest : held.found.last?.at ?? .distantFuture
             do throws(FileError) {
-                let lines = file.modified < floor ? [] : try newest(limit, in: file.url, modified: file.modified, since: floor, maxLineBytes: max(1, maxLineBytes), where: matches)
+                let lines = file.modified < floor ? [] : try newest(limit, in: file.url, since: floor, maxLineBytes: max(1, maxLineBytes), where: matches)
                 held.found = chain(held.found, lines).min(count: limit) { first, second in first.at > second.at }
             } catch { held.failures.append(error) }
         }
         return (read.found.map(\.line), read.failures)
     }
 
-    private static func newest(_ limit: Int, in file: URL, modified: Date, since earliest: Date, maxLineBytes: Int, where matches: (Self) -> Bool) throws(FileError) -> [(line: Self, at: Date)] {
-        try FileError.ifPresent(file) {
-            let owner = OwnedFileDescriptor(try FileDescriptor.open(file.filePath, .readOnly, options: .closeOnExec))
-            let lines = try LinesFromEnd(of: owner.descriptor, maxLineBytes: maxLineBytes)
+    private static func newest(_ limit: Int, in file: URL, since earliest: Date, maxLineBytes: Int, where matches: (Self) -> Bool) throws(FileError) -> [(line: Self, at: Date)] {
+        try FileError.ifPresent(file) { () throws(any Error) -> [(line: Self, at: Date)] in
+            let owner = OwnedFileDescriptor(try FileDescriptor.open(file.localPath, .readOnly, options: [.nonBlocking, .noFollow, .closeOnExec]))
+            let stat = try owner.descriptor.stat()
+            let modified = Date(timeIntervalSince1970: Duration(stat.st_mtim) / .seconds(1))
+            let lines: LinesFromEnd
+            switch stat.type {
+            case .regular where modified >= earliest: lines = LinesFromEnd(of: owner.descriptor, stat: stat, maxLineBytes: maxLineBytes)
+            default: return []
+            }
             let found = withoutActuallyEscaping(matches) { matches in
                 Array(
                     lines.lazy.filter { bytes in !bytes.isEmpty }.map { bytes in (bytes: bytes, at: timestamp(of: bytes) ?? modified) }.prefix { line in line.at >= earliest }.map { line in

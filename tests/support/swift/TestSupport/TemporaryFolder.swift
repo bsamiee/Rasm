@@ -1,3 +1,4 @@
+internal import Files
 public import Foundation
 public import System
 public import Testing
@@ -7,17 +8,20 @@ public import Testing
 public struct TemporaryFolder: CaseResource {
     public let url: URL
 
-    public var path: FilePath { FilePath(url.path(percentEncoded: false)) }
+    public var path: FilePath { url.filePath }
+
+    package static func waitForFile(at url: URL) async throws {
+        let directory = try FileDescriptor.open(url.deletingLastPathComponent().filePath, .readOnly, options: [.directory, .closeOnExec])
+        let watch = OwnedFileDescriptor(directory).watch(.written)
+        defer { await watch.end() }
+        _ = try await watch.changes.first { _ in try url.contents() != nil }
+        try Task.checkCancellation()
+    }
 
     public static func provide(_ parent: URL, to body: @Sendable (Self) async throws -> Void) async throws {
         let folder = parent.appending(component: String(UInt64.random(in: .min ... .max), radix: 36), directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer {
-            do { try FileManager.default.removeItem(at: folder) } catch {
-                Issue.record(error, "The folder of the case stayed", sourceLocation: Test.current?.sourceLocation ?? #Testing::sourceLocation)
-            }
-        }
-        try await body(Self(url: folder))
+        try await Result { try await body(Self(url: folder)) }.get { try folder.remove() }
     }
 }
 

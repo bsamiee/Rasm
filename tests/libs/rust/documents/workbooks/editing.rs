@@ -2,12 +2,12 @@ use core::assert_matches;
 use core::panic::Location;
 use std::io::Cursor;
 
-use calamine::{CellErrorType, Data, ExcelDateTime, ExcelDateTimeType, Dimensions, Range};
+use calamine::{CellErrorType, Data, Dimensions, ExcelDateTime, ExcelDateTimeType, Range};
 use proptest::{prop_assert_eq, property_test};
 use rasm_workbooks::WorkbooksError;
-use rasm_workbooks::xlsx::evaluation::recalculate;
 use rasm_workbooks::reading::{Headers, records};
 use rasm_workbooks::xlsx::editing::{Refusal, Target, replace};
+use rasm_workbooks::xlsx::evaluation::recalculate;
 use rstest::rstest;
 use umya_spreadsheet::helper::address::join_address;
 use umya_spreadsheet::helper::coordinate::coordinate_from_index_with_lock;
@@ -338,12 +338,14 @@ fn replace_resolves_local_shadowing_and_reopened_workbook_names() -> Result<(), 
     writer::xlsx::write_writer(&book, &mut bytes)?;
     let mut book = reader::xlsx::read_reader(Cursor::new(bytes), true)?;
     let data = grid((3, 4), [[Data::Int(8)]])?;
-    [(Some(1), (1, Dimensions::new((1, 1), (1, 1)))), (Some(2), (2, Dimensions::new((2, 2), (2, 2)))), (None, (0, Dimensions::new((0, 0), (0, 0))))].into_iter().try_for_each(|(sheet, expected)| {
-        assert_eq!(replace(&mut book, Target::Name { name: "INPUT", sheet }, &data)?, expected);
-        let (index, bounds) = expected;
-        assert_eq!(book.sheet(index)?.value_number((bounds.start.1 + 1, bounds.start.0 + 1)), Some(8.0));
-        Ok::<_, Failure>(())
-    })?;
+    [(Some(1), (1, Dimensions::new((1, 1), (1, 1)))), (Some(2), (2, Dimensions::new((2, 2), (2, 2)))), (None, (0, Dimensions::new((0, 0), (0, 0))))].into_iter().try_for_each(
+        |(sheet, expected)| {
+            assert_eq!(replace(&mut book, Target::Name { name: "INPUT", sheet }, &data)?, expected);
+            let (index, bounds) = expected;
+            assert_eq!(book.sheet(index)?.value_number((bounds.start.1 + 1, bounds.start.0 + 1)), Some(8.0));
+            Ok::<_, Failure>(())
+        },
+    )?;
     Ok(())
 }
 
@@ -435,10 +437,14 @@ fn growth_updates_table_filters_and_page_breaks_at_and_below_inserted_rows() -> 
     let data = grid((0, 0), [1, 2, 3, 4].map(|value| [Data::Int(value)]))?;
     replace(&mut book, Target::Name { name: "Input", sheet: None }, &data)?;
     let sheet = book.sheet(0)?;
-    let layouts = sheet.tables().iter().map(|table| {
-        let (first, last) = table.area();
-        (first.row_num(), last.row_num(), table.auto_filter().range().range())
-    }).collect::<Vec<_>>();
+    let layouts = sheet
+        .tables()
+        .iter()
+        .map(|table| {
+            let (first, last) = table.area();
+            (first.row_num(), last.row_num(), table.auto_filter().range().range())
+        })
+        .collect::<Vec<_>>();
     assert_eq!(layouts, [(2, 6, String::from("D2:D5")), (8, 10, String::from("D8:D10"))]);
     assert_eq!(sheet.row_breaks().break_list().first().map(umya_spreadsheet::Break::id), Some(7));
     Ok(())
@@ -490,12 +496,12 @@ fn sheet_local_name_can_qualify_its_own_rectangular_reference() -> Result<(), Fa
 #[test]
 fn replacement_preserves_date_and_duration_types_without_requiring_manual_formats() -> Result<(), Failure> {
     let mut book = umya_spreadsheet::new_file();
-    let date = ExcelDateTime::new(45_678.5, ExcelDateTimeType::DateTime, false);
+    let instant = ExcelDateTime::new(45_678.5, ExcelDateTimeType::DateTime, false);
     let duration = ExcelDateTime::new(1.25, ExcelDateTimeType::TimeDelta, false);
-    let data = grid((0, 0), [[Data::DateTime(date), Data::DateTime(duration)]])?;
+    let data = grid((0, 0), [[Data::DateTime(instant), Data::DateTime(duration)]])?;
     let bounds = Dimensions::new((4, 6), (4, 7));
     replace(&mut book, Target::Area { sheet: 0, bounds }, &data)?;
     let row = serialized_sheet(&book)?;
-    assert_eq!(row.range(bounds.start, bounds.end), grid(bounds.start, [[Data::DateTime(date), Data::DateTime(duration)]])?);
+    assert_eq!(row.range(bounds.start, bounds.end), grid(bounds.start, [[Data::DateTime(instant), Data::DateTime(duration)]])?);
     Ok(())
 }

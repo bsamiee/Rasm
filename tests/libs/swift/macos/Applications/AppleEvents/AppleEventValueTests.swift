@@ -107,7 +107,10 @@ struct AppleEventValueTests {
         let read = AppleEventValue(try #require(NSAppleEventDescriptor(descriptorType: type, data: data)), in: try dictionary.get())
         switch read {
         case .number(let value): expectNoDifference(value, number)
-        case .opaque(type, data, _): expectNoDifference(nil, number)
+        case .opaque(let opaqueType, let opaqueData, _):
+            expectNoDifference(nil, number)
+            expectNoDifference(opaqueType, type)
+            expectNoDifference(opaqueData, data)
         default: Issue.record("Read \(String(customDumping: read))")
         }
     }
@@ -119,10 +122,21 @@ struct AppleEventValueTests {
         expectNoDifference(try json(AppleEventValue(key, in: dictionary.get())), try json(.number(number)))
     }
 
-    @Test func endsAReplyThatNestsWithoutEnd() throws {
-        let nested = (0..<512).reduce(NSAppleEventDescriptor.null()) { inner, _ in NSAppleEventDescriptor.list([inner]) }
-        let depth = sequence(first: AppleEventValue(nested, in: try dictionary.get())) { value in value.list?.first }.reduce(0) { count, _ in count + 1 }
-        #expect(depth < 256)
+    @Test func preservesTheLastDecodedReplyValueAndTheFirstOpaqueValue() throws {
+        let clipped = NSAppleEventDescriptor(string: "one level deeper")
+        let boundary = NSAppleEventDescriptor.list([NSAppleEventDescriptor(string: "last decoded value"), .list([clipped])])
+        let nested = (0..<127).reduce(boundary) { inner, _ in NSAppleEventDescriptor.list([inner]) }
+        let levels = Array(sequence(first: AppleEventValue(nested, in: try dictionary.get())) { value in value.list?.last })
+        expectNoDifference(levels.count, 130)
+        let accepted = try #require(levels.dropLast(2).last?.list?.first)
+        expectNoDifference(try json(accepted), #""last decoded value""#)
+        let refused = try #require(levels.last)
+        switch refused {
+        case .opaque(let type, let data, _):
+            expectNoDifference(type, clipped.descriptorType)
+            expectNoDifference(data, clipped.data)
+        default: Issue.record("Decoded the clipped descriptor as \(String(customDumping: refused))")
+        }
     }
 
     @Test(arguments: texts) func sendsTextAsAnEnumeratorOnlyWhenItsParameterTypeDeclaresIt(text: String, type: DescType) throws {

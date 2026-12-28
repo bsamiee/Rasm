@@ -25,11 +25,12 @@ extension DesktopState {
         case (.cancelled, _): return cancelRadial()
         case (_, .radial(let radial)):
             let metrics = policy.radialMetrics
-            let next = switch gesture.kind {
-            case .swipe(let direction, _): radial.steering(by: direction.displacement(metrics.swipeStepThreshold), metrics: metrics)
-            case .pinch(let scale, _): radial.magnifying(to: scale, maxRings: settings.input.multitouch.maximumPinchRing, metrics: metrics)
-            case .rotation: radial
-            }
+            let next =
+                switch gesture.kind {
+                case .swipe(let direction, _): radial.steering(by: direction.displacement(metrics.swipeStepThreshold), metrics: metrics)
+                case .pinch(let scale, _): radial.magnifying(to: scale, maxRings: settings.input.multitouch.maximumPinchRing, metrics: metrics)
+                case .rotation: radial
+                }
             return showRadial(next) + (gesture.phase == .ended ? commitRadial() : [])
         default: return []
         }

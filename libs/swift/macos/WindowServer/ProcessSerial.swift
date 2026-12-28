@@ -120,11 +120,13 @@ internal import MemberwiseInit
         switch clicking {
         case true:
             let fields: [(offset: Int, bytes: [UInt8])] = [(0x20, unsafe withUnsafeBytes(of: CGPoint(x: 300_000, y: 300_000), Array.init)), (0x3A, [0x10])]
-            try WindowServerError.withCleanup { () throws(WindowServerError) in
-                try post(.leftMouseDown, to: windowID, fields)
-            } cleanup: { () throws(WindowServerError) in
-                try post(.leftMouseUp, to: windowID, fields)
-            }
+            do throws(WindowServerError) {
+                try WindowServerError.withCleanup { () throws(WindowServerError) in
+                    try post(.leftMouseDown, to: windowID, fields)
+                } cleanup: { () throws(WindowServerError) in
+                    try post(.leftMouseUp, to: windowID, fields)
+                }
+            } catch { throw error.afterSubmission }
         case false: ()
         }
     }

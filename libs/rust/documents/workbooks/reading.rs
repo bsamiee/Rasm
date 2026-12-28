@@ -66,9 +66,13 @@ pub fn open(bytes: impl Into<Bytes>, password: Option<&SecretString>) -> Result<
 }
 
 pub fn cells<'book, Input>(
-    book: &'book mut Sheets<Input>, name: &str, area: Option<Dimensions>,
+    book: &'book mut Sheets<Input>,
+    name: &str,
+    area: Option<Dimensions>,
 ) -> Result<impl FusedIterator<Item = Result<Cell<DataRef<'book>>, calamine::Error>> + use<'book, Input>, WorkbooksError>
-where Input: Read + Seek {
+where
+    Input: Read + Seek,
+{
     let mut sheet = match book {
         Sheets::Xlsx(book) => Ok(Either::Left(book.worksheet_cells_reader(name).map_err(calamine::Error::from)?)),
         Sheets::Xlsb(book) => Ok(Either::Right(book.worksheet_cells_reader(name).map_err(calamine::Error::from)?)),
@@ -80,42 +84,46 @@ where Input: Read + Seek {
             Either::Right(sheet) => sheet.next_cell().map_err(calamine::Error::from),
         }
         .transpose()
-    }).take_while_inclusive(Result::is_ok).filter(move |entry| match (area, entry) {
+    })
+    .take_while_inclusive(Result::is_ok)
+    .filter(move |entry| match (area, entry) {
         (Some(area), Ok(cell)) => {
             let (row, column) = cell.get_position();
             area.contains(row, column)
         }
         _ => true,
-    }).fuse())
+    })
+    .fuse())
 }
 
 // --- [RECORDS]
 
-pub fn records<D: DeserializeOwned>(range: Range<Data>, headers: Headers<'_>) -> Result<impl ExactSizeIterator<Item = Result<(u32, D), WorkbooksError>> + use<D>, WorkbooksError> {
+pub fn records<D>(range: Range<Data>, headers: Headers<'_>) -> Result<impl ExactSizeIterator<Item = Result<(u32, D), WorkbooksError>> + use<D>, WorkbooksError> where D: DeserializeOwned {
     let heading = match (headers, range.start()) {
         (Headers::None, _) | (_, None) => None,
         (Headers::FirstRow, Some(at)) => Some((at, None)),
         (Headers::Selected(selection), Some(at)) => Some((at, Some(selection))),
     };
-    let (first, columns, names) = heading.map_or_else(|| Ok((0, (0..range.width()).collect(), None)), |(at, selection)| {
-        let names = headings(&range[0], at, selection)?;
-        Ok::<_, WorkbooksError>((1, select(&names, selection).map_err(|source| worksheet_header(at, source))?, Some(names)))
-    })?;
+    let (first, columns, names) = heading.map_or_else(
+        || Ok((0, (0..range.width()).collect(), None)),
+        |(at, selection)| {
+            let names = headings(&range[0], at, selection)?;
+            Ok::<_, WorkbooksError>((1, select(&names, selection).map_err(|source| worksheet_header(at, source))?, Some(names)))
+        },
+    )?;
     Ok(decoded(range, first, columns, names))
 }
 
-pub fn table_records<D: DeserializeOwned>(table: Table<Data>, selection: Option<&[&str]>) -> Result<impl ExactSizeIterator<Item = Result<(u32, D), WorkbooksError>> + use<D>, WorkbooksError> {
+pub fn table_records<D>(table: Table<Data>, selection: Option<&[&str]>) -> Result<impl ExactSizeIterator<Item = Result<(u32, D), WorkbooksError>> + use<D>, WorkbooksError> where D: DeserializeOwned {
     let width = table.data().width();
     let error = |source| WorkbooksError::TableHeader { table: table.name().to_owned(), sheet: table.sheet_name().to_owned(), source };
     let names = table.columns().iter().map(|name| Some(name.trim().to_owned())).collect::<Vec<_>>();
-    let columns = select(&names, selection).map_err(&error)?;
+    let columns = select(&names, selection).map_err(error)?;
     columns.iter().find(|&&column| width != 0 && column >= width).map_or(Ok(()), |&column| Err(error(HeaderError::OutsideBody { column, width })))?;
     Ok(decoded(table.into(), 0, columns, Some(names)))
 }
 
-fn decoded<D: DeserializeOwned>(
-    range: Range<Data>, first: usize, columns: Vec<usize>, names: Option<Vec<Option<String>>>,
-) -> impl ExactSizeIterator<Item = Result<(u32, D), WorkbooksError>> {
+fn decoded<D>(range: Range<Data>, first: usize, columns: Vec<usize>, names: Option<Vec<Option<String>>>) -> impl ExactSizeIterator<Item = Result<(u32, D), WorkbooksError>> where D: DeserializeOwned {
     let (top, left) = range.start().unwrap_or_default();
     let names = names.map(|names| names.into_iter().map(Option::unwrap_or_default).collect::<Vec<_>>());
     (first..range.height()).enumerate().map(move |(index, row_offset)| {
@@ -176,9 +184,8 @@ fn worksheet_header(at @ (row, left): (u32, u32), source: HeaderError) -> Workbo
     match source {
         HeaderError::Missing(name) => WorkbooksError::Header { row, source: DeError::HeaderNotFound(name) },
         HeaderError::Duplicate { name, column } => WorkbooksError::DuplicateHeader { name, row, column: left + column.saturating_cast::<u32>() },
-        HeaderError::OutsideBody { column, .. } => WorkbooksError::Header {
-            row, source: DeError::CellOutOfRange { try_pos: (row, left.saturating_add(column.saturating_cast::<u32>())), min_pos: at },
-        },
+        HeaderError::OutsideBody { column, .. } =>
+            WorkbooksError::Header { row, source: DeError::CellOutOfRange { try_pos: (row, left.saturating_add(column.saturating_cast::<u32>())), min_pos: at } },
     }
 }
 
@@ -219,7 +226,7 @@ impl CellType for Checked {}
 impl<'cell> ToCellDeserializer<'cell> for Checked {
     type Deserializer = Scalar<'cell>;
 
-    fn to_cell_deserializer(&'cell self, at: (u32, u32)) -> Scalar<'cell> { Scalar { value: &self.0, at } }
+    fn to_cell_deserializer(&'cell self, pos: (u32, u32)) -> Scalar<'cell> { Scalar { value: &self.0, at: pos } }
     fn is_empty(&self) -> bool { matches!(self.0, Data::Empty) }
 }
 
@@ -254,26 +261,26 @@ impl Scalar<'_> {
 impl<'de> Deserializer<'de> for Scalar<'_> {
     type Error = DeError;
 
-    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.native(|native| native.deserialize_any(visitor)) }
-    fn deserialize_bool<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.native(|native| native.deserialize_bool(visitor)) }
-    fn deserialize_bytes<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.native(|native| native.deserialize_bytes(visitor)) }
-    fn deserialize_byte_buf<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.native(|native| native.deserialize_byte_buf(visitor)) }
-    fn deserialize_str<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.native(|native| native.deserialize_str(visitor)) }
-    fn deserialize_string<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.native(|native| native.deserialize_string(visitor)) }
-    fn deserialize_enum<V: Visitor<'de>>(self, name: &'static str, variants: &'static [&'static str], visitor: V) -> Result<V::Value, DeError> {
+    fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.native(|native| native.deserialize_any(visitor)) }
+    fn deserialize_bool<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.native(|native| native.deserialize_bool(visitor)) }
+    fn deserialize_bytes<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.native(|native| native.deserialize_bytes(visitor)) }
+    fn deserialize_byte_buf<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.native(|native| native.deserialize_byte_buf(visitor)) }
+    fn deserialize_str<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.native(|native| native.deserialize_str(visitor)) }
+    fn deserialize_string<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.native(|native| native.deserialize_string(visitor)) }
+    fn deserialize_enum<V>(self, name: &'static str, variants: &'static [&'static str], visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> {
         self.native(|native| native.deserialize_enum(name, variants, visitor))
     }
 
-    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> {
+    fn deserialize_option<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> {
         match self.value {
             Data::Empty => visitor.visit_none(),
             _ => visitor.visit_some(self),
         }
     }
 
-    fn deserialize_newtype_struct<V: Visitor<'de>>(self, _name: &'static str, visitor: V) -> Result<V::Value, DeError> { visitor.visit_newtype_struct(self) }
-    fn deserialize_ignored_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { visitor.visit_unit() }
-    fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> {
+    fn deserialize_newtype_struct<V>(self, _name: &'static str, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { visitor.visit_newtype_struct(self) }
+    fn deserialize_ignored_any<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { visitor.visit_unit() }
+    fn deserialize_f32<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> {
         match self.value {
             Data::Int(number) => {
                 let narrow = *number as f32;
@@ -282,13 +289,15 @@ impl<'de> Deserializer<'de> for Scalar<'_> {
             Data::Float(number) => {
                 let narrow = number.cast::<f32>();
                 (narrow.is_finite() == number.is_finite() && (narrow != 0.0 || *number == 0.0))
-                    .then_some(narrow).ok_or_else(|| DeError::invalid_value(Unexpected::Float(*number), &visitor)).and_then(|narrow| visitor.visit_f32(narrow))
+                    .then_some(narrow)
+                    .ok_or_else(|| DeError::invalid_value(Unexpected::Float(*number), &visitor))
+                    .and_then(|narrow| visitor.visit_f32(narrow))
             }
             _ => self.native(|native| native.deserialize_f32(visitor)),
         }
     }
 
-    fn deserialize_f64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> {
+    fn deserialize_f64<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> {
         match self.value {
             Data::Int(number) => {
                 let converted = *number as f64;
@@ -299,17 +308,16 @@ impl<'de> Deserializer<'de> for Scalar<'_> {
         }
     }
 
-    fn deserialize_i8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.integer(visitor, V::visit_i8) }
-    fn deserialize_i16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.integer(visitor, V::visit_i16) }
-    fn deserialize_i32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.integer(visitor, V::visit_i32) }
-    fn deserialize_i64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.integer(visitor, V::visit_i64) }
-    fn deserialize_i128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.integer(visitor, V::visit_i128) }
-    fn deserialize_u8<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.integer(visitor, V::visit_u8) }
-    fn deserialize_u16<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.integer(visitor, V::visit_u16) }
-    fn deserialize_u32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.integer(visitor, V::visit_u32) }
-    fn deserialize_u64<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.integer(visitor, V::visit_u64) }
-    fn deserialize_u128<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, DeError> { self.integer(visitor, V::visit_u128) }
+    fn deserialize_i8<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.integer(visitor, V::visit_i8) }
+    fn deserialize_i16<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.integer(visitor, V::visit_i16) }
+    fn deserialize_i32<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.integer(visitor, V::visit_i32) }
+    fn deserialize_i64<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.integer(visitor, V::visit_i64) }
+    fn deserialize_i128<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.integer(visitor, V::visit_i128) }
+    fn deserialize_u8<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.integer(visitor, V::visit_u8) }
+    fn deserialize_u16<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.integer(visitor, V::visit_u16) }
+    fn deserialize_u32<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.integer(visitor, V::visit_u32) }
+    fn deserialize_u64<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.integer(visitor, V::visit_u64) }
+    fn deserialize_u128<V>(self, visitor: V) -> Result<V::Value, DeError> where V: Visitor<'de> { self.integer(visitor, V::visit_u128) }
 
     forward_to_deserialize_any! { char unit unit_struct seq tuple tuple_struct map struct identifier }
 }
-

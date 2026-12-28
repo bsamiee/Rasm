@@ -40,10 +40,16 @@ private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ ho
             try await Task.waitForCancellation()
         }
     }
-    async let _ = Result(catching: connection.run)
-    async let _ = Result(catching: service.run)
-    defer { connection.close() }
-    return try await body(connection, holding)
+    async let requests: Void = connection.run()
+    async let answers: Void = {
+        defer { server.finishWriting() }
+        try await service.run()
+    }()
+    let outcome = await Result { try await body(connection, holding) }
+    client.finishWriting()
+    try await answers
+    try await requests
+    return try outcome.get()
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -70,7 +76,8 @@ private func exchanging<Value: Sendable>(_ body: (Connection<JSONRPCError>, _ ho
             try await connection.request(RemoteMethod<Date, Date>("echo"), .now)
             request.cancel()
             #expect(await handler.next() == nil)
-            _ = await request.value
+            let failure = await request.value[case: \.failure]
+            #expect(failure?.is(\.cancelled) == true)
         }
     }
 }

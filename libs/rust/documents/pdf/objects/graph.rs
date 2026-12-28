@@ -1,3 +1,4 @@
+use core::iter;
 use std::collections::{BTreeSet, HashSet};
 
 use indexmap::IndexMap;
@@ -27,36 +28,44 @@ impl Relocation {
     pub(crate) fn rewrite(&self, object: &mut Object) {
         let mut pending = SmallVec::<[_; 8]>::new();
         pending.push(object);
-        while let Some(value) = pending.pop() {
-            match value {
-                Object::Reference(source) => *value = self.target(*source).map_or(Object::Null, Object::Reference),
-                Object::Array(items) => pending.extend(items),
-                Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => pending.extend(entries.iter_mut().map(|(_, value)| value)),
-                Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => (),
-            }
-        }
+        iter::from_fn(|| {
+            let node = pending.pop()?;
+            Some(match node {
+                Object::Reference(source) => {
+                    let target = self.target(*source);
+                    Some((node, target))
+                }
+                Object::Array(items) => {
+                    pending.extend(items);
+                    None
+                }
+                Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => {
+                    pending.extend(entries.as_hashmap_mut().values_mut());
+                    None
+                }
+                _ => None,
+            })
+        })
+        .flatten()
+        .for_each(|(slot, target)| *slot = target.map_or(Object::Null, Object::Reference));
     }
 
-    pub(crate) fn dictionary(&self, fields: impl IntoIterator<Item = (Vec<u8>, Object)>) -> Dictionary {
-        fields.into_iter().map(|(key, value)| (key, self.remap(value))).collect()
-    }
+    pub(crate) fn dictionary(&self, fields: impl IntoIterator<Item = (Vec<u8>, Object)>) -> Dictionary { fields.into_iter().map(|(key, value)| (key, self.remap(value))).collect() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #[stacksafe::stacksafe]
 pub(crate) fn changed(object: &Object, edit: &mut impl FnMut(&Dictionary) -> Result<Option<Dictionary>, PdfError>) -> Result<Option<Object>, PdfError> {
-    let mut dictionary = |fields: &Dictionary| {
-        match edit(fields)? {
-            Some(replacement) => Ok::<_, PdfError>(Some(replacement)),
-            None => {
-                let mut replacement = None;
-                fields.iter().try_for_each(|(key, item)| {
-                    changed(item, edit)?.into_iter().for_each(|value| replacement.get_or_insert_with(|| fields.clone()).set(key.as_slice(), value));
-                    Ok::<_, PdfError>(())
-                })?;
-                Ok(replacement)
-            }
+    let mut dictionary = |fields: &Dictionary| match edit(fields)? {
+        Some(replacement) => Ok::<_, PdfError>(Some(replacement)),
+        None => {
+            let mut replacement = None;
+            fields.iter().try_for_each(|(key, item)| {
+                changed(item, edit)?.into_iter().for_each(|value| replacement.get_or_insert_with(|| fields.clone()).set(key.as_slice(), value));
+                Ok::<_, PdfError>(())
+            })?;
+            Ok(replacement)
         }
     };
     match object {
@@ -81,25 +90,28 @@ pub(crate) fn reachable<'held>(
 ) -> Result<BTreeSet<ObjectId>, lopdf::Error> {
     let mut pending = roots.into_iter().collect::<Vec<_>>();
     let mut seen = HashSet::new();
-    let mut found = BTreeSet::new();
-    while let Some(value) = pending.pop() {
-        match value {
+    iter::from_fn(|| {
+        Some(match pending.pop()? {
             Object::Reference(id) if seen.insert(*id) => {
                 let target = source.objects.get(id);
-                match admit(*id, target)?.then_some(target).flatten() {
-                    Some(target) => {
-                        found.insert(*id);
-                        pending.push(target);
-                    }
-                    None => (),
-                }
+                admit(*id, target).map(|admitted| {
+                    pending.push(admitted.then_some(target).flatten()?);
+                    Some(*id)
+                })
             }
-            Object::Array(items) => pending.extend(items),
-            Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => pending.extend(entries.iter().map(|(_, value)| value)),
-            Object::Reference(_) | Object::Null | Object::Boolean(_) | Object::Integer(_) | Object::Real(_) | Object::Name(_) | Object::String(..) => (),
-        }
-    }
-    Ok(found)
+            Object::Array(items) => {
+                pending.extend(items);
+                Ok(None)
+            }
+            Object::Dictionary(entries) | Object::Stream(Stream { dict: entries, .. }) => {
+                pending.extend(entries.as_hashmap().values());
+                Ok(None)
+            }
+            _ => Ok(None),
+        })
+    })
+    .filter_map(Result::transpose)
+    .collect()
 }
 
 pub(crate) fn import(

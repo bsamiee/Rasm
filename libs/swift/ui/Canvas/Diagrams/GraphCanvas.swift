@@ -240,9 +240,7 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                                 GraphPortView(
                                     port, isConnected: model.edgeCount(for: port.id) > 0, isHighlighted: highlighted, coordinateSpace: .canvasViewport,
                                     activation: .action { handlePortActivate((spec.id, port.id)) }, onDrag: { transition in handlePortDrag(from: (spec.id, port.id), transition: transition) },
-                                    onDetach: {
-                                        _ = visiblePort((spec.id, port.id)).map { id in edit(.init("Detach Connections", bundle: .module)) { $0.detachAll(for: id) > 0 } }
-                                    }
+                                    onDetach: { _ = visiblePort((spec.id, port.id)).map { id in edit(.init("Detach Connections", bundle: .module)) { $0.detachAll(for: id) > 0 } } }
                                 ).canvasPlacement(.point(point, anchor: .center))
                             case nil: EmptyView()
                             }
@@ -269,18 +267,13 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
                     itemFrames: { model.visibleNodeIDs(in: viewport.region, margin: 0).compactMap { id in model.node(for: id).map { (id: id, frame: $0.frame.applying(viewport.worldToViewport)) } } },
                     minimumDistance: canvasStyle.panDragMinimumDistance, shouldBegin: isEmptyCanvas
                 ).focusable(true, interactions: .edit).focused($canvasFocused).onKeyPress { handleKeyPress($0) }
-            ).task(id: requests) { await routes.resolve(requests) }.onChange(of: pending) { _, _ in
-                keyboardPending = pendingPortID.flatMap { _ in keyboardPending }
-            }.onChange(of: draft?.source.port) { _, _ in
-                connectingDraft = connectingDraft.flatMap { current in visiblePort(current.source).map { _ in current } }
-            }
+            ).task(id: requests) { await routes.resolve(requests) }.onChange(of: pending) { _, _ in keyboardPending = pendingPortID.flatMap { _ in keyboardPending } }.onChange(of: draft?.source.port)
+            { _, _ in connectingDraft = connectingDraft.flatMap { current in visiblePort(current.source).map { _ in current } } }
 
             switch showsOverview {
             case true:
                 let nodes = model.visibleNodes.map { ($0.frame, $0.isPinned || model.selection.contains($0.id)) }
-                let cards = model.groups.filter(\.isCollapsed).compactMap { group in
-                    model.groupBounds(for: group).map { ($0, !group.memberNodeIDs.isDisjoint(with: model.pinnedNodes)) }
-                }
+                let cards = model.groups.filter(\.isCollapsed).compactMap { group in model.groupBounds(for: group).map { ($0, !group.memberNodeIDs.isDisjoint(with: model.pinnedNodes)) } }
                 GraphOverview(nodes: nodes + cards, bounds: contentBounds, viewport: $viewport, limits: limits).padding(theme.spacing.sm)
             case false: EmptyView()
             }
@@ -317,9 +310,9 @@ public struct GraphCanvas<NodeID: Comparable & Hashable & Sendable, PortID: Comp
     private func commands(on canvas: some View) -> some View {
         let nodes = model.visibleNodes
         let canDelete = !model.selection.isEmpty || !model.selectedEdges.isEmpty || model.focusedPortID.map { model.edgeCount(for: $0) > 0 } == true
-        return canvas.onDeleteCommand(perform: canDelete ? { delete() } : nil).onCommand(#selector(NSResponder.selectAll(_:)), perform: nodes.isEmpty ? nil : { model.setSelection(Set(nodes.map(\.id))) }).accessibilityRotor(
-            Text("Nodes", bundle: .module)
-        ) { ForEach(nodes) { node in AccessibilityRotorEntry(nodeLabel(node), id: node.id, in: rotor) { reveal([node.frame]) } } }.onDisappear {
+        return canvas.onDeleteCommand(perform: canDelete ? { delete() } : nil).onCommand(
+            #selector(NSResponder.selectAll(_:)), perform: nodes.isEmpty ? nil : { model.setSelection(Set(nodes.map(\.id))) }
+        ).accessibilityRotor(Text("Nodes", bundle: .module)) { ForEach(nodes) { node in AccessibilityRotorEntry(nodeLabel(node), id: node.id, in: rotor) { reveal([node.frame]) } } }.onDisappear {
             undoManager?.removeAllActions(withTarget: undoTarget)
         }
     }

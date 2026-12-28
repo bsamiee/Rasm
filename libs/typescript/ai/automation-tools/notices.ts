@@ -6,6 +6,7 @@ import { InterfaceOutline } from '@rasm/macos-automation/interface/outline';
 import { Server } from '@rasm/mcp/server';
 import { Array, Context, Data, DateTime, Effect, HashMap, HashSet, Layer, Option, Schema, Stream, Struct } from 'effect';
 import { ApplicationInterface } from '#/application-interface';
+import { ShownImages } from '#/shown-images';
 import { TargetState } from '#/target-state';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -108,7 +109,12 @@ const notices = Layer.effectDiscard(
                         const isPending = termination.reportPending === true;
                         const isQuitting = target.hasLease('quitting', instance);
                         const isExpected = isQuitting && termination._tag === 'status' && termination.status === 0 && !isPending && termination.report === undefined;
-                        const next = isPending ? state : Context.add(state, TargetState.Current, target.removeInstances([instance]));
+                        const { images } = Context.get(state, ShownImages.Current);
+                        const next = state.pipe(
+                            Context.add(TargetState.Current, target.removeInstances([instance])),
+                            Context.add(ApplicationInterface.Current, Option.filter(Context.get(state, ApplicationInterface.Current), (each) => each.instance !== instance)),
+                            Context.add(ShownImages.Current, new ShownImages({ images: images.filter((each) => each.instance !== instance) })),
+                        );
                         return isExpected ? Option.some({ state: next }) : notify({ state: next, key: instance, otherAgent: !isQuitting && targets.some((each) => each.hasLease('quitting', instance)) });
                     },
                 },

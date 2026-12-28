@@ -4,6 +4,7 @@
     "description": "@rasm/errors suites over messages, causes, and reports of errors tagged by reason",
     "type": "module",
     "devDependencies": {
+        "@effect/platform-node": "catalog:",
         "@effect/vitest": "catalog:",
         "@rasm/errors": "workspace:*",
         "@types/node": "catalog:",

@@ -1,9 +1,9 @@
-import { Array, Data, Equal, Hash, Option } from 'effect';
+import { Data, Equal, Hash, Option } from 'effect';
 import type { Word } from 'sh-syntax';
 import type { Expansion } from '#/evaluation/expansion';
 import { Field } from '#/evaluation/field';
 import { Parameter } from '#/evaluation/parameter';
-import type { Scope } from '#/evaluation/scope';
+import { Scope } from '#/evaluation/scope';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,19 +17,22 @@ class CommandWord extends Data.Class<{ readonly field: Field; readonly exact: bo
     }
 
     static fromExpansion({ fields, exact }: Expansion, node: Word): readonly CommandWord[] {
-        return fields.map((field) => new CommandWord({ field, exact, node: fields.length === 1 ? Option.some(Equal.byReferenceUnsafe(node)) : Option.none() }));
+        const source = fields.length === 1 ? Option.some(node) : Option.none();
+        return fields.map((field) => new CommandWord({ field, exact, node: source }));
     }
 
     static positional(words: readonly CommandWord[]): Scope['positional'] {
         return words.every(({ exact }) => exact) ? Option.some(words.map(({ parameter }) => parameter)) : Option.none();
     }
 
+    // --- [IDENTITY]
+
     [Hash.symbol](): number {
-        return Hash.hash(this.field);
+        return Hash.structureKeys(this, ['field', 'exact']);
     }
 
     [Equal.symbol](that: Equal.Equal): boolean {
-        return that instanceof CommandWord && this.exact === that.exact && Equal.equals(this.field, that.field) && Equal.equals(this.node, that.node);
+        return that instanceof CommandWord && this.exact === that.exact && Equal.equals(this.field, that.field) && Option.getOrUndefined(this.node) === Option.getOrUndefined(that.node);
     }
 
     get text(): Option.Option<string> {
@@ -45,18 +48,27 @@ class CommandWord extends Data.Class<{ readonly field: Field; readonly exact: bo
     }
 
     spells(...words: readonly string[]): boolean {
-        return Option.exists(this.text, (text) => Array.contains(words, text));
+        return Option.exists(this.text, (text) => words.includes(text));
     }
 
-    after(prefix: string): CommandWord {
-        return new CommandWord({ ...this, field: new Field({ ...this.field, pieces: [...Field.known(prefix).pieces, ...this.field.pieces] }), node: Option.none() });
+    // --- [TRANSFORMING]
+
+    drop(count: number): CommandWord {
+        return new CommandWord({ field: this.field.drop(count), exact: this.exact, node: Option.none() });
     }
 
-    split(): Option.Option<{ readonly name: string; readonly value: Option.Option<Parameter> }> {
-        const { name, equals, value = '' } = /^(?<name>[A-Z_a-z]\w*)(?:(?<equals>=)(?<value>.*))?$/sv.exec(Option.getOrElse(this.text, () => this.field.prefix))?.groups ?? {};
-        const isKnown = Option.isSome(this.text);
-        const parameter = equals === undefined ? Option.none() : Option.some(isKnown ? Parameter.of(value) : Parameter.unknown(this.field.origins));
-        return name === undefined || (equals === undefined && !isKnown) ? Option.none() : Option.some({ name, value: parameter });
+    withPrefix(prefix: string): CommandWord {
+        return new CommandWord({ field: this.field.surround({ prefix }), exact: this.exact, node: Option.none() });
+    }
+
+    splitAssignment(): Option.Option<{ readonly name: string; readonly value: Option.Option<Parameter> }> {
+        const { prefix } = this.field;
+        const equals = prefix.indexOf('=');
+        const name = equals === -1 ? this.text : Option.some(prefix.slice(0, equals));
+        return Option.map(
+            Option.filter(name, (candidate) => Scope.identifier.test(candidate)),
+            (identifier) => ({ name: identifier, value: equals === -1 ? Option.none() : Option.some(this.drop(equals + 1).parameter) }),
+        );
     }
 }
 

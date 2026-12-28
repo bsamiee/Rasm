@@ -1,16 +1,16 @@
 import { d, std } from 'typegpu';
 import { Domain } from '#/shaders/domain.gpu';
 import { ShaderInputs } from '#/shaders/inputs.gpu';
-import { Program } from '#/shaders/program.gpu';
+import { program } from '#/shaders/program.gpu';
 import { Random } from '#/shaders/random.gpu';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const Rays = Program.field({
+const Rays = program({
     params: { origin: [-0.1, -0.12], angle: -50, spread: 46, softness: 0.7, density: 5, sharpness: 2.6, falloff: 0.7, speed: 0.1, haze: 0.12 },
     moves: ['speed'],
     quality: 0.6,
-    draw: (p, params) => {
+    field: (p, params) => {
         'use gpu';
         const from = p.sub(Domain.point(params.origin));
         const distance = std.length(from);

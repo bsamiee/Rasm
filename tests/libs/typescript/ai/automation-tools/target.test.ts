@@ -217,8 +217,8 @@ it.effect('waits for the first watch of a restored target, and fails where the p
 const hostState = (isTroubled = false) => Target.use((service) => service.hostState([instance.instance], isTroubled));
 
 it.effect.each([
-    { session: 'is ordinary', loginSession: AutomationRpcs.LoginSession.make({}), expected: {} },
-    { session: 'is locked', loginSession: AutomationRpcs.LoginSession.make({ locked: true }), expected: { session: { ...AutomationRpcs.LoginSession.make({}), locked: true } } },
+    { session: 'is ordinary', loginSession: AutomationRpcs.LoginSession.make({ onConsole: true, locked: false, asleep: false }), expected: {} },
+    { session: 'is locked', loginSession: AutomationRpcs.LoginSession.make({ onConsole: true, locked: true, asleep: false }), expected: { session: { onConsole: true, locked: true, asleep: false } } },
 ])('states what departs from an ordinary session where it $session', ({ loginSession, expected }) =>
     Effect.gen(function* () {
         const { run } = yield* open({ session: loginSession });

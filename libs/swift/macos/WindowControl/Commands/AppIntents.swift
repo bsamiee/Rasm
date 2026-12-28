@@ -1,5 +1,4 @@
 public import AppIntents
-internal import CoreGraphics
 internal import Desktop
 public import Foundation
 internal import MemberwiseInit
@@ -45,21 +44,25 @@ public struct WindowEntity: AppEntity {
     public static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Window")
     public static let defaultQuery = WindowEntityQuery()
 
-    public let id: Int
+    public let id: UUID
     @Property(title: "Title") public var title: String
     @Property(title: "App") public var app: String
     @Property(title: "Minimized") public var isMinimized: Bool
     @Property(title: "Hidden") public var isHidden: Bool
     @Property(title: "Full Screen") public var isFullscreen: Bool
 
-    public init(_ window: WindowSnapshot) {
-        id = Int(window.id.rawValue)
-        (title, app, isMinimized, isHidden, isFullscreen) = (window.title, window.appName, window.isMinimized, window.isHidden, window.isFullscreen)
+    public init?(_ window: WindowSnapshot) {
+        switch window.instance {
+        case let instance?:
+            id = instance
+            (title, app, isMinimized, isHidden, isFullscreen) = (window.title, window.appName, window.isMinimized, window.isHidden, window.isFullscreen)
+        case nil: return nil
+        }
     }
 
     public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(title)", subtitle: "\(app)") }
 
-    fileprivate var target: WindowTarget { .window(id: WindowSnapshot.ID(rawValue: CGWindowID(truncatingIfNeeded: id))) }
+    fileprivate var target: WindowTarget { .instance(id: id) }
 }
 
 public struct WindowEntityQuery: EntityStringQuery, EnumerableEntityQuery {
@@ -75,7 +78,7 @@ public struct WindowEntityQuery: EntityStringQuery, EnumerableEntityQuery {
         await allEntities().filter { window in window.title.localizedStandardContains(text) || window.app.localizedStandardContains(text) }
     }
 
-    public func allEntities() async -> [WindowEntity] { await controller.snapshot.windows.map { window in WindowEntity(window) } }
+    public func allEntities() async -> [WindowEntity] { await controller.snapshot.windows.compactMap(WindowEntity.init) }
 }
 
 public struct WorkspaceLayoutEntity: AppEntity {
@@ -132,8 +135,8 @@ public struct PlaceWindowIntent: AppIntent {
     public init(command: WindowCommandEntity, window: WindowEntity? = nil) { (self.command, self.window) = (command, window) }
 
     public func perform() async throws(WindowControlError) -> some IntentResult & ReturnsValue<WindowEntity?> {
-        let placed = try await controller.execute(command.command, target: window?.target ?? .focused).resolvedWindowID
-        return .result(value: await controller.snapshot.windows.first { window in window.id == placed }.map { window in WindowEntity(window) })
+        let placed = try await controller.execute(command.command, target: window?.target ?? .focused).resolvedWindow
+        return .result(value: placed.flatMap(WindowEntity.init))
     }
 }
 

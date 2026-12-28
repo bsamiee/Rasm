@@ -472,18 +472,16 @@ const plugin = Plugin({
 
                 const tests = testSchemes.flatMap((scheme) =>
                     (scheme.plans.length === 0 ? [{ name: undefined, file: undefined, default: true, codeCoverage: false, entries: scheme.testables }] : scheme.plans).map((plan) => {
-                        const hosted = plan.entries.flatMap((entry) => packageAt(entry.container).flatMap(({ targets }) => targets.filter((member) => member.name === entry.target && member.type === 'test' && member.host !== undefined)));
+                        const hosted = plan.entries.flatMap((entry) => packageAt(entry.container).flatMap(({ targets }) => targets.filter((member) => member.name === entry.target && member.type === 'test' && member.host !== undefined).map((member) => ({ member, whole: !('partial' in entry) }))));
                         const bundle = joinDefined(scheme.name, plan.name);
                         return { scheme: scheme.name, plan: plan.name, planFile: plan.file, primary: plan.default, codeCoverage: plan.codeCoverage ?? false, entries: plan.entries, hosted, bundle, product: bundle, selection: Array.empty<string>() };
                     }),
                 );
                 type Row = (typeof tests)[number];
-                const portable = (rows: readonly Row[]) =>
-                    rows.flatMap((row) => (row.hosted.length > 0 && row.hosted.length === row.entries.length ? [] : [{ ...row, product: joinDefined(row.product, row.hosted.length > 0 ? 'portable' : undefined), selection: row.hosted.map((member) => `-skip-testing:${member.name}`) }]));
+                const portable = tests.filter(({ entries, hosted }) => entries.length > hosted.length).map((row) => ({ ...row, product: joinDefined(row.product, row.hosted.length > 0 ? 'portable' : undefined), selection: row.hosted.map(({ member }) => `-skip-testing:${member.name}`) }));
                 const byPlan = (rows: readonly Row[]) => Array.groupBy(rows, ({ plan = '' }) => plan.toLowerCase());
-                const [primary, secondary] = Array.partition(tests, (row) => (row.primary ? Result.succeed(row) : Result.fail(row)));
-                const plans = Record.filter(Record.map(byPlan(secondary), portable), (rows) => rows.length > 0);
-                const defaults = Array.match(portable(primary), { onNonEmpty: (rows): readonly Row[] => rows, onEmpty: () => Record.values(plans).flat() });
+                const [defaults, secondary] = Array.partition(portable, (row) => (row.primary ? Result.succeed(row) : Result.fail(row)));
+                const plans = byPlan(secondary);
                 const productsOf = (product: string, variant?: string) => posix.join(containerCache, 'Products', `${joinDefined(product, variant)}.xctestproducts`);
                 const planArguments = (plan: string | undefined) => (plan === undefined ? [] : ['-testPlan', plan]);
                 const runTests = (rows: readonly Row[], variant?: string) => ({
@@ -499,7 +497,7 @@ const plugin = Plugin({
                         ...(sanitizerOf(variant) === undefined ? [] : SANITIZED_ALLOWANCE),
                     ]),
                     ...(sanitizerOf(variant) === undefined && { timeLimit: RUN_LIMIT }),
-                    ...(output !== undefined && { results: rows.map(({ bundle }) => posix.join(output, 'results', `${joinDefined(bundle, variant)}.xcresult`)), stage: posix.join(containerCache, 'Results') }),
+                    ...(output !== undefined && { results: rows.map(({ bundle }) => posix.join(output, 'results', joinDefined(bundle, variant))), stage: posix.join(containerCache, 'Results') }),
                 });
                 const buildTests = (rows: readonly Row[], extraFlags: readonly string[] = [], variant?: string) => {
                     const distinctRows = Array.dedupeWith(rows, (left, right) => left.product === right.product);
@@ -510,13 +508,12 @@ const plugin = Plugin({
                     };
                 };
                 const testOptions = (rows: readonly Row[], extraFlags?: readonly string[], variant?: string) => ({ ...runTests(rows, variant), ...buildTests(rows, extraFlags, variant) });
-                const resultsOf = (sizes: Array.NonEmptyReadonlyArray<number>) => (output === undefined ? {} : { outputs: Array.makeBy(Array.max(sizes, Number.Order), (index) => `{options.results.${index}}`) });
+                const resultsOf = (rows: readonly Row[], variants: ReturnType<typeof byPlan>) => (output === undefined ? {} : { outputs: Array.makeBy(Array.max([rows.length, ...Record.values(variants).map(Array.length)], Number.Order), (index) => `{options.results.${index}}`) });
                 const testInputs = (rows: readonly Row[]) => {
                     const rowSchemes = schemes.filter((scheme) => rows.some((row) => row.scheme === scheme.name));
                     return inputsFor(scopeOf([...rowSchemes.flatMap(Struct.get('buildForTesting')), ...rows.flatMap(Struct.get('entries'))], [...rowSchemes.map(Struct.get('file')), ...rows.flatMap(({ planFile }) => Array.fromNullishOr(planFile))]), true);
                 };
                 const hostedTests = tests.filter(({ hosted }) => hosted.length > 0);
-                const testCounts: Array.NonEmptyReadonlyArray<number> = [defaults.length, ...Record.values(plans).map(Array.length)];
 
                 const installation = output === undefined ? posix.join(containerCache, 'Installation', name) : posix.join(output, 'installation');
                 const installable = schemes.flatMap((scheme) =>
@@ -588,16 +585,16 @@ const plugin = Plugin({
                               }),
                           ]
                         : []),
-                    ...(defaults.length > 0
+                    ...(portable.length > 0
                         ? [
                               runTarget(technology, 'test', {
                                   ...run,
-                                  inputs: testInputs([...defaults, ...Record.values(plans).flat()]),
+                                  inputs: testInputs(portable),
                                   ...dependsOn,
-                                  options: testOptions(defaults),
-                                  ...resultsOf(testCounts),
-                                  configurations: { ...Record.mapEntries({ ...configurationFlags, ...SANITIZERS }, (buildFlags, variant) => [variant.toLowerCase(), testOptions(defaults, buildFlags, variant)]), ...Record.map(plans, (rows) => testOptions(rows)) },
-                                  metadata: { description: 'Tests the default test plan of each shared scheme, or a non-default plan under the configuration of its lowercase name', help: Plugin.help('xcodebuild test-without-building -help', '-quiet') },
+                                  options: defaults.length > 0 ? testOptions(defaults) : { commands: [] },
+                                  ...resultsOf(defaults, plans),
+                                  configurations: { ...(defaults.length > 0 && Record.mapEntries({ ...configurationFlags, ...SANITIZERS }, (buildFlags, variant) => [variant.toLowerCase(), testOptions(defaults, buildFlags, variant)])), ...Record.map(plans, (rows) => testOptions(rows)) },
+                                  metadata: { description: 'Runs portable tests in the default plans or in a selected plan by its lowercase name. Hosted suites have their own test-host targets', help: Plugin.help('xcodebuild test-without-building -help', '-quiet') },
                               }),
                           ]
                         : []),
@@ -711,10 +708,9 @@ const plugin = Plugin({
                             ],
                         };
                     }),
-                    ...Array.dedupe(tests.flatMap(Struct.get('hosted'))).map((member): ProjectPart => {
-                        const eligible = tests.filter(({ hosted }) => hosted.includes(member));
-                        const defaultRows = eligible.filter(Struct.get('primary'));
-                        const hosting = defaultRows.length > 0 ? defaultRows : eligible;
+                    ...Array.dedupe(tests.flatMap(({ hosted }) => hosted.map(Struct.get('member')))).map((member): ProjectPart => {
+                        const eligible = tests.filter(({ hosted }) => hosted.some((use) => use.member === member));
+                        const hosting = Record.values(Array.groupBy(eligible, Struct.get('scheme'))).map((rows) => rows.find(Struct.get('primary')) ?? rows.find(({ hosted }) => hosted.some((use) => use.member === member && use.whole)) ?? rows[0]);
                         const variants = byPlan(Array.difference(eligible, hosting));
                         const reachableNodes = reachable([member]);
                         const memberTests = (rows: readonly Row[]) => runTests(rows.map((row) => ({ ...row, bundle: joinDefined(row.bundle, member.name), selection: [`-only-testing:${member.name}`] })));
@@ -734,7 +730,7 @@ const plugin = Plugin({
                                     dependsOn: [{ projects: [name], target: targetName('build-for-testing') }],
                                     options: memberTests(hosting),
                                     ...(!Record.isEmptyReadonlyRecord(variants) && { configurations: Record.map(variants, memberTests) }),
-                                    ...resultsOf([hosting.length, ...Record.values(variants).map(Array.length)]),
+                                    ...resultsOf(hosting, variants),
                                     metadata: { description: `Runs ${member.host} host tests of ${member.name} through the test plans of ${name}`, help: Plugin.help('xcodebuild test-without-building -help', '-quiet') },
                                 }),
                             ],

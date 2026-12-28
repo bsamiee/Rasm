@@ -1,0 +1,14 @@
+{
+    "name": "@rasm/test-files",
+    "private": true,
+    "description": "File cloning, directory traversal, link handling and destination conflicts",
+    "type": "module",
+    "devDependencies": {
+        "@effect/platform-node": "catalog:",
+        "@effect/vitest": "catalog:",
+        "@rasm/files": "workspace:*",
+        "@types/node": "catalog:",
+        "effect": "catalog:",
+        "vitest": "catalog:"
+    }
+}

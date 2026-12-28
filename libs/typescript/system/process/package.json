@@ -12,7 +12,7 @@
         "#/*": "./*.ts"
     },
     "exports": {
-        "./clone-file.node": "./clone-file.node.ts",
+        "./config-provider.node": "./config-provider.node.ts",
         "./detached": "./detached.ts",
         "./errors": "./errors.ts",
         "./inheritance": "./inheritance.ts",
@@ -20,8 +20,8 @@
         "./result": "./result.ts",
         "./run": "./run.ts",
         "./signal": "./signal.ts",
-        "./system-error": "./system-error.ts",
         "./table": "./table.ts",
+        "./trace-environment": "./trace-environment.ts",
         "./tree": "./tree.ts",
         "./package.json": "./package.json"
     },

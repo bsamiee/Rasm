@@ -1,8 +1,8 @@
 import { basename, dirname, relative, resolve } from 'node:path';
 import process from 'node:process';
+import { cloneFile } from '@rasm/files/clone-file';
 import { NxError } from '@rasm/nx/errors';
 import { NxRuntime } from '@rasm/nx/runtime';
-import { cloneFile } from '@rasm/process/clone-file.node';
 import { Clock, Console, Effect, FileSystem, Record } from 'effect';
 import { MetalCompiler } from '#/compiler';
 

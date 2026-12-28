@@ -1,12 +1,18 @@
 import { main } from '@rasm/process/main.node';
-import { Cause, Config, ConfigProvider, Console, Effect, Formatter } from 'effect';
+import { Cause, Config, ConfigProvider, Console, Effect, Runtime, Schema } from 'effect';
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+const encode = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const configuration = Config.all({ host: Config.String('host'), port: Config.Int('port'), regionName: Config.String('regionName'), literalName: Config.String('literalName'), home: Config.String('HOME'), profile: Config.String('USERPROFILE'), fail: Config.Boolean('fail').pipe(Config.withDefault(false)) });
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-main({ name: 'ingest', providers: [ConfigProvider.fromUnknown({ host: 'given', port: 'given' })] })(
+main({ name: 'ingest', providers: [ConfigProvider.fromUnknown({ host: 'given', port: 4100 }), ConfigProvider.fromUnknown({ port: 4200 })] })(
     Effect.gen(function* () {
-        const { fails, ...settings } = yield* Config.all({ host: Config.String('host'), port: Config.String('port'), region: Config.String('region'), home: Config.String('HOME'), fails: Config.Boolean('fails') });
-        yield* Console.log(Formatter.formatJson(settings));
-        return yield* fails ? new Cause.UnknownError(settings, 'refused') : Effect.never;
-    }),
+        const { fail, ...settings } = yield* configuration;
+        yield* Effect.addFinalizer(() => Console.log('released'));
+        yield* Console.log(yield* encode(settings));
+        return yield* fail ? Object.assign(new Cause.UnknownError(settings, 'refused'), { [Runtime.errorExitCode]: 23 }) : Effect.never;
+    }).pipe(Effect.scoped),
 );

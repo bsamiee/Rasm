@@ -1,13 +1,15 @@
 internal import Concurrency
 internal import CustomDump
 internal import Synchronization
+internal import TestSupport
 internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-@Suite(.timeLimit(.minutes(1))) struct CollectionTests {
+@Suite(.timeLimit(.minutes(1))) struct ConcurrentMapTests {
     @Test func mapsInInputOrderWithinItsLimit() async {
-        let gates = (0..<5).map { _ in Deferred<Void, Never>() }
+        let values: [Int?] = [0, 10, nil, 30, 40]
+        let gates = values.map { _ in Deferred<Void, Never>() }
         let (starts, start) = AsyncStream<Int>.makeStream()
         let active = Mutex((now: 0, peak: 0))
         async let mapped = gates.indices.concurrentMap(maxConcurrent: 2) { index in
@@ -15,7 +17,7 @@ internal import Testing
             start.yield(index)
             _ = await gates[index].outcome()
             active.withLock { count in count.now -= 1 }
-            return index * 10
+            return values[index]
         }
         var started = starts.makeAsyncIterator()
         let first = [await started.next(), await started.next()].compactMap(\.self)
@@ -24,21 +26,30 @@ internal import Testing
         [4, 3, 2, 0].forEach { index in gates[index].resolve() }
         #expect(Set(first) == [0, 1])
         #expect(third == 2)
-        #expect(await mapped == [0, 10, 20, 30, 40])
+        let received = await mapped
+        expectNoDifference(received, values)
         expectNoDifference(active.withLock(\.peak), 2)
     }
 
     @Test func theFirstFailureEndsTheRest() async {
         let starts = Mutex<Set<Int>>([])
+        let waiting = Deferred<Void, Never>()
+        let cancelled = Deferred<Bool, Never>()
         await #expect(throws: Refusal(field: "1")) {
             try await (0..<5).concurrentMap(maxConcurrent: 2) { index async throws(Refusal) in
                 starts.withLock { started in _ = started.insert(index) }
                 switch index {
-                case 1: throw Refusal(field: "1")
-                default: _ = await Deferred<Void, Never>().outcome()
+                case 1:
+                    _ = await waiting.outcome()
+                    throw Refusal(field: "1")
+                default:
+                    waiting.resolve()
+                    _ = await Result(catching: Task.waitForCancellation)
+                    cancelled.resolve(Task.isCancelled)
                 }
             }
         }
         expectNoDifference(starts.withLock(\.self), [0, 1])
+        #expect(await cancelled.outcome() == .success(true))
     }
 }

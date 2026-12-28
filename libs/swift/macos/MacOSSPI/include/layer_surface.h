@@ -61,6 +61,7 @@ __attribute__((objc_runtime_visible))
 @property CGRect lumaSubrect;
 @end
 
+__attribute__((external_source_symbol(language = "Objective-C", defined_in = "QuartzCore")))
 @protocol CABackdropLayerDelegate <CALayerDelegate>
 @optional
 - (void)backdropLayer:(CABackdropLayer*)layer didChangeLuma:(double)luma;
@@ -118,7 +119,9 @@ CA_FILTER_INPUT(radius, Radius)
 
 [[gnu::nothrow]] static inline bool ca_sdf_layer_is_available() { return CASDFLayer.class != Nil; }
 
-[[gnu::nothrow]] static inline bool ca_backdrop_layer_is_available() { return CABackdropLayer.class != Nil && [CAFilter respondsToSelector:@selector(filterWithType:)]; }
+[[gnu::nothrow]] static inline bool ca_backdrop_layer_is_available() {
+    return CABackdropLayer.class != Nil && [CAFilter respondsToSelector:@selector(filterWithType:)] && [CAFilter instancesRespondToSelector:@selector(type)];
+}
 
 SPI_WEAK_SYMBOL(CGError, sls_set_window_layer_context, SLSSetWindowLayerContext, SInt32 connection, CGWindowID window, CAContext* context);
 

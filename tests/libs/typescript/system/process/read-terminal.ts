@@ -1,19 +1,21 @@
-import { runMain } from '@effect/platform-node/NodeRuntime';
-import { layer } from '@effect/platform-node/NodeServices';
-import { ProcessInheritance } from '@rasm/process/inheritance';
+import { inheritProcess } from '@rasm/process/inheritance';
+import { main } from '@rasm/process/main.node';
 import { runProcess } from '@rasm/process/run';
 import { Console, Effect, Stream } from 'effect';
 import { ChildProcess } from 'effect/process';
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+const read = ChildProcess.make('/bin/sh', ['-c', String.raw`IFS= read -r line </dev/tty && printf "read %s\n" "$line"`], { stdin: 'inherit' });
+
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-const READ = ['/bin/sh', '-c', 'read -r line </dev/tty; echo "read $line"'] as const;
-
-runMain(
+main()(
     Effect.gen(function* () {
-        const { text } = yield* runProcess(READ, { stdin: 'inherit' });
+        const { text } = yield* runProcess(read);
         yield* Console.log(`run ${text}`);
-        const { stdout } = yield* ChildProcess.make(READ[0], READ.slice(1), { stdin: 'inherit' }).pipe(Effect.provide(ProcessInheritance.layer()));
-        yield* Console.log(`yielded ${yield* stdout.pipe(Stream.decodeText, Stream.mkString)}`);
-    }).pipe(Effect.scoped, Effect.provide(layer)),
+        const { exitCode, stdout } = yield* Effect.provide(read, inheritProcess());
+        const [code, output] = yield* Effect.all([exitCode, stdout.pipe(Stream.decodeText, Stream.mkString)], { concurrency: 'unbounded' });
+        yield* Console.log(`yielded ${code} ${output.trimEnd()}`);
+    }).pipe(Effect.scoped),
 );

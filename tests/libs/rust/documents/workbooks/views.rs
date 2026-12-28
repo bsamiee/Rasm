@@ -31,14 +31,12 @@ const CAPACITY: FieldId = FieldId(Uuid::from_u128(21));
 
 fn text(value: &str) -> LiteralValue { LiteralValue::Text(value.to_owned()) }
 
-fn choices<const N: usize>(values: [&str; N]) -> LiteralValue {
-    LiteralValue::Array(values.into_iter().map(|value| vec![text(value)]).collect())
-}
+fn choices<const N: usize>(values: [&str; N]) -> LiteralValue { LiteralValue::Array(values.into_iter().map(|value| vec![text(value)]).collect()) }
 
 fn jobs() -> Result<Workspace, Failure> {
-    let statuses = ["Urgent", "Backlog"].into_iter().map(str::to_owned).collect();
-    let labels = ["Inspection", "Supplies"].into_iter().map(str::to_owned).collect();
-    let teams = ["North", "South"].into_iter().map(str::to_owned).collect();
+    let statuses = ["Urgent", "Backlog"].map(|key| (key.to_owned(), key.to_owned())).into();
+    let labels = ["Inspection", "Supplies"].map(|key| (key.to_owned(), key.to_owned())).into();
+    let teams = ["North", "South"].map(|key| (key.to_owned(), key.to_owned())).into();
     let jobs = Sheet::new("Jobs", [
         (SUMMARY, Field::new("Summary", FieldKind::Text)),
         (STATUS, Field::new("Status", FieldKind::Select(statuses))),
@@ -51,10 +49,7 @@ fn jobs() -> Result<Workspace, Failure> {
         (JOB_STATUSES, Field::new("Job statuses", FieldKind::Lookup { relation: Link::Forward(RELATED).into(), field: STATUS })),
         (CAPACITY, Field::new("Available hours", FieldKind::Integer)),
     ]);
-    let mut workspace = Workspace::new([
-        (WORKBOOK, Workbook::new("Field service", [(JOBS, jobs)])),
-        (INTAKE, Workbook::new("Intake", [(REQUESTS, requests)])),
-    ])?;
+    let mut workspace = Workspace::new([(WORKBOOK, Workbook::new("Field service", [(JOBS, jobs)])), (INTAKE, Workbook::new("Intake", [(REQUESTS, requests)]))])?;
     workspace.edit(|edit| {
         edit.insert(JOBS, SECOND, [
             (SUMMARY, text("Inspect ventilation")),
@@ -63,25 +58,9 @@ fn jobs() -> Result<Workspace, Failure> {
             (TEAMS, choices(["North", "South"])),
             (EFFORT, LiteralValue::Int(4)),
         ])?;
-        edit.insert(JOBS, FIRST, [
-            (SUMMARY, text("Inspect wiring")),
-            (STATUS, text("Urgent")),
-            (LABELS, choices(["Inspection"])),
-            (TEAMS, choices(["North"])),
-            (EFFORT, LiteralValue::Int(4)),
-        ])?;
-        edit.insert(JOBS, THIRD, [
-            (SUMMARY, text("Repair lighting")),
-            (STATUS, text("Backlog")),
-            (LABELS, choices(["Supplies"])),
-            (TEAMS, choices(["South"])),
-            (EFFORT, LiteralValue::Int(11)),
-        ])?;
-        edit.insert(JOBS, FOURTH, [
-            (SUMMARY, text("Recheck equipment")),
-            (STATUS, text("Urgent")),
-            (LABELS, choices([])),
-        ])?;
+        edit.insert(JOBS, FIRST, [(SUMMARY, text("Inspect wiring")), (STATUS, text("Urgent")), (LABELS, choices(["Inspection"])), (TEAMS, choices(["North"])), (EFFORT, LiteralValue::Int(4))])?;
+        edit.insert(JOBS, THIRD, [(SUMMARY, text("Repair lighting")), (STATUS, text("Backlog")), (LABELS, choices(["Supplies"])), (TEAMS, choices(["South"])), (EFFORT, LiteralValue::Int(11))])?;
+        edit.insert(JOBS, FOURTH, [(SUMMARY, text("Recheck equipment")), (STATUS, text("Urgent")), (LABELS, choices([]))])?;
         edit.insert(REQUESTS, EXTERNAL, [(CAPACITY, LiteralValue::Int(5))])?;
         edit.set_links(EXTERNAL, RELATED, [FIRST, FOURTH])?;
         Ok(())
@@ -90,6 +69,21 @@ fn jobs() -> Result<Workspace, Failure> {
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
+
+#[test]
+fn relabeling_choices_preserves_ids_and_updates_linked_displays() -> Result<(), Failure> {
+    let mut workspace = jobs()?;
+    workspace.revise(|snapshot| {
+        let sheet = &mut snapshot.books[&WORKBOOK].sheets[&JOBS];
+        sheet.primary = Some(SUMMARY);
+        let FieldKind::Select(choices) = &mut sheet.fields[&STATUS].kind else { return };
+        choices["Urgent"] = "Critical".to_owned();
+    })?;
+    assert_eq!(workspace.value(FIRST, STATUS)?, &text("Urgent"));
+    assert_eq!(workspace.display(EXTERNAL, JOB_STATUSES, " / ")?, "Critical / Critical");
+    assert_eq!(workspace.display(EXTERNAL, RELATED, ", ")?, "Inspect wiring, Recheck equipment");
+    Ok(())
+}
 
 #[test]
 fn filter_orders_mixed_numbers_without_converting_wide_integers_and_short_circuits() -> Result<(), Failure> {
@@ -125,10 +119,7 @@ fn typed_filter_comparisons(#[case] input: LiteralValue, #[case] operand: Litera
 fn persisted_view_sorts_by_option_order_then_effort_and_keeps_manual_ties() -> Result<(), Failure> {
     let mut workspace = jobs()?;
     let view = View {
-        sort: vec![
-            Sort { field: STATUS, descending: false, blanks_first: false },
-            Sort { field: EFFORT, descending: true, blanks_first: true },
-        ],
+        sort: vec![Sort { field: STATUS, descending: false, blanks_first: false }, Sort { field: EFFORT, descending: true, blanks_first: true }],
         fields: Some(vec![SUMMARY, STATUS]),
         ..View::default()
     };
@@ -146,10 +137,11 @@ fn persisted_view_sorts_by_option_order_then_effort_and_keeps_manual_ties() -> R
 fn view_groups_each_list_membership_across_dimensions_and_keeps_drill_down_ids() -> Result<(), Failure> {
     let workspace = jobs()?;
     let view = View {
-        filter: Filter::All(vec![
-            Filter::Compare { field: STATUS, comparison: Comparison::Equal, value: text("Urgent") },
-            Filter::Compare { field: LABELS, comparison: Comparison::Contains, value: text("Inspection") },
-        ]),
+        filter: Filter::All(vec![Filter::Compare { field: STATUS, comparison: Comparison::Equal, value: text("Urgent") }, Filter::Compare {
+            field: LABELS,
+            comparison: Comparison::Contains,
+            value: text("Inspection"),
+        }]),
         group: vec![GroupBy::Members(LABELS), GroupBy::Members(TEAMS)],
         ..View::default()
     };
@@ -158,15 +150,12 @@ fn view_groups_each_list_membership_across_dimensions_and_keeps_drill_down_ids()
     assert_eq!(selection.rows, [SECOND, FIRST]);
     assert_eq!(selection.groups.len(), 4);
     assert_eq!(serde_json::to_value(&selection)?["groups"][0][1], serde_json::to_value([SECOND, FIRST])?);
-    assert_eq!(
-        selection.groups.into_iter().collect::<Vec<_>>(),
-        [
-            ([&text("Inspection"), &text("North")].map(Content::Value).to_vec(), vec![SECOND, FIRST]),
-            ([&text("Inspection"), &text("South")].map(Content::Value).to_vec(), vec![SECOND]),
-            ([&text("Supplies"), &text("North")].map(Content::Value).to_vec(), vec![SECOND]),
-            ([&text("Supplies"), &text("South")].map(Content::Value).to_vec(), vec![SECOND]),
-        ]
-    );
+    assert_eq!(selection.groups.into_iter().collect::<Vec<_>>(), [
+        ([&text("Inspection"), &text("North")].map(Content::Value).to_vec(), vec![SECOND, FIRST]),
+        ([&text("Inspection"), &text("South")].map(Content::Value).to_vec(), vec![SECOND]),
+        ([&text("Supplies"), &text("North")].map(Content::Value).to_vec(), vec![SECOND]),
+        ([&text("Supplies"), &text("South")].map(Content::Value).to_vec(), vec![SECOND]),
+    ]);
     let by_value = View { group: vec![GroupBy::Value(LABELS)], ..view };
     assert_eq!(by_value.select(&workspace, JOBS)?.groups.into_values().collect::<Vec<_>>(), [vec![SECOND], vec![FIRST]]);
     Ok(())
@@ -229,11 +218,7 @@ fn link_membership_filters_and_groups_follow_identity_through_label_and_link_edi
         edit.set(SECOND, SUMMARY, text("Inspect wiring"))
     })?;
     let linked = |record| Filter::Linked { field: RELATED, record };
-    let view = View {
-        filter: Filter::Any(vec![linked(Some(FIRST)), linked(None)]),
-        group: vec![GroupBy::Members(RELATED)],
-        ..View::default()
-    };
+    let view = View { filter: Filter::Any(vec![linked(Some(FIRST)), linked(None)]), group: vec![GroupBy::Members(RELATED)], ..View::default() };
     let view: View = serde_json::from_slice(&serde_json::to_vec(&view)?)?;
     assert_eq!(workspace.value(FIRST, SUMMARY)?, workspace.value(SECOND, SUMMARY)?);
     let selected = view.select(&workspace, REQUESTS)?;
@@ -265,11 +250,7 @@ fn link_membership_filters_and_groups_follow_identity_through_label_and_link_edi
 fn a_related_count_reacts_to_link_membership_and_rejects_an_incompatible_filter_field() -> Result<(), Failure> {
     let mut workspace = jobs()?;
     let joined = FieldId(Uuid::from_u128(17));
-    let relation = Relation {
-        via: vec![Link::Reverse(RELATED)],
-        filter: Filter::Linked { field: RELATED, record: Some(FIRST) },
-        sort: Vec::new(),
-    };
+    let relation = Relation { via: vec![Link::Reverse(RELATED)], filter: Filter::Linked { field: RELATED, record: Some(FIRST) }, sort: Vec::new() };
     workspace.revise(|snapshot| {
         snapshot.books[&WORKBOOK].sheets[&JOBS].fields.insert(joined, Field::new("Shared requests", FieldKind::Count(relation.clone())));
     })?;
@@ -291,13 +272,8 @@ fn a_related_count_reacts_to_link_membership_and_rejects_an_incompatible_filter_
 fn related_sort_fields_change_lookup_and_rollup_without_changing_links_or_projected_values() -> Result<(), Failure> {
     let mut workspace = jobs()?;
     let [summaries, first] = [17, 18].map(|id| FieldId(Uuid::from_u128(id)));
-    let relation = Relation {
-        sort: vec![
-            Sort { field: STATUS, descending: false, blanks_first: false },
-            Sort { field: EFFORT, descending: false, blanks_first: true },
-        ],
-        ..Link::Forward(RELATED).into()
-    };
+    let relation =
+        Relation { sort: vec![Sort { field: STATUS, descending: false, blanks_first: false }, Sort { field: EFFORT, descending: false, blanks_first: true }], ..Link::Forward(RELATED).into() };
     let lead = Formula { expression: "=INDEX(Summaries,1,1)".to_owned(), bindings: [("Summaries".to_owned(), SUMMARY)].into() };
     workspace.revise(|snapshot| {
         snapshot.books[&INTAKE].sheets[&REQUESTS].fields.extend([

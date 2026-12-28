@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, renameSync, rmSync, statSync } from 'node:fs
 import { dirname } from 'node:path';
 import process from 'node:process';
 import { DatabaseSync } from 'node:sqlite';
-import { systemError } from '@rasm/process/system-error';
+import { systemError } from '@rasm/errors/system-error';
 import { Array, ByteSize, Clock, Console, Duration, Effect, Exit, Formatter, Logger, MutableRef, Option, type PlatformError, Schema, SchemaTransformation, Scope } from 'effect';
 import { LogFile } from '#/logs/file';
 

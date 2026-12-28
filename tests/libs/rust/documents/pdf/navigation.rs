@@ -2,12 +2,12 @@ use core::assert_matches;
 use core::panic::Location;
 
 use kurbo::{Rect, Size};
-use pdf_oxide::extractors::{PageLabelRange, PageLabelStyle};
 use pdf_oxide::Destination;
+use pdf_oxide::extractors::{PageLabelRange, PageLabelStyle};
 use pdf_oxide::writer::{FitMode, OutlineDestination, OutlineItem, OutlineStyle};
 use rasm_pdf::authoring::{Options, author};
 use rasm_pdf::navigation::{Navigation, label, read};
-use rasm_pdf::{Document, PdfError, Refusal, Subject};
+use rasm_pdf::{PdfError, Refusal, Subject};
 use rstest::rstest;
 
 use crate::errors::Failure;
@@ -42,10 +42,7 @@ fn label_returns_none_for_empty_ranges_and_falls_back_before_first_range() {
 fn unicode_page_label_and_bookmark_share_a_pdf_text_string_key() -> Result<(), Failure> {
     let page = simple_page(Size::new(100.0, 100.0), vec![])?;
     let name = "図-1";
-    let navigation = Navigation {
-        labels: vec![PageLabelRange::new(0).with_prefix("図-")],
-        outline: vec![OutlineItem::with_destination("Drawing", OutlineDestination::Named(name.to_owned()))],
-    };
+    let navigation = Navigation { labels: vec![PageLabelRange::new(0).with_prefix("図-")], outline: vec![OutlineItem::with_destination("Drawing", OutlineDestination::Named(name.to_owned()))] };
     let document = author([&page], &Options { navigation, ..base_options()?.clone() })?;
     let structure = document.structure()?;
     let catalog = structure.catalog()?;
@@ -55,20 +52,20 @@ fn unicode_page_label_and_bookmark_share_a_pdf_text_string_key() -> Result<(), F
     let destination = outline.get_deref(b"Dest", structure)?;
     assert_eq!(lopdf::decode_text_string(destination)?, name);
     assert_eq!(destination.as_str()?, key.as_str()?);
-    assert_eq!(target.as_array()?.first().and_then(|page| page.as_reference().ok()), structure.page_iter().next());
+    let sheet = target.as_array()?.first().ok_or(Location::caller())?.as_reference()?;
+    assert_eq!(Some(sheet), structure.page_iter().next());
     Ok(())
 }
 
 #[test]
 fn navigation_reports_a_cycle_in_the_page_labels_tree() -> Result<(), Failure> {
     let original = raw_pdf([b""])?;
-    let mut structure = original.structure()?.clone();
-    let tree = structure.try_new_object_id()?;
-    structure.set_object(tree, lopdf::dictionary! { "Kids" => vec![lopdf::Object::Reference(tree)] });
-    structure.catalog_mut()?.set(b"PageLabels", tree);
-    let mut bytes = Vec::new();
-    structure.save_to(&mut bytes)?;
-    let document = Document::new(bytes, None)?;
+    let (document, tree) = original.rewrite(|structure| {
+        let tree = structure.try_new_object_id()?;
+        structure.set_object(tree, lopdf::dictionary! { "Kids" => vec![lopdf::Object::Reference(tree)] });
+        structure.catalog_mut()?.set(b"PageLabels", tree);
+        Ok(tree)
+    })?;
     assert_matches!(read(&document), Err(PdfError::Structure(lopdf::Error::ReferenceCycle(id))) if id == tree);
     Ok(())
 }
@@ -78,12 +75,11 @@ fn navigation_round_trips_outline_hierarchy_and_labels_and_enforces_refusals() -
     let pages = [[0.1, 0.2, 0.3], [0.3, 0.2, 0.1], [0.2, 0.3, 0.1]].try_map(|rgb| simple_page(Size::new(100.0, 100.0), vec![filled_layer("L".into(), [(Rect::new(10.0, 10.0, 40.0, 40.0), rgb)])?]))?;
     let labels =
         vec![PageLabelRange::new(0).with_style(PageLabelStyle::RomanLower).with_start_value(1), PageLabelRange::new(1).with_style(PageLabelStyle::Decimal).with_prefix("S-").with_start_value(1)];
-    let mut cover = OutlineItem::with_destination("Cover", OutlineDestination::PageFit { page: 0, fit: FitMode::FitH(Some(40.0)) })
-        .with_open(false)
-        .with_style(OutlineStyle::new().bold().color(0.0, 0.5, 1.0));
-    cover.add_child(OutlineItem::with_destination("Sheet One", OutlineDestination::Named("S-1".to_owned())));
-    cover.add_child(OutlineItem::new("Sheet Two", 2));
-    let outline = vec![cover];
+    let mut bookmark =
+        OutlineItem::with_destination("Cover", OutlineDestination::PageFit { page: 0, fit: FitMode::FitH(Some(40.0)) }).with_open(false).with_style(OutlineStyle::new().bold().color(0.0, 0.5, 1.0));
+    bookmark.add_child(OutlineItem::with_destination("Sheet One", OutlineDestination::Named("S-1".to_owned())));
+    bookmark.add_child(OutlineItem::new("Sheet Two", 2));
+    let outline = vec![bookmark];
     let doc = author(&pages, &Options { navigation: Navigation { outline, labels }, ..base_options()?.clone() })?;
 
     let read_back = read(&doc)?;

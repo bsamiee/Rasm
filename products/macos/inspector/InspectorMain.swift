@@ -3,6 +3,4 @@ import SwiftUI
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-@main struct InspectorMain: App {
-    var body: some Scene { InspectorWindow() }
-}
+@main struct InspectorMain: App { var body: some Scene { InspectorWindow() } }

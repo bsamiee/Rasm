@@ -1,33 +1,42 @@
 import { linearToSrgb, srgbToLinear } from '@typegpu/color';
 import { Record } from 'effect';
 import { d, std, tgpu } from 'typegpu';
-import { Stage } from '#/shaders/stage.gpu';
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
-const texture = { texture: d.texture2d(d.f32) };
+const texture = d.texture2d(d.f32);
 
-const layout = tgpu.bindGroupLayout({ frameValues: { uniform: Stage.uniforms({ extent: [1, 1], box: [1, 1], bleed: 0, time: 0, delta: 0, step: 0, count: 0, presses: 0 }) }, linear: { sampler: 'filtering' }, rampRows: texture, recordRows: texture, pressRows: texture });
+const layout = tgpu.bindGroupLayout({ frameValues: { uniform: d.struct({ extent: d.vec2f, box: d.vec2f, bleed: d.f32, time: d.f32, delta: d.f32, step: d.f32, count: d.f32, presses: d.f32 }) }, linear: { sampler: 'filtering' }, rampRows: { texture }, recordRows: { texture }, pressRows: { texture } });
 
 const position = tgpu.privateVar(d.vec2f);
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const frame = <const Name extends string>(name: Name) => {
-    const textureLayout = tgpu.bindGroupLayout(Record.singleton(name, texture));
-    return tgpu.accessor(d.texture2d(d.f32), () => textureLayout.$[name]);
+    const textureLayout = tgpu.bindGroupLayout(Record.singleton(name, { texture }));
+    return tgpu.accessor(texture, () => textureLayout.$[name]);
 };
 
 const frameSampler = <const Name extends string>(name: Name) => {
     const image = frame(name);
     return {
-        sampleLevel: (uv: d.v2f, level: number) => {
+        sampleLevel: (uv: d.v2f, level = 0) => {
             'use gpu';
             return std.textureSampleLevel(image.$, layout.$.linear, uv, d.f32(level));
+        },
+        sumNeighbors: (uv: d.v2f, level = 0) => {
+            'use gpu';
+            return std
+                .textureSampleLevel(image.$, layout.$.linear, uv, d.f32(level), d.vec2i(1, 0))
+                .add(std.textureSampleLevel(image.$, layout.$.linear, uv, d.f32(level), d.vec2i(-1, 0)))
+                .add(std.textureSampleLevel(image.$, layout.$.linear, uv, d.f32(level), d.vec2i(0, 1)))
+                .add(std.textureSampleLevel(image.$, layout.$.linear, uv, d.f32(level), d.vec2i(0, -1)));
         },
         size: () => {
             'use gpu';
             return d.vec2f(std.textureDimensions(image.$));
         },
-        sampleBicubic: (uv: d.v2f, level: number) => {
+        sampleBicubic: (uv: d.v2f, level = 0) => {
             'use gpu';
             const size = d.vec2f(std.textureDimensions(image.$, d.i32(level)));
             const seat = uv.mul(size).sub(0.5);
@@ -61,7 +70,7 @@ const picture = <const Name extends string>(name: Name) => {
     const placeName = `${name}Place` as const;
     const placeLayout = tgpu.bindGroupLayout(Record.singleton(placeName, { uniform: d.vec4f }));
     const place = tgpu.accessor(d.vec4f, () => placeLayout.$[placeName]);
-    return (uv: d.v2f, level: number) => {
+    return (uv: d.v2f, level = d.f32(0)) => {
         'use gpu';
         const seat = place.$;
         const offset = uv.sub(seat.xy).div(seat.zw);
@@ -104,7 +113,7 @@ const ShaderInputs = {
         'use gpu';
         return layout.$.frameValues.count;
     },
-    uv: (offset: d.v2f) => {
+    uv: (offset = d.vec2f()) => {
         'use gpu';
         return position.$.add(offset).div(layout.$.frameValues.extent);
     },
@@ -132,7 +141,7 @@ const ShaderInputs = {
         const angle = std.radians(degrees);
         return d.vec2f(p.x * std.cos(angle) + p.y * std.sin(angle), p.y * std.cos(angle) - p.x * std.sin(angle));
     },
-    rampColor: (stop: number, row: number) => {
+    rampColor: (stop: number, row = d.f32(0)) => {
         'use gpu';
         return std.textureSampleLevel(layout.$.rampRows, layout.$.linear, d.vec2f(std.saturate(stop), row), d.f32(0));
     },

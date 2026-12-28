@@ -79,7 +79,7 @@ public struct Server: Service {
 
 @MemberwiseInit(.fileprivate) private final class Session<Request: Decodable & Sendable, Failure: Error>: Sendable {
     private struct Call: Sendable {
-        let ending: Deferred<Data?, Never>
+        let ending: Deferred<Data?, any Error>
         var isStreaming = false
         var acknowledgement: Deferred<Void, Never>?
     }
@@ -102,7 +102,7 @@ public struct Server: Service {
 
     // --- [INPUT]
 
-    private func receive(_ message: Data) async -> (@Sendable () async -> Void)? {
+    private func receive(_ message: Data) async -> (@Sendable @isolated(any) () async -> Void)? {
         do throws(JSONRPCError) {
             switch try JSONRPCError.catching({ try decoder.decode(Incoming<Request>.self, from: message, configuration: wire.dialect) }) {
             case .interrupt(let target): interrupt(target)
@@ -111,11 +111,11 @@ public struct Server: Service {
                 try admit { held in held.notifications += 1 }
                 return { await self.receive(notification: request) }
             case .call(let id, let call):
-                let ending = Deferred<Data?, Never>()
+                let ending = Deferred<Data?, any Error>()
                 do throws(JSONRPCError) {
                     try admit(id) { held in held.calls[id] = Call(ending: ending) }
                     return { await self.answer(id, call, endingWith: ending) }
-                } catch where error.is(\.atCapacity) { await peer.send(refused(id, by: error)) }
+                } catch where error.is(\.atCapacity) { await peer.send(peer.refused(id, by: error, over: wire)?.message) }
             case .ignored: ()
             }
         } catch {
@@ -123,7 +123,7 @@ public struct Server: Service {
             switch (error, wire.dialect.failures) {
             case (.decoding, .errorObjects):
                 let isJSON = (try? decoder.decode(JSONValue.self, from: message)) != nil
-                await peer.send(refused(.null, by: JSONRPCError.refused(.init(code: isJSON ? .invalidRequest : .parseError, message: error.localizedDescription))))
+                await peer.send(peer.refused(.null, by: JSONRPCError.refused(.init(code: isJSON ? .invalidRequest : .parseError, message: error.localizedDescription)), over: wire)?.message)
             default: ()
             }
         }
@@ -142,7 +142,7 @@ public struct Server: Service {
 
     private func interrupt(_ id: JSONValue) {
         let interrupted = state.withLock { held in held.calls[id] }
-        interrupted?.ending.resolve(interrupted?.isStreaming == true ? nil : refused(id, by: CancellationError()))
+        interrupted?.ending.resolve(with: interrupted?.isStreaming == true ? .success(nil) : .failure(CancellationError()))
     }
 
     private func endStreams() {
@@ -163,8 +163,7 @@ public struct Server: Service {
         } catch where !Task.isCancelled { onDrop(JSONRPCError(error)) } catch {}
     }
 
-    private func answer(_ id: JSONValue, _ call: Incoming<Request>.Call, endingWith ending: Deferred<Data?, Never>) async {
-        let answer = await Task.race({ await self.respond(id, call, ending: ending) }, against: ending.outcome)
+    private func answer(_ id: JSONValue, _ call: Incoming<Request>.Call, endingWith ending: Deferred<Data?, any Error>) async {
         let release = { @Sendable in
             self.state.withLock { held in
                 switch held.calls[id]?.ending === ending {
@@ -173,24 +172,21 @@ public struct Server: Service {
                 }
             }
         }
-        defer { release() }
-        await peer.send(answer, whenTaken: release)
-    }
-
-    private func respond(_ id: JSONValue, _ call: Incoming<Request>.Call, ending: Deferred<Data?, Never>) async -> Data? {
-        do throws(any Error) {
-            let response = try await call.recorded(under: id, in: wire.dialect, perform).get()
-            switch (response.body, wire.dialect.acknowledge) {
-            case (.value(let value), _): return try wire.result(id, value)
-            case (.chunks(let chunks), nil): return try await whole(chunks, for: id)
-            case (.chunks(let chunks), _?):
-                let isOpen = state.withLock { held in
-                    held.calls[id]?.isStreaming = true
-                    return !held.inputEnded
+        await call.recorded(under: id) {
+            await peer.answer(id, over: wire, until: ending, release: release) { [self] in
+                let response = try await perform(try call.request.get())
+                switch (response.body, wire.dialect.acknowledge) {
+                case (.value(let value), _): return try wire.result(id, value)
+                case (.chunks(let chunks), nil): return try await whole(chunks, for: id)
+                case (.chunks(let chunks), _?):
+                    let isOpen = state.withLock { held in
+                        held.calls[id]?.isStreaming = true
+                        return !held.inputEnded
+                    }
+                    return try await isOpen ? stream(chunks, for: id, ending: ending) : nil
                 }
-                return try await isOpen ? stream(chunks, for: id, ending: ending) : nil
             }
-        } catch { return refused(id, by: error) }
+        }
     }
 
     private func whole(_ chunks: some AsyncSequence<Server.Response.Values, any Error> & Sendable, for id: JSONValue) async throws(any Error) -> Data {
@@ -208,7 +204,7 @@ public struct Server: Service {
         return try wire.result(id, Server.Response.Values(values: values))
     }
 
-    private func stream(_ chunks: some AsyncSequence<Server.Response.Values, any Error> & Sendable, for id: JSONValue, ending: Deferred<Data?, Never>) async throws(any Error) -> Data {
+    private func stream(_ chunks: some AsyncSequence<Server.Response.Values, any Error> & Sendable, for id: JSONValue, ending: Deferred<Data?, any Error>) async throws(any Error) -> Data {
         try await chunks.forEach { chunk throws(any Error) in
             let (message, acknowledgement) = (try wire.result(id, chunk, isChunk: true), Deferred<Void, Never>())
             await peer.send(message) {
@@ -222,14 +218,5 @@ public struct Server: Service {
             try await acknowledgement.value()
         }
         return try wire.result(id, JSONValue.null)
-    }
-
-    // --- [OUTPUT]
-
-    private func refused(_ id: JSONValue, by error: any Error) -> Data? {
-        do throws(JSONRPCError) { return try wire.refusal(id, by: error) } catch {
-            peer.finish(throwing: error)
-            return nil
-        }
     }
 }

@@ -45,7 +45,7 @@ struct AccessibilitySnapshot: Sendable {
 
     var incomplete: Set<ElementID> {
         let partial = elements.lazy.filter { element in
-            !element.referenceFailures.isEmpty || element.observations.contains(where: \.unresolved) || element.metadataFailures.contains { !$0.isAbsent || $0 == .missing || $0 == .null }
+            !element.referenceFailures.isEmpty || element.observations.contains(where: \.unresolved) || element.failures.contains { !$0.isAbsent || $0 == .missing || $0 == .null }
         }
         return Set(truncated).union(headers).union(page.map { [$0.collection] } ?? []).union(partial.map(\.id))
     }
@@ -93,16 +93,33 @@ struct AccessibilitySnapshot: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ElementSnapshot<ElementID> {
-    fileprivate var metadataFailures: [AccessibilityError] {
-        let failures = [metadata.actions?[case: \.failure], metadata.window?[case: \.failure], metadata.rowCount?[case: \.failure], metadata.settable?[case: \.failure]]
-        let descriptions = metadata.descriptions?.values.compactMap { $0[case: \.failure]?.cause } ?? []
-        return failures.compactMap { $0?.cause } + descriptions + metadata.counts.values.compactMap { $0[case: \.failure]?.cause }
+    fileprivate var failures: [AccessibilityError] {
+        let details = [metadata.actions?[case: \.failure], metadata.window?[case: \.failure], metadata.rowCount?[case: \.failure]]
+        let descriptions = metadata.descriptions?.values.compactMap { $0[case: \.failure] } ?? []
+        let write = metadata.writability.values.compactMap { $0[case: \.failure] }
+        let counts = metadata.counts.values.compactMap { $0[case: \.failure] }
+        let fields = observations.compactMap(\.error) + observations.compactMap(\.countError)
+        return [details.compactMap(\.self), descriptions, write, counts, fields].joined().map(\.cause)
     }
 
-    var invalidated: Bool { metadataFailures.contains { $0 == .notOpen || $0 == .noSuchProcess } || observations.contains { $0.observation == .refused(.invalidUIElement) } }
+    var invalidated: Bool { failures.contains { $0 == .notOpen || $0 == .noSuchProcess } || observations.contains { $0.observation == .refused(.invalidUIElement) } }
+
+    func hasCompleteReferences(in attribute: NSAccessibility.Attribute) -> Bool {
+        observations.firstIndex { $0.name == attribute }.map { index in referenceFailures[index] == nil && observations[index].hasCompleteReferences } ?? false
+    }
 }
 
 extension ElementSnapshot.Field where Reference == ElementID {
+    fileprivate var hasCompleteReferences: Bool {
+        switch (observation, offset) {
+        case (.refused(.noValue), 0), (.refused(.attributeUnsupported), 0): (count ?? 0) == 0 && error?.isAbsent != false && countError?.isAbsent != false
+        case _ where error != nil || countError != nil: false
+        case (.value(.list(let slots)), 0): (count ?? slots.count) == slots.count && Set(slots.lazy.compactMap(\.element)).count == slots.count
+        case (.value(.element), 0): name == .header && (count ?? 1) == 1
+        default: false
+        }
+    }
+
     fileprivate var unresolved: Bool {
         switch observation {
         case .refused(let status): !status.isAbsent || (count ?? 0) > offset
@@ -115,8 +132,7 @@ extension ElementSnapshot.Field where Reference == ElementID {
             case .parent: value.element == nil
             case .position: value.point?.isFinite != true
             case .size: value.size.map { $0.isFinite && $0.width >= 0 && $0.height >= 0 } != true
-            case .children, .rows, .columns, .visibleRows, .visibleColumns, .visibleChildren, .tabs:
-                offset != 0 || value.list.map { slots in (count ?? slots.count) != slots.count || Set(slots.lazy.compactMap(\.element)).count != slots.count } != false
+            case .children, .rows, .columns, .visibleRows, .visibleColumns, .visibleChildren, .tabs, .windows: !hasCompleteReferences
             default: false
             }
         }

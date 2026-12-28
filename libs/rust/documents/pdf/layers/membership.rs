@@ -3,10 +3,11 @@ use std::collections::HashMap;
 use hayro_syntax::object::dict::keys::{ALL_OFF, ALL_ON, ANY_OFF, ANY_ON, OCGS, OCMD, P, TYPE, VE};
 use itertools::Itertools as _;
 use lopdf::{Dictionary, Object, ObjectId};
+use pdf_oxide::optional_content::OcmdPolicy;
 use rasm_drawing::Visibility;
 
-use crate::objects::{entry, resolved};
 use crate::PdfError;
+use crate::objects::{entry, resolved};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -18,67 +19,71 @@ pub(super) struct Membership<'document, F> {
 }
 
 impl<'document, F: Fn(ObjectId) -> Option<Visibility>> Membership<'document, F> {
-    pub(super) fn new(document: &'document lopdf::Document, visibility: F, anchor: Option<ObjectId>) -> Self {
-        Self { document, visibility, anchor, expressions: HashMap::new() }
-    }
+    pub(super) fn new(document: &'document lopdf::Document, visibility: F, anchor: Option<ObjectId>) -> Self { Self { document, visibility, anchor, expressions: HashMap::new() } }
 
     pub(super) fn resolve(&mut self, dictionary: &Dictionary) -> Result<Option<Dictionary>, PdfError> {
-        let policy = dictionary.get(P).and_then(Object::as_name).is_ok_and(|policy| [ALL_OFF, ALL_ON, ANY_OFF, ANY_ON].contains(&policy));
-        let implied = !dictionary.has(TYPE) && (dictionary.has(VE) || (dictionary.has(OCGS) && policy));
-        match dictionary.has_type(OCMD) || implied {
-            true => self.scope(dictionary),
-            false => Ok(None),
-        }
+        let implied = !dictionary.has(TYPE) && (dictionary.has(VE) || dictionary.has(OCGS) && dictionary.has(P));
+        (dictionary.has_type(OCMD) || implied).then(|| self.scope(dictionary)).transpose().map(Option::flatten)
     }
 
     fn scope(&mut self, dictionary: &Dictionary) -> Result<Option<Dictionary>, PdfError> {
-        let visible = match dictionary.get(VE).ok() {
+        let visible = match dictionary.as_hashmap().get(VE) {
             Some(expression) => Some(self.expression(expression, 0)?),
             None => self.policy(dictionary)?,
         };
-        visible.map(|visible| {
-            let anchor = match visible {
-                true => Ok(None),
-                false => self.anchor.map(Some).ok_or_else(|| pdf_oxide::Error::InvalidOperation("visibility expression has no optional content group".to_owned())),
-            }?;
-            let mut normalized = dictionary.clone();
-            normalized.remove(VE);
-            normalized.set(TYPE, Object::Name(OCMD.to_vec()));
-            match anchor {
-                None => {
-                    normalized.remove(OCGS);
-                    normalized.remove(P);
+        visible
+            .map(|visible| {
+                let anchor = (!visible).then(|| self.anchor.ok_or_else(|| pdf_oxide::Error::InvalidOperation("visibility expression has no optional content group".to_owned()))).transpose()?;
+                let mut normalized = dictionary.clone();
+                normalized.remove(VE);
+                normalized.set(TYPE, Object::Name(OCMD.to_vec()));
+                match anchor {
+                    None => {
+                        normalized.remove(OCGS);
+                        normalized.remove(P);
+                    }
+                    Some(anchor) => {
+                        let policy = match (self.visibility)(anchor) {
+                            Some(Visibility::Hidden) => ALL_ON,
+                            Some(Visibility::Visible) | None => ALL_OFF,
+                        };
+                        normalized.set(P, Object::Name(policy.to_vec()));
+                        normalized.set(OCGS, anchor);
+                    }
                 }
-                Some(anchor) => {
-                    let policy = match (self.visibility)(anchor) {
-                        Some(Visibility::Hidden) => ALL_ON,
-                        Some(Visibility::Visible) | None => ALL_OFF,
-                    };
-                    normalized.set(P, Object::Name(policy.to_vec()));
-                    normalized.set(OCGS, anchor);
-                }
-            }
-            Ok(normalized)
-        }).transpose()
+                Ok(normalized)
+            })
+            .transpose()
     }
 
     fn policy(&self, dictionary: &Dictionary) -> Result<Option<bool>, PdfError> {
-        let declared = dictionary.get(OCGS).ok();
-        let ids = declared.map(|object| match resolved(self.document, object)? {
-            Object::Array(groups) => groups.iter().map(Object::as_reference).collect::<Result<Vec<_>, _>>(),
-            Object::Dictionary(_) => object.as_reference().map(|id| vec![id]),
-            Object::Null => Ok(Vec::new()),
-            _ => Err(lopdf::Error::ObjectIdMismatch),
-        }).transpose()?.unwrap_or_default();
+        let declared = dictionary.as_hashmap().get(OCGS);
+        let ids = declared
+            .map(|object| match resolved(self.document, object)? {
+                Object::Array(groups) => groups.iter().map(Object::as_reference).collect::<Result<Vec<_>, _>>(),
+                Object::Dictionary(_) => object.as_reference().map(|id| vec![id]),
+                Object::Null => Ok(Vec::new()),
+                _ => Err(lopdf::Error::ObjectIdMismatch),
+            })
+            .transpose()?
+            .unwrap_or_default();
         let active = ids.iter().filter_map(|&id| (self.visibility)(id)).collect::<Vec<_>>();
         let shown = |visibility| active.contains(&visibility);
-        let policy = entry(self.document, dictionary, P)?.map(Object::as_name).transpose()?;
-        Ok((active.len() < ids.len() || !dictionary.has_type(OCMD)).then(|| match policy {
-            _ if active.is_empty() => true,
-            Some(ALL_OFF) => !shown(Visibility::Visible),
-            Some(ALL_ON) => !shown(Visibility::Hidden),
-            Some(ANY_OFF) => shown(Visibility::Hidden),
-            _ => shown(Visibility::Visible),
+        let policy = match entry(self.document, dictionary, P)?.map(Object::as_name).transpose()? {
+            Some(ALL_OFF) => Ok(OcmdPolicy::AllOff),
+            Some(ALL_ON) => Ok(OcmdPolicy::AllOn),
+            Some(ANY_OFF) => Ok(OcmdPolicy::AnyOff),
+            Some(ANY_ON) | None => Ok(OcmdPolicy::AnyOn),
+            Some(_) => Err(pdf_oxide::Error::InvalidOperation("unknown optional content membership policy".into())),
+        }?;
+        Ok((active.len() < ids.len() || !dictionary.has_type(OCMD)).then(|| {
+            active.is_empty()
+                || match policy {
+                    OcmdPolicy::AllOff => !shown(Visibility::Visible),
+                    OcmdPolicy::AllOn => !shown(Visibility::Hidden),
+                    OcmdPolicy::AnyOff => shown(Visibility::Hidden),
+                    OcmdPolicy::AnyOn => shown(Visibility::Visible),
+                }
         }))
     }
 
@@ -91,7 +96,7 @@ impl<'document, F: Fn(ObjectId) -> Option<Visibility>> Membership<'document, F> 
                     let resolved = self.document.get_object(*id)?;
                     let state = match resolved {
                         Object::Dictionary(_) => (self.visibility)(*id) != Some(Visibility::Hidden),
-                        expression => self.expression(expression, depth + 1)?,
+                        nested => self.expression(nested, depth + 1)?,
                     };
                     self.expressions.insert(*id, state);
                     Ok(state)

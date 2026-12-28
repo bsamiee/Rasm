@@ -21,25 +21,29 @@ private let launches: [(prohibited: Bool, running: Bool, creating: Bool, configu
 
 struct InstallationLaunchTests {
     @Test func countsAnApplicationThatIsStillStartingAsRunning() throws {
-        let running = try Installation.applications(listed: ["Other"], starting: { ["Other", "Starting"] }, matching: { name in name == "Starting" })
+        let resolve = { (name: String) in name == "Running" ? name : nil }
+        let running = try Installation.applications(listed: ["Other", "Ended"], starting: { ["Starting"] }, resolving: resolve)
         expectNoDifference(running, ["Starting"])
+        let listed = try Installation.applications(listed: ["Ended", "Running"], starting: { () throws(ApplicationError) in throw .refused }, resolving: resolve)
+        expectNoDifference(listed, ["Running"])
     }
 
     @Test func leavesALaunchBeforeItAnswers() async throws {
-        let (asked, asking) = AsyncStream<@Sendable (Int?, (any Error)?) -> Void>.makeStream()
+        let callback = Mutex<(@Sendable (Int?, (any Error)?) -> Void)?>(nil)
         let left = Mutex(false)
         let executor = ManualExecutor()
         let launch = Task(executorPreference: executor) {
             defer { left.withLock { left in left = true } }
-            return try await Installation.opened { answer in asking.yield(answer) }
+            return try await Installation.opened { answer in callback.withLock { $0 = answer } }
         }
         executor.runUntilIdle()
         launch.cancel()
         executor.runUntilIdle()
         let leftFirst = left.withLock(\.self)
-        let answer = try #require(await asked.first { _ in true })
-        answer(1, nil)
+        let submitted = callback.withLock(\.self)
         executor.release()
+        let answer = try #require(submitted)
+        answer(1, nil)
         let refusal = await #expect(throws: ApplicationError.self) { try await launch.value }
         #expect(leftFirst && refusal == .cancelled)
     }

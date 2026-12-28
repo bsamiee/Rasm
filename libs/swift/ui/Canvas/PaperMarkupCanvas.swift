@@ -385,9 +385,9 @@ extension PKDrawing {
         let strokes = zip(elements.ids, elements.strokes).compactMap { element, stroke -> PKStroke? in
             switch element {
             case .stroke(let id):
-                var restored = stroke
-                restored.id = id
-                return restored
+                return PKStroke(
+                    ink: stroke.ink, path: stroke.path, transform: stroke.transform, mask: stroke.mask, randomSeed: stroke.randomSeed, id: id, renderGroupID: stroke.renderGroupID,
+                    renderState: stroke.renderState)
             default: return nil
             }
         }

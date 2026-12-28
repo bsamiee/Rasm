@@ -56,7 +56,7 @@ describe(Ffi, () => {
                 const size = pending.next().value ?? 0;
                 return area === null ? size : area.write('abcdef'.slice(0, size));
             });
-            const rows = yield* Ffi.readRows(2, (area) => Effect.sync(() => readTable(area)));
+            const rows = yield* Ffi.readRows(2, (area) => Effect.sync(() => readTable(area)), CALL);
             assert.deepStrictEqual({ content: rows.toString(), reads: readTable.mock.calls.length }, { content, reads });
         }),
     );

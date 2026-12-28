@@ -10,7 +10,8 @@ import { Array, Effect, Schema } from 'effect';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const INTER = FontLoader.use((loader) => loader.open(readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')))));
+const INTER_BYTES = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
+const INTER = FontLoader.use(({ open }) => open(INTER_BYTES));
 const PROSE = 'Typography is the art and technique of arranging type to make written language legible, readable, and appealing when displayed.';
 
 const makeParagraph = (text: string, face: FontFace, options: Omit<Parameters<typeof Paragraph.of>[1], 'families'> = {}) => Paragraph.of(text, { families: [[face]], character: { size: 16, language: 'en' }, ...options });

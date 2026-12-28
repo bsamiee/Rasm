@@ -25,18 +25,6 @@ extension ElementSnapshot<ElementID> {
     var menuBars: OrderedDictionary<ID, NSAccessibility.Attribute> {
         OrderedDictionary([NSAccessibility.Attribute.menuBar, .extrasMenuBar].compactMap { attribute in values[attribute]?.element.map { bar in (bar, attribute) } }) { first, _ in first }
     }
-
-    fileprivate func hasCompleteReferences(in attribute: NSAccessibility.Attribute) -> Bool {
-        observations.firstIndex { $0.name == attribute }.map { index in
-            let field = observations[index]
-            return switch (field.observation, referenceFailures[index], field.offset) {
-            case (.value(.list(let slots)), nil, 0): (field.count ?? slots.count) == slots.count && slots.allSatisfy { $0.element != nil }
-            case (.value(.element), nil, 0): attribute == .header
-            case (.refused(.noValue), nil, 0), (.refused(.attributeUnsupported), nil, 0): true
-            default: false
-            }
-        } ?? false
-    }
 }
 
 extension ElementSnapshotRequest {
@@ -243,7 +231,8 @@ extension ApplicationSession {
             let capacity = max(0, room - resolvable.count)
             let remote = zip(resolvable, batch).compactMap { item, result -> (id: ElementID, element: Element)? in
                 switch result {
-                case .success(let node) where capacity > 0 && node.role == .webAreaRole && reached(item.visit, node).reach == .window && item.element.hasRemoteAccessibilityProvider:
+                case .success(let node)
+                where capacity > 0 && node.role == .webAreaRole && node.canDisclose && reached(item.visit, node).reach == .window && item.element.hasRemoteAccessibilityProvider:
                     elementReferences.bindings[node.id].map { (node.id, $0) }
                 default: nil
                 }
@@ -285,6 +274,7 @@ extension ApplicationSession {
             let relationships: [NSAccessibility.Attribute]
             switch reach {
             case .window where visit.parent != nil && node.role == .menu: return .init()
+            case _ where node.hidesValue: (children, below, relationships) = ([], .leaf, [])
             case .application: (children, below, relationships) = ([], .application, [])
             case .leaf: (children, below, relationships) = ([], .leaf, [])
             case .window where node.role == .menuBar || node.role == .menuBarItem: (children, below, relationships) = (node.elementChildren, .menu, [.children])
@@ -464,6 +454,14 @@ extension ApplicationSession {
             await Result { () async throws(AccessibilityError) in try await check.element.value.isSettable() }
         }
         try requireOpen(at: read.sequence, since: asked)
+        let obscured = snapshot.elements.filter { $0.hidesValue && !snapshot.headers.contains($0.id) }
+        switch obscured.isEmpty {
+        case true: ()
+        case false:
+            let retained = elementReferences.controls.compactMap { ref, entry in accepted.contains(entry.container) ? nil : elementReferences.located[ref] }
+            let held = Set(retained)
+            _ = try restate(obscured.filter { held.contains($0.id) })
+        }
         let answers = try zip(secureChecks, secureReads).map { check, read throws(AutomationError) -> (Int, InstanceEvent.Answer)? in
             switch read {
             case .success(true): nil
@@ -708,6 +706,7 @@ extension ApplicationSession {
                 case .collection? where refs.contains(ref): tree.filter({ $0.ref == container }) { required.contains($0.ref) }
                 default: throw stale(ref)
                 }
+            _ = try restate(read.elements.filter(\.hidesValue))
             locate(page)
             return published(page, accepting: [container], showing: refs)
         case .text(let ref):

@@ -16,11 +16,7 @@ use crate::errors::Failure;
 
 fn sparse_xlsx() -> Result<Vec<u8>, Failure> {
     let mut book = Workbook::new();
-    book.add_worksheet()
-        .set_name("Ledger")?
-        .write(0, 0, "Warehouse")?
-        .write_formula(37, 2, Formula::new("=6*7").set_result("42"))?
-        .write(1_048_575, 16_383, true)?;
+    book.add_worksheet().set_name("Ledger")?.write(0, 0, "Warehouse")?.write_formula(37, 2, Formula::new("=6*7").set_result("42"))?.write(1_048_575, 16_383, true)?;
     Ok(book.save_to_buffer()?)
 }
 
@@ -29,15 +25,9 @@ fn sparse_xlsx() -> Result<Vec<u8>, Failure> {
 #[test]
 fn streams_cells_at_opposite_worksheet_corners_with_borrowed_text_and_cached_formulas() -> Result<(), Failure> {
     let mut book = open(sparse_xlsx()?, None)?;
-    let observed = cells(&mut book, "Ledger", None)?
-        .map(|cell| cell.map(|cell| (cell.get_position(), cell.get_value().clone())))
-        .collect::<Result<Vec<_>, _>>()?;
+    let observed = cells(&mut book, "Ledger", None)?.map(|cell| cell.map(|cell| (cell.get_position(), cell.get_value().clone()))).collect::<Result<Vec<_>, _>>()?;
 
-    assert_eq!(observed, [
-        ((0, 0), DataRef::SharedString("Warehouse")),
-        ((37, 2), DataRef::Float(42.0)),
-        ((1_048_575, 16_383), DataRef::Bool(true)),
-    ]);
+    assert_eq!(observed, [((0, 0), DataRef::SharedString("Warehouse")), ((37, 2), DataRef::Float(42.0)), ((1_048_575, 16_383), DataRef::Bool(true)),]);
     Ok(())
 }
 
@@ -89,13 +79,15 @@ fn streams_in_file_order_and_reports_a_decoder_failure_once_even_outside_the_pro
     let mut archive = ZipWriter::new_append(Cursor::new(sparse_xlsx()?))?;
     archive.hide_file(worksheet)?;
     archive.start_file(worksheet, SimpleFileOptions::default())?;
-    archive.write_all(br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+    archive.write_all(
+        br#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
         <sheetData>
             <row r="3"><c r="A3"><v>3</v></c></row>
             <row r="1"><c r="A1"><v>1</v></c></row>
             <row r="2"><c r="A2" t="n"><v>invalid</v></c></row>
         </sheetData>
-    </worksheet>"#)?;
+    </worksheet>"#,
+    )?;
 
     let mut book = open(archive.finish()?.into_inner(), None)?;
     let mut projected = cells(&mut book, "Ledger", Some(Dimensions::new((0, 0), (0, 0))))?;

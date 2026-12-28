@@ -7,7 +7,7 @@ const roman = new TextDecoder('macintosh').decode(Uint8Array.from({ length: 128 
 const code = (width: number) => Schema.String.check(
     Schema.makeFilter((text) => {
         const characters = Array.from(text);
-        return (text.length === 2 + 2 * width && /^0x[\da-fA-F]+$/v.test(text)) || (characters.length === width && characters.every((character) => character.charCodeAt(0) < 128 || roman.includes(character)));
+        return (text.length === 2 + 2 * width && /^0x[\dA-Fa-f]+$/v.test(text)) || (characters.length === width && characters.every((character) => character.charCodeAt(0) < 128 || roman.includes(character)));
     }, { expected: `${width} MacRoman characters or a ${2 * width}-digit hexadecimal code` }),
 );
 const descriptorType = code(4);

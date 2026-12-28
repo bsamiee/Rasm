@@ -1,6 +1,4 @@
-use core::convert::Infallible;
-use core::fmt;
-use core::iter;
+use core::{fmt, iter};
 use std::io::{self, Read, Write};
 
 use calamine::{Cell, CellType, Data, DataType, Dimensions, Range};
@@ -35,12 +33,10 @@ fn append(cells: &mut Vec<Cell<Data>>, (row, left): (u64, u64), record: &StringR
 }
 
 pub fn write(writer: &mut Writer<impl Write>, range: &Range<impl CellType + DataType>) -> Result<(), WorkbooksError> {
-    rows(writer, range.start().unwrap_or_default(), range.rows().map(Ok::<_, Infallible>)).map(drop).map_err(WorkbooksError::from)
+    rows(writer, range.start().unwrap_or_default(), range.rows().map(Ok::<_, !>)).map(drop).map_err(WorkbooksError::from)
 }
 
-pub fn rows<D: DataType, E>(
-    writer: &mut Writer<impl Write>, (top, left): (u32, u32), source: impl IntoIterator<Item = Result<impl AsRef<[D]>, E>>,
-) -> Result<Option<Dimensions>, RowError<E>> {
+pub fn rows<D, E>(writer: &mut Writer<impl Write>, (top, left): (u32, u32), source: impl IntoIterator<Item = Result<impl AsRef<[D]>, E>>) -> Result<Option<Dimensions>, RowError<E>> where D: DataType {
     let mut record = ByteRecord::new();
     let mut scratch = Vec::new();
     iter::zip(u64::from(top).., source).try_fold(None::<Dimensions>, |extent, (row, cells)| {

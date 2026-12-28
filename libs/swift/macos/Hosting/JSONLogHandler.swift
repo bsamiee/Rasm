@@ -1,4 +1,5 @@
 internal import Algorithms
+internal import Darwin
 internal import Encoding
 public import Files
 internal import Foundation
@@ -8,6 +9,7 @@ public import OTel
 internal import OTelSemanticConventions
 internal import Runtime
 internal import Subprocess
+internal import Synchronization
 internal import System
 public import os
 
@@ -47,9 +49,9 @@ private struct LogRecord: Encodable {
     let severityNumber: Int
     let body: String
     let scope: String
-    let traceID: Attribute?
-    let spanID: Attribute?
-    let traceFlags: Attribute?
+    let traceID: String?
+    let spanID: String?
+    let traceFlags: String?
     let attributes: [String: Attribute]?
     let resource: [String: Attribute]
 }
@@ -76,10 +78,11 @@ public struct JSONLogHandler: LogHandler {
         public var errorMaximumCauseDepth = 2
     }
 
-    public var metadata: Logging.Logger.Metadata = [:] { didSet { terminal?.metadata = metadata } }
+    public var metadata: Logging.Logger.Metadata = [:]
     public var metadataProvider: Logging.Logger.MetadataProvider?
+    var consoleLevel: Logging.Logger.Level?
     private var level: Logging.Logger.Level?
-    private var terminal: any LogHandler?
+    private let terminal: (any LogHandler)?
     private let scope: String
     private let file: RotatingFile?
     private let export: any LogHandler?
@@ -88,9 +91,18 @@ public struct JSONLogHandler: LogHandler {
     private let resource: [String: LogRecord.Attribute]
     private let trace: OTel.Configuration.LoggingMetadataProviderConfiguration
     private let configuration: Configuration
-    private let encoder = JSONEncoder(
+    private static let encoder = JSONEncoder(
         outputFormatting: .withoutEscapingSlashes, dateEncodingStrategy: .fractionalISO8601,
         nonConformingFloatEncodingStrategy: .convertToString(positiveInfinity: "Infinity", negativeInfinity: "-Infinity", nan: "NaN"))
+    private static let standardError = Mutex(
+        Result { () throws(Errno) in
+            let descriptor = FileDescriptor.standardError
+            switch try descriptor.stat().type {
+            case .fifo, .socket: _ = try fileCall(retryingInterrupts: true) { fcntl(descriptor.rawValue, F_SETNOSIGPIPE, 1) }
+            default: ()
+            }
+            return descriptor
+        })
 
     public init(
         label: String, to sinks: (file: RotatingFile?, export: any LogHandler?, terminal: any LogHandler?), filter: LogFilter, resource: Logging.Logger.Metadata = [:],
@@ -116,50 +128,56 @@ public struct JSONLogHandler: LogHandler {
     }
 
     public func log(event: LogEvent) {
-        func write(_ attributes: Logging.Logger.Metadata) {
-            let fields = attributes.sorted { first, second in first.key < second.key }.lazy.map { (text: " \($0.key)=\($0.value)", privacy: LogPrivacy.of($0.value)) }
-            let (visible, masked) = fields.partitioned { $0.privacy == .private }
-            unified.write(event.level.logType, event.message.description, visible.lazy.map(\.text).joined(), masked.lazy.map(\.text).joined())
-        }
-        let sinks: [(enabled: Bool, emit: (Logging.Logger.Metadata) -> Void)] = [
-            (unified.isEnabled(event.level.logType), write), ((level ?? filter.level(for: scope)) <= event.level, { record(event, attributes: $0, at: .now) })
-        ]
+        let system = unified.isEnabled(event.level.logType) ? unified : nil
+        let store = (level ?? filter.level(for: scope)) <= event.level ? record : nil
         lazy var attributes = [metadataProvider?.get() ?? [:], event.metadata ?? [:], event.attributes(configuration: configuration)].reduce(metadata) { merged, next in
             merged.merging(next) { _, last in last }
         }
-        sinks.lazy.filter(\.enabled).forEach { sink in sink.emit(attributes) }
+        func text(_ field: Logging.Logger.Metadata.Element) -> String { " \(field.key)=\(field.value)" }
+        lazy var fields = attributes.sorted { first, second in first.key < second.key }.partitioned { LogPrivacy.of($0.value) == .private }
+        system?.write(event.level.logType, event.message.description, fields.0.lazy.map(text).joined(), fields.1.lazy.map(text).joined())
+        store?(event, attributes, .now)
     }
 
     private func record(_ event: LogEvent, attributes: consuming Logging.Logger.Metadata, at now: Date) {
-        let record = LogRecord(
-            timestamp: now, severityText: event.level.severity.text, severityNumber: event.level.severity.number, body: event.message.description, scope: scope,
-            traceID: attributes.removeValue(forKey: trace.traceIDKey).map(LogRecord.Attribute.init), spanID: attributes.removeValue(forKey: trace.spanIDKey).map(LogRecord.Attribute.init),
-            traceFlags: attributes.removeValue(forKey: trace.traceFlagsKey).map(LogRecord.Attribute.init), attributes: attributes.isEmpty ? nil : attributes.mapValues(LogRecord.Attribute.init),
-            resource: resource)
+        let traceID = attributes.removeValue(forKey: trace.traceIDKey)
+        let spanID = attributes.removeValue(forKey: trace.spanIDKey)
+        let traceFlags = attributes.removeValue(forKey: trace.traceFlagsKey)
         func accepting(_ sink: (any LogHandler)?) -> (any LogHandler)? { sink.flatMap { sink in sink.logLevel <= event.level ? sink : nil } }
-        func exported() -> LogEvent {
+        func mask(_ value: Logging.Logger.MetadataValue) -> Logging.Logger.MetadataValue { LogPrivacy.of(value) == .public ? value : .string(configuration.redactionMarker) }
+        lazy var redacted = attributes.mapValues(mask)
+        lazy var forwarded: LogEvent = {
             var copy = event
             copy.error = nil
-            copy.metadata = attributes.mapValues { value in
-                switch LogPrivacy.of(value) {
-                case .public: value
-                case .private: .string(configuration.redactionMarker)
-                }
-            }
+            copy.metadata = redacted
             return copy
+        }()
+        accepting(export)?.log(event: forwarded)
+        func line(_ fields: Logging.Logger.Metadata, masked: Bool) throws(CodingError) -> Data {
+            func identifier(_ value: Logging.Logger.MetadataValue?) -> String? { value.flatMap { !masked || LogPrivacy.of($0) == .public ? $0.description : nil } }
+            let record = LogRecord(
+                timestamp: now, severityText: event.level.severity.text, severityNumber: event.level.severity.number, body: event.message.description, scope: scope, traceID: identifier(traceID),
+                spanID: identifier(spanID), traceFlags: identifier(traceFlags), attributes: fields.isEmpty ? nil : fields.mapValues(LogRecord.Attribute.init),
+                resource: masked ? resource.mapValues { LogRecord.Attribute(value: mask($0.value)) } : resource)
+            return try Self.encoder.encodeLine(record)
         }
-        accepting(terminal)?.log(event: event)
-        accepting(export)?.log(event: exported())
-        let reported = file?.failure != nil
-        do {
-            let line = try encoder.encodeLine(record)
-            switch file {
-            case let file?: try file.append(line, at: now)
-            case nil: try FileDescriptor.standardError.writeAll(line)
+        func writeStandardError(_ fields: Logging.Logger.Metadata) {
+            do {
+                let data = try line(fields, masked: true)
+                _ = try Self.standardError.withLock { stream in try stream.get().writeAll(data) }
+            } catch {
+                let system = unified.isEnabled(.error) ? unified : nil
+                system?.write(.error, "Standard error log write failed", " scope=\(scope)", " \(error)")
             }
+        }
+        do {
+            try file?.append(line(attributes, masked: false), at: now)
+            accepting(terminal)?.log(event: forwarded)
+            let console = file == nil || consoleLevel.map({ $0 <= event.level }) == true ? writeStandardError : nil
+            console?(redacted)
         } catch {
-            (reported ? nil : StreamLogHandler.standardError(label: scope))?.log(
-                event: LogEvent(level: .error, message: "Log record append failed", error: error, metadata: nil, source: event.source, file: event.file, function: event.function, line: event.line))
+            redacted["log.file.error"] = .array(error.loggedCauses().map { cause in .string("\(cause.identity.domain).\(cause.identity.name)") })
+            writeStandardError(redacted)
         }
     }
 }
@@ -208,12 +226,15 @@ extension LogEvent {
             ] : [:]
         return error.map { error in
             let logged = error.loggedCauses(maximumDepth: configuration.errorMaximumCauseDepth)
-            let causes = logged.dropFirst().map { cause in "Caused by \(cause.identity.domain) \(cause.identity.name): \(cause.message)" }
-            let stack = causes + (level >= configuration.backtraceMinimumLevel ? backtraceDescriptions() : [])
+            let identity = logged[0].identity
+            let causes = logged.dropFirst().map { cause in "Caused by \(cause.identity.domain) \(cause.identity.name)" }
+            let stack = level >= configuration.backtraceMinimumLevel ? backtraceDescriptions() : []
             let exception: [String: Logging.Logger.MetadataValue?] = [
+                OTelAttribute.error.type: .attributed("\(identity.domain).\(identity.name)", attributes: [LogPrivacy.public]),
                 OTelAttribute.exception.type: .attributed(String(reflecting: type(of: error)), attributes: [LogPrivacy.public]),
-                OTelAttribute.exception.message: .attributed(logged[0].message, attributes: [LogPrivacy.public]),
-                OTelAttribute.exception.stacktrace: stack.isEmpty ? nil : .attributed(stack.joined(separator: "\n"), attributes: [LogPrivacy.public])
+                OTelAttribute.exception.message: .string(logged.map(\.message).joined(separator: "\n")),
+                OTelAttribute.exception.stacktrace: causes.isEmpty ? nil : .attributed(causes.joined(separator: "\n"), attributes: [LogPrivacy.public]),
+                OTelAttribute.code.stacktrace: stack.isEmpty ? nil : .string(stack.joined(separator: "\n"))
             ]
             return location.merging(exception.compactMapValues(\.self)) { _, stated in stated }
         } ?? location

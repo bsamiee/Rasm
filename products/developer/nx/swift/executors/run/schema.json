@@ -6,8 +6,8 @@
         "commands": { "type": "array", "description": "Invocations as argument lists, run in order up to the first failure", "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
         "checks": { "type": "array", "description": "Invocations run in order after successful commands, collecting all failures", "default": [], "items": { "type": "array", "minItems": 1, "items": [{ "type": "string" }], "additionalItems": { "type": "string" } } },
         "timeLimit": { "type": "number", "description": "Seconds after which a check still running ends with the processes it started" },
-        "results": { "type": "array", "description": "Result bundle path of each check by index, replaced by each run", "items": { "type": "string" } },
-        "stage": { "type": "string", "minLength": 1, "description": "Folder Xcode leaves unwatched, on the volume of the results paths, where xcodebuild writes each result bundle before it moves to its results path, the folder of that path when absent" },
+        "results": { "type": "array", "description": "One output directory per check in order. Each run replaces the directory with its numbered Xcode result bundles", "items": { "type": "string", "minLength": 1 } },
+        "stage": { "type": "string", "minLength": 1, "description": "Unwatched folder where Xcode stages results. Defaults to the parent of each output directory" },
         "sdk": { "type": "string", "minLength": 1, "description": "Apple SDK name used to resolve the compiler sysroot and resource directory via xcrun for clang-tidy invocations" },
         "compilerLog": { "type": "string", "minLength": 1, "description": "Workspace-relative file holding the newest Swift compiler invocation of each source the commands of every task naming it compiled" },
         "refresh": {

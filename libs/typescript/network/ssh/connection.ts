@@ -8,10 +8,10 @@ import { fromReadable } from '@effect/platform-node/NodeStream';
 import { ATTR_NETWORK_TRANSPORT, ATTR_SERVER_ADDRESS } from '@opentelemetry/semantic-conventions';
 import type { SshReader } from '@peculiar/ssh';
 import { ProcessError } from '@rasm/process/errors';
-import { ProcessInheritance } from '@rasm/process/inheritance';
 import { runProcess } from '@rasm/process/run';
 import { Signal } from '@rasm/process/signal';
-import { Array, Cause, Context, Data, Deferred, type Duration, Effect, Exit, FileSystem, flow, Layer, Match, Option, PlatformError, Predicate, Record, Redacted, Ref, Result, Schema, Scope, Semaphore, Sink, Stream } from 'effect';
+import { traceEnvironment } from '@rasm/process/trace-environment';
+import { Array, Cause, Context, Data, Deferred, type Duration, Effect, Exit, FileSystem, flow, Layer, Match, Option, PlatformError, Predicate, Record, Redacted, Ref, Result, Schema, Scope, Semaphore, Sink, Stream, Struct } from 'effect';
 import { Host, NetAddress } from 'effect/net';
 import { ChildProcess, ChildProcessSpawner, CommandLine } from 'effect/process';
 import { Socket } from 'effect/socket';
@@ -30,6 +30,7 @@ const FORWARD = { remote: 2, dynamic: 3 } as const;
 const STREAMLOCAL = 0xff_ff_ff_fe;
 const MAX_REPLY_LENGTH = 256 * 1024;
 const ENDING_SIGNALS: ReadonlySet<ChildProcess.Signal> = new Set(['SIGHUP', 'SIGINT', 'SIGKILL', 'SIGQUIT', 'SIGTERM']);
+const traceVariables: ReadonlySet<string> = new Set(Struct.keys(traceEnvironment()));
 const dialects = {
     posix: { shellPrefix: 'sh -c ', flag: '-c', changeFolder: (folder: string) => `cd -- ${folder} || exit $?\n`, assign: (name: string, value: string) => `export ${name}=${value}\n`, start: 'exec ', end: '', pipe: { stdout: ' 2>/dev/null | ', stderr: ' 2>&1 >/dev/null | ', all: ' 2>&1 | ' } },
     powershell: {
@@ -201,7 +202,7 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
         const variables = stages === undefined ? [env] : stages.commands.map(({ options }) => ({ ...options.env, ...env }));
         const definedVariables = Record.filter(Record.fromEntries(variables.flatMap((variableSet) => Record.toEntries(variableSet))), Predicate.isNotUndefined);
         const requestedVariables = Record.filter(definedVariables, (value, name) => Redacted.isRedacted(value) || variables.every((variableSet) => variableSet[name] === value));
-        const formatLine = (granted: ReadonlySet<string>) => (ChildProcess.isCommand(target) ? Effect.fromResult(remoteLine(target, this.shell, env, granted.union(inherited))) : Effect.succeed(''));
+        const formatLine = (granted: ReadonlySet<string>) => (ChildProcess.isCommand(target) ? Effect.fromResult(remoteLine(target, this.shell, env, granted.union(traceVariables))) : Effect.succeed(''));
         yield* formatLine(new Set(Record.keys(requestedVariables)));
         yield* this.start;
         const channel = yield* this.#channel(
@@ -211,7 +212,7 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
                 const toUnreachable = <A>(effect: Effect.Effect<A, SshError>) => Effect.catchReason(effect, 'SshError', 'Disconnected', (_reason, error) => SshError.of({ _tag: 'Unreachable' }, this.name, error));
                 const answers = yield* toUnreachable(openedChannel.ask(Record.collect(requestedVariables, (name, value) => ['env', name, Predicate.isString(value) ? value : Redacted.value(value)] as const)));
                 const granted = new Set(Record.keys(requestedVariables).filter((_, index) => answers[index]));
-                const withheldVariable = Array.findFirst(Record.toEntries(definedVariables), ([name, value]) => !granted.has(name) && !inherited.has(name) && (!ChildProcess.isCommand(target) || this.#isKeptOffLine(value)));
+                const withheldVariable = Array.findFirst(Record.toEntries(definedVariables), ([name, value]) => !granted.has(name) && !traceVariables.has(name) && (!ChildProcess.isCommand(target) || this.#isKeptOffLine(value)));
                 yield* Option.isSome(withheldVariable) ? SshError.of({ _tag: 'Refused', detail: `env ${withheldVariable.value[0]}` }, this.name) : Effect.void;
                 yield* pty === undefined ? Effect.void : toUnreachable(this.#requireGrant(openedChannel, 'pty-req', 'pty-req', pty.term ?? 'xterm-256color', ...dimensions(pty), pty.modes ?? Uint8Array.of(0)));
                 const commandLine = yield* formatLine(granted);
@@ -400,7 +401,6 @@ class SshConnection extends Data.Class<{ readonly name: string; readonly control
 
 const encoder = new TextEncoder();
 const encodeSignal = Schema.encodeSync(Signal);
-const inherited: ReadonlySet<string> = new Set(ProcessInheritance.variables);
 const isSshError = Schema.is(SshError);
 const isProcessError = Schema.is(ProcessError);
 const streamOf = (output: ChildProcess.CommandOptions['stdout']) => (typeof output === 'object' && !Sink.isSink(output) ? output.stream : output);
@@ -446,8 +446,6 @@ const remoteLine = (target: ChildProcess.Command, login: Dialect, overrides: Non
         Result.mapBoth({ onFailure: (error) => (error._tag === 'PlatformError' ? error : refuse(error.message, error)), onSuccess: ({ lines, separators }) => `${Array.zipWith(lines, [...separators, ''], (line, pipe) => `${line}${pipe}`).join('')}${dialects[login].end}` }),
     );
 };
-
-// --- [RELAYING]
 
 const relay = Effect.fnUntraced(
     function* <E, R>(inbound: Socket.Socket, connect: Effect.Effect<Socket.Socket, E, R>) {

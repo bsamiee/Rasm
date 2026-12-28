@@ -41,9 +41,7 @@ const FIRST_LOAN: RecordId = RecordId(Uuid::from_u128(21));
 
 fn text(value: &str) -> LiteralValue { Text(value.to_owned()) }
 
-fn sums_days() -> Formula {
-    Formula { expression: "=SUM(Durations)".into(), bindings: [("Durations".to_owned(), DAYS)].into() }
-}
+fn sums_days() -> Formula { Formula { expression: "=SUM(Durations)".into(), bindings: [("Durations".to_owned(), DAYS)].into() } }
 
 fn catalog() -> Result<Workspace, ModelError> {
     let open_loans = Relation {
@@ -51,25 +49,19 @@ fn catalog() -> Result<Workspace, ModelError> {
         via: vec![Link::Reverse(RACK), Link::Match { from: BARCODE, to: SCAN }],
         filter: Filter::Compare { field: RETURNED, comparison: Comparison::Equal, value: Boolean(false) },
     };
-    let borrowers = Relation {
-        sort: Vec::new(),
-        via: [open_loans.via.as_slice(), &[Link::Forward(BORROWER)]].concat(),
-        filter: Filter::default(),
-    };
+    let borrowers = Relation { sort: Vec::new(), via: [open_loans.via.as_slice(), &[Link::Forward(BORROWER)]].concat(), filter: Filter::default() };
     let racks = Sheet::new("Storage racks", [
         (CHECKED_OUT, Field::new("Open loans", FieldKind::Count(open_loans.clone()))),
         (LOAN_DAYS, Field::new("Days on loan", FieldKind::Rollup { relation: open_loans, formula: sums_days() })),
         (BORROWERS, Field::new("Member names", FieldKind::Lookup { relation: borrowers, field: NAME })),
     ]);
-    let kits = Sheet::new("Equipment kits", [
-        (RACK, Field::new("Storage rack", FieldKind::Link { sheet: RACKS, many: false })),
-        (BARCODE, Field { unique: true, ..Field::new("Barcode", FieldKind::Text) }),
-    ]);
+    let kits =
+        Sheet::new("Equipment kits", [(RACK, Field::new("Storage rack", FieldKind::Link { sheet: RACKS, many: false })), (BARCODE, Field { unique: true, ..Field::new("Barcode", FieldKind::Text) })]);
     let loans = Sheet::new("Loan ledger", [
         (SCAN, Field::new("Scanned code", FieldKind::Text)),
         (RETURNED, Field { default: Some(Boolean(false)), ..Field::new("Returned", FieldKind::Boolean) }),
         (DAYS, Field::new("Requested days", FieldKind::Integer)),
-        (PURPOSE, Field::new("Purpose", FieldKind::Select(["Studio".to_owned(), "Field".to_owned()].into()))),
+        (PURPOSE, Field::new("Purpose", FieldKind::Select(["Studio", "Field"].map(|key| (key.to_owned(), key.to_owned())).into()))),
         (BORROWER, Field::new("Member", FieldKind::Link { sheet: MEMBERS, many: false })),
     ]);
     let mut workspace = Workspace::new([
@@ -113,7 +105,10 @@ fn matched_loan_batches_update_rack_rollups_and_keep_group_drill_down_by_id() ->
     workspace.edit(|draft| {
         draft.set(FIRST_LOAN, RETURNED, Boolean(false))?;
         requests.clone().try_for_each(|days| {
-            let purpose = match days % 3 { 0 => "Field", _ => "Studio" };
+            let purpose = match days % 3 {
+                0 => "Field",
+                _ => "Studio",
+            };
             draft.insert(LOANS, loan(days), [(SCAN, text("CAM-22")), (PURPOSE, text(purpose)), (DAYS, Int(days.into()))])?;
             draft.link(loan(days), BORROWER, MEMBER)
         })
@@ -137,12 +132,7 @@ fn matched_loan_batches_update_rack_rollups_and_keep_group_drill_down_by_id() ->
     assert_eq!(workspace.value(WEST, LOAN_DAYS)?.as_serial_number(), Some(f64::from(total)));
 
     let FieldKind::Count(open_loans) = &workspace.field(RACKS, CHECKED_OUT)?.kind else { return Err(Location::caller().into()) };
-    let view = View {
-        fields: Some(vec![PURPOSE, DAYS]),
-        sort: vec![Sort { field: DAYS, descending: true, blanks_first: false }],
-        group: vec![GroupBy::Value(PURPOSE)],
-        ..View::default()
-    };
+    let view = View { fields: Some(vec![PURPOSE, DAYS]), sort: vec![Sort { field: DAYS, descending: true, blanks_first: false }], group: vec![GroupBy::Value(PURPOSE)], ..View::default() };
     assert_eq!(workspace.rows(LOANS)?.next(), Some(loan(*requests.end())));
     let grouped = view.select_related(&workspace, WEST, open_loans)?;
     let field = text("Field");

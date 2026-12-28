@@ -5,6 +5,7 @@
 #include <CoreFoundation/CFBase.h>
 #include <CoreFoundation/CFCGTypes.h>
 #include <CoreFoundation/CFDictionary.h>
+#include <CoreFoundation/CFString.h>
 #include <CoreFoundation/CFUUID.h>
 #include <CoreGraphics/CGError.h>
 #include <CoreGraphics/CGEventTypes.h>
@@ -224,6 +225,7 @@ SPI_WEAK_SYMBOL(bool, sls_space_iterator_advance, SLSSpaceIteratorAdvance, sls_s
 SPI_WEAK_SYMBOL(uint64_t, sls_space_iterator_get_space_id, SLSSpaceIteratorGetSpaceID, sls_space_iterator_ref iterator);
 SPI_WEAK_SYMBOL(uint32_t, sls_space_iterator_get_type, SLSSpaceIteratorGetType, sls_space_iterator_ref iterator);
 SPI_WEAK_SYMBOL(uint64_t, sls_space_iterator_get_attributes, SLSSpaceIteratorGetAttributes, sls_space_iterator_ref iterator);
+SPI_WEAK_VALUE(CFStringRef _Nullable, skylight_main_display_identifier, kCGSPackagesMainDisplayIdentifier, nullptr)
 SPI_WEAK_SYMBOL(uint64_t, sls_managed_display_get_current_space, SLSManagedDisplayGetCurrentSpace, int32_t connection, CFStringRef display_identifier);
 SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFArrayRef _Nullable, sls_copy_managed_display_spaces, SLSCopyManagedDisplaySpaces, int32_t connection);
 SPI_WEAK_SYMBOL(bool, sls_managed_display_is_animating, SLSManagedDisplayIsAnimating, int32_t connection, CFStringRef display_identifier);
@@ -261,8 +263,8 @@ SPI_WEAK_SYMBOL(CF_RETURNS_RETAINED CFStringRef _Nullable, sls_copy_managed_disp
     skylight_space_backend backend);
 [[gnu::nothrow]] CGError skylight_managed_space_move_windows(
     int32_t connection, uint64_t space_id, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, bool permits_direct);
-[[gnu::nothrow]] CGError skylight_display_space_set(int32_t connection, CFStringRef display_uuid, uint64_t space_id);
-[[gnu::nothrow]] bool skylight_spaces_visibility_set(int32_t connection, const uint64_t* __counted_by(count) _Nullable CF_NOESCAPE space_ids, size_t count, bool visible);
+[[gnu::nothrow]] CGError skylight_display_space_set(int32_t connection, CFStringRef display_identifier, uint64_t space_id);
+[[gnu::nothrow]] CGError skylight_spaces_visibility_set(int32_t connection, const uint64_t* __counted_by(count) _Nullable CF_NOESCAPE space_ids, size_t count, bool visible);
 [[gnu::nothrow]] CFArrayRef _Nullable skylight_window_spaces_copy(
     int32_t connection, const CGWindowID* __counted_by(count) _Nullable CF_NOESCAPE window_ids, size_t count, uint32_t options, skylight_space_backend backend) CF_RETURNS_RETAINED;
 

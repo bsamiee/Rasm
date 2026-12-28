@@ -1,8 +1,8 @@
 use calamine::{CellErrorType, CellType, DataType, Range};
 use chrono::{NaiveDate, TimeDelta};
 use jiff::{SignedDuration, civil};
-use spreadsheet_ods::{CellRange, Sheet};
 use spreadsheet_ods::text::{TextP, TextS, TextTab};
+use spreadsheet_ods::{CellRange, Sheet};
 
 use crate::WorkbooksError;
 use crate::cells::{Value, values};
@@ -34,27 +34,29 @@ pub enum Refusal {
 
 pub fn block<D>(sheet: &mut Sheet, origin: (u32, u32), block: &Range<D>) -> Result<Option<CellRange>, WorkbooksError>
 where D: CellType + DataType {
-    block.start().zip(block.end()).map(|((first_row, first_col), (last_row, last_col))| {
-        let (top, left) = origin;
-        let end = (u64::from(top) + u64::from(last_row - first_row), u64::from(left) + u64::from(last_col - first_col));
-        let (bottom, right) = u32::try_from(end.0)
-            .and_then(|row| u32::try_from(end.1).map(|col| (row, col)))
-            .map_err(|source| WorkbooksError::Coordinate { cell: end, source })?;
-        (bottom < u32::MAX && right < u32::MAX).then_some(()).ok_or(WorkbooksError::OpenDocument { cell: (bottom, right), source: Refusal::Extent })?;
-        let changes = values(block, origin)
-            .map(|placed| {
-                let (cell, value) = placed?;
-                encode(value).map(|value| (cell, value)).map_err(|source| WorkbooksError::OpenDocument { cell, source })
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let conflict = linked(sheet, &changes);
-        conflict.map_or(Ok(()), |(cell, anchor)| Err(WorkbooksError::OpenDocument { cell, source: Refusal::Linked { anchor } }))?;
-        changes.into_iter().for_each(|((row, col), value)| {
-            sheet.clear_formula(row, col);
-            sheet.set_value(row, col, value);
-        });
-        Ok(CellRange::local(top, left, bottom, right))
-    }).transpose()
+    block
+        .start()
+        .zip(block.end())
+        .map(|((first_row, first_col), (last_row, last_col))| {
+            let (top, left) = origin;
+            let end = (u64::from(top) + u64::from(last_row - first_row), u64::from(left) + u64::from(last_col - first_col));
+            let (bottom, right) = u32::try_from(end.0).and_then(|row| u32::try_from(end.1).map(|col| (row, col))).map_err(|source| WorkbooksError::Coordinate { cell: end, source })?;
+            (bottom < u32::MAX && right < u32::MAX).then_some(()).ok_or(WorkbooksError::OpenDocument { cell: (bottom, right), source: Refusal::Extent })?;
+            let changes = values(block, origin)
+                .map(|placed| {
+                    let (cell, value) = placed?;
+                    encode(value).map(|value| (cell, value)).map_err(|source| WorkbooksError::OpenDocument { cell, source })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            let conflict = linked(sheet, &changes);
+            conflict.map_or(Ok(()), |(cell, anchor)| Err(WorkbooksError::OpenDocument { cell, source: Refusal::Linked { anchor } }))?;
+            changes.into_iter().for_each(|((row, col), value)| {
+                sheet.clear_formula(row, col);
+                sheet.set_value(row, col, value);
+            });
+            Ok(CellRange::local(top, left, bottom, right))
+        })
+        .transpose()
 }
 
 fn linked(sheet: &Sheet, changes: &[((u32, u32), spreadsheet_ods::Value)]) -> Option<((u32, u32), (u32, u32))> {
@@ -90,7 +92,9 @@ fn encode(value: Value<'_>) -> Result<spreadsheet_ods::Value, Refusal> {
         Value::Date(value) => encode(Value::DateTime(value.at(0, 0, 0, 0))),
         Value::Time(value) => encode(Value::Duration(value.duration_since(civil::Time::MIN))),
         Value::DateTime(value) => NaiveDate::from_ymd_opt(i32::from(value.year()), u32::from(value.month().cast_unsigned()), u32::from(value.day().cast_unsigned()))
-            .and_then(|date| date.and_hms_nano_opt(value.hour().cast_unsigned().into(), value.minute().cast_unsigned().into(), value.second().cast_unsigned().into(), value.subsec_nanosecond().cast_unsigned()))
+            .and_then(|date| {
+                date.and_hms_nano_opt(value.hour().cast_unsigned().into(), value.minute().cast_unsigned().into(), value.second().cast_unsigned().into(), value.subsec_nanosecond().cast_unsigned())
+            })
             .map(spreadsheet_ods::Value::DateTime)
             .ok_or(Refusal::DateTime(value)),
         Value::Duration(value) => i64::try_from(value.as_millis())
@@ -110,14 +114,18 @@ fn text(value: &str) -> Result<spreadsheet_ods::Value, Refusal> {
     value.chars().all(|ch| matches!(ch, '\t' | '\n') || (ch >= ' ' && !matches!(ch, '\u{fffe}' | '\u{ffff}'))).then_some(()).ok_or(Refusal::Text)?;
     Ok(match paragraphs.clone().find(|line| mark_spaces(line)) {
         None => value.into(),
-        Some(_) => spreadsheet_ods::Value::TextXml(paragraphs.map(|line| {
-            line.split_inclusive([' ', '\t']).fold(TextP::new(), |paragraph, part| {
-                match (part.strip_suffix(' '), part.strip_suffix('\t')) {
-                    (Some(literal), _) => paragraph.text(literal).tag(TextS::new()),
-                    (_, Some(literal)) => paragraph.text(literal).tag(TextTab::new()),
-                    _ => paragraph.text(part),
-                }
-            }).into_xmltag()
-        }).collect()),
+        Some(_) => spreadsheet_ods::Value::TextXml(
+            paragraphs
+                .map(|line| {
+                    line.split_inclusive([' ', '\t'])
+                        .fold(TextP::new(), |paragraph, part| match (part.strip_suffix(' '), part.strip_suffix('\t')) {
+                            (Some(literal), _) => paragraph.text(literal).tag(TextS::new()),
+                            (_, Some(literal)) => paragraph.text(literal).tag(TextTab::new()),
+                            _ => paragraph.text(part),
+                        })
+                        .into_xmltag()
+                })
+                .collect(),
+        ),
     })
 }

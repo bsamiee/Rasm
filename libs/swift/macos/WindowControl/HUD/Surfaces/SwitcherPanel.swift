@@ -340,9 +340,7 @@ struct SwitcherPanelView: View {
         let scale = window?.backingScaleFactor ?? 1
         let sources = items.lazy.compactMap(\.window).map { snapshot in SwitcherThumbnail.Source(snapshot, scale: screenScales[snapshot.displayID.rawValue] ?? scale) }.keyed(by: \.target)
         func request(_ candidate: SwitcherCandidate, in box: CGSize, quality: SwitcherThumbnail.Quality) -> SwitcherThumbnail? {
-            sources[candidate.target].flatMap { source in
-                SwitcherThumbnail(source: source, box: box, at: scale, quality: quality, configuration: configuration)
-            }
+            sources[candidate.target].flatMap { source in SwitcherThumbnail(source: source, box: box, at: scale, quality: quality, configuration: configuration) }
         }
         let maximumTiles = configuration.maximumCachedTiles
         let neighbors = min(layout.columns, maximumTiles)
@@ -534,8 +532,7 @@ extension SwitcherCandidate {
 
     @MainActor fileprivate var applicationIcon: NSImage? {
         let app = owner
-        guard app.process?.hasExited != true else { return nil }
-        let running = NSRunningApplication(processIdentifier: app.pid)
+        let running = app.process?.hasExited == true ? nil : NSRunningApplication(processIdentifier: app.pid)
         return switch self {
         case .window where app.bundleID.isEmpty || running?.bundleIdentifier == app.bundleID: running?.icon
         case .application where app.launchDate == nil || running?.launchDate == app.launchDate: running?.icon

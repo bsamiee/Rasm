@@ -29,15 +29,19 @@ struct Pending {
 
 impl Workspace {
     pub fn upsert(
-        &mut self, field: FieldId, rows: impl IntoIterator<Item = impl IntoIterator<Item = (FieldId, LiteralValue)>>, allocate: impl FnMut() -> RecordId,
+        &mut self,
+        field: FieldId,
+        rows: impl IntoIterator<Item = impl IntoIterator<Item = (FieldId, LiteralValue)>>,
+        allocate: impl FnMut() -> RecordId,
     ) -> Result<(Vec<RecordId>, Changes), ModelError> {
         self.try_upsert(field, rows.into_iter().map(Ok), allocate)
     }
 
-    pub fn try_upsert<R, E>(
-        &mut self, field: FieldId, rows: impl IntoIterator<Item = Result<R, E>>, mut allocate: impl FnMut() -> RecordId,
-    ) -> Result<(Vec<RecordId>, Changes), E>
-    where R: IntoIterator<Item = (FieldId, LiteralValue)>, E: From<ModelError> {
+    pub fn try_upsert<R, E>(&mut self, field: FieldId, rows: impl IntoIterator<Item = Result<R, E>>, mut allocate: impl FnMut() -> RecordId) -> Result<(Vec<RecordId>, Changes), E>
+    where
+        R: IntoIterator<Item = (FieldId, LiteralValue)>,
+        E: From<ModelError>,
+    {
         let mut matched = Vec::new();
         let changes = self.try_edit(|draft| {
             let definition = draft.before.schema.definition(field)?;
@@ -47,8 +51,7 @@ impl Workspace {
             rows.into_iter().enumerate().try_for_each(|(row, values)| {
                 let mut values = distinct(values?)?;
                 let input = values.get_mut(&field).ok_or(ModelError::Key { field, row })?;
-                let key = definition.kind.normalized(core::mem::replace(input, LiteralValue::Empty))
-                    .filter(|key| !matches!(key, LiteralValue::Empty)).ok_or(ModelError::Key { field, row })?;
+                let key = definition.kind.normalized(core::mem::replace(input, LiteralValue::Empty)).filter(|key| !matches!(key, LiteralValue::Empty)).ok_or(ModelError::Key { field, row })?;
                 let existing = draft.before.state.keys[&field].get(&key).and_then(imbl::OrdSet::get_min);
                 let (first, inserted) = seen.insert_full(key);
                 inserted.ok_or(ModelError::DuplicateKey { field, first, row })?;
@@ -93,7 +96,9 @@ impl<'workspace> Edit<'workspace> {
         let pending = match self.pending.entry(id) {
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => entry.insert(Some(Pending { record: self.before.record(id)?.clone(), touched: Some(IndexSet::new()) })),
-        }.as_mut().ok_or(ModelError::MissingRecord(id))?;
+        }
+        .as_mut()
+        .ok_or(ModelError::MissingRecord(id))?;
         let mut fields = fields.into_iter();
         pending.touched.iter_mut().for_each(|touched| touched.extend(&mut fields));
         Ok(&mut pending.record)
@@ -109,12 +114,14 @@ impl<'workspace> Edit<'workspace> {
             Ok(current) => {
                 patch.values.retain(|field, value| current.values.get(field) != Some(value));
                 patch.links.retain(|field, links| current.links.get(field) != Some(links));
-                (!patch.values.is_empty() || !patch.links.is_empty()).then(|| {
-                    let record = self.row(id, patch.fields())?;
-                    record.values.extend(patch.values);
-                    record.links.extend(patch.links);
-                    Ok::<(), ModelError>(())
-                }).transpose()?;
+                (!patch.values.is_empty() || !patch.links.is_empty())
+                    .then(|| {
+                        let record = self.row(id, patch.fields())?;
+                        record.values.extend(patch.values);
+                        record.links.extend(patch.links);
+                        Ok::<(), ModelError>(())
+                    })
+                    .transpose()?;
                 Ok(())
             }
             Err(_) => self.create(id, patch),
@@ -192,9 +199,11 @@ impl Edit<'_> {
         let schema = &workspace.schema;
         let mut changes = Changes::default();
         let deleted = self.pending.iter().filter_map(|(&id, row)| row.is_none().then_some(id)).collect::<IndexSet<_>>();
-        deleted.iter().filter_map(|id| before.incoming.get(id)).flatten().try_for_each(|(&field, sources)| {
-            sources.iter().filter(|&id| !deleted.contains(id)).try_for_each(|&id| self.row(id, [field]).map(|_| ()))
-        })?;
+        deleted
+            .iter()
+            .filter_map(|id| before.incoming.get(id))
+            .flatten()
+            .try_for_each(|(&field, sources)| sources.iter().filter(|&id| !deleted.contains(id)).try_for_each(|&id| self.row(id, [field]).map(|_| ())))?;
         let mut state = before.clone();
         let mut shortened = IndexSet::new();
         self.pending.into_iter().try_for_each(|(id, next)| {
@@ -215,7 +224,7 @@ impl Edit<'_> {
                 (old, Some(mut pending)) => {
                     pending.normalize(id, schema, &deleted)?;
                     let Pending { record, touched } = pending;
-                    let changed = match old.zip(touched) {
+                    let modified = match old.zip(touched) {
                         Some((old, mut fields)) => {
                             fields.retain(|field| old.values.get(field) != record.values.get(field) || old.links.get(field) != record.links.get(field));
                             fields.iter().for_each(|&field| publish(field, Some(&record)));
@@ -227,7 +236,7 @@ impl Edit<'_> {
                             changes.inserted.insert(id)
                         }
                     };
-                    changed.then(|| state.records.insert(id, Arc::new(record)));
+                    modified.then(|| state.records.insert(id, Arc::new(record)));
                 }
                 (None, None) => (),
             }
@@ -250,7 +259,10 @@ impl Edit<'_> {
             Ok::<(), ModelError>(())
         })?;
         changes.reordered.extend(original.into_iter().filter_map(|(sheet, rows)| (rows != state.rows[&sheet]).then_some(sheet)));
-        changes.cells.iter().map(|(&field, rows)| (field, rows, schema.known(field)))
+        changes
+            .cells
+            .iter()
+            .map(|(&field, rows)| (field, rows, schema.known(field)))
             .filter(|(field, _, definition)| schema.indexed.contains(field) || matches!(definition.kind, FieldKind::Link { .. }))
             .try_for_each(|(field, rows, definition)| rows.difference(&changes.removed).try_for_each(|&id| state.attach(id, field, definition, before.record(id))))?;
         schema.calculate(before, &mut state, &mut changes, evaluation, evaluation.date_system != before.evaluation.date_system);
@@ -301,9 +313,7 @@ impl Pending {
                 links.iter_mut().try_for_each(|(&field, targets)| relation(field, targets))?;
                 values.retain(|_, value| !matches!(value, LiteralValue::Empty));
                 links.retain(|_, targets| !targets.is_empty());
-                schema.required(*sheet).try_for_each(|field| {
-                    (values.contains_key(&field) || links.contains_key(&field)).ok_or(ModelError::Required { record: id, field })
-                })
+                schema.required(*sheet).try_for_each(|field| (values.contains_key(&field) || links.contains_key(&field)).ok_or(ModelError::Required { record: id, field }))
             }
         }
     }

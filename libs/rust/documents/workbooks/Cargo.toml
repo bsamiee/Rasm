@@ -22,33 +22,33 @@ bench   = false
 # --- [FEATURES] -------------------------------------------------------------------------
 
 [features]
-default      = ["calculation", "ods"]
-arrow        = ["dep:arrow-array", "dep:arrow-schema", "dep:serde_json"]
-interchange  = ["dep:bytemuck", "dep:bytes", "dep:calamine", "dep:csv", "dep:jiff", "dep:msoffice-crypto", "dep:secrecy", "dep:serde_core", "dep:serde_path_to_error"]
-ods          = ["interchange", "dep:spreadsheet-ods"]
-xlsx         = ["interchange", "dep:rust_xlsxwriter", "dep:xlsx-intact", "dep:formualizer-workbook"]
-editing      = ["xlsx", "dep:umya-spreadsheet"]
-calculation  = ["editing", "dep:ironcalc_base", "dep:ironcalc"]
+default     = ["calculation", "ods"]
+arrow       = ["dep:arrow-array", "dep:arrow-schema", "dep:serde_json"]
+interchange = ["dep:bytemuck", "dep:bytes", "dep:calamine", "dep:csv", "dep:jiff", "dep:msoffice-crypto", "dep:secrecy", "dep:serde_core", "dep:serde_path_to_error"]
+ods         = ["interchange", "dep:spreadsheet-ods"]
+xlsx        = ["interchange", "dep:rust_xlsxwriter", "dep:xlsx-intact", "dep:formualizer-workbook"]
+editing     = ["xlsx", "dep:umya-spreadsheet"]
+calculation = ["editing", "dep:ironcalc_base", "dep:ironcalc"]
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-chrono              = { workspace = true, public = true, features = ["serde"] }
-derive_more         = { workspace = true }
-formualizer-common  = { workspace = true, public = true }
-formualizer-eval    = { workspace = true, public = true }
-formualizer-parse   = { workspace = true, public = true }
-futures             = { workspace = true }
-futures-core        = { workspace = true, public = true }
-imbl                = { workspace = true }
-indexmap            = { workspace = true, public = true }
-itertools           = { workspace = true }
-num-order           = { workspace = true }
-petgraph            = { workspace = true }
-rasm-graphs         = { workspace = true }
-serde               = { workspace = true }
-thiserror           = { workspace = true }
-uuid                = { workspace = true, public = true }
+chrono             = { workspace = true, public = true, features = ["serde"] }
+derive_more        = { workspace = true }
+formualizer-common = { workspace = true, public = true }
+formualizer-eval   = { workspace = true, public = true }
+formualizer-parse  = { workspace = true, public = true }
+futures            = { workspace = true }
+futures-core       = { workspace = true, public = true }
+imbl               = { workspace = true }
+indexmap           = { workspace = true, public = true }
+itertools          = { workspace = true }
+num-order          = { workspace = true }
+petgraph           = { workspace = true }
+rasm-graphs        = { workspace = true }
+serde              = { workspace = true }
+thiserror          = { workspace = true }
+uuid               = { workspace = true, public = true }
 
 # --- [INTERCHANGE]
 
@@ -70,11 +70,11 @@ spreadsheet-ods     = { workspace = true, public = true, optional = true }
 
 formualizer-workbook = { workspace = true, public = true, optional = true, features = ["xlsx-recalc"] }
 
-ironcalc            = { workspace = true, public = true, optional = true }
-ironcalc_base       = { workspace = true, public = true, optional = true }
-rust_xlsxwriter     = { workspace = true, public = true, optional = true, features = ["streaming", "serde", "enhanced_autofit", "jiff"] }
-umya-spreadsheet    = { workspace = true, public = true, optional = true }
-xlsx-intact         = { workspace = true, public = true, optional = true }
+ironcalc         = { workspace = true, public = true, optional = true }
+ironcalc_base    = { workspace = true, public = true, optional = true }
+rust_xlsxwriter  = { workspace = true, public = true, optional = true, features = ["streaming", "serde", "enhanced_autofit", "jiff"] }
+umya-spreadsheet = { workspace = true, public = true, optional = true }
+xlsx-intact      = { workspace = true, public = true, optional = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

@@ -39,9 +39,9 @@ internal import Testing
             return []
         }
         let slept = [[], [.beforeWaiting], [], [.afterWaiting, .beforeWaiting], []].map { (activities: [CFRunLoopActivity]) in
-            clock.advance(by: .seconds(10))
             activities.forEach(work.enter)
             executor.runUntilIdle()
+            clock.advance(by: .seconds(10))
             return sleeps.load(ordering: .relaxed)
         }
         expectNoDifference(slept, [1, 1, 1, 2, 2])
