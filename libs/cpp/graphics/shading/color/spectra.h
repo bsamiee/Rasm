@@ -972,7 +972,7 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
     const float lateral = ambient * ambient * (1.0F - incidence * incidence);
     const auto contrast = [](const Phasor above, const Phasor below) { return (above - below) / (above + below); };
     const auto unit = Phasor(1.0F);
-    const auto deeper = [&](const uint step, const Reflecting_stack stack) __attribute__((always_inline)) {
+    const auto deeper = [&](const uint step, const Reflecting_stack& stack) __attribute__((always_inline)) {
         const auto film = layer(count - 1U - step);
         const Admittance medium = Admittance::of(film.medium(at), lateral);
         const float4 turns = 2.0F * film.thickness / at.length;
@@ -1013,8 +1013,8 @@ static inline auto film_light(const float cosine, const Wavelengths at, const La
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto film_light(const float cosine, const Wavelengths at, const Layer film, const Phasor substrate, const float ambient = 1.0F) -> Layered_light {
-    return film_light(cosine, at, [&](const uint) __attribute__((always_inline)) { return film; }, 1U, substrate, ambient);
+static inline auto film_light(const float cosine, const Wavelengths at, const Layer& film, const Phasor substrate, const float ambient = 1.0F) -> Layered_light {
+    return film_light(cosine, at, [&](const uint) -> const Layer& { return film; }, 1U, substrate, ambient);
 }
 
 struct Repeated_layers {

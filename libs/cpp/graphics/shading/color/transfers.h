@@ -179,8 +179,8 @@ inline auto shading_log_curve::operator()(const float3 value, const bool inverse
     return has_camera != 0U ? camera() : logarithmic(value);
 }
 
-[[gnu::always_inline]] static inline auto transfer_applied(const float3 value, const shading_transfer transfer, const bool inverse) -> float3 {
-    const auto powered = [&](const float3 held) __attribute__((always_inline)) {
+static inline auto transfer_applied(const float3 value, const shading_transfer& transfer, const bool inverse) -> float3 {
+    const auto powered = [&](const float3 held) {
         const float3 power(transfer.exponent);
         const float3 offset(transfer.offset);
         const float3 spread = 1.0F + offset;
@@ -193,9 +193,9 @@ inline auto shading_log_curve::operator()(const float3 value, const bool inverse
         const float3 raised = metal::fast::powr(sample, inverse ? power : 1.0F / power);
         return metal::select(inverse ? raised : metal::select(raised, spread * raised - offset, upper), inverse ? held * slope : held / slope, has_toe && !upper);
     };
-    const auto logarithmic = [&](const float3 held) __attribute__((always_inline)) {
+    const auto logarithmic = [&](const float3 held) {
         const shading_log_curve curve = transfer.logarithm;
-        const auto joined = [&]() __attribute__((always_inline)) {
+        const auto joined = [&]() {
             const float3 knee(transfer.joint);
             const float3 joint = inverse ? curve(knee, false) : knee;
             const bool3 straight = bool3(curve.has_camera != 0U) && knee <= float3(curve.linear_side_break);
@@ -207,7 +207,7 @@ inline auto shading_log_curve::operator()(const float3 value, const bool inverse
         };
         return transfer.segment != shading_transfer_segment_none ? joined() : curve(held, inverse);
     };
-    const auto shaped = [&](const float3 held) __attribute__((always_inline)) {
+    const auto shaped = [&](const float3 held) {
         const Perceptual_quantizer quantizer{transfer.range.white};
         const Hybrid_log_gamma hybrid{transfer.range, transfer.black, float3(transfer.luminance)};
         switch (transfer.law) {
@@ -223,7 +223,7 @@ inline auto shading_log_curve::operator()(const float3 value, const bool inverse
             return inverse ? hybrid.decoded(held) : hybrid.encoded(held);
         }
     };
-    const auto placed = [&]() __attribute__((always_inline)) {
+    const auto placed = [&]() {
         switch (transfer.below) {
         case shading_transfer_below_continued:
             return shaped(value);

@@ -64,7 +64,7 @@ struct Film {
     shading_thin_film layer;
 
     template <typename Beneath>
-    [[gnu::noinline]] auto coated(const float cosine, const float ambient, const thread Beneath& beneath, const thread Seen_bundle& light, const bool split, const float3 bare) const -> float3 {
+    [[gnu::noinline]] auto coated(const float cosine, const float ambient, const Beneath& beneath, const Seen_bundle& light, const bool split, const float3 bare) const -> float3 {
         const auto changed = [&](const Wavelengths at) {
             const Phasor under = beneath(at);
             return film_light(cosine, at, layer, under, ambient).reflected - film_light(cosine, at, shading_thin_film{.index = ambient}, under, ambient).reflected;
@@ -74,7 +74,7 @@ struct Film {
     }
 
     template <typename Beneath>
-    auto operator()(const float cosine, const float ambient, const thread Beneath& beneath, const thread Seen_bundle& light, const bool split, const float3 bare) const -> float3 {
+    auto operator()(const float cosine, const float ambient, const Beneath& beneath, const Seen_bundle& light, const bool split, const float3 bare) const -> float3 {
         return weight > 0.0F && layer.thickness > 0.0F ? coated(cosine, ambient, beneath, light, split, bare) : bare;
     }
 };
