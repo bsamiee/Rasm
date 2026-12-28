@@ -170,7 +170,7 @@ struct Sky_mode {
     };
     const auto samples = collected<profile_samples>(classified);
     const auto summed = [&](const auto term) __attribute__((always_inline)) {
-        const metal::float2x4 own = unrolled<0, int(profile_samples)>(metal::float2x4(0.0F), [&](const int sample, const metal::float2x4 held) { return held + term(samples[sample]); });
+        const metal::float2x4 own = unrolled<0, int(profile_samples)>(metal::float2x4(0.0F), [&](const int sample, const metal::float2x4 held) { return held + term(samples[uint(sample)]); });
         return group_sum(own, scratch, merged, {wave, waves});
     };
     const auto split = [](const float4 value, const bool first, const bool second) { return metal::float2x4(first ? value : float4(0.0F), second ? value : float4(0.0F)); };
