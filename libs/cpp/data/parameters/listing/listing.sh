@@ -3,8 +3,10 @@ set -euo pipefail
 
 # --- [INPUTS] ---------------------------------------------------------------------------
 
-math=(-lm)
-[[ ${OSTYPE} != msys* ]] || { PATH=/usr/bin:${PATH} && math=(); }
+case ${OSTYPE} in
+    msys* | cygwin*) PATH=/usr/bin:${PATH} && math=() ;;
+    *) math=(-lm) ;;
+esac
 resolved() { xargs -0 realpath -- | { cygpath -mf - 2>/dev/null || cat; }; }
 output=$1
 folder=$(dirname "$0" | tr '\n' '\0' | resolved)
