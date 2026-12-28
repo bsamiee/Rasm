@@ -88,11 +88,6 @@ class EditorRegion(msgspec.Struct, frozen=True, kw_only=True):
         """Returns the place beneath one of Blender's panels."""
         return cls(space=parent.bl_space_type, region=parent.bl_region_type, parent=parent, condition=condition)
 
-    @classmethod
-    def popover(cls, *, condition: Condition | None = None) -> Self:
-        """Returns a region that draws no panels, for one that shows only when a button or shortcut opens it."""
-        return cls(space="TOPBAR", region="HEADER", condition=condition)
-
     @property
     def members(self) -> dict[str, object]:
         """Class members placing a panel here."""
@@ -149,8 +144,8 @@ class Panel(PopupClass, frozen=True, kw_only=True):
     @property
     @override
     def opened(self) -> "Panel":
-        """Panel where it is placed, else as a popover."""
-        return self if self.at else self.placed(EditorRegion.popover())
+        """Panel where it is placed, else in a region that draws no panels, from which it opens as a popover."""
+        return self if self.at else self.placed(EditorRegion(space="TOPBAR", region="HEADER"))
 
     @property
     def label(self) -> str:

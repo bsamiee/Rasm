@@ -5,10 +5,8 @@ from contextlib import AbstractContextManager, contextmanager, ExitStack, nullco
 from dataclasses import dataclass, field
 from functools import partial
 from itertools import accumulate, count
-import math
 from threading import current_thread, Event, Lock, main_thread
-from time import monotonic
-from typing import override, Protocol, runtime_checkable, Self, TYPE_CHECKING
+from typing import Final, override, Protocol, runtime_checkable, Self, TYPE_CHECKING
 
 import bpy
 from expression import Error, identity, NOTHING, Ok, Option, Some
@@ -19,6 +17,12 @@ from rasm.records.faults import Fault, Faults, Outcome, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
+# --- [VALUES] ---------------------------------------------------------------------------
+
+_INTERVAL: Final = 1 / 60
+_PAUSE: Final = 0.05
+_JOBS: "Final[tuple[rna_enums.WmJobTypeItems, ...]]" = ("RENDER", "RENDER_PREVIEW")
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -104,32 +108,15 @@ class _Write:
                             return answer.map(lambda _: NOTHING)
 
 
-def host_blocked(jobs: "Iterable[rna_enums.WmJobTypeItems]" = ("RENDER", "RENDER_PREVIEW"), /) -> bool:
-    """Whether Blender locks its interface or is running any of the given jobs."""
-    return _interface_locked() or any(map(bpy.app.is_job_running, jobs))
-
-
 class Scheduler(AbstractContextManager["Scheduler"]):
     """Owns a main-loop queue in the GUI and synchronous work in background, refused while the operation that reached it locks the interface."""
 
-    __slots__ = ("_background", "_backoff", "_blocked", "_listeners", "_lock", "_max_seconds", "_min_interval", "_on_fault", "_queue", "_repeating", "_scope")
+    __slots__ = ("_background", "_listeners", "_lock", "_on_fault", "_queue", "_repeating", "_scope")
 
-    def __init__(
-        self,
-        on_fault: Callable[[Faults], None],
-        /,
-        *,
-        listeners: EventListeners | None = None,
-        blocked: Callable[[], bool] = host_blocked,
-        min_interval: float = 1 / 60,
-        backoff: float = 0.05,
-        max_background_seconds: float = math.inf,
-    ) -> None:
-        """Sets native readiness and timer intervals, and the seconds after which background work still unfinished is refused, never by default."""
-        self._on_fault, self._blocked, self._background = on_fault, blocked, bpy.app.background
-        self._min_interval, self._backoff = max(min_interval, 0), max(backoff, 0)
-        self._max_seconds = max_background_seconds
-        self._listeners, self._scope, self._lock = listeners or EventListeners(), ExitStack(), Lock()
+    def __init__(self, on_fault: Callable[[Faults], None], listeners: EventListeners, /) -> None:
+        """Holds what receives the faults of work that ran later, and the file events that end it."""
+        self._on_fault, self._background = on_fault, bpy.app.background
+        self._listeners, self._scope, self._lock = listeners, ExitStack(), Lock()
         self._queue: list[WorkStep] | None = [] if self._background else None
         self._repeating: dict[Callable[[], Outcome[float | None]], Callable[[], float | None]] | None = None
 
@@ -139,7 +126,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             self._listeners.attached(stack, lambda *_: self._reset(None), *FILE_CHANGING, bpy.app.handlers.exit_pre)
             self._listeners.attached(stack, lambda *_: self._reset([]), *FILE_CHANGED)
             if not self._background:
-                timed(stack, self._tick, self._min_interval)
+                timed(stack, self._tick, _INTERVAL)
             stack.callback(self._reset, None)
             stack.callback(self._stopped)
             self._reset([])
@@ -168,11 +155,11 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 
     def _tick(self) -> float:
         queue = self._queue
-        if queue is None or not queue or self._blocked():
-            return self._backoff
+        if queue is None or not queue or _blocked():
+            return _PAUSE
         with self._lock:
             if self._queue is not queue:
-                return self._backoff
+                return _PAUSE
             requests = tuple(queue)
             queue.clear()
 
@@ -186,9 +173,9 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         with self._lock:
             if self._queue is queue:
                 queue[:0] = continued
-                return self._min_interval
+                return _INTERVAL
         self._discard(continued)
-        return self._min_interval
+        return _INTERVAL
 
     def run(self, request: WorkStep, /, *, later: bool = False) -> Outcome[None]:
         """Advance work now where the main thread is ready, else on the main loop, which `later` always waits for.
@@ -199,7 +186,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             The fault of a step that ran inside the call, or of a scheduler that takes no work.
         """
         queue = self._queue
-        if not later and not self._background and current_thread() is main_thread() and queue is not None and not self._blocked() and self._queue is queue:
+        if not later and not self._background and current_thread() is main_thread() and queue is not None and not _blocked() and self._queue is queue:
             return _advanced(request).bind(lambda continued: continued.map(lambda work: self._submit(work, queue)).default_value(Ok(None)))
         return self._submit(request, queue)
 
@@ -212,24 +199,24 @@ class Scheduler(AbstractContextManager["Scheduler"]):
         return self._drain(request, active) if active is not None and current_thread() is main_thread() else _refused(request, BlenderReason.CANCELLED, "inactive or unavailable scheduler")
 
     def _drain(self, request: WorkStep, queue: list[WorkStep], /) -> Outcome[None]:
-        deadline, pause = monotonic() + self._max_seconds, Event().wait
-        periods = (deadline - monotonic() for _ in count())
+        pause = Event().wait
 
-        def advanced(answer: Outcome[Option[WorkStep]], remaining: float) -> Outcome[Option[WorkStep]]:
+        def advanced(answer: Outcome[Option[WorkStep]], _: int) -> Outcome[Option[WorkStep]]:
             match answer:
+                case Ok(Some(work)) if self._queue is not queue:
+                    return _refused(work, BlenderReason.CANCELLED, "file it began in")
+                case Ok(Some(work)) if _interface_locked():
+                    return _refused(work, BlenderReason.LOCKED, "unlocked interface")
+                case Ok(Some(_)) if _blocked():
+                    pause(_PAUSE)
+                    return answer
                 case Ok(Some(work)):
-                    active = self._queue is queue
-                    if not active or remaining <= 0 or _interface_locked():
-                        return _refused(work, BlenderReason.LOCKED if active else BlenderReason.CANCELLED, "time for headless work or file lifetime")
-                    if self._blocked():
-                        pause(min(self._backoff, remaining))
-                        return answer
                     return _advanced(work)
                 case _:
                     return answer
 
         initial: Outcome[Option[WorkStep]] = Ok(Some(request))
-        answers: Iterable[Outcome[Option[WorkStep]]] = accumulate(periods, advanced, initial=initial)
+        answers: Iterable[Outcome[Option[WorkStep]]] = accumulate(count(), advanced, initial=initial)
         return next(answer for answer in answers if answer.to_option().bind(lambda work: work).is_none()).map(lambda _: None)
 
     def repeat(self, step: Callable[[], Outcome[float | None]], /, *, after: float = 0.0, persistent: bool = True) -> None:
@@ -245,7 +232,7 @@ class Scheduler(AbstractContextManager["Scheduler"]):
             del running[ended]
 
         def tick() -> float | None:
-            return self._backoff if self._blocked() else bpy_call(step, step).bind(identity).map_error(self._on_fault).default_value(None)
+            return _PAUSE if _blocked() else bpy_call(step, step).bind(identity).map_error(self._on_fault).default_value(None)
 
         running[step] = tick
         timers.register(tick, first_interval=after, persistent=persistent)
@@ -298,6 +285,10 @@ class Scheduler(AbstractContextManager["Scheduler"]):
 def _interface_locked() -> bool:
     manager = bpy.context.window_manager
     return bool(manager and manager.is_interface_locked)
+
+
+def _blocked() -> bool:
+    return _interface_locked() or any(map(bpy.app.is_job_running, _JOBS))
 
 
 def _discarded(requests: Iterable[WorkStep], /) -> tuple[Fault, ...]:
