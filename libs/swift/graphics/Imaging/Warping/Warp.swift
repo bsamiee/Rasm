@@ -228,13 +228,8 @@ extension ImageWarp {
             .buffer(1): .array(frames, accesses: pictures.map { texture in PassResourceUsage(resource: texture, access: .read(stages: .dispatch)) })
         ]
         let reads = Double(planes.count * max(1, Int(sampling.taps))) + 5 * Double(moments.joined().count)
-        let rows = Int(min(Double(target.height), max(1, Double(ImageGPU.dispatchWorkLimit) / (Double(target.width) * reads))))
-        return stride(from: 0, to: target.height, by: rows).map { top in
-            let origin = Pass.Argument.value(SIMD3<UInt32>(0, UInt32(top), 0))
-            return Pass(
-                "imaging_warp", bindings: bindings.merging([.buffer(Int(grid_origin_slot)): origin]) { bound, _ in bound }, library: .imaging, constants: constants,
-                grid: .threads(MTLSize(width: target.width, height: min(rows, target.height - top), depth: 1)))
-        }
+        let grid = Pass.Grid.threads(MTLSize(width: target.width, height: target.height, depth: 1))
+        return [Pass("imaging_warp", bindings: bindings, library: .imaging, constants: constants, grid: grid, cut: .y, weight: reads)]
     }
 
     public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] { try passes(of: [Plane(source)], into: [target]) }
