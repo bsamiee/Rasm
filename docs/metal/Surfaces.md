@@ -59,7 +59,7 @@ Keep the source with each optical value. The [optical records](../../libs/cpp/gr
 Surfaces record what formed them. Each stage takes the surface formed so far and returns the next, so features line up the way they do in the world:
 1. Body: constituents, their sizes and orientation (crystals, fibers, aggregate, bedding, grain), in a three-dimensional metric block
 2. Making: what shaped it (cast, fired, extruded, sawn, split, turned, rolled, woven, hammered, polished), leaving tool relief in one direction
-3. Assembly: units, joints, bond, tolerance and tilt, with each unit cut from another place in the block
+3. Assembly: units, joints, bond, tolerances and lap, with each unit cut from another place in the block
 4. Damage: chips at arrises, cracks that branch and end on each other, spalls that show the body beneath
 5. Chemistry: oxide, patina, efflorescence, carbonation and stain, growing from exposed or wet places outward
 6. Deposition: dust on upward faces, dirt in cavities, runoff down the wall from a source, growth in shade
@@ -139,6 +139,8 @@ Roughness that includes hidden relief ([resolved roughness](../../libs/cpp/graph
 - Define presets beside their record in JSON. Use `base` for inherited values and reference measured constants unchanged
 - Name a material for its substance and a preset for its variety, such as Calacatta or Nero Marquina for `marble`
 - Keep defaults where a caller constructs the record, never inside the evaluation
+
+[Medieval wall, old brick, reclaimed brick and eroded brick](../../libs/cpp/graphics/materials/ceramics/fired_clay.json) expose size and joint in meters, clay in linear RGB and years since pointing. The same blend and kiln exposure govern shrinkage, color and resistance to weather. Driving rain, damp, frost and soot act on the pointed wall.
 
 Each course departs from its own line across the bed joint. [Unit tolerances](../../libs/cpp/graphics/materials/layouts/units.h) set maximum center-to-end rise and lippage in meters. The available joint limits both. Bow peaks at midspan. A deliberate lap remains an angle.
 

@@ -7,7 +7,7 @@ from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.forming.fields import Amount, Angle, Body, Courses, Coverage, deviate, Length, Offset, Place, Population, profile, Relief, ruggedness, Share, Strokes, usual, Variation, Years
+from rasm.materials.forming.fields import Amount, Angle, Body, Courses, Coverage, deviate, draws, Length, Offset, Place, Population, profile, Relief, ruggedness, Share, Strokes, usual, Variation, Years
 from rasm.materials.forming.processes import Layer, number, picked, Process, Solid, Substance, SurfaceState
 from rasm.materials.surfaces.inputs import Color
 from rasm.nodes.expressions.values import combine_xyz, Expr, math, mix, positive, vector_math, vector_rotate
@@ -45,9 +45,12 @@ class Bond(Enum):
 
 
 class Tolerance(msgspec.Struct, frozen=True, kw_only=True):
-    """Standard deviations by which units miss their place, size and plane."""
+    """Joint scatter and bounded departures of each piece from its course and face plane, in meters."""
 
     shift: Annotated[Length, msgspec.Meta(description="Departure of a bed or a head joint from its line"), usual(0.0, 0.003)] = 0.0012
+    drift: Annotated[Length, msgspec.Meta(description="Maximum departure across a bed joint"), usual(0.0, 0.0016)] = 0.0007
+    span: Annotated[Length, msgspec.Meta(description="Distance between departures along each course"), usual(0.5, 4.0)] = 3.048
+    end_rise: Annotated[Length, msgspec.Meta(description="Maximum in-plane rise from center to end"), usual(0.0, 0.0016)] = 0.00055
     lippage: Annotated[Length, msgspec.Meta(description="Maximum end departure from the face plane"), usual(0.0, 0.0016)] = 0.0005
     thickness: Annotated[Length, msgspec.Meta(description="How far a unit stands proud"), usual(0.0, 0.005)] = 0.0008
     bow: Annotated[Length, msgspec.Meta(description="Maximum bow across a unit at midspan"), usual(0.0, 0.0016)] = 0.00045
@@ -95,19 +98,23 @@ class Units(Process, frozen=True, kw_only=True):
             """Turns a value into the frame of the unit, whose X runs along its length."""
             return mix(crosswise, value, swapped)
 
-        block, within = vector_rotate(held.stock, turn), framed(local, combine_xyz(local["Y"], local["X"] * -1.0))
-        half = framed(size, combine_xyz(size["Y"], size["X"])) * 0.5
-        stock = framed(block, combine_xyz(block["Y"], block["X"] * -1.0, block["Z"])) + (combine_xyz(cut["Red"], cut["Green"], cut["Blue"]) - 0.5) * self.cut
-
         tolerance, edge = self.tolerance, self.edge
+        half = framed(size, combine_xyz(size["Y"], size["X"])) * 0.5
+        joint = math("MINIMUM", self.head_joint, self.bed_joint) * 0.5
+        offset = math("MINIMUM", tolerance.bow, joint)
+        skew = (placed.draw(seed, 3.0)["Red"] * 2.0 - 1.0) * math("DIVIDE", math("MINIMUM", tolerance.end_rise, joint - offset), vector_math("LENGTH", half))
+        local = vector_rotate(local, skew * -1.0)
+        within = framed(local, combine_xyz(local["Y"], local["X"] * -1.0))
+        block = vector_rotate(held.stock, turn - skew)
+        stock = framed(block, combine_xyz(block["Y"], block["X"] * -1.0, block["Z"])) + (combine_xyz(cut["Red"], cut["Green"], cut["Blue"]) - 0.5) * self.cut
         along = math("DIVIDE", within["X"], half["X"])
-        bow = (cut["Blue"] * 2.0 - 1.0) * tolerance.bow * positive(1.0 - along * along)
+        bow = (cut["Blue"] * 2.0 - 1.0) * offset * positive(1.0 - along * along)
         inward = half - abs(within + combine_xyz(0.0, bow))
         corner = math("MINIMUM", edge.corner, math("MINIMUM", half["X"], half["Y"]) * 0.9)
         nook = combine_xyz(corner, corner) - inward
         inset = corner - vector_math("LENGTH", vector_math("MAXIMUM", nook, 0.0)) - math("MINIMUM", math("MAXIMUM", nook["X"], nook["Y"]), 0.0)
         shoulder = (1.0 - math("DIVIDE", positive(inset), math("MAXIMUM", edge.width, 0.000001), clamp=True)) ** edge.fullness * edge.depth
-        ends = (combine_xyz(seat["Red"], seat["Green"]) * 2.0 - 1.0) * math("MINIMUM", tolerance.lippage, math("MINIMUM", self.head_joint, self.bed_joint) * 0.5)
+        ends = (combine_xyz(seat["Red"], seat["Green"]) * 2.0 - 1.0) * math("MINIMUM", tolerance.lippage, joint)
         slope = vector_math("DIVIDE", ends, half)
         rise = deviate(seat["Blue"]) * tolerance.thickness + vector_math("DOT_PRODUCT", slope, within) + header * self.projection
         fallen = profile(inset * -1.0, (0.0, math("MAXIMUM", held.step * 2.0, self.depth * 0.2)))
@@ -117,7 +124,7 @@ class Units(Process, frozen=True, kw_only=True):
             center=vector_rotate(middle, self.angle) + self.origin,
             within=within,
             half_extent=half + combine_xyz(z=1000.0),
-            turn=crosswise * (pi / 2.0) + self.angle,
+            turn=crosswise * (pi / 2.0) + self.angle + skew,
             part=header,
             edge_distance=inset * -1.0,
             joint_width=mix(inward["Y"] < inward["X"], self.head_joint, self.bed_joint),
@@ -146,7 +153,12 @@ class Units(Process, frozen=True, kw_only=True):
         last = first + 2.0 - header
         left, right = heads.edge(first) + start, heads.edge(last) + start
         bottom, top = courses.edge(row), courses.edge(row + 1.0)
-        middle = combine_xyz((left + right) * 0.5, (bottom + top) * 0.5)
+        center = (left + right) * 0.5
+        along = math("DIVIDE", center, self.tolerance.span)
+        start_mark = math("FLOOR", along)
+        first_mark, last_mark = (draws(combine_xyz(mark, row), seed + 2.0)["Red"] for mark in (start_mark, start_mark + 1.0))
+        drift = (2.0 * mix(along - start_mark, first_mark, last_mark) - 1.0) * math("MINIMUM", self.tolerance.drift, self.bed_joint * 0.25)
+        middle = combine_xyz(center, (bottom + top) * 0.5 + drift)
         return combine_xyz(first, row), middle, combine_xyz(right - left - self.head_joint, top - bottom - self.bed_joint), header
 
     def _herringbone(self, point: Expr, /) -> tuple[Expr, Expr, Expr, Expr]:

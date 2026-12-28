@@ -82,7 +82,7 @@ PROCESSES: Final[Mapping[str, Mapping[str, tuple[Process | GroupFunction[...], .
 """Starting points of single processes, and the nodes that read or join surfaces, by the trade they belong to."""
 
 _HANDMADE: Final[tuple[Process, ...]] = (
-    Units(bond=Bond.FLEMISH, bed_joint=0.011, head_joint=0.011, tolerance=Tolerance(shift=0.002, lippage=0.001, thickness=0.0014, bow=0.0007)),
+    Units(bond=Bond.FLEMISH, bed_joint=0.011, head_joint=0.011, tolerance=Tolerance(shift=0.001, drift=0.001, end_rise=0.00085, lippage=0.001, thickness=0.0014, bow=0.0007)),
     Matrix(),
     Spots(bodies=Population(size=0.0036, share=0.07, halvings=3), relief=0.18),
     Forming(),
@@ -97,7 +97,7 @@ _FORM: Final = Units(
     depth=0.0,
     cut=(0.0, 0.0, 0.0),
     bond=Bond.STACK,
-    tolerance=Tolerance(shift=0.0, lippage=0.0002, thickness=0.0003, bow=0.0),
+    tolerance=Tolerance(shift=0.0, drift=0.0, end_rise=0.0, lippage=0.0002, thickness=0.0003, bow=0.0),
     edge=EdgeSection(width=0.0, depth=0.0, corner=0.0),
 )
 RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
@@ -148,7 +148,7 @@ RECIPES: Final[Mapping[str, tuple[Process, ...]]] = MappingProxyType({
     "board_formed_concrete": (
         *paste(_CLOUDS),
         Lifts(),
-        replace(_FORM, length=3.6, height=0.2, bed_joint=0.0025, head_joint=0.0025, bond=Bond.RUNNING, tolerance=Tolerance(shift=0.0, lippage=0.0006, thickness=0.0011, bow=0.0)),
+        replace(_FORM, length=3.6, height=0.2, bed_joint=0.0025, head_joint=0.0025, bond=Bond.RUNNING, tolerance=Tolerance(shift=0.0, drift=0.0, end_rise=0.0, lippage=0.0006, thickness=0.0011, bow=0.0)),
         WoodGrain(),
         replace(_SAWN, feed=0.0045, ridge=-0.00012),
         Formwork(),
