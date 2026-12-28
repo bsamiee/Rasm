@@ -2,7 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from functools import partial, reduce
+from functools import reduce
 from itertools import starmap
 from typing import final
 
@@ -66,7 +66,9 @@ class Timeline:
             )
             start: Outcome[None] = Ok(None)
             driven = reduce(lambda outcome, index: outcome.bind(lambda _: self._drive(simulation, index, pace, progress)), changes, start)
-            return driven.bind(lambda _: simulation.advance(time, pace=pace, progress=progress)).map(partial(self._stand, max(self._driven, target)))
+            frame = driven.bind(lambda _: simulation.advance(time, pace=pace, progress=progress))
+            self._driven = max(self._driven, target) if frame.is_ok() else self._driven
+            return frame
 
         return (self._start() if held is None or target < self._index(held.earliest) else Ok(held)).bind(reached)
 
@@ -86,11 +88,6 @@ class Timeline:
     def _index(self, time: float, /) -> int:
         return max(round(time / self.frame), 0)
 
-    def _stand[T](self, index: int, reached: T, /) -> T:
-        """Notes the last frame whose changes every solver has taken."""
-        self._driven = index
-        return reached
-
     def _start(self) -> Outcome[Simulation]:
         """Makes every solver at 0 seconds, in the order they are named, so one that follows another comes after it."""
 
@@ -99,14 +96,12 @@ class Timeline:
             records = _followed({**settings.made, **settings.driven(0.0)}, held)
             return records.bind(lambda records: simulation.add(settings.kind, **records)).map(lambda solver: {**held, name: solver})
 
-        def begun(simulation: Simulation, solvers: Mapping[str, Solver], /) -> Simulation:
-            self._simulation, self.solvers = simulation, solvers
-            return self._stand(0, simulation)
-
         def added(simulation: Simulation, /) -> Outcome[Simulation]:
             nothing: Outcome[Mapping[str, Solver]] = Ok[Mapping[str, Solver]]({})
             made = reduce(lambda outcome, name: outcome.bind(lambda held: joined(simulation, held, name)), self.settings, nothing)
-            return made.map(partial(begun, simulation))
+            if isinstance(made, Ok):
+                self._simulation, self.solvers, self._driven = simulation, made.ok, 0
+            return made.map(lambda _: simulation)
 
         return self.library.start(frame=self.frame, history=self.history).bind(added)
 
@@ -116,8 +111,9 @@ class Timeline:
         def edited(name: str, settings: Settings, /) -> Outcome[None]:
             return _followed(settings.driven(index * self.frame), self.solvers).bind(lambda records: self.solvers[name].edit(**records))
 
-        stood = simulation.advance((index - 1) * self.frame, pace=pace, progress=progress)
-        return stood.bind(lambda _: accumulated(starmap(edited, self.settings.items()))).map(lambda _: self._stand(index, None))
+        driven = simulation.advance((index - 1) * self.frame, pace=pace, progress=progress).bind(lambda _: accumulated(starmap(edited, self.settings.items())))
+        self._driven = index if driven.is_ok() else self._driven
+        return driven.map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

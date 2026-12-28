@@ -157,7 +157,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         described = self._described(kind)
         stated = {"base": values} if isinstance(values, str) else _members(values)
         base = stated.pop("base", next(iter(described.presets), None))
-        start = Ok(self._start(described)) if base is None else named(described.presets, str(base), at.text or kind).map(lambda preset: preset.stated)
+        start: Outcome[Mapping[str, object]] = Ok(self._start(described)) if base is None else named(described.presets, str(base), at.text or kind).map(lambda preset: preset.stated)
         return start.map(lambda held: self._over(kind, held, stated))
 
     def _start(self, described: Description, /) -> Mapping[str, object]:
@@ -246,18 +246,16 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             case str() if member.type == "char" and member.pointer:
                 return Ok(value.encode())
             case str() | Mapping() | Preset() | Entry() if layout is not None and member.count <= 1:
-                if member.pointer:
-                    return self._record(member.type, value, _Place(at.text)).map(ctypes.pointer)
                 if isinstance(present, ctypes.Structure) and isinstance(value, Mapping) and "base" not in value:
                     return self._filled(present, _members(value), at).map(lambda _: None)
-                return self._record(member.type, value, at)
+                return self._record(member.type, value, _Place(at.text) if member.pointer else at).map(lambda record: ctypes.pointer(record) if member.pointer else record)
             case numpy.ndarray() if member.pointer:
                 if not value.flags.c_contiguous or not self._fits(value, member.type):
                     return Error(Fault.of(Reason.OUTSIDE, at.text, value.dtype, member=f"an array of {member.type} without gaps"))
                 element = msgspec.structs.replace(member, pointer=member.pointer - 1)
                 return Ok(value.ctypes.data_as(ctypes.c_void_p if member.type == "void" else ctypes.POINTER(self.types.native(element))))
             case Callable() if isinstance(value, Buffer):
-                return Ok(ctypes.cast(value, ctypes.c_void_p))
+                return Ok(ctypes.c_void_p.from_buffer_copy(value).value)
             case Native(native=ctypes.Structure() as held) | (ctypes.Structure() as held) if type(held).__name__ == member.type or (member.type == "void" and listed):
                 own = held if member.type == "void" or isinstance(held, self.types.structure(member.type)) else self.types.structure(member.type).from_buffer_copy(held)
                 return Ok(own if not member.pointer else ctypes.cast(ctypes.pointer(own), ctypes.c_void_p) if member.type == "void" else ctypes.pointer(own))

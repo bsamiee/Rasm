@@ -1,7 +1,7 @@
 """The Metal queue libraries compute on together, with textures and buffers from and to NumPy."""
 
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Generator, Iterator, Mapping
+from contextlib import contextmanager
 import ctypes
 from functools import cache
 from importlib import import_module
@@ -81,7 +81,7 @@ class Volume(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Command queue every library opens on. They share its order, so what one writes the next reads with no copy between, and the memory it allows.
 
-    `room` answers how many bytes may be allocated now, `None` leaving that to each library.
+    `room` answers a library how many bytes it may allocate now, `None` leaving that to the library.
     """
 
     metal: ModuleType
@@ -97,7 +97,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Opens a queue on the GPU of this Mac.
 
         Args:
-            memory: Bytes of the GPU this process may hold, what it made itself included. The libraries on the queue and its textures take no more together. Left out, it is what the device recommends.
+            memory: Bytes of the GPU this process may hold, what it made itself included. The libraries on the queue give up what they keep to stay within it, and a texture made here comes first. Left out, it is what the device recommends.
 
         Returns:
             Queue, or a fault for a Python without PyObjC or a machine without Metal 4.
@@ -117,11 +117,11 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         room = None if memory is None else ctypes.CFUNCTYPE(ctypes.c_uint64, ctypes.c_void_p, ctypes.c_uint64)(lambda _context, _bytes: max(memory - int(device.currentAllocatedSize()), 0))
         return Ok(cls(metal=metal, objc=objc, device=device, commands=commands, copies=device.newCommandQueue(), formats=formats, room=room))
 
-    @classmethod
+    @staticmethod
     @cache
-    def shared(cls) -> Outcome[Self]:
-        """Answers the queue this process keeps, for libraries whose caller has none of its own."""
-        return cls.open()
+    def shared() -> "Outcome[Queue]":
+        """Answers the one queue this process keeps, for libraries whose caller has none of its own."""
+        return Queue.open()
 
     @property
     def native(self) -> int:
@@ -135,10 +135,11 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     # --- [CALLS]
 
-    def pool(self) -> AbstractContextManager[object]:
+    @contextmanager
+    def pool(self) -> Generator[None]:
         """Drains what the calls inside leave to the Objective-C runtime."""
-        scope: AbstractContextManager[object] = self.objc.autorelease_pool()
-        return scope
+        with self.objc.autorelease_pool():
+            yield
 
     def failure(self, error: object, /) -> Mapping[str, object]:
         """Reads and releases the `NSError` a call left, its domain naming what opens the keys of its details."""
@@ -212,8 +213,7 @@ class Queue(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             descriptor.setDepth_(depth)
             descriptor.setStorageMode_(self.metal.MTLStorageModeShared)
             descriptor.setUsage_(self.metal.MTLTextureUsageShaderRead | self.metal.MTLTextureUsageShaderWrite | (0 if slices else self.metal.MTLTextureUsageRenderTarget))
-            size = row * rows * depth
-            texture = self.device.newTextureWithDescriptor_(descriptor) if self.room is None or self.room(None, size) >= size else None
+            texture = self.device.newTextureWithDescriptor_(descriptor)
             if texture is None:
                 return Error(Fault.of(NativeReason.OUT_OF_MEMORY, f"texture of {' x '.join(map(str, shape))}"))
             if pixels is not None:

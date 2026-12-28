@@ -98,7 +98,7 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
                 "archives": None if archives is None else bytes(archives),
                 "shipped": bytes(compiled) if compiled.is_file() else None,
                 "kept": kept,
-                "memory": {"room": None if queue is None else queue.room},
+                "memory": {"room": queue.room if isinstance(queue, Queue) else None},
             }
             stated = {"interface_digest": digest, "queue": queue, "shaders": [{"path": bytes(file)} for file in sources], "count": len(sources), "opening": opening}
             absent = (Fault.of(Reason.ABSENT, file.parent, "This installation reads the listing and computes nothing", member=file.name) for file in files if not file.is_file())
@@ -118,11 +118,11 @@ class NativeLibrary[Shared: Queue | None](msgspec.Struct, frozen=True, kw_only=T
     @property
     def pool(self) -> Callable[[], AbstractContextManager[object]]:
         """Scope of each call, which drains what it leaves to the object runtime of its host."""
-        return nullcontext if self.queue is None else self.queue.pool
+        return self.queue.pool if isinstance(self.queue, Queue) else nullcontext
 
     def failure(self, error: object, /) -> Mapping[str, object]:
         """Reads the error a call left into members of a `NativeFailure`, an `NSError` unless a library with an error of its own reads that here."""
-        return {} if self.queue is None else self.queue.failure(error)
+        return self.queue.failure(error) if isinstance(self.queue, Queue) else {}
 
     # --- [CALLS]
 
