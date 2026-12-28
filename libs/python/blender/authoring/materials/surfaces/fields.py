@@ -481,7 +481,9 @@ class _Tiles(msgspec.Struct, frozen=True, eq=False):
         """Tells an image of a tile from any other: the bake, the lanes it holds, the terms they are among and what scales them."""
         shape = tuple((name, plane.shape[-1]) for name, plane in self.limits.items())
         scale = tuple(self.reaches[name].tolist() for name in ("transmission_color", "scattering", "subsurface_radius_scale") if name in self.reaches)
-        return content_hash(SurfaceFields, self.files[tile].identity, pack, self.white_luminance, shape, scale, self.mesh_height is not None, arrays=(primaries(Color.from_rec709_linear_to_scene_linear),)).hex()
+        return content_hash(
+            SurfaceFields, self.files[tile].identity, pack, self.white_luminance, shape, scale, self.mesh_height is not None, arrays=(primaries(Color.from_rec709_linear_to_scene_linear),)
+        ).hex()
 
     def restated(self, maps: MaterialMaps, /) -> dict[str, Plane]:
         """Terms of some texels of one tile."""
@@ -555,9 +557,7 @@ def _layered[T](blend: Callable[[Input[float], T, T], T], factors: tuple[Input[f
     return reduce(lambda lower, layer: blend(layer[0], lower, layer[1]), zip(factors[1:], terms[1:], strict=True), terms[0])
 
 
-def _joined(
-    shader: Expr, factors: tuple[Input[float], ...], fields: tuple[SurfaceFields, ...], layers: tuple[dict[str, Input], ...], meters_per_unit: Input[float], /
-) -> dict[str, Input]:
+def _joined(shader: Expr, factors: tuple[Input[float], ...], fields: tuple[SurfaceFields, ...], layers: tuple[dict[str, Input], ...], meters_per_unit: Input[float], /) -> dict[str, Input]:
     """States layers that share a point as one surface, by the rules that join the closures of a texel in a bake. Anything no closure holds is averaged by area, and a coat over half a point keeps its thickness."""
     uv_map = next((field.uv_map for field in fields if field.uv_map), "")
 

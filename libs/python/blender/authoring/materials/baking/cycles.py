@@ -319,9 +319,7 @@ def _group_outputs(groups: Mapping[bpy.types.Material, bpy.types.ShaderNodeGroup
     return {key: socket for ports in candidates for key, socket in ports.items() if counts[key] == 1}
 
 
-def _route_signal(
-    scope: ExitStack, item: Bake, tree: bpy.types.ShaderNodeTree, material: bpy.types.Material | None, signal: Signal | bpy.types.ShaderNodeTree, /
-) -> Outcome[None]:
+def _route_signal(scope: ExitStack, item: Bake, tree: bpy.types.ShaderNodeTree, material: bpy.types.Material | None, signal: Signal | bpy.types.ShaderNodeTree, /) -> Outcome[None]:
     """Shows a field or sockets in place of a surface, over the mesh as the material displaces it or before."""
 
     def node[N: bpy.types.Node](kind: type[N], /) -> Outcome[N]:

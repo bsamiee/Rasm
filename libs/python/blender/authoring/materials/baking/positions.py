@@ -96,9 +96,12 @@ class SurfaceDomain(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return planes.map(held)
 
     def atlas(self, groups: tuple[frozenset[int], ...], pitch: float | None, /) -> Atlas:
-        """Gives the texels at a stated or measured pitch, those of each group of material slots under a number from 1, or without numbers where one group holds them all.
+        """Gives the texels at a stated or measured pitch, with what was measured there.
 
-        The same choices are one value until others are asked for, as a device keeps its planes for as long as that value lives.
+        Returns:
+            Texels of each group of material slots under a number from 1, or without numbers where one group holds
+            them all. The same choices are one value until others are asked for, as a device keeps its planes for
+            as long as that value lives.
         """
         asked = groups, pitch, tuple(self._curved)
         if asked not in self._laid:
