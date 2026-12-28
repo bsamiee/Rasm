@@ -172,8 +172,10 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
             IO<Tree<T>> work = enabled.Fold(changed, static (held, modifier) => held.Bind(modifier.Apply));
             _ = Session.Run(work.Scoped(Some(scope))).Match(
                 Succ: processed => fun(() => intermediateResult.SetTree(processed))(),
-                Fail: error => SolveNotice.Cancels(error)
-                    ? unit : fun(() => intermediateResult.AddMessage(Message.Error(Nomen.Name, error.Message)))());
+                Fail: error => solution.Token.IsCancellationRequested ? unit : fun(() => {
+                    intermediateResult.SetTree(Garden.TreeEmpty<T>());
+                    intermediateResult.AddMessage(Message.Error(Nomen.Name, error.Message));
+                })());
         });
         return base.ProcessResult(solution, intermediateResult);
     }

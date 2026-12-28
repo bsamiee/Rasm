@@ -68,7 +68,7 @@ internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
         => this with { Write = at => first(at).Bind(_ => Write(at)), Finer = Finer.Map(next => next.Map(finer => finer.With(first))) };
 
     internal static Fin<IterationResult> Reported(Fin<IterationResult> solved, Seq<SolveNotice> notices)
-        => solved.BindFail(static error => SolveNotice.Cancels(error) ? error : new IterationResult(_ => error)).Map(result => result.Noticed(notices));
+        => solved.BindFail(static error => new IterationResult(_ => error)).Map(result => result.Noticed(notices));
 
     private IterationResult Noticed(Seq<SolveNotice> notices) => With(at => at.Notify(notices).RunSafe(at.Environment));
 
@@ -80,7 +80,8 @@ internal sealed record IterationResult(Func<Solving, Fin<Unit>> Write) {
            select result with { Finer = steps.Head.Map(step => result.Next(IO.lift(() => step(value)).Flatten(), steps.Tail, solved)) || result.Finer };
 
     private IO<IterationResult> Next<T>(IO<T> made, Seq<Func<T, IO<T>>> steps, Func<EnvIO, object?, Fin<IterationResult>> solved) where T : notnull
-        => Refining(made, steps, solved).Bind(finer => IO.lift(finer.After(this))) | @catch(static error => !SolveNotice.Cancels(error), error => IO.lift(() => Stopped(error)));
+        => Refining(made, steps, solved).Bind(finer => IO.lift(finer.After(this)))
+            | @catch(static _ => true, error => IO.lift(environment => environment.Token.IsCancellationRequested ? Fin.Fail<IterationResult>(error) : Stopped(error)));
 
     private IterationResult Stopped(Error error) {
         _ = error.IsExceptional ? Session.Failed(error) : unit;
@@ -111,21 +112,18 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
 
     public static SolveNotice Warning(string text, Option<string> details = default) => new(MessageLevel.Warning, text) { Details = details };
 
-    public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error) => error.FoldM(leaf => Notice(leaf, absent).ToSeq()).As();
+    public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error) => error.FoldM(leaf => Seq(Notice(leaf, absent))).As();
 
     internal static bool Cancels(Error error) => error.IsCancellation || error.Is(Errors.Cancelled);
 
-    private static Option<SolveNotice> Notice(Error leaf, MessageLevel absent)
-        => Cancels(leaf) ? None : Some(new SolveNotice(
-            leaf.Only(RhinoReason.Missing) ? absent : MessageLevel.Error,
-            leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) });
+    private static SolveNotice Notice(Error leaf, MessageLevel absent)
+        => new(leaf.Only(RhinoReason.Missing) ? absent : MessageLevel.Error, leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) };
 
+    [System.ComponentModel.Description("Says what failed at its object. A function that gave up by itself, as after a time of its own, failed too, and the solution goes on. One that ends with its solution has nothing to say")]
     internal static Unit Reported(IDataAccess access, Error error, MessageLevel absent = MessageLevel.Error)
-        => (when(Cancels(error), IO.lift(access.Solution.Cancel)).As()
-            >> error.FoldM(leaf => Notice(leaf, absent).Map(notice => (Leaf: leaf, Notice: notice)).ToSeq()).As()
-                .Iter(row => when(row.Leaf.IsExceptional, IO.lift(() => Session.Failed(row.Leaf))).As() >> IO.lift(() => row.Notice.Sent(access)))
-                .As())
-            .Run();
+        => when(!access.Solution.Token.IsCancellationRequested, error.FoldM(leaf => Seq((Leaf: leaf, Notice: Notice(leaf, absent)))).As()
+            .Iter(row => when(row.Leaf.IsExceptional, IO.lift(() => Session.Failed(row.Leaf))).As() >> IO.lift(() => row.Notice.Sent(access)))
+            .As()).As().Run();
 
     internal Unit Sent(IDataAccess access) => Native(access.Solution.Id).Iter(access.AddMessage);
 

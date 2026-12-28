@@ -137,7 +137,6 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
     private Fin<T> Admitted<T>(Func<Fin<T>> apply)
         => _status.Bind(_ => apply().MapFail(error => {
             _status = error;
-            _ = Conversions.Present(SolveNotice.Cancels(error), solution).Iter(static current => current.Cancel());
             return error;
         }));
 }
@@ -292,9 +291,7 @@ public sealed class Solving : IProgress<double> {
     internal Unit Finished(Func<Fin<Unit>> solve) => Try.lift(solve).Run().IfFail(error => Rejected(Rows, error));
 
     internal static Unit Rejected(Seq<Solving> rows, Error error, MessageLevel absent = MessageLevel.Error)
-        => SolveNotice.Cancels(error)
-            ? SolveNotice.Reported(rows[0].Access, error, absent)
-            : rows.Iter(static row => ignore(row.Writes.Reject())).Return(rows[0].Writes.Notify(() => SolveNotice.Reported(rows[0].Access, error, absent)));
+        => rows.Iter(static row => ignore(row.Writes.Reject())).Return(rows[0].Writes.Notify(() => SolveNotice.Reported(rows[0].Access, error, absent)));
 
     public IO<Unit> Notify(params Seq<SolveNotice> notices)
         => when(notices.Exists(static notice => notice.Level is MessageLevel.Error), IO.lift(() => Rows.Iter(static row => ignore(row.Writes.Reject())))).As()
@@ -306,7 +303,7 @@ public sealed class Solving : IProgress<double> {
         => IO.lift(env => {
             Fin<TOut>[] slots = new Fin<TOut>[items.Count];
             ParallelBudget.For(0, slots.Length, env.Token, index => slots[index] = IO.lift(() => body(items[index])).Flatten().RunSafe(env)
-                .MapFail(error => SolveNotice.Cancels(error) ? error : Fault.Of(RhinoReason.Failed, typeof(T), index, error)));
+                .MapFail(error => Fault.Of(RhinoReason.Failed, typeof(T), index, error)));
             env.Token.ThrowIfCancellationRequested();
             return toSeq(slots).Traverse(static slot => slot).As();
         });
