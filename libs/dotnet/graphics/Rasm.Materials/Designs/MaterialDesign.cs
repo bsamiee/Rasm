@@ -292,7 +292,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
             Some: held => this with { Collected = Some(held + edit) },
             None: () => Shown.Match(
                 Some: shown => shown.Whole.Edit(edit.In(shown.State)).Bind(whole => whole.In(shown.State)),
-                None: () => Bound.Bind(held => Applied(held, edit))));
+                None: () => Bound.Bind(held => Applied(held, edit.Placed(this)))));
     }
 
     private Fin<MaterialDesign> Applied(Held held, MaterialEdit edit)

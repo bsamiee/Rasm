@@ -7,7 +7,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using Rasm.ClangSharp;
+using Rasm.Editing.Values;
 using Rasm.Imaging;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Print;
 using Rasm.Imaging.Shading;
@@ -48,6 +50,57 @@ internal closed record Change(string Place) {
 
     internal sealed record Node(string Place, string Stage, Option<string> Name, ImmutableArray<byte> Record) : Change(Place);
 
+    internal sealed record Pattern(string Place, Field Root, HashMap<Field, string> Names, HashMap<Picture, string> Files) : Change(Place) {
+        internal static Pattern Joined(string name, Func<Func<string, Field>, Field> joined, HashMap<Picture, string> files) {
+            Dictionary<Field, string> names = [];
+            Field field = joined(Named);
+            Field root = names.ContainsKey(field.Source) ? Field.Of(new field_value()).Following(static (ref field_value value) => ref value.value, field)
+                : ReferenceEquals(field, field.Source) ? field : field.Shown;
+            return new Pattern($"fields.{name}", root.Source, toHashMap(names.Select(static pair => (pair.Key, pair.Value))), files);
+
+            Field Named(string key) {
+                Field source = Field.Of(new field_time());
+                names.Add(source, key);
+                return source;
+            }
+        }
+
+        internal MaterialEdit Placed(MaterialDesign design, Func<string, bool> taken) {
+            string prefix = Place[..(Place.LastIndexOf('.') + 1)];
+            string name = Place[prefix.Length..];
+            Seq<Field> steps = Field.Ordered(Root).Filter(step => !Names.ContainsKey(step));
+            HashMap<Field, string> keys = steps.Fold(Names.Add(Root, name), Added);
+            return steps.Fold(MaterialEdit.Empty, (edit, step) => edit + Written(step, prefix + keys[step]));
+
+            HashMap<Field, string> Added(HashMap<Field, string> held, Field step) {
+                string title = design.Listing.Record(step.Record.Name).Map(static record => record.Title).IfNone(step.Record.Name);
+                return held.ContainsKey(step) ? held : held.Add(step, MaterialDesign.Unused($"{name} {title}", key => taken(key)
+                    || held.Exists(value => string.Equals(value, key, StringComparison.Ordinal)) || design.Stated(prefix + key).IsSome));
+            }
+
+            MaterialEdit Written(Field step, string place)
+                => step.Parts.Fold(MaterialEdit.Of(this with { Place = place, Root = step }), (edit, part) => edit + (part is FieldPart.Listing ? MaterialEdit.Empty
+                    : design.Listing.Record(step.Record.Name).Bind(record => design.Listing.Place(record, part.Offset, part is FieldPart.Following follow ? follow.Lanes * sizeof(float) : sizeof(uint)))
+                        .Map(member => Connected(part, member, $"{place}.{member.Path}")).IfNone(() => Unsupported(place))));
+
+            MaterialEdit Connected(FieldPart part, MaterialPlace member, string place)
+                => part switch {
+                    FieldPart.Reading read => MaterialEdit.Set(place, keys[read.Field.Source]),
+                    FieldPart.Showing shown => shown.Picture.Map(picture => Files.Find(picture).Match(Some: path => MaterialEdit.Set(place, path),
+                        None: () => picture is Picture.Image { Source: PixelSource.Frame frame } ? MaterialEdit.Set(place, frame.Data) : Unsupported(place))).IfNone(() => Unsupported(place)),
+                    FieldPart.Following follow when member.Parameter is MaterialParameter.Valued valued => MaterialEdit.Stated(place, MaterialValue.Lanes(valued).Followed(
+                        Some((keys[follow.Field.Source], Some(follow.Field.Lane), follow.Once ? FieldReach.Surface : FieldReach.Texel)), Curve(follow))),
+                    _ => Unsupported(place),
+                };
+
+            static MaterialEdit Unsupported(string place) => MaterialEdit.Failed(Fault.Of(MaterialReason.Unsupported, new MaterialRefusal(place)));
+
+            static Response<Seq<double>> Curve(FieldPart.Following follow)
+                => follow.Field.Response.Map(curve => new Response<Seq<double>>(curve.Knots.Map(knot => new Knot<Seq<double>>(knot.At,
+                    Seq<double>(knot.Value.X, knot.Value.Y, knot.Value.Z, knot.Value.W).Take(follow.Lanes)))) { Blend = curve.Blend, Measure = curve.Measure }).IfNone(new Response<Seq<double>>());
+        }
+    }
+
     internal sealed record Laid(string Place, MaterialDesign Part) : Change(Place);
 
     internal sealed record Named(string Place, material_edit_kind Kind, string Name) : Change(Place);
@@ -58,7 +111,8 @@ internal closed record Change(string Place) {
         return this switch {
             Text { Json: var json } => Stated(material_edit_kind.text, pins.Text(json), Encoding.UTF8.GetByteCount(json)),
             Lanes { Numbers: var numbers } => Stated(material_edit_kind.lanes, pins.Of<double>(numbers.ToArray()), numbers.Count),
-            Node node => Stated(material_edit_kind.node, pins.Of<material_node>(new[] { Record(node) }), 1),
+            Node node => Record(node.Stage, node.Name, node.Record.AsMemory()),
+            Pattern pattern => Record(pattern.Root.Record.Name, None, pattern.Root.Written(static _ => 0u, static _ => 0, rows => (nint)pins.Of(rows))),
             Laid { Part: var part } => Stated(material_edit_kind.design, (void*)part.Bound.Map(static held => (nint)held.Native).IfFail(0), 1),
             Named { Kind: var kind, Name: var name } => Stated(kind, pins.Text(name), 1),
             Bare { Kind: var kind } => Stated(kind, value: null, count: 0),
@@ -66,12 +120,13 @@ internal closed record Change(string Place) {
 
         material_edit Stated(material_edit_kind kind, void* value, int count) => new() { place = pins.Text(Place), value = value, count = (nuint)count, kind = kind };
 
-        material_node Record(Node node) {
-            material_entry[] entries = [.. node.Name.Map(name => new material_entry { place = pins.Text(""), name = pins.Text(name) }).ToSeq()];
-            return new() {
-                stage = pins.Text(node.Stage), record = pins.Of(node.Record.AsMemory()), size = (nuint)node.Record.Length,
+        material_edit Record(string stage, Option<string> named, ReadOnlyMemory<byte> record) {
+            material_entry[] entries = [.. named.Map(name => new material_entry { place = pins.Text(""), name = pins.Text(name) }).ToSeq()];
+            material_node node = new() {
+                stage = pins.Text(stage), record = pins.Of(record), size = (nuint)record.Length,
                 entries = pins.Of<material_entry>(entries), entry_count = (nuint)entries.Length,
             };
+            return Stated(material_edit_kind.node, pins.Of<material_node>(new[] { node }), 1);
         }
     }
 }
@@ -174,6 +229,12 @@ public sealed class MaterialEdit {
     [Description("Adds or replaces a field that any control can follow by its name")]
     public static MaterialEdit Field(string name, MaterialPreset preset) => StageStart.Of(preset).At($"fields.{name}", None, None, None);
 
+    [Description("Adds a field with all the fields it reads. Give files for pictures without pixels of their own. The design saves pixels it holds beside it")]
+    public static MaterialEdit Field(string name, Field field, HashMap<Picture, string> files = default) => Field(name, _ => field, files);
+
+    [Description("Joins fields by name with one another and with fields of pictures. The field a name stands for reads its first number unless a lane is chosen")]
+    public static MaterialEdit Field(string name, Func<Func<string, Field>, Field> joined, HashMap<Picture, string> files = default) => Of(Change.Pattern.Joined(name, joined, files));
+
     public static MaterialEdit Field<TRecord>(string name, TRecord record) where TRecord : unmanaged => StageStart.Of(record).At($"fields.{name}", None, None, None);
 
     internal static MaterialEdit Field(string name, MaterialRecord record, Option<MaterialPreset> preset = default) => StageStart.Of(record, preset).At($"fields.{name}", None, None, None);
@@ -269,6 +330,14 @@ public sealed class MaterialEdit {
     internal static MaterialEdit Holding(HashMap<string, PixelFrame> pictures) => new(Seq<Change>()) { Pictures = pictures };
 
     internal static MaterialEdit Failed(Error error) => new(error);
+
+    internal MaterialEdit Placed(MaterialDesign design)
+        => Changes.Match(Succ: rows => rows.Exists(static row => row is Change.Pattern)
+            ? rows.Fold(Holding(Pictures), (edit, row) => edit + (row is Change.Pattern pattern
+                ? pattern.Placed(design, key => design.Step(key).IsSome || rows.Exists(change => Takes(change, key)) || edit.Changes.IfFail([]).Exists(change => Takes(change, key)))
+                : Of(row))) : this, Fail: Failed);
+
+    private static bool Takes(Change change, string key) => change.Place.EndsWith($".{key}", StringComparison.Ordinal);
 
     [Description("An edit at a place that may not be there")]
     internal static MaterialEdit At(Fin<string> place, Func<string, MaterialEdit> edit) => place.Match(Succ: edit, Fail: Failed);
