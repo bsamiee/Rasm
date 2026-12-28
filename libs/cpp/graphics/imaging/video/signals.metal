@@ -418,7 +418,7 @@ struct Head_pass {
     }
 };
 
-static inline auto dropout(const Raster_clock clock, const imaging_video_tape& tape, const float rate, const int column, const uint line) -> uint {
+static inline auto dropout(const Raster_clock clock, constant imaging_video_tape& tape, const float rate, const int column, const uint line) -> uint {
     constexpr uint bins = 4U;
     constexpr uint bins_per_lifetime = 16U;
     constexpr uint retained_lifetimes = 8U;
@@ -445,7 +445,7 @@ static inline auto dropout(const Raster_clock clock, const imaging_video_tape& t
         [](const uint state) { return (state & 1U) == 0U; });
 }
 
-inline auto recorded(const imaging_video_tape& tape, const thread Signal_line& at) -> float4 {
+inline auto recorded(constant imaging_video_tape& tape, const thread Signal_line& at) -> float4 {
     const Raster_clock clock = at.clock;
     const float driving = at.driven(at.column).x;
     const float decay = metal::exp(-1.0F / metal::max(tape.emphasis_time * clock.rate, FLT_EPSILON));
@@ -466,7 +466,7 @@ inline auto recorded(const imaging_video_tape& tape, const thread Signal_line& a
     return float4(heard, strength * at.read(at.column).yz + tape.chroma_noise * clock.density(tape.band.chroma[0]) * grain.zw, state == 2U ? -1.0F : strength > 0.0F ? at.read(at.column).w : 0.0F);
 }
 
-inline auto played(const imaging_video_tape& tape, const thread Signal_line& at) -> float4 {
+inline auto played(constant imaging_video_tape& tape, const thread Signal_line& at) -> float4 {
     const Raster_clock clock = at.clock;
     const imaging_video_transport transport = tape.transport;
     const float driving = at.driven();
