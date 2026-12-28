@@ -16,7 +16,8 @@ from rasm.datablocks.ids.ownership import OwnershipTag, property_identifier
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import write
-from rasm.materials.forming.processes import Place, Process, Stock
+from rasm.materials.forming.fields import Place
+from rasm.materials.forming.processes import Process, Stock
 from rasm.materials.forming.recipes import PROCESSES
 from rasm.materials.forming.shading import shade_surface
 from rasm.materials.slots import assign_material

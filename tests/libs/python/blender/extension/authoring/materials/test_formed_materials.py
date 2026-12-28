@@ -20,9 +20,10 @@ from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.scenes import use_cycles
 from rasm.datablocks.evaluation.geometry import evaluated_mesh, member_values
 from rasm.datablocks.rna.writes import write
+from rasm.materials.forming.fields import Length
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.forming.placement import control_socket, displace, place_processes, rain_on, SURFACE_CHAIN, update_processes, vary_by_object
-from rasm.materials.forming.processes import Layer, Length, Process, Stock, SurfaceState
+from rasm.materials.forming.processes import Layer, Process, Stock, SurfaceState
 from rasm.materials.forming.recipes import RECIPES
 from rasm.materials.forming.shading import surface_properties
 from rasm.materials.weathering.storms import storm
