@@ -139,7 +139,7 @@ public abstract record MaterialFormat {
 internal static class MaterialReading {
     private static readonly FrozenDictionary<material_property, (material_property Weight, int Lane, bool Always)> s_weights = new (material_property Weight, int Lane, Seq<material_property> Always, Seq<material_property> Changed)[] {
         (material_property.conductor, 3, [material_property.conductor], [material_property.edge_tint, material_property.conductor_weight]),
-        (material_property.haze, 3, [material_property.haze, material_property.haze_roughness], [material_property.haze_anisotropy, material_property.haze_within]),
+        (material_property.haze, 3, [material_property.haze, material_property.haze_roughness], [material_property.haze_anisotropy, material_property.haze_within, material_property.haze_lean]),
         (material_property.transmission, 3, [material_property.transmission, material_property.thickness], [
             material_property.transmission_depth, material_property.scattering, material_property.transmission_scatter_anisotropy, material_property.dispersion,
         ]),
@@ -153,7 +153,7 @@ internal static class MaterialReading {
         (material_property.fluorescence, 3, [material_property.fluorescence, material_property.fluorescence_band], []),
         (material_property.glint_density, 0, [], [material_property.glint_roughness, material_property.coarse_glint_density]),
         (material_property.coarse_glint_density, 0, [], [material_property.coarse_glint_roughness, material_property.coarse_glint_share]),
-        (material_property.wall_depth, 0, [], material_texel.Stored.Map(static channel => channel.Property).Filter(static property => property is >= material_property.wall and <= material_property.wall_share and not material_property.wall_depth).Strict()),
+        (material_property.wall_depth, 0, [], material_texel.Stored.Map(static channel => channel.Property).Filter(static property => property is >= material_property.wall and <= material_property.wall_from and not material_property.wall_depth).Strict()),
     }.SelectMany(static row => row.Always.Map(property => (Property: property, Gate: (row.Weight, row.Lane, true))) + row.Changed.Map(property => (Property: property, Gate: (row.Weight, row.Lane, false))))
         .ToFrozenDictionary(static row => row.Property, static row => row.Gate);
 
