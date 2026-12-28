@@ -293,7 +293,7 @@ private:
 
     class Arena {
     public:
-        Arena(std::span<std::byte> room, std::size_t used)
+        Arena(std::span<std::byte> room [[clang::lifetimebound]], std::size_t used)
             : room_{room}, used_{used} {}
 
         auto used() const -> std::size_t { return used_; }
