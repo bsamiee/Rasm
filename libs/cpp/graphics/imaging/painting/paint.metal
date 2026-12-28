@@ -3,6 +3,7 @@
 #include "graphics/imaging/analysis/structure_tensor.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
@@ -15,6 +16,7 @@
 #include "graphics/shading/random/distributions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
+#include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "paint.h"
 
@@ -998,6 +1000,112 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const Paint_layer finished = metal::is_null_texture(strokes) ? followed(start) : painted(start);
     finished.paint.write(output, at);
     write_ground(under, paints.seen(finished.ground, paints.binder()), at);
+}
+
+// --- [SPRAY]
+
+[[kernel]] void imaging_paint_mist_laid(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> before [[texture(1)]],
+    const device packed_ushort2* storage [[buffer(0)]],
+    const constant imaging_distance_transform& transform [[buffer(1)]],
+    const constant imaging_paint_mist& mist [[buffer(2)]]) {
+    const uint2 at = grid_position();
+    const Nearest_sites sites{storage, texture_extent(output), transform};
+    const auto away = [&](const uint set) {
+        const int2 site = sites(at, set);
+        return site.x >= 0 ? metal::max(metal::distance(float2(at), float2(site)) - 0.5F, 0.0F) * mist.pixel : INFINITY;
+    };
+    const float past = away(0U);
+    const auto fallen = [&] {
+        const float share = past / mist.reach;
+        return 1.0F / (1.0F + share * share);
+    };
+    const auto opened = [&] {
+        const float inside = past > 0.0F ? -past : away(1U);
+        const float width = 0.5F * metal::max(mist.reach, mist.pixel);
+        return metal::smoothstep(-width, width, inside);
+    };
+    output.write(float4(read_or(before, at, float4(1.0F)).x * (transform.complement != 0U ? opened() : fallen()), 0.0F, 0.0F, 1.0F), at);
+}
+
+[[kernel]] void imaging_paint_sprayed(metal::texture2d_array<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d_array<float, metal::access::write> under [[texture(1)]],
+    metal::texture2d_array<float, metal::access::read> painting [[texture(2)]],
+    metal::texture2d_array<float, metal::access::read> ground [[texture(3)]],
+    metal::texture2d<float, metal::access::read> mist [[texture(4)]],
+    metal::texture2d<float, metal::access::read> table [[texture(5)]],
+    metal::texture2d<uint, metal::access::read> labels [[texture(6)]],
+    metal::texture2d<float, metal::access::read> numbers [[texture(7)]],
+    const constant imaging_paint_spray& spray [[buffer(0)]],
+    const constant imaging_paint_sheet& sheet [[buffer(1)]]) {
+    struct Landed {
+        float depth MEANING("Meters of paint from the drops a pixel shows");
+        float number MEANING("Finer drops over the pixel");
+        float volume MEANING("Meters of paint in them");
+    };
+
+    constexpr float most_drops MEANING("Drops over a point past which they run into an even film") = 6.0F;
+    constexpr float cap MEANING("Mean height of a drop over that of its middle") = 0.5F;
+    const uint2 at = grid_position();
+    const uint2 last = texture_extent(painting) - 1U;
+    const Paints paints{table, paint_planes(output)};
+    const float2 point = shading::sample_position(at) * sheet.pixel;
+    const auto labeled = same_chart(labels, at);
+    const auto numbered = same_chart(numbers, at);
+    const float share = read_or(mist, at, float4(1.0F)).x;
+    const uint octaves = metal::clamp(uint(metal::rint(metal::log2(spray.coarsest / spray.finest))), 1U, uint(Boolean_model::most_levels));
+    const Boolean_model sizes{.share = 1.0F, .size = spray.coarsest, .least = 0.5F, .falloff = 2.0F, .levels = octaves, .kept = metal::max(share, 1.0e-3F)};
+    const float2 moments = sizes.moments();
+    const float height = cap * spray.flatness * spray.coarsest * moments.y / moments.x;
+    const float wanted = spray.film / (float(octaves) * height) * float((1U << octaves) - 1U);
+    const Surface_location place{float3(point, 0.0F), float3(sheet.pixel, 0.0F, 0.0F), float3(0.0F, sheet.pixel, 0.0F)};
+    const Boolean_model law = with<&Boolean_model::share>(sizes, metal::min(wanted, most_drops)).within(boolean_visits, place);
+    const float apart = safe_div(law.share, wanted);
+
+    const auto drop = [&](const Landed held, const Boolean_element<2> element) {
+        const float2 local(element.local[0].value, element.local[1].value);
+        const uint2 middle = uint2(metal::clamp(int2(metal::floor((point - local * element.radius) / sheet.pixel)), int2(0), int2(last)));
+        const bool lands = element.draw.y < read_or(mist, middle, float4(1.0F)).x && labeled(middle) && numbered(middle);
+        const float rise = 2.0F * element.radius * spray.flatness * metal::max(1.0F - metal::length_squared(local), 0.0F);
+        return Landed{held.depth + (lands ? rise : 0.0F), held.number, held.volume};
+    };
+    const auto joined = [&](const Landed held, const Landed drawn, const Boolean_level level) {
+        const float finer = level.share * share * (1.0F - level.seen);
+        return Landed{held.depth + level.seen * drawn.depth, held.number + finer, held.volume + finer * cap * spray.flatness * level.size * moments.y / moments.x};
+    };
+    const Landed landed = share > 0.0F && spray.film > 0.0F ? boolean_fold<2>(law, place, spray.seed, Landed{0.0F, 0.0F, 0.0F}, drop, joined) : Landed{0.0F, 0.0F, 0.0F};
+
+    const Painted before = Painted::of(painting, at);
+    const bool dry = before.water < driest;
+    const float covered = dry ? -expm1(-landed.number) : 0.0F;
+    const float even = (1.0F - apart) * share * spray.film + (dry ? 0.0F : landed.volume);
+    const float depth = micrometers * (landed.depth + even);
+    const Paint_film mix = paint_mix(spray.mix, paints.planes) * spray.pigment;
+    const Paint_film fresh = mix * depth;
+    const Paint_film loosened = fresh * paints.loose();
+    const Band_spectrum bare = paint_ground(ground, at);
+    const float index = paints.binder();
+    const auto misted = [&] {
+        const Band_spectrum held = paints.over(before.film(), bare, index);
+        const Band_spectrum hidden = paints.over(mix * (micrometers * landed.volume / covered), held, index);
+        return Band_spectrum{metal::mix(held.shorter, hidden.shorter, covered), metal::mix(held.longer, hidden.longer, covered)};
+    };
+    const bool buries = covered > 0.0F;
+    const Paint_film settled = buries ? Paint_film{} : dry ? before.film() : before.settled;
+    const Paint_film floating = dry ? Paint_film{} : before.floating;
+    const float water = (dry ? 0.0F : before.water) + depth;
+    const bool wet = water >= driest;
+    const float below = buries ? paints.depth(before.film()) + micrometers * landed.volume : 0.0F;
+    Painted{
+        wet ? floating + loosened : Paint_film{},
+        settled + (fresh - loosened) + (wet ? Paint_film{} : floating + loosened),
+        before.height + below,
+        water,
+        wet ? (depth > 0.0F ? 1.0F : before.wet) : 0.0F,
+        buries ? paints.roughness(below, before.roughness) : before.roughness
+    }
+        .write(output, at);
+    write_ground(under, buries ? misted() : bare, at);
 }
 
 // --- [LAYERS]

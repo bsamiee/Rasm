@@ -112,6 +112,19 @@
         "dry_hog": { "base": "hog_flat", "film": 5e-5, "spending": 0.03, "streaking": 0.8, "lifting": 0.7, "pickup": [0.0, 0.1], "refill": 1 },
         "clean_flat": { "base": "hog_flat", "film": 0.0, "pigment": 0.0, "pickup": [0.4, 0.8], "mingling": [0.8, 1.0] }
     },
+    "imaging_paint_spray": {
+        "can": {
+            "source": "Drops twice as wide on the wall as a full can throws them, their widths at 10 and 90% of the mass, and half of the wall covered 9.6 mm past a film of 60 um, all by RIVM report 320104008. A drop keeps its volume as it lands, which makes it a sixth as high as wide. Pigment and stencil chosen",
+            "film": 6e-5,
+            "pigment": 0.15,
+            "mist": 0.0039,
+            "finest": 5.4e-5,
+            "coarsest": 0.0007,
+            "flatness": 0.167,
+            "standoff": 0.0015
+        },
+        "flicked": { "base": "can", "source": "Chosen", "film": 3e-6, "pigment": 0.2, "mist": 0.04, "finest": 0.0004, "coarsest": 0.0032, "flatness": 0.08, "standoff": 0.0 }
+    },
     "imaging_paint_step": {
         "washed": { "kind": "wash", "seconds": 1000000.0, "wash": "wash", "brush": "hog_flat" },
         "left_wet": { "base": "washed", "seconds": 60.0 },
@@ -122,6 +135,8 @@
         "blocked_in": { "base": "worked_up", "brush": { "width": 0.02, "tolerance": 0.0 } },
         "detailed": { "base": "worked_up", "brush": "sable_round" },
         "touched_in": { "base": "worked_up", "brush": "gouache_round" },
-        "scumbled": { "base": "worked_up", "brush": "dry_hog" }
+        "scumbled": { "base": "worked_up", "brush": "dry_hog" },
+        "sprayed": { "base": "worked_up", "kind": "spray", "spray": "can" },
+        "spattered": { "base": "sprayed", "spray": "flicked" }
     }
 }

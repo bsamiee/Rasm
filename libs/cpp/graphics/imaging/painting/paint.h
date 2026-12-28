@@ -150,15 +150,37 @@ typedef struct SUBJECT(form) imaging_paint_brush {
     uint32_t seed SEED("Draw of the hand");
 } imaging_paint_brush;
 
+typedef struct SUBJECT(form) imaging_paint_spray {
+    float mix PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Share of each of the palette's pigments in the paint")[imaging_paint_limit_pigments];
+    float film PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Mean depth of wet paint where it points at") USUAL(1.0e-6F, 1.0e-4F);
+    float pigment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume of pigment in that wet paint") USUAL(0.05F, 0.4F);
+    float mist PARAMETER(parameter_unit_meter, 1.0e-5F, 1.0F, "Distance past the place it points at where half as much lands. It grows with the distance it is held at") USUAL(2.0e-3F, 0.02F);
+    float finest PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Width on the sheet of the finest drops. Every width twice another holds as much paint") USUAL(5.0e-5F, 5.0e-4F);
+    float coarsest PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Width of the coarsest drops") USUAL(3.0e-4F, 5.0e-3F);
+    float flatness PARAMETER(parameter_unit_one, 0.001F, 1.0F, "Height of a drop on the sheet over its width") USUAL(0.05F, 0.2F);
+    float standoff PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Width over which the edge of a stencil fades, which grows with its distance from the sheet. 0 for one that lies on it")
+        USUAL(0.0F, 3.0e-3F);
+    uint32_t seed SEED("Draw of the drops");
+} imaging_paint_spray;
+
+typedef struct imaging_paint_mist {
+    float reach MEANING("Meters past an edge after which half of the paint is left, or over which it fades there");
+    float pixel;
+} imaging_paint_mist;
+
 typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_step_kind : uint32_t {
     imaging_paint_step_kind_wash MEANING("Water, with or without pigment. Clean water is a drop, stirring and blotting lift paint"),
     imaging_paint_step_kind_brush MEANING("Marks of a loaded brush"),
-    imaging_paint_step_kind_glaze MEANING("The dry painting becomes the ground of the layers after it, out of reach of their water")
+    imaging_paint_step_kind_glaze MEANING("The dry painting becomes the ground of the layers after it, out of reach of their water"),
+    imaging_paint_step_kind_spray MEANING("Drops from a can or a flicked brush, through a stencil where one is drawn")
 } imaging_paint_step_kind;
 
 typedef struct SUBJECT(form) imaging_paint_step {
     imaging_paint_step_kind kind;
-    uint32_t drawing PARAMETER(parameter_unit_one, 0, imaging_paint_limit_drawings, "Drawn stroke it follows, counted from 1. 0 follows the picture, or covers the sheet where there is none");
+    uint32_t drawing PARAMETER(parameter_unit_one,
+        0,
+        imaging_paint_limit_drawings,
+        "Drawn stroke it follows, counted from 1. 0 follows the picture, or covers the sheet where there is none. A spray without one covers the sheet");
     uint32_t medium PARAMETER(parameter_unit_one,
         0,
         imaging_paint_limit_media,
@@ -166,6 +188,7 @@ typedef struct SUBJECT(form) imaging_paint_step {
     float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the paint then runs before the next step. Past the time it takes to dry, it is dry. A glaze is dry already");
     imaging_paint_wash wash;
     imaging_paint_brush brush;
+    imaging_paint_spray spray;
 } imaging_paint_step;
 
 typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint32_t {
@@ -189,7 +212,8 @@ typedef enum __attribute__((enum_extensibility(open))) imaging_paint_role : uint
     imaging_paint_role_mixtures MEANING("Films of pigment for each color of the picture, by the palette of a medium"),
     imaging_paint_role_drawings
     MEANING("First of the drawn strokes. Each takes two roles: what it leaves (micrometers of pigment, micrometers of water, load, coverage), then its contact (meters along, "
-            "place across from -1 to 1, pressure, heading in radians). After the last of them come the strokes of each brush that paints from the picture, one role each, a texel for a stroke: "
+            "place across from -1 to 1, pressure, heading in radians). A spray points at the coverage of the first, and passes where the second, its stencil, is open in red. After the last of them "
+            "come the strokes of each brush that paints from the picture, one role each, a texel for a stroke: "
             "its middle in meters, heading and place in the order of painting, 0 or less for none, then the meters it reaches back and ahead, curvature a meter and load, then the pigment of its "
             "two colors in micrometers")
 } imaging_paint_role;
@@ -200,7 +224,8 @@ static_assert(imaging_paint_limit_pigments == 4U * imaging_paint_limit_planes &&
 static_assert(sizeof(imaging_paint_sheet) == 24U + sizeof(paper_tooth) && sizeof(imaging_paint_water) == 36U && sizeof(imaging_paint_round) == 20U
               && sizeof(imaging_paint_wash) == 36U + 4U * imaging_paint_limit_pigments && sizeof(imaging_paint_brush) == 124U + 8U * imaging_paint_limit_pigments);
 static_assert(sizeof(imaging_paint_medium) == sizeof(imaging_paint_palette) + sizeof(imaging_paint_water)
-              && sizeof(imaging_paint_step) == 16U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) && alignof(imaging_paint_step) == 4U);
+              && sizeof(imaging_paint_step) == 16U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) + sizeof(imaging_paint_spray)
+              && sizeof(imaging_paint_spray) == 32U + 4U * imaging_paint_limit_pigments && sizeof(imaging_paint_mist) == 8U && alignof(imaging_paint_step) == 4U);
 static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings + imaging_paint_limit_brushes <= 64U);
 
 #ifndef __METAL_VERSION__
