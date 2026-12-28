@@ -1,4 +1,4 @@
-"""CLI `capture` command: solves and renders filming shoots on Metal into clips and manifests."""
+"""Record a take on Metal and publish its clips with their capture manifest."""
 
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from functools import lru_cache, partial, reduce
@@ -48,7 +48,7 @@ class _CaptureResult(msgspec.Struct, frozen=True, kw_only=True):
         return f"{self.manifest} ({self.subject} {self.take}, {self.clips} clips of {self.pictures} pictures)"
 
 
-class _MetalLibraries(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class _CaptureSession(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     queue: Queue
     config: PyOpenColorIO.Config
     effects: EffectLibrary
@@ -64,7 +64,7 @@ class _MetalLibraries(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return read_file(path, self.config).bind(lambda image: image.converted(self.config, REC709_SCENE)).map(ImageFile.rgba)
 
 
-class _SceneRun(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class _Recording(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     scene: Scene
     solvers: SolverLibrary | None
     clips: tuple[tuple[Capture, str], ...]
@@ -85,20 +85,20 @@ async def capture(*shoots: Path, take: tuple[str, ...] = (), output: Path | None
     Yields:
         Each take once its clips are whole, or the faults that left it undone.
     """
-    match await to_thread.run_sync(_MetalLibraries.open):
-        case Error(faults):
-            yield Error(faults)
-            return
-        case Ok(libraries):
-            pass
+    opened = await to_thread.run_sync(_CaptureSession.open)
+    if isinstance(opened, Error):
+        yield opened
+        return
+    libraries = opened.ok
     try:
         for source in shoots:
             match RecordFile(path=source, decoder=msgspec.json.Decoder(Shoot)).read():
-                case Error(faults):
-                    yield Error(faults)
+                case Error() as refused:
+                    yield refused
                 case Ok(shoot):
-                    for name, stated in ((name, stated) for name, stated in shoot.takes.items() if not take or name in take):
-                        yield await to_thread.run_sync(_capture_take, libraries, source, shoot, name, stated, output or source.parent, revision)
+                    names = (name for name in shoot.takes if not take or name in take)
+                    for name in names:
+                        yield await to_thread.run_sync(_capture_take, libraries, source, shoot, name, output or source.parent, revision)
     finally:
         libraries.progress.cancel()
 
@@ -106,18 +106,18 @@ async def capture(*shoots: Path, take: tuple[str, ...] = (), output: Path | None
 # --- [SCENES]
 
 
-def _build_run(libraries: _MetalLibraries, shoot: Shoot, take: Take, folder: Path, piece: int, /) -> Outcome[_SceneRun]:
+def _scene(libraries: _CaptureSession, shoot: Shoot, take: Take, folder: Path, piece: int, /) -> Outcome[_Recording]:
     stems = {".".join(filter(None, (name, key, str(piece)))): (camera, key, ground) for name, camera in take.cameras.items() for key, ground in take.grounds_for(camera, piece).items()}
     supplies: Mapping[str, Outcome[object]] = {"piece": Ok(piece), **{name: Ok(value) for name, value in take.clock.items()}}
     reels = dict.fromkeys(reel for _, _, ground in stems.values() for reel in take.reels_for(ground).values())
     files = dict.fromkeys(shown for index in range(take.count) for reel in reels if isinstance(shown := reel.source_at(index), str))
     lacking = next((path for name in files if not (path := folder / name).is_file()), None)
 
-    def build_layers(layers: tuple[object, ...], stem: str, camera: Camera, ground: Ground, /) -> Outcome[tuple[Layer, ...]]:
+    def clip_layers(layers: tuple[object, ...], stem: str, camera: Camera, ground: Ground, /) -> Outcome[tuple[Layer, ...]]:
         running = {name: Ok({"supplied": msgspec.json.encode(reel).decode()}) for name, reel in take.reels_for(ground).items()}
         own = {**supplies, "camera": camera.scene_view(take.size, take.pixel_shape), **running}
 
-        def build_layer(index: int, stated: object, /) -> Outcome[Layer]:
+        def scene_layer(index: int, stated: object, /) -> Outcome[Layer]:
             place = f"layers[{index}]"
             read = resolve_scene(stated, own, place, stem).bind(partial(converted_value, Layer, place))
             ending = ("picture",) * (index == len(layers) - 1)
@@ -125,25 +125,25 @@ def _build_run(libraries: _MetalLibraries, shoot: Shoot, take: Take, folder: Pat
                 lambda layer: msgspec.structs.replace(layer, name=f"{stem}/{layer.name or index}", inputs=layer.inputs if index else {"scene": None, **layer.inputs}, outputs=layer.outputs or ending)
             )
 
-        return accumulated(starmap(build_layer, enumerate(layers)))
+        return accumulated(starmap(scene_layer, enumerate(layers)))
 
-    def assemble(scene: dict[str, object], solvers: object, solving: SolverLibrary | None, clips: tuple[tuple[Layer, ...], ...], /) -> Outcome[_SceneRun]:
+    def assemble(scene: dict[str, object], solvers: object, solving: SolverLibrary | None, clips: tuple[tuple[Layer, ...], ...], /) -> Outcome[_Recording]:
         document = {"history": 0, **scene, "solvers": solvers, "layers": tuple(chain.from_iterable(clips)), "size": take.size, "rate": take.rate * take.slowdown}
         stated = partial(Capture, view=take.view, specimen=f"{shoot.name}, piece {piece}", rate=take.rate, slowdown=take.slowdown)
         captures = (stated(file=f"{stem}.mkv", setting=key, width=camera.width, distance=camera.distance(take.size[0])) for stem, (camera, key, _) in stems.items())
         endings = (f"{last.name}.{last.outputs[0]}" for *_, last in clips)
         made = Scene.read(document, libraries.effects.catalog, None if solving is None else solving.records, folder=folder)
-        return made.map(lambda held: _SceneRun(scene=held, solvers=solving, clips=tuple(zip(captures, endings, strict=True))))
+        return made.map(lambda held: _Recording(scene=held, solvers=solving, clips=tuple(zip(captures, endings, strict=True))))
 
-    def resolve(scene: dict[str, object], /) -> Outcome[_SceneRun]:
+    def resolve(scene: dict[str, object], /) -> Outcome[_Recording]:
         layers = converted_value(Annotated[tuple[object, ...], msgspec.Meta(min_length=1)], "layers", scene.get("layers", ()))
-        clips = layers.bind(lambda rows: accumulated(build_layers(rows, stem, camera, ground) for stem, (camera, _, ground) in stems.items()))
+        clips = layers.bind(lambda rows: accumulated(clip_layers(rows, stem, camera, ground) for stem, (camera, _, ground) in stems.items()))
         return combined(resolve_scene(scene.get("solvers", {}), supplies, "solvers"), libraries.solvers if scene.get("solvers") else Ok(None), clips).bind(partial(assemble, scene))
 
     return edited_document(shoot.scene, take.changes).bind(resolve) if lacking is None else Error(Fault.of(Reason.ABSENT, lacking.parent, member=lacking.name))
 
 
-def _find_start_time(playback: Playback, take: Take, progress: Progress, /) -> Outcome[float]:
+def _start_time(playback: Playback, take: Take, progress: Progress, /) -> Outcome[float]:
     match take.begins:
         case StartTrigger() as trigger:
 
@@ -152,12 +152,15 @@ def _find_start_time(playback: Playback, take: Take, progress: Progress, /) -> O
                 first = math.floor((trigger.height - box.place.origin.y) / box.extent.y * values.shape[1])
                 return bool(numpy.any(values[:, max(first, 0) :] > trigger.level))
 
-            def check_step(index: int, /) -> Outcome[float] | None:
-                outcome = playback.field(index * take.step, SolverField(solver=trigger.solver, field=trigger.field), progress=progress).map(exceeds_threshold)
-                return outcome.map(lambda _: index * take.step) if outcome.default_with(bool) else None
-
-            absent = Fault.of(Reason.ABSENT, f"{trigger.within:g} s of {trigger.solver}", member=f"{trigger.field} over {trigger.level:g} above {trigger.height:g} m")
-            return next(filter(None, map(check_step, range(1, math.ceil(trigger.within / take.step) + 1))), Error(absent))
+            field = SolverField(solver=trigger.solver, field=trigger.field)
+            for index in range(1, math.ceil(trigger.within / take.step) + 1):
+                moment = index * take.step
+                match playback.field(moment, field, progress=progress):
+                    case Error() as refused:
+                        return refused
+                    case Ok(volume) if exceeds_threshold(volume):
+                        return Ok(moment)
+            return Error(Fault.of(Reason.ABSENT, f"{trigger.within:g} s of {trigger.solver}", member=f"{trigger.field} over {trigger.level:g} above {trigger.height:g} m"))
         case start:
             return Ok(float(start))
 
@@ -165,7 +168,7 @@ def _find_start_time(playback: Playback, take: Take, progress: Progress, /) -> O
 # --- [REELS]
 
 
-def _make_reel_loader(libraries: _MetalLibraries, take: Take, folder: Path, run: _SceneRun, start: float, /) -> Callable[[str, float], Outcome[Texture]]:
+def _reel_loader(libraries: _CaptureSession, take: Take, folder: Path, run: _Recording, start: float, /) -> Callable[[str, float], Outcome[Texture]]:
     (columns, rows), shine = take.size, numpy.array([take.white, take.white, take.white, 1.0], numpy.float32)
 
     def fit_aspect(plane: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
@@ -179,7 +182,8 @@ def _make_reel_loader(libraries: _MetalLibraries, take: Take, folder: Path, run:
         level = libraries.read_linear_rgba(folder / shown).bind(fit_aspect) if isinstance(shown, str) else Ok(numpy.full((rows, columns, 4), (shown, shown, shown, 1.0), numpy.float32))
         return level.bind(lambda plane: libraries.queue.upload(plane * shine))
 
-    return lambda reel, moment: upload(msgspec.json.decode(reel, type=Reel).source_at(round((moment - start) / take.step)))
+    plate = lru_cache(maxsize=len(run.scene.references))(msgspec.json.Decoder(Reel).decode)
+    return lambda reel, moment: upload(plate(reel).source_at(round((moment - start) / take.step)))
 
 
 # --- [RECORDING]
@@ -192,20 +196,20 @@ def _frame_encoder(take: Take, /) -> Callable[[NDArray[numpy.float32]], NDArray[
     steps = (PyOpenColorIO.Config.CreateRaw().getProcessor(cdl).getDefaultCPUProcessor(), srgb_curve(PyOpenColorIO.TRANSFORM_DIR_INVERSE)) if take.transfer is Transfer.LIGHT else ()
 
     def encode(plane: NDArray[numpy.float32], /) -> NDArray[numpy.uint8]:
-        held = Coding.ROUNDED.coded(reduce(lambda shown, step: applied(step, shown), steps, plane), Depth.UINT8)[: rows - top, : columns - left]
+        held = Coding.ROUNDED.coded(reduce(lambda shown, step: applied(step, shown), steps, plane), Depth.UINT8)
         codes = numpy.zeros((rows, columns, 3), numpy.uint8)
-        codes[top : top + held.shape[0], left : left + held.shape[1]] = held
-        codes[rows - take.foot :] = 0
+        picture = codes[top : max(0, rows - take.foot), left:]
+        picture[:] = held[: picture.shape[0], : picture.shape[1]]
         return codes
 
     return encode
 
 
-def _record_run(libraries: _MetalLibraries, take: Take, source: Path, folder: Path, run: _SceneRun, /) -> Outcome[tuple[Capture, ...]]:
+def _record(libraries: _CaptureSession, take: Take, source: Path, folder: Path, run: _Recording, /) -> Outcome[tuple[Capture, ...]]:
     paths = tuple(folder / capture.file for capture, _ in run.clips)
     kept, encode = frozenset(round(seconds * take.rate) for seconds in take.stills), _frame_encoder(take)
 
-    def finalize_frame(index: int, pictures: Mapping[str, Texture], /) -> Outcome[Sequence[NDArray[numpy.uint8]]]:
+    def encode_frame(index: int, pictures: Mapping[str, Texture], /) -> Outcome[Sequence[NDArray[numpy.uint8]]]:
         planes = tuple(numpy.divide(pictures[ending].read()[..., :3], take.white, dtype=numpy.float32) for _, ending in run.clips)
         stills = (
             ImageFile(pixels=plane, colorspace=REC709_SCENE).written(path.with_suffix(f".{index:04d}.exr"), Storage(depth=Depth.HALF), {}, libraries.config)
@@ -214,24 +218,24 @@ def _record_run(libraries: _MetalLibraries, take: Take, source: Path, folder: Pa
         )
         return completed(stills).map(lambda _: tuple(map(encode, planes)))
 
-    def write_all(playback: Playback, start: float, /) -> Outcome[tuple[Path, ...]]:
-        loader = _make_reel_loader(libraries, take, source, run, start)
+    def record_clips(playback: Playback, start: float, /) -> Outcome[tuple[Path, ...]]:
+        loader = _reel_loader(libraries, take, source, run, start)
 
         def render_frame(index: int, /) -> Outcome[Sequence[NDArray[numpy.uint8]]]:
             if index % math.ceil(take.rate) == 0:
                 sys.stderr.write(f"{run.clips[0][0].specimen}: {index} of {take.count} pictures\n")
-            return playback.at(start + index * take.step, supplied=loader, progress=libraries.progress).bind(partial(finalize_frame, index))
+            return playback.at(start + index * take.step, supplied=loader, progress=libraries.progress).bind(partial(encode_frame, index))
 
         return write_clips(paths, take.size, take.rate, map(render_frame, range(take.count)), pixel_shape=take.pixel_shape)
 
     opened = run.scene.play(libraries.effects, run.solvers, libraries.read_linear_rgba)
-    return opened.bind(lambda playback: _find_start_time(playback, take, libraries.progress).bind(partial(write_all, playback))).map(lambda _: tuple(capture for capture, _ in run.clips))
+    return opened.bind(lambda playback: _start_time(playback, take, libraries.progress).bind(partial(record_clips, playback))).map(lambda _: tuple(capture for capture, _ in run.clips))
 
 
-def _capture_take(libraries: _MetalLibraries, source: Path, shoot: Shoot, name: str, take: Take, output: Path, revision: str, /) -> Outcome[_CaptureResult]:
-    folder = output.resolve() / name
+def _capture_take(libraries: _CaptureSession, source: Path, shoot: Shoot, name: str, output: Path, revision: str, /) -> Outcome[_CaptureResult]:
+    take, folder = shoot.takes[name], output.resolve() / name
 
-    def build_manifest(identity: str, digest: bytes, run: _SceneRun, /) -> Entry:
+    def manifest(identity: str, digest: bytes, run: _Recording, recorded: tuple[tuple[Capture, ...], ...], /) -> Entry:
         scene = run.scene.document
         graded = f"ASC CDL {msgspec.json.encode(take.grade).decode()}, then " * (take.grade != ColorDecision())
         origin = Provenance(
@@ -245,16 +249,14 @@ def _capture_take(libraries: _MetalLibraries, source: Path, shoot: Shoot, name: 
             settings={"libraries": identity, "white": f"{take.white:g} cd/m2", "tone mapping": "none", "dither": "none"},
         )
         reference = (source.parent / take.reference).resolve().relative_to(folder, walk_up=True).as_posix() if take.reference else ""
-        return Entry(name=shoot.name, medium=shoot.medium, provenance=origin, reference=reference)
+        return Entry(name=shoot.name, medium=shoot.medium, provenance=origin, reference=reference, captures=tuple(chain.from_iterable(recorded)))
 
-    def write_take(digest: bytes, runs: tuple[_SceneRun, ...], /) -> Outcome[_CaptureResult]:
+    def write_take(digest: bytes, runs: tuple[_Recording, ...], /) -> Outcome[_CaptureResult]:
         def populate(stage: Path, /) -> Outcome[Path]:
             stage.mkdir()
             ledger = RecordFile(path=stage / CAPTURE_MANIFEST, decoder=msgspec.json.Decoder(Entry))
-            pieces = completed(map(partial(_record_run, libraries, take, source.parent, stage), runs))
-            return combined(identity, pieces).bind(
-                lambda lib_id, recorded: ledger.write(msgspec.structs.replace(build_manifest(lib_id, digest, runs[0]), captures=tuple(chain.from_iterable(recorded))))
-            )
+            pieces = completed(map(partial(_record, libraries, take, source.parent, stage), runs))
+            return combined(identity, pieces).map(lambda revision, recorded: manifest(revision, digest, runs[0], recorded)).bind(ledger.write)
 
         used = filter(None, (libraries.effects, runs[0].solvers))
         identity = accumulated(library.identity for library in used).map(lambda hashes: "-".join(held.hex()[:12] for held in hashes))
@@ -266,4 +268,4 @@ def _capture_take(libraries: _MetalLibraries, source: Path, shoot: Shoot, name: 
         return Error(Fault.of(Reason.UNMET, shoot.name, member=shoot.waits))
     if take.pieces > 1 and not shoot.varies_per_piece(take):
         return Error(Fault.of(Reason.UNMET, f"{take.pieces} pieces of {shoot.name}", member="a place that takes the number of the piece"))
-    return combined(file_hash(source), accumulated(_build_run(libraries, shoot, take, source.parent, piece) for piece in range(1, take.pieces + 1))).bind(write_take)
+    return combined(file_hash(source), accumulated(_scene(libraries, shoot, take, source.parent, piece) for piece in range(1, take.pieces + 1))).bind(write_take)
