@@ -32,7 +32,8 @@ public closed record ScaleCurve {
 
     public void Warp(Span<double> values) {
         switch (this) {
-            case Linear or Periodic:
+            case Linear:
+            case Periodic:
                 break;
             case Log { Base: > 0d and not 1d and < double.PositiveInfinity and var radix }:
                 TensorPrimitives.Log(values, values);
@@ -44,7 +45,9 @@ public closed record ScaleCurve {
             case Power { Exponent: > 0d and < double.PositiveInfinity and var exponent }:
                 Raise(values, exponent);
                 break;
-            case Log or SymmetricLog or Power:
+            case Log:
+            case SymmetricLog:
+            case Power:
                 values.Fill(double.NaN);
                 break;
         }
@@ -52,7 +55,8 @@ public closed record ScaleCurve {
 
     public void Unwarp(Span<double> warped) {
         switch (this) {
-            case Linear or Periodic:
+            case Linear:
+            case Periodic:
                 break;
             case Log { Base: > 0d and not 1d and < double.PositiveInfinity and var radix }:
                 TensorPrimitives.Pow(radix, warped, warped);
@@ -63,7 +67,9 @@ public closed record ScaleCurve {
             case Power { Exponent: > 0d and < double.PositiveInfinity and var exponent }:
                 Raise(warped, 1d / exponent);
                 break;
-            case Log or SymmetricLog or Power:
+            case Log:
+            case SymmetricLog:
+            case Power:
                 warped.Fill(double.NaN);
                 break;
         }
