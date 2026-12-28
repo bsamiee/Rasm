@@ -1,0 +1,15 @@
+{
+    "Film_gauge": {
+        "super35": { "title": "Super 35", "source": "Camera aperture 0.980 by 0.735 in, Wikipedia, List of motion picture film formats. 4 perforations of 4.75 mm", "picture": [24890.0, 18660.0], "pitch": 19000.0, "rate": 24.0 },
+        "academy35": { "title": "Academy 35", "source": "Camera aperture 0.864 by 0.630 in as commonly stated, 0.868 by 0.631 in Wikipedia, List of motion picture film formats. 4 perforations of 4.75 mm", "picture": [21950.0, 16000.0], "pitch": 19000.0, "rate": 24.0 },
+        "vistavision": { "title": "VistaVision", "source": "Camera aperture 1.485 by 0.981 in as commonly stated, 1.495 by 0.991 in Wikipedia, List of motion picture film formats. 8 perforations of 4.75 mm, sideways", "picture": [37720.0, 24920.0], "pitch": 38000.0, "travel": 1.5707964, "rate": 24.0 },
+        "large65": { "title": "65 mm", "source": "Camera aperture 2.066 by 0.906 in as commonly stated, 2.072 by 0.906 in Wikipedia, List of motion picture film formats. 5 perforations of 4.75 mm", "picture": [52480.0, 23010.0], "pitch": 23750.0, "rate": 24.0 },
+        "imax": { "title": "IMAX", "source": "Camera aperture 2.772 by 2.072 in, Wikipedia, List of motion picture film formats. 15 perforations of 4.75 mm, sideways", "picture": [70410.0, 52630.0], "pitch": 71250.0, "travel": 1.5707964, "rate": 24.0 },
+        "super16": { "title": "Super 16", "source": "Camera aperture 0.493 by 0.292 in, Wikipedia, List of motion picture film formats. Long pitch of 7.62 mm", "picture": [12520.0, 7410.0], "pitch": 7620.0, "rate": 24.0 },
+        "standard16": { "title": "Standard 16", "source": "Camera aperture 0.404 by 0.295 in, Wikipedia, List of motion picture film formats. Long pitch of 7.62 mm", "picture": [10260.0, 7490.0], "pitch": 7620.0, "rate": 24.0 },
+        "super8": { "title": "Super 8", "source": "Aperture of 5.79 by 4.01 mm as commonly stated. Sources give widths from 5.46 to 6.22 mm. Pitch 4.234 mm, ANSI/SMPTE ST 149", "picture": [5790.0, 4010.0], "pitch": 4234.0, "rate": 18.0 },
+        "standard8": { "title": "Standard 8", "source": "Aperture of 4.8 by 3.51 mm as commonly stated, 4.9 by 3.6 mm nominal in ISO 74. Pitch 3.81 mm, ANSI/SMPTE ST 239", "picture": [4800.0, 3510.0], "pitch": 3810.0, "rate": 16.0 },
+        "still35": { "title": "Still 35", "source": "Nominal 36 by 24 mm. 8 perforations of 4.75 mm, sideways", "picture": [36000.0, 24000.0], "pitch": 38000.0, "travel": 1.5707964, "rate": 24.0 },
+        "medium645": { "title": "6 by 4.5", "source": "Nominal 56 by 41.5 mm. Pitch estimated, as each camera spaces its frames differently", "picture": [56000.0, 41500.0], "pitch": 45000.0, "rate": 24.0 }
+    }
+}

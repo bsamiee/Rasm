@@ -1,7 +1,7 @@
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
@@ -14,6 +14,16 @@ namespace Rasm.RhinoCommon.Documents.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum ReadMode { Import, Insert, Reference, Open, New }
+
+public sealed record FileImport(FilePath Path, ReadFormat Format = default) {
+    public ReadMode Mode { get; init; }
+
+    public HostSetting ScaleGeometry { get; init; } = HostSetting.Enabled;
+
+    public bool Dialogs { get; init; }
+
+    public static implicit operator FileImport(FilePath path) => new(path);
+}
 
 public sealed record DocumentFile(Option<FilePath> Path = default, WriteFormat Format = default, Option<ObjectTarget> Objects = default) {
     public bool UpdateDocumentPath { get; init; }
@@ -45,6 +55,8 @@ public sealed record FileTypeRow(Option<Guid> PlugIn, string Description, Seq<Fi
 }
 
 public sealed record FileConversion(DocumentSource Source, params Seq<DocumentFile> Files) {
+    public FileWriteMode Mode { get; init; } = FileWriteMode.Overwrite;
+
     public Func<RhinoDoc, IO<Unit>> Prepare { get; init; } = static _ => IO.pure(unit);
 }
 
@@ -58,15 +70,14 @@ public static class DocumentFiles {
     }
 
     extension(RhinoDoc doc) {
-        public IO<Seq<Guid>> Read(
-            FilePath path, ReadFormat format = default, ReadMode mode = ReadMode.Import, HostSetting scaleGeometry = HostSetting.Enabled, bool dialogs = false)
-            => (from present in path.Existing
-                from chosen in IO.lift((Conversions.Known(mode), Conversions.Known(scaleGeometry)).Apply(static (wanted, scale) => (Mode: wanted, Scale: scale)).As())
-                from reading in IO.lift(format.For(path))
+        public IO<Seq<Guid>> Read(FileImport file)
+            => (from present in file.Path.Existing
+                from chosen in IO.lift((Conversions.Known(file.Mode), Conversions.Known(file.ScaleGeometry)).Apply(static (mode, scale) => (Mode: mode, Scale: scale)).As())
+                from reading in IO.lift(file.Format.For(file.Path))
                 let next = RhinoObject.NextRuntimeSerialNumber
-                from read in (chosen.Mode, chosen.Scale, dialogs, reading) switch {
-                    (ReadMode.Import, HostSetting.Enabled, false, Func<RhinoDoc, FilePath, Fin<Unit>> direct) => IO.lift(() => direct(doc, path)),
-                    (ReadMode.Import, HostSetting.Enabled, false, Func<ArchivableDictionary> options) => Calls.Accepted(() => doc.Import(path, options())),
+                from read in (chosen.Mode, chosen.Scale, file.Dialogs, reading) switch {
+                    (ReadMode.Import, HostSetting.Enabled, false, Func<RhinoDoc, FilePath, Fin<Unit>> direct) => IO.lift(() => direct(doc, file.Path)),
+                    (ReadMode.Import, HostSetting.Enabled, false, Func<ArchivableDictionary> options) => Calls.Accepted(() => doc.Import(file.Path, options())),
                     (_, _, _, Func<ArchivableDictionary> dictionary) when RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber
                         => use(() => new FileReadOptions {
                             ImportMode = chosen.Mode is ReadMode.Import,
@@ -74,29 +85,42 @@ public static class DocumentFiles {
                             ImportReferenceMode = chosen.Mode is ReadMode.Reference,
                             OpenMode = chosen.Mode is ReadMode.Open,
                             NewMode = chosen.Mode is ReadMode.New,
-                            BatchMode = !dialogs,
+                            BatchMode = !file.Dialogs,
                             UseScaleGeometry = chosen.Scale is not HostSetting.Kept,
                             ScaleGeometry = chosen.Scale is HostSetting.Enabled,
-                            AllowUserInterfaceWithHeadlessDocument = dialogs,
+                            AllowUserInterfaceWithHeadlessDocument = file.Dialogs,
                         })
                             .Bind(options => Calls.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(dictionary()))
-                                >> Calls.Accepted(() => RhinoDoc.ReadFile(path, options)))
+                                >> Calls.Accepted(() => RhinoDoc.ReadFile(file.Path, options)))
                             .Bracket(),
                     (_, _, _, Func<ArchivableDictionary> or Func<RhinoDoc, FilePath, Fin<Unit>> or null)
-                        => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (doc.RuntimeSerialNumber, chosen, dialogs, format))),
+                        => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (doc.RuntimeSerialNumber, file))),
                 }
                 select Conversions.Rows(doc.Objects.AllObjectsSince(next > 0u ? next - 1u : 0u)).Map(static found => found.Id).Strict()).OnMainThread;
 
-        public IO<Seq<DocumentSave>> Write(params Seq<DocumentFile> files)
-            => (from rows in files.MapM(file => Planned(doc, file))
-                from distinct in IO.lift(Conversions.Unique(rows, static row => row.Path))
-                from stages in rows.Filter(static row => row.Staged).Map(static row => row.Path.Folder).Distinct().MapM(Stage)
-                let staging = toHashMap(stages)
-                from written in toSeq(rows.OrderByDescending(static row => row.Staged)).MapM(row =>
-                    Delivered(doc, row.Path, row.File, row.Writing, staging.Find(row.Path.Folder).Filter(_ => row.Staged)))
-                from published in unless(stages.IsEmpty, Published(stages)).As()
-                let saves = toHashMap(written)
-                select rows.Choose(row => saves.Find(row.Path)).Strict()).Bracket().OnMainThread;
+        public IO<Seq<DocumentSave>> Write(Seq<DocumentFile> files, FileWriteMode mode = FileWriteMode.Overwrite)
+            => from rows in files.MapM(file => Planned(doc, file, mode))
+               from distinct in IO.lift(Conversions.Unique(rows, static row => row.Path))
+               from saves in atomIO(HashMap<FilePath, DocumentSave>())
+               from written in Copied(doc, rows.Choose(static row => row.File.Objects).Distinct().Strict(), HashMap<ObjectTarget, RhinoDoc>(), copies => {
+                   return FilePublication.Together(
+                       rows.Filter(static row => row.Staged).Map<(FilePath Target, BlobSource Source)>(row => (row.Path, new BlobSource.PathWriter(path => Kept(row, path)) {
+                           Output = row.Model ? PathOutput.RelativeToFolder : PathOutput.WithSiblings,
+                       })).Strict(),
+                       mode,
+                       ready: rows.Filter(static row => !row.Staged).IterM(row => Kept(row, row.Path)));
+
+                   IO<Unit> Kept((DocumentFile File, FilePath Path, Func<RhinoDoc, FilePath, DocumentFile, IO<DocumentSave>> Write, bool Model, bool Staged) row, FilePath path)
+                       => row.Write(row.File.Objects.Bind(target => copies.Find(target)).IfNone(doc), path, row.File).OnMainThread
+                           .Bind(save => saves.SwapIO(held => held.Add(row.Path, save with {
+                               Document = doc.RuntimeSerialNumber,
+                               Path = row.Path,
+                               Selected = row.File.Objects.IsSome,
+                           })))
+                           .Map(static _ => unit);
+               })
+               from held in saves.ValueIO
+               select rows.Choose(row => held.Find(row.Path)).Strict();
     }
 
     // --- [FORMATS]
@@ -111,9 +135,10 @@ public static class DocumentFiles {
 
     // --- [WRITES]
 
-    private static IO<(DocumentFile File, FilePath Path, Writing Writing, bool Staged)> Planned(RhinoDoc doc, DocumentFile file)
-        => from own in IO.lift(() => Conversions.Present(doc.Path).Bind(static held => FilePath.From(held).ToOption()))
-           from path in IO.lift((file.Path || own).ToFin(Fault.Of(RhinoReason.Missing, doc.RuntimeSerialNumber)))
+    private static IO<(DocumentFile File, FilePath Path, Func<RhinoDoc, FilePath, DocumentFile, IO<DocumentSave>> Write, bool Model, bool Staged)> Planned(
+        RhinoDoc doc, DocumentFile file, FileWriteMode mode)
+        => from held in IO.lift(() => (Path: Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption()), ReadOnly: doc.IsReadOnly)).OnMainThread
+           from path in IO.lift((file.Path || held.Path).ToFin(Fault.Of(RhinoReason.Missing, doc.RuntimeSerialNumber)))
            let model = FileTypeRow.Accepts([ModelFormat.Extension], path)
            let lowered = file.Format.Lowered
            from known in (lowered.Extensions.IsEmpty, model) switch {
@@ -122,112 +147,17 @@ public static class DocumentFiles {
                    .Bind(types => IO.lift(Fault.Unless(types.Exists(type => type.Accepts(path)), RhinoReason.Unsupported, path))),
                (false, _) => IO.lift(Fault.Unless(FileTypeRow.Accepts(lowered.Extensions, path), RhinoReason.Mismatched, (path, file.Format))),
            }
-           from supported in IO.lift(Fault.Unless(lowered.Writing switch {
-               null or ModelFormat => !file.Saves || (file.Objects.IsNone && (model || file.Path.IsNone)),
-               Func<ArchivableDictionary> => !file.Saves,
-               Func<RhinoDoc, FilePath, Fin<Unit>> => !file.Saves && !file.Dialogs,
-           }, RhinoReason.Unsupported, file))
-           from writable in when(doc.IsReadOnly,
-               from source in own.Traverse(static held => FilePublication.Identity(held, follow: true)).As()
-               from target in FilePublication.Identity(path, follow: true)
-               from other in IO.lift(Fault.Unless(target.IsNone || source.Flatten() != target, RhinoReason.Unwritable, path))
-               select unit).As()
-           select (file, path, lowered.Writing, Staged: !model && !file.Saves);
-
-    private static IO<(FolderPath Folder, DirectoryInfo Stage)> Stage(FolderPath folder)
-        => Scopes.Acquired(
-                IO.lift(() => Directory.CreateDirectory(Path.Join(folder.To(), Path.ChangeExtension(Path.GetRandomFileName(), ".tmp")))),
-                static held => IO.lift(() => held.Delete(recursive: true)))
-            .Map(held => (folder, held));
-
-    private static IO<(FilePath Path, DocumentSave Save)> Delivered(RhinoDoc doc, FilePath path, DocumentFile file, Writing writing, Option<DirectoryInfo> stage)
-        => from staged in IO.lift(stage.Traverse(held => FilePath.From(Path.Join(held.FullName, Path.GetFileName(path.To())))).As())
-           let target = staged.IfNone(path)
-           from save in Written(doc, target, file, writing)
-           from present in IO.lift(() => Fault.Unless(File.Exists(target), RhinoReason.Unwritable, path))
-           select (path, save with { Document = doc.RuntimeSerialNumber, Path = path, Selected = file.Objects.IsSome });
-
-    private static IO<Unit> Published(Seq<(FolderPath Folder, DirectoryInfo Stage)> stages)
-        => from files in IO.lift(() => stages.Bind(static row => toSeq(row.Stage.EnumerateFiles("*", SearchOption.AllDirectories))
-                   .Map(file => (Staged: file.FullName, Target: Path.Join(row.Folder.To(), Path.GetRelativePath(row.Stage.FullName, file.FullName)))))
-               .Traverse(static file => (FilePath.From(file.Staged), FilePath.From(file.Target)).Apply(static (staged, target) => (Staged: staged, Target: target)).As()).As())
-           from folders in IO.lift(() => files.Map(static file => file.Target.Folder).Distinct().Iter(static folder => ignore(Directory.CreateDirectory(folder))))
-           from published in FilePublication.Together(files, FileWriteMode.Overwrite)
-           select published;
-
-    private static IO<DocumentSave> Written(RhinoDoc doc, FilePath path, DocumentFile file, Writing writing)
-        => file.Objects.Match(
-            None: () => Sent(doc, path, file, writing),
-            Some: objects => (objects, writing) switch {
-                (ObjectTarget.Definition definition, null) => ExportDefinition(doc, definition.Id, path).Map(_ => Saved(doc, path, file)),
-                (ObjectTarget.Definition definition, _) => ThroughArchive(path, staging => ExportDefinition(doc, definition.Id, staging),
-                    copy => Sent(copy, path, file with { Objects = None }, writing)),
-                (_, Func<RhinoDoc, FilePath, Fin<Unit>>) => objects.In(doc).Bind(found => ExportWithWriter(doc, path, file, writing, found)),
-                (_, ModelFormat or Func<ArchivableDictionary> or null) => objects.In(doc).Bind(found => WithSelection(doc, found, Sent(doc, path, file, writing))),
-            });
-
-    private static IO<DocumentSave> Sent(RhinoDoc doc, FilePath path, DocumentFile file, Writing writing)
-        => writing switch {
-            Func<RhinoDoc, FilePath, Fin<Unit>> direct => IO.lift(() => direct(doc, path)).Map(_ => Saved(doc, path, file)),
-            ModelFormat or Func<ArchivableDictionary> or null => (
-                from options in use(() => new FileWriteOptions {
-                    SuppressDialogBoxes = !file.Dialogs,
-                    AllowUserInterfaceWithHeadlessDocument = file.Dialogs,
-                    UpdateDocumentPath = file.Saves,
-                    WriteSelectedObjectsOnly = file.Objects.IsSome,
-                })
-                from flags in writing switch {
-                    ModelFormat format => IO.lift(() => format.Apply(options, Native.Available)),
-                    Func<ArchivableDictionary> dictionary => Calls.Accepted(() => options.OptionsDictionary.ReplaceContentsWith(dictionary()))
-                        .Map(static _ => default((rhino_write_flags Stated, rhino_write_flags Values))),
-                    null or Func<RhinoDoc, FilePath, Fin<Unit>> => IO.pure(default((rhino_write_flags Stated, rhino_write_flags Values))),
-                }
-                from written in Native.Available
-                    ? DocumentSave.Written(doc, path, options, flags)
-                    : IO.lift(() => Fault.Unless(doc.WriteFile(path, options), RhinoReason.Unwritable, path).Map(_ => Saved(doc, path, file)))
-                select written).Bracket(),
-        };
-
-    private static DocumentSave Saved(RhinoDoc doc, FilePath path, DocumentFile file)
-        => new(doc.RuntimeSerialNumber, path) {
-            Destination = Some(file.Saves ? SaveDestination.Document : SaveDestination.Export),
-            State = Some(WriteState.Succeeded),
-            Batch = !file.Dialogs,
-        };
-
-    private static IO<Unit> ExportDefinition(RhinoDoc doc, Guid id, FilePath path)
-        => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: true), subject: id))
-            .Bind(definition => Calls.Accepted(() => doc.InstanceDefinitions.Export(definition.Index, path)));
-
-    private static IO<DocumentSave> ExportWithWriter(RhinoDoc doc, FilePath path, DocumentFile file, Writing writing, Seq<RhinoObject> objects) {
-        bool subset = !objects.IsEmpty && objects.ForAll(static item => !item.IsHidden && !item.IsLocked && !item.IsReference);
-        HashSet<Guid> ids = toHashSet(objects.Map(static item => item.Id));
-        return ThroughArchive(path,
-            staging => subset ? WithSelection(doc, objects, Archive(doc, staging, selected: true)) : Archive(doc, staging, selected: false),
-            copy => (subset ? unitIO : ObjectTarget.All.Every(ObjectType.AnyObject).In(copy).Bind(found =>
-                IO.lift(() => Calls.Each(found.Filter(item => !item.IsInstanceDefinitionGeometry && !ids.Contains(item.Id)),
-                    (item, index) => Fault.Unless(copy.Objects.Delete(item, quiet: true, ignoreModes: true), RhinoReason.Declined, item.Id, index))).Map(unit)))
-                >> Sent(copy, path, file with { Objects = None }, writing));
-    }
-
-    private static IO<T> WithSelection<T>(RhinoDoc doc, Seq<RhinoObject> objects, IO<T> write)
-        => Scopes.Acquired(Selection.Read(doc), before => before.Select(doc, SelectionChange.Replaced))
-            .Bind(_ => Selection.OfObjects(objects.Map(static item => item.Id), ObjectSelection.Selected).Select(doc, SelectionChange.Replaced) >> write)
-            .Bracket();
-
-    private static IO<T> ThroughArchive<T>(FilePath path, Func<FilePath, IO<Unit>> stage, Func<RhinoDoc, IO<T>> write)
-        => (from folder in Scopes.Acquired(IO.lift(static () => Directory.CreateTempSubdirectory()), static held => IO.lift(() => held.Delete(recursive: true)))
-            from staged in IO.lift(FilePath.From(Path.Combine(folder.FullName, Path.ChangeExtension(Path.GetFileName(path.To()), ModelFormat.Extension.To()))))
-            from created in stage(staged)
-            from written in new DocumentSource.Read(staged).Use(write)
-            select written).Bracket();
-
-    private static IO<Unit> Archive(RhinoDoc doc, FilePath path, bool selected)
-        => use(() => new FileWriteOptions {
-            SuppressDialogBoxes = true,
-            UpdateDocumentPath = false,
-            WriteSelectedObjectsOnly = selected,
-        }).Bind(options => Calls.Accepted(() => doc.Write3dmFile(path, options))).Bracket();
+           from supported in IO.lift((
+                   Fault.Unless(!file.Saves || (file.Objects.IsNone && (model || file.Path.IsNone) && file.Format is null or ModelFormat), RhinoReason.Unsupported, file),
+                   Fault.Unless(file.Objects.IsNone || file.Format is not (FilePdf or ModelFormat { SelectedSubobjects: HostSetting.Enabled }), RhinoReason.Unsupported, file))
+               .Apply(static (_, _) => unit).As())
+           from source in held.Path.Traverse(static own => FilePublication.Identity(own, follow: true)).As()
+           from target in FilePublication.Identity(path, follow: true)
+           let same = target.IsSome && source.Flatten() == target
+           from writable in IO.lift(Fault.Unless(!held.ReadOnly || !same, RhinoReason.Unwritable, path))
+           let staged = !file.Saves && !same && file.Format is not ModelFormat { Backups.IsSome: true }
+           from free in IO.lift(Fault.Unless(staged || target.IsNone || file.Path.IsNone || mode is FileWriteMode.Overwrite, RhinoReason.Taken, path))
+           select (file, path, lowered.Write, Model: model, Staged: staged);
 
     public static IO<Seq<Fin<Seq<DocumentSave>>>> Convert(Seq<FileConversion> items, Func<ConversionProgress, IO<Unit>> report, bool continueOnFailure = true)
         => items.FoldWhileM(
@@ -236,13 +166,78 @@ public static class DocumentFiles {
                 from unattended in IO.lift(static () => RhinoApp.IsRunningUnattended)
                 from turned in unless(unattended, MainLoop.Turn).As()
                 let progress = new ConversionProgress(done.Count, items.Count, item)
-                from started in report(progress)
-                from result in item.Source.Use(IO<Seq<DocumentSave>> (RhinoDoc doc) => item.Prepare(doc).Bind(_ => doc.Write(item.Files)))
+                from started in report(progress).OnMainThread
+                from result in item.Source.Use(IO<Seq<DocumentSave>> (RhinoDoc doc) => item.Prepare(doc).OnMainThread.Bind(_ => doc.Write(item.Files, item.Mode)))
                     .Map(static written => Fin.Succ(written))
                     | @catch(static error => !error.Is(Errors.Cancelled), static error => IO.pure(Fin.Fail<Seq<DocumentSave>>(error)))
-                from finished in report(progress with { Result = Some(result) })
+                from finished in report(progress with { Result = Some(result) }).OnMainThread
                 select done.Add(result),
             step => continueOnFailure || step.State.Last.ForAll(static result => result.IsSucc))
             .As()
             .OnMainThread;
+
+    // --- [COPIES]
+
+    private static IO<T> Copied<T>(RhinoDoc doc, Seq<ObjectTarget> targets, HashMap<ObjectTarget, RhinoDoc> copies, Func<HashMap<ObjectTarget, RhinoDoc>, IO<T>> body)
+        => targets.Head.Match(
+            Some: target => Copied(doc, target, copy => Copied(doc, targets.Tail, copies.Add(target, copy), body)),
+            None: () => body(copies));
+
+    private static IO<T> Copied<T>(RhinoDoc doc, ObjectTarget target, Func<RhinoDoc, IO<T>> body)
+        => (from folder in Scopes.Acquired(IO.lift(static () => Directory.CreateTempSubdirectory()), static held => IO.lift(() => held.Delete(recursive: true)))
+            from title in IO.lift(() => Conversions.Present(Path.GetFileNameWithoutExtension(doc.Name)).IfNone(nameof(RhinoDoc))).OnMainThread
+            from paths in IO.lift((FilePath.From(Path.Join(folder.FullName, title + ModelFormat.Extension.To())),
+                    FilePath.From(Path.Join(folder.FullName, folder.Name + ModelFormat.Extension.To())))
+                .Apply(static (chosen, whole) => (Chosen: chosen, Whole: whole)).As())
+            from ids in target is ObjectTarget.Definition definition
+                ? Exported(doc, definition.Id, paths.Chosen).Map(static _ => Seq<Guid>())
+                : Archived(doc, target, paths.Chosen, paths.Whole)
+            from value in new DocumentSource.Read(paths.Chosen).Use(copy => Shown(copy, ids) >> body(copy))
+            select value).Bracket();
+
+    private static IO<Unit> Exported(RhinoDoc doc, Guid id, FilePath path)
+        => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: true), subject: id))
+            .Bind(definition => Calls.Accepted(() => doc.InstanceDefinitions.Export(definition.Index, path)))
+            .OnMainThread;
+
+    private static IO<Seq<Guid>> Archived(RhinoDoc doc, ObjectTarget target, FilePath path, FilePath whole)
+        => from chosen in target.In(doc).Bind(static found => IO.lift(() => (
+               Ids: found.Map(static item => item.Id).Distinct().Strict(),
+               Selectable: found.ForAll(static item => item.IsSelectable(ignoreSelectionState: true, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)),
+               References: found.Exists(static item => item.IsReference)))).OnMainThread
+           from present in IO.lift(Fault.Unless(!chosen.Ids.IsEmpty, RhinoReason.Missing, target))
+           from archived in chosen.Selectable
+               ? Selected(doc, chosen.Ids, path, chosen.References)
+               : Archive(doc, whole, selected: false, chosen.References)
+                   >> new DocumentSource.Read(whole).Use(copy => Shown(copy, chosen.Ids) >> Selected(copy, chosen.Ids, path, references: false))
+           select chosen.Ids;
+
+    private static IO<Unit> Selected(RhinoDoc doc, Seq<Guid> ids, FilePath path, bool references)
+        => (from before in Selection.Read(doc)
+            let held = before.SubObjects.IsEmpty && before.Grips.IsEmpty && toHashSet(before.Objects.Map(static row => row.Id)) == toHashSet(ids)
+            from chosen in unless(held, Scopes.Released(before.Select(doc, SelectionChange.Replaced))
+                >> Selection.OfObjects(ids, ObjectSelection.Selected).Select(doc, SelectionChange.Replaced)).As()
+            from written in Archive(doc, path, selected: true, references)
+            select written).Bracket().OnMainThread;
+
+    private static IO<Unit> Archive(RhinoDoc doc, FilePath path, bool selected, bool references)
+        => DocumentSave.Written(doc, path, new DocumentFile(path), options => {
+            options.WriteSelectedObjectsOnly = selected;
+            return (ModelFormat.Default with {
+                PreviewImage = false,
+                IncludeReferenceModels = references && Native.Available ? HostSetting.Enabled : HostSetting.Kept,
+            }).Apply(options, Native.Available);
+        }).Map(static _ => unit).OnMainThread;
+
+    private static IO<Unit> Shown(RhinoDoc copy, Seq<Guid> ids)
+        => IO.lift(() => Calls.Each(ids, (id, index) =>
+            from found in Conversions.Required(copy.Objects.FindId(id), index, id)
+            let layer = found.Attributes.LayerIndex
+            from visible in Fault.Unless(copy.Layers[layer].IsVisible || copy.Layers.ForceLayerVisible(layer), RhinoReason.Declined, id, index)
+            from normal in Fault.Unless(found.Attributes.Mode switch {
+                ObjectMode.Hidden => copy.Objects.Show(id, ignoreLayerMode: true),
+                ObjectMode.Locked => copy.Objects.Unlock(id, ignoreLayerMode: true),
+                _ => true,
+            }, RhinoReason.Declined, id, index)
+            select unit)).Map(static _ => unit).OnMainThread;
 }

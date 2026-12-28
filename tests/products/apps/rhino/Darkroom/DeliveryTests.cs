@@ -13,13 +13,13 @@ using Darkroom.Queue;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Rasm.Editing;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Film;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Print;
-using Rasm.Imaging.Quantization;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -73,7 +73,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Look.Stack bright = new(Guid.NewGuid(), "Bright", LookPlace.Document, EffectCatalog.Standard.Initial.Applied(
             new EffectEdit.Insert(EffectSamples.Entry(new SceneExposure(1f))),
             new EffectEdit.Insert(EffectSamples.Entry(Posterize.Default))).ThrowIfFail());
-        LookLibrary library = LookLibrary.Validated([.. StandardLooks.All, bright], hasStudioFolder: false).ThrowIfFail();
+        LookLibrary library = new([.. StandardLooks.All, bright], hasStudioFolder: false);
         QueuedRender shot = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Light"), Look = Some(bright.Id) };
         (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(shot);
         Rectangle window = new(12, 8, 96, 64);

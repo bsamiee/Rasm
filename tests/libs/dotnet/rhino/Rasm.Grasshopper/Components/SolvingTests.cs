@@ -53,7 +53,7 @@ internal sealed class Trim : IDefined<ObjectDefinition> {
             ? new Reported<int>(stock - waste)
             : new Reported<int>(0, SolveNotice.Warning(nameof(waste)) with {
                 Remedies = [new SolveRemedy(nameof(Trim), nameof(stock), static owner => IO.pure<Seq<DocumentEdit>>([
-                    new DocumentEdit.Assign(Assert.IsType<Component>(owner, exactMatch: false).Parameters.Input(1), Garden.TreeFromList([0])),
+                    DocumentEdit.SetData(Assert.IsType<Component>(owner, exactMatch: false).Parameters.Input(1), Garden.TreeFromList([0])),
                 ]))],
             })));
 }
@@ -71,13 +71,13 @@ public sealed class SolvingTests(Fixtures fixtures) {
             from graph in Definition.With<Precision>(Garden.TreeFromList([1d]))
             let pin = new RelativeTolerancePin()
             let tolerances = fun(() => (Assert.Single(Definition.Output<double>(graph.Component).AllItems), Assert.Single(Definition.Output<double>(graph.Component, 1).AllItems)))
-            from pinned in DocumentEdit.Apply(graph.Document, ("Set", "Tolerance"),
-                new DocumentEdit.Place(new ObjectSource.Instance(pin), PointF.Empty),
-                new DocumentEdit.Assign(pin, Garden.TreeFromList([0.125])),
-                new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(pin.InstanceId)))
+            from pinned in graph.Document.Edit(("Set", "Tolerance"),
+                DocumentEdit.Place(pin, PointF.Empty),
+                DocumentEdit.SetData(pin, Garden.TreeFromList([0.125])),
+                DocumentEdit.Pin(pin, graph.Component))
             from first in DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless)
             from overridden in IO.lift(tolerances)
-            from reset in DocumentEdit.Apply(graph.Document, ("Reset", "Tolerance"), new DocumentEdit.Assign(pin, Garden.TreeFromList([-1d])))
+            from reset in graph.Document.Edit(("Reset", "Tolerance"), DocumentEdit.SetData(pin, Garden.TreeFromList([-1d])))
             from second in DocumentSolutions.Solve(graph.Document, model, SolutionMode.Headless)
             from restored in IO.lift(tolerances)
             from observed in IO.lift(() => Assert.Equal(((configured.ModelAbsoluteTolerance, 0.125), configured), (overridden, restored)))
@@ -106,7 +106,7 @@ public sealed class SolvingTests(Fixtures fixtures) {
                 Message error = Assert.Single(graph.Component.State.Data.Messages.Errors);
                 Assert.Contains(RhinoReason.Mismatched.Message, error.Text, StringComparison.Ordinal);
                 Assert.True(graph.Component.Parameters.Output(0).State.Data.Tree() is null or { ItemCount: 0 });
-                _ = Expect.FailedReason(report.Valid, RhinoReason.Unfinished);
+                _ = Expect.FailedReason(report.Valid(), RhinoReason.Unfinished);
             })
             select unit).Bracket());
 

@@ -6,6 +6,7 @@ internal import Imaging
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
+internal import Vector
 internal import VectorLayout
 internal import simd
 
@@ -103,11 +104,12 @@ private func registerScenes() {
     }
 
     [64, 1_024].forEach { count in
-        [("held", 1), ("changed", 2)].forEach { regime, scenes in
+        [("held", false), ("changed", true)].forEach { regime, changes in
             registerMetalWorkload("Pass.vector", tags: ["paths": "\(count)", "scene": regime]) { resolution async throws(RenderingError) in
-                let drawn = (0..<scenes).map { index in resolution.vectorScene(vectorPaths(count, resolution: resolution, phase: Float(index) * 0.25)) }
+                let paths = [Float(0), 0.25].map { phase in vectorPaths(count, resolution: resolution, phase: phase) }
+                let held = resolution.vectorScene(paths[0])
                 let output = try resolution.output()
-                return Workload(passes: { step in [.vector(drawn[cycling: step], into: output)] }) { _, read in
+                return Workload(passes: { step in [.vector(changes ? resolution.vectorScene(paths[cycling: step]) : held, into: output)] }) { _, read in
                     let picture = try await read(output)
                     let overlap = Float(count) * vectorPathArea / Float(resolution.width * resolution.height)
                     return [Claim("mean coverage", picture.mean().w, in: (0.4 * (1 - exp(-overlap)))...1), Claim("light", picture.light, in: 0.02...1)]

@@ -1,12 +1,10 @@
 using Eto.Drawing;
 using Eto.Forms;
-using Rasm.Eto;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Skia.Editing.Values;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -102,17 +100,13 @@ public sealed record HostPanel(Guid Id) {
 
     public IO<Option<UnitPoint>> Side(RhinoDoc doc)
         => Instances<Control>(doc.RuntimeSerialNumber).Bind(controls => controls.Find(static control => control is { Loaded: true, Visible: true }).Match(
-                Some: control => control switch {
-                    Container container when container.FindChild<InterfaceControl>() is { Loaded: true } child =>
-                        child.Host.Hosted.Stage.Map(static stage => stage.Panel.Map(static panel => panel.Edge)),
-                    _ => IO.lift(() => Edge(doc, control)),
-                },
+                Some: control => IO.lift(() => Edge(doc, control)),
                 None: static () => IO.pure(Option<UnitPoint>.None))).OnMainThread;
 
     private static Option<UnitPoint> Edge(RhinoDoc doc, Control control) {
         PointF origin = control.PointToScreen(PointF.Empty);
         Seq<RectangleF> views = toSeq(doc.Views.GetViewList(ViewTypeFilter.All))
-            .Filter(static view => !view.Floating).Map(static view => ViewportArea.Logical(view.ScreenRectangle)).Strict();
+            .Filter(static view => !view.Floating).Map(static view => RhinoAppearance.Logical(view.ScreenRectangle)).Strict();
         return views.Head.Map(first => views.Tail.Fold(first, RectangleF.Union)).Bind(bounds =>
             origin.Y >= bounds.Bottom ? Some(UnitPoint.Bottom)
                 : origin.Y + control.Height <= bounds.Top ? Some(UnitPoint.Top)
@@ -142,7 +136,7 @@ public sealed record HostPanel(Guid Id) {
 
     // --- [CHANGES]
 
-    internal IO<Unit> Present(Panels.FloatPanelMode mode, Option<RhinoDoc> document = default)
+    public IO<Unit> Present(Panels.FloatPanelMode mode, Option<RhinoDoc> document = default)
         => (from owner in IO.lift(() => IsApplication ? Option<RhinoDoc>.None : Conversions.Required(document || Optional(RhinoDoc.ActiveDoc)).Map(static doc => Some(doc)))
             from changed in (Placement, mode) switch {
                 (DockPlacement.Floating, _) => Float(mode, owner),
@@ -160,7 +154,7 @@ public sealed record HostPanel(Guid Id) {
                 None: () => WhileActive(doc, IO.lift(() => Panels.OpenPanel(Id, makeSelectedPanel))))
             select unit).OnMainThread;
 
-    internal IO<Unit> Restore(Option<RhinoDoc> doc)
+    public IO<Unit> Restore(Option<RhinoDoc> doc)
         => IO.lift(() => Placement switch {
             DockPlacement.Beside when doc.Exists(static open => RhinoDoc.ActiveDoc?.RuntimeSerialNumber != open.RuntimeSerialNumber) || !Bars().IsEmpty => new DockPlacement.Last(),
             DockPlacement.Beside { Panel: var sibling } when HostUtils.RunningOnOSX => new HostPanel(sibling).Bars() switch {
@@ -211,10 +205,10 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, HostView.Panel>, 
     private readonly HostPanel _host = TSelf.Definition.Host;
     private bool _closed;
 
-    protected DefinedPanel(RhinoDoc document) : base(document, static mounted => mounted) {
+    protected DefinedPanel(RhinoDoc document) : base(document) {
         _serial = document.RuntimeSerialNumber;
         TSelf.Definition.MinimumSize.Iter(size => MinimumSize = size);
-        ignore(Session.Run(unless(_host.IsApplication, DocumentEvents.Closing.WithHeadless().In(document)
+        ignore(Session.Run(unless(_host.IsApplication, DocumentEvents.Closing.In(document)
             .Within(_ => Closing(_serial, PanelClose.Document)).Scoped(Hosted.Scope)).As()));
     }
 

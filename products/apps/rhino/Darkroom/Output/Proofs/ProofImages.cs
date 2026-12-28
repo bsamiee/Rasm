@@ -5,27 +5,25 @@ using Darkroom.Output.Delivery;
 using Darkroom.Output.Formats;
 using Darkroom.Pictures;
 using Darkroom.Queue.Frames;
+using Rasm.Editing.Values;
+using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
-using Rasm.Imaging.Tone;
-using Rasm.Imaging;
-using Rasm.Metal.Frames;
 using Rasm.Metal;
+using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Media;
 using Rasm.Storage.Files;
-using Rhino.Render;
 using Rhino;
+using Rhino.Render;
 using SkiaSharp;
 
 namespace Darkroom.Output.Proofs;
@@ -43,10 +41,10 @@ internal static class ProofImages {
     internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, EffectChain stack, LayerKey layer,
         Option<DifferenceGain> difference = default, float exposure = 0f, Option<(UnitPoint At, double Scale)> detail = default)
         => new((print.Identity, print.LegacyTime, stack, print.Output, layer, difference, exposure, detail), size => PictureCache.Of(doc).Kept(doc, print.Source,
-            detail.IsSome ? KeptSize.Print : KeptSize.Picture, frame => IO.lift(frame.Print).Bind(output => Mapped(print.Output.Proof(output with {
+            detail.IsSome ? KeptSize.Print : KeptSize.Picture, frame => IO.lift(frame.Rendered).Bind(output => Mapped(print.Output.Proof(output with {
                 Time = output.Time || print.LegacyTime,
                 Window = detail.Map(place => Around(output.Window.IfNone(new Rectangle(Point.Empty, output.Camera.Pixels)), place.At, size, place.Scale)) || output.Window,
-            }, stack, layer, difference), size, difference.IsSome ? None : Mapping(print.Output, layer), exposure))));
+            }, stack, print.PaperWidth, layer, difference), size, difference.IsSome ? None : Mapping(print.Output, layer), exposure))));
 
     private static Rectangle Around(Rectangle sheet, UnitPoint at, SKSizeI shown, double scale) {
         (int left, int width) = Part(sheet.Width, at.Vector.X, shown.Width);
@@ -94,7 +92,7 @@ internal static class ProofImages {
 
     internal static IO<Seq<OutputProof.Sheet>> Read(FilePath path, bool coordinates, CultureInfo culture)
         => path.Extension switch {
-            var format when format == Some(OutputTarget.Exr.Suffix) => Rasm.Imaging.Files.ImageFile.ExrPlanes(path.To()).Bind(planes => {
+            var format when format == Some(OutputTarget.Exr.Suffix) => Rasm.Imaging.Files.ImageFile.Exr.Open(path.To(), static file => IO.pure(file.Planes.Strict())).Bind(planes => {
                 bool multipart = planes.Head.Exists(first => planes.Exists(other => first.Part != other.Part));
                 return IO.lift(Fault.Unless(!planes.IsEmpty, ImagingReason.NoSamples, path))
                     .Map(_ => planes.Map(plane => ExrSheet(path, plane, multipart, coordinates, culture)).Strict());
@@ -120,7 +118,7 @@ internal static class ProofImages {
             .Add(name.IfNone(() => plane.Channels is [var only] ? only : Wording.Write(culture, "Files.Layer.Picture"))));
         DisplayMapping mapping = coordinates && plane.Components is { Count: 4 } components
             && components.ToHashSet(StringComparer.Ordinal).SetEquals(["R", "G", "B", "A"]) ? s_coordinates : DisplayMapping.For(plane);
-        IO<PixelFrame> ReadChannel(Option<string> channel) => Rasm.Imaging.Files.ImageFile.ReadPlane(path.To(), plane, channel);
+        IO<PixelFrame> ReadChannel(Option<string> channel) => Rasm.Imaging.Files.ImageFile.Exr.Open(path.To(), file => file.Read(plane, channel));
         return new OutputProof.Sheet(new OutputProof.SheetSource.Exr(plane.Part, plane.Layer, plane.Channels), label,
             ReadChannel(plane.DefaultSample), mapping) {
             Plane = Some(plane),
@@ -157,7 +155,7 @@ internal static class ProofImages {
             let mode = display is DisplayMapping.Color color ? color with { Exposure = exposure } : display
             from pass in mode.Preview(opened, extent)
             from renderer in MetalRenderer.Default
-            from pixels in pass is PixelPass.Image { Source: Rasm.Imaging.Pixels.ImageSource.Frame direct } ? IO.pure(direct.Data) : renderer.ReadBack(pass)
+            from pixels in pass is Picture.Image { Source: Rasm.Imaging.Pixels.ImageSource.Frame direct } ? IO.pure(direct.Data) : renderer.ReadBack(pass)
             from lease in use(IO.lift(renderer.Textures.Leased(pixels)))
             from source in IO.lift(MetalImages.Backed(lease, s_srgb))
             select source).Bracket();

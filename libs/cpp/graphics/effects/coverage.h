@@ -40,7 +40,7 @@ typedef enum __attribute__((enum_extensibility(closed))) shader_coverage_kind : 
 
 typedef struct shader_effect_frame {
     float pixel;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
     int32_t size;
 } shader_effect_frame;
 
@@ -116,7 +116,7 @@ static inline auto box_coverage(const float2 point, const float4 bounds, const f
 }
 
 static inline auto light_coverage(const shader_coverage field, const float4 color) -> float {
-    const float level = srgb_encoded(float3(straight_luma(color))).x;
+    const float level = srgb_encoded(float3(luminance(color))).x;
     const float2 inside = metal::saturate(1.0F + float2(level - field.shape.x, field.shape.y - level) / metal::max(field.feather, 1e-4F));
     const float2 eased = inside * inside * (3.0F - 2.0F * inside);
     return eased.x * eased.y;

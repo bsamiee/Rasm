@@ -4,23 +4,31 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
+#include "plans.hpp"
 #include "surfaces.hpp"
 
 extern "C" {
 #include "graphics/imaging/analysis/measurement.h"
+#include "graphics/imaging/analysis/optical_flow.h"
+#include "graphics/imaging/analysis/palettes.h"
 #include "graphics/imaging/analysis/scopes.h"
-#include "graphics/imaging/analysis/statistics.h"
+#include "graphics/imaging/analysis/stripes.h"
+#include "graphics/imaging/analysis/structure_tensor.h"
+#include "graphics/imaging/analysis/tones.h"
 }
 
 namespace bench::imaging {
@@ -29,32 +37,29 @@ namespace bench::imaging {
 
 namespace {
 
-auto histogram(const test::metal::Compute_harness& harness, const benchmark::State& state, Content content) -> std::expected<Gpu_workload, test::metal::Compute_error> {
+auto tallied(const test::metal::Compute_harness& harness, const benchmark::State& state, Content content, imaging_scope scope) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto extent = extent_of(state);
-    constexpr Histogram_accumulate parameters{
-        .luminance = rec709_luminance, .bins_per_stop = 32, .bins = 256, .floor = 1.0F, .reference = 1.0F, .origin = 0.0F, .linear_span = 1.0F, .alpha = metal_pixel_alpha_straight
-    };
-    constexpr Extent counts_extent{.width = parameters.bins, .height = 1U};
+    const Extent plot{.width = scope.columns, .height = scope.rows};
     return lift(
         [&](id<MTLBuffer> settings, id<MTLBuffer> bins, id<MTLTexture> counts) {
-            return sampled_workload(harness, extent, counts, {.alpha = parameters.alpha, .content = content}, [&](id<MTLTexture> source) {
+            return sampled_workload(harness, extent, counts, {.alpha = scope.alpha, .content = content}, [&](id<MTLTexture> source) {
                 return std::vector<test::metal::Step>{
                     test::metal::Fill{.buffer = bins},
-                    test::metal::Dispatch{.entry = "histogram_accumulate", .grid = extent.size(), .buffers = {{.buffer = settings}, {.index = 2, .buffer = bins}}, .textures = {{.texture = source}}},
-                    kernel({.entry = "histogram_counts", .buffers = {{.index = 2, .buffer = bins}}}, counts_extent, counts)
+                    test::metal::Dispatch{.entry = "imaging_scope_tally", .grid = extent.size(), .buffers = {{.buffer = settings}, {.index = 2, .buffer = bins}}, .textures = {{.texture = source}}},
+                    kernel({.entry = "imaging_scope_tallies", .buffers = {{.buffer = settings}, {.index = 2, .buffer = bins}}}, plot, counts)
                 };
             });
         },
-        harness.upload(std::views::single(parameters)),
-        harness.buffer(counts_extent.pixels() * sizeof(std::array<std::uint32_t, 4>)),
-        plane_of(harness, counts_extent, MTLPixelFormatRGBA32Float));
+        harness.upload(std::views::single(scope)),
+        harness.buffer(imaging_scope_bytes(scope)),
+        plane_of(harness, plot, MTLPixelFormatRGBA32Float));
 }
 
 auto measured(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     constexpr Extent table{.width = measured_columns, .height = 1U};
     const auto extent = extent_of(state);
     const Imaging_measured parameters{
-        .quantity = measured_quantity_color,
+        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
         .alpha = metal_pixel_alpha_premultiplied,
         .light = {.rgb = rec709_luminance},
         .region = {.left = 0, .top = 0, .right = static_cast<std::int32_t>(extent.width), .bottom = static_cast<std::int32_t>(extent.height)},
@@ -95,8 +100,11 @@ auto texture_digest(const test::metal::Compute_harness& harness, const benchmark
 
 auto palette_labels(const test::metal::Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, test::metal::Compute_error> {
     const auto clusters = static_cast<std::uint32_t>(state.range(2));
-    return ramp_of(harness, clusters, 0U).and_then([&](id<MTLTexture> means) {
-        return filter_of(harness, extent_of(state), {.entry = "palette_labels", .textures = {{.index = 2, .texture = means}}});
+    const imaging_palette palette{.count = clusters, .turns = 1U, .samples = 0U, .perceived = 0U, .gamut = rec709_gamut};
+    return harness.upload(std::views::single(palette)).and_then([&](id<MTLBuffer> settings) {
+        return ramp_of(harness, clusters, 0U).and_then([&](id<MTLTexture> means) {
+            return filter_of(harness, extent_of(state), {.entry = "imaging_palette_labels", .buffers = {{.index = 0, .buffer = settings}}, .textures = {{.index = 2, .texture = means}}});
+        });
     });
 }
 
@@ -116,19 +124,123 @@ auto tile_tones(const test::metal::Compute_harness& harness, const benchmark::St
         plane_of(harness, tiles, MTLPixelFormatRGBA32Float));
 }
 
+auto folds(std::uint32_t x, std::uint32_t y) -> Texel {
+    const auto light = 0.5F + 0.2F * std::sin(0.11F * static_cast<float>(x) + 2.0F * std::sin(0.013F * static_cast<float>(y)));
+    return texel_of(light, light, light);
+}
+
+auto finite(std::span<const Texel> texels) -> bool {
+    return std::ranges::all_of(texels, [](const Texel& texel) static { return std::ranges::all_of(texel.lanes, [](_Float16 lane) static { return std::isfinite(float{lane}); }); });
+}
+
+auto formed(const benchmark::State&) -> Work {
+    return {
+        .planner = reinterpret_cast<scheduling_planner>(imaging_structure_plan),
+        .record = std::make_shared<const imaging_structure>(imaging_structure{.deviation = 2.0F, .faint = 0.01F}),
+        .picture = imaging_structure_role_form,
+        .given = {{.role = imaging_structure_role_picture, .texel = folds}},
+        .holds = finite
+    };
+}
+
+auto between(std::uint32_t halvings) {
+    return [halvings](const benchmark::State&) -> Work {
+        auto flow = imaging_flow_footage;
+        flow.halvings = halvings;
+        return {
+            .planner = reinterpret_cast<scheduling_planner>(imaging_frame_between_plan),
+            .record = std::make_shared<const Imaging_frame_between>(Imaging_frame_between{.flow = flow, .forward = {}, .backward = {}, .interval = 1.0F / 24.0F, .moment = 0.4F}),
+            .picture = imaging_flow_role_picture,
+            .given = {{.role = imaging_flow_role_first, .texel = folds}, {.role = imaging_flow_role_second, .texel = [](std::uint32_t x, std::uint32_t y) static { return folds(x + 9U, y); }}},
+            .holds = finite
+        };
+    };
+}
+
+auto followed(bool parted) {
+    return [parted](const benchmark::State& state) -> Work {
+        constexpr auto border = 64U;
+        const auto side = [](std::uint32_t x) static { return x / border % 2U; };
+        const auto width = extent_of(state).width;
+        std::vector<Given> given{{.role = imaging_stripes_role_form, .texel = [](std::uint32_t x, std::uint32_t y) static {
+                                      const auto angle = 1.2F * std::sin(0.03F * static_cast<float>(x)) + 0.8F * std::sin(0.021F * static_cast<float>(y));
+                                      return texel_of(std::sin(angle) * std::sin(angle), -std::sin(angle) * std::cos(angle), std::cos(angle) * std::cos(angle));
+                                  }}};
+        given.resize(parted ? 2U : 1U, {.role = imaging_stripes_role_outlines, .texel = [=](std::uint32_t x, std::uint32_t) {
+                                            const bool leaves = side(x) != side(std::min(x + 1U, width - 1U)) || (x > 0U && side(x) != side(x - 1U));
+                                            return texel_of(leaves && side(x) == 1U ? 1.0F : 0.0F, leaves && side(x) == 0U ? 1.0F : 0.0F, 0.0F);
+                                        }});
+        return {
+            .planner = reinterpret_cast<scheduling_planner>(imaging_stripes_plan),
+            .record = std::make_shared<const imaging_stripe_field>(imaging_stripe_field{
+                .rows =
+                    {.spacing = 4.0F,
+                        .pitch = 1.0F,
+                        .stagger = 0.5F,
+                        .angle = 0.0F,
+                        .hand = 0.4F,
+                        .following = 1.0F,
+                        .crowding = {0.0F, 0.0F},
+                        .middle = 0.5F,
+                        .reach = 4.0F,
+                        .tone = {0.0F, 0.0F, 0.0F, 0.0F},
+                        .ground = 0.5F,
+                        .slack = 0.0F,
+                        .interval = 0.0F,
+                        .level = 0U},
+                .motion = {}
+            }),
+            .picture = imaging_stripes_role_stripes,
+            .given = std::move(given),
+            .holds = finite
+        };
+    };
+}
+
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void {
     static constexpr std::array<std::int64_t, 2> cluster_counts{8, 32};
-    register_workload(context, "imaging/analysis/histogram/natural", std::bind_back(histogram, Content::natural));
-    register_workload(context, "imaging/analysis/histogram/flat", std::bind_back(histogram, Content::flat));
+    static constexpr imaging_scope histogram{
+        .kind = imaging_scope_kind_histogram,
+        .alpha = metal_pixel_alpha_straight,
+        .columns = 256U,
+        .rows = 1U,
+        .planes = 4U,
+        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
+        .light = {.rgb = rec709_luminance},
+        .levels = {.stops = 1U, .start = 1.0F, .bins = 32.0F, .toe = 1.0F},
+        .to_plane = {},
+        .seed = 0U
+    };
+    static constexpr imaging_scope waveform{
+        .kind = imaging_scope_kind_waveform,
+        .alpha = metal_pixel_alpha_straight,
+        .columns = 512U,
+        .rows = 256U,
+        .planes = 4U,
+        .measures = {.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light},
+        .light = {.rgb = rec709_luminance},
+        .levels = {.stops = 0U, .start = 0.0F, .bins = 256.0F, .toe = 0.0F},
+        .to_plane = {},
+        .seed = 0U
+    };
+    register_workload(context, "imaging/analysis/histogram/natural", std::bind_back(tallied, Content::natural, histogram));
+    register_workload(context, "imaging/analysis/histogram/flat", std::bind_back(tallied, Content::flat, histogram));
+    register_workload(context, "imaging/analysis/waveform/natural", std::bind_back(tallied, Content::natural, waveform));
+    register_workload(context, "imaging/analysis/waveform/flat", std::bind_back(tallied, Content::flat, waveform));
     register_workload(context, "imaging/analysis/measured", measured);
     register_workload(context, "imaging/analysis/texture_digest", texture_digest);
     register_workload(context, "imaging/analysis/palette_labels", palette_labels, Parameter{.name = "clusters", .values = cluster_counts});
     register_workload(context, "imaging/analysis/tile_tones/exact", std::bind_back(tile_tones, 0.0F, 1.0F));
     register_workload(context, "imaging/analysis/tile_tones/quantile", std::bind_back(tile_tones, 0.05F, 0.95F));
+    sized(register_plan("imaging/analysis/structure", formed), resolutions);
+    sized(register_plan("imaging/analysis/frame_between", between(0U)), resolutions);
+    sized(register_plan("imaging/analysis/frame_between/half", between(1U)), resolutions);
+    sized(register_plan("imaging/analysis/stripes", followed(false)), resolutions);
+    sized(register_plan("imaging/analysis/stripes/parted", followed(true)), resolutions);
 }
 
 }

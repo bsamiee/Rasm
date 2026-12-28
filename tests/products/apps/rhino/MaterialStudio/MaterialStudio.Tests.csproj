@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Description>Finding, applying, comparing, and ordering of the Material Studio plug-in inside the installed Rhino</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="SkiaSharp" />
+        <PackageReference Include="UnitsNet" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Editing/Rasm.Editing.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Materials/Rasm.Materials.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino Plug-In">
+        <ProjectReference Include="../../../../../products/apps/rhino/MaterialStudio/MaterialStudio.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
+    </ItemGroup>
+</Project>

@@ -1,96 +1,170 @@
 #pragma once
 
+#include "graphics/shading/color/spaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "records.h"
+
+#ifdef __METAL_VERSION__
+#include "channels.h"
+#include "dither.h"
+#include "gamuts.h"
+#include "grading.h"
+#include "graphics/imaging/camera/vignetting.h"
+#include "graphics/imaging/film/emulsions.h"
+#include "graphics/imaging/masks/keying.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "layers.h"
+#include "luts.h"
+#include "night_vision.h"
+#include "tone.h"
+#include "transfers.h"
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+#define IMAGING_COLOR_STEPS(STEP) \
+    STEP(affine, "affine", straight, affine_applied, affine_applied) \
+    STEP(range, "range", straight, range_applied, range_applied) \
+    STEP(exposure, "imaging_exposure", straight, exposure_applied, exposure_applied) \
+    STEP(primary, "primary", straight, primary_applied, primary_applied) \
+    STEP(cdl, "cdl", straight, cdl_applied, cdl_applied) \
+    STEP(wheels, "wheels", straight, wheels_applied, wheels_applied) \
+    STEP(tone_zones, "tone", straight, tone_applied, tone_zones_from<Table_texels>) \
+    STEP(rgb_curve, "rgb_curve", straight, rgb_curve_applied, rgb_curve_from<Table_texels>) \
+    STEP(hue_curve, "hue_curve", straight, hue_curve_applied, hue_curve_from<Table_texels>) \
+    STEP(selective_grade, "imaging_selective_grade", straight, selective_grade_applied, selective_grade_applied) \
+    STEP(moves, "imaging_color_moves", straight, color_moves_applied, color_moves_applied) \
+    STEP(selective_color, "selective_color", straight, selective_color_applied, selective_color_from<Table_texels>) \
+    STEP(ramp, "ramp", straight, ramp_applied, ramp_from<Table_texels>) \
+    STEP(cube, "cube", straight, cube_applied, cube_from<Table_texels>) \
+    STEP(channel_curve, "channel_curve", straight, channel_curve_applied, channel_curve_from<Table_texels>) \
+    STEP(night_vision, "night_sight", straight, night_sight_applied, night_sight_applied) \
+    STEP(gamut_compression, "gamut_compression", straight, gamut_compression_applied, gamut_compression_applied) \
+    STEP(gamut_fit, "imaging_gamut_fit", straight, gamut_fit_applied, gamut_fit_applied) \
+    STEP(gamut_check, "gamut_check", straight, gamut_check_applied, gamut_check_applied) \
+    STEP(negative_desaturation, "negative_desaturation", straight, negative_desaturation_applied, negative_desaturation_applied) \
+    STEP(eetf, "eetf", straight, eetf_applied, eetf_applied) \
+    STEP(transfer, "imaging_transfer", straight, transferred, transferred) \
+    STEP(log, "log", straight, log_applied, log_applied) \
+    STEP(exponent, "exponent", straight, exponent_applied, exponent_applied) \
+    STEP(transfer_gamma, "transfer_gamma", straight, transfer_gamma_applied, transfer_gamma_applied) \
+    STEP(transfer_pq, "transfer_pq", straight, transfer_pq_applied, transfer_pq_applied) \
+    STEP(transfer_hlg, "transfer_hlg", straight, transfer_hlg_applied, transfer_hlg_applied) \
+    STEP(transfer_aces_cc, "transfer_aces_cc", straight, transfer_aces_cc_applied, transfer_aces_cc_applied) \
+    STEP(transfer_log, "transfer_log", straight, transfer_log_applied, transfer_log_applied) \
+    STEP(tone_sigmoid, "tone_curve_sigmoid", straight, tone_curve_applied<Tone_curve_sigmoid_parameters>, tone_curve_applied<Tone_curve_sigmoid_parameters>) \
+    STEP(tone_rational, "tone_curve_rational", straight, tone_curve_applied<Tone_curve_rational_parameters>, tone_curve_applied<Tone_curve_rational_parameters>) \
+    STEP(tone_segmented, "tone_curve_segmented", straight, tone_curve_applied<Tone_curve_segmented_parameters>, tone_curve_applied<Tone_curve_segmented_parameters>) \
+    STEP(tone_logarithmic, "tone_curve_logarithmic", straight, tone_curve_applied<Tone_curve_logarithmic_parameters>, tone_curve_applied<Tone_curve_logarithmic_parameters>) \
+    STEP(tone_neutral, "pbr_neutral", straight, pbr_neutral_applied, pbr_neutral_applied) \
+    STEP(fill, "color_fill", premultiplied, color_fill_applied, color_fill_applied) \
+    STEP(chroma_key, "chroma_key", premultiplied, chroma_key_applied, chroma_key_applied) \
+    STEP(screen_key, "imaging_screen_key", premultiplied, screen_key_applied, screen_key_applied) \
+    STEP(threshold_matte, "threshold_matte", premultiplied, threshold_matte_applied, threshold_matte_applied) \
+    STEP(quantized, "quantized", straight, quantized_applied, quantized_applied) \
+    STEP(channels, "channels", straight, channels_applied, channels_applied) \
+    STEP(film, "film", straight, film_applied, film_from) \
+    STEP(lens_vignette, "lens_vignette", premultiplied, lens_vignette_applied, lens_vignette_from<Table_texels>)
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Color_program_limit : uint32_t { color_program_limit_steps = 64U } Color_program_limit;
+typedef enum __attribute__((enum_extensibility(closed))) Color_program_limit : uint32_t { color_program_limit_steps = 64U } Color_program_limit;
 
-typedef struct Step_table {
-    uint32_t stride MEANING("Bytes to the next table of the step");
-    uint32_t width;
-    uint32_t height;
-    uint32_t reserved;
-} Step_table;
+typedef enum __attribute__((enum_extensibility(closed))) Imaging_working_space : uint32_t {
+    imaging_working_space_stored MEANING("Numbers as the picture stores them. A program over a texture of light reads that light"),
+    imaging_working_space_light MEANING("Light, by the curve and the primaries of the picture"),
+    imaging_working_space_logarithm MEANING("Logarithm of that light"),
+    imaging_working_space_scene MEANING("Light of a picture that stores it without a curve")
+} Imaging_working_space;
 
-static_assert(sizeof(Color_program_limit) == 4U && alignof(Color_program_limit) == 4U);
-static_assert(sizeof(Step_table) == sizeof(metal_step_header) && alignof(Step_table) == alignof(metal_step_header));
+#define IMAGING_COLOR_STEP_CODE(code, ...) imaging_color_step_code_##code,
 
-#ifdef __METAL_VERSION__
-#include "graphics/shading/numerics/dual.h"
-#include "graphics/shading/numerics/iteration.h"
+typedef enum __attribute__((enum_extensibility(closed))) Imaging_color_step_code : uint32_t { IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_CODE) } Imaging_color_step_code;
 
-struct Table_texels {
-    const device packed_float4* texels;
-    uint2 extent;
+#undef IMAGING_COLOR_STEP_CODE
 
-    static auto of(const device uchar* const tables, const int index) -> Table_texels {
-        const device uchar* const at = unrolled<0, 4>(tables, [&](const int table, const device uchar* const held) { return table < index ? next_record(held) : held; });
-        const Step_table table = *reinterpret_cast<const device Step_table*>(at);
-        return {reinterpret_cast<const device packed_float4*>(at + sizeof(Step_table)), uint2(table.width, table.height)};
-    }
+typedef struct Imaging_color_step {
+    uint32_t stride MEANING("Bytes to the next step, over the record and the tables of this one");
+    Imaging_color_step_code code MEANING("Operation, read where one function runs any program. A stitched step holds its own");
+    Imaging_working_space space MEANING("Numbers the step reads and writes");
+    float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the color before the step that stays, mixed outside the logarithm. 0 takes the whole step");
+} Imaging_color_step;
 
-    auto get_width() const -> uint { return extent.x; }
-
-    auto get_height() const -> uint { return extent.y; }
-
-    auto read(const uint2 at) const -> float4 { return texels[at.y * extent.x + at.x]; }
-};
-
-template <typename... Argument>
-struct Step_arguments {};
-
-template <typename Parameters>
-struct Step_record {
-    [[gnu::always_inline]] static auto of(const device uchar* const step) -> Parameters { return parameters_of<Parameters>(step); }
-};
-
-template <typename Parameters>
-struct Step_record<const device Parameters&> {
-    [[gnu::always_inline]] static auto of(const device uchar* const step) -> const device Parameters& { return *reinterpret_cast<const device Parameters*>(step + sizeof(metal_step_header)); }
-};
+static_assert(sizeof(Color_program_limit) == 4U && sizeof(Imaging_working_space) == 4U && sizeof(Imaging_color_step_code) == 4U);
+static_assert(sizeof(Imaging_color_step) == sizeof(metal_step_header) && alignof(Imaging_color_step) == alignof(metal_step_header));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto table_missing(const Table_texels table) -> bool { return table.extent.x == 0U; }
+#ifdef __METAL_VERSION__
+inline auto film_from(const float3 color, const Film_parameters, const Table_texels table) -> float3 { return Film_table{table}(color); }
 
-static inline auto table_missing(const metal_table_texture table) -> bool { return metal::is_null_texture(table); }
+inline auto film_applied(const float3 color, const Film_parameters parameters) -> float3 { return Film_table{parameters.table}(color); }
 
-static inline auto table_entry(const Table_texels table, const uint index) -> float4 { return table.texels[index]; }
+inline auto lens_vignette_applied(const float4 color, const float2 point, const Lens_vignette vignette) -> float4 { return lens_vignette_from(color, point, vignette, vignette.color); }
 
-template <typename Call>
-[[gnu::always_inline]] inline auto with_arguments(const device uchar* const, const Call call, Step_arguments<>) {
-    return call();
+// --- [STEPS]
+
+template <auto& Applied, metal_pixel_alpha Alpha, typename Answers = Step_numbers>
+[[gnu::always_inline]] inline auto color_worked(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers = Answers{}, const uint place = 0U) -> float4 {
+    constexpr bool premultiplied = Alpha == metal_pixel_alpha_premultiplied;
+    const Imaging_color_step held = answers.stated(*reinterpret_cast<const device Imaging_color_step*>(step), place);
+    const auto mapped = [&](const float4 light, const auto map) {
+        return held.space != imaging_working_space_logarithm ? light : premultiplied ? map_unpremultiplied(light, map) : float4(map(light.rgb), light.a);
+    };
+    const float4 entered = mapped(color, [](const float3 light) { return agx_log<false>(light); });
+    const float4 worked = mapped(run<Applied>(entered, site, step, answers, place), [](const float3 logarithm) { return agx_log<true>(logarithm); });
+    const auto mixed = [&] { return premultiplied ? metal::mix(worked, color, held.kept) : unpremultiply(metal::mix(associated(worked), associated(color), held.kept)); };
+    return held.kept > 0.0F ? mixed() : worked;
 }
 
-template <typename Call, typename Parameters, typename... Table, int... Index>
-[[gnu::always_inline]] inline auto with_tables(const device uchar* const step, const Call call, Step_arguments<Parameters, Table...>, metal::integer_sequence<int, Index...>) {
-    return call(Step_record<Parameters>::of(step), Table::of(payload_after<Parameters>(step), Index)...);
+template <auto& Applied, metal_pixel_alpha Alpha, typename Answers>
+[[gnu::always_inline]] inline auto straight_worked(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers, const uint place) -> float4 {
+    constexpr bool premultiplied = Alpha == metal_pixel_alpha_premultiplied;
+    const float4 worked = color_worked<Applied, Alpha>(premultiplied ? associated(color) : color, site, step, answers, place);
+    return premultiplied ? unpremultiply(worked) : worked;
 }
 
-template <typename Call, typename Parameters, typename... Table>
-[[gnu::always_inline]] inline auto with_arguments(const device uchar* const step, const Call call, const Step_arguments<Parameters, Table...> arguments) {
-    return with_tables(step, call, arguments, metal::make_integer_sequence<int, int(sizeof...(Table))>{});
+template <typename Answers>
+[[gnu::always_inline]] inline auto color_stepped(const float4 color, const Step_site site, const device uchar* const step, const thread Answers& answers, const uint place) -> float4 {
+    switch (reinterpret_cast<const device Imaging_color_step*>(step)->code) {
+#define IMAGING_COLOR_STEP_RUN(code, name, alpha, texture, view) \
+    case imaging_color_step_code_##code: \
+        return straight_worked<view, metal_pixel_alpha_##alpha>(color, site, step, answers, place);
+        IMAGING_COLOR_STEPS(IMAGING_COLOR_STEP_RUN)
+#undef IMAGING_COLOR_STEP_RUN
+    }
 }
 
-template <auto& Applied, typename... Argument>
-[[gnu::always_inline]] inline auto stepped(const float4 color, const float2, const device uchar* const step, float3 (&)(float3, Argument...)) -> float4 {
-    return float4(with_arguments(step, [&](const Argument... held) __attribute__((always_inline)) { return Applied(color.rgb, held...); }, Step_arguments<Argument...>{}), color.a);
+// --- [PROGRAMS]
+
+static inline auto space_encoding(const Imaging_working_space space, const shading_color_encoding stored) -> shading_color_encoding {
+    switch (space) {
+    case imaging_working_space_stored:
+        return {};
+    case imaging_working_space_light:
+    case imaging_working_space_logarithm:
+        return stored;
+    case imaging_working_space_scene:
+        return {stored.primaries, shading_color_transfer_linear};
+    }
 }
 
-template <auto& Applied, typename... Argument>
-[[gnu::always_inline]] inline auto stepped(const float4 color, const float2 point, const device uchar* const step, float4 (&)(float4, float2, Argument...)) -> float4 {
-    return with_arguments(step, [&](const Argument... held) __attribute__((always_inline)) { return Applied(color, point, held...); }, Step_arguments<Argument...>{});
-}
+template <typename Answers = Step_numbers>
+[[gnu::always_inline]] inline auto imaging_color_run(
+    const float4 color, const Step_site site, const shading_color_encoding stored, const device uchar* const steps, const uint count, const thread Answers& answers = Answers{}) -> float4 {
+    struct Worked {
+        float4 color;
+        shading_color_encoding encoding;
+        const device uchar* step;
+    };
 
-template <auto& Only>
-[[gnu::always_inline]] inline auto run(const float4 color, const float2 point, const device uchar* const step) -> float4 {
-    return stepped<Only>(color, point, step, Only);
-}
-
-template <auto& First, auto& Second, auto&... Rest>
-[[gnu::always_inline]] inline auto run(const float4 color, const float2 point, const device uchar* const step) -> float4 {
-    return run<Second, Rest...>(stepped<First>(color, point, step, First), point, next_record(step));
+    const auto next = [&](const uint, const Worked held) __attribute__((always_inline)) {
+        const shading_color_encoding read = space_encoding(reinterpret_cast<const device Imaging_color_step*>(held.step)->space, stored);
+        const float3 rgb = held.encoding == read ? held.color.rgb : display_decoded(display_encoded(held.color.rgb, held.encoding), read);
+        return Worked{color_stepped(float4(rgb, held.color.a), site, held.step, answers, uint(held.step - steps)), read, next_record(held.step)};
+    };
+    const Worked worked = fold(Steps<color_program_limit_steps>(count), Worked{unpremultiply(color), {}, steps}, next);
+    return associated(float4(display_encoded(worked.color.rgb, worked.encoding), worked.color.a));
 }
 #endif

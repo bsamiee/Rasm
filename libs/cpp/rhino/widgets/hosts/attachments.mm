@@ -13,14 +13,14 @@
 #include "attachments.h"
 #include "grips.hpp"
 #include "overlay.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/registrations.hpp"
-#include "rhino/values/threads.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/callbacks.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/registrations.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/picks.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
@@ -29,7 +29,7 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-namespace rhino::widgets::hosts {
+namespace rhino::widgets {
 
 namespace {
 
@@ -47,7 +47,7 @@ public:
     }
 
     auto Notify(const CParameters&) -> void override {
-        const auto now = drawing::Clock::now();
+        const auto now = Clock::now();
         values::contain([this, now] {
             const values::Protected_region region;
             auto ready = std::exchange(pending_, {});
@@ -63,30 +63,22 @@ private:
 
 }
 
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace rhino::widgets {
-
 State::State(const ON_UUID& product, const std::shared_ptr<viewport::Displays>& viewport, std::uint32_t first_pool)
-    : widgets{std::make_shared<hosts::Widgets>(product)},
-      grips{std::make_shared<hosts::Grips>(product, viewport->closing)},
-      scene{std::make_shared<drawing::Scene>(viewport, first_pool, first_pool + 1U)},
-      overlays{std::make_shared<hosts::Overlays>()},
+    : widgets{std::make_shared<Widgets>(product)},
+      grips{std::make_shared<Grips>(product, viewport->closing)},
+      scene{std::make_shared<Scene>(viewport, first_pool, first_pool + 1U)},
+      overlays{std::make_shared<Overlays>()},
       filters{std::make_unique<viewport::Pick_filters>(first_pool + 2U, viewport->closing)} {}
 
 State::~State() = default;
 
 auto State::release(rhino_handle handle) const -> std::expected<void, values::Rhino_error> {
-    return drawing::release(*scene, handle).or_else([&](values::Rhino_error error) -> std::expected<void, values::Rhino_error> {
+    return widgets::release(*scene, handle).or_else([&](values::Rhino_error error) -> std::expected<void, values::Rhino_error> {
         return error == values::Rhino_error::mismatched ? filters->release(handle) : std::unexpected{error};
     });
 }
-
-}
-
-namespace rhino::widgets::hosts {
 
 Idle_work::~Idle_work() = default;
 
@@ -99,7 +91,7 @@ auto when_idle(const ON_UUID& product, std::unique_ptr<Idle_work> work) -> void 
     values::on_main_thread() ? enqueue(work) : values::post(std::bind_front(enqueue, std::move(work)));
 }
 
-auto add(State& state, rhino_handle list, const rhino_host& host, drawing::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
+auto add(State& state, rhino_handle list, const rhino_host& host, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
     const bool deletable = magic_enum::enum_flags_test(host.flags, rhino_host_flags_grips_deletable);
     return values::visit_enumerator(host.kind,
         values::Overloaded{

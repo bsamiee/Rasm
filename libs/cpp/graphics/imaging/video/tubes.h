@@ -6,6 +6,8 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+enum { display_supply_lanes = 32 };
+
 typedef struct Display_phosphor {
     packed_float3 decay MEANING("Time in seconds each color takes to fall to 1/e");
     Display_primaries primaries;
@@ -30,11 +32,14 @@ typedef struct Display_tube {
     float misconvergence PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Growth of those errors out to the corners") USUAL(0.0F, 8.0F);
     float backscatter PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light that returns from the faceplate to the phosphor") USUAL(0.0F, 0.2F);
     float haze PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light the face scatters in front of the mask") USUAL(0.0F, 0.1F);
+    float swelling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Growth of the picture under a white screen, as the supply gives way to the beam") USUAL(0.0F, 0.06F);
+    float loosening PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Growth of the spot with it") USUAL(0.0F, 0.8F);
+    float supply_time PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time the supply takes to follow the beam, short enough to bend the sides beside a bright bar") USUAL(0.0005F, 0.1F);
 } Display_tube;
 
 static_assert(sizeof(Display_phosphor) == 44U && alignof(Display_phosphor) == 4U);
 static_assert(sizeof(Display_magnet) == 16U && alignof(Display_magnet) == 4U);
-static_assert(sizeof(Display_tube) == 788U && alignof(Display_tube) == 4U);
+static_assert(sizeof(Display_tube) == 852U && alignof(Display_tube) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -84,7 +89,10 @@ PRESET Display_tube display_tube_pvm_20m4u = {
     .blue = {-2e-5F, 0.0F},
     .misconvergence = 3.0F,
     .backscatter = 0.03F,
-    .haze = 0.02F
+    .haze = 0.02F,
+    .swelling = 0.004F,
+    .loosening = 0.05F,
+    .supply_time = 0.004F
 };
 
 PRESET Display_tube display_tube_gdm_fw900 = {
@@ -100,7 +108,10 @@ PRESET Display_tube display_tube_gdm_fw900 = {
     .blue = {-1e-5F, 0.0F},
     .misconvergence = 4.0F,
     .backscatter = 0.02F,
-    .haze = 0.012F
+    .haze = 0.012F,
+    .swelling = 0.002F,
+    .loosening = 0.03F,
+    .supply_time = 0.004F
 };
 
 PRESET Display_tube display_tube_1084s = {
@@ -116,7 +127,10 @@ PRESET Display_tube display_tube_1084s = {
     .blue = {-5e-5F, -2e-5F},
     .misconvergence = 4.0F,
     .backscatter = 0.05F,
-    .haze = 0.04F
+    .haze = 0.04F,
+    .swelling = 0.02F,
+    .loosening = 0.25F,
+    .supply_time = 0.006F
 };
 
 PRESET Display_tube display_tube_ibm_5153 = {
@@ -132,7 +146,10 @@ PRESET Display_tube display_tube_ibm_5153 = {
     .blue = {-7e-5F, -4e-5F},
     .misconvergence = 4.0F,
     .backscatter = 0.05F,
-    .haze = 0.04F
+    .haze = 0.04F,
+    .swelling = 0.02F,
+    .loosening = 0.25F,
+    .supply_time = 0.006F
 };
 
 PRESET Display_tube display_tube_television_27_inch = {
@@ -149,7 +166,10 @@ PRESET Display_tube display_tube_television_27_inch = {
     .blue = {-8e-5F, -1e-4F},
     .misconvergence = 8.0F,
     .backscatter = 0.06F,
-    .haze = 0.05F
+    .haze = 0.05F,
+    .swelling = 0.035F,
+    .loosening = 0.45F,
+    .supply_time = 0.005F
 };
 
 PRESET Display_tube display_tube_delta_gun = {
@@ -166,7 +186,10 @@ PRESET Display_tube display_tube_delta_gun = {
     .blue = {-2e-4F, -1.2e-4F},
     .misconvergence = 4.0F,
     .backscatter = 0.09F,
-    .haze = 0.06F
+    .haze = 0.06F,
+    .swelling = 0.05F,
+    .loosening = 0.6F,
+    .supply_time = 0.008F
 };
 
 PRESET Display_tube display_tube_macintosh = {
@@ -176,7 +199,10 @@ PRESET Display_tube display_tube_macintosh = {
     .lines = 342U,
     .spot = {3e-4F, 4.5e-4F},
     .backscatter = 0.05F,
-    .haze = 0.03F
+    .haze = 0.03F,
+    .swelling = 0.015F,
+    .loosening = 0.2F,
+    .supply_time = 0.004F
 };
 
 PRESET Display_tube display_tube_ibm_5151 = {
@@ -186,7 +212,10 @@ PRESET Display_tube display_tube_ibm_5151 = {
     .lines = 350U,
     .spot = {3e-4F, 5e-4F},
     .backscatter = 0.05F,
-    .haze = 0.04F
+    .haze = 0.04F,
+    .swelling = 0.02F,
+    .loosening = 0.25F,
+    .supply_time = 0.005F
 };
 
 PRESET Display_tube display_tube_amber_terminal = {
@@ -196,7 +225,10 @@ PRESET Display_tube display_tube_amber_terminal = {
     .lines = 240U,
     .spot = {3.5e-4F, 6e-4F},
     .backscatter = 0.05F,
-    .haze = 0.04F
+    .haze = 0.04F,
+    .swelling = 0.025F,
+    .loosening = 0.3F,
+    .supply_time = 0.005F
 };
 
 #ifdef __METAL_VERSION__
@@ -209,16 +241,6 @@ struct Beam {
     float3 energy;
     float3 radius;
 };
-
-// --- [SPOTS]
-
-static inline auto spot_share(const float3 offset, const float width, const float3 radius) -> float3 {
-    const auto below = [&](const float edge) {
-        const float3 at = metal::clamp((offset + edge) / radius, -1.0F, 1.0F);
-        return at * (1.0F + at * at * (0.5F * metal::abs(at) - 1.0F));
-    };
-    return below(0.5F * width) - below(-0.5F * width);
-}
 
 template <uint Most, typename State, typename Step>
 static inline auto fold_reached(const float2 reached, const float count, const State start, const Step step) -> State {
@@ -233,8 +255,9 @@ static inline auto fold_reached(const float2 reached, const float count, const S
 template <typename Tube>
 struct Raster {
     Tube tube;
+    float2 load;
 
-    auto swept() const -> float2 { return metal::max(1.0F + float2(tube->overscan), 1.0F / float(tube->lines)) * float2(tube->screen.face.size); }
+    auto swept() const -> float2 { return metal::max(1.0F + float2(tube->overscan) + tube->swelling * load, 1.0F / float(tube->lines)) * float2(tube->screen.face.size); }
 
     auto gathered() const -> float {
         const float2 gain = float2(tube->screen.face.size) / swept();
@@ -243,7 +266,7 @@ struct Raster {
 
     auto spot(const float3 light) const -> float3 {
         constexpr float edge = 0.865F;
-        return 0.5F / edge * metal::mix(float3(tube->spot[0]), float3(tube->spot[1]), metal::sqrt(metal::max(light, 0.0F)));
+        return (1.0F + tube->loosening * load.x) * 0.5F / edge * metal::mix(float3(tube->spot[0]), float3(tube->spot[1]), metal::sqrt(metal::max(light, 0.0F)));
     }
 
     auto landing(const float2 point, const uint axis) const -> float3 {
@@ -263,8 +286,8 @@ struct Raster {
         return metal::mix(light, share < 0.0F ? light.gbr : light.brg, metal::min(metal::abs(share), 1.0F));
     }
 
-    template <typename Read, typename Older, typename Halo>
-    [[gnu::always_inline]] auto shown(const Display_view view, const Sight sight, const Read beam, const Older older, const Halo halo) const -> float3 {
+    template <typename Read, typename Older, typename Masked>
+    [[gnu::always_inline]] auto shown(const Display_view view, const Sight sight, const Read beam, const Older older, const float3 glow, const Masked mask) const -> float3 {
         const auto screen = &tube->screen;
         const float2 size = screen->face.size;
         const Footprint seen = sight.footprint(screen->face, view);
@@ -275,25 +298,27 @@ struct Raster {
         const float limit = brightest(view);
         const float place = seen.center.y - 0.5F * (size.y - swept().y);
         const float3 error = landing(sight.point, 1U);
-        const float around = metal::max(reach(error), pitch / limit) + 0.5F * height;
+        const float around = metal::max(reach(error), pitch / limit) + height;
         const float3 drawn = fold_reached<64U>((place + float2(-around, around)) / pitch, lines, float3(0.0F), [&](const float3 held, const float line, const float count) {
-            const float2 at(seen.center.x / size.x, line / lines);
-            const float phase = (metal::fmod(metal::floor(line), fields) + at.y) / fields;
+            const Footprint at{float2(seen.center.x / size.x, line / lines), float2(seen.extent.x / size.x, 0.0F)};
+            const float phase = (metal::fmod(metal::floor(line), fields) + at.center.y) / fields;
             const Beam landed = beam(at);
             const float3 decay = screen->rate * float3(tube->phosphor.decay);
-            const float3 light = emitted(gathered() * landed.energy, gathered() * older(at, landed), decay, 0.0F, phase, shutter(view, screen->rate, sight.down), limit);
-            return held + light * (count * pitch / height) * spot_share(place - error - line * pitch, height, metal::max(landed.radius, light * pitch / limit));
+            const float3 light = emitted(gathered() * landed.energy, gathered() * older(at, landed), decay, 0.0F, float3(phase), shutter(view, screen->rate, sight.down), limit);
+            const float3 radius = metal::max(landed.radius, light * pitch / limit);
+            const float3 width = metal::sqrt(radius * radius + height * height);
+            const float3 away = metal::min(metal::abs(place - error - line * pitch) / width, 1.0F);
+            return held + light * (count * pitch) * (1.0F + away * away * (2.0F * away - 3.0F)) / width;
         });
-        const float3 glow = halo(sight.point);
         const float3 struck = strayed(metal::mix(drawn, glow, tube->backscatter), sight.point);
-        const float3 open = openness(&screen->layout).rgb;
-        const float3 holes = arranged(screen, seen, float2(0.0F), [](const float4 passed, const Footprint) { return passed.rgb; }) / open;
+        const float3 open = metal::max(mask.open().rgb, FLT_EPSILON);
+        const float3 holes = mask(seen, float2(0.0F), [](const float4 passed, const Footprint) { return passed.rgb; }) / open;
         return colored(tube->phosphor.primaries, metal::mix(kept(struck, struck * metal::mix(holes, 1.0F, screen->leak), open, view), glow, tube->haze));
     }
 };
 
 template <typename Tube>
-Raster(Tube) -> Raster<Tube>;
+Raster(Tube, float2) -> Raster<Tube>;
 
 }
 

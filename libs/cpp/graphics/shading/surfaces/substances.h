@@ -17,8 +17,8 @@ typedef struct metal_measured_lobe {
 
 typedef struct metal_measured_color {
     packed_float3 mean COLOR("Mean diffuse color of the samples, linear Rec.709");
-    packed_float3 deviation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation between the samples, 0 where one alone was measured");
-    uint32_t samples PARAMETER(parameter_unit_one, 1, 1000, "Samples measured, 1 leaving their spread unknown");
+    packed_float3 deviation PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation between the samples, 0 where it is not known");
+    uint32_t samples PARAMETER(parameter_unit_one, 1, 1000, "Samples measured");
 #ifdef __METAL_VERSION__
     auto drawn(const float standard) const -> float3;
 #endif
@@ -28,8 +28,6 @@ static_assert(sizeof(metal_measured_lobe) == 24U && alignof(metal_measured_lobe)
 static_assert(sizeof(metal_measured_color) == 28U && alignof(metal_measured_color) == 4U);
 
 // --- [VALUES] --------------------------------------------------------------------------
-
-#define SOURCE(text) ANNOTATED("source", text)
 
 // --- [PIGMENTS]
 
@@ -1059,6 +1057,30 @@ PRESET metal_measured_color color_travertine SOURCE("ECOSTRESS rock.sedimentary.
 PRESET metal_measured_color color_ice SOURCE("ECOSTRESS water.ice.none.solid.all.ice_dat_.jhu.becknic") = {.mean = {0.0178F, 0.0181F, 0.0186F}, .samples = 1U};
 PRESET metal_measured_color color_coarse_granular_snow SOURCE("ECOSTRESS water.snow.coarsegranular.coarse.all.coarse_snw_.jhu.becknic") = {.mean = {0.9524F, 0.9738F, 0.9778F}, .samples = 1U};
 PRESET metal_measured_color color_tap_water SOURCE("ECOSTRESS water.tapwater.none.liquid.all.tapwater.jhu.becknic") = {.mean = {0.0267F, 0.0268F, 0.0286F}, .samples = 1U};
+PRESET metal_measured_color color_chart_dark_skin SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1725F, 0.0837F, 0.0576F}, .samples = 30U};
+PRESET metal_measured_color color_chart_light_skin SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.5482F, 0.2985F, 0.2169F}, .samples = 30U};
+PRESET metal_measured_color color_chart_blue_sky SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1103F, 0.1968F, 0.3359F}, .samples = 30U};
+PRESET metal_measured_color color_chart_foliage SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1038F, 0.1502F, 0.0521F}, .samples = 30U};
+PRESET metal_measured_color color_chart_blue_flower SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.2244F, 0.2177F, 0.4302F}, .samples = 30U};
+PRESET metal_measured_color color_chart_bluish_green SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1232F, 0.519F, 0.4044F}, .samples = 30U};
+PRESET metal_measured_color color_chart_orange SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.7169F, 0.199F, 0.0271F}, .samples = 30U};
+PRESET metal_measured_color color_chart_purplish_blue SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.065F, 0.1062F, 0.3925F}, .samples = 30U};
+PRESET metal_measured_color color_chart_moderate_red SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.5418F, 0.0883F, 0.1203F}, .samples = 30U};
+PRESET metal_measured_color color_chart_purple SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1042F, 0.0438F, 0.1396F}, .samples = 30U};
+PRESET metal_measured_color color_chart_yellow_green SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.3546F, 0.5078F, 0.0482F}, .samples = 30U};
+PRESET metal_measured_color color_chart_orange_yellow SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.7805F, 0.354F, 0.0215F}, .samples = 30U};
+PRESET metal_measured_color color_chart_blue SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0234F, 0.0492F, 0.2916F}, .samples = 30U};
+PRESET metal_measured_color color_chart_green SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0652F, 0.3019F, 0.0645F}, .samples = 30U};
+PRESET metal_measured_color color_chart_red SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.4294F, 0.0319F, 0.0402F}, .samples = 30U};
+PRESET metal_measured_color color_chart_yellow SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.8568F, 0.5753F, 0.0078F}, .samples = 30U};
+PRESET metal_measured_color color_chart_magenta SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.5032F, 0.0889F, 0.3055F}, .samples = 30U};
+PRESET metal_measured_color color_chart_cyan SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {-0.0286F, 0.249F, 0.383F}, .samples = 30U};
+PRESET metal_measured_color color_chart_white_9_5 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.9164F, 0.9154F, 0.8705F}, .samples = 30U};
+PRESET metal_measured_color color_chart_neutral_8 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.582F, 0.5911F, 0.5839F}, .samples = 30U};
+PRESET metal_measured_color color_chart_neutral_6_5 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.3552F, 0.3609F, 0.3589F}, .samples = 30U};
+PRESET metal_measured_color color_chart_neutral_5 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.1876F, 0.1923F, 0.1917F}, .samples = 30U};
+PRESET metal_measured_color color_chart_neutral_3_5 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0871F, 0.0901F, 0.0908F}, .samples = 30U};
+PRESET metal_measured_color color_chart_black_2 SOURCE("BabelColor, mean spectrum of 30 ColorChecker charts under D65") = {.mean = {0.0321F, 0.0319F, 0.0326F}, .samples = 30U};
 
 // --- [EMISSION_LINES]
 

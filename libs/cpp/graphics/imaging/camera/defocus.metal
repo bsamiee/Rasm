@@ -1,9 +1,12 @@
 #include <metal_stdlib>
 
 #include "defocus.h"
-#include "graphics/shading/instantiation.h"
+#include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/field.h"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
+#include "graphics/shading/surfaces/location.h"
 
 namespace {
 
@@ -44,7 +47,7 @@ struct Blurred_texel {
 struct Blurred_plane {
     metal::texture2d<float, metal::access::read> light;
     metal::texture2d<float, metal::access::read> blur;
-    Defocus_level level;
+    imaging_defocus_level level;
     float even;
     float spread;
     float detail;
@@ -52,7 +55,8 @@ struct Blurred_plane {
     metal_wrap_mode_code border;
 
     [[gnu::always_inline]] static auto of(
-        const metal::texture2d<float, metal::access::read> light, const metal::texture2d<float, metal::access::read> blur, constant Defocus& record, const Defocus_level level) -> Blurred_plane {
+        const metal::texture2d<float, metal::access::read> light, const metal::texture2d<float, metal::access::read> blur, constant imaging_defocus& record, const imaging_defocus_level level)
+        -> Blurred_plane {
         const float4 scale = float4(record.channel_scale);
         const float widest = metal::max(metal::max3(scale.x, scale.y, scale.z), scale.w);
         return {light, blur, level, record.radius * float(light.get_height()), widest * lens_reach(record.lens.pupil), record.detail, record.highlights, record.border};
@@ -73,7 +77,7 @@ struct Blurred_plane {
         return finest() ? Pupil_light{highlights_raised(color, stops), float4(level.layered != 0U ? color.a : 1.0F)} : Pupil_light{color, float4(share)};
     }
 
-    auto passed(const float radius) const -> float { return defocus_passed(defocus_octave(spread * radius, detail, level.last), level.level, level.hidden); }
+    auto passed(const float radius) const -> float { return imaging_defocus_passed(imaging_defocus_octave(spread * radius, detail, level.last), level.level, level.hidden); }
 };
 
 struct Level_light {
@@ -269,24 +273,37 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
 
 // --- [PASSES]
 
-[[kernel]] void imaging_defocus_radius(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel]] void imaging_defocus_radii(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> depth [[texture(1)]],
-    metal::texture2d<float, metal::access::read> strength [[texture(2)]],
-    constant Defocus& record [[buffer(0)]]) {
+    metal::texture2d<float, metal::access::read> radii [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> shares [[texture(3)]],
+    constant imaging_defocus& record [[buffer(0)]],
+    const device uchar* fields [[buffer(1)]]) {
+    constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
+    const float2 at = shading::sample_position(position);
     const float2 extent = float2(texture_extent(output));
-    const Lens lens = record.lens;
-    const float share = lens_blur(lens, float2(record.zone), float2(record.strength), inverse_distance(depth.read(position).r), shading::sample_position(position) / extent);
-    const float factor = metal::is_null_texture(strength) ? 1.0F : strength.read(position).r;
-    output.write(float4(metal::clamp(finite_radius(factor * share), -record.limit, record.limit) * extent.y), position);
+    const imaging_defocus plain = record;
+    const auto stated = [&] {
+        const Field_site site(Surface_location{float3(at, 0.0F), float3(1.0F, 0.0F, 0.0F), float3(0.0F, 1.0F, 0.0F)}, plain.time, plain.lens.exposure.shutter.seconds);
+        const imaging_defocus here = fields_followed(fields, shared_fields(fields_form), site, Field_textures::behind(fields, extent), plain);
+        const auto measured = [&] { return lens_blur(here.lens, float2(here.zone), float2(here.strength), inverse_distance(depth.read(position).r), at / extent); };
+        return metal::is_null_texture(depth) ? here.radius : measured();
+    };
+    const auto kept = [&] {
+        const float share = shares.sample(linear, at / extent).r;
+        return metal::isfinite(share) ? metal::saturate(share) : 0.0F;
+    };
+    const float radius = finite_radius(metal::is_null_texture(radii) ? stated() : radii.read(position).r / extent.y);
+    output.write(float4((metal::is_null_texture(shares) ? 1.0F : kept()) * metal::clamp(radius, -plain.limit, plain.limit) * extent.y), position);
 }
 
 [[kernel]] void imaging_defocus_reduce(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::write> output_blur [[texture(1)]],
     metal::texture2d<float, metal::access::read> light [[texture(2)]],
     metal::texture2d<float, metal::access::read> blur [[texture(3)]],
-    constant Defocus& record [[buffer(0)]],
-    constant Defocus_level& level [[buffer(1)]]) {
+    constant imaging_defocus& record [[buffer(0)]],
+    constant imaging_defocus_level& level [[buffer(1)]]) {
     const uint2 position = grid_position();
     const Blurred_plane plane = Blurred_plane::of(light, blur, record, level);
     const uint2 size = texture_extent(light);
@@ -306,7 +323,7 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     output_blur.write(float4(plane.level.side * safe_div(sum[1].x, sum[1].y), sum[1].y, 0.0F, 1.0F), position);
 }
 
-[[kernel]] void imaging_defocus_gather(metal::texture2d<float, metal::access::write> own_light [[texture(0)]],
+[[kernel]] void imaging_defocus_gathered(metal::texture2d<float, metal::access::write> own_light [[texture(0)]],
     metal::texture2d<float, metal::access::write> own_share [[texture(1)]],
     metal::texture2d<float, metal::access::write> behind_light [[texture(2)]],
     metal::texture2d<float, metal::access::write> behind_share [[texture(3)]],
@@ -317,19 +334,20 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     metal::texture2d<float, metal::access::sample> farther_light [[texture(8)]],
     metal::texture2d<float, metal::access::sample> farther_share [[texture(9)]],
     metal::texture2d<float, metal::access::sample> glass [[texture(10)]],
-    constant Defocus& record [[buffer(0)]],
-    constant Defocus_level& level [[buffer(1)]],
+    constant imaging_defocus& record [[buffer(0)]],
+    constant imaging_defocus_level& level [[buffer(1)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 group [[threads_per_threadgroup]],
     const uint lane [[thread_index_in_threadgroup]]) {
     threadgroup metal::atomic_uint widest;
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(light);
-    const Lens_pupil pupil = record.lens.pupil;
+    const Lens lens = record.lens;
+    const Lens_pupil pupil = lens.pupil;
     const Blurred_plane plane = Blurred_plane::of(light, blur, record, level);
     const Blur_window window = Blur_window::of(pupil, plane);
     const float arriving = arriving_radius(plane, window, position - local, group, {lane, group.x * group.y}, widest);
-    const auto opening = lens_opening(pupil, field_offset(pixel_offset(position, float2(extent)), float2(extent)), glass_of(glass, pupil.iris.circumradius));
+    const auto opening = lens_opening(pupil, lens.field(shading::sample_position(position), float2(extent)), glass_of(glass, pupil.iris.circumradius));
     const Level_light here = level_light(plane, window, float4(record.channel_scale), position, arriving, opening);
     const Pupil_light coarse = upsampled(coarse_light, coarse_share, position, extent);
     const Pupil_light joined = coarse.within(here.own.share);
@@ -353,19 +371,21 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     metal::texture2d<float, metal::access::sample> glass [[texture(9)]],
     metal::texture2d<float, metal::access::read> hidden [[texture(10)]],
     metal::texture2d<float, metal::access::read> grain [[texture(11)]],
-    constant Defocus& record [[buffer(0)]],
-    constant Defocus_level& level [[buffer(1)]],
+    constant imaging_defocus& record [[buffer(0)]],
+    constant imaging_defocus_level& level [[buffer(1)]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 group [[threads_per_threadgroup]],
     const uint lane [[thread_index_in_threadgroup]]) {
     threadgroup metal::atomic_uint widest[2];
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(scene);
-    const Lens_pupil pupil = record.lens.pupil;
+    const Lens lens = record.lens;
+    const Lens_pupil pupil = lens.pupil;
     const Worker worker{lane, group.x * group.y};
-    const auto opening = lens_opening(pupil, field_offset(pixel_offset(position, float2(extent)), float2(extent)), glass_of(glass, pupil.iris.circumradius));
+    const auto opening = lens_opening(pupil, lens.field(shading::sample_position(position), float2(extent)), glass_of(glass, pupil.iris.circumradius));
     const auto sided = [&](const float side, threadgroup metal::atomic_uint& arrived) __attribute__((always_inline)) {
-        const Blurred_plane plane = Blurred_plane::of(scene, blur, record, with<&Defocus_level::side, &Defocus_level::hidden>(Defocus_level(level), side, side < 0.0F ? 0.0F : level.hidden));
+        const Blurred_plane plane =
+            Blurred_plane::of(scene, blur, record, with<&imaging_defocus_level::side, &imaging_defocus_level::hidden>(imaging_defocus_level(level), side, side < 0.0F ? 0.0F : level.hidden));
         const Blur_window window = Blur_window::of(pupil, plane);
         return level_light(plane, window, float4(record.channel_scale), position, arriving_radius(plane, window, position - local, group, worker, arrived), opening);
     };
@@ -378,6 +398,21 @@ static inline auto gather_defocus_layers(const metal::texture2d<float, metal::ac
     const Pupil_light whole = stated ? layered() : near_light.over(far_light.filling());
     const float4 light = highlights_lowered(safe_div(whole.light, whole.share), record.highlights);
     output.write(light + read_or(grain, position, float4(0.0F)), position);
+}
+
+[[host_name("imaging_defocus_shapes")]] [[kernel]] void defocus_shapes(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> glass [[texture(1)]], constant imaging_defocus_shapes& record [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const Lens_pupil pupil = record.pupil;
+    const uint2 cells(record.columns, record.rows);
+    const uint2 side = texture_extent(output) / cells;
+    const uint2 cell = position / side;
+    const float2 share = float2(cell) / float2(metal::max(cells, 2U) - 1U);
+    const float radius = metal::mix(record.radii.x, record.radii.y, share.y);
+    const float2 field = metal::mix(float2(record.first), float2(record.last), share.x);
+    const auto opening = lens_opening(pupil, field, glass_of(glass, pupil.iris.circumradius));
+    const float2 landed = float2(int2(position - cell * side) - int2(side / 2U));
+    output.write(metal::all(cell < cells) ? opening(landed, metal::abs(radius) * float4(record.channel_scale), radius < 0.0F ? -1.0F : 1.0F) : float4(0.0F), position);
 }
 
 // --- [RADIUS]

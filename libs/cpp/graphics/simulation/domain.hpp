@@ -19,8 +19,9 @@
 #include "data/outcomes/traversal.hpp"
 #include "domain.h"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
+#include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/fluids/flow.h"
 #include "library.hpp"
 
@@ -34,6 +35,12 @@ struct Shapes {
     std::vector<std::byte> records;
     std::vector<id<MTLAllocation>> fields;
     std::uint32_t count;
+};
+
+struct Enclosure {
+    id<MTLTexture> _Nullable faces{};
+    id<MTLTexture> _Nullable walls{};
+    id<MTLTexture> _Nullable skins{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -87,18 +94,31 @@ inline auto allocatable(MTLSize cells) -> std::expected<MTLSize, scheduling::Fai
     return valid({{.holds = longest_of(cells) <= simulation_most_side, .reason = std::format("a grid takes at most {} cells along an axis", +simulation_most_side)}}).transform([&] { return cells; });
 }
 
-template <std::size_t Count>
-auto volumes(id<MTLDevice> device, const std::array<scheduling::Shape, Count>& wanted) -> std::expected<std::array<id<MTLTexture>, Count>, scheduling::Failure> {
-    return data::outcomes::each(wanted, [](const scheduling::Shape& shape) static { return allocatable(shape.extent).transform([](MTLSize) static {}); }).and_then([&] {
-        return textures(device, wanted);
-    });
+// --- [FIELDS]
+
+inline auto field_of(id<MTLTexture> texture, const simulation_domain& domain, std::uint32_t slot, double time) -> field_picture {
+    const auto beyond = [&](std::size_t axis) {
+        const auto lower = std::span{domain.lower}[axis];
+        const bool held = along(extent(texture), axis) == 1U || (lower == simulation_side_closed && std::span{domain.upper}[axis] == simulation_side_closed);
+        return lower == simulation_side_periodic ? metal_wrap_mode_code_periodic : held ? metal_wrap_mode_code_clamp : metal_wrap_mode_code_black;
+    };
+    return {
+        .picture = {.texture = (__bridge void*)texture, .content = field_picture_content_data, .form = field_picture_form_volume, .slot = slot},
+        .place = {.basis = field_basis_site},
+        .extent = domain.size,
+        .sides = {beyond(0U), beyond(1U), beyond(2U)},
+        .unit = parameter_unit_one,
+        .scale = 1.0F,
+        .lanes = 1U,
+        .time = static_cast<float>(time)
+    };
 }
 
 // --- [SHAPES]
 
 template <typename Record>
 auto shapes(std::span<const Record> records) -> std::expected<Shapes, scheduling::Failure> {
-    constexpr std::size_t most = std::same_as<Record, fluid_source> ? fluid_most_sources : fluid_most_obstacles;
+    constexpr std::size_t most = std::same_as<Record, simulation_fluid_source> ? +simulation_most_sources : +simulation_most_bodies;
     const auto field = [](const simulation_shape& shape) static->id<MTLTexture> _Nullable {
         return shape.kind != simulation_shape_kind_solid ? (__bridge id<MTLTexture>)std::bit_cast<void*>(shape.field.handle) : nil;
     };
@@ -110,7 +130,7 @@ auto shapes(std::span<const Record> records) -> std::expected<Shapes, scheduling
         return record;
     };
     return valid({
-                     {records.size() <= most, std::format("a call takes at most {} sources and {} obstacles", +fluid_most_sources, +fluid_most_obstacles)},
+                     {records.size() <= most, std::format("a call takes at most {} sources and {} bodies", +simulation_most_sources, +simulation_most_bodies)},
                      {std::ranges::all_of(records, stated), "a shape of a stored field holds a volume texture"},
                  })
         .transform([&] {
@@ -125,14 +145,14 @@ auto shapes(std::span<const Record> records) -> std::expected<Shapes, scheduling
 
 inline auto cleared(id<MTLTexture> _Nullable cells) -> scheduling::Pass { return {.kernel = {.name = "simulation_clear"}, .grid = extent(cells), .textures = {cells}}; }
 
-inline auto walled(const simulation_domain& domain, const Shapes& obstacles, id<MTLTexture> _Nullable faces, id<MTLTexture> _Nullable walls) -> scheduling::Pass {
+inline auto walled(const simulation_domain& domain, const Shapes& bodies, const Enclosure& enclosure, float rest = 0.0F) -> scheduling::Pass {
     return {
-        .kernel = {.name = "fluid_boundaries"},
-        .grid = extent(faces),
-        .textures = {faces, walls},
-        .arguments = {{.slot = 0U, .value = scheduling::bytes(fluid_step{.domain = domain, .obstacles = obstacles.count})}, {.slot = 1U, .value = obstacles.records}},
-        .reached = obstacles.fields,
-        .weight = static_cast<double>(obstacles.count)
+        .kernel = {.name = "simulation_walls"},
+        .grid = extent(enclosure.faces),
+        .textures = {enclosure.faces, enclosure.walls, enclosure.skins},
+        .arguments = {{.slot = 0U, .value = scheduling::bytes(simulation_standing{.domain = domain, .bodies = bodies.count, .rest = rest})}, {.slot = 1U, .value = bodies.records}},
+        .reached = bodies.fields,
+        .weight = static_cast<double>(bodies.count)
     };
 }
 

@@ -6,7 +6,8 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "graphics/materials/structure/sections.h"
+#include "graphics/materials/structure/ridges.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #endif
 
@@ -33,7 +34,7 @@ typedef struct material_mold_vents {
 } material_mold_vents;
 
 typedef struct ROLE(finish, 0.2F) material_tire_face {
-    material_tire_tread tread;
+    material_tread tread;
     float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the tire rolls in");
     material_tire_sipes sipes;
     material_wear_bars bars;
@@ -47,31 +48,40 @@ typedef struct ROLE(finish, 0.2F) material_tire_face {
 
 // --- [FACE]
 
-inline auto material_tire_face::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_tire_face::operator()(const Surface_state held) const -> Surface_state {
     const auto molded = [&] {
         constexpr float fresh = 1.0e-4F;
         constexpr float sheltered = 0.8F;
-        const Strand_guide path = straight_guide(held.site, turn);
-        const float left = tread.left();
-        const Tread_gap gap = tread.cut(path.along, path.across);
+        const float grooves = tread.width[0] != tread.width[1] ? 2.0F : 1.0F;
+        const float bent = tread.spacing > 0.0F && tread.swing + tread.notch > 0.0F ? tread.period : 0.0F;
+        const float longest = metal::max(tread.pitch, bent);
+        const Repeating_guide face = straight_guide(held.site, turn, float2(longest, grooves * tread.spacing), held.period);
+        const auto shared = [&](const float length) { return length > 0.0F ? face.step.x / metal::rint(longest / length) : length; };
+        const auto made = with<&material_tread::spacing, &material_tread::period, &material_tread::pitch>(tread, face.step.y / grooves, bent > 0.0F ? shared(bent) : tread.period, shared(tread.pitch));
+        const Strand_guide path = face.path;
+        const float left = made.left();
+        const Tread_gap gap = made.cut(path.along, path.across);
         const Dual<2> open = 1.0F - gap.share;
         const auto barred = [&] {
-            const Dual<2> place = path.along - metal::rint(path.along.value / bars.spacing) * bars.spacing;
-            return coverage(abs(place) - 0.5F * bars.length, tread.draft) * metal::min(bars.height, left);
+            const Repeating_guide around = straight_guide(held.site, turn, float2(bars.spacing, 0.0F), held.period);
+            const Dual<2> place = around.path.along - metal::rint(around.path.along.value / around.step.x) * around.step.x;
+            return gap.share * shape_coverage(abs(place) - 0.5F * bars.length, tread.draft) * metal::min(bars.height, left);
         };
         const auto sliced = [&] {
-            const Dual<2> bent = path.along - (sipes.wave > 0.0F ? Zigzag::at(path.across, sipes.period).offset(sipes.wave) : Dual<2>());
-            return band_coverage(bent - (metal::floor(bent.value / sipes.spacing) + 0.5F) * sipes.spacing, 0.5F * sipes.width) * open;
+            const Repeating_guide blades = straight_guide(held.site, turn, float2(sipes.spacing, sipes.wave > 0.0F ? sipes.period : 0.0F), held.period);
+            const Dual<2> swung = blades.path.along - (sipes.wave > 0.0F ? Zigzag::at(blades.path.across, blades.step.y).offset(sipes.wave) : Dual<2>());
+            return outline_coverage(swung - (metal::floor(swung.value / blades.step.x) + 0.5F) * blades.step.x, sipes.width) * open;
         };
         const auto vented = [&] {
-            const Dual<2> down = path.along - metal::rint(path.along.value / vents.spacing) * vents.spacing;
-            const Dual<2> over = path.across - (metal::floor(path.across.value / vents.spacing) + 0.5F) * vents.spacing;
+            const Repeating_guide drilled = straight_guide(held.site, turn, float2(vents.spacing), held.period);
+            const Dual<2> down = drilled.path.along - metal::rint(drilled.path.along.value / drilled.step.x) * drilled.step.x;
+            const Dual<2> over = drilled.path.across - (metal::floor(drilled.path.across.value / drilled.step.y) + 0.5F) * drilled.step.y;
             return mound<2>(length(down, over), 0.7F * vents.radius, held.site.footprint()) * open * (vents.height - tread.worn);
         };
-        const Dual<2> bottom = bars.height * bars.length > 0.0F ? barred() - left : Dual<2>(-left);
+        const Dual<2> filled = bars.height * bars.length > 0.0F ? barred() : Dual<2>();
         const Dual<2> cut = sipes.spacing * sipes.width > 0.0F ? sliced() : Dual<2>();
         const Dual<2> hairs = vents.spacing > 0.0F && vents.height > tread.worn ? vented() : Dual<2>();
-        return held.raised(gap.share * bottom - cut * metal::clamp(sipes.depth - tread.worn, 0.0F, left) + hairs)
+        return held.raised(filled - made(path.along, path.across) - cut * metal::clamp(sipes.depth - tread.worn, 0.0F, left) + hairs)
             .with<&Surface_state::edge, &Surface_state::wear, &Surface_state::local_visibility>(
                 max(held.edge, -gap.beside), metal::max(held.wear, metal::saturate(tread.worn / fresh) * open.value), held.local_visibility * (1.0F - sheltered * cut.value));
     };

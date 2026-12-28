@@ -2,18 +2,17 @@ internal import Concurrency
 internal import DequeModule
 package import Dispatch
 package import Foundation
+internal import MemberwiseInit
 internal import Synchronization
 package import Tagged
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 package final class FrameSchedule: Sendable {
-    package struct Feedback: Sendable {
-        let start: TimeInterval
-        let end: TimeInterval
-        let error: NSError?
-
-        package init(start: TimeInterval, end: TimeInterval, error: NSError?) { (self.start, self.end, self.error) = (start, end, error) }
+    @MemberwiseInit(.package) package struct Feedback: Sendable {
+        package let start: TimeInterval
+        package let end: TimeInterval
+        package let error: NSError?
     }
 
     struct Fault: Sendable {
@@ -115,7 +114,7 @@ package final class FrameSchedule: Sendable {
     private let access: GPUAccess
     private let state: Mutex<State>
 
-    package init(depth: Int, limit: Duration, access: GPUAccess) {
+    package init(depth: Int, limit: Duration, access: GPUAccess = .process) {
         self.access = access
         state = Mutex(State(free: Deque(0..<depth), deadline: QueueDeadline(limit: limit)))
     }
@@ -263,29 +262,35 @@ package final class FrameSchedule: Sendable {
         }
     }
 
-    // --- [BLOCKING_WORK]
+    // --- [OTHER_QUEUES]
 
-    package func run<Value: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable () throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+    package func run(_ start: (@escaping @Sendable (Feedback) -> Void) throws(RenderingError) -> Void) async throws(RenderingError) {
         try await settled()
         _ = try clearFault()
         let slot = try await acquire()
-        let result = Deferred<Value, RenderingError>()
         let answer = Deferred<Feedback, RenderingError>()
-        do {
-            let id = try begin(on: slot, answer: { _, outcome in answer.resolve(with: outcome) })
-            queue.async { [self] in
-                let outcome = Result(catching: work)
-                complete(id, with: Feedback(start: 0, end: 0, error: nil))
-                result.resolve(with: outcome)
-            }
-        } catch {
+        let begun = Result { () throws(RenderingError) in try begin(on: slot, answer: { _, outcome in answer.resolve(with: outcome) }) }
+        let id = try begun.mapError { error in
             release(slot)
+            return error
+        }.get()
+        do throws(RenderingError) { try start { [self] feedback in complete(id, with: feedback) } } catch {
+            complete(id, with: .unmeasured)
             throw error
         }
-        return try await withTaskCancellationShield { () async throws(RenderingError) in
-            _ = try await answer.value()
-            return try await result.value()
+        _ = try await withTaskCancellationShield { () async throws(RenderingError) in try await answer.value() }
+    }
+
+    package func run<Value: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable () throws(RenderingError) -> Value) async throws(RenderingError) -> Value {
+        let result = Deferred<Value, RenderingError>()
+        try await run { finish in
+            queue.async {
+                let outcome = Result(catching: work)
+                finish(.unmeasured)
+                result.resolve(with: outcome)
+            }
         }
+        return try await withTaskCancellationShield { () async throws(RenderingError) in try await result.value() }
     }
 
     // --- [RECOVERY]
@@ -329,3 +334,7 @@ package final class FrameSchedule: Sendable {
         }
     }
 }
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension FrameSchedule.Feedback { static let unmeasured = Self(start: 0, end: 0, error: nil) }

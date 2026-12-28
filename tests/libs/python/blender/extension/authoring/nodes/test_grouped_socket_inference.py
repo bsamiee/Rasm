@@ -6,10 +6,9 @@ from typing import Annotated
 import bpy
 import msgspec
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.nodes.graphs.groups import grouped
+from rasm.addons.addon import Addon
+from rasm.nodes.groups.functions import node_group
 from rasm.nodes.trees.links import endpoints
-from rasm.nodes.trees.reconciliation import install_group
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -25,14 +24,14 @@ class Interpolation(StrEnum):
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_grouped_anchors_the_enum_menu_and_builds_a_factor_output(identity: Identity) -> None:
+def test_grouped_anchors_the_enum_menu_and_builds_a_factor_output(addon: Addon) -> None:
     """Install enum metadata, a menu anchor, and a factor output from annotations."""
 
-    @grouped(kind=bpy.types.GeometryNodeTree)
+    @node_group(bpy.types.GeometryNodeTree)
     def sampling(_mode: Annotated[Interpolation | None, msgspec.Meta(description="Interpolation method")] = Interpolation.LINEAR) -> Annotated[float, bpy.types.NodeSocketFloatFactor]:
         return 0.375
 
-    tree = settled(install_group(sampling.group, identity.manifest.id))
+    tree = settled(sampling.group.install(addon.manifest.id))
     (port,) = (item for item in tree.interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocketMenu))
     (factor,) = (item for item in tree.interface.items_tree if isinstance(item, bpy.types.NodeTreeInterfaceSocketFloatFactor))
     (switch,) = (node for node in tree.nodes if isinstance(node, bpy.types.GeometryNodeMenuSwitch))

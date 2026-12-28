@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/scheduling/plan.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -13,17 +14,22 @@ enum : uint32_t { viewport_shadow_most_samples = 48U };
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct viewport_occlusion {
-    metal_depth_view camera;
+    shading_camera_view camera;
     metal_occlusion_parameters occlusion;
+    metal_occlusion_filter filter;
 } viewport_occlusion;
 
-typedef struct viewport_occlusion_filter {
-    metal_depth_view camera;
-    metal_occlusion_filter filter;
-} viewport_occlusion_filter;
+typedef enum __attribute__((enum_extensibility(closed))) viewport_occlusion_role : uint32_t {
+    viewport_occlusion_role_light MEANING("Light the surfaces send, which others receive") = viewport_surface_roles,
+    viewport_occlusion_role_scene MEANING("Picture that occlusion darkens"),
+    viewport_occlusion_role_shares MEANING("Share of light hidden, before smoothing, and the normal it was read against"),
+    viewport_occlusion_role_open MEANING("Mean direction light still arrives from, with coverage"),
+    viewport_occlusion_role_bounced MEANING("Light that arrives from other surfaces, with coverage"),
+    viewport_occlusion_role_picture MEANING("The scene darkened. Without a scene, the share hidden and its coverage")
+} viewport_occlusion_role;
 
 typedef struct viewport_shadow {
-    metal_depth_view camera;
+    shading_camera_view camera;
     metal_contact_parameters contact;
     packed_float3 sun MEANING("Unit direction toward the middle of the light");
     float sun_cosine PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Cosine of the angle from the middle of the light to its rim. 1 casts a hard edge");
@@ -37,8 +43,13 @@ typedef struct viewport_shadow {
     uint32_t frame;
 } viewport_shadow;
 
+typedef enum __attribute__((enum_extensibility(closed))) viewport_shadow_role : uint32_t {
+    viewport_shadow_role_scene MEANING("Picture that the shadow darkens") = viewport_surface_roles,
+    viewport_shadow_role_picture MEANING("The scene in shadow. Without a scene, the share of light taken away and its coverage")
+} viewport_shadow_role;
+
 typedef struct viewport_reflection {
-    metal_depth_view camera;
+    shading_camera_view camera;
     viewport_plane plane MEANING("Plane that mirrors. An infinite tolerance and an alignment of 0 let every surface mirror");
     packed_float4 environment MEANING("Color where a mirrored ray meets nothing in the picture");
     float reach PARAMETER(parameter_unit_meter, 0.00001F, INFINITY, "Farthest thing mirrored") USUAL(0.1F, 100.0F);
@@ -53,9 +64,34 @@ typedef struct viewport_reflection {
     float distance_fade PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the reach from which reflections fade, 1 for never");
 } viewport_reflection;
 
-static_assert(sizeof(viewport_occlusion) == 204U && alignof(viewport_occlusion) == 4U);
-static_assert(sizeof(viewport_occlusion_filter) == 188U && alignof(viewport_occlusion_filter) == 4U);
-static_assert(sizeof(viewport_shadow) == 264U && alignof(viewport_shadow) == 4U);
-static_assert(__builtin_offsetof(viewport_shadow, sun) == 208U && __builtin_offsetof(viewport_shadow, reach) == 236U);
-static_assert(sizeof(viewport_reflection) == 268U && alignof(viewport_reflection) == 4U);
-static_assert(__builtin_offsetof(viewport_reflection, environment) == 212U && __builtin_offsetof(viewport_reflection, reach) == 228U);
+typedef enum __attribute__((enum_extensibility(closed))) viewport_reflection_role : uint32_t {
+    viewport_reflection_role_scene MEANING("Picture that is mirrored, in linear light") = viewport_surface_roles,
+    viewport_reflection_role_picture MEANING("Light the mirror adds to the scene")
+} viewport_reflection_role;
+
+static_assert(sizeof(viewport_occlusion) == 200U && alignof(viewport_occlusion) == 4U && __builtin_offsetof(viewport_occlusion, filter) == 188U);
+static_assert(sizeof(viewport_shadow) == 248U && alignof(viewport_shadow) == 4U);
+static_assert(__builtin_offsetof(viewport_shadow, sun) == 192U && __builtin_offsetof(viewport_shadow, reach) == 220U);
+static_assert(sizeof(viewport_reflection) == 252U && alignof(viewport_reflection) == 4U);
+static_assert(__builtin_offsetof(viewport_reflection, environment) == 196U && __builtin_offsetof(viewport_reflection, reach) == 212U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Finds how much light surfaces hide from each other, smooths it, and gives the open direction and the light that bounces where they are asked for") size_t
+    viewport_occlusion_plan(const viewport_occlusion* _Nonnull occlusion, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] size_t viewport_shadow_plan(
+    const viewport_shadow* _Nonnull shadow, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] size_t viewport_reflection_plan(
+    const viewport_reflection* _Nonnull reflection, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

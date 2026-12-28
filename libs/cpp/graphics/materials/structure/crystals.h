@@ -1,13 +1,14 @@
 #pragma once
 
+#include "attitude.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "constituents.h"
 #include "fractures.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/geometry.h"
 #include "layering.h"
 #endif
 
@@ -57,14 +58,16 @@ typedef struct material_crystal_phase {
 } material_crystal_phase;
 
 typedef struct material_crystals {
-    float inclination PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Angle from the depth of the block to the pole tabular crystals face");
-    float azimuth PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction of that pole across the face of the block");
+    material_attitude attitude MEANING("Direction tabular crystals lie along, their pole square to it");
     float domain PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Width of a patch whose crystals share their enrichment and their fabric, 0 for one patch") USUAL(0.01F, 0.1F);
     float clustering PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation of the enrichment between patches");
     float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1416F, "Largest turn of the fabric from patch to patch");
     float merging PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth over which two crystals show through each other where they meet") USUAL(0.0F, 0.0003F);
     uint32_t confluent PARAMETER(parameter_unit_one, 0, 1, "Last generation growing until its crystals meet at 1, or stopping at its size at 0");
     uint32_t seed MEANING("Draw of the block");
+#ifdef __METAL_VERSION__
+    auto setting() const -> struct Crystal_setting;
+#endif
 } material_crystals;
 
 typedef struct material_grain {
@@ -93,7 +96,7 @@ typedef struct material_dendrite {
 
 struct Crystal_setting {
     float3 pole;
-    Dual<3> enrichment;
+    Dual<3> enrichment = 0.0F;
     float3 upright = 0.0F;
 };
 
@@ -289,12 +292,7 @@ static inline auto arm_axes(const float arms, const float2 at) -> metal::float2x
 
 // --- [NUCLEATION]
 
-static inline auto fabric_pole(const float inclination, const float azimuth) -> float3 {
-    const float2 dip = bearing(inclination);
-    return float3(dip.y * bearing(azimuth), dip.x);
-}
-
-static inline auto fabric_setting(const material_crystals& crystals) -> Crystal_setting { return {fabric_pole(crystals.inclination, crystals.azimuth), 0.0F}; }
+inline auto material_crystals::setting() const -> Crystal_setting { return {attitude()[0]}; }
 
 template <typename T>
 static inline auto enriched(const float affinity, const T richness) -> T {
@@ -530,9 +528,9 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
         const bool paired = before.arrivals.second.time < FLT_MAX;
         const Dual<3> outline = generation.confluent ? Dual<3>(-FLT_MAX) : growth_distance(first.arrival - 1.0F);
         const Dual<3> meeting = paired ? growth_distance(first.arrival - second.arrival) : Dual<3>(-FLT_MAX);
-        const auto bounded = [&] { return generation.confluent ? Dual<2>(1.0F) : coverage(along(outline, at), crystals.merging); };
+        const auto bounded = [&] { return generation.confluent ? Dual<2>(1.0F) : shape_coverage(along(outline, at), crystals.merging); };
         const Dual<2> covered = before.arrivals.first.time < FLT_MAX ? before.open * bounded() * resolved : Dual<2>(0.0F);
-        const Dual<2> nearer = paired ? coverage(along(meeting, at), crystals.merging) : Dual<2>(1.0F);
+        const Dual<2> nearer = paired ? shape_coverage(along(meeting, at), crystals.merging) : Dual<2>(1.0F);
         const Dual<2> bared = generation.confluent || generation.last < count || before.open.value < 1.0F ? Dual<2>() : max(1.0F - covered - (1.0F - resolved) * generation.covering, 0.0F);
 
         const auto laid = [&](const Progress held, const Crystallite crystal, const Dual<2> share) {
@@ -554,7 +552,7 @@ static inline auto grown(const material_crystals& crystals, const Source phases,
                 const float mantle = 2.0F * phase.habit.mantle * whole.draw.w;
                 const auto mantled = [&] {
                     const Dual<3> rim = growth_distance(whole.arrival - (1.0F - mantle));
-                    const Dual<2> core = coverage(along(rim, at));
+                    const Dual<2> core = shape_coverage(along(rim, at));
                     const uint grown_as = metal::min(phase.overgrowth, Phases - 1U);
                     const Crystallite crust =
                         with<&Crystallite::edge, &Crystallite::draw, &Crystallite::phase, &Crystallite::key>(whole, max(outward, -rim), whole.draw.wzyx, grown_as, branch(whole.key, grown_as));
@@ -639,13 +637,13 @@ inline auto material_grain::operator()(const Strata_point at, const uint field) 
         const auto shared = [&] { return with<&Grain_sample::other, &Grain_sample::beyond>(held, crystal.draw, share); };
         return crystal.reach <= 0.0F ? with<&Grain_sample::seen>(held, held.seen * (1.0F - share.value)) : held.seen > 0.0F ? shared() : entered();
     };
-    return size > 0.0F ? grown<3, 1U>(growth, [&](const uint) { return phase; }, flat, Crystal_setting{float3(0.0F, 1.0F, 0.0F), 0.0F}, unseen, met) : unseen;
+    return size > 0.0F ? grown<3, 1U>(growth, [&](const uint) { return phase; }, flat, growth.setting(), unseen, met) : unseen;
 }
 
 static inline auto grained(const material_grain grain, const Grain_sample lump, const material_constituent body) -> material_constituent {
     const auto varied = [&](const int lane) { return lump.mean([lane](const float4 draw) { return 2.0F * draw[lane] - 1.0F; }).value; };
     return with<&material_constituent::color, &material_constituent::roughness>(
-        body, packed_float3(metal::saturate(float3(body.color) * (1.0F + grain.shade * varied(1)))), metal::saturate(body.roughness + grain.polish * varied(3)));
+        body, packed_float3(metal::saturate(float3(body.solved().color) * (1.0F + grain.shade * varied(1)))), metal::saturate(body.roughness + grain.polish * varied(3)));
 }
 
 // --- [INTERIOR]

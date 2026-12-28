@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/kernel.h"
@@ -60,15 +59,15 @@ inline auto band_share(const uint band, const float4 wave) -> float4 {
         constexpr uint rows = sizeof(cie_1931_observer.matching) / sizeof(packed_float3);
         const float start = cie_1931_observer.shortest;
         const float end = start + float(rows - 1U) * cie_1931_observer.interval;
-        const bool stated = lamp.power.interval > 0.0F;
-        const metal_spectral_quadrature range{stated ? metal::min(start, lamp.power.shortest) : start, end, metal_spectral_most_wavelengths, 0.5F, 1.0F};
+        const bool sampled = lamp.emitter.spectrum == lamp_spectrum_sampled;
+        const metal_spectral_quadrature range{sampled ? metal::min(start, lamp.emitter.sampled.shortest) : start, end, metal_spectral_most_wavelengths, 0.5F, 1.0F};
         const metal_daylight measuring{ink != nullptr && ink->light > 0.0F ? ink->light : judging, 1.0F};
         const Light total = fold(Steps<metal_spectral_most_wavelengths / 4U>(range.bundles()), Light{}, [&](const uint bundle, const Light held) {
             const Spectral_sample sample = range(bundle);
             const float4 wave = sample.at.length;
             const float4 band = band_share(at.x, wave);
             const float4 visible = float4(wave >= start);
-            const float4 hung = sample.width * (stated ? spectral_power(lamp.power, sample.at) : illuminant_d65(sample.at));
+            const float4 hung = sample.width * lamp.emitter(sample.at);
             const float4 measured = sample.width * visible * measuring(sample.at);
             const float4 emission = ink != nullptr ? sample.width * spectral_power(ink->fluorescence.emission, sample.at) : hung;
             const float4 excited = ink != nullptr ? band * metal::saturate(spectral_power(ink->fluorescence.excitation, sample.at)) : float4(0.0F);
@@ -83,11 +82,10 @@ inline auto band_share(const uint band, const float4 wave) -> float4 {
             };
         });
         const metal::float3x3 seen_rgb = transform(rec709_gamut.from_xyz);
-        const float3 cones = metal::max(rgb_to_lms * (seen_rgb * safe_div(total.white, float3(total.luminance.x))), FLT_EPSILON);
-        const float3 adapted = metal::mix(float3(1.0F), 1.0F / cones, lamp.adaptation);
+        const metal::float3x3 adapting = white_conversion(seen_rgb * safe_div(total.white, float3(total.luminance.x)), float3(1.0F), lamp.adaptation);
         const float3 color = seen_rgb * safe_div(total.seen, float3(ink != nullptr ? total.emitted : total.luminance.x));
         const float2 absorbed = safe_div(total.absorbed, total.luminance);
-        return float4(lms_to_rgb * (adapted * (rgb_to_lms * color)), ink != nullptr ? ink->fluorescence.efficiency * (absorbed.x - absorbed.y) : 0.0F);
+        return float4(adapting * color, ink != nullptr ? ink->fluorescence.efficiency * (absorbed.x - absorbed.y) : 0.0F);
     };
     output.write(ink == nullptr || ink->fluorescence.efficiency > 0.0F ? integrated() : float4(0.0F), at);
 }

@@ -59,6 +59,19 @@ public sealed class DiagnosisTests {
     }
 
     [Fact]
+    public async Task ASeamJoinedAcrossAGapIsLooseUnderATighterTolerance() {
+        double gap = 4d * ModelGrid.Model.Absolute;
+        using Brep left = Brep.CreateFromCornerPoints(new Point3d(0, 0, 0), new Point3d(3, 0, 0), new Point3d(3, 2, 0), new Point3d(0, 2, 0), ModelGrid.Model.Absolute);
+        using Brep right = Brep.CreateFromCornerPoints(
+            new Point3d(3 + gap, 0, 0), new Point3d(7, 0, 0), new Point3d(7, 2, 0), new Point3d(3 + gap, 2, 0), ModelGrid.Model.Absolute);
+        using Brep sheet = Assert.Single(Assert.IsType<Brep[]>(Brep.JoinBreps([left, right], 2d * gap)));
+        BrepEdge seam = Assert.Single(sheet.Edges, static edge => edge.Valence is EdgeAdjacency.Interior);
+        Diagnosis<Brep> diagnosis = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, sheet));
+        Defect<Brep> loose = Assert.Single(diagnosis.Defects, static defect => defect.Kind == DefectKind.LooseEdges);
+        Assert.Equal(seam.EdgeIndex, Assert.Single(loose.At).Index);
+    }
+
+    [Fact]
     public Task RemovingUnusedVerticesPreservesEveryVertexUsedByTheFaces()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Point.Array[1, 12]).SampleAsync(static async (x, y, z, strays) => {
             using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1);

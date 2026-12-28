@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cover.h"
 #include "graphics/materials/layouts/units.h"
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/constituents.h"
@@ -89,9 +90,7 @@ typedef struct ROLE(substance, 1.0F) material_photovoltaic {
     packed_float3 backing COLOR("Color of the sheet behind the cells, linear Rec.709");
     float backing_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that sheet");
     float see_through PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light between the cells that passes through the module, 1 for glass on both sides");
-    material_medium glass MEANING("Glass and sealant over the cells");
-    material_face face MEANING("Near face of that glass");
-    float thickness PARAMETER(parameter_unit_meter, 0.0F, 0.05F, "Thickness of the glass, 0 for bare cells") USUAL(0.002F, 0.004F);
+    material_cover_glass cover MEANING("Glass and sealant over the cells, bare cells where it has no thickness");
     material_module_frame frame;
     material_module_wear wear;
     STAGE
@@ -99,9 +98,8 @@ typedef struct ROLE(substance, 1.0F) material_photovoltaic {
 
 #ifdef __METAL_VERSION__
 
-#include "graphics/materials/structure/relief.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/materials/weathering/liquids.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -122,10 +120,10 @@ inline auto material_electrode::line(const Dual<2> across, const Dual<2> along, 
     const auto drawn_in = [&] {
         const Dual<2> place = across + 0.5F * extent.x;
         const Dual<2> away = place - (metal::floor(place.value / gap) + 0.5F) * gap;
-        return mix(Dual<2>(width / gap), band_coverage(away, 0.5F * width), frequency_clamp(metal::length(place.slope) / gap));
+        return mix(Dual<2>(width / gap), outline_coverage(away, width), frequency_clamp(metal::length(place.slope) / gap));
     };
     const Dual<2> lines = width < gap ? drawn_in() : Dual<2>(1.0F);
-    return gap > 0.0F && width > 0.0F ? lines * coverage(abs(across) - 0.5F * extent.x) * coverage(abs(along) - (0.5F * extent.y + overhang)) : Dual<2>();
+    return gap > 0.0F && width > 0.0F ? lines * shape_coverage(abs(across) - 0.5F * extent.x) * shape_coverage(abs(along) - (0.5F * extent.y + overhang)) : Dual<2>();
 }
 
 inline auto material_electrode::surface(const float3 stained) const -> metal_surface_properties { return metallic_beneath(dielectric_surface(), float3(color) * stained, roughness, 0.0F); }
@@ -141,7 +139,7 @@ inline auto material_wafer::etched(const Surface_location at, const uint cell) c
         const auto banded = [&] {
             const Lamella band = grain.lamella(float3(bearing(M_PI_F * draw.x), 0.0F) * grain.frame, twin, uneven_bands, 0.0F, at);
             const float2 pair(lying(draw.z), lying(draw.w));
-            return metal::mix(0.5F * (pair.x + pair.y), (band.index & 1) != 0 ? pair.y : pair.x, band.resolved * (2.0F * coverage(-band.contact).value - 1.0F));
+            return metal::mix(0.5F * (pair.x + pair.y), (band.index & 1) != 0 ? pair.y : pair.x, band.resolved * (2.0F * shape_coverage(-band.contact).value - 1.0F));
         };
         const float seen = draw.y < twinned && twin > 0.0F ? banded() : lying(draw.z);
         return metal::mix(texture, seen, metal::rsqrt(grain.population));
@@ -151,7 +149,7 @@ inline auto material_wafer::etched(const Surface_location at, const uint cell) c
             block,
             [&](const uint) { return material_crystal_phase{.habit = crystal, .population = {.share = 1.0F}}; },
             at,
-            Crystal_setting{float3(0.0F, 0.0F, 1.0F), 0.0F},
+            Crystal_setting{float3(0.0F, 0.0F, 1.0F)},
             texture,
             [&](const float before, const Crystallite grain, const Dual<2> cover) { return metal::mix(before, share(grain), cover.value); });
     };
@@ -170,7 +168,7 @@ inline auto material_wafer::reflected(const float coating, const float etching, 
 
 // --- [MODULE_ASSEMBLY]
 
-inline auto material_photovoltaic::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_photovoltaic::operator()(const Surface_state held) const -> Surface_state {
     const bool mounted = modules.size.x > 0.0F;
     const Surface_state panel = recessed(modules.laid(held));
     const Surface_location middle = mounted ? panel.unit.within * wall_axes : held.site;
@@ -183,15 +181,19 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     const Surface_location in_field{float3(place.x, down, middle.point.z), middle.dx, middle.dy};
     const Surface_state bare = cells.laid(mounted ? panel.with<&Surface_state::site, &Surface_state::period>(in_field, Pattern_period{}) : held).with<&Surface_state::site>(held.site);
     const Surface_location at = bare.unit.within * wall_axes;
-    const float2 center = (float3(bare.unit.center) * wall_axes).xy;
     const uint cell = mounted ? branch(panel.element, bare.element) : bare.element;
-    const bool2 inside = counts == 0.0F || (center > 0.0F && center < 2.0F * field);
+    const auto within = [&](const float3 center) {
+        const float2 middle_of = (center * wall_axes).xy;
+        return counts == 0.0F || (middle_of > 0.0F && middle_of < 2.0F * field);
+    };
+    const bool2 inside = within(float3(bare.unit.center));
     const bool present = metal::all(inside) && place.y == down && metal::abs(middle.point.y) >= 0.5F * parting;
     const float2 extent = 2.0F * float3(bare.unit.half_extent).xy;
     const Dual<2> x = plane_axis(at, float2(1.0F, 0.0F));
     const Dual<2> y = plane_axis(at, float2(0.0F, 1.0F));
-    const Dual<2> on_cell = present ? unit_coverage(bare.edge) : Dual<2>();
-    const float2 draw = unit_draws(cell, wafer.seed, 3U).xy;
+    const bool neighbored = bare.gap.value > 0.0F && metal::all(within(float3(bare.unit.neighbor_center)));
+    const Dual<2> beside = neighbored ? unit_coverage(bare.gap - max(bare.edge, 0.0F)) : Dual<2>();
+    const Dual<2> on_cell = present ? min(unit_coverage(bare.edge) + beside, 1.0F) : Dual<2>();
 
     const auto broken = [&] {
         const uint key = branch(wear.seed, cell);
@@ -200,27 +202,25 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     };
     const bool cracked = present && wear.load.radials > 0U && wear.cracks.active() && draw.x < wear.cracked;
     const Crack_star star = cracked ? broken() : Crack_star{};
-    const float around = star.radius.value;
-    const Dual<2> far = Dual<2>(FLT_MAX);
-    const Dual<2> crack = cracked ? min(star.sector.low.open(around) ? star.low : far, star.sector.high.open(around) ? star.high : far) : far;
+    const Dual<2> crack = cracked ? star.radial() : Dual<2>(INFINITY);
     const float sheltered = metal::min(-bare.edge.value, crack.value);
 
     const auto celled = [&] {
         const float side = metal::max(extent.x, extent.y);
         const float drift = wafer.film_drift > 0.0F && side > 0.0F ? wander<2U>(at.point, side, brownian, 1.0F, at.footprint(), branch(branch(wafer.seed, cell), 4U)).standard().x : 0.0F;
         const float coating = wafer.film * metal::max(1.0F + wafer.film_spread * normal_quantile(draw.y) + wafer.film_drift * drift, 0.0F);
-        const float3 color = wafer.reflected(coating, wafer.etched(at, cell), thickness > 0.0F ? glass.ior : 1.0F);
+        const float3 color = wafer.reflected(coating, wafer.etched(at, cell), cover.thickness > 0.0F ? cover.glass.index() : 1.0F);
         const Surface_state sound = bare.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::element>(
             metallic_beneath(dielectric_surface(), color, wafer.roughness, 0.0F), uint(material_photovoltaic_constituent_cell), cell);
         const float turned = wear.trail > 0.0F ? wear.trailed * (1.0F - smootherstep(0.6F * wear.trail, wear.trail, sheltered)) : 0.0F;
         const Dual<2> silver = fingers.line(y, x, extent.yx);
         const Surface_state gathered =
             sound.replaced(fingers.surface(metal::mix(float3(1.0F), float3(wear.stain), turned)), silver, material_photovoltaic_constituent_metal).raised(silver * fingers.rise);
-        const Dual<2> split = cracked ? band_coverage(crack, 0.5F * wear.opening) : Dual<2>();
+        const Dual<2> split = cracked ? outline_coverage(crack, wear.opening) : Dual<2>();
         return gathered.replaced(dielectric_surface(float3(0.0F), 1.0F), split, material_photovoltaic_constituent_cell);
     };
     const auto sheet = dielectric_surface(float3(backing), backing_roughness);
-    const auto back = see_through > 0.0F ? phase_mixed(sheet, glass.filling(dielectric_surface(float3(1.0F), 0.0F), thickness), see_through) : sheet;
+    const auto back = see_through > 0.0F ? phase_mixed(sheet, cover.glass.filling(dielectric_surface(float3(1.0F), 0.0F), cover.thickness), see_through) : sheet;
     const Surface_state open = panel.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::site>(back, uint(material_photovoltaic_constituent_backing), held.site);
     const Surface_state wafered = on_cell.value > 0.0F ? celled() : open;
     const bool covered = on_cell.value >= 0.5F;
@@ -233,27 +233,22 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     };
     const Dual<2> from_middle = abs(plane_axis(middle, float2(0.0F, 1.0F)));
     const Dual<2> from_last = from_middle - (field.y + 0.5F * parting + collectors.overhang);
-    const Dual<2> reaching = mounted && rows > 0U ? coverage(from_last) : Dual<2>(1.0F);
+    const Dual<2> reaching = mounted && rows > 0U ? shape_coverage(from_last) : Dual<2>(1.0F);
     const Surface_state ribboned = metal::all(inside) ? strung(joined, busbars, busbars.line(x, y, extent) * reaching) : joined;
     const auto collected = [&] {
-        const Dual<2> end = band_coverage(from_last, 0.5F * collectors.width);
-        const Dual<2> center = parting > collectors.width ? band_coverage(from_middle, 0.5F * collectors.width) : Dual<2>();
-        return strung(ribboned, collectors, max(end, center) * coverage(abs(plane_axis(middle, float2(1.0F, 0.0F))) - field.x));
+        const Dual<2> end = outline_coverage(from_last, collectors.width);
+        const Dual<2> center = parting > collectors.width ? outline_coverage(from_middle, collectors.width) : Dual<2>();
+        return strung(ribboned, collectors, max(end, center) * shape_coverage(abs(plane_axis(middle, float2(1.0F, 0.0F))) - field.x));
     };
     const Surface_state wired = mounted && collectors.width > 0.0F && metal::all(counts > 0.0F) ? collected() : ribboned;
 
     const auto glazed = [&] {
-        const Figure_relief relief = face(held.site, face.seed);
-        const Dual<2> top = open.coat + relief.height + thickness;
-        const float depth = top.value - wired.coat.value;
-        const auto finish = roughened(dielectric_surface(float3(1.0F), face.roughness), relief.spread, held.site);
-        const auto cover = submerged(wired.surface, glass, finish.roughness, depth);
+        const Surface_state sealed = cover.laid(wired, open.coat);
         const float aged = present ? wear.browning * smootherstep(0.0F, wear.bleached, sheltered) : 0.0F;
         const float3 passed = metal::mix(float3(1.0F), float3(wear.browned) * float3(wear.browned), aged);
-        const auto sealed = with<&metal_surface_properties::coat, &metal_surface_properties::coat_anisotropy>(cover, float4(cover.coat.rgb * passed, cover.coat.a), finish.anisotropy);
-        return wired.with<&Surface_state::surface, &Surface_state::coat>(sealed, top);
+        return sealed.with<&Surface_state::surface>(with<&metal_surface_properties::coat>(sealed.surface, float4(sealed.surface.coat.rgb * passed, sealed.surface.coat.a)));
     };
-    const Surface_state module = thickness > 0.0F ? glazed() : wired;
+    const Surface_state module = cover.thickness > 0.0F ? glazed() : wired;
 
     const auto soiled = [&] {
         const float pixel = held.site.footprint();
@@ -267,7 +262,7 @@ inline auto material_photovoltaic::operator()(const Surface_state held) const ->
     const Surface_state outdoors = metal::max(wear.veil, wear.caked * wear.band) > 0.0F ? soiled() : module;
     const auto framed = [&] {
         const Dual<2> lip = unit_coverage(-panel.edge - frame.width);
-        const Dual<2> top = panel.coat + thickness + frame.rise;
+        const Dual<2> top = panel.coat + cover.thickness + frame.rise;
         return outdoors.replaced(frame.metal.surface(), lip, material_photovoltaic_constituent_frame)
             .with<&Surface_state::height, &Surface_state::coat>(mix(outdoors.height, top, lip), mix(outdoors.coat, top, lip));
     };

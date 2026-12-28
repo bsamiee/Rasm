@@ -13,15 +13,24 @@ namespace Rasm.RhinoCommon.Tests.Display.Modes;
 public sealed class DisplayModeTests {
     [Fact]
     public Task ATechnicalStyleClearsInheritedLinesWithoutHidingLinesThatUseObjectColors() {
-        DisplayModeAppearance strokes = TechnicalStyle.Edits(toSeq(TechnicalLine.Items).Map(static line => new TechnicalStyle(line, Some(Color.Black), 1)));
-        DisplayModeAppearance sparse = TechnicalStyle.Edits([new(TechnicalLine.Hidden, None, 1), new(TechnicalLine.Intersections, Some(Color.Red), 2)]);
-        DisplayModeAppearance parallel = new ParallelLineShading(WidthInPixels: 2, SeparationInLines: 3, RotationInDegrees: 23).Appearance;
-        DisplayModeDefinition basis = new DisplayModeDefinition(nameof(TechnicalLine), DisplayModeDescription.TechId).Styled(strokes);
+        ViewportLineStyle stroke = ViewportLineStyle.Of(Color.Black, 1f);
+        ViewportLineStyle hidden = new() { Visible = false };
+        ViewportStyle strokes = new() {
+            Lines = new() { HiddenLines = stroke, TechnicalEdges = stroke, Silhouettes = stroke, Creases = stroke, Seams = stroke, Intersections = stroke },
+        };
+        ViewportStyle sparse = new() {
+            Lines = new() {
+                HiddenLines = new() { Visible = true, Pixels = 1f, ColorSource = ViewportLineSource.Object }, Intersections = ViewportLineStyle.Of(Color.Red, 2f),
+                TechnicalEdges = hidden, Silhouettes = hidden, Creases = hidden, Seams = hidden,
+            },
+            ParallelLines = new() { Pixels = 2, Separation = 3, RotationDegrees = 23 },
+        };
+        DisplayModeDefinition basis = new(nameof(strokes), DisplayModeDescription.TechId) { Style = strokes };
 
         return RhinoHost.RunAsync(RhinoHost.Native(DisplayModes.Temporary(basis, parent =>
-            DisplayModes.Temporary(new DisplayModeDefinition(nameof(TechnicalStyle), parent) { Basis = Some(DisplayModeBasis.Registered) }.Styled(sparse + parallel),
+            DisplayModes.Temporary(new DisplayModeDefinition(nameof(sparse), parent) { Basis = Some(DisplayModeBasis.Registered), Style = sparse },
                 id => from catalog in DisplayModes.Catalog
-                      from keys in DisplayModes.Keys(id)
+                      from style in DisplayModes.Style(id)
                       from verified in IO.lift(() => {
                           using DisplayModeDescription actual = DisplayModeDescription.GetDisplayMode(id);
                           using DisplayModeDescription source = DisplayModeDescription.GetDisplayMode(parent);
@@ -31,8 +40,9 @@ public sealed class DisplayModeTests {
                           Assert.False(entry.InMenu);
                           Assert.Equal(actual.AllowObjectAssignment, entry.AllowObjectAssignment);
                           Assert.True(source.DisplayAttributes.ShowEdges);
-                          Assert.All(parallel.Keys.Keys.ToArray(), key => Assert.Equal(Some(Assert.IsType<ModeValue.Whole>(parallel.Keys[key]).Value),
-                              keys.Rows.Find(key).Bind(ModeValue.Number<int>)));
+                          Assert.Equal(sparse.ParallelLines with { Enabled = true }, style.ParallelLines);
+                          Assert.Equal(Some(ViewportLineSource.Object), style.Lines.HiddenLines.ColorSource);
+                          Assert.Equal((Some(ViewportLineSource.Fixed), sparse.Lines.Intersections.Color), (style.Lines.Intersections.ColorSource, style.Lines.Intersections.Color));
                           DisplayPipelineAttributes lines = actual.DisplayAttributes;
                           Assert.True(lines.ShowHiddenLines);
                           Assert.True(lines.ShowIntersections);
@@ -50,7 +60,7 @@ public sealed class DisplayModeTests {
     public async Task AnInvalidModeValueCannotReachTheDrawingOrLeaveARegisteredMode(float value) {
         string name = Guid.NewGuid().ToString();
         DisplayModeDefinition mode = new(name, DisplayModeDescription.ShadedId) {
-            Appearance = new([], HashMap<ModeKey, ModeValue>((new(None, nameof(value)), new ModeValue.Real(value)))),
+            Appearance = new([], HashMap<ModeKey, ModeValue>((new(None, nameof(value)), value))),
         };
         await Expect.FailReasonAsync(RhinoHost.Native(DisplayModes.Temporary(mode, static _ => IO.fail<Unit>(Errors.Cancelled))), RhinoReason.Invalid);
         await RhinoHost.RunAsync(IO.lift(() => {

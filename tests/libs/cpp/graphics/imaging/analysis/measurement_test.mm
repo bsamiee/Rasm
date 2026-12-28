@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
@@ -9,10 +10,12 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <numbers>
 #include <ranges>
 #include <vector>
 
 #include "metal/image.hpp"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
 
 extern "C" {
@@ -26,6 +29,7 @@ namespace imaging {
 namespace {
 
 constexpr Light_weights even_light{.rgb = {.x = 0.25F, .y = 0.5F, .z = 0.25F}};
+constexpr imaging_measures colors{.x = imaging_measure_red, .y = imaging_measure_green, .z = imaging_measure_blue, .w = imaging_measure_light};
 
 struct Beside {
     id<MTLTexture> _Nullable other = nil;
@@ -103,7 +107,7 @@ TEST_CASE("A reading joins uneven tiles by their weights into the moments, extre
             return std::array{l, 0.5F * l, 0.25F * l, alpha};
         });
         const auto selection = image.plane(width, height, [&](NSUInteger x, NSUInteger y) { return std::array{kept(x, y), 0.0F, 0.0F, 1.0F}; });
-        const Imaging_measured settings{.quantity = measured_quantity_color, .alpha = metal_pixel_alpha_premultiplied, .light = even_light, .region = region, .center = {}, .coverage = 1};
+        const Imaging_measured settings{.measures = colors, .alpha = metal_pixel_alpha_premultiplied, .light = even_light, .region = region, .center = {}, .coverage = 1};
         const auto table = readings(image, settings, picture, {.selection = selected ? selection : nil});
         const auto matches = [&](Measured_column column, const std::array<double, 4>& expected, double tolerance) {
             CAPTURE(column);
@@ -123,7 +127,7 @@ TEST_CASE("A reading joins uneven tiles by their weights into the moments, extre
 TEST_CASE("A region without a pixel reads as zero, and following it keeps what was held", "[gpu][analysis]") {
     const auto held = std::array{2.0F, 4.0F, 8.0F, 1.0F};
     with_image(measured_columns, 1, [&](const Image& image) {
-        const Imaging_measured settings{.quantity = measured_quantity_color, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = whole(70, 3), .center = {}};
+        const Imaging_measured settings{.measures = colors, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = whole(70, 3), .center = {}};
         const auto table = readings(image, settings, image.solid({1, 1, 1, 0}, 70, 3));
         CHECK_THAT(table, Catch::Matchers::RangeEquals(std::vector(measured_columns, std::array<float, 4>{})));
         const Imaging_followed followed{.elapsed = 1, .rise = 1, .fall = 1, .least = 0, .most = 100};
@@ -151,7 +155,7 @@ TEST_CASE("The weight of a pixel follows its light, its chroma, a band between r
         std::array{0.75F, 0.5F, 0.25F, 1.0F}, std::array{0.125F, 0.125F, 0.125F, 1.0F}, std::array{1.0F, 1.0F, 1.0F, 0.0F}, std::array{1.0F, 1.0F, 1.0F, 1.0F}, std::array{0.25F, 0.25F, 0.25F, 1.0F}
     };
     const auto weighed = [&](Imaging_measured settings, const std::array<float, 5>& expected) {
-        settings.quantity = measured_quantity_light;
+        settings.measures = {.x = imaging_measure_light, .y = imaging_measure_peak, .z = imaging_measure_least, .w = imaging_measure_spread};
         settings.alpha = metal_pixel_alpha_straight;
         settings.light = even_light;
         settings.region = whole(picture.size(), 1);
@@ -163,9 +167,11 @@ TEST_CASE("The weight of a pixel follows its light, its chroma, a band between r
         });
     };
     weighed({}, {1, 1, 0, 1, 1});
-    weighed({.gain = 1, .light_power = 2, .chroma_power = 1, .offset = 0.125F}, {0.25F, 0.125F, 0, 0.125F, 0.125F});
-    weighed({.gain = 2, .light_power = 1, .offset = -0.5F}, {0.5F, 0, 0, 1.5F, 0});
+    weighed({.gain = 1, .ranged_power = 2, .chroma_power = 1, .offset = 0.125F}, {0.25F, 0.125F, 0, 0.125F, 0.125F});
+    weighed({.gain = 2, .ranged_power = 1, .offset = -0.5F}, {0.5F, 0, 0, 1.5F, 0});
     weighed({.band = measured_band_limits, .low = 0.125F, .high = 0.5F, .excess = 1}, {0.375F, 0, 0, 0, 0.125F});
+    weighed({.ranged = imaging_measure_spread, .band = measured_band_limits, .low = 0.25F, .high = 1}, {1, 0, 0, 0, 0});
+    weighed({.band = measured_band_limits, .low = 1, .high = 0.125F}, {0, 1, 0, 1, 0});
     weighed({.band = measured_band_ranks, .low_rank = 0, .high_rank = 1}, {1, 0, 0, 0, 1});
     weighed({.center = {.left = 1, .top = 0, .right = 4, .bottom = 1}, .surround = 0.75F}, {0.25F, 1, 0, 1, 0.25F});
 }
@@ -186,12 +192,65 @@ TEST_CASE("Differences, clipping and slope come from straight light and leave ou
             });
         };
     constexpr std::array gray{0.25F, 0.25F, 0.25F, 1.0F};
-    measured({.quantity = measured_quantity_difference}, {{0.25F, 0.125F, 0.0F, 0.5F}, gray, none}, {{0.25F, 0.5F, 0.5F, 1.0F}, none, gray}, {{0.5F, 1.0F, 0.375F, 1.0F}, none, none});
-    measured({.quantity = measured_quantity_clipping, .limits = {-std::numeric_limits<float>::infinity(), 0.5F}},
+    measured({.reading = imaging_reading_difference}, {{0.25F, 0.125F, 0.0F, 0.5F}, gray, none}, {{0.25F, 0.5F, 0.5F, 1.0F}, none, gray}, {{0.5F, 1.0F, 0.375F, 1.0F}, none, none});
+    measured({.reading = imaging_reading_clipping, .limits = {-std::numeric_limits<float>::infinity(), 0.5F}},
         {{0.25F, 0.125F, 0.0F, 0.5F}, {0.75F, 0.25F, 0.5F, 1.0F}, none},
         {none, none, none},
         {{1.0F, 0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F, 1.0F}, none});
-    measured({.quantity = measured_quantity_slope}, {gray, gray, {0.75F, 0.75F, 0.75F, 1.0F}, none}, {none, none, none, none}, {{0, 0, 0, 1}, {0.0625F, 0, 0.0625F, 1}, none, none});
+    measured({.reading = imaging_reading_slope}, {gray, gray, {0.75F, 0.75F, 0.75F, 1.0F}, none}, {none, none, none, none}, {{0, 0, 0, 1}, {0.0625F, 0, 0.0625F, 1}, none, none});
+}
+
+TEST_CASE("Hues on either side of the seam have their mean on it, and a gray has no part in it", "[gpu][analysis]") {
+    constexpr std::array picture{std::array{1.0F, 0.0F, 0.9F, 1.0F}, std::array{0.9F, 0.0F, 1.0F, 1.0F}, std::array{0.5F, 0.5F, 0.5F, 1.0F}};
+    const Imaging_measured settings{
+        .reading = imaging_reading_turns,
+        .measures = {.x = imaging_measure_hue, .y = imaging_measure_hue, .z = imaging_measure_light, .w = imaging_measure_spread},
+        .alpha = metal_pixel_alpha_straight,
+        .light = even_light,
+        .region = whole(picture.size(), 1),
+        .center = {}
+    };
+    with_image(measured_columns, 1, [&](const Image& image) {
+        const auto table = readings(image, settings, image.plane(picture, picture.size()));
+        const auto& mean = table[measured_column_mean];
+        CHECK_THAT(mean, Catch::Matchers::RangeEquals(std::array{std::cos(std::numbers::pi / 30), 0.0, 0.475, 1.0}, test::Tolerance{.absolute = 1e-5, .relative = 1e-5}));
+        CHECK(table[measured_column_amount][1] == 2.0F);
+    });
+}
+
+TEST_CASE("A band between two shares keeps the pixels from the one rank to the other", "[gpu][analysis]") {
+    constexpr std::uint32_t width = 61U;
+    constexpr std::uint32_t height = 37U;
+    constexpr std::array shares{0.25F, 0.75F};
+    const auto light = [](std::uint32_t x, std::uint32_t y) static { return static_cast<float>(((y * width + x) * 7919U % (width * height)) + 1U) / 1024.0F; };
+    const Imaging_measured row{
+        .measures = colors, .alpha = metal_pixel_alpha_straight, .light = even_light, .region = whole(width, height), .center = {}, .band = measured_band_ranks, .low_rank = 0, .high_rank = 1
+    };
+    const auto measurement = [&](std::uint32_t single) {
+        return imaging_measurement{.rows = &row, .row_count = 1, .shares = shares.data(), .share_count = shares.size(), .followed = nullptr, .single = single};
+    };
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{width, height};
+        const auto picture = stage.plane([&](std::uint32_t x, std::uint32_t y) {
+            const float held = light(x, y);
+            return std::array{held, held, held, 1.0F};
+        });
+        const auto read = [&](std::uint32_t single) {
+            return stage.picture(imaging_measurement_plan,
+                measurement(single),
+                imaging_measurement_role_readings,
+                {{.role = imaging_measurement_role_picture, .object = picture}},
+                {.width = single != 0U ? 1U : std::uint32_t{measured_columns}, .height = 1U});
+        };
+        const auto table = read(0U);
+        const auto rank = [](float share) static { return std::ceil(double{share} * width * height); };
+        const auto level = [&](float share) { return rank(share) / 1024.0; };
+        CHECK_THAT(table[measured_column_least][3], Catch::Matchers::WithinRel(level(shares[0]), 1e-6));
+        CHECK_THAT(table[measured_column_greatest][3], Catch::Matchers::WithinRel(level(shares[1]), 1e-6));
+        CHECK(double{table[measured_column_amount][1]} == rank(shares[1]) - rank(shares[0]) + 1);
+        const auto& mean = table[measured_column_mean];
+        CHECK(read(1U).front() == std::array{mean[0], mean[1], mean[2], table[measured_column_amount][0]});
+    }
 }
 
 }

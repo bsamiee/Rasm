@@ -295,10 +295,8 @@ internal sealed class BodyLayout {
             sample => IO.lift(() => Previewed(Widened(CanvasDrag.Resized(snapping, frame, point, sample.ContentLocation, sample.Modifiers).Size, layout))),
             restore) {
             Commit = IO.lift(() => _preview).Bind(next => restore >> next.Traverse(size =>
-                DocumentEdit.Apply(document, (nameof(Resize), owner.Nomen.Name), () =>
-                    from attached in DocumentEdit.Member(document, owner)
-                    from current in Fault.Unless(Size == layout.Size, RhinoReason.Declined, owner.InstanceId)
-                    select Seq<DocumentEdit>(new Documents.ObjectChange.Resized(size).At(owner)))).As().Map(unit)),
+                document.Edit((nameof(Resize), owner.Nomen.Name), IO.lift(() => Fault.Unless(Size == layout.Size, RhinoReason.Declined, owner.InstanceId)
+                    .Map(_ => Seq(DocumentEdit.Resize(owner, size)))))).As().Map(unit)),
         };
     }
 

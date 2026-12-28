@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
@@ -22,7 +23,7 @@ public closed record Redraw {
 public closed record Recording {
     public sealed record Own(uint SerialNumber) : Recording;
 
-    public sealed record Joined(Option<Func<RhinoDoc, IO<DocumentHold>>> Savepoint = default) : Recording;
+    public sealed record Joined : Recording;
 
     public sealed record Empty : Recording;
 
@@ -37,16 +38,19 @@ public static class Commits {
 
     // --- [RECORDS]
 
-    public static IO<Committed<T>> Commit<T>(
-        RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default, bool echo = false, Option<Func<RhinoDoc, IO<DocumentHold>>> savepoint = default)
+    public static IO<T> Commit<T>(RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default, bool echo = false)
+        => Record(doc, name, edit, redraw, echo).Map(static committed => committed.Value);
+
+    public static IO<T> Write<T>(RhinoDoc doc, IO<T> edit, Option<Redraw> redraw = default, [CallerMemberName] string operation = "")
+        => IO.lift(() => Session.PlugIn.Map(static plugIn => plugIn.Name).IfFail(_ => operation))
+            .Bind(name => Commit(doc, name, edit, redraw || Some<Redraw>(new Redraw.Silent())));
+
+    public static IO<Committed<T>> Record<T>(RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default, bool echo = false)
         => IO.lift(() => (doc.UndoRecordingEnabled, doc.UndoRecordingIsActive)).Bind(state => state switch {
-            (false, _) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), edit).Map(static value => new Committed<T>(value, new Recording.Unrecorded())),
-            (true, true) => redraw.Fold(
-                    savepoint.Match(
-                        Some: acquire => DocumentHold.Scoped(doc, acquire(doc), edit, static (_, _, outcome, hold) => outcome.IsFail ? hold.Revert : unitIO),
-                        None: () => edit),
-                    (body, policy) => Drawn(doc, policy, body))
-                .Map(value => new Committed<T>(value, new Recording.Joined(savepoint))),
+            (false, _) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), EditTransaction.Joined(doc, edit))
+                .Map(static value => new Committed<T>(value, new Recording.Unrecorded())),
+            (true, true) => redraw.Fold(EditTransaction.Joined(doc, edit), (body, policy) => Drawn(doc, policy, body))
+                .Map(static value => new Committed<T>(value, new Recording.Joined())),
             (true, false) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), Recorded(doc, name, edit)),
         }).Bind(committed => when(echo && committed.Recording is Recording.Own, IO.lift(() => RhinoApp.WriteLine(name))).As().Map(_ => committed)).OnMainThread;
 
@@ -56,16 +60,17 @@ public static class Commits {
         IO<Committed<T>> Run(EnvIO scope)
             => (from docSerial in IO.lift(() => doc.RuntimeSerialNumber)
                 from serial in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)).ToFin(Fault.Of(RhinoReason.Unavailable, name)))
-                from outcome in IO.liftVAsync(() => edit.RunAsync(scope)).Try().runFin.As()
-                from committed in IO.lift(() => Finish(docSerial, serial, outcome)).OnMainThread
+                from attempt in EditTransaction.Owned(doc, IO.liftVAsync(() => edit.RunAsync(scope)))
+                from committed in IO.lift(() => Finish(docSerial, serial, attempt.Outcome, attempt.Shared)).OnMainThread
+                    | @catch(error => attempt.Reselected.OnMainThread >> IO.fail<Committed<T>>(error))
                 select committed).Uninterrupted;
 
-        static Fin<Committed<T>> Finish(uint document, uint serial, Fin<T> outcome)
+        static Fin<Committed<T>> Finish(uint document, uint serial, Fin<T> outcome, bool shared)
             => RhinoDoc.FromRuntimeSerialNumber(document) is { IsClosing: false } open
-                ? Complete(open, serial, outcome)
+                ? Complete(open, serial, outcome, shared)
                 : outcome.Map(static value => new Committed<T>(value, new Recording.Empty()));
 
-        static Fin<Committed<T>> Complete(RhinoDoc open, uint serial, Fin<T> outcome) {
+        static Fin<Committed<T>> Complete(RhinoDoc open, uint serial, Fin<T> outcome, bool shared) {
             Fin<Unit> ended = Try.lift(() => Fault.Unless(
                 open.CurrentUndoRecordSerialNumber != serial || open.EndUndoRecord(serial), RhinoReason.Declined, serial)).Run();
             return ended.MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))))
@@ -75,7 +80,7 @@ public static class Commits {
                     Fail: Rejected));
 
             Fin<Committed<T>> Rejected(Error original)
-                => Try.lift(() => Rollback(open, serial)).Run()
+                => (shared ? Fin.Succ(unit) : Try.lift(() => Rollback(open, serial)).Run())
                     .MapFail(failure => Error.Many(Seq(original, failure)))
                     .Bind(_ => Fin.Fail<Committed<T>>(original));
         }

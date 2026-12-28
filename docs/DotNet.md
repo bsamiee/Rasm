@@ -19,39 +19,47 @@ Files of the .NET workspace and the change each owns:
 |  [09]   | `.editorconfig` `[*.{cs,csx}]` and path sections           | C# style options, line width, naming, severities of one path               |
 |  [10]   | `.editorconfig` `[*.{csproj,props,targets}]`               | BuildCheck severities (`build_check.*`)                                    |
 |  [11]   | `.config/dotnet/ClangSharp.targets`                        | C header bindings generated at build                                       |
-|  [12]   | `.config/dotnet/ClangSharp.NativeLibrary.cs`               | Native library resolver of projects binding a `LibraryPath` header         |
+|  [12]   | `.config/dotnet/ClangSharp.Native{Library,Resource}.cs`    | Library resolver, handles and calls of projects binding a `LibraryPath`    |
 |  [13]   | `.config/dotnet/RoslynComponent.props`                     | Roslyn components: `netstandard2.0`, Roslyn references, no pinning         |
 |  [14]   | `.config/dotnet/Analyzers.targets`                         | Taraz packages with fixes, lists and member roles, banned symbols          |
-|  [15]   | `Compiler Types` in root targets                           | `closed` and `union` types on frameworks older than `ToolTargetFramework`  |
-|  [16]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license `Rasm.Imaging` names in its project file                |
-|  [17]   | `libs/dotnet/Directory.Build.props`                        | Packability, tags, `NativeSources`, binding include root, `messages/`      |
-|  [18]   | `libs/dotnet/graphics/Directory.Build.props`               | Native library, embedded metallib, records `Rasm.Imaging` publishes        |
-|  [19]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost`, the Rhino C library, its headers and renamed declarations     |
-|  [20]   | `products/apps/rhino/Directory.Build.{props,targets}`      | Plug-ins: `.rhp`, publishable, macOS, toolbar imports, Yak folder          |
-|  [21]   | `products/developer/roslyn/taraz/Directory.Build.*`        | Roslyn props, packability, linked engine, rule pages, package folders      |
-|  [22]   | `tests/Directory.Build.{props,targets}`                    | Kind from name, Rhino host from folder, runner packages, launch, Verify    |
-|  [23]   | `tests/benchmarks/dotnet/Directory.Build.props`            | BenchmarkDotNet references, portable PDBs, generated-project settings      |
-|  [24]   | `tests/products/apps/rhino/Directory.Build.props`          | `SupportedPlatforms` of plug-in suites                                     |
-|  [25]   | `tests/support/dotnet/Harness.props`                       | References every suite shares, harness of the host a project names         |
-|  [26]   | `tests/support/dotnet/RhinoHost/*.targets`                 | Suites inside Rhino, beside an installed Rhino, or on its assemblies alone |
-|  [27]   | `tests/support/dotnet/MacOSHost/MacOSHost.{props,targets}` | App harness on macOS, unhosted library on other SDK hosts                  |
-|  [28]   | `libs/dotnet/rhino/*/buildTransitive/`                     | Plug-in layout, icons, Yak manifest, Grasshopper shell, analyzer settings  |
-|  [29]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`         | Metal library compile, embed, and `AnalyzeMetal`                           |
-|  [30]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/` | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics          |
-|  [31]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`               | Plug-in shell generator, packed under `analyzers/` of its library          |
-|  [32]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`     | Released and unreleased rules of each analyzer package                     |
-|  [33]   | `<project>/<Name>.csproj`                                  | `Version`, `Description`, references, settings of one project              |
-|  [34]   | `<project>/packages.lock.json`                             | Resolved package graph, written by restore alone                           |
-|  [35]   | `products/developer/nx/dotnet/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx-dotnet/msbuild` for both plugins       |
-|  [36]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
-|  [37]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
+|  [15]   | `.config/dotnet/RhinoHost.targets`                         | Packages, internals, generator and build files of projects Rhino loads     |
+|  [16]   | `.config/dotnet/ConsumerItems.targets`                     | Items a package adds to each project that installs it                      |
+|  [17]   | `Compiler Types` in root targets                           | `closed` and `union` types on frameworks older than `ToolTargetFramework`  |
+|  [18]   | `.config/licenses/sixlabors.lic`                           | ImageSharp license `Rasm.Imaging` names in its project file                |
+|  [19]   | `libs/dotnet/Directory.Build.props`                        | Packability, tags, `NativeSources`, row of `InterfaceLibrary`, `messages/` |
+|  [20]   | `libs/dotnet/Directory.Build.targets`                      | macOS as the platform of a library that binds `InterfaceLibrary`           |
+|  [21]   | `libs/dotnet/graphics/Directory.Build.props`               | Embedded metallib, image records two packages bind                         |
+|  [22]   | `libs/dotnet/graphics/Directory.Build.targets`             | `FetchedResource` downloads                                                |
+|  [23]   | `libs/dotnet/rhino/Directory.Build.props`                  | `RhinoHost`, the Rhino C library, its headers and renamed declarations     |
+|  [24]   | `libs/dotnet/rhino/Directory.Build.targets`                | Exact versions among the packages that bind the Rhino C library            |
+|  [25]   | `products/apps/rhino/Directory.Build.{props,targets}`      | Plug-ins: `.rhp`, publishable, macOS, toolbar imports, Yak folder          |
+|  [26]   | `products/developer/roslyn/taraz/Directory.Build.*`        | Roslyn props, packability, linked engine, rule pages, package folders      |
+|  [27]   | `tests/Directory.Build.{props,targets}`                    | Kind from name, Rhino host from folder, runner packages, launch, Verify    |
+|  [28]   | `tests/benchmarks/dotnet/Directory.Build.props`            | BenchmarkDotNet references, portable PDBs, generated-project settings      |
+|  [29]   | `tests/products/apps/rhino/Directory.Build.props`          | `SupportedPlatforms` of plug-in suites                                     |
+|  [30]   | `tests/support/dotnet/Harness.props`                       | References every suite shares, harness of the host a project names         |
+|  [31]   | `tests/support/dotnet/RhinoHost/*.targets`                 | Suites inside Rhino, beside an installed Rhino, or on its assemblies alone |
+|  [32]   | `tests/support/dotnet/MacOSHost/MacOSHost.{props,targets}` | App harness on macOS, unhosted library on other SDK hosts                  |
+|  [33]   | `libs/dotnet/rhino/*/buildTransitive/`                     | Plug-in layout, icons, Yak manifest, Grasshopper shell, analyzer settings  |
+|  [34]   | `libs/dotnet/graphics/Rasm.Metal/buildTransitive/`         | Metal library compile, embed, and `AnalyzeMetal`                           |
+|  [35]   | `products/developer/rhino/Rasm.Rhino.Rui/buildTransitive/` | `.rui` of plug-ins declaring toolbars or menus, `RUI` diagnostics          |
+|  [36]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Shells/`               | Plug-in shell generator, packed under `analyzers/` of its library          |
+|  [37]   | `products/developer/roslyn/taraz/*/AnalyzerReleases.*`     | Released and unreleased rules of each analyzer package                     |
+|  [38]   | `<project>/<Name>.csproj`                                  | `Version`, `Description`, references, settings of one project              |
+|  [39]   | `<project>/packages.lock.json`                             | Resolved package graph, written by restore alone                           |
+|  [40]   | `products/developer/nx/dotnet/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx-dotnet/msbuild` for both plugins       |
+|  [41]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
+|  [42]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
 
 Placement rules:
 - Properties every project reads go in root props, and properties or items reading SDK results or project items go in root targets
 - Folder settings go in that folder's `Directory.Build.props` or `.targets`, which imports its parent through `GetPathOfFileAbove` first
+- Properties root targets read from a nested `.targets` file go above that import
 - Settings of one project go in its project file, and package versions go in `Directory.Packages.props` alone
 - Severities of every C# file go in `.globalconfig`, severities of one path in an `.editorconfig` section naming that path
-- Root targets import the `buildTransitive/` files of every library in `libs/dotnet/rhino` for `RhinoHost`, in name order, so each file reads what another sets only in items and targets
+- Facts of one host or tool go in a file of `.config/dotnet/` that root targets import under a condition, as Nx keys a project by each file it imports
+- `RhinoHost.targets` imports the `buildTransitive/` files of every library in `libs/dotnet/rhino`, in name order, so each file reads what another sets only in items and targets
+- Root targets import these files above their own items, which read the references a file adds
 - Root targets import Metal targets for `EmbedMetalLibrary`, and ClangSharp and SQLite targets always
 - `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig` in projects that state `SupportedPlatforms`, host Rhino, compile Metal or target `-macos`
 - Metal compiles read `.config/metal.cfg`, which root targets name for `EmbedMetalLibrary`
@@ -133,14 +141,14 @@ Libraries declare metadata and direct dependencies in their project files.
 
 Projects inherit `TargetFramework`. Override it for a different runtime. For cross-targeting, clear the inherited value with `<TargetFramework />` before setting `TargetFrameworks` so the SDK selects the outer build.
 
-| [INDEX] | [PROJECT]                           | [TARGET_FRAMEWORK]                                                      |
-| :-----: | :---------------------------------- | :---------------------------------------------------------------------- |
-|  [01]   | Library or plug-in Rhino loads      | `$(RepoTargetFramework)` from root props                                |
-|  [02]   | Standalone tool or server library   | `$(ToolTargetFramework)` when set by the project                        |
-|  [03]   | Roslyn component                    | `netstandard2.0` from `.config/dotnet/RoslynComponent.props`            |
-|  [04]   | Metal or AppKit host, a macOS app   | `$(ToolTargetFramework)-macos` from `MacOSHost.props`                   |
-|  [05]   | Library Rhino and servers both load | `$(RepoTargetFramework);$(ToolTargetFramework)` in `TargetFrameworks`   |
-|  [06]   | In-process Rhino suite or benchmark | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost`       |
+| [INDEX] | [PROJECT]                           | [TARGET_FRAMEWORK]                                                    |
+| :-----: | :---------------------------------- | :-------------------------------------------------------------------- |
+|  [01]   | Library or plug-in Rhino loads      | `$(RepoTargetFramework)` from root props                              |
+|  [02]   | Standalone tool or server library   | `$(ToolTargetFramework)` when set by the project                      |
+|  [03]   | Roslyn component                    | `netstandard2.0` from `.config/dotnet/RoslynComponent.props`          |
+|  [04]   | Metal or AppKit host, a macOS app   | `$(ToolTargetFramework)-macos` from `MacOSHost.props`                 |
+|  [05]   | Library Rhino and servers both load | `$(RepoTargetFramework);$(ToolTargetFramework)` in `TargetFrameworks` |
+|  [06]   | In-process Rhino suite or benchmark | `$(RepoTargetFramework)` and its `-windows` form from `RhinoHost`     |
 
 Keep each project focused on its own settings.
 
@@ -154,6 +162,7 @@ Keep each project focused on its own settings.
 - Give each release project a single unconditional `Version`. The SDK emits `Description` as assembly metadata even for tests and benchmarks
 - State `SupportedPlatforms` in a project or its folder props. Root targets derive the `SupportedPlatform` items, `SupportedOSPlatform` attributes and Nx `metadata.platforms`
 - Leave out what a folder or root file supplies: compiler types, `RhinoCommon` of a `RhinoHost`, unsafe code of generated bindings, plug-in shells
+- State `Publicize` rows for the Rhino internals a package calls. `RhinoHost.targets` adds the packages that open them
 - Keep `Version` in each project, as `nx release` rewrites it there for one package at a time
 - Root targets grant internals to `$(AssemblyName).Tests`, `.Pure.Tests` and `.Benchmarks`. Declare differently named friends explicitly
 - Root targets `Package Usings` key global usings on a direct `PackageReference`, `Workspace Usings` on a `ProjectReference`
@@ -167,11 +176,11 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [02]   | `PlugInId`                                            | GUID of a Rhino plug-in, which selects the plug-in layout and Yak manifest  |
 |  [03]   | `EmbedMetalLibrary` with `MetalSource`, `MetalHeader` | Metal library compiled, embedded, checked by `AnalyzeMetal`                 |
 |  [04]   | `SupportedPlatforms`                                  | Systems a project runs on, with a `SupportedOSPlatform` attribute each      |
-|  [05]   | `InterfaceLibrary`                                    | C library a package binds, its `NativeLibrary` row and metallib in graphics |
+|  [05]   | `InterfaceLibrary`                                    | C library a package ships, its `NativeLibrary` row, platform and metallib   |
 |  [06]   | `NativeLibrary` (`NxImplicitDependency`)              | Library a build copies and packs, and the C++ project holding it            |
 |  [07]   | `NativeAsset`                                         | File to copy or pack for a runtime identifier and native preset             |
 |  [08]   | `BindingHeader`, `BindingRemap`                       | ClangSharp binding sets by `MethodClassName`, with `Access` and `Presets`   |
-|  [09]   | `FetchedResource` (`Sha256`)                          | URL downloaded once into fetched store, verified, and embedded              |
+|  [09]   | `FetchedResource` (`Sha256`)                          | URL a graphics library embeds, downloaded once and verified                 |
 |  [10]   | `NxImplicitDependency`                                | Implicit edge to a project (root targets derive it from `NativeLibrary`)    |
 |  [11]   | `NxOutput`                                            | Generated file a build supplies to consumers from outside its output folder |
 |  [12]   | `NxRuntimeInput`                                      | Command with output joining task hashes (`clang++ -dumpversion`)            |
@@ -183,6 +192,7 @@ Contracts the shared MSBuild files and `MsbuildAnalyzer` read:
 |  [18]   | `MetalValidation`                                     | Metal validation variables on a host other than `metal`, which sets them    |
 |  [19]   | `NxPlatforms`                                         | Systems that run the configuration it is set in (`macOS` for `xcode-asan`)  |
 |  [20]   | `NxWorkload` (`Sources`)                              | Workload a restore of the project installs from the feeds it names          |
+|  [21]   | `ConsumerItem`                                        | XML of an MSBuild item each project installing the package gets             |
 
 Catalog rules (`Directory.Packages.props`):
 - Rows sit under `ItemGroup` labels named by field, each with one comment stating what the package supplies
@@ -221,34 +231,34 @@ Prerelease channels in force:
 
 Settings in force that depart from SDK defaults, root props meaning `Directory.Build.props` and catalog `Directory.Packages.props`:
 
-| [INDEX] | [SETTING]                                                     | [FILE]            | [ENABLES]                                    |
-| :-----: | :------------------------------------------------------------ | :---------------- | :------------------------------------------- |
-|  [01]   | `AnalysisLevel<Category>` `latest-all`, `WarningLevel` `9999` | Root props        | CA rules but Security, every warning wave    |
-|  [02]   | `AnalysisLevelStyle` `preview-all`                            | Root props        | Every IDE rule `dotnet format style` reports |
-|  [03]   | `Features` `strict`                                           | Root props        | Compiler strict mode                         |
-|  [04]   | `TreatWarningsAsErrors`, `MSBuildTreatWarningsAsErrors`       | Root props        | Compiler and MSBuild warnings fail           |
-|  [05]   | `dotnet_analyzer_diagnostic.severity` `error`                 | `.globalconfig`   | Every analyzer rule at error                 |
-|  [06]   | `MeziantouAnalysisMode` `all-errors`                          | Root props        | Every Meziantou rule enabled at error        |
-|  [07]   | `Nullable`, `CheckForOverflowUnderflow`                       | Root props        | Nullable analysis, checked arithmetic        |
-|  [08]   | `ImplicitUsings`                                              | Root props        | SDK global usings                            |
-|  [09]   | `Frozen` and `Immutable` usings in place of `Generic`         | Root targets      | Immutable collections by default             |
-|  [10]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`            | Root props        | Local restores write locks, CI matches them  |
-|  [11]   | `RestoreUseStaticGraphEvaluation`                             | Both props files  | Static-graph restore                         |
-|  [12]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`    | Root props        | No framework fallback, no audit fetch        |
-|  [13]   | `RestoreEnableAnalyzerAssets`                                 | Root props        | Analyzers under each reference's asset rules |
-|  [14]   | `CentralPackageVersionOverrideEnabled` `false`                | Catalog           | One version per package                      |
-|  [15]   | `CentralPackageTransitivePinningEnabled`                      | Catalog           | Pins in every project but Roslyn components  |
-|  [16]   | `SuppressImplicitGitSourceLink`, `EmbedAllSources`            | Root props        | No commit stamp, sources inside each PDB     |
-|  [17]   | `DebugType` `embedded`                                        | Root props        | PDB inside each assembly                     |
-|  [18]   | `DeterministicTimestamp`                                      | Root props        | Identical packages from identical input      |
-|  [19]   | `SatelliteResourceLanguages` `en`                             | Root props        | English satellite assemblies alone           |
-|  [20]   | `Configuration` `Release` default                             | Root props        | Optimized builds unless `-c` names another   |
-|  [21]   | `xcode-asan` configuration                                    | Props and targets | Address Sanitizer native libraries on macOS  |
-|  [22]   | `CopyToPublishDirectory` `IfDifferent`                        | Root targets      | Publish compares file sizes and timestamps   |
-|  [23]   | `build_check.BC0303` `error`                                  | `.editorconfig`   | `WriteLinesToFile` without `Overwrite` fails |
-|  [24]   | `Microsoft.Testing.Platform` runner                           | `global.json`     | `dotnet test` in MTP mode                    |
-|  [25]   | `DeterministicSourcePaths`                                    | Root props        | `/_/` source paths on every machine          |
-|  [26]   | `ProjectReference` `Private` `false` in libraries             | Root targets      | Compile-only references, no copied assembly  |
+| [INDEX] | [SETTING]                                                     | [FILE]            | [ENABLES]                                     |
+| :-----: | :------------------------------------------------------------ | :---------------- | :-------------------------------------------- |
+|  [01]   | `AnalysisLevel<Category>` `latest-all`, `WarningLevel` `9999` | Root props        | CA rules but Security, every warning wave     |
+|  [02]   | `AnalysisLevelStyle` `preview-all`                            | Root props        | Every IDE rule `dotnet format style` reports  |
+|  [03]   | `Features` `strict`                                           | Root props        | Compiler strict mode                          |
+|  [04]   | `TreatWarningsAsErrors`, `MSBuildTreatWarningsAsErrors`       | Root props        | Compiler and MSBuild warnings fail            |
+|  [05]   | `dotnet_analyzer_diagnostic.severity` `error`                 | `.globalconfig`   | Every analyzer rule at error                  |
+|  [06]   | `MeziantouAnalysisMode` `all-errors`                          | Root props        | Every Meziantou rule enabled at error         |
+|  [07]   | `Nullable`, `CheckForOverflowUnderflow`                       | Root props        | Nullable analysis, checked arithmetic         |
+|  [08]   | `ImplicitUsings`                                              | Root props        | SDK global usings                             |
+|  [09]   | `Frozen` and `Immutable` usings in place of `Generic`         | Root targets      | Immutable collections by default              |
+|  [10]   | `RestorePackagesWithLockFile`, `RestoreLockedMode`            | Root props        | Local restores write locks, CI matches them   |
+|  [11]   | `RestoreUseStaticGraphEvaluation`                             | Both props files  | Static-graph restore                          |
+|  [12]   | `DisableImplicitAssetTargetFallback`, `NuGetAudit` `false`    | Root props        | No framework fallback, no audit fetch         |
+|  [13]   | `RestoreEnableAnalyzerAssets`                                 | Root props        | Analyzers under each reference's asset rules  |
+|  [14]   | `CentralPackageVersionOverrideEnabled` `false`                | Catalog           | One version per package                       |
+|  [15]   | `CentralPackageTransitivePinningEnabled`                      | Catalog           | Pins in every project but Roslyn components   |
+|  [16]   | `SuppressImplicitGitSourceLink`, `EmbedAllSources`            | Root props        | No commit stamp, sources inside each PDB      |
+|  [17]   | `DebugType` `embedded`                                        | Root props        | PDB inside each assembly                      |
+|  [18]   | `DeterministicTimestamp`                                      | Root props        | Identical packages from identical input       |
+|  [19]   | `SatelliteResourceLanguages` `en`                             | Root props        | English satellite assemblies alone            |
+|  [20]   | `Configuration` `Release` default                             | Root props        | Optimized builds unless `-c` names another    |
+|  [21]   | `xcode-asan` configuration                                    | Props and targets | Address Sanitizer native libraries on macOS   |
+|  [22]   | `CopyToPublishDirectory` `IfDifferent`                        | Root targets      | Publish compares file sizes and timestamps    |
+|  [23]   | `build_check.BC0303` `error`                                  | `.editorconfig`   | `WriteLinesToFile` without `Overwrite` fails  |
+|  [24]   | `Microsoft.Testing.Platform` runner                           | `global.json`     | `dotnet test` in MTP mode                     |
+|  [25]   | `DeterministicSourcePaths`                                    | Root props        | `/_/` source paths on every machine           |
+|  [26]   | `ProjectReference` `Private` `false` in libraries             | Root targets      | Compile-only references, no copied assembly   |
 |  [27]   | `UseRoslynCompilerCache`                                      | Root props        | Compiler outputs reused by each user's builds |
 
 Facts the files cannot show:
@@ -367,7 +377,7 @@ Projects under `tests/` state their references and the host they run in. Names, 
 - Projects in a folder named `rhino` run in Rhino. `TestHost` or `BenchHost` names another host, and an empty `<TestHost />` none
 - `*.Pure.Tests` projects there read Rhino's assemblies without starting it, as do suites that set `RhinoRuntimeAssetsOnly`
 - `Harness.props` references `Rasm.Testing` for suites and `LanguageExt.Core` for suites and benchmarks. Suites compiling with Roslyn get neither
-- The SDK imports `Harness.props` between the project body and its own targets through `BeforeMicrosoftNETSdkTargets`, so harnesses read what a project states
+- `BeforeMicrosoftNETSdkTargets` loads `Harness.props` after the project body, so harnesses read what a project states before the SDK does
 - `tests/Directory.Build.targets` adds xUnit and the hang dump and crash dump extensions
 - Suites and benchmarks outside a host application start through `dotnet exec`, as a Linux app host's system loader loads a Nix runtime on NixOS alone
 - MSBuild copies `tests/testconfig.json` beside each test assembly as `$(AssemblyName).testconfig.json`, so direct launches match `dotnet test`
@@ -383,10 +393,10 @@ Projects under `tests/` state their references and the host they run in. Names, 
 Register `Fixtures` as an xunit assembly fixture and take resources inside the test body. `TakeAsync` registers result-aware settlement and `OwnAsync` registers async disposal. The test scope settles resources in reverse registration order and attempts every settlement after cancellation or failure. Use `Expect.FailedReason` for an expected reason and `Expect.Close` for a numerical tolerance with its units and norm chosen by the case. Build image expectations from an independent sample function through `PixelSamples` so the implementation under test cannot generate its own oracle.
 
 Rhino host harness:
-- `RhinoHost.targets` runs suites and benchmarks inside Rhino and references the library its sources open sessions with. Projects reference what their own sources name
+- `RhinoHost.targets` runs suites and benchmarks inside Rhino and references the library its sources open sessions with
 - `RhinoInstalled.targets` drives the installed app for a suite with `RhinoInProcess` false (`tests/e2e/rhino/`)
 - `RhinoAssemblies.targets` gives suites Rhino's assemblies without Rhino, on every system
-- `RhinoInstallation.targets` finds Rhino for all three and takes its major and lowest build from `RhinoSdkLine`
+- `RhinoInstallation.targets` finds Rhino for each of them and takes its major and lowest build from `RhinoSdkLine`
 - Installed-app drivers use ordinary solution entries, reference the Rhino SDK packages themselves and name the plug-ins under test in `NxTestPackage`
 - In-process projects build the Windows framework form unless their `SupportedPlatforms` leave Windows out
 - Rhino.Inside boots the target framework form matching this OS, the plain form on macOS and Linux
@@ -419,7 +429,8 @@ Rhino host harness:
 Other hosts and benchmarks:
 - Metal suites and benchmarks set `TestHost` or `BenchHost` to `metal`. Eto suites use `TestHost` `appkit`
 - Eto suite sets `wpf` on Windows, where `WpfHost` runs the Eto WPF application on its own STA thread
-- `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts build a library with its references and no source, so the project graph is the same there
+- `MacOSHost.props` builds a macOS app on the matching SDK host. Other hosts build a library that compiles no source
+- That library references its projects for build order alone, which keeps the project graph the same on every system
 - Hosts other than Rhino commit the lock of the macOS app, and restores on other systems write theirs in `obj`
 - `MacOSTestHost` runs xunit in-process on a worker thread while the main thread pumps the run loop, and fixtures reach AppKit through the main queue
 - `MacOSHost.targets` places the test configuration beside the managed assembly inside the app bundle
@@ -436,15 +447,23 @@ Release projects state `Version` in their project file and are packable or publi
 - Root props supply authors, license, project URL, and repository, and leave every other project unpackable and unpublishable
 - `pack` writes `.artifacts/dotnet/package/<project>/<version>/`, and `build/` and `buildTransitive/` folders pack at their own paths
 - Rhino SDK packages pass their compile assets to consumers of a packed library, and the host supplies their assemblies
-- `Rasm.Metal` packs the ClangSharp targets, resolver, digest script, and `metal.cfg` its build files read
+- Libraries naming AppKit or Metal types pass `Microsoft.macOS.Ref` on, and their packed `.props` file references its assembly
+- `PackConsumerItems` writes that `.props` file from `ConsumerItem` rows, as NuGet imports one `<PackageId>.props`
+- Packed `.targets` files read their own folder and what the consumer's project states, as `RepositoryRoot` and folder props exist here alone
+- NuGet imports packages by dependency, then ID, so a packed file reads properties of an unrelated package in items and targets alone
+- `Rasm.Metal` packs the ClangSharp and consumer item targets, resolver, digest script, and `metal.cfg` its build files read
+- Projects compiling shaders with C headers of their own need `cmake`, `clang++` and the patched `ClangSharpPInvokeGenerator` on `PATH`
 - Packable projects place each `NativeLibrary` file under `runtimes/<rid>/native/` and refuse a runtime identifier foreign to the host
 - `defaultPushSource` selects `nuget.org` in `NuGet.config`. NuGet reads `NUGET_API_KEY` from [Trusted Publishing](Workflows.md#021-publishers)
-- Consumers of patched LanguageExt or daily Rhino packages need the Forge feed in `NUGET_LOCAL_SOURCE` alongside nuget.org
+- Restores outside this workspace need the Forge feed beside nuget.org, as every library depends on the patched `LanguageExt.Core` it holds
+- Rhino packages restore from nuget.org once McNeel publishes a build of the line `RhinoSdkLine` names, and from the Forge feed until then
 - Version actions of `@rasm/nx-dotnet` write `Version` in the project file and move `AnalyzerReleases.Unshipped.md` rows under a release
 
 Rhino plug-ins:
 - Plug-ins build a `.rhp` shell beside `lib/<Name>.dll` and its dependencies, with native assets of each runtime `Rasm.RhinoCommon.targets` lists
 - `icons/mark.svg` becomes the plug-in icon and package icon, and `icons/*.svg` become light and dark command icons
+- `usvg`, `resvg` and `svg_to_ico` paint those SVG files
+- `icons/mark.ico` and `icons/mark.png` stand in for the mark on machines without those programs, and a plug-in without a mark has no icon
 - Plug-ins publish into their output folder, which suites load and Yak packs, and drop every file from outside the publish
 - Bindings load the library beside their assembly or from the component’s runtime assets. `LibraryScope="System"` leaves resolution to the runtime
 - Rhino bindings use `LibraryScope="Process"` because plug-ins register classes and commands in the same host. On macOS the resolver tries the library’s install name before the adjacent file, and each binding checks its headers against the loaded image
@@ -474,14 +493,14 @@ Add a library:
 
 Add a Rhino plug-in:
 1. Create `products/apps/rhino/<Name>/<Name>.csproj` with `Version`, `Description`, and a new `PlugInId`
-2. Add `icons/mark.svg`, then add the project to `Workspace.slnx` and write its lock as for a library
+2. Add `icons/mark.svg` for its icons, then add the project to `Workspace.slnx` and write its lock as for a library
 
 Add a native library:
-1. Name the C library in `InterfaceLibrary`. Graphics packages get its `NativeLibrary` row and metallib, and set `EmbedMetalLibrary` to `false` where the library has none. Other categories state the row
+1. Name the C library in `InterfaceLibrary`. Set `EmbedMetalLibrary` to `false` in a graphics package whose library has no metallib
 2. Add `BindingHeader` rows for headers ClangSharp binds, from `$(NativeSources)`, the `libs/cpp` folder of the same category
 3. Set `LibraryPath` on the set holding functions, and add `BindingRemap` rows for renamed declarations
 4. Add a `NativeLibrary` row with `NxImplicitDependency` for each further library another C++ project holds in its folder
-5. For records clients fill, bind their headers under a separate `MethodClassName` with public `Access` and no `LibraryPath`. Graphics bindings are public unless a row states `Internal`
+5. Give callers a record with typed units and fill the native one from it. State `Access="Public"` on a set callers hand to native code of their own or read in bulk
 6. Run `nx build <project>`, which builds the native project first through `NxImplicitDependency`
 
 Add a dependency:

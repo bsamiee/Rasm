@@ -1,0 +1,12 @@
+public import ImagingLayout
+@unsafe @preconcurrency public import Metal
+public import Rendering
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_foreground {
+    public func plan(of picture: any MTLTexture, matte: any MTLTexture, into cutout: any MTLTexture) -> Pass.Plan {
+        let reading: [imaging_foreground_role: Pass.Plan.Resource?] = [.picture: .texture(picture), .matte: .texture(matte)]
+        return Pass.Plan(imaging_foreground_plan, self, reading: reading, writing: [.cutout: .texture(cutout)], library: .imaging)
+    }
+}

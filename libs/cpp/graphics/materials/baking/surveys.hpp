@@ -14,6 +14,8 @@
 #include <vector>
 
 #include "domain.hpp"
+#include "evaluations.hpp"
+#include "formings.hpp"
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/sky_view.h"
 #include "graphics/materials/weathering/exposure.h"
@@ -36,15 +38,25 @@ struct Exposure_maps {
     id<MTLTexture> _Nullable regions;
     id<MTLTexture> _Nullable heights;
     id<MTLTexture> _Nullable washed;
+    id<MTLTexture> _Nullable soil;
+    id<MTLTexture> _Nullable unworn;
     float finest;
     std::uint32_t lane;
     std::uint32_t windowed;
 };
 
-struct Relief_field_map {
-    material_field_kind kind;
-    float radius;
-    id<MTLTexture> texture;
+struct Relief_field {
+    bool shelters{};
+    float radius{};
+    id<MTLTexture> _Nullable map{};
+
+    auto answers(const Relief_field& other) const -> bool { return shelters == other.shelters && std::is_eq(radius <=> other.radius); }
+};
+
+struct Field_reading {
+    std::uint32_t field;
+    std::size_t survey;
+    std::size_t entry;
 };
 
 struct Relief_forming {
@@ -52,6 +64,9 @@ struct Relief_forming {
     id<MTLTexture> _Nullable relief;
     id<MTLTexture> _Nullable taken;
     id<MTLTexture> _Nullable divided;
+    id<MTLTexture> _Nullable matter;
+    id<MTLTexture> _Nullable bed;
+    id<MTLTexture> _Nullable grains;
 };
 
 // --- [REQUESTS]
@@ -72,56 +87,72 @@ struct Relief_survey {
     std::size_t source;
     bool external{};
     std::optional<material_weathering> exposure{};
-    std::vector<material_field> fields{};
-    std::vector<Relief_field_map> derived{};
+    std::vector<Relief_field> fields{};
+    bool entire{};
     std::optional<Exposure_maps> around{};
     std::optional<Window> covered{};
     Window mapped{};
 
     auto answers(const Relief_survey& other) const -> bool {
         const auto same = [](const auto& held, const auto& wanted) static { return std::ranges::equal(std::as_bytes(std::span{held}), std::as_bytes(std::span{wanted})); };
-        return source == other.source && external == other.external && exposure.has_value() == other.exposure.has_value()
-               && (!exposure || same(std::span{&*exposure, 1UZ}, std::span{&*other.exposure, 1UZ})) && same(fields, other.fields);
+        return source == other.source && external == other.external && entire == other.entire && exposure.has_value() == other.exposure.has_value()
+               && (!exposure || same(std::span{&*exposure, 1UZ}, std::span{&*other.exposure, 1UZ})) && std::ranges::equal(fields, other.fields, &Relief_field::answers);
     }
 
     auto forget() -> void {
         around.reset();
         covered.reset();
-        derived.clear();
+        std::ranges::for_each(fields, [](Relief_field& field) static { field.map = nil; });
     }
 };
 
 struct Stage_surveys {
     std::optional<std::size_t> input{};
     std::optional<std::size_t> output{};
-    std::optional<std::size_t> fields{};
+    std::vector<std::size_t> fields{};
 
-    auto each() const { return std::array{input, output, fields}; }
+    auto each() const -> std::vector<std::size_t> { return std::views::concat(std::array{input, output} | std::views::join, fields) | std::ranges::to<std::vector>(); }
 };
 
 // --- [SURVEYS]
 
+struct Wanted_measures {
+    bool sky{};
+    bool shape{};
+
+    auto operator==(const Wanted_measures&) const -> bool = default;
+};
+
 struct Surveys {
     Recorder& recorder;
     const Environment& environment;
+    Wanted_measures wanted{};
+    float span{};
+    bool exposed{};
     std::vector<Relief_survey> held{};
     std::vector<Stage_surveys> sites{};
+    std::vector<std::vector<Field_reading>> readings{};
     std::map<std::size_t, Relief_forming> forming{};
+    const Surveys* _Nullable storms{};
     bool measured{};
 
-    auto plan(const Program& program) -> void;
+    auto plan(const Program& program, const Evaluations& evaluations, std::span<const Forming_plan> formings) -> void;
 
     auto inherit(std::vector<Relief_survey> earlier, std::size_t unchanged) -> void;
 
+    auto ask(Wanted_measures more) -> void;
+
     auto forget() -> void;
 
-    auto whole(const Relief_survey& survey) const -> bool { return requests_of(survey).whole(); }
+    auto whole(const Relief_survey& survey) const -> bool { return survey.entire || requests_of(survey).whole(); }
+
+    auto pitch() const -> float;
 
     auto window_over(const Relief_survey& survey, const Window& need) const -> Window;
 
     auto covers(const Relief_survey& survey, const Window& need) const -> bool;
 
-    auto needs_of(const Program& program, const Window& window, std::size_t count) const -> std::map<std::size_t, Window>;
+    auto needs_of(const Window& window, std::size_t count) const -> std::map<std::size_t, Window>;
 
     auto bytes_over(const Relief_survey& survey, const Window& over) const -> Held_bytes;
 
@@ -131,20 +162,42 @@ struct Surveys {
 
     auto finish(std::size_t index, const Window& over, const Window& need) -> void;
 
+    auto release(std::size_t index) -> void { forming.erase(index); }
+
     auto at(std::optional<std::size_t> index) const -> std::optional<const Relief_survey&> {
         return index.transform([this](std::size_t place) -> const Relief_survey& { return held[place]; });
     }
 
-private:
-    auto search_of(Relief_sky_view stated) const -> Relief_sky_view;
-    auto search_of(const Relief_requests& requests, const material_field& field) const -> Relief_sky_view;
+    auto behind(std::size_t evaluation) const -> std::optional<const Relief_survey&>;
+
+    auto maps_of(std::size_t evaluation) const -> std::map<std::uint32_t, id<MTLTexture>>;
+
     auto requests_of(const Relief_survey& survey) const -> Relief_requests;
+
+    auto search_of(Relief_sky_view stated) const -> Relief_sky_view;
+
+    auto search_of(const Relief_requests& requests, const Relief_field& field) const -> Relief_sky_view;
+
+    auto crosses(const Relief_survey& survey) const -> bool {
+        const auto requests = requests_of(survey);
+        return requests.whole() || requests.wash || requests.supplied.ground != nullptr;
+    }
+
+    auto measured_before(std::size_t surface) const -> bool {
+        const auto measures = [=, this](std::size_t index) { return sites[index + 1U].input || !sites[index + 1U].fields.empty() || (index + 1U < surface && sites[index + 1U].output); };
+        return (surface > 0U && sites[0].output) || std::ranges::any_of(nodes_[surface], measures);
+    }
+
+private:
+    auto reduce(id<MTLTexture> _Nullable heights, const Relief_domain& over) -> void;
     auto measure_sky(id<MTLTexture> relief, const Relief_sky_view& search, const Window& over, const Window& need) -> id<MTLTexture>;
     auto measure_curvature(id<MTLTexture> relief, float radius, const Window& over, const Window& need) -> id<MTLTexture>;
 
     struct Support;
 
     auto support_of(const Relief_survey& survey) const -> Support;
+
+    std::vector<std::vector<std::size_t>> nodes_{};
 };
 
 }

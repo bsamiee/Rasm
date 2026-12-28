@@ -1,24 +1,26 @@
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : notnull {
-    public Option<ControlForm> Form { get; init; }
+    public Option<ControlKind> Kind { get; init; }
     public Option<Arrangement> Arrangement { get; init; }
     public Option<Seq<T>> Offered { get; init; }
     public Option<Func<T, Key>> Identity { get; init; }
@@ -63,25 +65,25 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                 : None,
         };
         HashSet<Key> selected = toHashSet(Selection.Of(selection).Ordered);
-        View drawn = Value is Chosen<T>.Many { Values: var tokens } && Form == Some(ControlForm.Tokens)
-            ? new Tokens<T>(tokens.Focused(static set => Some(toSeq(set)), static (_, listed) => toHashSet(listed))) {
+        View drawn = Value is Chosen<T>.Many { Values: var tokens } && Kind == Some(ControlKind.Tokens)
+            ? new TokenField<T>(tokens.Focused(static set => Some(toSeq(set)), static (_, listed) => toHashSet(listed))) {
                 Offered = offered.Map(static entry => entry.Item),
                 Face = Describe,
             }
-            : Form.Match(
-                Some: form => form.SwitchPartially(
+            : Kind.Match(
+                Some: kind => kind.SwitchPartially(
                     (Collapsed: (Func<View>)Collapsible, Menu: (Func<View>)Menu, Linear: (Func<PhysicalAxis, View>)Linear,
                         Face: (Func<(Key Key, T Item), int, View>)OptionFace, Choose: choose, Offered: offered, held.Name),
                     @default: static (state, _) => state.Collapsed(),
                     menu: static state => state.Menu(),
                     radio: static state => state.Linear(PhysicalAxis.Vertical),
-                    ring: static state => state.Choose.Drawn(member => new Plotted(PlotPlane.Polar.Unit, state.Offered.Map((entry, index) =>
+                    radial: static state => state.Choose.Drawn(member => new Plotted(PlotPlane.Polar.Unit, state.Offered.Map((entry, index) =>
                         new Pinned(new Vector2((float)index / state.Offered.Count, 1f), member(state.Face(entry, index), entry.Key)))) {
                         BoxSizing = BoxSizing.Content with { Aspect = PlotPlane.Polar.Unit.Aspect },
                         Spoken = Accessible.Derived with { Label = state.Name },
                     })),
                 None: () => Arrangement.Match(Some: Arranged, None: Collapsible));
-        return Reading.Marked(drawn, held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
+        return Readout.Marked(drawn, held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } };
 
         Option<Key> KeyOf(T value) => identify.Map(id => id(value).Under(held.Key)).Filter(valued.ContainsKey) || keyed.Find(value);
         Item<T> Describe(T item) => Face(item).In(context.Format.Culture);
@@ -113,11 +115,11 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
 
         View Arranged(Arrangement arrangement)
             => arrangement switch {
-                Interfaces.Arrangement.Form => Collapsible(),
-                Interfaces.Arrangement.Line => Linear(PhysicalAxis.Horizontal),
-                Interfaces.Arrangement.Tabs or Interfaces.Arrangement.Icons or Interfaces.Arrangement.List or Interfaces.Arrangement.Outline
-                    or Interfaces.Arrangement.Table or Interfaces.Arrangement.Frames or Interfaces.Arrangement.Gallery or Interfaces.Arrangement.Sheets
-                    or Interfaces.Arrangement.Sentence => Listed(arrangement, Find),
+                Forms.Arrangement.Form => Collapsible(),
+                Forms.Arrangement.Line => Linear(PhysicalAxis.Horizontal),
+                Forms.Arrangement.Tabs or Forms.Arrangement.Icons or Forms.Arrangement.List or Forms.Arrangement.Outline
+                    or Forms.Arrangement.Table or Forms.Arrangement.Frames or Forms.Arrangement.Gallery or Forms.Arrangement.Sheets
+                    or Forms.Arrangement.Sentence => Listed(arrangement, Find),
             };
 
         Fitted Collapsible() => new(Linear(PhysicalAxis.Horizontal), Menu()) { Along = PhysicalAxis.Horizontal };
@@ -140,7 +142,7 @@ public sealed record ChoiceField<T>(Chosen<T> Value) : View.Component where T : 
                 Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = held.Name, Help = held.Help, Value = summary.Map<AccessValue>(static text => new AccessValue.Text(text)) },
             };
             return !held.Settable ? trigger : new Opening(trigger, new Lazy<View>(() => Query.Map<View>(query => new Fitted(Listed(new Arrangement.List(), Find),
-                new Flex(PhysicalAxis.Vertical, new TextField(query) { Form = ControlForm.Search, Clears = true },
+                new Flex(PhysicalAxis.Vertical, new TextField(query) { Kind = ControlKind.Search, Clears = true },
                     Listed(new Arrangement.List(), query.Value.Map(Search.Of).Filter(static search => !search.Terms.IsEmpty).IfNone(Find))) { Gap = Gap.Row }) { Along = PhysicalAxis.Vertical })
                 .IfNone(() => Listed(new Arrangement.List(), Find)))) { Trigger = new Trigger.Press() };
         }

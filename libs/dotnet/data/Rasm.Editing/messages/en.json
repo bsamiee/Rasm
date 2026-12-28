@@ -1,0 +1,11 @@
+{
+    "Extent.Between": "{low} to {high}",
+    "Extent.Above": "{low} or more",
+    "Extent.Below": "{high} or less",
+    "Value.Yes": "yes",
+    "Value.No": "no",
+    "Difference.Changed": "\u2068{name}\u2069 from \u2068{from}\u2069 to \u2068{to}\u2069",
+    "Difference.Added": "\u2068{name}\u2069 added",
+    "Difference.Removed": "\u2068{name}\u2069 removed",
+    "Difference.Varied": "\u2068{name}\u2069 changed"
+}

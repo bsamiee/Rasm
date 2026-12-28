@@ -1,14 +1,16 @@
 using System.Globalization;
 using Darkroom.Grading;
 using Darkroom.Looks;
+using Darkroom.Pictures;
 using Darkroom.Styles;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing;
+using Rasm.RhinoCommon.UI.Styling;
 
 namespace Darkroom.Filmstrips;
 
@@ -50,7 +52,13 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
 
     internal int PageOf(Workspace workspace) => ComparisonPage.Clamped(Page, PageCount(workspace));
 
-    internal TestStrip AtLook(Workspace workspace, Option<Guid> look)
+    internal static IO<Unit> Open(Workspace workspace, StripSource source, Option<Guid> look = default)
+        => Workspace.Write(workspace.Document, view => {
+            Workspace live = workspace with { View = view };
+            return (live.Walled ? live.ShutWall() : live).Tooled(Some<PictureTool>(new PictureTool.Strip(new TestStrip(source).AtLook(live, look)))).View;
+        });
+
+    private TestStrip AtLook(Workspace workspace, Option<Guid> look)
         => this with {
             Page = look.Bind(id => workspace.Looks.Stacks.Map((saved, index) => (saved.Id, Index: index))
             .Find(item => item.Id == id).Map(static item => item.Index / ComparisonPage.Length)).IfNone(0)
@@ -70,7 +78,7 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
             StripSource.Family family => new TestBand(new Key.Named(nameof(EffectChain)), Wording.Write(format.Culture, "Strip.AsItIs"), Current: true, Some(workspace.Stack), static _ => unitIO)
                 .Cons(EffectGallery.Available(workspace.Stack).Filter(kind => kind.Family == family.Kind).Map(kind =>
                     EffectGallery.Tried(workspace.Stack, kind).ToOption().Map(trial =>
-                        new TestBand(PanelInterface.KeyOf(kind.Id), kind.Name, Current: false, Some(trial.Stack), state => state.Apply(trial.Edit)))).Somes()),
+                        new TestBand(new Key.Named(kind.Key), kind.Name, Current: false, Some(trial.Stack), state => state.Apply(trial.Edit)))).Somes()),
             StripSource.Strengths strengths => workspace.Stack.Find(strengths.Effect)
                 .Bind(effect => Strength(effect, strengths.Setting).Bind(property => Around(workspace.Stack, effect, property, format)))
                 .IfNone([]),

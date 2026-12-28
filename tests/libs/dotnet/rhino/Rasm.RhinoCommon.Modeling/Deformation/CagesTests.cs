@@ -18,7 +18,7 @@ public sealed class CagesTests {
         => ModelGrid.Fraction.Select(ModelGrid.Fraction, ModelGrid.Fraction).SampleAsync(static async (u, v, w) => {
             Plane axes = new(new Point3d(4, -3, 7), Vector3d.ZAxis, Vector3d.XAxis);
             Box box = new(axes, new Interval(-2, 6), new Interval(3, 7), new Interval(-5, 5));
-            BezierVolume net = BezierVolume.Validated(2, 1, 1, toSeq(
+            ControlNet net = ControlNet.Bezier([2, 1, 1], toSeq(
                 from t in Enumerable.Range(0, 2)
                 from s in Enumerable.Range(0, 2)
                 from r in Enumerable.Range(0, 3)

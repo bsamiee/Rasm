@@ -37,7 +37,7 @@ public sealed class DocumentUnitsTests {
                 (Point3d changed, LengthUnit system, Point3d restored, LengthUnit previous) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                     from prepared in when(doc.ModelUnits != start, Calls.Accepted(() => doc.AdjustLengthUnits(modelUnits: true, start, scale: false))).As()
                     let id = doc.Objects.AddPoint(point)
-                    from committed in Commits.Commit(doc, "Change model units", settings.Write(doc, scale: scale), new Redraw.Silent())
+                    from committed in Commits.Record(doc, "Change model units", settings.Write(doc, scale: scale), new Redraw.Silent())
                     let position = Assert.IsType<Point>(doc.Objects.FindGeometry(id)).Location
                     let units = doc.ModelUnits
                     from undone in Calls.Accepted(doc.Undo)
@@ -59,7 +59,7 @@ public sealed class DocumentUnitsTests {
                 let tolerances = Tolerances.Validated(0.125, 0.025, Math.PI / 90).ThrowIfFail()
                 let precision = page.PageDistanceDisplayPrecision is 5 ? 4 : 5
                 let settings = DocumentUnits.Validated(LengthUnit.Inches, tolerances, DistanceDisplayMode.Fractional, precision).ThrowIfFail()
-                from committed in Commits.Commit(doc, "Change paper units", settings.Write(doc, Space.Page), new Redraw.Silent())
+                from committed in Commits.Record(doc, "Change paper units", settings.Write(doc, Space.Page), new Redraw.Silent())
                 from changed in IO.lift(() => {
                     Assert.Equal((LengthUnit.Inches, tolerances.Absolute, tolerances.Relative, tolerances.Angle, DistanceDisplayMode.Fractional, precision),
                         (doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance,

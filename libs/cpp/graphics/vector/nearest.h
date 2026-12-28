@@ -3,10 +3,12 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/vectors.h"
 #include "paths.h"
 
 #ifndef __METAL_VERSION__
 #include <stddef.h>
+#include <stdint.h>
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -19,6 +21,13 @@ typedef struct vector_nearest_request {
     uint32_t hit_count MEANING("Rows written for each point, from the topmost shape down. source holds the shape, field_none past the last");
 } vector_nearest_request;
 
+typedef struct vector_distance_atlas {
+    simd_uint2 tile MEANING("Texels of one tile, which holds one outline with y up");
+    uint32_t columns;
+    float reach MEANING("Texels from an edge at which distance ends");
+} vector_distance_atlas;
+
+static_assert(sizeof(vector_distance_atlas) == 16U && alignof(vector_distance_atlas) == 8U);
 static_assert(sizeof(vector_nearest_request) == 40U && alignof(vector_nearest_request) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

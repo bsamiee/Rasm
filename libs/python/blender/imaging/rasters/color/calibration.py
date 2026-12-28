@@ -4,18 +4,18 @@ import functools
 import math
 from typing import Final, Self
 
-from colour.characterisation import matrix_augmented_Cheung2004
 from expression import Error, NOTHING, Ok, Option
 from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.rasters.errors import RasterReason
 import scipy.linalg
 
 from rasm.rasters.color.colorimetry import Rgb, xyz_to_oklab
+from rasm.rasters.color.colour_science import colour
 from rasm.rasters.color.processors import basis, called, matrix, space_processor, Stops, WorkingSpace
+from rasm.rasters.errors import RasterReason
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.structs import ArrayRecord
 
@@ -71,7 +71,7 @@ class PolynomialCalibration(ArrayRecord, frozen=True, kw_only=True, eq=False):
         """Fit the requested Cheung expansion when the measured patches span its basis."""
         source, target = numpy.unstack(numpy.array(samples, dtype=numpy.float64).reshape(-1, 2, 3), axis=1)
         try:
-            design = matrix_augmented_Cheung2004(source, terms=terms)
+            design = colour.characterisation.matrix_augmented_Cheung2004(source, terms=terms)
         except ValueError as error:
             return Error(Fault.of(Reason.INVALID, cls, error, member="terms"))
         if design.shape[0] < terms:
@@ -90,7 +90,7 @@ class PolynomialCalibration(ArrayRecord, frozen=True, kw_only=True, eq=False):
 
     def predict(self, values: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Evaluates the fitted Cheung polynomial on `(..., 3)` RGB rows."""
-        return numpy.asarray(matrix_augmented_Cheung2004(values, terms=self.terms) @ self.coefficients.T, dtype=numpy.float64)
+        return numpy.asarray(colour.characterisation.matrix_augmented_Cheung2004(values, terms=self.terms) @ self.coefficients.T, dtype=numpy.float64)
 
     def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[CalibrationReport]:
         """Evaluates per-patch Oklab residuals of this fit against `(measured, reference)` pairs in `working`."""

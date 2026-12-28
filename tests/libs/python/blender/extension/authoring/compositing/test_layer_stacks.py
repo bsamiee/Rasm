@@ -7,23 +7,24 @@ import bpy
 from expression import NOTHING, Ok, Some
 import pytest
 
-from rasm.blender_host.plugin import Registered
+from rasm.blender_host.addons import Registered
 from rasm.compositing.effects.camera_inputs import FRAME_METERS
-from rasm.compositing.effects.entries import Enabled, Toward
-from rasm.compositing.effects.holds import Holds
+from rasm.compositing.effects.entries import Toward
 from rasm.compositing.effects.inputs import captured, entered, valued
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.order import Phase
-from rasm.compositing.effects.recipes import applied, recorded, Valued
+from rasm.compositing.effects.presets import applied, recorded, Valued
 from rasm.compositing.effects.records import Entry, PassThrough
 from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.effects.scene_settings import Holds
 from rasm.compositing.stacks.layers import Adjustment, Edit, LayerStack, RenderPass, StackLayer, StackTarget
 from rasm.compositing.stacks.registration import LayerStacks
 from rasm.datablocks.rna.units import parse_length
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.nodes.interfaces.ports import Fixed
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.sockets import Fixed
 from rasm.records.faults import Reason
+from rasm.render.compositor_effects import Enabled
 from rasm.testing.outcomes import refused, settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -53,7 +54,7 @@ def _offered_bundle() -> tuple[SceneEffects, CompositorEffect, CompositorEffect,
     first = CompositorEffect(_FirstEffect, pointwise=True)
     rival_a = CompositorEffect(_RivalA, pointwise=True)
     rival_b = CompositorEffect(_RivalB, pointwise=True)
-    tail = CompositorEffect(_TailEffect, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "use_compositing"): True, ("render", "film_transparent"): True})))
+    tail = CompositorEffect(_TailEffect, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {"render.use_compositing": True, "render.film_transparent": True})))
     offered = SceneEffects(phases=(Phase(key="first", members=(first,)), Phase(key="rivals", members=((rival_a, rival_b),)), Phase(key="last", members=(tail,))))
     return offered, first, rival_a, rival_b, tail
 
@@ -198,7 +199,7 @@ def test_recipes_apply_sparse_changes_with_entry_and_enable_locks(registered: Re
     recipe = {e2.name: Valued(updated, enables=frozenset()), e1.name: Valued(Entry(_FirstEffect()), enables=frozenset(Enabled))}
 
     scene.compositor_effects.active = e1
-    settled(applied(offered, active, scene, recipe, locks={e1.name: frozenset({()}), e2.name: frozenset({Enabled.PREVIEW.descriptor.path})}))
+    settled(applied(offered, active, scene, recipe, locks={e1.name: frozenset({""}), e2.name: frozenset({Enabled.PREVIEW.descriptor.path})}))
 
     result = settled(recorded(offered, active, scene))
     assert list(result) == [e1.name, e2.name]

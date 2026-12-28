@@ -16,10 +16,18 @@ auto bench::register_benchmarks() -> void {
             std::array{
                 imaging::register_optics,
                 imaging::register_camera,
+                imaging::register_film,
+                imaging::register_focus,
+                imaging::register_video,
+                imaging::register_warping,
+                imaging::register_painting,
                 imaging::register_procedural,
+                imaging::register_filters,
                 imaging::register_finish,
                 imaging::register_analysis,
                 imaging::register_color,
+                imaging::register_masks,
+                imaging::register_print,
                 imaging::register_present
             },
             [&](auto register_suite) { register_suite(context); });

@@ -1,8 +1,9 @@
 using System.Runtime.InteropServices;
 using Metal;
-using Rasm.Imaging.Effects.Atmosphere;
+using Rasm.Imaging;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Skies;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Pipelines;
@@ -23,8 +24,8 @@ internal static class Atmospheres {
             radiance: static air => (Table(air, AirTableKind.Depths), Table(air, AirTableKind.Scattering))
                 .Apply(Work (depths, scattered) => new Work.Kernel(Parameters.Of(air).Called("clear_sky_scattering", air.samples), [depths, scattered])).As());
 
-    private static Fin<PixelPass> Table(shader_sky_air air, AirTableKind kind)
-        => PixelExtent.Validated(kind.Width, kind.Height).Map(PixelPass (size) => new PixelPass.Generated(size, new ProceduralField.AirTable(kind == AirTableKind.Radiance ? air : new() { medium = air.medium }, kind)));
+    private static Fin<Picture> Table(shader_sky_air air, AirTableKind kind)
+        => PixelExtent.Validated(kind.Width, kind.Height).Map(Picture (size) => new Picture.Generated(size, new ProceduralField.AirTable(kind == AirTableKind.Radiance ? air : new() { medium = air.medium }, kind)));
 
     // --- [PICTURES]
 
@@ -33,7 +34,7 @@ internal static class Atmospheres {
             float sine = float.Sin(sky.Air.solar_radius);
             float area = float.Pi * sine * sine * (1f - sky.Limb / 3f);
             KernelDispatch drawn = KernelPrograms.Kernel(new shader_clear_sky {
-                camera = sky.Camera.Parameters(), sun = sky.Air.sun, solar_radiance = sky.Air.irradiance / area, exposure = 1f, encoding = metal_display_encoding.linear_srgb,
+                camera = sky.Camera.Parameters(), sun = sky.Air.sun, solar_radiance = sky.Air.irradiance / area, exposure = 1f,
                 solar_radius = sky.Air.solar_radius, limb_darkening = sky.Limb, observer_radius = sky.Air.medium.planet_radius + sky.Air.altitude, output_limit = float.MaxValue,
             }, 8L) with { Companion = Bytes(sky.Air.medium) };
             return Work.Draw((radiance, depths, Drawn: drawn.Parameters, drawn.Companion), new TensorImage(extent), static (scope, state, destination) =>
@@ -83,5 +84,5 @@ internal static class Atmospheres {
 
     private static ReadOnlyMemory<byte> Bytes<T>(T record) where T : unmanaged => MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in record)).ToArray();
 
-    private static ReadOnlyMemory<float> Words(metal_depth_view view) => MemoryMarshal.Cast<metal_depth_view, float>(new ReadOnlySpan<metal_depth_view>(in view)).ToArray();
+    private static ReadOnlyMemory<float> Words(shading_camera_view view) => MemoryMarshal.Cast<shading_camera_view, float>(new ReadOnlySpan<shading_camera_view>(in view)).ToArray();
 }

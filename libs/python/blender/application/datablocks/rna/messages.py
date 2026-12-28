@@ -37,7 +37,7 @@ def _sent(key: MessageKey, send: partial[None], /) -> None:
         case bpy.types.bpy_prop():
             send(key=key)
         case Descriptor(root=root, owner=path, prop=prop):
-            owner = definition_at(rna_definition(root), path).to_optional()
+            owner = definition_at(root, path).to_optional()
             if owner is None:
                 raise LookupError(key.member)
             send(key=(held(owner), prop.identifier))

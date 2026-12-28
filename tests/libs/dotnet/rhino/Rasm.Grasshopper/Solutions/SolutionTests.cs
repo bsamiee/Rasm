@@ -87,15 +87,15 @@ public sealed class DocumentsTests {
                 let left = new Relay()
                 let right = new Relay()
                 let result = new Relay()
-                from placed in DocumentEdit.Apply(graph.Document, ("Build", "Balance"),
-                    new DocumentEdit.Place(new ObjectSource.Instance(right), new PointF(0, 140)),
-                    new DocumentEdit.Place(new ObjectSource.Instance(left), PointF.Empty),
-                    new DocumentEdit.Place(new ObjectSource.Instance(result), new PointF(400, 70)),
-                    new DocumentEdit.Assign(left, totals),
-                    new DocumentEdit.Assign(right, costs),
-                    new DocumentEdit.Wire(new WireEdit.Connect(right, graph.Component.Parameters.Input(1))),
-                    new DocumentEdit.Wire(new WireEdit.Connect(left, graph.Component.Parameters.Input(0))),
-                    new DocumentEdit.Wire(new WireEdit.Connect(graph.Component.Parameters.Output(0), result)))
+                from placed in graph.Document.Edit(("Build", "Balance"),
+                    DocumentEdit.Place(right, new PointF(0, 140)),
+                    DocumentEdit.Place(left, PointF.Empty),
+                    DocumentEdit.Place(result, new PointF(400, 70)),
+                    DocumentEdit.SetData(left, totals),
+                    DocumentEdit.SetData(right, costs),
+                    DocumentEdit.Connect(right, graph.Component.Parameters.Input(1)),
+                    DocumentEdit.Connect(left, graph.Component.Parameters.Input(0)),
+                    DocumentEdit.Connect(graph.Component.Parameters.Output(0), result))
                 from solved in DocumentSolutions.Solve(graph.Document, SolutionMode.Headless)
                 from evaluated in DocumentSolutions.Evaluate(native.Document, Map<string, ITree>((cost.UserName, costs), (gross.UserName, totals)))
                 select (result.State.Data.Tree().AllItems.Cast<double>().ToArray(),
@@ -118,11 +118,11 @@ public sealed class DocumentsTests {
         string first, string second, string left, string right, string input, RhinoReason reason, string offending) {
         Fin<SolutionReport> result = await RhinoHost.RunSafeAsync((
             from document in GrasshopperHost.Inert
-            from placed in DocumentEdit.Apply(document, ("Place", "Ports"),
-                new DocumentEdit.Place(new ObjectSource.Instance(new Listen { UserName = first, ClusterInput = true }), PointF.Empty),
-                new DocumentEdit.Place(new ObjectSource.Instance(new Listen { UserName = second, ClusterInput = true }), new PointF(0, 100)),
-                new DocumentEdit.Place(new ObjectSource.Instance(new Shout { UserName = left, ClusterOutput = true }), new PointF(300, 0)),
-                new DocumentEdit.Place(new ObjectSource.Instance(new Shout { UserName = right, ClusterOutput = true }), new PointF(300, 100)))
+            from placed in document.Edit(("Place", "Ports"),
+                DocumentEdit.Place(new Listen { UserName = first, ClusterInput = true }, PointF.Empty),
+                DocumentEdit.Place(new Listen { UserName = second, ClusterInput = true }, new PointF(0, 100)),
+                DocumentEdit.Place(new Shout { UserName = left, ClusterOutput = true }, new PointF(300, 0)),
+                DocumentEdit.Place(new Shout { UserName = right, ClusterOutput = true }, new PointF(300, 100)))
             from evaluated in DocumentSolutions.Evaluate(document, Map<string, ITree>((input, Garden.TreeFromList([1d]))))
             select evaluated.Report).Bracket());
         Assert.Equal(offending, Expect.FailedReason(result, reason).Subject);
@@ -136,7 +136,7 @@ public sealed class DocumentsTests {
             from stored in IO.lift(() => graph.Document.Store(archive, FileContents.Objects))
             let bytes = GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null)
             from broken in use(() => new MemoryStream(bytes, 0, bytes.Length / 2, writable: false))
-            from reopened in new GrasshopperSource.Content(broken).Open(new Opening())
+            from reopened in Document.Open(broken)
             select reopened).Bracket());
         _ = Expect.FailedReason(failed, RhinoReason.Unreadable);
     }
@@ -147,19 +147,19 @@ public sealed class DocumentsTests {
         (double[] before, double[] after, double[] undo, double[] redo) = await RhinoHost.RunAsync((
             from graph in Definition.With<Subtraction>(Garden.TreeFromList([5d, 9.5]), Garden.TreeFromList([2d, 0.25]))
             let downstream = Definition.Create<Subtraction, Component>()
-            from wired in DocumentEdit.Apply(graph.Document, ("Add", "Stage"),
-                new DocumentEdit.Place(new ObjectSource.Instance(downstream), new PointF(300, 0)),
-                new DocumentEdit.Assign(downstream.Parameters.Input(1), Garden.TreeFromList([1d, 8.25])),
-                new DocumentEdit.Wire(new WireEdit.Connect(graph.Component.Parameters.Output(0), downstream.Parameters.Input(0))))
+            from wired in graph.Document.Edit(("Add", "Stage"),
+                DocumentEdit.Place(downstream, new PointF(300, 0)),
+                DocumentEdit.SetData(downstream.Parameters.Input(1), Garden.TreeFromList([1d, 8.25])),
+                DocumentEdit.Connect(graph.Component.Parameters.Output(0), downstream.Parameters.Input(0)))
             from stream in use(static () => new MemoryStream())
-            from stored in new GrasshopperTarget.Content(stream).Write(graph.Document, FileContents.Objects)
+            from stored in graph.Document.Write(stream, FileContents.Objects)
             from read in use(() => new Document(GrasshopperIO.IO.ReadNodeFromByteArray(stream.ToArray(), pathHint: null)), static held => IO.lift(held.Close))
             let upstream = Assert.IsType<Component>(read.Objects.Find(graph.Component.InstanceId), exactMatch: false)
             let output = Assert.IsType<Component>(read.Objects.Find(downstream.InstanceId), exactMatch: false)
             from solved in DocumentSolutions.Solve(read, SolutionMode.Headless)
             let original = Definition.Output<double>(output).AllItems.ToArray()
-            from edited in DocumentEdit.Apply(read, ("Change", "Minuend"),
-                new DocumentEdit.Assign(upstream.Parameters.Input(0), Garden.TreeFromList([7d, 13.5])))
+            from edited in read.Edit(("Change", "Minuend"),
+                DocumentEdit.SetData(upstream.Parameters.Input(0), Garden.TreeFromList([7d, 13.5])))
             from solvedAgain in DocumentSolutions.Solve(read, SolutionMode.Headless)
             let changed = Definition.Output<double>(output).AllItems.ToArray()
             from undone in IO.lift(read.Undo.Undo).OnMainThread
@@ -210,9 +210,9 @@ public sealed class DocumentsTests {
             from owner in GrasshopperHost.Inert
             from other in GrasshopperHost.Inert
             let relay = new Relay()
-            from placed in DocumentEdit.Apply(owner, ("Place", nameof(Relay)), new DocumentEdit.Place(new ObjectSource.Instance(relay), PointF.Empty))
-            from failed in DocumentEdit.Apply(other, ("Transfer", nameof(Relay)),
-                new DocumentEdit.Place(new ObjectSource.Instance(relay), PointF.Empty)).Try().Run().As()
+            from placed in owner.Edit(("Place", nameof(Relay)), DocumentEdit.Place(relay, PointF.Empty))
+            from failed in other.Edit(("Transfer", nameof(Relay)),
+                DocumentEdit.Place(relay, PointF.Empty)).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.Equal(relay.InstanceId, Expect.FailedReason(failed, RhinoReason.Declined).Subject);
                 Assert.Same(relay, owner.Objects.Find(relay.InstanceId));
@@ -245,7 +245,7 @@ public sealed class DocumentsTests {
         static async Task<double> EvaluateAsync(Document document, double value) {
             (Map<string, ITree> outputs, SolutionReport report) = await RhinoHost.RunAsync(
                 DocumentSolutions.Evaluate(document, Map<string, ITree>((nameof(Listen), Garden.TreeFromList([value])))));
-            _ = report.Valid.ThrowIfFail();
+            _ = report.Valid().ThrowIfFail();
             return Assert.IsType<double>(Assert.Single(outputs[nameof(Shout)].AllItems));
         }
     }

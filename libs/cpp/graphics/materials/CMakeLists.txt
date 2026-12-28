@@ -1,41 +1,74 @@
-project(rasm-materials VERSION 0.1.0 DESCRIPTION "Form procedural materials from stages, then bake them to textures or sample them at points on the GPU, through a C23 interface" LANGUAGES C OBJCXX)
+project(rasm-materials VERSION 0.1.0 DESCRIPTION "Form procedural materials from stages, then bake them to textures or sample them at points, on the GPU or the processor, through a C23 interface")
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
-include(metallib)
-include(GNUInstallDirs)
+find_package(cavalier-contours CONFIG REQUIRED GLOBAL)
+find_package(glaze CONFIG REQUIRED GLOBAL)
+find_package(magic_enum CONFIG REQUIRED GLOBAL)
+find_package(utf8proc CONFIG REQUIRED GLOBAL)
 include(listing.cmake)
 
 # --- [PATHS] ----------------------------------------------------------------------------
 
-file(GLOB implementations CONFIGURE_DEPENDS "*.mm" "baking/*.mm")
+file(GLOB_RECURSE portable CONFIGURE_DEPENDS "*.cpp")
+list(FILTER portable EXCLUDE REGEX "/processor/")
+file(GLOB_RECURSE metal_host CONFIGURE_DEPENDS "*.mm")
+set(shared_host ${metal_host})
+list(FILTER shared_host EXCLUDE REGEX "/(lighting|opening|recording|scene|shapes)\\.mm$")
 get_target_property(relief rasm-imaging SOURCE_SET_kernels)
 list(FILTER relief INCLUDE REGEX "/relief/(erosion|heights|outlines|regions|sky_view|transport)\\.metal$")
+get_target_property(preparation rasm-shading SOURCE_SET_kernels)
+list(FILTER preparation INCLUDE REGEX "/fields/preparation\\.metal$")
+get_target_property(ordering rasm-scheduling-abi SOURCE_SET_kernels)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} SHARED ${implementations})
-target_interface(${PROJECT_NAME})
-target_sources(${PROJECT_NAME} INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents})
-target_link_libraries(${PROJECT_NAME} PUBLIC rasm-imaging rasm-scheduling-abi rasm-shading rasm-vector PRIVATE rasm-outcomes rasm-reconstruction rasm-scheduling)
-target_exports(${PROJECT_NAME} material_)
-target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
+set(libraries ${PROJECT_NAME}-processor)
+if(TARGET rasm-scheduling)
+    list(APPEND libraries ${PROJECT_NAME})
+endif()
+foreach(library IN LISTS libraries)
+    add_library(${library} SHARED ${portable})
+    target_interface(${library})
+    target_exports(${library} material_)
+    target_sources(${library} INTERFACE FILE_SET documents TYPE SOURCES BASE_DIRS ../.. FILES ${listing_documents} listing.jq)
+    target_link_libraries(
+        ${library}
+        PUBLIC rasm-imaging rasm-meshes rasm-scheduling-abi rasm-shading rasm-vector rasm-viewport
+        PRIVATE cavalier-contours::cavalier-contours glaze::glaze magic_enum::magic_enum rasm-outcomes utf8proc::utf8proc
+    )
+    install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${library}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
+endforeach()
+get_target_property(kernels ${PROJECT_NAME}-processor SOURCE_SET_kernels)
 
-# --- [SHADERS]
+# --- [PROCESSOR]
 
-get_target_property(kernels ${PROJECT_NAME} SOURCE_SET_kernels)
-material_stages(stages ${kernels})
-target_metallib(
-    ${PROJECT_NAME}
-    LISTING material_listing
-    INTERFACE materials.h preview.h ${stages}
-    SOURCES ${kernels} ${relief}
-    INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging
-    OPTIONS -mllvm -inline-threshold=1000000
-)
+set(lowered ${kernels} ${ordering} ${relief} ${preparation})
+list(FILTER lowered EXCLUDE REGEX "/(environment|geometry|lighting)\\.metal$")
+target_sources(${PROJECT_NAME}-processor PRIVATE processor/opening.cpp processor/refusals.cpp)
+target_metal_host_sources(${PROJECT_NAME}-processor ${shared_host})
+target_metal_sources(${PROJECT_NAME}-processor SOURCES ${lowered} INCLUDES "${CMAKE_SOURCE_DIR}/libs/cpp")
+target_link_libraries(${PROJECT_NAME}-processor PRIVATE rasm-emulation-scheduling)
+interface_digest(${PROJECT_NAME}-processor)
+set(listing "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}-processor.json")
+material_listing("${listing}" "${interface_digest}" "${interface_digest}")
+set_source_files_properties(processor/opening.cpp PROPERTIES OBJECT_DEPENDS "${listing}" COMPILE_OPTIONS "--embed-dir=${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+set_source_files_properties(processor/refusals.cpp PROPERTIES SKIP_LINTING ON COMPILE_OPTIONS "-Wno-unused-parameter")
 
-# --- [INSTALL] --------------------------------------------------------------------------
+# --- [METAL]
 
-install(FILES "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${PROJECT_NAME}.json" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
-install(PROGRAMS "${listing_script}" DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
-install(FILES "${listing_template}" ${listing_filters} DESTINATION "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}")
+if(TARGET rasm-scheduling)
+    include(metallib)
+    target_sources(${PROJECT_NAME} PRIVATE ${metal_host})
+    target_link_libraries(${PROJECT_NAME} PRIVATE rasm-reconstruction-frames rasm-scheduling)
+    target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal)
+    material_stages(stages ${kernels})
+    target_metallib(
+        ${PROJECT_NAME}
+        LISTING material_listing
+        INTERFACE interface.h ${stages}
+        SOURCES ${kernels} ${ordering} ${relief} ${preparation}
+        INCLUDE_TARGETS ${PROJECT_NAME} rasm-imaging rasm-viewport
+        OPTIONS -mllvm -inline-threshold=1000000
+    )
+endif()

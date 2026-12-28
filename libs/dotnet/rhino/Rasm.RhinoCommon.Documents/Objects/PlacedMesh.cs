@@ -1,0 +1,78 @@
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Traversals;
+using Rhino.DocObjects;
+
+namespace Rasm.RhinoCommon.Documents.Objects;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed record PlacedMesh(BoundedObject Body, Mesh Mesh, Seq<Option<ComponentIndex>> Faces) {
+    private sealed record Part(Mesh Mesh, Func<int, Option<ComponentIndex>> Name);
+
+    public IO<Mesh> InWorld {
+        get {
+            Transform placement = Body.Object.Placement;
+            return Scopes.Transfer(Mesh.DuplicateMesh, placed =>
+                from moved in unless(placement.IsIdentity, Calls.Accepted(() => placed.Transform(placement))).As()
+                from turned in when(placement.Determinant < 0d, Turned(placed)).As()
+                select placed);
+        }
+    }
+
+    public static IO<Seq<PlacedMesh>> Of(Conditions conditions, Seq<BoundedObject> bodies)
+        => toSeq(bodies.Map(static body => body.Object.Object).DistinctBy(static item => item.RuntimeSerialNumber))
+            .MapM(item => Scopes.Acquired(Parts(item).Bind(parts => Closed(conditions.Tolerances, parts)).Bracket(), static made => IO.lift(made.Mesh.Dispose))
+                .Map(made => (item.RuntimeSerialNumber, made)))
+            .Map(static rows => toHashMap(rows))
+            .Map(meshes => bodies.Choose(body => meshes.Find(body.Object.Object.RuntimeSerialNumber).Filter(static made => made.Mesh.Faces.Count > 0)
+                .Map(made => new PlacedMesh(body, made.Mesh, made.Faces))).Strict());
+
+    // --- [PARTS]
+
+    private static IO<Seq<Part>> Parts(RhinoObject item)
+        => IO.lift(() => Rendered(item)).Bind(static parts => parts.MapM(static part => Scopes.Acquired(Calls.Copied(part.Mesh)).Map(copy => part with { Mesh = copy }))).OnMainThread
+            .Bind(parts => parts.IsEmpty ? Tessellated(item) : IO.pure(parts));
+
+    private static Seq<Part> Rendered(RhinoObject item)
+        => item.Geometry switch {
+            Brep brep => toSeq(brep.Faces).Choose(static face => Optional(face.GetMesh(MeshType.Render)).Map(mesh => Whole(mesh, face.ComponentIndex()))).Strict(),
+            { ObjectType: ObjectType.Mesh } => Conversions.Rows(item.GetMeshes(MeshType.Render)).Map(static mesh => new Part(mesh, static face => new ComponentIndex(ComponentIndexType.MeshFace, face))).Strict(),
+            _ => Conversions.Rows(item.GetMeshes(MeshType.Render)).Map(static mesh => Whole(mesh, None)).Strict(),
+        };
+
+    private static IO<Seq<Part>> Tessellated(RhinoObject item)
+        => from source in (from geometry in Scopes.Acquired(Calls.Copied(item.Geometry))
+                           from meshing in use(() => item.GetRenderMeshParameters())
+                           select (Geometry: geometry, Meshing: meshing)).OnMainThread
+           from meshes in Scopes.Acquired(IO.lift(() => MeshRequest.Tessellate(source.Geometry, MeshType.Render, Some(source.Meshing)).Map(static made => toSeq(made))))
+           select meshes.Map((mesh, index) => Whole(mesh, source.Geometry is Brep brep && brep.Faces.Count == meshes.Count ? Some(brep.Faces[index].ComponentIndex()) : None)).Strict();
+
+    private static Part Whole(Mesh mesh, Option<ComponentIndex> component) => new(mesh, _ => component);
+
+    // --- [SEAMS]
+
+    private static IO<(Mesh Mesh, Seq<Option<ComponentIndex>> Faces)> Closed(Tolerances tolerances, Seq<Part> parts)
+        => from raw in use(static () => new Mesh())
+           from appended in IO.lift(() => raw.Append(parts.Map(static part => part.Mesh)))
+           let names = parts.Bind(static part => toSeq(Range(0, part.Mesh.Faces.Count)).Map(part.Name)).Strict()
+           from closed in Scopes.Transfer(raw.DuplicateMesh, mesh =>
+               from split in IO.lift(mesh.Faces.ConvertQuadsToTriangles)
+               from healed in unless(mesh.IsClosed, IO.lift(() => ignore(mesh.HealNakedEdges(tolerances.Absolute)))).As()
+               from unified in IO.lift(() => mesh.UnifyNormals())
+               from rebuilt in when(unified > 0 || mesh.Normals.Count != mesh.Vertices.Count, IO.lift(mesh.RebuildNormals)).As()
+               from turned in when(mesh.SolidOrientation() < 0, Turned(mesh)).As()
+               from faces in IO.lift(() => Named(raw, names, mesh))
+               select (Mesh: mesh, Faces: faces))
+           select closed;
+
+    private static IO<Unit> Turned(Mesh mesh)
+        => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true, ngonsBoundaryDirection: true));
+
+    private static Seq<Option<ComponentIndex>> Named(Mesh raw, Seq<Option<ComponentIndex>> names, Mesh mesh)
+        => (Same: raw.Faces.Count == mesh.Faces.Count, names.Distinct().Strict()) switch {
+            (true, _) => names,
+            (false, [var only]) => toSeq(Range(0, mesh.Faces.Count)).Map(_ => only).Strict(),
+            _ => toSeq(Range(0, mesh.Faces.Count)).Map(face => Optional(raw.ClosestMeshPoint(mesh.Faces.GetFaceCenter(face), 0d)).Bind(found => names[found.FaceIndex])).Strict(),
+        };
+}

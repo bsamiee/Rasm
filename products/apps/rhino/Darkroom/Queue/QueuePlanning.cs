@@ -3,6 +3,10 @@ using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using Darkroom.Styles;
 using NodaTime;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Processes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -12,11 +16,9 @@ using Rasm.Skia;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Styling;
 using Rasm.Storage.Records;
 using Rasm.Traversals;
@@ -54,7 +56,7 @@ internal static class QueuePlanning {
             bool sideBySide = !wide && context.Width >= minimum;
             float available = float.Max(context.Theme.Control, layout.Height - minimum);
             float mapWidth = float.Min(sideBySide ? context.Width / 2f : context.Width, available * (float)KeyPlanSnapshot.Aspect);
-            View camera = new CameraPlan(workspace) {
+            View camera = new KeyPlan(workspace) {
                 Hover = form.State.Hovered,
                 BoxSizing = new BoxSizing(PanelInterface.Fixed(mapWidth), Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) },
             };
@@ -94,7 +96,7 @@ internal static class QueuePlanning {
             string name = Overlays.CameraName(workspace, Some(entry));
             return face with {
                 Name = name,
-                On = blocked.IsEmpty ? Some(Row.Of(static (QueuedRender held) => held.Active) with { Control = ControlForm.Check, Name = name }) : None,
+                On = blocked.IsEmpty ? Some(Row.Of(static (QueuedRender held) => held.Active).Styled(control: ControlKind.Check) with { Name = name }) : None,
                 Value = blocked.IsEmpty ? Some<Field<QueuedRender>>(sizes) : None,
                 Omitted = !entry.Active || !blocked.IsEmpty,
                 Reading = (blocked.IsEmpty, entry.Active) switch {
@@ -161,13 +163,12 @@ internal static class QueuePlanning {
         Option<IO<Unit>> show = other.DocumentSerial.Map(QueueRun.ActivateOther);
         return new(new Bound<Seq<OtherRunSummary>>(key, other.DocumentName, Some(Seq(other)), static _ => unitIO),
             held => new Item<OtherRunSummary>(held.DocumentName) {
-                Picture = picture,
                 Reading = held.Finish.Map(ViewRows.Clock),
                 Note = Some(Wording.Write(LocalText.Culture, "Night.OtherFrame", ("view", held.ActiveView.Label), ("done", held.Completed), ("total", held.Total))),
                 Progress = Some<Progress>(new Progress.Running(Some((Done: held.Completed, held.Total)))),
                 Actions = show.Map(run => (Command<OtherRunSummary>)Row.Run<OtherRunSummary>(Wording.Write(LocalText.Culture, "Night.ShowIt"), _ => run)
                     with { Emphasis = Emphasis.Primary }).ToSeq(),
-            }, _ => key) {
+            }.Styled(picture: picture), _ => key) {
             Arrangement = PanelLayout.Thumbnails(62f, 40f),
             Pictures = form.Pictures, Ordered = false, Removable = false,
             Activated = show.Map<Func<OtherRunSummary, IO<Unit>>>(run => _ => run),
@@ -206,11 +207,11 @@ internal static class QueuePlanning {
             : PanelLayout.Setting(place, workspace.Queue.Target, QueueTarget.All(workspace.Queue.Output), PlaceText,
                 next => ViewRows.Edited(workspace.Document, place, queue => queue with { Target = next }));
         View failure = Preference("Night.OnFailure", workspace.Run.Work.Filter(_ => locked).Bind(static work => work.Data.Failure).IfNone(settings.Failure),
-            [new TakeFailure.Skip(), new TakeFailure.Last(), new TakeFailure.Stop()],
+            [new JobFailure.Skip(), new JobFailure.Last(), new JobFailure.Stop()],
             static failure => Wording.Write(LocalText.Culture, failure switch {
-                TakeFailure.Skip => "Night.Failure.Skip",
-                TakeFailure.Last => "Night.Failure.Last",
-                TakeFailure.Stop => "Night.Failure.Stop",
+                JobFailure.Skip => "Night.Failure.Skip",
+                JobFailure.Last => "Night.Failure.Last",
+                JobFailure.Stop => "Night.Failure.Stop",
             }),
             static (held, value) => held with { Failure = value });
         View after = Preference("Night.Afterwards", settings.After,
@@ -255,9 +256,8 @@ internal static class QueuePlanning {
             static workspace => Some(workspace.Run.MissingAssets + workspace.Run.Findings.Found.Filter(static finding => finding.Asset.IsNone)))) {
             Ordered = false,
             Removable = false,
-            Arrangement = new Arrangement.List(),
             Face = Finding,
-        }) { Name = Wording.Write(LocalText.Culture, "Check.BeforeTonight"), Shown = static workspace => !workspace.Run.Findings.Found.IsEmpty };
+        }.Styled(arrangement: new Arrangement.List())) { Name = Wording.Write(LocalText.Culture, "Check.BeforeTonight"), Shown = static workspace => !workspace.Run.Findings.Found.IsEmpty };
 
     private static Item<RenderFinding> Finding(Workspace workspace, RenderFinding finding) {
         Seq<Guid> affected = finding.Asset.Bind(workspace.Run.Affected.Find).IfNone([]);

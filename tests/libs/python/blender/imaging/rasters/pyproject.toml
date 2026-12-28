@@ -5,6 +5,7 @@ name    = "rasm-rasters-tests"
 version = "0.1.0"
 
 dependencies = [
+    "av",
     "colour-science",
     "expression",
     "flip-evaluator",
@@ -15,7 +16,7 @@ dependencies = [
     "openimageio",
     "psdtags",
     "pytest",
-    "rasm-rasters",
+    "rasm-rasters[video]",
     "rasm-records",
     "rasm-testing[arrays,bench,ocio]",
     "scipy",

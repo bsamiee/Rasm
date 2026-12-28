@@ -7,7 +7,7 @@ from hypothesis import given, strategies
 import msgspec
 import pytest
 
-from rasm.records.history import Dated, History, Retention
+from rasm.records.history import Dated, History, Retention, Step
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -88,7 +88,7 @@ def test_history_at_and_remove_follow_signed_one_based_offsets() -> None:
     data=strategies.data(),
 )
 def test_history_step_undo_then_redo_roundtrips_value_and_stacks(past_values: list[str], future_values: list[str], current_value: str, data: strategies.DataObject) -> None:
-    """Within capacity, stepping `+k` into `past` and then `-k` back from the arrived state recovers `current.value` and the exact `(past, future)` stacks, while `kept` pushes `current` without shifting `source`."""
+    """Within capacity, stepping `+k` into `past` and `-k` back from the applied history recovers `current.value` and both stacks, while the refused history gains `current` alone."""
     past = tuple(Dated(moment=_T0 - datetime.timedelta(seconds=i + 1), value=value) for i, value in enumerate(past_values))
     future = tuple(Dated(moment=_T0 + datetime.timedelta(seconds=i + 1), value=value) for i, value in enumerate(future_values))
     current = Dated(moment=_T0, value=current_value)
@@ -98,11 +98,11 @@ def test_history_step_undo_then_redo_roundtrips_value_and_stacks(past_values: li
 
     stepped = history.step(offset, current, retention)
     assert isinstance(stepped, Some)
-    target, arrived, kept = stepped.value
-    assert (target, kept) == (past[offset - 1].value, History(past=past, future=(current, *future)))
+    undo = stepped.value
+    assert (undo.value, undo.refused) == (past[offset - 1].value, History(past=past, future=(current, *future)))
 
-    returned = arrived.step(-offset, past[offset - 1], retention)
-    assert returned.map(lambda step: step[:2]) == Some((current.value, history))
+    returned = undo.applied.step(-offset, past[offset - 1], retention)
+    assert returned.map(lambda redo: (redo.value, redo.applied)) == Some((current.value, history))
 
 
 def test_history_step_rejects_out_of_bounds_and_caps_far_stack() -> None:
@@ -114,4 +114,4 @@ def test_history_step_rejects_out_of_bounds_and_caps_far_stack() -> None:
     retention = Retention(capacity=5)
     assert tuple(history.step(offset, current, retention) for offset in (0, 4, -2)) == (NOTHING, NOTHING, NOTHING)
 
-    assert history.step(3, current, Retention(capacity=2)) == Some(("v2", History(future=(entries[1], entries[0])), History(past=entries[:3], future=(current, entries[3]))))
+    assert history.step(3, current, Retention(capacity=2)) == Some(Step(value="v2", applied=History(future=(entries[1], entries[0])), refused=History(past=entries[:3], future=(current, entries[3]))))

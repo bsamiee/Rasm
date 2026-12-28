@@ -6,23 +6,23 @@ from functools import cache
 import bpy
 from expression import Ok
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.compositing.render_layers.nodes import output_ports, OutputPorts, render_layers
-from rasm.compositing.render_layers.recombination import Recombined
+from rasm.addons.addon import Addon
 from rasm.compositing.stacks.layers import Adjustment, LayerStack, NodeSource, RenderPass, StackLayer
+from rasm.compositing.stacks.recombination import Recombined
 from rasm.datablocks.rna.structs import bpy_type
-from rasm.nodes.trees.editing import created, new_group
-from rasm.nodes.trees.ownership import owned
+from rasm.nodes.trees.editing import new_group, new_node
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import accumulated, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit
+from rasm.render.files.render_layers import output_ports, OutputPorts, render_layers
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def sources(identity: Identity, scene: bpy.types.Scene, record: LayerStack, tree: bpy.types.NodeTree) -> Outcome[dict[Identifier, OutputPorts]]:
+def sources(addon: Addon, scene: bpy.types.Scene, record: LayerStack, tree: bpy.types.NodeTree) -> Outcome[dict[Identifier, OutputPorts]]:
     """Reads matching Render Layers and owned node outputs before planning a stack."""
-    live = owned(tree, identity.manifest.id)
+    live = KeyedTree.of(tree, addon.manifest.id).nodes
     requested = (source.layer for layer in record.layers if isinstance((source := layer.source), RenderPass | Recombined))
 
     def observed(passes: dict[str, OutputPorts]) -> Outcome[dict[Identifier, OutputPorts]]:
@@ -34,7 +34,7 @@ def sources(identity: Identity, scene: bpy.types.Scene, record: LayerStack, tree
 
             @cache
             def defaults(kind: type[bpy.types.Node]) -> Outcome[OutputPorts]:
-                return temporary().bind(lambda group: created(group, kind)).map(output_ports)
+                return temporary().bind(lambda group: new_node(group, kind)).map(output_ports)
 
             def outputs(layer: StackLayer) -> Outcome[OutputPorts]:
                 match layer.source, live.get(layer.node):

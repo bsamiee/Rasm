@@ -15,6 +15,18 @@ struct Surface_location {
     float3 dy;
     metal::float3x3 curvature MEANING("Change of dx to the right, of dx down and of dy down, 0 where the place is flat") = metal::float3x3(0.0F);
 
+    static auto of(const Dual_vector<3, 2> at) -> Surface_location {
+        const auto lanes = [&](const auto lane) { return float3(lane(at[0]), lane(at[1]), lane(at[2])); };
+        return {
+            at.value(),
+            lanes([](const Dual<2> axis) { return axis.slope.x; }),
+            lanes([](const Dual<2> axis) { return axis.slope.y; }),
+            metal::float3x3(lanes([](const Dual<2> axis) { return axis.curvature[0].x; }), lanes([](const Dual<2> axis) { return axis.curvature[0].y; }), lanes([](const Dual<2> axis) {
+                return axis.curvature[1].y;
+            }))
+        };
+    }
+
     auto operator*(const float3 scale) const -> Surface_location { return {point * scale, dx * scale, dy * scale, metal::float3x3(curvature[0] * scale, curvature[1] * scale, curvature[2] * scale)}; }
 
     auto bent(const float3 direction) const -> metal::float2x2 {
@@ -47,7 +59,7 @@ struct Surface_location {
         return width * metal::sqrt(0.5F * (a + c + metal::length(float2(a - c, 2.0F * metal::dot(x, y)))));
     }
 
-    auto footprint(const metal::float3x3 bend) const -> Dual<2> {
+    auto pixel() const -> Dual<2> {
         const float width = footprint();
         const float scale = safe_div(1.0F, width);
         const float3 x = dx * scale;
@@ -55,8 +67,7 @@ struct Surface_location {
         const float2 axis = safe_normalize(float2(metal::length_squared(x) - metal::length_squared(y), 2.0F * metal::dot(x, y)));
         const float3 across = (1.0F + axis.x) * x + axis.y * y;
         const float3 down = (1.0F - axis.x) * y + axis.y * x;
-        const metal::float3x3 change = curvature + bend;
-        const auto rate = [&](const int i) { return metal::dot(across, change[i]) + metal::dot(down, change[i + 1]); };
+        const auto rate = [&](const int i) { return metal::dot(across, curvature[i]) + metal::dot(down, curvature[i + 1]); };
         return {width, 0.5F * float2(rate(0), rate(1))};
     }
 
@@ -88,6 +99,12 @@ static inline auto surface_axes(const Surface_location at) -> metal::float3x3 {
     return metal::length_squared(cross) > FLT_EPSILON ? metal::float3x3(along, metal::cross(normal, along), normal) : metal::float3x3(0.0F);
 }
 
+static inline auto planar_normal(const Surface_location at, const Dual<2> edge) -> float2 {
+    const float2 across(edge.slope.x * at.dy.y - edge.slope.y * at.dx.y, edge.slope.y * at.dx.x - edge.slope.x * at.dy.x);
+    const float determinant = at.dx.x * at.dy.y - at.dx.y * at.dy.x;
+    return safe_normalize(across * metal::sign(determinant));
+}
+
 template <typename Connected>
 static inline auto surface_steps(const metal::texture2d<float, metal::access::read> positions, const uint2 pixel, const float4 point, const Connected connected) -> Surface_location {
     const auto sampled = [&]() -> Surface_location {
@@ -96,7 +113,7 @@ static inline auto surface_steps(const metal::texture2d<float, metal::access::re
             const auto delta = [&](const uint2 neighbor, const float sign) {
                 const float4 sample = positions.read(neighbor);
                 const float3 offset = sample.xyz - point.xyz;
-                const bool joined = metal::any(offset != 0.0F) && sample.w > 0.0F && present(sample) && connected(neighbor);
+                const bool joined = metal::any(offset != 0.0F) && sample.w != 0.0F && present(sample) && connected(neighbor);
                 return joined ? float4(sign * offset, sign) : float4(0.0F);
             };
             const uint2 next = pixel + axis;
@@ -105,7 +122,7 @@ static inline auto surface_steps(const metal::texture2d<float, metal::access::re
         };
         return {point.xyz, step(uint2(1U, 0U)).xyz, step(uint2(0U, 1U)).xyz};
     };
-    return point.w > 0.0F && present(point) ? sampled() : Surface_location{};
+    return point.w != 0.0F && present(point) ? sampled() : Surface_location{};
 }
 
 namespace shading {

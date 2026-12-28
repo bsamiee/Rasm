@@ -54,12 +54,13 @@ TEST_CASE("Quarter-size light places a signed isoline at the interpolated stop a
         const auto above = image.solid(red);
         const auto below = image.solid(blue);
         const auto burn = image.solid(green);
-        const Overlay settings{
+        const imaging_overlay settings{
             .field = std::bit_cast<metal_table_texture>(light.gpuResourceID),
             .above = std::bit_cast<metal_table_texture>(above.gpuResourceID),
             .below = std::bit_cast<metal_table_texture>(below.gpuResourceID),
             .hatch = std::bit_cast<metal_table_texture>(burn.gpuResourceID),
-            .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F},
+            .measure = imaging_measure_light,
+            .light = {.rgb = {.x = 0.25F, .y = 0.25F, .z = 0.5F}},
             .reference = reference,
             .spacing = 2,
             .origin_width = 0.5F,
@@ -75,7 +76,7 @@ TEST_CASE("Quarter-size light places a signed isoline at the interpolated stop a
             .hatch_filter = filter_width,
             .hatch_wave = {1 / hatch_pitch, 1 / hatch_pitch}
         };
-        const auto actual = image.color_program("overlay", settings, image.solid(subject, image.extent.width, image.extent.height), {light, above, below, burn});
+        const auto actual = image.color_program("imaging_overlaid", settings, image.solid(subject, image.extent.width, image.extent.height), {light, above, below, burn});
         image.each_pixel(actual, [&](std::size_t x, std::size_t y, const auto& pixel) {
             const auto ink = x == 3 ? (stops > 0 ? red : blue) : green;
             const float coverage = x == 3 ? (stops == 0 ? 0.25F : 0.5F) : x >= 5 ? 0.75F * hatched(x, y, filter_width) : 0.0F;
@@ -97,11 +98,12 @@ TEST_CASE("Isolation outlines hard and soft masks alike with exactly the stated 
         const auto mask = image.plane(side, 1, [=](std::size_t x, std::size_t) { return std::array{covered(x), 0.0F, 0.0F, 1.0F}; });
         const auto outline = image.solid(red);
         const auto hatch = image.solid(blue);
-        const Overlay settings{
+        const imaging_overlay settings{
             .field = std::bit_cast<metal_table_texture>(mask.gpuResourceID),
             .below = std::bit_cast<metal_table_texture>(outline.gpuResourceID),
             .hatch = std::bit_cast<metal_table_texture>(hatch.gpuResourceID),
-            .luminance = {.x = 0.25F, .y = 0.25F, .z = 0.5F},
+            .measure = imaging_measure_red,
+            .light = {.rgb = {.x = 0.25F, .y = 0.25F, .z = 0.5F}},
             .origin = boundary,
             .origin_width = width,
             .below_opacity = 1,
@@ -115,7 +117,7 @@ TEST_CASE("Isolation outlines hard and soft masks alike with exactly the stated 
             .hatch_wave = {1 / hatch_pitch, 1 / hatch_pitch}
         };
         float inked = 0;
-        image.each_pixel(image.color_program("overlay", settings, image.solid(subject, side, 1), {mask, outline, hatch}), [&](std::size_t x, std::size_t, const auto& pixel) {
+        image.each_pixel(image.color_program("imaging_overlaid", settings, image.solid(subject, side, 1), {mask, outline, hatch}), [&](std::size_t x, std::size_t, const auto& pixel) {
             const auto base = covered(x) >= boundary ? std::array{0.375F, 0.125F, 0.75F, 1.0F} : std::array{0.25F, 0.25F, 0.25F, 1.0F};
             const float ink = (pixel[0] - base[0]) / (1 - base[0]);
             inked += ink;
@@ -123,6 +125,43 @@ TEST_CASE("Isolation outlines hard and soft masks alike with exactly the stated 
             CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{std::lerp(base[0], 1.0F, ink), std::lerp(base[1], 0.0F, ink), std::lerp(base[2], 0.0F, ink), 1.0F}, test::Tolerance{1e-6}));
         });
         CHECK_THAT(inked, Catch::Matchers::WithinRel(width, 1e-3F));
+    });
+}
+
+TEST_CASE("A scale colors each span of stops with its own ink and leaves the rest, as a zebra hatches one band alone", "[gpu][analysis]") {
+    constexpr std::array inks{red, green, blue};
+    constexpr std::array stops{-3.5F, -1.5F, -0.5F, 0.5F, 1.5F};
+    const std::array<std::array<float, 4>, stops.size()> colored{subject, red, green, blue, subject};
+    const auto zebra = GENERATE(false, true);
+    CAPTURE(zebra);
+    with_image(stops.size(), 1, [&](const Image& image) {
+        const auto field = image.plane(stops.size(), 1, [&](NSUInteger x, NSUInteger) {
+            const float light = 0.18F * std::exp2(stops[x]);
+            return std::array{light, light, light, 1.0F};
+        });
+        const auto scale = image.plane(inks, inks.size());
+        const auto hatch = image.solid(green);
+        const imaging_overlay settings{
+            .field = std::bit_cast<metal_table_texture>(field.gpuResourceID),
+            .hatch = std::bit_cast<metal_table_texture>(hatch.gpuResourceID),
+            .scale = std::bit_cast<metal_table_texture>(scale.gpuResourceID),
+            .measure = imaging_measure_light,
+            .light = {.rgb = {.x = 0.25F, .y = 0.25F, .z = 0.5F}},
+            .reference = 0.18F,
+            .kept_from = -std::numeric_limits<float>::infinity(),
+            .hatched_from = -1,
+            .hatched_span = 1,
+            .hatch_opacity = zebra ? 1.0F : 0.0F,
+            .hatch_duty = 1,
+            .scale_low = -2,
+            .scale_high = 1,
+            .scale_opacity = zebra ? 0.0F : 1.0F
+        };
+        const auto actual = image.color_program("imaging_overlaid", settings, image.solid(subject, stops.size(), 1), {field, scale, hatch});
+        image.each_pixel(actual, [&](std::size_t x, std::size_t, const auto& pixel) {
+            CAPTURE(x);
+            CHECK_THAT(pixel, Catch::Matchers::RangeEquals(zebra ? (x == 2 ? green : subject) : colored[x], test::Tolerance{1e-6}));
+        });
     });
 }
 

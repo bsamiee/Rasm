@@ -32,7 +32,7 @@ enum {
     effect_precipitation_cycle = 64
 };
 
-typedef enum effect_precipitation_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) effect_precipitation_role : uint32_t {
     effect_precipitation_role_picture MEANING("The scene with what falls between it and the eye"),
     effect_precipitation_role_scene MEANING("Light of the scene, premultiplied, which the caller gives. Without it the rain is drawn alone over nothing"),
     effect_precipitation_role_depth MEANING("Depth of the scene, coded as the view states. Without it the scene is a flat backdrop at the farthest distance"),
@@ -92,8 +92,8 @@ typedef struct effect_precipitation_population {
 
 typedef struct effect_precipitation_frame {
     metal_environment surroundings;
-    metal_depth_view view;
-    metal_depth_view shelter;
+    shading_camera_view view;
+    shading_camera_view shelter;
     packed_float2 corner MEANING("Pixel of the whole picture at the corner of this one");
     packed_float2 pitch MEANING("Pixels of the whole picture along one of this one");
     effect_precipitation_streak streak;
@@ -114,12 +114,12 @@ typedef struct effect_precipitation_frame {
     uint32_t sheets;
     uint32_t populations;
     uint32_t lamps;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
     float frozen;
 } effect_precipitation_frame;
 
 typedef struct effect_precipitation_air {
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     packed_float2 corner MEANING("Pixel of the whole picture at the corner of this one");
     packed_float2 pitch MEANING("Pixels of the whole picture along a cell of the gusts");
     shading_weather_wind wind;
@@ -131,29 +131,29 @@ typedef struct effect_precipitation_air {
 static_assert(sizeof(effect_precipitation_streak) == 24U && alignof(effect_precipitation_streak) == 4U);
 static_assert(sizeof(effect_precipitation) == 140U && alignof(effect_precipitation) == 4U && __builtin_offsetof(effect_precipitation, tint) == 100U);
 static_assert(sizeof(effect_precipitation_population) == 140U && alignof(effect_precipitation_population) == 4U && __builtin_offsetof(effect_precipitation_population, velocity) == 72U);
-static_assert(sizeof(effect_precipitation_frame) == 528U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, corner) == 400U);
-static_assert(sizeof(effect_precipitation_air) == 212U && alignof(effect_precipitation_air) == 4U);
+static_assert(sizeof(effect_precipitation_frame) == 496U && alignof(effect_precipitation_frame) == 8U && __builtin_offsetof(effect_precipitation_frame, corner) == 368U);
+static_assert(sizeof(effect_precipitation_air) == 196U && alignof(effect_precipitation_air) == 4U);
 
 #ifndef __METAL_VERSION__
 
 typedef struct effect_precipitation_scene {
-    effect_precipitation weather;
     double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment at the middle of the exposure. The same moment gives the same drops");
-    packed_float3 travel PARAMETER(parameter_unit_meter_per_second, -1000.0F, 1000.0F, "Velocity of the eye. Snow streams toward a moving car");
-    metal_depth_view view MEANING("Camera with y up, in meters. Its lens states the whole picture");
-    packed_float4 part MEANING("First pixel and size of the piece of that picture this one holds, all 0 for the whole");
-    metal_depth_view shelter MEANING("Camera that looks along the fall, for the picture of its depth");
-    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     const metal_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
+    metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
+    effect_precipitation weather;
     uint32_t lamp_count;
-    metal_display_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
+    packed_float3 travel PARAMETER(parameter_unit_meter_per_second, -1000.0F, 1000.0F, "Velocity of the eye. Snow streams toward a moving car");
+    shading_camera_view view MEANING("Camera with y up, in meters. Its lens states the whole picture");
+    packed_float4 part MEANING("First pixel and size of the piece of that picture this one holds, all 0 for the whole");
+    shading_camera_view shelter MEANING("Camera that looks along the fall, for the picture of its depth");
+    shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_precipitation_scene;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-MEANING("Passes that draw rain, sleet or snow over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw")
-size_t effect_precipitation_plan(
-    const effect_precipitation_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] MEANING("Passes that draw rain, sleet or snow over a scene, in the form of scheduling_plan. Answers the bytes the plan takes, 0 for weather it cannot draw") size_t
+    effect_precipitation_plan(
+        const effect_precipitation_scene* _Nonnull scene, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #endif
 

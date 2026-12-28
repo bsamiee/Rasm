@@ -68,7 +68,7 @@ typedef struct imaging_kuwahara {
     uint32_t labeled MEANING("1 where the picture of regions holds integers, 0 where it holds numbers");
 } imaging_kuwahara;
 
-typedef enum imaging_kuwahara_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_kuwahara_role : uint32_t {
     imaging_kuwahara_role_finished,
     imaging_kuwahara_role_picture,
     imaging_kuwahara_role_radii MEANING("Share of the radius each place takes, in red"),
@@ -85,7 +85,8 @@ static_assert(sizeof(Brush_resolve_parameters) == 60U && alignof(Brush_resolve_p
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-size_t imaging_kuwahara_plan(const imaging_kuwahara* _Nonnull kuwahara, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_kuwahara_plan(
+    const imaging_kuwahara* _Nonnull kuwahara, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

@@ -1,13 +1,15 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Effects.Atmosphere;
-using Rasm.Imaging.Effects.Optics;
-using Rasm.Imaging.Effects.Warping;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Skies;
+using Rasm.Imaging.Warping;
 using Rasm.Testing;
-using Rasm.Skia;
-using Rasm.Skia.Editing.Properties;
 using Wacton.Unicolour;
 using Xunit;
 
@@ -57,12 +59,12 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Effect field = EffectSamples.Entry(new Levels(White: 1f));
 
         Assert.True(stops.Read(field).IsNone);
-        Assert.Equal(field.Kind.Id, Assert.IsType<Guid>(Expect.FailedReason(stops.Written(field, 0.5f), ImagingReason.Mismatch).Subject));
+        Assert.Equal(field.Kind.Key, Assert.IsType<string>(Expect.FailedReason(stops.Written(field, 0.5f), ImagingReason.Mismatch).Subject));
     }
 
     [Fact]
     public void ClearAirNeedsNeitherCameraNorDepthAndLeavesThePictureUntouched() {
-        PixelPass input = new PixelPass.Frame();
+        Picture input = new Picture.Frame();
         EffectChain chain = EffectChain.Validated([EffectSamples.Entry<Fog>(new Fog.Depth { Density = 0f })]).ThrowIfFail();
         EffectGraph graph = chain.Graph(input, EffectSamples.Context(), EffectFiles.Create()).Run();
 
@@ -91,7 +93,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
 
     [Fact]
     public void AMissingSecondGuideRefusesTheWholeMaskAndNamesTheMissingPlane() {
-        PixelPass input = new PixelPass.Frame();
+        Picture input = new Picture.Frame();
         Coverage area = new(new CoverageSource.Subject(), CoverageSource.Distance.Default);
         EffectContext context = EffectSamples.Context() with { Subject = Some(input) };
 
@@ -107,7 +109,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         EffectFiles files = EffectFiles.Create() with { Resolve = _ => IO.pure(path) };
         EffectChain chain = EffectChain.Validated([EffectSamples.Entry(ColorLut.Default with { Lut = Some(reference) }, EffectStage.Display)]).ThrowIfFail();
 
-        IO<EffectGraph> refused = chain.Graph(new PixelPass.Frame(), EffectSamples.Context(), files);
+        IO<EffectGraph> refused = chain.Graph(new Picture.Frame(), EffectSamples.Context(), files);
         Assert.Equal((reference, path), Assert.IsType<(string, string)>((await Expect.FailReasonAsync(refused, ImagingReason.Unreadable)).Subject));
     }
 
@@ -141,7 +143,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         EffectLut table = new EffectLut().BoundedBy(PixelExtent.Validated(16_384, 16_384).ThrowIfFail());
 
         Assert.Equal((645, 2), (size.Written(table, 645).ThrowIfFail().Size, size.Written(table, 2).ThrowIfFail().Size));
-        _ = Expect.FailedReason(size.Written(table, 646), SkiaReason.Range);
-        _ = Expect.FailedReason(size.Written(table, 1), SkiaReason.Range);
+        _ = Expect.FailedReason(size.Written(table, 646), EditingReason.Range);
+        _ = Expect.FailedReason(size.Written(table, 1), EditingReason.Range);
     }
 }

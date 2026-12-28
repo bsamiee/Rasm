@@ -1,19 +1,19 @@
 """Darkroom registration lifecycle, effect ordering, stage borders, scale metadata, and exclusive slots in Blender."""
 
-from collections.abc import Mapping
-import subprocess
+from collections.abc import Callable
 
 import bpy
+from bpy_extras import anim_utils
 from expression import Some
 import pytest
 
+from rasm.addons.addon import Addon
 from rasm.blender_host.compositing import EffectPlacement
 from rasm.blender_host.plugin import Extension
-from rasm.addons.lifecycle.identity import Identity
 from rasm.compositing.effects.entries import Toward
-from rasm.compositing.effects.records import Entry
+from rasm.compositing.effects.inputs import entry_input
 from rasm.compositing.effects.registration import SceneEffects
-from rasm.datablocks.rna.writes import written
+from rasm.datablocks.rna.writes import write
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -21,16 +21,14 @@ from rasm.testing.outcomes import refused, settled
 
 
 @pytest.mark.timeout(90)
-def test_darkroom_unregister_and_reregister_cycle_restores_handlers_and_operators(
-    extension: Extension, identity: Identity, offered: SceneEffects, extension: Extension, extension_profile: Mapping[str, str]
-) -> None:
+def test_darkroom_unregister_and_reregister_cycle_restores_handlers_and_operators(extension: Extension, addon: Addon, offered: SceneEffects, run_script: Callable[[str], None]) -> None:
     """Disabling the installed extension releases its callbacks and commands. Re-enabling restores effect placement."""
     exposure = extension.module("effects.grade.exposure").exposure
-    script = f"""
+    run_script(f"""
 import bpy
 
 pkg = {extension.package!r}
-operators = getattr(bpy.ops, {identity.manifest.id!r})
+operators = getattr(bpy.ops, {addon.manifest.id!r})
 adding = {offered.commands.adding.key!r}
 
 def state():
@@ -58,51 +56,52 @@ assert getattr(operators, adding)(kind={exposure.kind!r}) == {{'FINISHED'}}
 assert added.name == {exposure.title!r} and added.node_group is not None
 assert bpy.ops.preferences.addon_disable(module=pkg) == {{'FINISHED'}}
 assert state() == (baseline, False)
-"""
-    completed = subprocess.run(
-        (bpy.app.binary_path, "--offline-mode", "--background", "--factory-startup", "-noaudio", "--python-exit-code", "1", "--python-expr", script),
-        env=extension_profile,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert completed.returncode == 0, completed.stdout + completed.stderr
+""")
 
 
-def test_catalog_orders_effects_inserted_out_of_order(extension: Extension, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
+def test_catalog_orders_effects_inserted_out_of_order(extension: Extension, addon: Addon, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
     """Effects placed out of order still process optics, grade, formation, then finish, and moving across the formation border is refused."""
     detail = extension.module("effects.optics.detail")
     dither = extension.module("effects.finish.dither").dither
     formation = extension.module("effects.formation.display").view_transform
     exposure = extension.module("effects.grade.exposure").exposure
-    settled(written(camera_scene.render, ("engine",), "CYCLES"))
-    top, border, grade, base = (place_effect(camera_scene, effect) for effect in (dither, formation, exposure, detail.spatial_denoise))
+    settled(write(camera_scene.render, {"engine": "CYCLES"}))
+    top, border, grade, base = (place_effect(camera_scene, effect) for effect in (dither, formation, exposure, detail.denoise))
     assert tuple(camera_scene.compositor_effects) == (base, grade, border, top)
-    refused(offered.moved(identity, camera_scene, border.name, Some(Toward.UP)), extension.vendored(Reason).OUTSIDE)
+    refused(offered.moved(addon, camera_scene, border.name, Some(Toward.UP)), extension.vendored(Reason).OUTSIDE)
     assert tuple(camera_scene.compositor_effects) == (base, grade, border, top)
 
 
-def test_catalog_rivals_enforce_exclusivity_for_tones_and_singleton_slots(
-    extension: Extension, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene
-) -> None:
-    """Duplicate exclusive effects and rival tone mappers reuse a slot. Exposure effects stack independently."""
+def test_an_effect_with_a_slot_of_its_own_is_placed_once(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
+    """An effect that takes a slot alone is there once. Exposure effects stack independently."""
     display = extension.module("effects.formation.display")
 
-    for effect in (extension.module("effects.grade.luts").cdl, display.view_transform, display.peak_mapping, extension.module("effects.finish.dither").dither):
+    for effect in (display.view_transform, display.peak_mapping, extension.module("effects.finish.dither").dither):
         first = place_effect(camera_scene, effect)
         assert place_effect(camera_scene, effect) == first, effect.kind
-        assert tuple(effect.entries(identity, camera_scene)) == (first,), effect.kind
+        assert tuple(effect.entries(addon, camera_scene)) == (first,), effect.kind
 
     exposure = extension.module("effects.grade.exposure").exposure
     first_exp = place_effect(camera_scene, exposure)
     second_exp = place_effect(camera_scene, exposure)
     assert first_exp != second_exp
-    assert tuple(exposure.entries(identity, camera_scene)) == (first_exp, second_exp)
+    assert tuple(exposure.entries(addon, camera_scene)) == (first_exp, second_exp)
 
+
+def test_a_tone_mapper_takes_over_the_place_and_the_keyed_opacity_of_the_one_before(extension: Extension, addon: Addon, place_effect: EffectPlacement, camera_scene: bpy.types.Scene) -> None:
+    """Trying one tone mapper after another keeps the finishing around it, and leaves no keyframe of the old one behind."""
     neutral = extension.module("effects.formation.tone").neutral
-    kept = place_effect(camera_scene, neutral)
+    read = extension.vendored(entry_input)
+    exposure = place_effect(camera_scene, extension.module("effects.grade.exposure").exposure)
+    first = place_effect(camera_scene, neutral, values={"blend_opacity": 0.4})
+    settled(read(addon, first, "blend_opacity")).keyframe_insert("value", frame=1)
+    index = camera_scene.compositor_effects.find(first.name)
 
     for effect in (candidate for candidate in extension.module("catalog").tones if candidate is not neutral):
-        returned = settled(offered.placed(identity, camera_scene, effect, extension.vendored(Entry)(effect.record())))
-        assert returned == kept, effect.kind
-        assert next(effect.entries(identity, camera_scene), None) is None, effect.kind
+        held = settled(read(addon, place_effect(camera_scene, effect), "blend_opacity"))
+        entries = tuple(entry for tone in extension.module("catalog").tones for entry in tone.entries(addon, camera_scene))
+        assert [camera_scene.compositor_effects.find(entry.name) for entry in entries] == [index], effect.kind
+        assert held.value == pytest.approx(0.4, abs=1e-6), effect.kind
+        curves = anim_utils.animdata_get_channelbag_for_assigned_slot(camera_scene.animation_data).fcurves
+        assert [curve.data_path for curve in curves] == [held.path_from_id("value")], effect.kind
+    assert camera_scene.compositor_effects.find(exposure.name) < index

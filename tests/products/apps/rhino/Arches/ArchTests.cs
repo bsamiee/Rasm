@@ -1,11 +1,10 @@
-using Arches.Commands;
 using Arches.Modeling;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
+using Arches.Walls;
 using CsCheck;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Xunit;

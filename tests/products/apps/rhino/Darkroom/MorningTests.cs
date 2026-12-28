@@ -11,8 +11,9 @@ using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
 using Rasm.Editing;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Print;
 using Rasm.RhinoCommon.Render;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
@@ -50,9 +51,9 @@ public sealed class MorningTests(Fixtures fixtures) {
         QueuedRender pool = QueuedRender.Of(new RenderView.Named("Pool"));
         QueuedRender missing = QueuedRender.Of(new RenderView.Named("Lobby"));
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
-        TakeProgress saved = new(gate.Id, [new ShotReceipt(None, None)]) { FinishedAt = Some(end) };
-        TakeProgress retried = saved with { Take = pool.Id, Attempts = 2, PriorFailure = Some("Renderer busy") };
-        TakeProgress failed = new(roof.Id) { PriorFailure = Some("Missing texture"), SkippedAt = Some(end) };
+        JobProgress saved = new(gate.Id, [new FrameReceipt(None, None)]) { FinishedAt = Some(end) };
+        JobProgress retried = saved with { Job = pool.Id, Attempts = 2, PriorFailure = Some("Renderer busy") };
+        JobProgress failed = new(roof.Id) { PriorFailure = Some("Missing texture"), SkippedAt = Some(end) };
         QueueProgress checkpoint = new(end - NodaTime.Duration.FromHours(4), new BatchProgress([
             saved, failed, saved with { Take = court.Id }, retried, saved with { Take = missing.Id },
         ]));
@@ -87,7 +88,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         Workspace morning = workspace with { Run = run, Queue = workspace.Queue.Added(shot) };
 
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
-        TakeProgress skipped = new(shot.Id) { SkippedAt = Some(end), PriorFailure = Some("Out of memory") };
+        JobProgress skipped = new(shot.Id) { SkippedAt = Some(end), PriorFailure = Some("Out of memory") };
         RunReading failed = new(Some(work with { Checkpoint = Some(new QueueProgress(end, new BatchProgress([skipped]))) }),
             Alive: false, None, new RenderFindings([]), [shot.Id]) { Kept = run.Kept };
         Workspace empty = morning with { Run = failed };
@@ -119,7 +120,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         QueuedRender view = QueuedRender.Of(new RenderView.Active()) with { Look = Some(look.Id) };
         Workspace workspace = Studio.Room(doc) with {
             Stack = document,
-            Looks = LookLibrary.Validated([.. StandardLooks.All, look, hover], hasStudioFolder: false).ThrowIfFail(),
+            Looks = new([.. StandardLooks.All, look, hover], hasStudioFolder: false),
             Queue = new RenderQueue([view], OutputCapture.Default),
             View = new WorkspaceView { Entry = Some(view.Id), Plain = true, Preview = Some<PicturePreview>(new PicturePreview.Chain(hover.Effects)) },
         };

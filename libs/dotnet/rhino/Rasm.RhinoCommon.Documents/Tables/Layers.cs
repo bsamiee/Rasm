@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Annotation;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -64,14 +65,14 @@ public sealed class Layers : CurrentTable<Layer> {
 
     public override IO<Option<Layer>> TryFind(RhinoDoc doc, ComponentRef<Layer> address)
         => address switch {
-            ComponentRef<Layer>.ByName { Name: var path } => IO.lift(() => TryFound(doc, path)).OnMainThread,
-            ComponentRef<Layer>.ById or ComponentRef<Layer>.ByIndex => base.TryFind(doc, address),
+            string path => IO.lift(() => TryFound(doc, path)).OnMainThread,
+            Guid or int => base.TryFind(doc, address),
         };
 
     public override IO<Layer> Find(RhinoDoc doc, ComponentRef<Layer> address)
         => address switch {
-            ComponentRef<Layer>.ByName { Name: var path } => IO.lift(() => Found(doc, path)).OnMainThread,
-            ComponentRef<Layer>.ById or ComponentRef<Layer>.ByIndex => base.Find(doc, address),
+            string path => IO.lift(() => Found(doc, path)).OnMainThread,
+            Guid or int => base.Find(doc, address),
         };
 
     private static Option<Layer> TryFound(RhinoDoc doc, string path)
@@ -88,22 +89,23 @@ public sealed class Layers : CurrentTable<Layer> {
     public static IO<Seq<Guid>> Duplicate(RhinoDoc doc, Seq<ComponentRef<Layer>> addresses, bool duplicateObjects = false, bool duplicateSublayers = false)
         => addresses.IsEmpty
             ? IO.pure(Seq<Guid>()).OnMainThread
-            : Commits.Commit(doc, nameof(Duplicate),
+            : Commits.Write(doc,
                 from rows in addresses.MapM(address => Table.Find(doc, address))
-                let created = doc.Layers.Duplicate(rows.Map(static layer => layer.Index), duplicateObjects, duplicateSublayers)
-                from valid in IO.lift(() => Fault.Unless(created.Length > 0, RhinoReason.Declined, addresses))
-                select toSeq(created).Map(index => doc.Layers[index].Id).Strict(),
-                new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+                from created in EditTransaction.Created(
+                    IO.lift(Fin<Seq<int>> () => doc.Layers.Duplicate(rows.Map(static layer => layer.Index), duplicateObjects, duplicateSublayers) switch {
+                        [] => Fault.Of(RhinoReason.Declined, addresses),
+                        var made => toSeq(made).Strict(),
+                    }),
+                    made => IO.lift(() => Calls.Each(made.Rev(), (index, at) => Fault.Unless(
+                        doc.Layers[index].IsDeleted || doc.Layers.Purge(index, quiet: true), RhinoReason.Declined, index, at))).Map(unit))
+                select created.Map(index => doc.Layers[index].Id).Strict());
 
-    public static IO<Unit> Undelete(RhinoDoc doc, ComponentRef<Layer> address)
-        => Commits.Commit(doc, nameof(Undelete),
-            (address switch {
-                ComponentRef<Layer>.ByName { Name: var path } => IO.lift(() => Conversions.Rows(doc.Layers)
-                    .Find(layer => Table.Names.Equals(layer.FullPath, path))
-                    .ToFin(Fault.Of(RhinoReason.Missing, path))),
-                ComponentRef<Layer>.ById or ComponentRef<Layer>.ByIndex => address.Find(doc.Layers, deleted: true),
-            }).Bind(layer => Calls.Accepted(() => doc.Layers.Undelete(layer.Index))),
-            new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+    protected override IO<Layer> Deleted(RhinoDoc doc, ComponentRef<Layer> address)
+        => address switch {
+            string path => IO.lift(() => Conversions.Rows(doc.Layers)
+                .Find(layer => layer.IsDeleted && Names.Equals(layer.FullPath, path)).ToFin(Fault.Of(RhinoReason.Missing, path))),
+            Guid or int => base.Deleted(doc, address),
+        };
 
     public static IO<Unit> Select(RhinoDoc doc, Seq<ComponentRef<Layer>> addresses, bool deselect = true)
         => addresses.MapM(address => Table.Find(doc, address))
@@ -111,7 +113,7 @@ public sealed class Layers : CurrentTable<Layer> {
             .OnMainThread;
 
     public static IO<Unit> SortByName(RhinoDoc doc, bool ascending = true)
-        => IO.lift(() => doc.Layers.SortByLayerName(ascending)).OnMainThread;
+        => Table.Resorted(doc, IO.lift(() => doc.Layers.SortByLayerName(ascending))).OnMainThread;
 
     public static bool IsReferenceParent(Layer layer) => layer.IsReferenceParentLayer;
 
@@ -139,11 +141,16 @@ public sealed class Layers : CurrentTable<Layer> {
 
     protected override bool Write(RhinoDoc doc, Layer row, int index) => doc.Layers.Modify(row, index, quiet: true);
 
+    protected override Option<Func<RhinoDoc, int, bool>> Restore => Some<Func<RhinoDoc, int, bool>>(static (doc, index) => doc.Layers.Undelete(index));
+
     protected override Option<Func<RhinoDoc, Layer, bool>> Purge => Some<Func<RhinoDoc, Layer, bool>>(static (doc, row) => doc.Layers.Purge(row.Index, quiet: true));
 
     protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.Layers.PurgeUnused());
 
-    protected override Option<Action<RhinoDoc, Seq<int>>> Sort => Some<Action<RhinoDoc, Seq<int>>>(static (doc, indices) => doc.Layers.Sort(indices));
+    protected override Option<Func<RhinoDoc, Seq<int>, Fin<Unit>>> Sort => Some<Func<RhinoDoc, Seq<int>, Fin<Unit>>>(static (doc, indices) => {
+        doc.Layers.Sort(indices);
+        return unit;
+    });
 
     protected override Fin<Seq<RowSpec<Layer>>> Arranged(Seq<RowSpec<Layer>> rows) {
         ILookup<string, RowSpec<Layer>> declared = rows.ToLookup(static row => row.Key, Names);
@@ -172,7 +179,7 @@ public sealed class Layers : CurrentTable<Layer> {
     // --- [MIGRATION]
 
     public static IO<Unit> Merge(RhinoDoc doc, ComponentRef<Layer> source, ComponentRef<Layer> target)
-        => Commits.Commit(doc, nameof(Merge),
+        => Commits.Write(doc,
             from merged in Table.Find(doc, source)
             from kept in Table.Find(doc, target)
             from acyclic in IO.lift(() => Fault.Unless(!Holds(merged, kept), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))
@@ -199,24 +206,15 @@ public sealed class Layers : CurrentTable<Layer> {
             from clippers in MigrateClippingPlanes(doc, merged.Index, kept.Index)
             from currentDimensionLayer in iff(Native.Available, Annotations.DimensionLayer(doc), IO.pure(Option<Guid>.None)).As()
             from migratedDimensionLayer in when(currentDimensionLayer == Some(merged.Id), Annotations.DimensionLayer(doc, Some(kept.Id))).As()
-            from adopted in children.MapM(child => Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(child.Id)), [Under(kept.Id)]))
-            from removed in Table.Remove(doc, new ComponentRef<Layer>.ById(merged.Id), Prune.Delete)
-            select unit, new Redraw.Silent()).Map(static _ => unit).OnMainThread;
+            from adopted in children.MapM(child => Table.Put(doc, child.Id, [Under(kept.Id)]))
+            from removed in Table.Remove(doc, merged.Id, Prune.Delete)
+            select unit);
 
     private static IO<Unit> MigrateDefinitions(RhinoDoc doc, int fromLayer, int toLayer)
-        => IO.lift(() => Conversions.Rows(doc.InstanceDefinitions).Filter(static idef => !idef.IsDeleted && !idef.IsReference).Strict())
-            .Bind(idefs => idefs.MapM(idef => {
-                Seq<RhinoObject> parts = Conversions.Rows(idef.GetObjects());
-                return !parts.Exists(part => part.Attributes.LayerIndex == fromLayer)
-                    ? unitIO
-                    : (from geometries in Scopes.Acquired(Scopes.Transfer(parts.Map(static part => Calls.Copied(part.Geometry))))
-                       from attributes in Scopes.Acquired(Scopes.Transfer(parts.Map(part => Calls.Of(part.Attributes.Duplicate).Map(copy => {
-                           if (copy.LayerIndex == fromLayer) copy.LayerIndex = toLayer;
-                           return copy;
-                       }))))
-                       from modified in Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(idef.Index, geometries, attributes))
-                       select modified).Bracket();
-            })).Map(unit);
+        => Definitions.Live(doc).Map(static rows => rows.Filter(static row => !row.IsReference).Map(static row => row.Id).Strict()).Bracket()
+            .Bind(ids => ids.IterM(id => Definitions.EditMembers(doc, id, part => part.Attributes.LayerIndex == fromLayer
+                ? [Step.Set<ObjectAttributes, int>(static attributes => attributes.LayerIndex, static (attributes, index) => attributes.LayerIndex = index, toLayer)]
+                : [])));
 
     private static IO<Unit> MigrateClippingPlanes(RhinoDoc doc, int fromLayer, int toLayer)
         => ObjectEdits.Edit<ClippingPlaneSurface>(

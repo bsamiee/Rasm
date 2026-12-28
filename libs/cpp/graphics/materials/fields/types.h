@@ -1,8 +1,10 @@
 #pragma once
 
-#include "graphics/materials/structure/crests.h"
+#include "graphics/materials/ground/lanes.h"
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/materials/weathering/vines.h"
 #include "identity.h"
+#include "place.h"
 #include "reading.h"
 #include "surroundings.h"
 #ifdef __METAL_VERSION__
@@ -19,7 +21,9 @@
     APPLY(material_facing) \
     APPLY(material_edge) \
     APPLY(material_patches) \
-    APPLY(material_crests)
+    APPLY(material_vine_reading) \
+    APPLY(material_wheel_paths) \
+    APPLY(material_setting)
 
 #ifdef __METAL_VERSION__
 

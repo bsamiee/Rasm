@@ -9,29 +9,31 @@ from expression import Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
+import OpenImageIO
 import pytest
-from rasm.image_data.pixels.arrays import pixels
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.blender_host.bench.scenes import emission_plane
-from rasm.blender_host.pixels import write_exr
+from rasm.addons.addon import Addon
+from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.evaluation.geometry import attribute_values
 from rasm.datablocks.evaluation.meshes import evaluated_mesh
 from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.image_data.pixels import read_pixels
 from rasm.materials import overrides
 from rasm.materials.baking.cycles import bake_maps
+from rasm.materials.baking.nodes import bake_nodes
 from rasm.materials.baking.passes import Bake, ShaderField
+from rasm.materials.baking.surfaces import BakeSettings, install_maps
 from rasm.materials.surfaces.fields import relief, SurfaceFields
 from rasm.materials.surfaces.normals import uv_frame
 from rasm.materials.surfaces.outputs import install_surface
 from rasm.materials.texture_maps.sets import Textured
 from rasm.materials.weathering.deposition import deposition
 from rasm.materials.weathering.runoff import runoff
-from rasm.nodes.expressions.terms import Scalar, Term
-from rasm.nodes.geometry.modifiers import attach_modifier, execute_tool
-from rasm.nodes.graphs.groups import grouped
-from rasm.nodes.interfaces.keys import InterfaceKeys
+from rasm.nodes.expressions.values import Input
+from rasm.nodes.geometry.modifiers import attach_modifier, run_node_tool
+from rasm.nodes.groups.functions import node_group
 from rasm.nodes.trees.editing import tree_of
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.testing.outcomes import settled
 from rasm.testing.shaders import material_listing
 from rasm.textures.materials.listing import Listing
@@ -45,7 +47,7 @@ type Receiver = tuple[bpy.types.Object, bpy.types.Material, bpy.types.MeshUVLoop
 class _Cut(msgspec.Struct, frozen=True, kw_only=True):
     """Depth of a cut below the surface."""
 
-    depth_m: Scalar = 0.0
+    depth_m: Input[float] = 0.0
 
 
 # --- [FIXTURES] -------------------------------------------------------------------------
@@ -81,7 +83,7 @@ def stored(listing: Listing, /, **values: object) -> MaterialMaps:
 
 def default(socket: bpy.types.NodeSocket) -> NDArray[numpy.float64]:
     """Read a socket's own value as components."""
-    return numpy.ravel(numpy.asarray(settled(Descriptor.resolve(socket, ("default_value",), bpy.types.Property)).read(socket), numpy.float64))
+    return numpy.ravel(numpy.asarray(settled(Descriptor.resolve(socket, "default_value", bpy.types.Property)).read(socket), numpy.float64))
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -89,7 +91,7 @@ def default(socket: bpy.types.NodeSocket) -> NDArray[numpy.float64]:
 # --- [BINDINGS]
 
 
-def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(identity: Identity, scene: bpy.types.Scene, listing: Listing) -> None:
+def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(addon: Addon, scene: bpy.types.Scene, listing: Listing) -> None:
     """Keep per-material images and native relief controls after a rebuild."""
     draw = numpy.random.default_rng(8)
     shared = {"height": draw.random((2, 2, 1)), "specular_roughness": draw.random((2, 2, 1)), "thin_film_weight": draw.random((2, 2, 1))}
@@ -97,7 +99,7 @@ def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(i
     def authored(material: bpy.types.Material, color: NDArray[numpy.float64]) -> bpy.types.ShaderNodeTree:
         fields = SurfaceFields.from_maps(stored(listing, base_color=color, **shared), uv_map="Weave", name="Panel")
         normal, _ = relief(scene.unit_settings.scale_length, bump_m=fields.height_m)
-        return settled(tree_of(settled(install_surface(material, fields.shader(normal=normal, inputs={"Specular IOR": 1.58}), identity.manifest.id))))
+        return settled(tree_of(settled(install_surface(material, fields.shader(normal=normal, inputs={"Specular IOR": 1.58}), addon.manifest.id))))
 
     def images(tree: bpy.types.ShaderNodeTree) -> set[bpy.types.Image | None]:
         return {node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage)}
@@ -121,7 +123,7 @@ def test_rebuilding_one_openpbr_material_preserves_the_others_texture_bindings(i
         assert any(isinstance(link.from_node, bpy.types.ShaderNodeBump) and link.to_node == shader for link in tree.links)
 
 
-def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Identity, listing: Listing) -> None:
+def test_baked_surface_reaches_every_openpbr_input_in_scene_units(addon: Addon, listing: Listing) -> None:
     """Convert uniform meters, luminance and Abbe number, link varying properties, and keep element identities whole."""
     meters_per_unit, white, radius, dispersion, thickness = 0.01, 250.0, (0.004, 0.002, 0.001), 0.02, 0.03
     draw = numpy.random.default_rng(3)
@@ -155,7 +157,7 @@ def test_baked_surface_reaches_every_openpbr_input_in_scene_units(identity: Iden
     )
     fields = SurfaceFields.from_maps(maps, uv_map="Chart", name="Body", white_luminance=white)
     placed = fields.outputs(meters_per_unit)
-    material = settled(install_surface(bpy.data.materials.new("Body"), placed["surface"], identity.manifest.id, displacement=placed["displacement"], thickness=placed["thickness"]))
+    material = settled(install_surface(bpy.data.materials.new("Body"), placed["surface"], addon.manifest.id, displacement=placed["displacement"], thickness=placed["thickness"]))
     tree = settled(tree_of(material))
     shader = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeBsdfOpenPBR))
     assert shader.inputs is not None
@@ -217,7 +219,7 @@ def test_lobe_widths_and_medium_survive_the_node_conversion(receiver_uv: Receive
     placed = SurfaceFields.from_maps(stored(listing, **planes), uv_map=uv.name, name="Lobe").outputs(1.0)
     names = ("roughness", "anisotropy", "transmission_color", "transmission_scatter", "transmission_depth_m")
     bakes = tuple(Bake(image=(4, 4), source=ShaderField(value=placed[name])) for name in names)
-    width, stretch, body, scattered, reach = (settled(pixels(image))[::-1][2, 2, :3] for image in settled(bake_maps(bpy.context, receiver, bakes, uv_map=uv.name)))
+    width, stretch, body, scattered, reach = (settled(read_pixels(image))[2, 2, :3] for image in settled(bake_maps(bpy.context, receiver, bakes, uv_map=uv.name)))
     assert (width[0], stretch[0]) == pytest.approx((roughness, anisotropy), abs=2e-3)
     extinction = -numpy.log(color) / depth
     numpy.testing.assert_allclose(-numpy.log(body) / reach, extinction, rtol=1e-2)
@@ -229,13 +231,27 @@ def test_coat_color_deepens_with_the_height_laid_on_the_body(listing: Listing) -
     """Absorb by the coat's real depth, and lay a coat of unstated height on the body's own relief."""
     color, reference, pooled = numpy.array((0.8, 0.5, 0.2)), 0.0005, 0.002
     maps = stored(listing, coat_color=(*color, 1.0), coat_thickness=reference, height=0.01, coat_height=0.01 + pooled)
-    coat = SurfaceFields.from_maps(maps, uv_map="Chart", name="Glaze").coat
+    glazed = SurfaceFields.from_maps(maps, uv_map="Chart", name="Glaze")
+    coat = glazed.coat
+    assert glazed.outputs(1.0)["coarse_m"] == pytest.approx(0.01 + pooled, rel=1e-4)
     assert coat is not None
     assert coat.thickness_m == pytest.approx(pooled, rel=1e-4)
     numpy.testing.assert_allclose(numpy.asarray(coat.color)[:3], color ** (pooled / reference), rtol=1e-3)
     level = SurfaceFields.from_maps(stored(listing, coat_color=(*color, 1.0), height=0.01), uv_map="Chart", name="Glaze")
     assert level.coat is not None
-    assert level.coat.height_m == level.height_m
+    assert level.coat.height_m is None
+    assert level.outputs(1.0)["coarse_m"] == pytest.approx(0.01, rel=1e-4)
+
+
+def test_a_colored_haze_takes_its_share_and_no_closure_reflects_more_than_all_light(listing: Listing) -> None:
+    """Divide copper between two highlights that together stay copper, as an input above 1 is cut off."""
+    copper, color, share = numpy.array((0.95, 0.64, 0.54)), numpy.array((1.0, 0.6, 0.4)), 0.5
+    haze = SurfaceFields.from_maps(stored(listing, base_color=copper, base_metalness=1.0, haze=(*color, share), haze_roughness=0.6), uv_map="Chart", name="Copper").haze
+    assert haze is not None
+    tint = numpy.asarray(haze.color)[:3]
+    numpy.testing.assert_allclose(haze.weight * tint, share * color, rtol=1e-5)
+    assert (copper * tint).max() <= 1.0
+    assert (copper * (1.0 - share * color)).max() <= 1.0 - haze.weight
 
 
 def test_element_identity_bakes_to_one_exact_value_per_element(receiver_uv: Receiver, listing: Listing) -> None:
@@ -246,17 +262,17 @@ def test_element_identity_bakes_to_one_exact_value_per_element(receiver_uv: Rece
     element = SurfaceFields.from_maps(stored(listing, element=halves), uv_map=uv.name, name="Units").element
     (image,) = settled(bake_maps(bpy.context, receiver, (Bake(image=(8, 8), source=ShaderField(value=element)),), uv_map=uv.name))
     expected = numpy.kron(elements / 2.0**32, numpy.ones((4, 4)))
-    numpy.testing.assert_allclose(settled(pixels(image))[::-1, :, 0], expected, atol=2.0**-10)
+    numpy.testing.assert_allclose(settled(read_pixels(image))[..., 0], expected, atol=2.0**-10)
 
 
-def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(identity: Identity, tmp_path: Path) -> None:
+def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(addon: Addon, tmp_path: Path) -> None:
     """Bind both UDIM tiles of one roughness image to the native shader."""
     paths = tuple(tmp_path / f"Stone_Roughness.{tile}.exr" for tile in (1001, 1002))
     for path, roughness in zip(paths, (0.25, 0.65), strict=True):
-        write_exr(path, numpy.full((4, 4, 3), roughness, dtype=numpy.float32))
+        assert OpenImageIO.ImageBuf(numpy.full((4, 4, 3), roughness, dtype=numpy.float32)).write(str(path))
     setup, _ = settled(Textured.from_paths(paths))
-    tree = settled(tree_of(settled(overrides.material(setup, identity))))
-    assert settled(overrides.stored(identity).read(tree)) == Some(setup)
+    tree = settled(tree_of(settled(overrides.material(setup, addon))))
+    assert settled(overrides.stored(addon).read(tree)) == Some(setup)
     (image,) = (node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage))
     assert image is not None
     assert image.colorspace_settings.is_data
@@ -290,7 +306,7 @@ def test_bake_reads_named_uv_and_restores_shared_material(scene: bpy.types.Scene
     coordinates, _ = uv_frame(uv.name)
     bake = Bake(image=target, source=ShaderField(value=coordinates))
     (result,) = settled(bake_maps(bpy.context, receiver, (bake,), uv_map=uv.name))
-    plane = settled(pixels(result))
+    plane = settled(read_pixels(result))[::-1]
     extent = numpy.asarray(target.size)
     centers = (numpy.indices(plane.shape[:2])[::-1].transpose(1, 2, 0) + 0.5) / extent
     numpy.testing.assert_allclose(plane[..., :2], centers, atol=2e-4)
@@ -304,27 +320,99 @@ def test_bake_reads_named_uv_and_restores_shared_material(scene: bpy.types.Scene
     assert scene.render.engine == original_engine
 
 
-def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(identity: Identity, receiver_uv: Receiver) -> None:
+def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(addon: Addon, receiver_uv: Receiver) -> None:
     """Bake a signed field through native identifiers after its display name changes."""
 
-    @grouped(kind=bpy.types.ShaderNodeTree)
-    def cut(height_m: _Cut) -> dict[str, Term]:
+    @node_group(bpy.types.ShaderNodeTree)
+    def cut(height_m: _Cut) -> dict[str, Input]:
         return SurfaceFields(height_m=height_m.depth_m).outputs(1.0)
 
     receiver, material, uv = receiver_uv
     depth = -0.01425
-    tree = settled(tree_of(settled(install_surface(material, cut(_Cut(depth_m=depth)), identity.manifest.id))))
+    tree = settled(tree_of(settled(install_surface(material, cut(_Cut(depth_m=depth)), addon.manifest.id))))
     group = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup))
-    keys = settled(InterfaceKeys.of_node(group, identity.manifest.id))
-    settled(keys.socket("height_m", side="OUTPUT")).name = "Wear"
-    maps = settled(bake_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, namespace=identity.manifest.id, groups={material: group}))
-    numpy.testing.assert_allclose(settled(pixels(maps["height_m"]))[..., :3], depth)
+    keys = settled(KeyedTree.used_by(group, addon.manifest.id))
+    settled(keys.interface_socket("height_m", side="OUTPUT")).name = "Wear"
+    maps = settled(bake_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, namespace=addon.manifest.id, groups={material: group}))
+    numpy.testing.assert_allclose(settled(read_pixels(maps["height_m"]))[..., :3], depth)
+
+
+@pytest.fixture
+def live_receiver(receiver_uv: Receiver) -> Receiver:
+    """Wear paint over a quarter of bare metal, mixed inside a node group, on a surface the material raises."""
+    receiver, material, uv = receiver_uv
+    group = bpy.data.node_groups.new("Worn paint", "ShaderNodeTree")
+    assert group.interface is not None
+    group.interface.new_socket("Shader", in_out="OUTPUT", socket_type="NodeSocketShader")
+    paint, metal, mix, ending = (group.nodes.new(kind) for kind in ("ShaderNodeBsdfPrincipled", "ShaderNodeBsdfMetallic", "ShaderNodeMixShader", "NodeGroupOutput"))
+    metal.fresnel_type = "F82"
+    for node, values in (
+        (paint, {"Base Color": (0.6, 0.1, 0.05, 1.0), "Roughness": 0.5, "Coat Weight": 0.8, "Coat Roughness": 0.1}),
+        (metal, {"Base Color": (0.9, 0.7, 0.4, 1.0), "Edge Tint": (1.0, 1.0, 1.0, 1.0), "Roughness": 0.2}),
+        (mix, {"Fac": 0.25}),
+    ):
+        for name, value in values.items():
+            node.inputs[name].default_value = value
+    for source, target in ((paint.outputs[0], mix.inputs[1]), (metal.outputs[0], mix.inputs[2]), (mix.outputs[0], ending.inputs[0])):
+        group.links.new(source, target)
+    tree = settled(tree_of(material))
+    tree.nodes.clear()
+    worn, offset, output = (tree.nodes.new(kind) for kind in ("ShaderNodeGroup", "ShaderNodeDisplacement", "ShaderNodeOutputMaterial"))
+    worn.node_tree, offset.space = group, "WORLD"
+    for name, value in (("Height", 0.3), ("Midlevel", 0.1), ("Scale", 0.02)):
+        offset.inputs[name].default_value = value
+    tree.links.new(worn.outputs[0], output.inputs["Surface"])
+    tree.links.new(offset.outputs[0], output.inputs["Displacement"])
+    return receiver, material, uv
+
+
+def test_a_live_material_bakes_to_what_its_mixed_closures_state(live_receiver: Receiver, scene: bpy.types.Scene, listing: Listing) -> None:
+    """Weigh each closure by the area its mix gives it, through a group, and state relief in meters."""
+    receiver, material, uv = live_receiver
+    tree = settled(tree_of(material))
+    wired = {(link.from_socket, link.to_socket) for link in tree.links}
+    domain = settled(BakeSettings(texels=8, uv_map=uv.name).domain(bpy.context, receiver))
+    maps = settled(bake_nodes(bpy.context, domain, listing=listing))
+    expected = {
+        "conductor": (0.675, 0.25, 0.1375, 0.25),
+        "specular_roughness": ((0.75 * 0.5**4 + 0.25 * 0.2**4) ** 0.25,),
+        "coat_color": (1.0, 1.0, 1.0, 0.6),
+        "coat_roughness": (0.1,),
+        "height": (0.004 * scene.unit_settings.scale_length,),
+    }
+    for name, value in expected.items():
+        numpy.testing.assert_allclose(maps[name][4, 4] if maps[name].shape[0] > 1 else maps[name][0, 0], value, rtol=2e-3, atol=1e-4, err_msg=name)
+    assert (maps.uv_map, maps.pitch) == (uv.name, pytest.approx(0.25 * scene.unit_settings.scale_length, rel=1e-3))
+    assert {(link.from_socket, link.to_socket) for link in tree.links} == wired
+
+
+def test_a_live_bake_keeps_the_sign_of_a_highlight_along_v(live_receiver: Receiver, listing: Listing) -> None:
+    """Mix constants below 0, which a color socket would store as 0."""
+    receiver, material, uv = live_receiver
+    (worn,) = (node for node in settled(tree_of(material)).nodes if isinstance(node, bpy.types.ShaderNodeGroup))
+    assert worn.node_tree is not None
+    (paint,) = (node for node in worn.node_tree.nodes if isinstance(node, bpy.types.ShaderNodeBsdfPrincipled))
+    paint.inputs["Anisotropic"].default_value, paint.inputs["Anisotropic Rotation"].default_value = 0.5, 0.25
+    domain = settled(BakeSettings(texels=8, uv_map=uv.name).domain(bpy.context, receiver))
+    narrow = (1.0 - 0.75 * 0.9 * 0.5) ** 2
+    numpy.testing.assert_allclose(settled(bake_nodes(bpy.context, domain, listing=listing))["anisotropy"][4, 4], ((narrow - 1.0) / (narrow + 1.0), 0.0), atol=2e-3)
+
+
+def test_a_live_bake_shown_again_bakes_the_same(addon: Addon, live_receiver: Receiver, listing: Listing) -> None:
+    """Lose nothing between a live material, its maps and the material made from them."""
+    receiver, _, uv = live_receiver
+    settings = BakeSettings(texels=8, uv_map=uv.name)
+    first = settled(settings.domain(bpy.context, receiver).bind(lambda domain: bake_nodes(bpy.context, domain, listing=listing)))
+    settled(install_maps(bpy.context, first, receiver, name="Again", namespace=addon.manifest.id))
+    second = settled(settings.domain(bpy.context, receiver).bind(lambda domain: bake_nodes(bpy.context, domain, listing=listing)))
+    for name in ("base_color", "conductor", "specular_color", "specular_roughness", "specular_ior", "coat_color", "coat_roughness", "geometry_opacity"):
+        numpy.testing.assert_allclose(*numpy.broadcast_arrays(second[name], first[name]), rtol=5e-3, atol=1e-3, err_msg=name)
 
 
 # --- [WEATHERING]
 
 
-def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
+def test_deposited_mask_stays_on_receiver(addon: Addon, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
     """Keep the committed deposition mask attached to the receiver."""
 
     def panel(label: str, left: float, right: float, height: float) -> bpy.types.Object:
@@ -337,7 +425,7 @@ def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[
     source = panel("Source", -2.0, 2.0, 1.0)
     shield = panel("Shield", -2.0, 0.0, 0.5)
     setup: dict[str, bpy.types.Object | tuple[float, ...] | float | str] = {"source": source, "blocker": shield, "reach": (0.0, 0.0, -2.0), "falloff": 1.0}
-    modifier = settled(attach_modifier(deposition.group, wall, identity.manifest.id, setup | {"attribute": "exposure"}))
+    modifier = settled(attach_modifier(deposition.group, wall, addon.manifest.id, setup | {"attribute": "exposure"}))
     tree = modifier.node_group
     assert isinstance(tree, bpy.types.GeometryNodeTree)
 
@@ -347,7 +435,7 @@ def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[
 
     assert samples() == pytest.approx((0.0, 0.5, 0.5, 0.0))
     with bpy.context.temp_override(active_object=wall, object=wall, selected_objects=[wall], selected_editable_objects=[wall]):
-        settled(execute_tool(tree, identity.manifest.id, setup | {"attribute": "deposit"}))
+        settled(run_node_tool(tree, addon.manifest.id, setup | {"attribute": "deposit"}))
     shield.location.z = 1.0
     assert samples() == pytest.approx((0.5,) * 4)
     wall.location.x = 8.0
@@ -356,7 +444,7 @@ def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[
     assert tuple(attribute_values(wall.data.attributes["deposit"])) == pytest.approx((0.0, 0.5, 0.5, 0.0))
 
 
-def test_runoff_divides_between_intakes(identity: Identity, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
+def test_runoff_divides_between_intakes(addon: Addon, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:
     """Conserve the deposited film as an outlet moves between two guides."""
     panel = bpy.data.meshes.new("Wall")
     panel.from_pydata([(x, 0, z) for z in (0, 0.25, 0.5) for x in (-0.4, -0.2, 0.2, 0.4)], [], [(i, i + 1, i + 5, i + 4) for i in (0, 1, 2, 4, 5, 6)])
@@ -374,7 +462,7 @@ def test_runoff_divides_between_intakes(identity: Identity, linked: Callable[[bp
         attach_modifier(
             runoff.group,
             wall,
-            identity.manifest.id,
+            addon.manifest.id,
             {
                 "source": source,
                 "gravity": (0.0, 0.0, -1.0),

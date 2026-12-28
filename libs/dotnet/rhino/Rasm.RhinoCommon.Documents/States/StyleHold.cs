@@ -50,7 +50,7 @@ public static class StyleHolds {
                select revert;
 
         IO<LayerHold> CaptureLayer(Guid id, Seq<Step<Layer>> steps, Seq<Guid> tracked)
-            => from live in Layers.Table.Find(doc, new ComponentRef<Layer>.ById(id))
+            => from live in Layers.Table.Find(doc, id)
                from copy in Scopes.Acquired(IO.lift(() => {
                    Layer snapshot = new();
                    snapshot.CopyAttributesFrom(live);
@@ -72,7 +72,7 @@ public static class StyleHolds {
 
         IO<Unit> Apply(Seq<LayerHold> layers, Seq<ObjectHold> objects, Seq<(Guid Id, bool Prior, bool Wanted)> lights)
             => layers.Filter(static entry => !entry.Steps.IsEmpty).IterM(entry =>
-                    Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(entry.Id)), entry.Steps).Map(unit))
+                    Layers.Table.Put(doc, entry.Id, entry.Steps).Map(unit))
                 >> objects.Filter(static entry => !entry.Steps.IsEmpty).IterM(entry =>
                     ObjectEdits.Attributes(doc, new ObjectTarget.Ids([entry.Id]), _ => entry.Steps, Some(ObjectModes.Ignored)).Map(unit))
                 >> lights.Filter(static entry => entry.Prior != entry.Wanted).IterM(entry => SetLightEnabled(doc, entry.Id, entry.Wanted));

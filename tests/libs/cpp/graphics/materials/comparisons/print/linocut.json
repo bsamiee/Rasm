@@ -1,0 +1,12 @@
+[
+    {
+        "name": "macaque",
+        "medium": "print",
+        "families": ["relief print", "linoleum print"],
+        "formed": [
+            { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.15 },
+            { "stage": "print_process", "base": "linocut" },
+            { "stage": "paper_sheet", "size": [0.21, 0.25] }
+        ]
+    }
+]

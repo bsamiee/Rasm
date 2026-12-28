@@ -100,6 +100,19 @@ template <uint Most, typename Read, typename Write>
     });
 }
 
+// --- [WIDE_SUMS]
+
+static inline auto add_wide(device uint (&words)[2], const long amount) -> uint {
+    const auto added = [](device uint& word, const uint part) {
+        return part != 0U ? metal::atomic_fetch_add_explicit(reinterpret_cast<device metal::atomic_uint*>(&word), part, metal::memory_order_relaxed) : 0U;
+    };
+    const uint low = uint(amount);
+    const uint carried = uint(added(words[0], low) > UINT_MAX - low);
+    return added(words[1], uint(amount >> 32) + carried);
+}
+
+static inline auto wide_sum(const device uint (&words)[2]) -> long { return as_type<long>(uint2(words[0], words[1])); }
+
 // --- [HISTOGRAMS]
 
 template <uint Bins, typename Observe>
@@ -143,14 +156,18 @@ template <uint Bins, typename Count, typename Observe>
     return recorded;
 }
 
-template <typename Read>
-static inline auto histogram_rank(const uint bins, const float share, const Read read) -> uint {
+static inline auto nearest_rank(const uint count, const float share) -> uint {
     constexpr uint fraction_bits = FLT_MANT_DIG - 1U;
     constexpr uint leading = 1U << fraction_bits;
     const uint bits = as_type<uint>(metal::saturate(share));
     const uint shift = metal::min(FLT_MAX_EXP - 1U + fraction_bits - (bits >> fraction_bits), uint(sizeof(ulong) * CHAR_BIT) - 1U);
-    const ulong product = ulong(leading | (bits & (leading - 1U))) * ulong(read(bins - 1U));
-    const uint rank = 1U + uint((metal::max(product, 1UL) - 1UL) >> shift);
+    const ulong product = ulong(leading | (bits & (leading - 1U))) * ulong(count);
+    return 1U + uint((metal::max(product, 1UL) - 1UL) >> shift);
+}
+
+template <typename Read>
+static inline auto histogram_rank(const uint bins, const float share, const Read read) -> uint {
+    const uint rank = nearest_rank(read(bins - 1U), share);
     return partition_point(0U, bins, [&](const uint at) { return read(at) < rank; });
 }
 #endif

@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# --- [INPUTS] ---------------------------------------------------------------------------
+
+output=$1
+include=$(realpath -- "$2")
+IFS=: read -ra own <<<"$3"
+shift 3
+folder=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -r -- "$work"' EXIT
+compiler=(clang -x c -std=c2y -w "-I${include}")
+cd -- "${include}"
+realpath -- "${own[@]}" >"${work}/own"
+realpath -- "${own[@]}" "$@" >"${work}/packages"
+cd -- "${OLDPWD}"
+mapfile -t own <"${work}/own"
+mapfile -t packages <"${work}/packages"
+
+# --- [DECLARATIONS] ---------------------------------------------------------------------
+
+{
+    find "${packages[@]}" -type f -name '*.h'
+    printf '%s\n' "${packages[@]}" | sed -n '/\.[a-z]*$/p'
+} | LC_ALL=C sort -u | sed 's/.*/#include "&"/' >"${work}/headers.h"
+"${compiler[@]}" -H -fsyntax-only -Xclang -ast-dump=json "${work}/headers.h" >"${work}/declarations.json" 2>"${work}/reached" || {
+    sed -E '/^\.+ /d' "${work}/reached" >&2
+    exit 1
+}
+{
+    printf '%s:' "${output}"
+    sed -nE 's|^\.+ (.*)$| \1|p' "${work}/reached" | tr -d '\n'
+    echo
+} >"${LISTING_DEPFILE:-/dev/null}"
+{
+    find "${packages[@]}" -type d
+    sed -nE 's|^\.+ (.*)/[^/]+\.h$|\1|p' "${work}/reached"
+} | LC_ALL=C sort -u >"${work}/folders"
+mapfile -t folders <"${work}/folders"
+find "${own[@]}" "${folders[@]}" -maxdepth 1 -name listing.jq -exec dirname {} \; | sed "\\|^${folder}\$|d" >"${work}/extensions"
+mapfile -t extensions <"${work}/extensions"
+filter=(jq "${extensions[@]/#/-L}" "-L${folder}")
+find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec jq -c '{path: input_filename, content: .}' {} + >"${work}/documents.json"
+{
+    grep -rnHoE --include='*.h' '^(typedef (struct|enum).*)?\} \w+;$' "${packages[@]}"
+    find "${folders[@]}" -maxdepth 1 -type f -name '*.json' -exec grep -nHoE '^ {4}( {4})?"[^"]+"' {} +
+} >"${work}/places" || true
+find "${own[@]}" -type f -name '*.metal' -exec cat {} + | tr '\n' ' ' | tr -s ' ' | { grep -oE '[A-Z_]+\(\w+(, ?&\w+::\w+)+\)' || true; } >"${work}/calls"
+facts=(--slurpfile documents "${work}/documents.json" --rawfile places "${work}/places" --rawfile packages "${work}/packages" --rawfile own "${work}/own" --rawfile calls "${work}/calls")
+
+# --- [OUTPUT] ---------------------------------------------------------------------------
+
+case ${output} in
+    *.schema.json)
+        "${filter[@]}" "${facts[@]}" -f "${folder}/schema.jq" "${work}/declarations.json" >"${output}"
+        exit
+        ;;
+    *.h)
+        "${filter[@]}" -r "${facts[@]}" -f "${folder}/constants.jq" "${work}/declarations.json" | cat -- <(echo '#pragma once') "${work}/headers.h" - >"${output}"
+        exit
+        ;;
+esac
+"${filter[@]}" -c "${facts[@]}" --arg interface "$(<"${INTERFACE_DIGEST:-/dev/null}")" --arg digest "$(<"${LISTING_DIGEST:-/dev/null}")" -f "${folder}/records.jq" "${work}/declarations.json" >"${work}/facts.json"
+jq -r --rawfile source "${folder}/measurements.c.in" '
+    .state as $state | ($source | sub("@STATE@"; $state // "") | split("@MEASUREMENTS@")) as [$head, $tail] | $head, (.. | objects | .measured // empty | "\(.),"), $tail
+' "${work}/facts.json" | "${compiler[@]}" -include "${work}/headers.h" - -o "${work}/measurements"
+"${work}/measurements" | "${filter[@]}" -c -f "${folder}/measured.jq" "${work}/facts.json" - >"${output}"

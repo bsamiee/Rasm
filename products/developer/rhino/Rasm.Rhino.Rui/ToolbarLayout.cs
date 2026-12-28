@@ -63,20 +63,17 @@ internal sealed class ToolbarLayout(Guid id, ToolbarDefinition toolbar, HostPlat
         => RuiElement.Node("tool_bar_group", container.Id(document.Id),
             new XAttribute("dock_bar_guid64", container.DockBarId(document.Id)),
             new XAttribute("hide_single_tab", container.HidesSingleTab),
-            container.Placement is ToolbarPlacement.Floating { Bounds: var bounds }
-                ? bounds.Map(static frame => new XAttribute("point_floating", Position(frame))).ToSeq() : Seq<XAttribute>(),
+            container.FloatingBounds.Map(static frame => new XAttribute("point_floating", Position(frame))).ToSeq(),
             container.Selected.Bind(selected => tabs.Find(held => string.Equals(held.Tab.Toolbar.Presentation.Name, selected.Presentation.Name, StringComparison.Ordinal)))
                 .Map(held => new XAttribute("active_tool_bar_group", held.Id)).ToSeq(),
             document.Text("text", container.Presentation.Caption),
             new XElement("dock_bar_info",
                 new XAttribute("visible", container.Visible),
-                container.Placement switch {
-                    ToolbarPlacement.Docked { Side: var side } => Seq(new XAttribute("dock_location", side.Key), new XAttribute("floating", value: false)),
-                    ToolbarPlacement.Floating { Returns: var side, Bounds: var initial } => Seq(new XAttribute("dock_location", side.Key), new XAttribute("floating", value: true))
-                        + initial.ToSeq().Bind(static held => Seq(
-                            new XAttribute("float_point", Position(held)),
-                            new XAttribute("float_size", string.Create(CultureInfo.InvariantCulture, $"{held.Width},{held.Height}")))),
-                }),
+                new XAttribute("dock_location", container.Side.Key),
+                new XAttribute("floating", container.Floating),
+                container.FloatingBounds.ToSeq().Bind(static frame => Seq(
+                    new XAttribute("float_point", Position(frame)),
+                    new XAttribute("float_size", string.Create(CultureInfo.InvariantCulture, $"{frame.Width},{frame.Height}"))))),
             from held in tabs
             select RuiElement.Node("tool_bar_group_item", held.Id,
                 new XAttribute("as_menu", held.Tab.AsMenu),

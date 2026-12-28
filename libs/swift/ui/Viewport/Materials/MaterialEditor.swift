@@ -16,12 +16,32 @@ public struct MaterialEditor: View {
         let revision: UInt
     }
 
+    private enum Look: Hashable {
+        case face
+        case grazing
+        case close
+        case corner
+        case all
+
+        var views: [material_view] {
+            switch self {
+            case .face: [.face]
+            case .grazing: [.grazing]
+            case .close: [.close]
+            case .corner: [.corner]
+            case .all: [.face, .grazing, .close, .corner]
+            }
+        }
+    }
+
     @Environment(\.theme) private var theme
     @Binding private var text: String
     @State private var revision: UInt = 0
     @State private var meters: Float?
-    @State private var view = material_view_flags.whole.rawValue
-    @State private var prepared: Result<MaterialProgram, RenderingError>?
+    @State private var form = MaterialPreview.Form.tile
+    @State private var look = Look.face
+    @State private var program: MaterialProgram?
+    @State private var refusal: RenderingError?
     private let library: MaterialLibrary
     private let directory: URL?
     private let studio: Studio?
@@ -39,46 +59,57 @@ public struct MaterialEditor: View {
             CodeEditor(LocalizedStringResource("Material design", bundle: .module), text: $text, highlight: .standard.language("json"))
             VStack {
                 HStack {
-                    Picker(LocalizedStringResource("View", bundle: .module), selection: $view) {
-                        Text("Face", bundle: .module).tag(material_view_flags.whole.rawValue)
-                        Text("Grazing", bundle: .module).tag(material_view_flags.grazing.rawValue)
-                        Text("Close-up", bundle: .module).tag(material_view_flags.macro.rawValue)
-                        Text("Sphere", bundle: .module).tag(material_view_flags.sphere.rawValue)
-                        Text("Cube", bundle: .module).tag(material_view_flags.cube.rawValue)
-                        Text("Contact sheet", bundle: .module).tag(material_view_flags.usual.rawValue)
+                    Picker(LocalizedStringResource("Form", bundle: .module), selection: $form) {
+                        Text("Tile", bundle: .module).tag(MaterialPreview.Form.tile)
+                        Text("Sphere", bundle: .module).tag(MaterialPreview.Form.sphere)
+                        Text("Cube", bundle: .module).tag(MaterialPreview.Form.cube)
+                    }
+                    Picker(LocalizedStringResource("View", bundle: .module), selection: $look) {
+                        Text("Face", bundle: .module).tag(Look.face)
+                        Text("Grazing", bundle: .module).tag(Look.grazing)
+                        Text("Close-up", bundle: .module).tag(Look.close)
+                        Text("Corner", bundle: .module).tag(Look.corner)
+                        Text("Contact sheet", bundle: .module).tag(Look.all)
                     }
                     Button(LocalizedStringResource("Reload images", bundle: .module), systemImage: "arrow.clockwise") { revision &+= 1 }.labelStyle(.iconOnly)
                 }
-                switch prepared {
-                case .success(let program):
-                    let width = Binding(get: { meters ?? program.width }, set: { meters = $0 })
-                    TextField(value: width, format: .number) { Text("Width (m)", bundle: .module) }
-                    MaterialPreview(program, spanning: width.wrappedValue, views: material_view_flags(rawValue: view), by: studio)
-                    DisclosureGroup(LocalizedStringResource("Stages", bundle: .module)) {
-                        ScrollView {
-                            VStack(alignment: .leading) {
-                                ForEach(program.stages.enumerated(), id: \.offset) { _, entry in
-                                    Text(verbatim: [entry.stage.name, entry.preset].compactMap(\.self).joined(separator: ".")).monospaced()
-                                    entry.preset.flatMap { entry.stage.presets[$0]?.source }.map { Text(verbatim: $0).foregroundStyle(.secondary) }
-                                }
-                            }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                case .failure(let error): MaterialFailure(error: error)
-                case nil: ProgressView { Text("Preparing material", bundle: .module) }
+                program.map(preview)
+                switch (refusal, program) {
+                case (let refusal?, _): MaterialFailure(error: refusal, isBrief: program != nil)
+                case (nil, nil): ProgressView { Text("Preparing material", bundle: .module) }
+                case (nil, .some): EmptyView()
                 }
             }.padding(theme.spacing.sm).frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.task(id: document) {
-            do { try await Task.sleep(for: .seconds(theme.motion.micro.duration)) } catch { return }
-            let result = await Result { () async throws(RenderingError) in try await Self.prepare(document, in: library) }
-            switch Task.isCancelled {
-            case true: return
-            case false: prepared = result
+        }.task(id: document) { await prepare(document) }
+    }
+
+    @ViewBuilder private func preview(_ program: MaterialProgram) -> some View {
+        let width = Binding(get: { meters ?? program.width }, set: { meters = $0 })
+        TextField(value: width, format: .number) { Text("Width (m)", bundle: .module) }
+        MaterialPreview(program, as: form, spanning: width.wrappedValue, seen: look.views, by: studio)
+        DisclosureGroup(LocalizedStringResource("Stages", bundle: .module)) {
+            ScrollView {
+                VStack(alignment: .leading) {
+                    ForEach(program.stages.enumerated(), id: \.offset) { _, entry in
+                        Text(verbatim: [entry.stage.name, entry.preset].compactMap(\.self).joined(separator: ".")).monospaced()
+                        entry.preset.flatMap { entry.stage.presets[$0]?.source }.map { Text(verbatim: $0).foregroundStyle(.secondary) }
+                    }
+                }.textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
 
-    @concurrent private static func prepare(_ document: Document, in library: MaterialLibrary) async throws(RenderingError) -> MaterialProgram {
+    private func prepare(_ document: Document) async {
+        do { try await Task.sleep(for: .seconds(theme.motion.micro.duration)) } catch { return }
+        do throws(RenderingError) {
+            let prepared = try await Self.program(of: document, in: library)
+            (program, refusal) = (prepared, nil)
+        } catch {
+            refusal = error == .cancelled ? refusal : error
+        }
+    }
+
+    @concurrent private static func program(of document: Document, in library: MaterialLibrary) async throws(RenderingError) -> MaterialProgram {
         try RenderingError.checkCancellation()
         let design = try MaterialDesign(document.text, in: library, relativeTo: document.directory)
         return try await MaterialProgram(design)

@@ -4,4 +4,4 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_NAMED_EFFECT("effect_picture_grain", Picture_grain);
+INSTANTIATE_EFFECT(effect_worn_film);

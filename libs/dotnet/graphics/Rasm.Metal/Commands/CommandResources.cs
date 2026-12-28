@@ -10,56 +10,71 @@ namespace Rasm.Metal.Commands;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed class CommandResources(TexturePool textures, Action finished) {
-    private readonly Dictionary<TextureKey, IMTLTexture> _held = [];
+    private readonly Dictionary<TextureKey, TextureLease> _read = [];
     private readonly Dictionary<TextureKey, CachedTexture> _made = [];
-    private readonly List<(SpareShape Shape, IMTLResource Resource)> _transient = [];
+    private readonly System.Collections.Generic.HashSet<NativeHandle> _own = [];
     private readonly List<IDisposable> _owners = [];
     private HashMap<UInt128, UInt128> _observed;
-    private LanguageExt.HashSet<NativeHandle> _lent;
-    private int _released;
+    private bool _released;
 
     internal Unit Observe(HashMap<UInt128, UInt128> stamps) {
         _observed += stamps;
         return unit;
     }
 
-    internal Unit Lent(Seq<IMTLTexture> textures) => ignore(_lent = _lent.TryAddRange(textures.Map(static texture => texture.Handle)));
+    internal Unit Lent(Seq<IMTLTexture> lent) => textures.Lent(lent.Map(static texture => texture.Handle).Filter(_own.Contains));
 
     internal T Hold<T>(T owner) where T : IDisposable {
-        _owners.Add(owner);
+        ignore(Keep(owner));
         return owner;
     }
 
+    internal Unit Keep(IDisposable owner) {
+        lock (_owners)
+            return _released ? fun(owner.Dispose)() : fun(() => _owners.Add(owner))();
+    }
+
+    // --- [CONTENT]
+
     internal Option<IMTLTexture> Found(TextureKey key)
-        => Optional(_made.GetValueOrDefault(key)).Map(static made => made.Texture)
-            || Optional(_held.GetValueOrDefault(key)) || textures.Held(key).Map(texture => _held[key] = texture);
+        => Optional(_made.GetValueOrDefault(key)).Map(static made => made.Texture.Texture)
+            || Optional(_read.GetValueOrDefault(key)).Map(static held => held.Texture)
+            || textures.Contents.Found(key).Map(found => Rented(_read[key] = found));
 
-    internal IMTLTexture Made(TextureKey key, IMTLTexture texture, Seq<TextureKey> ancestors = default, HashMap<UInt128, UInt128> stamps = default)
-        => (_made[key] = new CachedTexture(texture, ancestors, stamps)).Texture;
+    internal IMTLTexture Made(TextureKey key, TextureLease texture, Seq<TextureKey> ancestors = default, HashMap<UInt128, UInt128> stamps = default) {
+        _made[key] = new CachedTexture(texture, ancestors, stamps);
+        return Own(texture);
+    }
 
-    internal Fin<IMTLTexture> Texture(PixelExtent extent, int channels, TargetKind kind)
-        => TexturePool.WithImage(extent, channels, MTLStorageMode.Private, Texture, kind);
+    // --- [SCRATCH]
 
-    internal Fin<IMTLTexture> Texture(MTLTextureDescriptor descriptor) => Rented(SpareShape.Of(descriptor), () => textures.Allocated(descriptor));
+    internal Fin<IMTLTexture> Texture(PixelExtent extent, int channels, TargetKind kind) => textures.Leased(extent, channels, kind).Map(Rented);
 
-    internal Fin<IMTLBuffer> Buffer(nuint length) => Rented(new SpareShape(length), () => textures.Private(length));
+    internal Fin<IMTLTexture> Texture(MTLTextureDescriptor descriptor) => textures.Leased(descriptor).Map(Rented);
 
-    private Fin<T> Rented<T>(SpareShape shape, Func<Fin<T>> made) where T : class, IMTLResource
-        => textures.Spare<T>(shape).Match(Some: Fin.Succ, None: made).Map(resource => {
-            _transient.Add((shape, resource));
-            return resource;
-        });
+    internal Fin<IMTLBuffer> Buffer(nuint length) => textures.Leased(length).Map(lease => Hold(lease).Buffer);
+
+    private IMTLTexture Rented(TextureLease lease) => Own(Hold(lease));
+
+    private IMTLTexture Own(TextureLease lease) {
+        _ = _own.Add(lease.Texture.Handle);
+        return lease.Texture;
+    }
+
+    // --- [CLEANUP]
 
     internal Unit Release(bool published) {
-        return Interlocked.Exchange(ref _released, 1) is 0 ? Released() : unit;
+        bool ended;
+        lock (_owners)
+            (ended, _released) = (_released, true);
+        return ended ? unit : Released(published);
+    }
 
-        Unit Released() {
-            Seq<Fin<Unit>> releases = toSeq(_owners).Map(static owner => Try.lift(owner.Dispose).Run()).Strict();
-            _owners.Clear();
-            Fin<Unit> cache = Try.lift(() => textures.Released(_held.Keys, published ? _made : [], published ? _transient : [],
-                published ? [] : _made.Values.Select(static made => made.Texture).Concat(_transient.Select(static rented => rented.Resource)),
-                published ? _observed : default, _lent)).Run();
-            return releases.Add(cache).Add(Try.lift(finished).Run()).Traverse(identity).As().Map(static _ => unit).ThrowIfFail();
-        }
+    private Unit Released(bool published) {
+        Seq<Fin<Unit>> releases = toSeq(_owners).Map(static owner => Try.lift(owner.Dispose).Run()).Strict();
+        Fin<Unit> settled = Try.lift(() => published
+            ? textures.Contents.Settled(toSeq(_read.Keys).Strict(), toSeq(_made).Map(static made => (made.Key, made.Value)).Strict(), _observed)
+            : toSeq(_made.Values).Iter(static made => made.Texture.Dispose())).Run();
+        return releases.Add(settled).Add(Try.lift(finished).Run()).Traverse(identity).As().Map(static _ => unit).ThrowIfFail();
     }
 }

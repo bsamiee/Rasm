@@ -1,0 +1,60 @@
+{
+    "material_strands": { "torn_fibers": { "source": "Softwood pulp of 1 to 3 mm, 30 um wide", "length": 0.0018, "length_spread": 0.9, "width": 3e-5, "width_spread": 0.5, "depth": 8e-6, "curvature_spread": 500.0, "orientation_spread": 1.2, "density": 0.7, "density_spread": 0.8, "taper": 0.4, "seed": 51 } },
+    "material_tearing": {
+        "torn_copy": {
+            "source": "Fitted to 22 rims of 11 torn white strips at 300 dpi: 0.36 mm of stray about a 20 mm mean, 0.53 mm between points 2.7 mm apart, a fringe of 0.2 mm and a rim at most 1.0 to 1.7 mm wide. Their grain is unknown",
+            "path": {
+                "waypoints": [
+                    { "name": "start", "position": [-10.0, 0.1, 0.0], "facing": [0.0, 0.0, 1.0], "from": 4294967295 },
+                    { "name": "end", "position": [10.0, 0.1, 0.0], "facing": [0.0, 0.0, 1.0], "from": 0 }
+                ]
+            },
+            "grain": 1.5708,
+            "fingering": 2.5,
+            "stray": 0.0008,
+            "reach": 0.02,
+            "bevel": 0.0013,
+            "pull": 0.6,
+            "depth": 1.0,
+            "fibers": "torn_fibers",
+            "fringe": 0.0004,
+            "face": "paper",
+            "seed": 1
+        },
+        "torn_along_grain": { "source": "The same sheet torn with its fibers, which hold it straight. An estimate", "base": "torn_copy", "grain": 0.0, "fingering": 6.0, "bevel": 0.0008, "fringe": 0.0002, "seed": 2 },
+        "deckle_torn": { "source": "Wet-torn rag paper with a long feathered edge. An estimate", "base": "torn_copy", "fingering": 1.2, "stray": 0.0016, "reach": 0.03, "bevel": 0.0045, "pull": 1.0, "fringe": 0.0028, "fibers": { "base": "torn_fibers", "length": 0.004, "density": 1.4 }, "seed": 3 },
+        "label_torn_off": {
+            "source": "Face stock left behind where a label was pulled off. An estimate",
+            "share": 0.45,
+            "size": 0.03,
+            "grain": 0.2,
+            "fingering": 3.0,
+            "stray": 0.0004,
+            "reach": 0.006,
+            "bevel": 0.0009,
+            "pull": 1.0,
+            "depth": 0.55,
+            "fibers": { "base": "torn_fibers", "density": 0.3 },
+            "face": "paper",
+            "seed": 4
+        },
+        "liner_torn_off": {
+            "source": "Outline of the torn liner in ambientCG Cardboard001 (CC0), fingers along the fibers",
+            "share": 0.45,
+            "size": 0.09,
+            "grain": 1.5708,
+            "fingering": 3.2,
+            "stray": 0.0018,
+            "reach": 0.012,
+            "bevel": 0.0022,
+            "pull": 1.0,
+            "depth": 1.0,
+            "lift": 0.0004,
+            "curl": 0.004,
+            "fibers": { "base": "torn_fibers", "density": 0.5 },
+            "fringe": 0.0012,
+            "face": "kraft",
+            "seed": 5
+        }
+    }
+}

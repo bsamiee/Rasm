@@ -5,8 +5,8 @@
 #include <cstdint>
 #include <memory>
 
+#include "rhino/errors.h"
 #include "rhino/input/guides.h"
-#include "rhino/values/errors.h"
 #include "rhino_host/headless_document.hpp"
 #include "rhino_host/library_session.hpp"
 

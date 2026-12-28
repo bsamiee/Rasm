@@ -2,7 +2,7 @@ using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rhino.Runtime.InteropWrappers;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
 
@@ -22,19 +22,21 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
 
     public sealed record Unwrapped(MeshUnwrapMethod Method) : MeshCombination { public Option<Plane> Symmetry { get; init; } }
 
-    public unsafe IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Mesh> meshes) {
+    public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Mesh> meshes) => Operations.Abandonable(meshes, held => Combined(conditions, held));
+
+    private unsafe IO<Shapes<Mesh>> Combined(Conditions conditions, Seq<Mesh> meshes) {
         Seq<int> indices = toSeq(Range(0, meshes.Count));
         Seq<IO<Mesh>> copies = meshes.Map(static mesh => Calls.Copied(mesh));
 
-        return Calls.OnGeometry([.. meshes], this switch {
+        return this switch {
             Joined { MissingColors: var missing } => IO.lift(() => missing.IsSome || Native.Available).Bind(native => native
-                ? (from inputs in Pointed(meshes)
-                   let colors = missing.IfNone([]).Map(Native.Argb).Strict()
-                   from joined in IO.lift(() => Native.Geometry<Mesh>(nameof(Joined), made => {
-                       fixed (rhino_color* first = colors.AsSpan())
-                           return ModelingNative.rhino_mesh_join_create((void*)inputs.ConstPointer(), first, (nuint)colors.Count, (void**)made);
-                   }, inputs, meshes))
-                   select joined).Bracket()
+                ? IO.lift(() => Native.Geometry<Mesh>(nameof(Joined), made => {
+                    nint[] inputs = [.. meshes.Map(static mesh => Interop.NativeGeometryConstPointer(mesh))];
+                    rhino_color[] colors = [.. missing.IfNone([]).Map(Native.Argb)];
+                    fixed (nint* first = inputs)
+                    fixed (rhino_color* defaults = colors)
+                        return ModelingNative.rhino_meshes_join((void**)first, (nuint)inputs.Length, defaults, (nuint)colors.Length, (void**)made);
+                }, meshes))
                 : Scopes.Transfer(static () => new Mesh(), joined => IO.lift(() => joined.Append(meshes)).Bind(_ => Calls.Of(() => joined))))
                 .Map(joined => new Shapes<Mesh>(joined) { Sources = [indices] }),
             MatchedEdges match when !double.IsFinite(match.Distance) || match.Distance < 0d =>
@@ -61,9 +63,6 @@ public closed record MeshCombination : IOperation<Seq<Mesh>, Shapes<Mesh>> {
                                     from accepted in Calls.Accepted(() => unwrapper.Unwrap(method))
                                     select unit).Bracket()
                  select Shapes<Mesh>.Corresponding(held)).BracketFail(),
-        });
+        };
     }
-
-    internal static IO<SimpleArrayMeshPointer> Pointed(Seq<Mesh> meshes)
-        => use(static () => new SimpleArrayMeshPointer()).Bind(array => IO.lift(() => meshes.Iter(mesh => array.Add(mesh, asConst: true)).Return(array)));
 }

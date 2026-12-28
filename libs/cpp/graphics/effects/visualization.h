@@ -1,6 +1,5 @@
 #pragma once
 
-#include <simd/vector_types.h>
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 #else
@@ -13,127 +12,9 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t {
-    shader_comparison_most_reach = 8U,
-    shader_most_series_samples = 1U << 19U,
-    shader_most_stroke_columns = 256U,
-    shader_most_terrain_lights = 32U,
-    shader_most_convolution_steps = 32U,
-    shader_convolution_tile = 256U,
-    shader_most_glyph_bands = 255U,
-    shader_most_glyph_entries = 1U << 12U,
-    shader_glyph_entry_continued = 1U << 31U,
-    shader_most_atlas_curves = 1U << 10U,
-    shader_most_extrusion_steps = 256U,
-    shader_most_tube_breaks = 64U,
-    shader_most_bevel_heights = 256U
-};
+enum : uint32_t { shader_comparison_most_reach = 8U, shader_most_extrusion_steps = 256U, shader_most_tube_breaks = 64U, shader_most_bevel_heights = 256U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-// --- [CHARTS]
-
-typedef enum __attribute__((enum_extensibility(closed))) shader_scatter_shape : uint32_t {
-    shader_scatter_shape_disk,
-    shader_scatter_shape_square,
-    shader_scatter_shape_triangle,
-    shader_scatter_shape_diamond
-} shader_scatter_shape;
-
-typedef struct shader_series_reduction {
-    simd_uint2 samples;
-    uint32_t columns;
-    uint32_t bucket_size;
-    float peak;
-} shader_series_reduction;
-
-typedef struct shader_series_column {
-    simd_float2 endpoints;
-    simd_float2 extent;
-    float mean_square;
-    uint32_t finite_count;
-    uint32_t sample_count;
-} shader_series_column;
-
-typedef struct shader_series_style {
-    simd_float4 line;
-    simd_float2 viewport;
-    float lowest MEANING("Value at the bottom of the viewport");
-    float span MEANING("Values from there to the top");
-    float width MEANING("Pixels the line covers");
-    float baseline MEANING("Value the fill reaches down or up to");
-    float fill_opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity of the fill");
-    uint32_t columns;
-    uint32_t colors;
-} shader_series_style;
-
-typedef struct shader_waveform_style {
-    simd_float4 played;
-    simd_float4 remaining;
-    simd_float2 viewport;
-    float peak MEANING("Level that reaches the edge of the viewport");
-    float playhead PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the width already played");
-    float width MEANING("Pixels a bar covers, 0 for a continuous envelope");
-    float gap MEANING("Least pixels between two bars");
-    float rms_contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity peaks lose beyond the root mean square");
-    uint32_t columns;
-} shader_waveform_style;
-
-typedef struct shader_plot_region {
-    simd_float2 minimum;
-    simd_float2 extent;
-} shader_plot_region;
-
-typedef struct shader_density_grid {
-    simd_float2 origin;
-    simd_uint2 cells;
-    float cell_size;
-    uint32_t hexagonal;
-} shader_density_grid;
-
-typedef struct shader_density_style {
-    shader_density_grid grid;
-    shader_plot_region region;
-    float reference MEANING("Points in a cell that reach the end of the ramp");
-    float gap MEANING("Share of a cell left between two");
-    float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far a cell shrinks with its points");
-    float roundness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Corner radius over half the cell");
-    uint32_t logarithmic;
-    uint32_t colors;
-} shader_density_style;
-
-typedef struct shader_scatter_mark {
-    simd_float2 location;
-    float radius;
-    shader_scatter_shape shape;
-    uint32_t category;
-    float opacity;
-    float corner;
-    uint32_t reserved;
-} shader_scatter_mark;
-
-typedef struct shader_scatter_style {
-    simd_float4 outline;
-    shader_density_grid grid;
-    shader_plot_region region;
-    simd_float2 viewport;
-    float outline_width MEANING("Pixels the outline covers, centered on the edge");
-    float crowding MEANING("Opacity a mark divides by for each neighbor in its cell");
-} shader_scatter_style;
-
-typedef struct shader_treemap_node {
-    simd_float4 color;
-    simd_float2 origin;
-    simd_float2 size;
-    simd_float2 curvature MEANING("Change of the cushion's slope across the viewport");
-    simd_float2 slope MEANING("Slope of the cushion at the viewport's origin");
-} shader_treemap_node;
-
-typedef struct shader_treemap_style {
-    simd_float3 light MEANING("Unit direction toward the light");
-    simd_float2 viewport;
-    float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a side facing away keeps");
-} shader_treemap_style;
 
 // --- [RASTERS]
 
@@ -154,110 +35,7 @@ typedef struct shader_image_comparison {
     uint32_t colors;
 } shader_image_comparison;
 
-typedef struct shader_heat_cells {
-    simd_float4 missing;
-    simd_float4 hatch;
-    simd_float2 domain;
-    float gap;
-    float corner_radius;
-    float smoothing;
-    uint32_t levels;
-    float hatch_pitch;
-    float hatch_angle;
-    float hatch_width;
-    float hatch_phase;
-    uint32_t colors;
-} shader_heat_cells;
-
-typedef struct shader_terrain_light {
-    packed_float3 toward;
-    float weight;
-} shader_terrain_light;
-
-typedef struct shader_hillshade {
-    simd_float2 rise MEANING("Exaggerated height over the size of a cell, across and down");
-    float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the shading over the plain ramp");
-    float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Light a slope facing away keeps");
-    float aspect PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Weight a light keeps on slopes that run across it");
-    uint32_t lights PARAMETER(parameter_unit_one, 0U, shader_most_terrain_lights, "Lights bound");
-    uint32_t colors;
-} shader_hillshade;
-
-typedef struct shader_convolution_field {
-    float lowest MEANING("Length at the start of the ramp");
-    float span MEANING("Lengths from there to its end");
-    uint32_t axes MEANING("Whether a vector and its opposite mean the same");
-} shader_convolution_field;
-
-typedef struct shader_line_convolution {
-    simd_float2 grain MEANING("Repeats of the noise tile across the output");
-    float length MEANING("Pixels followed to each side");
-    float drift MEANING("Tiles the noise has moved");
-    float contrast;
-    float tint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Change of the color between a dark and a light streak");
-    uint32_t steps PARAMETER(parameter_unit_one, 1U, shader_most_convolution_steps, "Steps to each side, and weights bound");
-    uint32_t axes MEANING("Whether a vector and its opposite mean the same");
-    uint32_t colors;
-} shader_line_convolution;
-
-typedef struct shader_spectrogram_column {
-    uint32_t column;
-    uint32_t decibels;
-} shader_spectrogram_column;
-
-typedef struct shader_spectrogram {
-    float lowest MEANING("Decibels at the start of the ramp");
-    float span MEANING("Decibels from there to its end");
-    float first_bin MEANING("Bin at the bottom, its binary logarithm on a logarithmic axis");
-    float last_bin MEANING("Bin at the top, its binary logarithm on a logarithmic axis");
-    uint32_t head MEANING("Column written next");
-    uint32_t populated;
-    uint32_t logarithmic;
-    uint32_t colors;
-} shader_spectrogram;
-
 // --- [GLYPHS]
-
-typedef struct shader_glyph_curve {
-    packed_float2 start;
-    packed_float2 control;
-    packed_float2 end;
-    packed_float2 following MEANING("Direction in which the next curve leaves the end of this one");
-    uint32_t channels MEANING("Bits of the distance channels this curve belongs to");
-} shader_glyph_curve;
-
-typedef struct shader_glyph_instance {
-    metal_packed_float4x4 transform MEANING("Space of the glyph to clip space");
-    simd_float4 color;
-    simd_float4 extent MEANING("Low corner and size of the quad in the space of the glyph");
-    simd_float4 picture MEANING("Low corner and size of its bitmap there");
-    simd_uint2 texels MEANING("Size of that bitmap, 0 for an outline");
-    uint32_t first_texel;
-    float phase PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far the glyph has appeared");
-    float rise MEANING("Pixels still to travel");
-    float blur MEANING("Pixels its motion spreads it to each side");
-    float grain MEANING("Pixels of a grain of ink, 0 for an even fade");
-    uint32_t reserved;
-} shader_glyph_instance;
-
-typedef struct shader_glyph_drawing {
-    simd_float2 step MEANING("Step of a pixel in clip space along the motion of a reveal");
-    float embolden MEANING("Pixels an outline grows on every side");
-    float softness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the reveal over which a grain appears");
-    uint32_t bands PARAMETER(parameter_unit_one, 1U, shader_most_glyph_bands, "Horizontal bands each glyph is cut into");
-    uint32_t reserved;
-} shader_glyph_drawing;
-
-typedef struct shader_glyph_atlas {
-    simd_uint2 tile;
-    uint32_t columns;
-    float reach MEANING("Texels from an edge at which distance ends");
-} shader_glyph_atlas;
-
-typedef struct shader_glyph_placement {
-    packed_float2 origin;
-    float scale;
-} shader_glyph_placement;
 
 typedef struct shader_glyph_tile {
     packed_float4 crop MEANING("Low corner and size of the glyph in its atlas");
@@ -431,7 +209,7 @@ typedef struct shader_flow_emission {
     simd_float2 extent;
     simd_float2 lifetime;
     uint32_t seed;
-    metal_display_encoding encoding;
+    shading_color_encoding encoding;
 } shader_flow_emission;
 
 typedef struct shader_flow_particle {
@@ -459,30 +237,7 @@ typedef struct shader_trail_style {
     uint32_t reserved;
 } shader_trail_style;
 
-static_assert(sizeof(shader_series_reduction) == 24U && alignof(shader_series_reduction) == 8U);
-static_assert(sizeof(shader_series_column) == 32U && alignof(shader_series_column) == 8U);
-static_assert(sizeof(shader_series_style) == 64U && alignof(shader_series_style) == 16U);
-static_assert(sizeof(shader_waveform_style) == 64U && alignof(shader_waveform_style) == 16U);
-static_assert(sizeof(shader_plot_region) == 16U && alignof(shader_plot_region) == 8U);
-static_assert(sizeof(shader_density_grid) == 24U && alignof(shader_density_grid) == 8U);
-static_assert(sizeof(shader_density_style) == 64U && alignof(shader_density_style) == 8U);
-static_assert(sizeof(shader_scatter_mark) == 32U && alignof(shader_scatter_mark) == 8U);
-static_assert(sizeof(shader_scatter_style) == 80U && alignof(shader_scatter_style) == 16U);
-static_assert(sizeof(shader_treemap_node) == 48U && alignof(shader_treemap_node) == 16U);
-static_assert(sizeof(shader_treemap_style) == 32U && alignof(shader_treemap_style) == 16U);
 static_assert(sizeof(shader_image_comparison) == 52U && alignof(shader_image_comparison) == 4U);
-static_assert(sizeof(shader_heat_cells) == 80U && alignof(shader_heat_cells) == 16U);
-static_assert(sizeof(shader_terrain_light) == 16U && alignof(shader_terrain_light) == 4U);
-static_assert(sizeof(shader_hillshade) == 32U && alignof(shader_hillshade) == 8U);
-static_assert(sizeof(shader_convolution_field) == 12U && alignof(shader_convolution_field) == 4U);
-static_assert(sizeof(shader_line_convolution) == 40U && alignof(shader_line_convolution) == 8U);
-static_assert(sizeof(shader_spectrogram_column) == 8U && alignof(shader_spectrogram_column) == 4U);
-static_assert(sizeof(shader_spectrogram) == 32U && alignof(shader_spectrogram) == 4U);
-static_assert(sizeof(shader_glyph_curve) == 36U && alignof(shader_glyph_curve) == 4U);
-static_assert(sizeof(shader_glyph_instance) == 144U && alignof(shader_glyph_instance) == 16U);
-static_assert(sizeof(shader_glyph_drawing) == 24U && alignof(shader_glyph_drawing) == 8U);
-static_assert(sizeof(shader_glyph_atlas) == 16U && alignof(shader_glyph_atlas) == 8U);
-static_assert(sizeof(shader_glyph_placement) == 12U && alignof(shader_glyph_placement) == 4U);
 static_assert(sizeof(shader_glyph_tile) == 20U && alignof(shader_glyph_tile) == 4U);
 static_assert(sizeof(shader_glyph_halo) == 12U && alignof(shader_glyph_halo) == 4U);
 static_assert(sizeof(shader_glyph_solid) == 256U && alignof(shader_glyph_solid) == 16U);

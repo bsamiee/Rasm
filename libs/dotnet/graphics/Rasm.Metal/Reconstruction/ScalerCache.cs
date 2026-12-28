@@ -10,8 +10,8 @@ using MetalFX;
 using MetalPerformanceShaders;
 using ObjCRuntime;
 using Rasm.Imaging;
-using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Reconstruction;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
@@ -89,7 +89,7 @@ internal sealed class ScalerCache(IMTLDevice device) : IDisposable {
 
     private readonly IScopedCache<SpatialKey, LockedScaler<IMTLFXSpatialScaler>> _spatial =
         PipelineCache.Scoped<SpatialKey, LockedScaler<IMTLFXSpatialScaler>>(16);
-    private readonly ConditionalWeakTable<Imaging.Filtering.TemporalHistory, History> _histories = [];
+    private readonly ConditionalWeakTable<Imaging.Reconstruction.TemporalHistory, History> _histories = [];
 
     static ScalerCache() => _ = NativeLibrary.TryLoad(Constants.MetalFXLibrary, out _);
 
@@ -104,16 +104,16 @@ internal sealed class ScalerCache(IMTLDevice device) : IDisposable {
                 return PipelineCache.Refused(descriptor.Create(device), error: null, missing);
             }).Map(static made => new LockedScaler<IMTLFXSpatialScaler>(made)));
 
-    internal Fin<Lifetime<LockedScaler<IMTLFXTemporalScaler>>> Temporal(Imaging.Filtering.TemporalHistory history, TemporalKey key)
+    internal Fin<Lifetime<LockedScaler<IMTLFXTemporalScaler>>> Temporal(Imaging.Reconstruction.TemporalHistory history, TemporalKey key)
         => _histories.GetValue(history, static _ => new()).Open(key, CreatedTemporal);
 
-    internal Fin<Lifetime<LockedScaler<IMTLFXTemporalDenoisedScaler>>> TemporalDenoised(Imaging.Filtering.TemporalHistory history, TemporalDenoisedKey key)
+    internal Fin<Lifetime<LockedScaler<IMTLFXTemporalDenoisedScaler>>> TemporalDenoised(Imaging.Reconstruction.TemporalHistory history, TemporalDenoisedKey key)
         => _histories.GetValue(history, static _ => new()).Open(key, CreatedTemporalDenoised);
 
-    internal Fin<Lifetime<LockedScaler<IMTLFXFrameInterpolator>>> Interpolated(Imaging.Filtering.TemporalHistory history, InterpolationKey key)
+    internal Fin<Lifetime<LockedScaler<IMTLFXFrameInterpolator>>> Interpolated(Imaging.Reconstruction.TemporalHistory history, InterpolationKey key)
         => _histories.GetValue(history, static _ => new()).Open(key, CreatedInterpolator);
 
-    internal Fin<Lifetime<LockedScaler<AccumulatedFrames>>> Accumulated(Imaging.Filtering.TemporalHistory history, PixelExtent extent)
+    internal Fin<Lifetime<LockedScaler<AccumulatedFrames>>> Accumulated(Imaging.Reconstruction.TemporalHistory history, PixelExtent extent)
         => _histories.GetValue(history, static _ => new()).Open(extent, CreatedFrames);
 
     private Fin<AccumulatedFrames> CreatedFrames(PixelExtent extent) {
@@ -217,7 +217,7 @@ internal sealed class ScalerCache(IMTLDevice device) : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Upscaling {
-    internal static IO<Unit> Encode(CommandScope scope, PixelPass.Upscaled pass, MPSImage source, MPSImage destination)
+    internal static IO<Unit> Encode(CommandScope scope, Picture.Upscaled pass, MPSImage source, MPSImage destination)
         => from input in source.Colored
            from output in destination.Colored
            from matched in IO.lift(Fault.Unless(output == pass.Extent && (input == output || pass.Method is not (UpscaleMethod.Interpolated or UpscaleMethod.Accumulated)),
@@ -371,9 +371,9 @@ internal static class Upscaling {
                input, output, source.PixelFormat, depth.PixelFormat, motion.PixelFormat, destination.PixelFormat,
                inputs.Exposure.IsNone, reactive.Map(static texture => texture.PixelFormat)), depth, motion, reactive, exposure);
 
-    private static IO<Option<IMTLTexture>> MatchedGuide(CommandScope scope, Option<PixelPass> pass, PixelExtent expected) => pass.TraverseM(guide => MatchedGuide(scope, guide, expected)).As();
+    private static IO<Option<IMTLTexture>> MatchedGuide(CommandScope scope, Option<Picture> pass, PixelExtent expected) => pass.TraverseM(guide => MatchedGuide(scope, guide, expected)).As();
 
-    private static IO<IMTLTexture> MatchedGuide(CommandScope scope, PixelPass pass, PixelExtent expected)
+    private static IO<IMTLTexture> MatchedGuide(CommandScope scope, Picture pass, PixelExtent expected)
         => from image in scope.Image(pass)
            from extent in image.Colored
            let texture = image.Texture
@@ -402,7 +402,7 @@ internal static class Upscaling {
 
         Unit Encoded(IMTLTexture written) {
             lock (held.Gate) {
-                ignore(scope.Stream.Settled().Spent(typeof(T).Name, (long)extent.Width * extent.Height));
+                ignore(scope.Stream.Settled().Spent(new WorkKey(typeof(T).Name), (double)extent.Width * extent.Height));
                 ignore(scope.Stream.Resources.Lent(read.Add(written)));
                 try {
                     configure();
@@ -424,7 +424,7 @@ internal static class Upscaling {
         }
     }
 
-    private static IO<Option<IMTLTexture>> ExposureHalf(CommandScope scope, Option<PixelPass> exposure)
+    private static IO<Option<IMTLTexture>> ExposureHalf(CommandScope scope, Option<Picture> exposure)
         => exposure.TraverseM(pass =>
             from image in scope.Image(pass)
             let source = image.Texture

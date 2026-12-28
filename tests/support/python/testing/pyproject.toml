@@ -5,27 +5,26 @@ name              = "rasm-testing"
 version           = "0.1.0"
 description       = "Shared pytest fixtures, assertions, and benchmark oracles"
 classifiers       = ["Private :: Do Not Upload"]
-requires-python   = ">=3.13"
 import-names      = ["rasm.testing"]
 import-namespaces = ["rasm"]
+requires-python   = ">=3.13"
 
 dependencies = [
-    "expression",      # Results and options the outcome assertions settle
-    "hypothesis",      # Profiles and storage the plugin registers
-    "msgspec",         # Hosted request records and Darwin counter records
-    "packaging",       # Extra markers deciding which fixture plugins load
-    "pytest",          # Fixtures, hooks, and assertions of every plugin
+    "expression",
+    "hypothesis",
+    "msgspec",
+    "packaging",
+    "pytest",
     "pytest-randomly", # Random test order and seeds, loaded by `-p randomly`
     "pytest-socket",   # Network refusal inside tests, loaded by `-p pytest_socket`
     "pytest-timeout",  # Per-test deadline, loaded by `-p timeout`
-    "rasm-records",    # Faults and outcomes the assertions settle
+    "rasm-records",
 ]
 
 [project.optional-dependencies]
 arrays    = ["numpy"]                                                                                                   # Seeded plates and array digests
 bench     = ["memray; sys_platform != 'win32'", "psutil", "pytest-benchmark", "pytest-memray; sys_platform != 'win32'"] # Benchmark fixture, memory budgets, allocation captures, and resident bytes off Darwin
 fonts     = ["fonttools"]                                                                                               # Probe fonts built in memory
-hosting   = ["anyio", "hypercorn"]                                                                                      # HTTP server a test hosts
 ocio      = ["opencolorio; python_version == '3.13'"]                                                                   # Session OCIO config on Blender's interpreter
 telemetry = ["opentelemetry-api", "opentelemetry-test-utils", "structlog"]                                              # Context, provider state and logging isolation
 
@@ -33,13 +32,9 @@ telemetry = ["opentelemetry-api", "opentelemetry-test-utils", "structlog"]      
 rasm_testing = "rasm.testing.plugin"
 
 [project.entry-points."pytest11.optional"]
-rasm_hosting   = "rasm.testing.hosting"
 rasm_telemetry = "rasm.testing.telemetry"
 rasm_bench     = "rasm.testing.bench"
 rasm_ocio      = "rasm.testing.ocio"
-
-[dependency-groups]
-test = ["httpx2"] # Client for the hosting fixture tests
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
@@ -52,8 +47,3 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-testing"]
 exclude                    = ["*", "!*.py", "!py.typed", "test_*.py"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/testing" }
-
-# --- [RUFF] -----------------------------------------------------------------------------
-
-[tool.ruff]
-extend = "../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table

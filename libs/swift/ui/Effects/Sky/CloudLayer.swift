@@ -1,5 +1,4 @@
 public import EffectsLayout
-public import Imaging
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import ReconstructionLayout
@@ -12,7 +11,7 @@ internal import simd
 @MemberwiseInit(.public) public struct CloudLayer: Sendable {
     @MemberwiseInit(.public) public struct Scene: Sendable {
         public var depth: any MTLTexture
-        public var view: metal_depth_view
+        public var view: shading_camera_view
     }
 
     @MemberwiseInit(.public) public struct Haze: Sendable {
@@ -129,7 +128,7 @@ internal import simd
         return (target.picture, try march(to: target.picture, moments: target.moments, at: time, history: history, light: light, scene: scene, session: session, into: &graph))
     }
 
-    private func record(at time: Double, light: (optics: ClearSky.Optics, air: shader_sky_air), camera: metal_camera_parameters? = nil, sample: UInt32 = 0) throws(RenderingError) -> metal_cloud_layer
+    private func record(at time: Double, light: (optics: ClearSky.Optics, air: shader_sky_air), camera: shading_camera_pose? = nil, sample: UInt32 = 0) throws(RenderingError) -> metal_cloud_layer
     {
         let eye = camera?.view_to_world.rows.3 ?? .zero
         let offset = SIMD2<Double>(origin) - SIMD2(Double(eye.x), Double(eye.z))
@@ -167,7 +166,7 @@ internal import simd
     ) throws(RenderingError) -> TemporalFrame? {
         let view =
             scene?.view
-            ?? metal_depth_view(camera: camera.parameters(width: output.width, height: output.height), depth: metal_depth_coding(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
+            ?? shading_camera_view(camera: camera.parameters(width: output.width, height: output.height), depth: shading_camera_depth(scale: 1, offset: 0, empty: 0, reciprocal: 0), jitter: .zero)
         let radius = light.air.medium.planet_radius
         let seeds = SIMD2(cloud.seed, seed)
         let revision = graph.historyRevision

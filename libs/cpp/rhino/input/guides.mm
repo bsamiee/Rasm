@@ -20,17 +20,17 @@
 #include <utility>
 #include <variant>
 
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/identities.hpp"
-#include "rhino/values/text.hpp"
-#include "rhino/values/threads.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.h"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
+#include "rhino/identities.hpp"
+#include "rhino/text.hpp"
+#include "rhino/threads.hpp"
 #include "rhino/widgets/hosts/attachments.hpp"
 #include "rhino/widgets/interaction/constraints.hpp"
 #include "rhino/widgets/interaction/transforms.hpp"
@@ -115,10 +115,10 @@ struct Snap_edge {
 
 namespace {
 
-auto settings_of(const rhino_getter_guide& guide) -> std::expected<widgets::interaction::Settings, values::Rhino_error> {
+auto settings_of(const rhino_getter_guide& guide) -> std::expected<widgets::Guide, values::Rhino_error> {
     return values::build_from(
-        [&guide](widgets::interaction::Constraint constraint, std::optional<CRhinoObjRef> base_object, std::optional<CRhinoObjRef> excluded, std::optional<ON_BoundingBox> bounds) {
-            return widgets::interaction::Settings{
+        [&guide](widgets::Constraint constraint, std::optional<CRhinoObjRef> base_object, std::optional<CRhinoObjRef> excluded, std::optional<ON_BoundingBox> bounds) {
+            return widgets::Guide{
                 .constraint = std::move(constraint),
                 .base_object = std::move(base_object),
                 .excluded = std::move(excluded),
@@ -130,13 +130,13 @@ auto settings_of(const rhino_getter_guide& guide) -> std::expected<widgets::inte
         },
         values::borrowed(guide.constraint)
             .transform([&guide](const rhino_constraint& stated) {
-                return widgets::interaction::constraint_of(stated,
+                return widgets::constraint_of(stated,
                     [&guide] { return values::as<ON_Geometry>(guide.geometry).transform([](const ON_Geometry& lent) { return std::shared_ptr<const ON_Geometry>{std::shared_ptr<void>{}, &lent}; }); });
             })
-            .value_or(std::expected<widgets::interaction::Constraint, values::Rhino_error>{}),
+            .value_or(std::expected<widgets::Constraint, values::Rhino_error>{}),
         values::reference_of(values::borrowed(guide.base_object).value_or(rhino_object_component{})),
         values::reference_of({.object = values::borrowed(guide.excluded).value_or(rhino_object{}), .component = std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)}),
-        widgets::interaction::bounds_of(values::borrowed(guide.draw_bounds)));
+        values::decode_optional(values::borrowed(guide.draw_bounds), values::bounding_box_of));
 }
 
 auto apply_guide(CRhinoGet& getter, const rhino_getter_guide& guide) -> std::expected<void, values::Rhino_error> {
@@ -152,8 +152,7 @@ auto apply_guide(CRhinoGet& getter, const rhino_getter_guide& guide) -> std::exp
         values::Overloaded{
             [&](magic_enum::enum_constant<rhino_getter_kind_point>) {
                 return fits(getter.IsGetPoint() ? std::optional<CRhinoGetPoint&>{static_cast<CRhinoGetPoint&>(getter)} : std::nullopt, points).and_then([&](CRhinoGetPoint& point) {
-                    return values::build_from(
-                        [&](const Settings& settings, const ON_wString& preview) { return widgets::interaction::aid(settings, point).transform([&] { point.SetStringPreview(preview); }); },
+                    return values::build_from([&](const Settings& settings, const ON_wString& preview) { return widgets::aid(settings, point).transform([&] { point.SetStringPreview(preview); }); },
                         settings_of(guide),
                         values::terminated_text(guide.preview));
                 });
@@ -181,7 +180,7 @@ auto edge_of(const CRhinoObjRef& reference, std::optional<const ON_BrepEdge&> ed
 auto snap_of(const CRhinoSnapEvent& event, const ON_3dPoint& resolved, std::optional<ON_Line> locked = {}, std::optional<ON_Line> elevator = {}, std::optional<Snap_edge> accepted = {})
     -> std::expected<rhino_snap, values::Rhino_error> {
     const auto line = [](const ON_Line& held) { return rhino_line{.from = std::bit_cast<rhino_point>(held.from), .to = std::bit_cast<rhino_point>(held.to)}; };
-    const bool snapped = widgets::interaction::Snap_mark::observed(event);
+    const bool snapped = widgets::Snap_mark::observed(event);
     const auto edge =
         accepted.or_else([&] { return snapped ? edge_of(event.m_objref, values::borrowed(event.m_objref.Edge()), event.m_snap_t, values::borrowed(event.m_objref.Trim())) : std::nullopt; });
     return values::require(snapped || locked || edge || elevator, values::Rhino_error::declined).transform([&] {
@@ -228,7 +227,7 @@ auto snap_of(CRhinoGetPoint& getter, const ON_3dPoint& resolved) -> std::expecte
         const auto edge = getter.PointOnObject(reference) != 0 ? values::borrowed(getter.PointOnEdge(&parameter, trim)) : std::nullopt;
         return edge_of(reference, edge, parameter, values::borrowed(trim));
     };
-    return snap_of(getter.SnapEvent(), resolved, locked, widgets::interaction::Defined_drag::elevator_of(getter), getter.Result() == CRhinoGet::point ? accepted() : std::nullopt);
+    return snap_of(getter.SnapEvent(), resolved, locked, widgets::Defined_drag::elevator_of(getter), getter.Result() == CRhinoGet::point ? accepted() : std::nullopt);
 }
 
 }
@@ -292,11 +291,11 @@ extern "C" rhino_status rhino_snap_find(uint32_t view, rhino_point near, rhino_s
 
 namespace {
 
-auto view_focus(unsigned int document) -> widgets::hosts::Focused_input;
+auto view_focus(unsigned int document) -> widgets::Focused_input;
 
 template <auto HasFocus, auto Composition>
 struct Keyboard {
-    friend auto view_focus(unsigned int document) -> widgets::hosts::Focused_input {
+    friend auto view_focus(unsigned int document) -> widgets::Focused_input {
         ON_SimpleArray<unsigned int> views;
         CRhinoView::GetViewList(document, views);
         const auto found = std::ranges::find_if(views, HasFocus);
@@ -330,8 +329,8 @@ auto input_state(const CRhinoDoc& document) -> rhino_input_state_flags {
     const bool command = document.InCommand() > 0;
     const bool reading = document.InGet() != nullptr;
     const bool prompted = serial == CRhinoDoc::TargetDocSerialNumber() && has_input_prompt(serial, command || reading);
-    const auto tracked = widgets::hosts::focused_input(serial);
-    const widgets::hosts::Focused_input focus = tracked ? *tracked : view_focus(serial);
+    const auto tracked = widgets::focused_input(serial);
+    const widgets::Focused_input focus = tracked ? *tracked : view_focus(serial);
     return values::held_flags(std::to_array<values::Row<rhino_input_state_flags, bool>>(
         {{.encoded = rhino_input_state_flags_in_command, .decoded = command},
             {.encoded = rhino_input_state_flags_prompt_active, .decoded = reading || prompted},

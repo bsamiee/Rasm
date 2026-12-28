@@ -1,5 +1,3 @@
-using Rasm.Imaging.Materials;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -28,19 +26,6 @@ public closed record TextureProjection(TextureWrapType Wrap) {
 
     public sealed record Projected(TextureProjectionMode Mode, TextureWrapType Wrap, Vector3d Repeat, Vector3d Offset) : TextureProjection(Wrap) {
         public Option<TextureEnvironmentMappingMode> Environment { get; init; }
-    }
-
-    public static TextureProjection From(MaterialMaps maps) {
-        TextureWrapType wrap = maps.Edges switch {
-            var (across, down) when across == WrapMode.Periodic && down == WrapMode.Periodic => TextureWrapType.Repeating,
-            _ => TextureWrapType.Clamped,
-        };
-        return maps.UvMap.Match<TextureProjection>(
-            Some: name => new Mapped(parseInt(name).Filter(static channel => channel > 0).IfNone(1), wrap),
-            None: () => maps.Span.Meters.ToDouble() switch {
-                > 0d => new Boxed(maps.Pitch * maps.Window.Width, maps.Pitch * maps.Window.Height) { Wrap = wrap },
-                _ => new Mapped(1, wrap),
-            });
     }
 
     private (TextureProjectionMode Mode, Vector3d Repeat, Vector3d Offset) Placement => this switch {

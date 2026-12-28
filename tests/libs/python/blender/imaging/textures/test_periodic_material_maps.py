@@ -1,15 +1,20 @@
 """Baked properties over periodic UV boundaries and through lossless files."""
 
+from collections.abc import Generator
 import math
 from pathlib import Path
 
+from expression import Ok
+import msgspec
 import numpy
 import pytest
 
+from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 from rasm.testing.shaders import material_listing
 from rasm.textures.materials.listing import Channel, Listing, Plane
-from rasm.textures.materials.maps import MaterialMaps
+from rasm.textures.materials.maps import MaterialFile, MaterialMaps, Window
+from rasm.textures.materials.progress import run_steps
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -71,7 +76,25 @@ def test_files_keep_every_property_and_leave_uniform_ones_to_the_header(listing:
         numpy.testing.assert_array_equal(kept[name], maps[name], err_msg=name)
 
 
-def test_an_unknown_name_is_answered_with_the_names_held(listing: Listing) -> None:
-    """Report the settings a stage has where a caller asks for another."""
-    with pytest.raises(LookupError, match=r"holds no handmad, but .*handmade"):
-        listing.stages["material_brick"].standard("handmad")
+def test_a_surface_written_in_windows_keeps_its_texels_and_one_scale(listing: Listing, tmp_path: Path) -> None:
+    """Read any window of a streamed file with the limits of the whole, and keep the earlier file when a later write stops halfway."""
+    whole = registered(listing, 40, 6, seed=3)
+    maps = msgspec.structs.replace(whole, values={**whole.values, "coverage": numpy.ones((1, 1, 1), numpy.float32)}, shape=(40, 6))
+
+    def formed(window: Window) -> Generator[float, None, Outcome[MaterialMaps]]:
+        yield 0.5
+        return Ok(msgspec.structs.replace(maps.window(window), limits={}))
+
+    path = tmp_path / "wall.1001.exr"
+    file = settled(run_steps(MaterialMaps.stream(path, (40, 6), formed, texels=60)).bind(MaterialFile.read))
+    window = Window(1, 7, 4, 15)
+    part = settled(file.maps(window=window))
+    for name in maps.varying.keys() - listing.subchannels.keys():
+        numpy.testing.assert_array_equal(part[name], maps[name][7:22, 1:5], err_msg=name)
+        numpy.testing.assert_array_equal(part.reach(name), maps.reach(name), err_msg=name)
+    kept = path.read_bytes()
+    stopped = MaterialMaps.stream(path, (40, 6), formed, texels=60)
+    assert [next(stopped), next(stopped)] == [0.125, 0.375]
+    stopped.close()
+    assert path.read_bytes() == kept
+    assert list(tmp_path.iterdir()) == [path]

@@ -1,3 +1,8 @@
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -5,9 +10,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Input.Gumballs;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -299,6 +302,14 @@ public static class Handles {
 
     internal static WidgetStyle Held { get; } = new() { Reveal = WidgetReveal.Held };
 
+    // --- [COMMANDS]
+
+    public static CommandDefinition Editing<TState>(string name, string prompt, Seq<Handle<TState>> handles, Func<CommandRun, IO<StateSource<TState>>> source,
+        Func<CommandRun, StateSource<TState>, Seq<Command<TState>>> commands) where TState : notnull
+        => new(name, run => source(run).Bind(held => run.Edit(
+                prompt, held, state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict(), commands(run, held))),
+            CommandProperties.Of(Option<TState>.None, handles.Map(static handle => handle.Value)));
+
     // --- [MOTIONS]
 
     public static Handle Of(Drag drag)
@@ -314,6 +325,19 @@ public static class Handles {
         => Of(new Drag(new Motion.Translate(at, Plane.WorldXY, Axes.XYZ)) {
             Guide = new Guide { Constraint = on.Map(static plane => (GuideConstraint)new GuideConstraint.OnPlane(plane)) },
         });
+
+    public static Handle Moving(Bound<Plane> placement, params Seq<Guid> objects)
+        => Of(new Drag(new Motion.Translate(placement, Plane.WorldXY, Axes.XYZ)) { Previews = objects })
+            .Gripped(static grip => grip with { Readout = Some(new Readout(new ReadoutRun.Displacement())) });
+
+    public static Widget Turning(Bound<Plane> frame, Bound<Point3d> corner, double reach) {
+        Plane held = frame.Value.IfNone(Plane.WorldXY);
+        Point3d pivot = corner.Value.IfNone(held.Origin);
+        return Of(new Motion.Rotate(frame, held) { Origin = Some<ScalarPoint>(corner) }).Gripped(grip => grip with {
+            Frame = new PartFrame.Model(held with { Origin = pivot + reach * held.XAxis }),
+            Readout = Some(new Readout(new ReadoutRun.Displacement())),
+        }) + Point(corner, Some(held));
+    }
 
     public static Handle Along(Bound value, Either<Ray3d, Curve> path, double share = 1d)
         => Of(path.Match(

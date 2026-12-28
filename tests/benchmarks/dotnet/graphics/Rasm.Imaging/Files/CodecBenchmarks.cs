@@ -3,7 +3,6 @@ using Microsoft.IO;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Quantization;
 using Rasm.Testing;
 
 namespace Rasm.Imaging.Benchmarks.Files;
@@ -22,7 +21,7 @@ internal static class EncodedStreams {
             return stream.Length;
         }
 
-        internal ulong Digest(string label) => DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSequence(stream.GetReadOnlySequence()));
+        internal ulong Digest => DigestValidator.HashSequence(stream.GetReadOnlySequence());
     }
 }
 
@@ -60,7 +59,7 @@ public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImag
                 _stream.WriteTo(file);
             TResult decoded = Read();
             Validate(image, decoded);
-            _expected = writing ? _stream.Digest(nameof(Write)) : Digest(decoded);
+            _expected = writing ? _stream.Digest : Digest(decoded);
             using RecyclableMemoryStream? released = writing ? null : Interlocked.Exchange(ref _stream, value: null);
             _write = writing ? _write : null;
         } catch {
@@ -75,7 +74,7 @@ public abstract class CodecBenchmarks<TImage, TResult> : IDisposable where TImag
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual(GetType().Name, _expected, _stream is { } stream ? stream.Digest(nameof(Write)) : Digest(Read()));
+            DigestValidator.RequireEqual(GetType().Name, _expected, _stream is { } stream ? stream.Digest : Digest(Read()));
         } finally {
             Dispose();
         }

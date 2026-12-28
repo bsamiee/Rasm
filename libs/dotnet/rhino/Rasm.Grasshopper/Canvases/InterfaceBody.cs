@@ -14,6 +14,14 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.Tooltip;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
+using Rasm.Eto.Input;
+using Rasm.Eto.Panes;
+using Rasm.Eto.Rendering;
+using Rasm.Eto.Styling;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
@@ -22,20 +30,13 @@ using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Eto.Input;
-using Rasm.Eto.Panes;
-using Rasm.Eto.Rendering;
-using Rasm.Eto.Styling;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Grasshopper.Canvases;
@@ -56,7 +57,7 @@ public sealed record Solved<TInput, TOutput>(TInput Input, Option<TOutput> Outpu
 public static class InterfaceBody {
     private sealed class BodyPaneHost<TState>(TimeProvider clock, IDocumentObject owner, Func<Fin<StateSource<TState>>> source, Interface<TState> declaration)
         : Responses, IPaneHost, IResponsive where TState : notnull {
-        private readonly Shaping _shaping = CanvasAppearance.Typography();
+        private readonly FontCollection _fonts = CanvasAppearance.Typography();
         private Func<HostSignal, IO<bool>> _answer = static _ => IO.pure(value: false);
         private Stage _stage = new(SKRect.Create(StandardLayout.LargeObjectWidth, StandardLayout.LargeObjectHeight), 1f);
         private RectangleF _box;
@@ -85,7 +86,7 @@ public static class InterfaceBody {
         public IO<HostAppearance> Appearance => Canvas.Bind(canvas => Styled(canvas, ShadeState.Of(owner, canvas)));
 
         private IO<HostAppearance> Styled(Canvas canvas, ShadeState state)
-            => EtoAppearance.Read(canvas, _shaping).Map(platform => CanvasAppearance.Of(platform, canvas.Skin, state));
+            => EtoAppearance.Read(canvas, _fonts).Map(platform => CanvasAppearance.Of(platform, canvas.Skin, state));
 
         public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer) => IO.lift(() => { _answer = answer; });
 
@@ -119,7 +120,7 @@ public static class InterfaceBody {
                 _ = Close();
             } finally {
                 _disposed = true;
-                _shaping.Dispose();
+                _fonts.Dispose();
             }
         }
 
@@ -153,7 +154,7 @@ public static class InterfaceBody {
                 scope => (
                     from state in IO.lift(source)
                     from appearance in Appearance
-                    from store in Scopes.Acquired(Skia.Editing.Store.Open(state, appearance.Format))
+                    from store in Scopes.Acquired(Editing.Store.Open(state, appearance.Format))
                     let start = declaration.Start.IfNone(() => new Key.Named(owner.Nomen.Name))
                     from session in Scopes.Acquired(declaration.Open(this, store, StateSource.Held(new SessionLayout(start)), clock))
                     from raster in Scopes.Acquired(IO.lift(static () => new RasterSurface()))
@@ -417,8 +418,7 @@ public static class InterfaceBody {
         internal Fin<Seq<DocumentEdit>> Assign(Option<object> value)
             => from writable in Fault.Unless(!Locked, RhinoReason.Declined, Port.Key)
                from held in Field.Write is { } write && value.IsSome ? write(value.ValueUnsafe()) : Fin.Succ(value.ValueUnsafe())
-               from edits in Port.Placement is Placement.Panel ? Port.Stored(held).Map(change =>
-                   Seq<DocumentEdit>(change.At(Owner))) : Assigned(held)
+               from edits in Port.Placement is Placement.Panel ? Port.Stored(Owner, held).Map(static edit => Seq(edit)) : Assigned(held)
                select edits;
 
         private Fin<Seq<DocumentEdit>> Assigned(object? held)
@@ -427,7 +427,7 @@ public static class InterfaceBody {
                    ? Targets.Filter(static target => target.Data is not null).Strict() : Targets
                from matched in Fault.Unless(Port.Placement is not Placement.Repeated || targets.Count == data.LeafCount,
                    RhinoReason.Mismatched, (Port.Key, targets.Count, data.LeafCount))
-               select targets.Map<DocumentEdit>((target, index) => target.Assign(data, index, held is not (IPear or ITwig or ITree), Field.Compact)).Strict();
+               select targets.Map((target, index) => target.Assign(data, index, held is not (IPear or ITwig or ITree), Field.Compact)).Strict();
     }
 
     private sealed record Target(IParameter Parameter, ITree Tree, Access Mode, Site Site) {
@@ -450,12 +450,12 @@ public static class InterfaceBody {
             _ => Site.Item is not 0 && !Tree.IsCoincidentWith(Site),
         };
 
-        internal DocumentEdit.Assign Assign(ITree data, int index, bool preserve, bool compact)
-            => new(Parameter, Mode switch {
+        internal DocumentEdit Assign(ITree data, int index, bool preserve, bool compact)
+            => DocumentEdit.SetData(Parameter, Mode switch {
                 Access.Item => Tree.WithPear(Site, index < data.LeafCount ? data.Pears[index] : null, preserve),
                 Access.Twig => Tree.WithBranch(Site.Path, data.PathCount is 0 ? Garden.ITwigEmpty() : data.Twigs[0], preserve, compact),
                 Access.Tree => compact ? Tree.WithValues(data) : data,
-            }) { Expected = Some(Tree) };
+            }, Some(Tree));
     }
 
     private static readonly Key s_input = new Key.Named(nameof(Solved<,>.Input));
@@ -511,15 +511,15 @@ public static class InterfaceBody {
         };
 
     private static StateSource<T> Persisted<T>(IParameter<T> parameter) where T : notnull
-        => new(
+        => StateSource.Of(
             IO.lift(() => toSeq(parameter.PersistentData.NonNullItems).Strict()).OnMainThread,
             Changes(parameter),
             commit => (from document in IO.lift(() => Conversions.Required(parameter.Document, subject: parameter.InstanceId))
                        from environment in IO.env
-                       from applied in DocumentEdit.Apply(document, (commit.Name, parameter.Nomen.Name), () =>
-                           DocumentEdit.Assign.Updated(parameter, before => before.NonNullPears.Any(static pear => pear.Meta.HasReferenceId())
+                       from edited in document.Edit((commit.Name, parameter.Nomen.Name), DocumentEdit.SetData(parameter, before =>
+                           before.NonNullPears.Any(static pear => pear.Meta.HasReferenceId())
                                ? Fault.Of(RhinoReason.Unwritable, parameter.InstanceId) : before.MapItems(commit.Change, environment.Token)))
-                       select unit).OnMainThread) { Atomic = true };
+                       select unit).OnMainThread) with { Atomic = true };
 
     private static StateSource<Solved<TInput, TOutput>> Solving<TInput, TOutput>(ComponentHost host, Func<Port, Option<Site>>? focus)
         where TInput : notnull where TOutput : notnull {
@@ -568,16 +568,16 @@ public static class InterfaceBody {
             from shown in IO.lift(held.Input.Match(Some: static value => value, None: () => current))
             select (Shown: new Solved<TInput, TOutput>(shown, held.Output) { Progress = status, Notices = notices }, Inputs: inputs);
 
-        return new(
-            read.Map(static current => Seq(current.Shown)).OnMainThread,
+        return StateSource.Of(
+            read.Map(static current => current.Shown).OnMainThread,
             Changes(owner),
             commit => (from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.InstanceId))
-                       from applied in DocumentEdit.Apply(document, (commit.Name, owner.Nomen.Name),
+                       from edited in document.Edit((commit.Name, owner.Nomen.Name),
                        from current in read
                        from next in IO.lift(commit.Change(current.Shown))
                        from edits in IO.lift(Assigned(members, current.Inputs, current.Shown.Input, next.Input))
                        select edits)
-                       select unit).OnMainThread) {
+                       select unit).OnMainThread) with {
             Atomic = true,
             Locked = layout.Map(ports => Bindings(ports, members)).Map(inputs => toHashSet(s_results + members.Filter(member => inputs.Find(member.Path).ForAll(static bound => bound.Locked))
                 .Map(static member => member.Path))).OnMainThread,

@@ -28,12 +28,12 @@ constexpr auto widest = 16384.0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto rows_of(const Sensor_capture& capture, const scheduling_request& request) -> double {
+auto rows_of(const imaging_sensor_capture& capture, const scheduling_request& request) -> double {
     const auto held = std::max(std::round(1.0e+6 * double{capture.height} / double{capture.sensor.pitch}), 1.0);
     return capture.rows > 0U ? capture.rows : std::min(held, double{request.height});
 }
 
-auto carried(const Sensor_capture& capture) -> std::expected<void, scheduling_refusal> {
+auto carried(const imaging_sensor_capture& capture) -> std::expected<void, scheduling_refusal> {
     return within("height", capture.height, least, unbounded)
         .and_then([&] { return within("sensor.pitch", capture.sensor.pitch, least, unbounded); })
         .and_then([&] { return within("sensor.well", capture.sensor.well, least, unbounded); })
@@ -43,26 +43,26 @@ auto carried(const Sensor_capture& capture) -> std::expected<void, scheduling_re
         .and_then([&] { return within("rows", capture.rows, 0.0, widest); });
 }
 
-auto planned(const Sensor_capture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
+auto planned(const imaging_sensor_capture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto rows = [&] { return rows_of(stated, request); };
     const auto columns = [&] { return std::max(std::round(rows() * double{request.width} / double{request.height}), 1.0); };
     return carried(stated).and_then([&] { return within("rows", columns(), 1.0, widest); }).transform([&] {
-        Plan plan{request, sensor_role_picture};
-        const auto supplied = [&](sensor_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
+        Plan plan{request, imaging_sensor_role_picture};
+        const auto supplied = [&](imaging_sensor_role role) { return plan.supplied(role, plane(scheduling_format_any, request.width, request.height)); };
         auto capture = stated;
         capture.rows = static_cast<std::uint32_t>(rows());
         const auto width = static_cast<std::uint32_t>(columns());
-        const auto layered = capture.sensor.filter == sensor_filter_layered;
-        const auto picture = as_role(sensor_role_picture, plane(scheduling_format_any, request.width, request.height));
-        const auto scene = supplied(sensor_role_scene);
+        const auto layered = capture.sensor.filter == imaging_sensor_filter_layered;
+        const auto picture = as_role(imaging_sensor_role_picture, plane(scheduling_format_any, request.width, request.height));
+        const auto scene = supplied(imaging_sensor_role_scene);
         const auto smear =
             capture.sensor.smear > 0.0F ? plan.run({.function = "imaging_sensor_columns"}, plane(scheduling_format_rgba32_float, request.width, 1U), {.resources = {scene}}) : Resource::none;
         const auto raw = plan.run({.function = "imaging_sensor_expose"},
-            as_role(sensor_role_raw, plane(layered ? scheduling_format_rgba32_float : scheduling_format_r32_float, width, capture.rows)),
-            {.resources = {scene, supplied(sensor_role_infrared), supplied(sensor_role_lamp), smear}, .records = {Record{capture}}});
+            as_role(imaging_sensor_role_raw, plane(layered ? scheduling_format_rgba32_float : scheduling_format_r32_float, width, capture.rows)),
+            {.resources = {scene, supplied(imaging_sensor_role_infrared), supplied(imaging_sensor_role_lamp), smear}, .records = {Record{capture}}});
         const auto develop = [&](const scheduling_resource& output) { return plan.run({.function = "imaging_sensor_develop"}, output, {.resources = {raw, scene}, .records = {Record{capture}}}); };
-        const auto developed = [&] { return develop(as_role(sensor_role_developed, plane(scheduling_format_rgba16_float, width, capture.rows))); };
-        width == request.width&& capture.rows == request.height ? develop(picture) : plan.run({.function = "imaging_sensor_resolve"}, picture, {.resources = {developed()}});
+        const auto developed = [&] { return develop(as_role(imaging_sensor_role_developed, plane(scheduling_format_rgba16_float, width, capture.rows))); };
+        (width == request.width && capture.rows == request.height) ? develop(picture) : plan.run({.function = "imaging_sensor_resolve"}, picture, {.resources = {developed()}});
         return plan;
     });
 }
@@ -73,6 +73,6 @@ auto planned(const Sensor_capture& stated, const scheduling_request& request) ->
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto imaging_sensor_plan(const Sensor_capture* capture, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto imaging_sensor_plan(const imaging_sensor_capture* capture, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::imaging::planned(*capture, *request); }, storage, size, refusal);
 }

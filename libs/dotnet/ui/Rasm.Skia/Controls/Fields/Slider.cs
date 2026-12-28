@@ -1,10 +1,11 @@
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Parts;
@@ -16,12 +17,12 @@ namespace Rasm.Skia.Controls.Fields;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
+public sealed record Slider<T>(Bound<T> Value) : View.Component where T : notnull {
     private static readonly StyleSheet s_span = Inked(StyleRole.Span, new ColorValue.Hue(HueRole.Mark));
     private static readonly StyleSheet s_soft = Inked(StyleRole.Handle, new ColorValue.Ink(Ink.Soft));
     private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(HueRole.Mark));
 
-    public ControlForm Form { get; init; } = ControlForm.Bar;
+    public ControlKind Kind { get; init; } = ControlKind.Bar;
     public PhysicalAxis Along { get; init; } = PhysicalAxis.Horizontal;
     public bool Filled { get; init; } = true;
     public bool Ends { get; init; }
@@ -39,9 +40,9 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(color)) })]);
 
     public override View Drawn(Context context)
-        => Numbers<T>.Derived.Match(
+        => Numbers.Of<T>().Match(
             Some: numbers => Shown(new(numbers, Value, Value.Formatted(context.Format), Fine, Neutral, Ends), context),
-            None: () => new Reading<T>(Value).Drawn(context));
+            None: () => new Readout<T>(Value).Drawn(context));
 
     private View Shown(NumericField<T> field, Context context) {
         View entry = field.Entry;
@@ -59,16 +60,16 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
 
         View face = Presentation.Match(
             Some: draw => draw((Barred(field, None), entry)),
-            None: () => Form.SwitchPartially(
-                (Bar: this, Field: field, Entry: entry, Standard: (Func<Option<View>, View>)Standard, Stepper: (Func<View>)Stepper),
+            None: () => Kind.SwitchPartially(
+                (Slider: this, Field: field, Entry: entry, Standard: (Func<Option<View>, View>)Standard, Stepper: (Func<View>)Stepper),
                 @default: static (held, _) => held.Standard(held.Entry),
-                scrub: static held => held.Bar.Scrubbed(held.Field, held.Entry),
+                scrub: static held => held.Slider.Scrubbed(held.Field, held.Entry),
                 stepper: static held => held.Stepper(),
                 meter: static held => held.Standard(None)));
-        return Reading.Marked(face with {
+        return Readout.Marked(face with {
             Key = Value.Key,
             Style = Presentation.IsSome ? face.Style : new(Filled ? StyleRole.Field : StyleRole.Track),
-            Behavior = face.Behavior with { Help = Form == ControlForm.Meter ? Some(field.Text) : face.Behavior.Help },
+            Behavior = face.Behavior with { Help = Kind == ControlKind.Meter ? Some(field.Text) : face.Behavior.Help },
             Spoken = face.Spoken.Combine(Accessible.Derived with {
                 Role = Value.Settable ? AccessRole.Group : AccessRole.Status,
                 Orientation = Along,
@@ -126,7 +127,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             ladder.Map(steps => (View)new Flex(PhysicalAxis.Vertical,
                 steps.Steps.Rev().Map(step => (View)new Text(field.Format.Write(scale.Notation, (float)step)) {
                     Role = TypeRole.Value,
-                    BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new Metric.Points((float)steps.Spacing)) },
+                    BoxSizing = BoxSizing.Content with { Height = new Sizing.Fixed(new StyleLength((float)steps.Spacing)) },
                 })) { Style = StyleRole.Hud }),
             SharedColumns);
     }
@@ -136,7 +137,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             Key = new Key.Named(sign < 0 ? "Decrease" : "Increase").Under(Value.Key),
             Style = new(StyleRole.Chevron) {
                 States = Value.Settable ? [] : [StyleState.Disabled],
-                Transform = Along == PhysicalAxis.Vertical && Form != ControlForm.Stepper ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
+                Transform = Along == PhysicalAxis.Vertical && Kind != ControlKind.Stepper ? Some(SKMatrix.CreateRotation(-sign * float.Pi / 2f))
                     : sign < 0 ? Some(SKMatrix.CreateScale(-1f, 1f)) : None,
             },
             Behavior = Behavior.None with {
@@ -148,7 +149,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Button,
-                Label = Reading.Words.Write(field.Format.Culture, sign < 0 ? "Value.Decrease" : "Value.Increase", ("field", Value.Name)),
+                Label = Readout.Words.Write(field.Format.Culture, sign < 0 ? "Value.Decrease" : "Value.Increase", ("field", Value.Name)),
             },
         };
 
@@ -177,7 +178,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
 
     private Option<View> Spanned(Scale scale, Seq<double> shown)
         => Reach.Of([.. (shown.Count is 1 ? shown.Add(Neutral.IfNone(scale.Origin)) : shown).Map(held => (float)scale.Share(held))]).Range
-            .Map(span => (View)new Mark(Reading.Band(Along, span, Band)) {
+            .Map(span => (View)new Mark(Figure.Region.Across(Along, span, Band)) {
                 Style = new(StyleRole.Span) { Rules = Primary.IsSome ? s_span : StyleSheet.Empty },
             });
 }

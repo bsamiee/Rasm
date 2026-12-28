@@ -57,37 +57,31 @@ private struct Compiler: Sendable {
     }
 }
 
-private let chartPasses = ["Buffer fill": "clear", "density_accumulate": "accumulate", "density_resolve": "resolve", "hillshade": "hillshade"]
+private let chartPasses = ["chart_scaled_colors": "scale", "viewport_terrain_mapped": "terrain", "viewport_lit": "light", "viewport_toned": "tone"]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal func registerPipelines() {
     registerMetalWorkload("Pipeline.passTimings", passes: chartPasses) { resolution async throws(RenderingError) in
-        let (density, relief) = (try resolution.output(), try resolution.output())
-        let grid = try ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(64, 64), cellSize: 1 / 64)
-        let region = try PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
+        let (scaled, relief) = (try resolution.output(), try resolution.output())
         let ramp = try defaultVisualizationRamp()
+        let scale = ColorScale(0...1, colors: ramp.stops).contoured(every: 0.1)
         let lights = [try RasterVisualization.TerrainLight(toward: simd_normalize(SIMD3(0.5, 0.5, 1)))]
-        let terrains = try resolution.textures(on: density.device, scalarR16Texture)
-        let points = try [UInt32(0), 1].map { frame throws(RenderingError) in
-            var random = DeterministicLCG(seed: workloadSeed ^ 0xA101 ^ frame)
-            return try makeBuffer((0..<8_192).map { _ in SIMD2<Float>(random.nextUnit(), random.nextUnit()) }, device: density.device)
-        }
-        try await prepareOnGPU(on: density.device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([density, relief] + terrains) }
+        let terrains = try resolution.textures(on: scaled.device, scalarR16Texture)
+        try await prepareOnGPU(on: scaled.device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([scaled, relief] + terrains) }
         return Workload(measuringPasses: true) { step throws(RenderingError) in
-            try ChartVisualization.density(points[cycling: step], count: 8_192, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8) + [
-                RasterVisualization.hillshade(terrains[cycling: step], into: relief, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
-            ]
+            try [scale.pass(terrains[cycling: step], into: scaled)]
+                + RasterVisualization.hillshade(terrains[cycling: step], into: relief, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
         } answer: { _, read in
-            let (density, relief) = (try await read(density), try await read(relief))
+            let (scaled, relief) = (try await read(scaled), try await read(relief))
             return [
-                Claim("light of the density chart", density.light, in: 0.01...1), Claim("detail of the density chart", density.detail, in: 1e-4...0.5),
+                Claim("light of the scaled picture", scaled.light, in: 0.01...1), Claim("detail of the scaled picture", scaled.detail, in: 1e-4...0.5),
                 Claim("light of the relief", relief.light, in: 0.01...1), Claim("detail of the relief", relief.detail, in: 1e-6...0.5)
             ]
         }
     }
 
-    ["image_layer_styles", "viewport_ground_reflection"].forEach { function in
+    ["effect_layer_body", "effect_layer_styles", "viewport_reflected"].forEach { function in
         let configuration = Measurement.current.configuration(tags: ["function": function], timing: [MetalMetrics.archiveBytes, MetalMetrics.libraryBytes])
         Benchmark("Pipeline.compileUncached", configuration: configuration) { (benchmark: Benchmark, compiler: Compiler) in
             blackHole(try await compiler.compile(function, iteration: benchmark.currentIteration))

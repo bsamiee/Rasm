@@ -1,5 +1,8 @@
 using Darkroom.Queue;
 using Darkroom.Queue.Planning;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -10,10 +13,7 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Styling;
 using Rhino;
@@ -161,7 +161,7 @@ internal static class CameraRows {
             when(edit.Phase == EditPhase.Commit || edit.Phase == EditPhase.Step, IO.lift(() => edit.Change(value)).Bind(write)).As()) {
             Settable = true, Domain = new Domain<T>.Measured(scale),
         };
-        return PanelLayout.Line(caption, new Bar<T>(field) { Form = ControlForm.Scrub });
+        return PanelLayout.Line(caption, new Slider<T>(field) { Kind = ControlKind.Scrub });
     }
 
     private static IO<Unit> Lens(RhinoDoc doc, QueuedRender entry, CameraView camera, CameraFraming framing)

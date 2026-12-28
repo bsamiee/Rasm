@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
+internal import Imaging
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
@@ -11,7 +12,7 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct ShapeComposer: DrawnEffect {
+@MemberwiseInit(.public) public struct ShapeComposer: RenderedEffect {
     public var cornerRadius: CGFloat = 0.045
     public var morphSmoothness: CGFloat = 0.027
     public var rimWidth: CGFloat = 0.003

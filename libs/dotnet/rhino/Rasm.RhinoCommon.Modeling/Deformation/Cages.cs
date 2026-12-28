@@ -227,20 +227,21 @@ public sealed record CageDefinition {
     private CageDefinition(Transform unitToWorld, CageDirection r, CageDirection s, CageDirection t, Seq<ControlPoint> points, bool rational)
         => (UnitToWorld, R, S, T, Points, Rational) = (unitToWorld, r, s, t, points, rational);
 
-    public static Fin<CageDefinition> From(Box reference, BezierVolume volume) {
-        static Fin<CageDirection> Bezier(int degree) => CageDirection.Validated(degree + 1, degree + 1);
+    public static Fin<CageDefinition> From(Box reference, ControlNet net) {
+        static Fin<CageDirection> Bezier(KnotVector axis) => CageDirection.Validated(axis.Count, axis.Count);
 
         return from box in Fault.Unless(reference.IsValid, RhinoReason.Invalid, reference)
-               from r in Bezier(volume.UDegree)
-               from s in Bezier(volume.VDegree)
-               from t in Bezier(volume.WDegree)
+               from volumetric in Fault.Unless(net.Axes.Count is 3 && !net.IsRational && net.Axes.ForAll(static axis => axis.IsBezier), RhinoReason.Unsupported, (net.Axes.Count, net.IsRational))
+               from r in Bezier(net.Axes[0])
+               from s in Bezier(net.Axes[1])
+               from t in Bezier(net.Axes[2])
                let frame = Transform.PlaneToPlane(Plane.WorldXY, reference.Plane)
                    * Transform.Translation(reference.X.T0, reference.Y.T0, reference.Z.T0)
                    * Transform.Scale(Plane.WorldXY, reference.X.Length, reference.Y.Length, reference.Z.Length)
                let points = from u in Enumerable.Range(0, r.PointCount)
                             from v in Enumerable.Range(0, s.PointCount)
                             from w in Enumerable.Range(0, t.PointCount)
-                            select new ControlPoint(volume[u, v, w].ToPoint3d())
+                            select new ControlPoint(net[u, v, w].ToPoint3d())
                from cage in Validated(frame, r, s, t, toSeq(points))
                select cage;
     }

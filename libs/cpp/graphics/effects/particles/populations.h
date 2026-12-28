@@ -8,9 +8,11 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/instantiation.h"
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/numerics/special_functions.h"
+#else
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -35,17 +37,28 @@ typedef struct population_emission {
     metal_population_parameters population;
     metal_packed_float3x2 within MEANING("Places of the field over the maps that vary density, size and gain");
     packed_float2 origin MEANING("Corner of the first tile");
-    float tile PARAMETER(
-        "field", 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits. Threads span the tiles across and down, and in depth each stratum with a last one for clusters");
+    float tile PARAMETER("field", 0.0F, __FLT_MAX__, "Side of the square whose elements one thread emits. About 8 cells of the finest level keep a thread short");
     float clearance PARAMETER("field", 0.0F, __FLT_MAX__, "Least distance between any two elements. The larger one stays, and the pass that parts them takes the share of the other to 0");
     float contact PARAMETER("1", 0.0F, 1.0F, "Share of both radii kept apart, 1 for elements that never overlap");
-    uint32_t reserved;
+    uint32_t tiles MEANING("Tiles across, and as many down. Threads span them, and in depth each stratum with a last one for clusters");
 } population_emission;
+
+typedef struct effect_population {
+    population_emission emission;
+    uint32_t capacity MEANING("Most elements the buffer holds. Those beyond it are counted and left out");
+    uint32_t reserved;
+} effect_population;
+
+typedef enum __attribute__((enum_extensibility(closed))) effect_population_role : uint32_t {
+    effect_population_role_starts MEANING("Place of the first element of each thread, and their number after the last one. Hold it to emit again without a new count"),
+    effect_population_role_draw MEANING("population_draw of the elements. Its count is known before any is emitted, for a buffer of exact room"),
+    effect_population_role_elements MEANING("population_element for each one found, farther layers first. One that stood too close to a larger one has a share of 0")
+} effect_population_role;
 
 typedef struct population_draw {
     uint32_t count MEANING("Elements found, whether or not they fit");
     uint32_t capacity MEANING("Elements the buffer holds");
-    uint32_t groups MEANING("Object threadgroups that draw them, as an indirect mesh draw reads them. A host starts at 0, 1, 1")[3];
+    uint32_t groups MEANING("Groups of population_batch that cover those held, as an indirect dispatch or mesh draw reads them")[3];
 } population_draw;
 
 typedef struct population_relaxation {
@@ -96,11 +109,12 @@ typedef struct Population_layer {
 
 static_assert(sizeof(population_element) == 52U && alignof(population_element) == 4U);
 static_assert(sizeof(population_emission) == 688U && alignof(population_emission) == 8U);
+static_assert(sizeof(effect_population) == 696U && alignof(effect_population) == 8U);
 static_assert(sizeof(population_draw) == 20U && alignof(population_draw) == 4U);
 static_assert(sizeof(population_relaxation) == 16U && alignof(population_relaxation) == 4U);
-static_assert(sizeof(population_lens) == 52U && alignof(population_lens) == 4U);
-static_assert(sizeof(population_sprite) == 344U && alignof(population_sprite) == 4U);
-static_assert(sizeof(Population_layer) == 984U && alignof(Population_layer) == 8U);
+static_assert(sizeof(population_lens) == 64U && alignof(population_lens) == 4U);
+static_assert(sizeof(population_sprite) == 356U && alignof(population_sprite) == 4U);
+static_assert(sizeof(Population_layer) == 1000U && alignof(Population_layer) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -242,7 +256,7 @@ struct Sprite {
         const float kept = stamped.element.size / size;
         return {
             with<&Shape_layer::band>(drawn.style, metal::max(drawn.style.band, pixel) * steepness),
-            {field.distance * scale, field.width * scale},
+            field.scaled(scale),
             Facing(stamped.attitude, drawn.thinness).local(stamped.offset),
             branch(seeded(drawn.style.seed), stamped.element.key),
             pixel,
@@ -494,5 +508,24 @@ template <typename Drawn>
         each(Steps<6>(), [&](const uint at) { shape.set_index(6U * lane + at, uchar(4U * lane + winding[at])); });
     });
 }
+
+#else
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#pragma clang assume_nonnull begin
+
+[[gnu::nothrow]] MEANING("Passes that write out every element of a population over a square region, the same however finely it is tiled") size_t
+    effect_population_plan(const effect_population* population, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#pragma clang assume_nonnull end
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

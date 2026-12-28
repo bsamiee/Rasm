@@ -88,8 +88,7 @@ public sealed class LayersTests {
                 let destination = doc.Layers[doc.Layers.Add(target)].Id
                 from attributes in use(() => new ObjectAttributes { LayerIndex = index, Mode = mode })
                 let id = doc.Objects.AddPoint(Point3d.Origin, attributes)
-                from merged in Commits.Commit(doc, "Merge", Layers.Merge(doc, new ComponentRef<Layer>.ById(original),
-                    new ComponentRef<Layer>.ById(destination)), new Redraw.Silent())
+                from merged in Commits.Record(doc, "Merge", Layers.Merge(doc, original, destination), new Redraw.Silent())
                 from moved in IO.lift(() => {
                     ObjectAttributes held = Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes;
                     Assert.Equal((destination, destination, mode), (doc.Layers[held.LayerIndex].Id, Assert.IsType<Layer>(doc.Layers.FindId(nested)).ParentLayerId, held.Mode));
@@ -124,7 +123,7 @@ public sealed class LayersTests {
                 from active in when(current, Calls.Accepted(() => doc.Layers.SetCurrentLayerIndex(index, quiet: true))).As()
                 from attributes in use(() => new ObjectAttributes { LayerIndex = index })
                 let point = doc.Objects.AddPoint(Point3d.Origin, attributes)
-                from result in Layers.Merge(doc, new ComponentRef<Layer>.ById(original), new ComponentRef<Layer>.ById(destination)).Try().Run().As()
+                from result in Layers.Merge(doc, original, destination).Try().Run().As()
                 from observed in IO.lift(() => {
                     Expect.FailedReason(result, reason);
                     Assert.Equal((index, original, destination),
@@ -140,7 +139,7 @@ public sealed class LayersTests {
                 using Layer layer = new() { Name = doc.Layers.GetUnusedLayerName(), ParentLayerId = held.Last.IfNone(Guid.Empty) };
                 return held.Add(doc.Layers[doc.Layers.Add(layer)].Id);
             }))
-            from result in Layers.Merge(doc, new ComponentRef<Layer>.ById(chain[0]), new ComponentRef<Layer>.ById(chain[^1])).Try().Run().As()
+            from result in Layers.Merge(doc, chain[0], chain[^1]).Try().Run().As()
             from observed in IO.lift(() => {
                 Expect.FailedReason(result, RhinoReason.Invalid);
                 Assert.Equal(Seq(Guid.Empty) + chain.Take(depth), chain.Map(id => Assert.IsType<Layer>(doc.Layers.FindId(id)).ParentLayerId));

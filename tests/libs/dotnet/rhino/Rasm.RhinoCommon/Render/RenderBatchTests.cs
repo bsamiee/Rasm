@@ -27,7 +27,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         RenderCheck advice = new(_ => IO.pure(Seq(new RenderFinding(CheckGrade.Caution, caution))));
         RenderFindings findings = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             RenderFindings.Of(new RenderPlan(doc, [new RenderJob(), view, snapshot], []),
-                Some(Seq(StandardCheck.OverscanPossible.Check(), advice, StandardCheck.ViewExists.Check())))));
+                Some(Seq(RenderCheck.OverscanPossible, advice, RenderCheck.ViewExists)))));
 
         Assert.Equal(Seq(Some(2), Option<int>.None, Some(1), Some(2)), findings.Found.Map(static finding => finding.Job));
         Assert.Equal(Seq(Some(RhinoReason.Unsupported), Some(RhinoReason.Missing), Some(RhinoReason.Missing)),
@@ -49,20 +49,20 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
             from manifest in sealedBeforeInterruption ? store.Run(stage.Seal(DigestKind.Xxh128)) : IO.pure(stage)
             select manifest).RunAsync(TestContext.Current.CancellationToken);
 
-        RenderMoment first = new(Some(SequenceNumber.MinValue), None);
-        RenderMoment second = new(Some(SequenceNumber.From(1).ThrowIfFail()), None);
+        JobFrame first = new(Some(SequenceNumber.MinValue), None);
+        JobFrame second = new(Some(SequenceNumber.From(1).ThrowIfFail()), None);
         FileOutput output = new(new OutputFolder.Absolute(folder), Stem.Validated("frame").ThrowIfFail());
         FrameSave.Image image = new(FileExtension.From(Path.GetExtension(destination)).ThrowIfFail());
-        RenderTake take = new(Guid.NewGuid(), new RenderJob(), output, frame => IO.pure(Seq(image.Staged(frame.Session.Frame)))) {
-            Moments = [first, second],
+        BatchJob job = new(Guid.NewGuid(), new RenderJob(), output, (_, view) => IO.pure(Seq(image.Staged(view.Frame)))) {
+            Frames = [first, second],
         };
-        RenderBatch batch = new([take]) { Clock = TimeProvider.System };
-        BatchProgress interrupted = new([new TakeProgress(take.Id) {
-            Destination = Some(new OutputAddress(folder, output.Stem.Of(None).ThrowIfFail())), Pending = Some(new StagedShot(first.Number, output.Mode, pending)),
+        RenderBatch batch = new([job]) { Clock = TimeProvider.System };
+        BatchProgress interrupted = new([new JobProgress(job.Id) {
+            Destination = Some(new OutputAddress(folder, output.Stem.Of(None).ThrowIfFail())), Pending = Some(new StagedFrame(first.Number, output.Mode, pending)),
         }]);
 
         Fault<RhinoReason> stopped = await Expect.FailReasonAsync(RhinoHost.Headless(doc => batch.Run(doc, notice => notice switch {
-            BatchEvent.Rendering rendering => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, rendering.Moment)),
+            BatchEvent.Rendering rendering => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, rendering.Frame)),
             BatchEvent.Saved or BatchEvent.Deferred or BatchEvent.Skipped or BatchEvent.Progressed => unitIO,
         }, Some(interrupted))), RhinoReason.Declined);
 
@@ -73,23 +73,23 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task ExhaustingTheRetryBudgetSkipsTheRestOfThatTakeAndResetsTheBudgetForTheNext() {
+    public async Task ExhaustingTheRetryBudgetSkipsTheRestOfThatJobAndResetsTheBudgetForTheNext() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         FileOutput output = new(OutputFolder.Validated(folder.FullName).ThrowIfFail(), Stem.Validated("proof").ThrowIfFail());
-        RenderMoment first = new(Some(SequenceNumber.MinValue), None);
-        RenderTake take = new(Guid.NewGuid(), new RenderJob(), output, static _ => throw new InvalidOperationException()) {
-            Moments = [first, new(Some(SequenceNumber.From(1).ThrowIfFail()), None)],
+        JobFrame first = new(Some(SequenceNumber.MinValue), None);
+        BatchJob job = new(Guid.NewGuid(), new RenderJob(), output, static (_, _) => throw new InvalidOperationException()) {
+            Frames = [first, new(Some(SequenceNumber.From(1).ThrowIfFail()), None)],
         };
-        RenderBatch batch = new([take, take with { Id = Guid.NewGuid() }]) { Clock = TimeProvider.System, Failure = new TakeFailure.Skip { Retries = 1 } };
+        RenderBatch batch = new([job, job with { Id = Guid.NewGuid() }]) { Clock = TimeProvider.System, Failure = new JobFailure.Skip { Retries = 1 } };
         Atom<Seq<BatchEvent>> events = Atom(Seq<BatchEvent>());
         BatchProgress progress = await RhinoHost.RunAsync(RhinoHost.Headless(doc => batch.Run(doc, notice =>
             events.SwapIO(prior => prior.Add(notice)).Bind(_ => notice is BatchEvent.Rendering shot
-                ? IO.fail<Unit>(Fault.Of(RhinoReason.Declined, shot.Take))
+                ? IO.fail<Unit>(Fault.Of(RhinoReason.Declined, shot.Job))
                 : unitIO))));
 
-        Assert.Equal(Seq(0, 0, 1, 1), toSeq(events.Value.OfType<BatchEvent.Rendering>()).Map(static shot => shot.Take));
-        Assert.Equal(Seq((0, first), (1, first)), toSeq(events.Value.OfType<BatchEvent.Skipped>()).Map(static skip => (skip.Take, skip.Moment)));
-        Assert.All(progress.Takes, static row => Assert.True(row.Skipped.IsSome && row.Last.IsNone && row.Pending.IsNone));
+        Assert.Equal(Seq(0, 0, 1, 1), toSeq(events.Value.OfType<BatchEvent.Rendering>()).Map(static shot => shot.Job));
+        Assert.Equal(Seq((0, first), (1, first)), toSeq(events.Value.OfType<BatchEvent.Skipped>()).Map(static skip => (skip.Job, skip.Frame)));
+        Assert.All(progress.Jobs, static row => Assert.True(row.Skipped.IsSome && row.Last.IsNone && row.Pending.IsNone));
         Assert.Equal(0L, progress.Completed);
     }
 
@@ -97,12 +97,12 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
     [InlineData(false)]
     [InlineData(true)]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-    public async Task CancellationOrLostWriteAccessRestoresRedrawWithoutRetryingSkippingOrStartingAnotherTake(bool lostAccess) {
+    public async Task CancellationOrLostWriteAccessRestoresRedrawWithoutRetryingSkippingOrStartingAnotherJob(bool lostAccess) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         FileOutput output = new(OutputFolder.Validated(folder.FullName).ThrowIfFail(), Stem.Validated("study").ThrowIfFail());
-        RenderTake take = new(Guid.NewGuid(), new RenderJob(), output, static frame => IO.pure(Seq(new FrameSave.Frame().Staged(frame.Session.Frame))));
-        RenderBatch batch = new([take, take with { Id = Guid.NewGuid() }]) { Clock = TimeProvider.System, Failure = new TakeFailure.Skip { Retries = 2 } };
+        BatchJob job = new(Guid.NewGuid(), new RenderJob(), output, static (_, view) => IO.pure(Seq(new FrameSave.Frame().Staged(view.Frame))));
+        RenderBatch batch = new([job, job with { Id = Guid.NewGuid() }]) { Clock = TimeProvider.System, Failure = new JobFailure.Skip { Retries = 2 } };
         Atom<Seq<BatchEvent>> notices = Atom(Seq<BatchEvent>());
         bool enabled = await RhinoHost.RunAsync(IO.lift(() => doc.Views.RedrawEnabled).OnMainThread);
 
@@ -114,7 +114,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
             .OnMainThread.RequireFailureAsync();
 
         Assert.True(stop.Is(failure));
-        Assert.Equal(0, Assert.IsType<BatchEvent.Rendering>(Assert.Single(notices.Value)).Take);
+        Assert.Equal(0, Assert.IsType<BatchEvent.Rendering>(Assert.Single(notices.Value)).Job);
         Assert.Equal(enabled, await RhinoHost.RunAsync(IO.lift(() => doc.Views.RedrawEnabled).OnMainThread));
     }
 
@@ -128,7 +128,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
     public Task APlaybackRateMustBeFiniteAndAdvanceTime(double rate)
         => RhinoHost.RunAsync(IO.lift(static () => SunWindow.Season(new LocalDate(2024, 2, 28), new LocalDate(2024, 3, 1), new LocalTime(12, 0), Period.FromDays(1)))
             .Bind(study => IO.lift(() => {
-                Expect.FailedReason(RenderMoment.Of(study, rate), RhinoReason.OutOfRange);
+                Expect.FailedReason(JobFrame.Of(study, rate), RhinoReason.OutOfRange);
             })).OnMainThread);
 
     [Fact]
@@ -137,7 +137,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         LocalTime noon = new(12, 0);
         return RhinoHost.RunAsync((
             from window in IO.lift(() => SunWindow.Season(start, new LocalDate(2024, 3, 3), noon, Period.FromDays(2)))
-            from shots in IO.lift(RenderMoment.Of(window, 2d))
+            from shots in IO.lift(JobFrame.Of(window, 2d))
             from observed in IO.lift(() => {
                 Assert.Equal(Seq(start.At(noon), new LocalDate(2024, 2, 29).At(noon), new LocalDate(2024, 3, 2).At(noon)), window.Frames);
                 Assert.Equal(Seq(0, 1, 2).Map(static index => Some(SequenceNumber.From(index).ThrowIfFail())), shots.Map(static shot => shot.Number));

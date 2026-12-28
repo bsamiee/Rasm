@@ -1,0 +1,8 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "cavalier-contours",
+  "version-date": "2024-08-28",
+  "description": "Booleans, offsets and distances of closed polylines whose sides are lines and arcs",
+  "homepage": "https://github.com/jbuckmccready/CavalierContours",
+  "license": "MIT"
+}

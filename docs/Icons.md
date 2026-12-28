@@ -31,7 +31,7 @@ Builds derive every host form from masters into build output, and no painted or 
 - `Ico.render` and `Icns.render` draw each size a container holds, and `iconFont` writes one font with a palette per mode
 - `SpriteSheet.create` writes one symbol per icon, its ids renamed and its styles in an `@scope` of that symbol
 - `SpriteSheet.create` with `url` makes each `SpriteSymbol.href` name the file its sheet is served from
-- Colors come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.RhinoCommon.props`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
+- Colors come from `UxpManifest.hosts` (`@rasm/uxp/manifest`), `Rasm.RhinoCommon.targets`, `ColorScheme` (`@rasm/color/theme/scheme`), or `config.brand`
 - `webIcons` (`@rasm/iconography/web`) renders `favicon.ico`, adaptive `icon.svg`, `apple-touch-icon.png`, and manifest icons
 - Maskable icons inscribe ink in the W3C safe zone, a centered circle of radius 2/5, and monochrome entries reuse `any` files
 - `svg_to_ico` renders a themed SVG through resvg into one PNG frame per ICO size

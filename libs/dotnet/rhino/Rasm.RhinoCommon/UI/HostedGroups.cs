@@ -1,21 +1,26 @@
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Eto;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
 using Rasm.Traversals;
-using static Rasm.Skia.Editing.Store;
+using static Rasm.Editing.Store;
 
 namespace Rasm.RhinoCommon.UI;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HostedGroups {
+    private static readonly IconResource s_presets = new IconResource.Embedded(typeof(HostedGroups).Assembly, "presets.svg");
+    private static readonly IconResource s_options = new IconResource.Embedded(typeof(HostedGroups).Assembly, "options.svg");
+
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
         public Func<RowScope, IO<Mounted>> In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<IO<Seq<Command<TState>>>> actions)
             => scope => Mount(scope, groups.IsEmpty ? Group.Derived<TState>() : groups, clock, state(scope), actions);
@@ -23,17 +28,28 @@ public static class HostedGroups {
 
     public static IO<Seq<Command<TState>>> History<TState>(HistoryBinding history) where TState : notnull
         => IO.pure(Seq(
-            Command<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(unit), IconResource.Options),
-            Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), IconResource.Options),
-            Command<TState>(nameof(HistoryBinding.Clear), history.Clear, IconResource.Options)));
+            Command<TState>(nameof(HistoryBinding.Undo), history.Undo.Map(unit), s_options),
+            Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), s_options),
+            Command<TState>(nameof(HistoryBinding.Clear), history.Clear, s_options)));
 
-    public static IO<Seq<Command<TState>>> Presets<TState>(PresetBinding presets) where TState : notnull
-        => presets.Shelf.Map(shelf =>
-            Seq(Command<TState>("Back", presets.Stepped(-1).Map(unit), IconResource.Presets),
-                Command<TState>("Next", presets.Stepped(1).Map(unit), IconResource.Presets))
-            + shelf.Listed.Map(preset => Command<TState>((string)preset.Name, presets.Apply(preset).Map(unit), IconResource.Presets)));
+    public static IO<Seq<Command<TState>>> Presets<TState, T>(StateReading<Seq<Preset<T>>> presets, IO<Func<T, bool>> shown, Func<T, IO<Unit>> apply)
+        where TState : notnull where T : notnull {
+        return presets.Read.Map(listed =>
+            Seq(Command<TState>("Back", Stepped(-1), s_presets), Command<TState>("Next", Stepped(1), s_presets))
+            + listed.Map(preset => Command<TState>((string)preset.Name, Applied(preset), s_presets)));
 
-    private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull => Row.Run<TState>(name, _ => run) with { Icon = icon.Drawn.ToOption() };
+        IO<Unit> Stepped(int steps)
+            => from listed in presets.Read
+               from matches in shown
+               let current = listed.Find(preset => preset.Value.Exists(matches)).Map(static preset => preset.Id)
+               from applied in Preset.Stepped(listed, current, steps).Traverse(Applied).As()
+               select unit;
+
+        IO<Unit> Applied(Preset<T> preset) => IO.lift(preset.Value).Bind(apply);
+    }
+
+    private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull => Row.Run<TState>(name, _ => run)
+        .Styled(icon: icon.Drawn.ToOption());
 
     private static IO<Mounted> Mount<TState>(RowScope scope, Seq<Group<TState>> groups, TimeProvider clock, StateSource<TState> state, Seq<IO<Seq<Command<TState>>>> commands)
         where TState : notnull
@@ -41,8 +57,10 @@ public static class HostedGroups {
            from source in scope.Mode.Over(state)
            from refreshed in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
            from edited in use(IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1))), static signal => signal.Complete())
-           let tracked = source.Through(boundary => boundary with { Write = commit => boundary.Write(commit) >> edited.Post(unit) })
-               with { Changed = Source.merge(source.Changed, refreshed.Source) }
+           let tracked = source with {
+               Changed = Source.merge(source.Changed, refreshed.Source),
+               Write = commit => source.Write(commit) >> edited.Post(unit),
+           }
            let reset = Reset(groups)
            from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
            from appearance in host.Appearance
@@ -51,7 +69,7 @@ public static class HostedGroups {
                new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
            from actions in commands.MapM(identity)
            from session in use(new Interface<TState>(new Tool<TState>(scope.Identity.Name, groups) {
-               Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change(commit.Name, commit.Change)).ToSeq(),
+               Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change<TState>(commit.Name, commit.Change)).ToSeq(),
            }).Open(host, store, layout, clock))
            select new Mounted(control) {
                Fills = true,

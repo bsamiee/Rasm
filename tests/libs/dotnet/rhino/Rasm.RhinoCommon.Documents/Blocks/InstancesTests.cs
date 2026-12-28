@@ -1,5 +1,8 @@
+using System.Drawing;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;
@@ -9,6 +12,24 @@ namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class InstancesTests {
+    private static (InstanceObject North, InstanceObject South, Guid Window, Guid Pane) Glazed(RhinoDoc doc) {
+        using Brep frame = new BoundingBox(0, 0, 0, 1, 0.1, 2).ToBrep();
+        using Brep pane = new BoundingBox(0.1, 0, 0.1, 0.9, 0.05, 1.9).ToBrep();
+        using ObjectAttributes own = new() { ColorSource = ObjectColorSource.ColorFromObject, ObjectColor = Color.Brown };
+        using ObjectAttributes follows = new() {
+            Name = "pane", ColorSource = ObjectColorSource.ColorFromParent, PlotColorSource = ObjectPlotColorSource.PlotColorFromParent, PlotWeightSource = ObjectPlotWeightSource.PlotWeightFromParent,
+            LinetypeSource = ObjectLinetypeSource.LinetypeFromParent, MaterialSource = ObjectMaterialSource.MaterialFromParent,
+        };
+        InstanceDefinition window = doc.InstanceDefinitions[doc.InstanceDefinitions.Add("Window", "", Point3d.Origin, [frame, pane], [own, follows])];
+        using InstanceReferenceGeometry left = new(window.Id, Transform.Translation(3, 0, 1));
+        using InstanceReferenceGeometry right = new(window.Id, Transform.Translation(6, 0, 1) * Transform.Rotation(0.5, Vector3d.YAxis, Point3d.Origin));
+        int bay = doc.InstanceDefinitions.Add("Bay", "", Point3d.Origin, [left, frame, right], [follows, own, own]);
+        int colored = doc.Layers.Add(new Layer { Name = "North", Color = Color.Teal, PlotWeight = 0.7, IsLocked = true });
+        using ObjectAttributes placed = new() { LayerIndex = colored, DisplayOrder = 3 };
+        InstanceObject Placed(Transform at) => Assert.IsType<InstanceObject>(doc.Objects.FindId(doc.Objects.AddInstanceObject(bay, at, placed)));
+        return (Placed(Transform.Translation(0, 20, 0) * Transform.Mirror(Point3d.Origin, Vector3d.XAxis)), Placed(Transform.Scale(Plane.WorldXY, 1, 1, 1.5)), window.Id,
+            Assert.Single(window.GetObjects(), static item => item.Attributes.Name is "pane").Id);
+    }
 
     // --- [PLACEMENT]
 
@@ -41,6 +62,63 @@ public sealed class InstancesTests {
         Assert.Equal(Some(1), Expect.FailedReason(result, RhinoReason.Invalid).Index);
         Assert.Equal(0, count);
     }
+
+    // --- [PIECES]
+
+    [Fact]
+    public async Task PiecesInsideTwoBlocksStandLookAndCountAsRhinoTakesThemApart()
+        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from north in IO.lift(() => Glazed(doc).North)
+            from pieces in Instances.Placed([north])
+            from styles in pieces.MapM(piece => piece.Attributes(doc))
+            from compared in IO.lift(() => {
+                north.Explode(explodeNestedInstances: true, out RhinoObject[] objects, out ObjectAttributes[] attributes, out Transform[] places);
+                Assert.Equal(objects.Select(static item => item.Id), pieces.Map(static piece => piece.Object.Id));
+                Assert.Equal(places, pieces.Map(static piece => piece.Placement));
+                Assert.Equal(attributes.Select(Look), styles.Map(Look));
+                Assert.All(pieces, piece => Assert.Equal(piece.Object.Id, north.SubObjectFromComponentIndex(piece.Part.IfNone(ComponentIndex.Unset)).Id));
+                Assert.Equal(pieces.Count, pieces.Map(static piece => piece.Path).Distinct().Count);
+            })
+            select unit));
+
+    private static (ObjectColorSource, int, ObjectPlotColorSource, int, ObjectPlotWeightSource, double, ObjectLinetypeSource, int, ObjectMaterialSource, int, int) Look(ObjectAttributes held)
+        => (held.ColorSource, held.ObjectColor.ToArgb(), held.PlotColorSource, held.PlotColor.ToArgb(), held.PlotWeightSource, held.PlotWeight,
+            held.LinetypeSource, held.LinetypeIndex, held.MaterialSource, held.MaterialIndex, held.DisplayOrder);
+
+    [Fact]
+    public async Task EditingThePanesOfOneWallLeavesEveryOtherWallAndIsOneUndo()
+        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from model in IO.lift(() => Glazed(doc))
+            let panes = new ObjectTarget.Ids([model.Pane])
+            from before in panes.Placed(doc)
+            let north = before.Filter(piece => piece.Owner.Id == model.North.Id).Strict()
+            from again in new ObjectTarget.At(north.Map(static piece => piece.Path).Strict()).Placed(doc)
+            from edited in Instances.Edit(doc, north, static _ => [Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, name) => held.Name = name, "north")])
+            from after in new ObjectTarget.Ids([model.North.Id, model.South.Id]).In(doc).Bind(static walls => Instances.Placed(walls))
+            from compared in IO.lift(() => {
+                Assert.Equal((4, 2), (before.Count, north.Count));
+                Assert.Equal(north.Map(static piece => piece.Placement), again.Map(static piece => piece.Placement));
+                Assert.Equal([(model.North.Id, "north"), (model.North.Id, "north"), (model.South.Id, "pane"), (model.South.Id, "pane")],
+                    after.Filter(static piece => piece.Object.Attributes.Name is "north" or "pane").Map(static piece => (piece.Owner.Id, piece.Object.Attributes.Name)));
+                Assert.Equal(4, doc.InstanceDefinitions.ActiveCount);
+                Assert.True(doc.Undo());
+                Assert.Equal(model.South.InstanceDefinition.Id, Assert.IsType<InstanceObject>(doc.Objects.FindId(model.North.Id)).InstanceDefinition.Id);
+            })
+            select unit));
+
+    [Fact]
+    public async Task ABlockAsksForItsOwnFieldsInEitherSpellingAndNotForThoseOfBlocksInside()
+        => await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from block in IO.lift(() => {
+                using TextEntity inner = TextEntity.Create("%<UserText(\"block\",\"Glass\",\"Glass\",\"Clear\")>%", Plane.WorldXY, doc.DimStyles.Current, wrapped: false, 0d, 0d);
+                using TextEntity outer = TextEntity.Create("%<BlockAttributeText(\"Mark\",\"Window mark\",\"W1\")>% %<UserText(\"block\",\"Fire\",\"Rating\",\"\")>%", Plane.WorldXY, doc.DimStyles.Current, wrapped: false, 0d, 0d);
+                InstanceDefinition glazing = doc.InstanceDefinitions[doc.InstanceDefinitions.Add("Glazing", "", Point3d.Origin, [inner])];
+                using InstanceReferenceGeometry nested = new(glazing.Id, Transform.Identity);
+                return doc.InstanceDefinitions[doc.InstanceDefinitions.Add("Tagged", "", Point3d.Origin, [outer, nested])];
+            })
+            from fields in block.AttributeFields
+            from compared in IO.lift(() => Assert.Equal([("Mark", "Window mark", "W1"), ("Fire", "Rating", "")], fields.Map(static field => (field.Key, field.Prompt, field.DefaultValue))))
+            select unit));
 
     // --- [EXPLOSION]
 

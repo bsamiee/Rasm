@@ -4,6 +4,7 @@ internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import SwiftUI
+internal import Vector
 internal import VectorLayout
 internal import simd
 
@@ -153,7 +154,7 @@ internal func depthFloatTexture(device: any MTLDevice, width: Int, height: Int, 
     }
 }
 
-extension ViewportCamera {
+extension Camera {
     internal func depth(of positions: any MTLTexture) async throws(RenderingError) -> any MTLTexture {
         try await prepareOnGPU(on: positions.device, label: "Depth") { graph throws(RenderingError) in
             let (texture, pass) = try depth(of: positions, in: &graph)
@@ -221,13 +222,16 @@ internal func distanceTexture(device: any MTLDevice, width: Int, height: Int, fr
     }
 }
 
-extension SelectionAnts.Distance {
+internal enum DistancePicture: Sendable {
+    case signed
+    case normalized(range: Float)
+
     internal func mask(device: any MTLDevice, width: Int, height: Int, frame: UInt32) throws(RenderingError) -> any MTLTexture {
         try distanceTexture(device: device, width: width, height: height, frame: frame) { distance in
             let red =
                 switch self {
                 case .signed: distance
-                case .normalized(let range): min(1, max(0, 0.5 + distance / (2 * max(1, Float(range)))))
+                case .normalized(let range): min(1, max(0, 0.5 + distance / (2 * max(1, range))))
                 }
             return SIMD4(Float16(red), Float16(max(0, distance)), Float16(max(0, -distance)), distance < 0 ? 1 : 0)
         }
@@ -279,13 +283,13 @@ internal func rayDirections(device: any MTLDevice, width: Int, height: Int) thro
 
 // --- [VIEWPORT]
 
-internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) throws(RenderingError) -> ViewportCamera {
+internal func defaultViewportCamera(width: Int, height: Int, shift: Float = 0) throws(RenderingError) -> Camera {
     let aspect = Float(width) / Float(max(1, height))
     let focal: Float = 1.732_050_8
     let near: Float = 0.1
     let far: Float = 100
     let projection = simd_float4x4(columns: (SIMD4(focal / aspect, 0, 0, 0), SIMD4(0, focal, 0, 0), SIMD4(0, 0, far / (near - far), -1), SIMD4(shift, 0, (far * near) / (near - far), 0)))
-    return switch ViewportCamera(clipFromWorld: projection) {
+    return switch Camera(clipFromScene: projection) {
     case let camera?: camera
     case nil: throw RenderingError.unmet(.parameters)
     }
@@ -331,21 +335,6 @@ internal func makeLineSegments(count: Int, device: any MTLDevice) throws(Renderi
         return ViewportLineSegment(start: start, end: end, arc: 0...1, projectedArc: false, edgeID: UInt32(index))
     }
     return try ViewportGeometryBuffer(segments, device: device)
-}
-
-internal func makeMeshVertices(triangles: Int, device: any MTLDevice) throws(RenderingError) -> ViewportGeometryBuffer<ViewportMeshVertex> {
-    var lcg = DeterministicLCG(seed: workloadSeed ^ 0x2222)
-    let vertices = (0..<triangles).flatMap { index -> [ViewportMeshVertex] in
-        let center = SIMD3<Float>(lcg.nextSigned() * 1.5, lcg.nextSigned() * 1.0, -3.5 - lcg.nextUnit() * 1.5)
-        let color = SIMD4<Float>(0.3 + 0.6 * lcg.nextUnit(), 0.3 + 0.6 * lcg.nextUnit(), 0.3 + 0.6 * lcg.nextUnit(), 0.55)
-        let id = UInt32(index % 8 + 1)
-        return [
-            ViewportMeshVertex(position: center + SIMD3(-0.3, -0.25, 0), normal: SIMD3(0, 0, 1), color: color, objectID: id),
-            ViewportMeshVertex(position: center + SIMD3(0.3, -0.25, 0.05), normal: SIMD3(0, 0, 1), color: color, objectID: id),
-            ViewportMeshVertex(position: center + SIMD3(0, 0.3, -0.05), normal: SIMD3(0, 0, 1), color: color, objectID: id)
-        ]
-    }
-    return try ViewportGeometryBuffer(vertices, device: device)
 }
 
 internal func makeGaussians(

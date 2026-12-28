@@ -23,7 +23,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
     public async Task AFailedProgramFlushesItsCauseWithTheProcessSpanBeforeReturningFailure() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         string name = AppDomain.CurrentDomain.FriendlyName;
-        string variable = ProcessEnvironment.Key(Some(name), "OUTPUT_DIR");
+        string variable = TraceEnvironment.Key(Some(name), "OUTPUT_DIR");
         string? prior = Environment.GetEnvironmentVariable(variable);
         Baggage baggage = Baggage.Current;
         TextMapPropagator propagator = ProcessEnvironment.Propagator;
@@ -57,7 +57,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
     public async Task RunAsyncProvidesTypedContextHonorsCustomNameAndRestoresAmbientState() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         const string Name = "custom-worker";
-        string variable = ProcessEnvironment.Key(Some(Name), "OUTPUT_DIR");
+        string variable = TraceEnvironment.Key(Some(Name), "OUTPUT_DIR");
         string? prior = Environment.GetEnvironmentVariable(variable);
         Baggage baggage = Baggage.Current;
         TextMapPropagator propagator = ProcessEnvironment.Propagator;
@@ -92,7 +92,7 @@ public sealed class ProcessEntryTests(Fixtures fixtures) {
     public async Task RunAsyncCancelsThroughCallerTokenAndReturnsCancellationExitCode() {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         const string Name = "cancel-worker";
-        string variable = ProcessEnvironment.Key(Some(Name), "OUTPUT_DIR");
+        string variable = TraceEnvironment.Key(Some(Name), "OUTPUT_DIR");
         string? prior = Environment.GetEnvironmentVariable(variable);
         Activity? parent = Activity.Current;
         using CancellationTokenSource stop = new();

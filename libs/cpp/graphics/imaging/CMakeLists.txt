@@ -1,8 +1,4 @@
-project(rasm-imaging VERSION 0.1.0 DESCRIPTION "Grade, filter, composite, warp and measure pictures with Metal kernels, and give them the look of film, print, paint or video" LANGUAGES C CXX)
-
-# --- [DEPENDENCIES] ---------------------------------------------------------------------
-
-set(package_dependencies rasm-scheduling rasm-shading)
+project(rasm-imaging VERSION 0.1.0 DESCRIPTION "Grade, filter, composite, warp and measure pictures with Metal kernels, and give them the look of film, print, paint or video")
 
 # --- [TARGETS] --------------------------------------------------------------------------
 

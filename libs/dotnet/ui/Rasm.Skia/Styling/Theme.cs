@@ -1,9 +1,9 @@
 using System.Numerics;
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 using UnitsNet;
 using Wacton.Unicolour;
@@ -66,26 +66,26 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
             Fault.Unless((Metrics.First, Metrics.Icon, Metrics.Label, Metrics.Compact) is ( >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity,
                     >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
                 && Metrics.Stated.Values.All(static points => points is >= 0f and < float.PositiveInfinity), SkiaReason.Range, Metrics))
-            .Apply(static (_, _, _, _, _) => unit).As().Bind(_ => types[TypeRole.Label].Stem(host.Shaping).Map(stem => new SolvedTheme(this, host, floors, types, stem)));
+            .Apply(static (_, _, _, _, _) => unit).As().Bind(_ => types[TypeRole.Label].Stem(host.Fonts).Map(stem => new SolvedTheme(this, host, floors, types, stem)));
     }
 
     private static bool FiniteColor(Unicolour color) => double.IsFinite(color.RelativeLuminance);
 
-    internal HashMap<Ink, Unicolour> InksOver(Unicolour seed, Unicolour ground, (double Darkest, double Lightest) beneath, (double Strong, double Soft, double Mark) floors) {
+    internal HashMap<Ink, Unicolour> InksOver(Unicolour seed, Unicolour ground, LuminanceRange beneath, (double Strong, double Soft, double Mark) floors) {
         Unicolour strong = PaneColors.Adjusted(seed.WithAlpha(1d), beneath, floors.Strong, ColorScheme.Gamut).Shade;
         return [(Ink.Strong, strong), (Ink.Soft, Floored(floors.Soft)), (Ink.Mark, Floored(floors.Mark)), (Ink.Faint, strong.WithAlpha((float)ColorScheme.Faint))];
 
         Unicolour Floored(double floor)
-            => PaneColors.Contrast(strong.RelativeLuminance, beneath) > floor && PaneColors.Contrast(ground.RelativeLuminance, beneath) < floor
-                ? PaneColors.Passing(share => PaneColors.Contrast(Mixed(share).RelativeLuminance, beneath) - floor, 1d, 0d).Map(Mixed).IfNone(strong)
+            => beneath.Contrast(strong.RelativeLuminance) > floor && beneath.Contrast(ground.RelativeLuminance) < floor
+                ? PaneColors.Passing(share => beneath.Contrast(Mixed(share).RelativeLuminance) - floor, 1d, 0d).Map(Mixed).IfNone(strong)
                 : PaneColors.Adjusted(strong, beneath, floor, ColorScheme.Gamut).Shade;
 
         Unicolour Mixed(double share) => strong.Mix(ground, ColourSpace.Oklab, share, premultiplyAlpha: false).MapToRgbGamut();
     }
 
-    internal (double Resting, double Hover, double Press) FillsOver(Unicolour ink, Unicolour ground, (double Darkest, double Lightest) beneath, double floor) {
+    internal (double Resting, double Hover, double Press) FillsOver(Unicolour ink, Unicolour ground, LuminanceRange beneath, double floor) {
         double luminance = ink.RelativeLuminance;
-        double contrast = PaneColors.Contrast(luminance, beneath);
+        double contrast = beneath.Contrast(luminance);
         double limit = contrast >= floor && floor > 1d ? (contrast - floor) / ((contrast - 1d) * (luminance > beneath.Lightest ? floor : 1d)) : 1d;
         return (Filled(ColorScheme.Fills.Resting), Filled(ColorScheme.Fills.Hover), Filled(ColorScheme.Fills.Press));
 
@@ -96,7 +96,7 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
 }
 
 public sealed record Elevation(float Drop, float Spread, float Strength) {
-    public Seq<(float Drop, float Blur, Fraction Strength)> Layers { get; init; } = [(0.35f, 0.25f, new Fraction(0.45f)), (1f, 1f, Fraction.MaxValue)];
+    public Seq<(float Drop, float Blur, Fraction Strength)> Layers { get; init; } = [(0.35f, 0.25f, Fraction.Create(0.45f)), (1f, 1f, Fraction.MaxValue)];
 
     public Seq<Shadow> Shadows(float level, float control, Option<ColorValue> color = default)
         => (Depth: level * control, Drop, Spread, Strength) switch {
@@ -120,7 +120,7 @@ public sealed record ColorScheme(Unicolour Ground, Unicolour Ink, Unicolour Acce
     public (double Strong, double Soft, double Mark) MoreContrast { get; init; } = (10d, 7d, 4.5d);
     public double Distinction { get; init; } = 0.02d;
     public (int Resting, int Hover, int Press) Fills { get; init; } = (2, 4, 6);
-    public Fraction Faint { get; init; } = new(0.38f);
+    public Fraction Faint { get; init; } = Fraction.Create(0.38f);
     public Configuration Gamut { get; init; } = Configuration.Default;
     public Seq<Unicolour> Categorical { get; init; } = s_categorical;
 
@@ -173,39 +173,29 @@ public sealed partial class Gap {
     public int Step { get; }
 }
 
-public closed record Metric {
-    public sealed record Gaps(Gap Gap, float Times = 1f) : Metric {
-        public float Times { get; } = Ranged(Times).ThrowIfFail();
-    }
+public sealed record StyleLength(float Points = 0f) {
+    public float Points { get; init => field = Ranged(value); } = Ranged(Points);
+    public float Controls { get; init => field = Ranged(value); }
+    public float Icons { get; init => field = Ranged(value); }
+    public float Stems { get; init => field = Ranged(value); }
+    public HashMap<Gap, float> Gaps { get; init => field = value.Map(Ranged); }
 
-    public sealed record Controls(float Times) : Metric {
-        public float Times { get; } = Ranged(Times).ThrowIfFail();
-    }
+    public static implicit operator StyleLength(Gap gap) => new() { Gaps = [(gap, 1f)] };
 
-    public sealed record Icons(float Times) : Metric {
-        public float Times { get; } = Ranged(Times).ThrowIfFail();
-    }
+    [MethodShape]
+    public static Fin<StyleLength> Validated(float points) => Checked(points).Map(static length => new StyleLength(length));
 
-    public sealed record Stems(float Times) : Metric {
-        public float Times { get; } = Ranged(Times).ThrowIfFail();
-    }
+    internal StyleLength Scaled(float share) => this with { Controls = Controls * share, Icons = Icons * share, Gaps = Gaps.Map(times => times * share) };
 
-    public sealed record Points(float Value) : Metric {
-        public float Value { get; } = Ranged(Value).ThrowIfFail();
+    private static float Ranged(float length) => Checked(length).ThrowIfFail();
 
-        [MethodShape]
-        public static Fin<Points> Validated(float value) => Ranged(value).Map(static length => new Points(length));
-    }
-
-    public static implicit operator Metric(Gap gap) => new Gaps(gap);
-
-    private static Fin<float> Ranged(float length) => Fault.Unless(length is >= 0f and < float.PositiveInfinity, SkiaReason.Range, length).Map(_ => length);
+    private static Fin<float> Checked(float length) => Fault.Unless(length is >= 0f and < float.PositiveInfinity, SkiaReason.Range, length).Map(_ => length);
 }
 
 public sealed record Rounding(float Share) {
     public static Rounding Standard { get; } = new(0.25f);
 
-    public Option<Metric> Most { get; init; }
+    public Option<StyleLength> Most { get; init; }
     public CornerCurve Curve { get; init; } = CornerCurve.Continuous;
 }
 
@@ -233,13 +223,12 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
             .Combine(Face)
             .Combine(new TextFace { Weight = style.Weight.Map(static weight => (SKFontStyleWeight)weight) })
             .Combine(style.Face);
-        return new(face with { Size = size }, size, style.Ink, style.Tracking + (float)(Tightening * ((double)body / size - 1d)), style.Case);
+        return new(face with { Size = size }, size, style.Ink, style.Tracking + (float)(Tightening * ((double)body / size - 1d)));
     }
 }
 
 public sealed record TypeStyle(int Step, Option<int> Weight, Ink Ink) {
     public float Tracking { get; init; }
-    public TextCase Case { get; init; } = TextCase.Written;
     public bool Tabular { get; init; }
     public TextFace Face { get; init; } = TextFace.Empty;
 }
@@ -261,13 +250,6 @@ public sealed partial class TypeRole {
 }
 
 [SmartEnum]
-public sealed partial class TextCase {
-    public static readonly TextCase Written = new();
-    public static readonly TextCase Upper = new();
-    public static readonly TextCase Lower = new();
-}
-
-[SmartEnum]
 public sealed partial class Tier {
     public static readonly Tier Panel = new(StyleRole.Panel);
     public static readonly Tier Card = new(StyleRole.Card);
@@ -280,7 +262,7 @@ public sealed partial class Tier {
     public StyleRole Role { get; }
 }
 
-public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
+public sealed record TierStyle(Backdrop Backdrop, StyleLength Inset) {
     private static readonly Backdrop.Blur s_frost = new(Gap.Margin) { Saturation = 1.8d };
 
     public static HashMap<Tier, TierStyle> Standard { get; } = [
@@ -303,19 +285,29 @@ public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
     public double LightThreshold { get; init; } = 0.55d;
     public Option<double> MarkFloor { get; init; }
     public Option<Unicolour> MarkSurface { get; init; }
+
+    public TierStyle Translucent(Backdrop backdrop, Unicolour surface, Unicolour lightSurface)
+        => this with {
+            Backdrop = backdrop,
+            Surface = surface,
+            LightSurface = lightSurface,
+            LightOpacity = Fraction.Create(0.62f),
+            Least = Fraction.Create(0.42f),
+            Most = Fraction.Create(0.8f),
+        };
 }
 
 public closed record Backdrop {
     public sealed record Solid : Backdrop;
 
-    public sealed record Blur(Metric Radius) : Backdrop {
+    public sealed record Blur(StyleLength Radius) : Backdrop {
         public double Saturation { get; init; } = 1d;
         public Seq<Filter> Filters { get; init; }
     }
 
     public sealed record Glass(GlassStyle Style) : Backdrop {
-        public Metric Spacing { get; init; } = Gap.Float;
-        public Option<float> Refraction { get; init; }
+        public StyleLength Spacing { get; init; } = Gap.Float;
+        public Option<GlassSheet> Sheet { get; init; }
         public Seq<Filter> Filters { get; init; }
     }
 
@@ -323,8 +315,60 @@ public closed record Backdrop {
         Blur { Saturation: not 1d and var saturation } blur
             => Filter.Css.Validated(FilterFunction.Saturate, (float)saturation).Map(static Filter (css) => css).ToOption().ToSeq() + blur.Filters,
         Blur blur => blur.Filters,
-        Glass glass => glass.Filters,
+        Glass glass => glass.Sheet.Map(static sheet => sheet.Effects).IfNone([]) + glass.Filters,
         Solid => [],
+    };
+}
+
+public sealed record GlassSheet {
+    public float Thickness { get; init => field = float.MaxNumber(0f, value); } = 6f;
+    public float Distance { get; init => field = float.MaxNumber(0f, value); }
+    public float Radius { get; init => field = float.MaxNumber(0f, value); }
+    public float BackRadius { get; init => field = float.MaxNumber(0f, value); }
+    public float Index { get; init => field = float.MaxNumber(1f, value); } = 1.5f;
+    public float Dispersion { get; init => field = float.MaxNumber(0f, value); }
+    public Option<ColorValue> Tint { get; init; }
+    public float Saturation { get; init => field = float.MaxNumber(0f, value); } = 1f;
+    public float Brightness { get; init => field = float.MaxNumber(0f, value); } = 1f;
+    public Fraction Legibility { get; init; }
+    public (float Least, Fraction Share) Bezel { get; init; } = (4f, Fraction.Half);
+    public float Rise { get; init => field = float.MaxNumber(0f, value); } = 3f;
+    public float Dome { get; init => field = float.MaxNumber(0f, value); }
+    public Seq<Lamp> Lamps { get; init; }
+    public Fraction Room { get; init; } = Fraction.MaxValue;
+    public Fraction Surroundings { get; init; }
+
+    internal Seq<Filter> Effects
+        => Seq((Function: FilterFunction.Blur, Amount: float.Max(Radius, BackRadius), Neutral: 0f),
+                (Function: FilterFunction.Saturate, Amount: Saturation, Neutral: 1f),
+                (Function: FilterFunction.Brightness, Amount: Brightness, Neutral: 1f))
+            .Filter(static row => row.Amount.CompareTo(row.Neutral) is not 0)
+            .Choose(static row => Filter.Css.Validated(row.Function, row.Amount).Map(static Filter (css) => css).ToOption()).Strict();
+
+    internal bool Mirrors => Room > Fraction.MinValue;
+
+    internal float Rim(float corner) => float.Max(1f, float.MaxNumber(Bezel.Least, (float)Bezel.Share * corner));
+
+    internal float Slope(float corner) => float.Min(Rise, Thickness) / Rim(corner);
+
+    internal float Bend(float corner)
+        => Slope(corner) * (Thickness * (1f - 1f / Index) + Distance * (Index - 1f)) * (1f - (float)Legibility);
+}
+
+public closed record Lamp(UnitPoint At) {
+    public sealed record Sphere(UnitPoint At) : Lamp(At) {
+        public float Radius { get; init => field = float.MaxNumber(0f, value); } = 24f;
+    }
+
+    public sealed record Panel(UnitPoint At, SKSize Size, UnitPoint Faces) : Lamp(At);
+
+    public float Height { get; init => field = float.MaxNumber(0f, value); } = 80f;
+    public Unicolour Color { get; init; } = Css.White;
+    public float Strength { get; init => field = float.MaxNumber(0f, value); } = 1f;
+
+    internal float Reach => this switch {
+        Sphere sphere => sphere.Radius,
+        Panel panel => float.Sqrt(panel.Size.Width * panel.Size.Height) / 2f,
     };
 }
 

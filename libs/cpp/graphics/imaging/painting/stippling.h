@@ -89,7 +89,7 @@ typedef struct imaging_stipple_cells {
 #endif
 } imaging_stipple_cells;
 
-typedef enum imaging_stipple_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_stipple_role : uint32_t {
     imaging_stipple_role_finished,
     imaging_stipple_role_picture,
     imaging_stipple_role_sites MEANING("A texel for each dot: its place in pixels from the top left, below 0 where there is none, and the pixels of full darkness it stood for before its last move"),
@@ -104,7 +104,8 @@ static_assert(sizeof(imaging_stipple_cells) == 16U && alignof(imaging_stipple_ce
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-size_t imaging_stipple_plan(const imaging_stipple* _Nonnull stipple, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_stipple_plan(
+    const imaging_stipple* _Nonnull stipple, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

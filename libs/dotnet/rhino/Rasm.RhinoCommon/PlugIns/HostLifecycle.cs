@@ -1,8 +1,5 @@
-using System.Reflection;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Storage.Files;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Runtime;
@@ -37,7 +34,7 @@ public static class HostLifecycle {
 
     public static IO<bool> Unattended => IO.lift(static () => RhinoApp.IsRunningUnattended);
 
-    internal static IO<Unit> Interactive => Unattended.Bind(static unattended => unattended ? IO.fail<Unit>(Errors.Cancelled) : unitIO);
+    public static IO<Unit> Interactive => Unattended.Bind(static unattended => unattended ? IO.fail<Unit>(Errors.Cancelled) : unitIO);
 
     public static IO<Unit> RegisterShutdownGuard(IDisposable guard) => IO.lift(() => HostUtils.RegisterStaticIDisposable(guard));
 
@@ -53,17 +50,4 @@ public static class HostLifecycle {
                   select unit)
             .Scoped()
             .OnMainThread;
-
-    // --- [PATHS]
-
-    public static Fin<FolderPath> PackageFolder()
-        => (Session.PlugIn.Bind(static plugIn => FolderOf(plugIn.Assembly)) | Session.Assembly.Bind(FolderOf))
-            .Bind(static folder => string.Equals(Path.GetFileName(folder.To()), "lib", StringComparison.OrdinalIgnoreCase)
-                ? Conversions.Required(Path.GetDirectoryName(folder.To()), subject: folder).Bind(FolderPath.From)
-                : folder);
-
-    public static Fin<FolderPath> SettingsDirectory()
-        => Session.PlugIn.Bind(static plugIn => Conversions.Present(plugIn.SettingsDirectory).ToFin(Fault.Of(RhinoReason.Missing, plugIn)).Bind(FolderPath.From));
-
-    private static Fin<FolderPath> FolderOf(Assembly assembly) => FilePath.From(assembly.Location).Map(static file => file.Folder);
 }

@@ -19,22 +19,22 @@
 #include "rhino/widgets/lists.h"
 #include "solvers.hpp"
 
-namespace rhino::widgets::interaction {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 namespace {
 
 struct Measured_ruler {
-    drawing::Reader reader;
+    Reader reader;
     std::reference_wrapper<const rhino_ruler> ruler;
-    std::reference_wrapper<const drawing::Marks> marks;
+    std::reference_wrapper<const Marks> marks;
     std::optional<const rhino_motion&> motion;
     std::size_t offset;
     std::uint32_t owner;
 
     auto station_of(double value) const -> double {
-        return motion.transform([&](const rhino_motion& placed) { return drawing::motion_value_of(reader, placed, offset, value); }).value_or(value);
+        return motion.transform([&](const rhino_motion& placed) { return motion_value_of(reader, placed, offset, value); }).value_or(value);
     }
 
     auto value_at(double station) const -> std::optional<double> {
@@ -48,14 +48,14 @@ struct Measured_ruler {
 
 namespace {
 
-auto measured_rulers(const drawing::Reader& reader, std::uint32_t component) {
+auto measured_rulers(const Reader& reader, std::uint32_t component) {
     return rulers_of(reader.rows(), reader.part(), component) | std::views::filter([reader](const Located_ruler& item) {
         const auto& cache = reader.cache(item.primitive);
         return cache.marks.key && cache.marks.key->ruler == cache.key && !cache.marks.stations.empty();
     }) | std::views::transform([reader, component](const Located_ruler& item) {
         const rhino_ruler& ruler = item.row;
-        const auto motions = drawing::drag_motions(reader.rows(), reader.part());
-        const auto related = [&](const rhino_motion& motion) { return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && drawing::contains(motion.components, component); };
+        const auto motions = drag_motions(reader.rows(), reader.part());
+        const auto related = [&](const rhino_motion& motion) { return motion.kind == rhino_motion_kind_along && motion.rail == ruler.rail && contains(motion.components, component); };
         const auto found = std::ranges::find_if(motions, related);
         const auto motion = found == motions.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
         return Measured_ruler{
@@ -73,20 +73,20 @@ auto logarithmic(const rhino_component& component) noexcept -> bool { return com
 
 }
 
-auto tick_of(const drawing::Reader& reader, std::uint32_t component, bool major) -> std::optional<double> {
+auto tick_of(const Reader& reader, std::uint32_t component, bool major) -> std::optional<double> {
     const double current = reader.list().values[component].current;
     const bool ratio = logarithmic(reader.rows().components[component]);
     auto increments = measured_rulers(reader, component) | std::views::transform([&](const Measured_ruler& measured) {
         const double target = measured.station_of(current);
         const auto distance = [&](const auto& pair) { return std::fabs(target - std::midpoint(std::get<0>(pair), std::get<1>(pair))); };
         auto pairs = measured.marks.get().stations
-                     | std::views::filter([major](const drawing::Ruler_station& tick) { return !major || tick.major; })
-                     | std::views::transform(&drawing::Ruler_station::value)
+                     | std::views::filter([major](const Ruler_station& tick) { return !major || tick.major; })
+                     | std::views::transform(&Ruler_station::value)
                      | std::views::pairwise;
         const auto nearest = std::ranges::min_element(pairs, {}, distance);
         const auto regular = [&] {
             return measured.marks.get().tick_graduation.and_then([&](std::size_t grade) -> std::optional<std::pair<double, double>> {
-                const rhino_graduation& graduation = drawing::slice(reader.rows().graduations, measured.ruler.get().graduations)[grade];
+                const rhino_graduation& graduation = slice(reader.rows().graduations, measured.ruler.get().graduations)[grade];
                 const double first = measured.marks.get().stations.front().value;
                 return graduation.marks.count == 0U && !major ? std::optional{std::pair{first, first + graduation.step}} : std::nullopt;
             });
@@ -106,19 +106,19 @@ auto tick_of(const drawing::Reader& reader, std::uint32_t component, bool major)
     return found == increments.end() ? std::nullopt : std::optional{*found};
 }
 
-auto tick_value_of(const drawing::Reader& reader, std::uint32_t component, double value, bool major) -> std::optional<double> {
+auto tick_value_of(const Reader& reader, std::uint32_t component, double value, bool major) -> std::optional<double> {
     struct Tick {
         double value;
         double distance;
     };
 
-    const ON_Interval allowed = drawing::scale_of(reader.rows().components[component]).side_of(value);
+    const ON_Interval allowed = scale_of(reader.rows().components[component]).side_of(value);
     const auto closer = [](std::optional<Tick> nearest, const Tick& tick) static { return !nearest || tick.distance < nearest->distance ? std::optional{tick} : nearest; };
     auto candidates = measured_rulers(reader, component) | std::views::transform([&](const Measured_ruler& measured) -> std::optional<Tick> {
         const auto ruler = reader.at(measured.owner);
-        return drawing::track_of(ruler, measured.ruler.get().rail).and_then([&](const drawing::Track& track) {
+        return track_of(ruler, measured.ruler.get().rail).and_then([&](const Track& track) {
             return track.fraction_of(measured.station_of(value)).and_then([&](double sought) {
-                const auto station = [&](const drawing::Ruler_station& tick) {
+                const auto station = [&](const Ruler_station& tick) {
                     return track.fraction_of(tick.value).and_then([&](double fraction) {
                         const double winding = track.closed ? std::round(sought - fraction) : 0.0;
                         const auto authored = winding == 0.0 ? std::optional{tick.value} : track.station_at(fraction + winding);
@@ -127,10 +127,8 @@ auto tick_value_of(const drawing::Reader& reader, std::uint32_t component, doubl
                         });
                     });
                 };
-                auto eligible = measured.marks.get().stations
-                                | std::views::filter([major](const drawing::Ruler_station& tick) { return !major || tick.major; })
-                                | std::views::transform(station)
-                                | std::views::join;
+                auto eligible =
+                    measured.marks.get().stations | std::views::filter([major](const Ruler_station& tick) { return !major || tick.major; }) | std::views::transform(station) | std::views::join;
                 return std::ranges::fold_left(eligible, std::optional<Tick>{}, closer);
             });
         });
@@ -138,7 +136,7 @@ auto tick_value_of(const drawing::Reader& reader, std::uint32_t component, doubl
     return std::ranges::fold_left(candidates, std::optional<Tick>{}, closer).transform([](const Tick& nearest) { return nearest.value; });
 }
 
-auto increment_of(const drawing::Reader& reader, std::uint32_t component) -> double {
+auto increment_of(const Reader& reader, std::uint32_t component) -> double {
     const rhino_component& row = reader.rows().components[component];
     return magic_enum::enum_flags_test(row.flags, rhino_component_flags_adaptive) ? tick_of(reader, component).value_or(row.increment) : row.increment;
 }
@@ -176,22 +174,22 @@ auto round_to(const rhino_component& component, double increment, double value, 
         .value_or(value);
 }
 
-auto crosses_step(const drawing::Rows& rows, std::uint32_t component, double from, double to) -> bool {
+auto crosses_step(const Rows& rows, std::uint32_t component, double from, double to) -> bool {
     const rhino_component& row = rows.components[component];
     const auto step = [&row](double value) { return std::round(steps_of(row, row.increment, value).value_or(value)); };
     return discrete(rows.formats[row.format]) && std::islessgreater(step(from), step(to));
 }
 
-auto step_value(const drawing::List& list, std::uint32_t component, double value, double steps) -> double {
+auto step_value(const List& list, std::uint32_t component, double value, double steps) -> double {
     const rhino_component& row = list.rows->components[component];
-    const drawing::Scale scale = drawing::scale_of(row);
+    const Scale scale = scale_of(row);
     const double period = std::fabs(scale.range.Length()) + row.increment;
     const bool wraps = list.rows->formats[row.format].kind == rhino_format_kind_item && row.increment > 0.0 && std::isnormal(period);
     const auto curve = wraps ? rhino_scale_curve{.parameter = period, .kind = rhino_scale_curve_kind_periodic, .reserved = 0U} : scale.curve;
-    return drawing::Scale{.range = scale.range, .curve = curve, .mirrored = scale.mirrored}.wrapped(round_to(row, row.increment, value, steps));
+    return Scale{.range = scale.range, .curve = curve, .mirrored = scale.mirrored}.wrapped(round_to(row, row.increment, value, steps));
 }
 
-auto increments_across(const drawing::List& list, std::uint32_t component) -> double {
+auto increments_across(const List& list, std::uint32_t component) -> double {
     const rhino_component& row = list.rows->components[component];
     const auto soft = std::bit_cast<ON_Interval>(row.soft);
     const ON_Interval shown = soft.IsInterval() ? soft : std::bit_cast<ON_Interval>(row.range);
@@ -201,8 +199,8 @@ auto increments_across(const drawing::List& list, std::uint32_t component) -> do
         0.0);
 }
 
-auto rest_of(const drawing::List_snapshot& list, std::uint32_t component) -> std::optional<double> {
-    const std::span<const rhino_scalar> rest = drawing::slice(list.rows->scalars, list.rows->components[component].rest);
+auto rest_of(const List_snapshot& list, std::uint32_t component) -> std::optional<double> {
+    const std::span<const rhino_scalar> rest = slice(list.rows->scalars, list.rows->components[component].rest);
     return rest.empty() ? std::nullopt : std::optional{rest.front().constant};
 }
 

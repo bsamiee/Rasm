@@ -1,4 +1,4 @@
-using Rasm.Skia.Editing.Values;
+using Rasm.Editing.Values;
 using SkiaSharp;
 
 namespace Rasm.Skia.Media;
@@ -89,7 +89,7 @@ public sealed record FootprintPolicy {
     public static FootprintPolicy Exact { get; } = new() { Step = 0u };
 
     public Option<uint> Step { get; init; }
-    public Factor Growth { get; init; } = new(0.25f);
+    public Factor Growth { get; init; } = Factor.Create(0.25f);
     public Option<SKSizeI> IntrinsicLimit { get; init => field = value.Filter(Positive); }
     public Option<SKSizeI> Budget { get; init => field = value.Filter(Positive); }
     public Option<Factor> Detail { get; init; }

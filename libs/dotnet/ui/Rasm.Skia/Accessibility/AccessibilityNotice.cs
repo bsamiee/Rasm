@@ -1,6 +1,6 @@
 using LanguageExt.ClassInstances;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
+using Rasm.Editing;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Accessibility;

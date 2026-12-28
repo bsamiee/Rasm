@@ -17,9 +17,9 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/errors.h"
+#include "rhino/geometry.h"
 #include "rhino/input/guides.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/geometry.h"
 #include "testing/tolerance.hpp"
 
 namespace {

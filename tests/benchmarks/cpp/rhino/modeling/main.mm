@@ -7,6 +7,7 @@
 
 #include "bench/runner.hpp"
 #include "deformation.hpp"
+#include "pieces.hpp"
 #include "rhino_host/runtime.hpp"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -26,4 +27,6 @@ auto bench::register_benchmarks() -> void {
             ->Range(4, 16)
             ->Complexity(benchmark::oAuto);
     });
+    benchmark::RegisterBenchmark("modeling/mesh_difference", run, modeling::mesh_difference)->ArgName("workers")->Arg(1)->Arg(4)->UseRealTime();
+    benchmark::RegisterBenchmark("modeling/subd_copies", run, modeling::subd_copies)->ArgName("workers")->Arg(1)->Arg(4)->UseRealTime();
 }

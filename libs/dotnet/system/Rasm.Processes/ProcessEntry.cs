@@ -64,7 +64,7 @@ public static partial class ProcessEntry {
         using PosixSignalRegistration? terminate = interrupts.Listen(PosixSignal.SIGTERM);
         Assembly? entry = Assembly.GetEntryAssembly();
         using ActivitySource activities = new(name, entry?.GetName().Version?.ToString());
-        using ConfigurationRoot settings = new([new EnvironmentVariablesConfigurationProvider(ProcessEnvironment.Key(Some(name), ""))]);
+        using ConfigurationRoot settings = new([new EnvironmentVariablesConfigurationProvider(TraceEnvironment.Key(Some(name), ""))]);
         using ConfigurationManager configuration = new();
         configuration.AddEnvironmentVariables().AddConfiguration(settings);
         ExportPlan exporters = Exporters.Plan(configuration, Exporters.OtlpExporter);
@@ -115,7 +115,7 @@ public static partial class ProcessEntry {
             TelemetryOptions selected = options ?? new();
             ArgumentOutOfRangeException.ThrowIfLessThan(selected.ShutdownTimeout, NodaTime.Duration.Zero, nameof(options));
             string name = builder.Environment.ApplicationName;
-            builder.Configuration.AddEnvironmentVariables(ProcessEnvironment.Key(Some(name), ""));
+            builder.Configuration.AddEnvironmentVariables(TraceEnvironment.Key(Some(name), ""));
             builder.Logging.ClearProviders();
             Configure(
                 builder.Services.AddOpenTelemetry().WithTracing(static tracing => tracing.AddSource("System.Net.Http", "Microsoft.AspNetCore")),

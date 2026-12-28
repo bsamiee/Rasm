@@ -25,6 +25,8 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
 
     public sealed record Remove(Seq<int> Points) : CloudEdit;
 
+    internal override bool SelfContained => this is not (Positions or Merge);
+
     public override unsafe Step<PointCloud> Stepped(Conditions conditions)
         => this switch {
             Positions positions => Step.Write<PointCloud>(cloud => ControlChange.Moved(positions.Changes,

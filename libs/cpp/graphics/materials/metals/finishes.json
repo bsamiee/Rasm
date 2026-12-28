@@ -1,14 +1,9 @@
 {
-    "material_undulation": { "sheet": { "amplitude": 0.00045, "wavelength": 0.25, "stretch": 2.0 }, "cladding": { "amplitude": 0.0024, "wavelength": 0.45, "stretch": 1.6 }, "buffed": { "amplitude": 2e-5, "wavelength": 0.03, "stretch": 1.5 }, "uneven": { "amplitude": 0.00015, "wavelength": 0.03, "stretch": 1.0 } },
+    "material_waviness": { "sheet": { "amplitude": 0.00045, "wavelength": 0.25, "stretch": 2.0 }, "cladding": { "amplitude": 0.0024, "wavelength": 0.45, "stretch": 1.6 }, "buffed": { "amplitude": 2e-5, "wavelength": 0.03, "stretch": 1.5 }, "uneven": { "amplitude": 0.00015, "wavelength": 0.03, "stretch": 1.0 } },
     "material_strands": {
-        "belt_80": { "length": 0.06, "length_spread": 1.0, "width": 0.00016, "width_spread": 0.8, "depth": -7e-6, "depth_spread": 0.7, "curvature_spread": 0.1, "orientation_spread": 0.03, "density": 0.3, "density_spread": 0.5, "taper": 0.5, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
-        "belt_120": { "length": 0.06, "length_spread": 1.0, "width": 0.0001, "width_spread": 0.8, "depth": -4e-6, "depth_spread": 0.7, "curvature_spread": 0.1, "orientation_spread": 0.03, "density": 0.3, "density_spread": 0.5, "taper": 0.5, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
-        "belt_180": { "length": 0.06, "length_spread": 1.0, "width": 7e-5, "width_spread": 0.8, "depth": -2.6e-6, "depth_spread": 0.7, "curvature_spread": 0.1, "orientation_spread": 0.03, "density": 0.3, "density_spread": 0.5, "taper": 0.5, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
-        "belt_240": { "length": 0.05, "length_spread": 1.0, "width": 5e-5, "width_spread": 0.8, "depth": -1.6e-6, "depth_spread": 0.7, "curvature_spread": 0.1, "orientation_spread": 0.02, "density": 0.3, "density_spread": 0.5, "taper": 0.5, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
+        "belt": { "length": 0.06, "length_spread": 1.0, "width": 7e-5, "width_spread": 0.8, "depth": -2.6e-6, "depth_spread": 0.7, "curvature_spread": 0.1, "orientation_spread": 0.03, "density": 0.3, "density_spread": 0.5, "taper": 0.5, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
         "hairline": { "length": 0.3, "length_spread": 1.0, "width": 0.00014, "width_spread": 1.0, "depth": -3e-6, "depth_spread": 0.8, "orientation_spread": 0.002, "density": 0.12, "density_spread": 0.5, "taper": 0.4, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
         "roll": { "length": 0.8, "length_spread": 1.0, "width": 6e-5, "width_spread": 1.0, "depth": -1.2e-6, "depth_spread": 0.6, "orientation_spread": 0.0005, "density": 0.2, "density_spread": 0.5, "taper": 0.5, "displaced": 0.3, "effaced": 0.7, "seed": 1 },
-        "pad": { "length": 0.02, "length_spread": 1.0, "width": 0.0001, "width_spread": 1.0, "depth": -1.3e-6, "depth_spread": 1.2, "curvature": 10.0, "curvature_spread": 40.0, "orientation_spread": 3.1416, "density": 0.1, "density_spread": 0.5, "taper": 0.7, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
-        "pad_fine": { "base": "pad", "width": 6e-5, "depth": -9e-7, "density": 0.04, "seed": 2 },
         "wheel": { "length": 0.035, "length_spread": 1.0, "width": 9e-5, "width_spread": 1.0, "depth": -2.4e-6, "depth_spread": 0.8, "orientation_spread": 0.01, "density": 0.2, "density_spread": 0.5, "taper": 0.5, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
         "cross_first": {
             "length": 0.05,
@@ -33,12 +28,16 @@
         "grinding_wheel": { "length": 0.03, "length_spread": 1.0, "width": 8e-5, "width_spread": 0.8, "depth": -2e-6, "depth_spread": 0.7, "orientation_spread": 0.004, "density": 0.25, "density_spread": 0.5, "taper": 0.6, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
         "sleeks": { "length": 0.012, "length_spread": 1.5, "width": 8e-6, "width_spread": 1.0, "depth": -8e-8, "depth_spread": 1.5, "curvature_spread": 40.0, "orientation_spread": 3.1416, "density": 0.005, "density_spread": 1.0, "taper": 0.8, "displaced": 0.5, "seed": 1 },
         "polish_lines": { "length": 0.03, "length_spread": 1.5, "width": 3e-5, "width_spread": 1.0, "depth": -2.5e-7, "depth_spread": 1.2, "orientation_spread": 0.03, "density": 0.4, "density_spread": 0.5, "taper": 0.7, "displaced": 0.5, "effaced": 0.7, "seed": 1 },
-        "scuffs_light": { "length": 0.018, "length_spread": 2.0, "width": 9e-5, "width_spread": 1.5, "depth": -2e-6, "depth_spread": 1.5, "curvature_spread": 20.0, "orientation_spread": 3.1416, "density": 0.05, "density_spread": 2.0, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 }
+        "scuffs_light": { "length": 0.018, "length_spread": 2.0, "width": 9e-5, "width_spread": 1.5, "depth": -2e-6, "depth_spread": 1.5, "curvature_spread": 20.0, "orientation_spread": 3.1416, "density": 0.05, "density_spread": 2.0, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 },
+        "hair": { "length": 0.007, "length_spread": 1.0, "width": 4.5e-5, "width_spread": 0.8, "depth": -5e-7, "depth_spread": 0.9, "curvature_spread": 15.0, "orientation_spread": 0.12, "density": 0.12, "density_spread": 0.5, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 },
+        "rubbed": { "length": 0.05, "length_spread": 1.0, "width": 7e-5, "width_spread": 1.0, "depth": -1.1e-6, "depth_spread": 0.9, "curvature_spread": 1.0, "orientation_spread": 0.05, "density": 0.06, "density_spread": 0.5, "taper": 0.6, "displaced": 0.5, "effaced": 0.6, "seed": 1 }
     },
-    "material_pass": {
+    "material_metal_finish": {
         "roll_ground": {
-            "tool": { "grit": { "grooves": "roll", "abundance": 2.0, "pressure": 0.3, "pass": 0.03, "lap": 0.4, "grades": 3 }, "lay": { "repeat": 1.6 }, "share": 1.0 },
-            "blows": { "share": 0.0006, "size": 0.0011, "least": 0.25, "slope": -0.012, "spread": 0.8, "grades": 1 },
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Simulated at 0.17",
+            "waves": ["sheet", "buffed"],
+            "tool": { "grit": { "grooves": "roll", "abundance": 2.0, "unevenness": 0.0849, "pad": 0.03, "lap": 0.4, "grades": 3 }, "lay": { "repeat": 1.6 }, "share": 1.0 },
+            "dents": [{ "name": "pits", "share": 0.0006, "size": 0.0011, "least": 0.25, "depth": -0.003, "spread": 0.8, "easing": 1.0 }],
             "roughness": 0.2,
             "mottle": 0.1,
             "mottle_size": 0.04,
@@ -46,339 +45,153 @@
             "haze_spread": 0.2,
             "etch": 0.1
         },
-        "buff": { "tool": { "grit": { "grooves": "sleeks", "pass": 1.0, "grades": 1 }, "share": 1.0, "removal": 4e-6, "span": 0.003 }, "roughness": 0.055, "mottle": 0.3, "mottle_size": 0.03, "haze": 0.03, "haze_spread": 0.38 },
-        "polish": { "tool": { "grit": { "grooves": "polish_lines", "abundance": 2.0, "pressure": 0.2, "pass": 0.08, "lap": 0.0, "grades": 2 }, "share": 1.0, "removal": 3e-6, "span": 0.01 }, "roughness": 0.12, "mottle": 0.12, "mottle_size": 0.03, "haze": 0.06, "haze_spread": 0.3 },
-        "handling": { "tool": { "grit": { "grooves": "scuffs_light", "abundance": 2.0, "pressure": 0.0, "pass": 1.0, "lap": 0.0, "grades": 3 }, "share": 1.0 }, "roughness": 0.2, "mottle": 0.9, "mottle_size": 0.05, "haze": 0.15, "haze_spread": 0.3 },
-        "belt_80": { "tool": { "grit": { "grooves": "belt_80", "abundance": 2.0, "pressure": 0.2, "pass": 0.09, "lap": 0.4, "stroke": 0.9, "grades": 3 }, "share": 1.0, "removal": 2.5e-5, "span": 0.02 }, "roughness": 0.2, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
-        "belt_120": { "tool": { "grit": { "grooves": "belt_120", "abundance": 2.0, "pressure": 0.2, "pass": 0.09, "lap": 0.4, "stroke": 1.4, "grades": 3 }, "share": 1.0, "removal": 1.2e-5, "span": 0.02 }, "roughness": 0.18, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
-        "belt_180": { "tool": { "grit": { "grooves": "belt_180", "abundance": 2.0, "pressure": 0.2, "pass": 0.09, "lap": 0.4, "stroke": 1.4, "grades": 3 }, "share": 1.0, "removal": 2e-6, "span": 0.02 }, "roughness": 0.17, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
-        "belt_240": { "tool": { "grit": { "grooves": "belt_240", "abundance": 2.0, "pressure": 0.2, "pass": 0.09, "lap": 0.4, "stroke": 1.4, "grades": 3 }, "share": 1.0, "removal": 1e-6, "span": 0.02 }, "roughness": 0.16, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
-        "long_belt": { "tool": { "grit": { "grooves": "hairline", "abundance": 2.5, "pressure": 0.2, "pass": 0.12, "lap": 0.4, "grades": 4 }, "share": 1.0, "removal": 1.2e-5, "span": 0.05 }, "roughness": 0.16, "mottle": 0.1, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
-        "caustic": { "tool": { "share": 1.0, "removal": 3e-6, "span": 0.0 }, "roughness": 0.3, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.2, "haze_spread": 0.3, "etch": 0.5 },
-        "ferric": { "tool": { "share": 1.0, "removal": 1.2e-5, "span": 0.0 }, "roughness": 0.24, "mottle": 0.08, "mottle_size": 0.01, "haze": 0.12, "haze_spread": 0.3, "etch": 1.0 },
-        "sand_skin": { "tool": { "share": 1.0 }, "blows": { "share": 2.5, "size": 0.0006, "least": 0.3, "slope": -0.7, "spread": 0.8, "softness": 1.2e-5, "abundance": 0.8, "cluster": 0.02, "grades": 3 }, "roughness": 0.34, "mottle": 0.15, "mottle_size": 0.01, "haze": 0.2, "haze_spread": 0.35, "etch": 0.05 },
-        "gas_pores": {
+        "buff": {
+            "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um",
+            "waves": ["buffed"],
+            "tool": { "grit": { "grooves": "sleeks", "pad": 1.0, "grades": 1 }, "share": 1.0, "removal": 4e-6, "bridging": 0.003 },
+            "roughness": 0.055,
+            "mottle": 0.3,
+            "mottle_size": 0.03,
+            "haze": 0.03,
+            "haze_spread": 0.38
+        },
+        "polish": { "tool": { "grit": { "grooves": "polish_lines", "abundance": 2.0, "unevenness": 0.0566, "pad": 0.08, "lap": 0.0, "grades": 2 }, "share": 1.0, "removal": 3e-6, "bridging": 0.01 }, "roughness": 0.12, "mottle": 0.12, "mottle_size": 0.03, "haze": 0.06, "haze_spread": 0.3 },
+        "handling": { "tool": { "grit": { "grooves": "scuffs_light", "abundance": 2.0, "unevenness": 0.0, "pad": 1.0, "lap": 0.0, "grades": 3 }, "share": 1.0 }, "roughness": 0.2, "mottle": 0.9, "mottle_size": 0.05, "haze": 0.15, "haze_spread": 0.3 },
+        "belt_80": { "tool": { "grit": { "grooves": "belt", "mesh": 80.0, "abundance": 2.0, "unevenness": 0.0566, "pad": 0.09, "lap": 0.4, "stroke": 0.9, "grades": 3 }, "share": 1.0, "removal": 2.5e-5, "bridging": 0.02 }, "roughness": 0.2, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
+        "belt_120": { "tool": { "grit": { "grooves": "belt", "mesh": 120.0, "abundance": 2.0, "unevenness": 0.0566, "pad": 0.09, "lap": 0.4, "stroke": 1.4, "grades": 3 }, "share": 1.0, "removal": 1.2e-5, "bridging": 0.02 }, "roughness": 0.18, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
+        "belt_180": { "tool": { "grit": { "grooves": "belt", "mesh": 180.0, "abundance": 2.0, "unevenness": 0.0566, "pad": 0.09, "lap": 0.4, "stroke": 1.4, "grades": 3 }, "share": 1.0, "removal": 2e-6, "bridging": 0.02 }, "roughness": 0.17, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
+        "belt_240": { "tool": { "grit": { "grooves": "belt", "mesh": 240.0, "abundance": 2.0, "unevenness": 0.0566, "pad": 0.09, "lap": 0.4, "stroke": 1.4, "grades": 3 }, "share": 1.0, "removal": 1e-6, "bridging": 0.02 }, "roughness": 0.16, "mottle": 0.12, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
+        "long_belt": { "tool": { "grit": { "grooves": "hairline", "abundance": 2.5, "unevenness": 0.0566, "pad": 0.12, "lap": 0.4, "grades": 4 }, "share": 1.0, "removal": 1.2e-5, "bridging": 0.05 }, "roughness": 0.16, "mottle": 0.1, "mottle_size": 0.012, "haze": 0.1, "haze_spread": 0.3 },
+        "caustic": { "tool": { "share": 1.0, "removal": 3e-6, "bridging": 0.0 }, "roughness": 0.3, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.2, "haze_spread": 0.3, "etch": 0.5 },
+        "ferric": { "tool": { "share": 1.0, "removal": 1.2e-5, "bridging": 0.0 }, "roughness": 0.24, "mottle": 0.08, "mottle_size": 0.01, "haze": 0.12, "haze_spread": 0.3, "etch": 1.0 },
+        "sand_skin": {
+            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Simulated at 17",
             "tool": { "share": 1.0 },
-            "blows": { "share": 0.05, "size": 0.0022, "least": 0.15, "slope": 1.4, "spread": 0.8, "softness": 2e-5, "stretch": 0.4, "turn": 1.5708, "abundance": 1.0, "clustering": 2.4, "cluster": 0.02, "grades": 4 },
-            "roughness": 0.4,
+            "dents": [{ "name": "grains", "share": 2.5, "size": 0.0006, "least": 0.3, "abundance": 0.8, "depth": -0.175, "spread": 0.8, "easing": 1.0, "ridge": 1.2e-5, "halvings": 2 }],
+            "roughness": 0.34,
             "mottle": 0.15,
             "mottle_size": 0.01,
             "haze": 0.2,
             "haze_spread": 0.35,
             "etch": 0.05
-        }
-    },
-    "material_finish": {
-        "mirror": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2P bright polished, Ra below 0.1 um",
-            "undulations": [
-                { "name": "sheet", "base": "sheet" },
-                { "name": "buffed", "base": "buffed" }
-            ],
-            "passes": [{ "name": "buff", "base": "buff" }],
-            "seed": 11
         },
-        "rolled": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2B cold rolled and skin passed, Ra 0.1 to 0.5 um. Fitted to 0.17",
-            "undulations": [
-                { "name": "sheet", "base": "sheet" },
-                { "name": "buffed", "base": "buffed" }
-            ],
-            "passes": [{ "name": "roll", "base": "roll_ground" }],
-            "seed": 12
-        },
-        "bright_annealed": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2R cold rolled and bright annealed, Ra 0.05 to 0.1 um. Fitted to 0.07",
-            "undulations": [
-                { "name": "sheet", "base": "sheet" },
-                { "name": "buffed", "base": "buffed" }
-            ],
-            "passes": [{ "name": "roll", "base": "roll_ground", "tool": { "grit": { "grooves": { "base": "roll", "depth": -5e-7 } } }, "roughness": 0.09, "mottle": 0.1, "haze": 0.06, "haze_spread": 0.3 }],
-            "seed": 30
-        },
-        "polished_grain": {
-            "undulations": [
-                { "name": "sheet", "base": "sheet" },
-                { "name": "buffed", "base": "buffed" }
-            ],
-            "passes": [{ "name": "polish", "base": "polish" }],
-            "seed": 26
-        },
-        "scuffed": {
-            "undulations": [
-                { "name": "sheet", "base": "sheet" },
-                { "name": "buffed", "base": "buffed" }
-            ],
-            "passes": [
-                { "name": "buff", "base": "buff", "roughness": 0.13, "mottle": 0.9, "mottle_size": 0.05, "haze": 0.15, "haze_spread": 0.3 },
-                { "name": "handling", "base": "handling" }
-            ],
-            "seed": 27
-        },
-        "satin": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Grit 120 then 180, fitted to 0.67",
-            "undulations": [{ "name": "sheet", "base": "sheet" }],
-            "passes": [
-                { "name": "coarse", "base": "belt_120" },
-                { "name": "fine", "base": "belt_180" }
-            ],
-            "seed": 13
-        },
-        "hairline": {
-            "source": "BSSA, Specifying finishes for stainless steel flat products: 2J brushed or dull polished, Ra 0.2 to 1.5 um. Fitted to 0.33",
-            "undulations": [{ "name": "sheet", "base": "sheet" }],
-            "passes": [
-                { "name": "lines", "base": "long_belt" },
-                { "name": "fine", "base": "belt_240", "tool": { "grit": { "grooves": { "base": "belt_240", "length": 0.3, "orientation_spread": 0.002, "density": 0.08 }, "grades": 3 }, "removal": 0.0, "span": 0.05 } }
-            ],
-            "seed": 14
-        },
+        "gas_pores": { "tool": { "share": 1.0 }, "dents": [{ "name": "pores", "base": "gas_pores" }], "roughness": 0.4, "mottle": 0.15, "mottle_size": 0.01, "haze": 0.2, "haze_spread": 0.35, "etch": 0.05 },
+        "hot_dipped": { "waves": [{ "amplitude": 1e-5, "wavelength": 0.025, "stretch": 1.0 }], "tool": { "share": 1.0 }, "roughness": 0.2, "mottle_size": 0.02, "etch": 1.0, "seed": 41 },
         "radial": {
-            "undulations": [{ "name": "sheet", "base": "sheet" }],
-            "passes": [
-                {
-                    "name": "wheel",
-                    "tool": { "grit": { "grooves": "wheel", "abundance": 2.5, "pressure": 0.4, "pass": 0.006, "lap": 0.4, "grades": 4 }, "lay": { "center": [0.15, 0.15], "spot": 100.0 }, "share": 1.0, "removal": 1e-5, "span": 0.02 },
-                    "roughness": 0.16,
-                    "mottle": 0.08,
-                    "mottle_size": 0.03,
-                    "haze": 0.1,
-                    "haze_spread": 0.3
-                }
-            ],
-            "seed": 15
+            "tool": { "grit": { "grooves": "wheel", "abundance": 2.5, "unevenness": 0.113, "pad": 0.006, "lap": 0.4, "grades": 4 }, "lay": { "center": [0.15, 0.15], "spot": 100.0 }, "share": 1.0, "removal": 1e-5, "bridging": 0.02 },
+            "roughness": 0.16,
+            "mottle": 0.08,
+            "mottle_size": 0.03,
+            "haze": 0.1,
+            "haze_spread": 0.3
         },
-        "crosshatched": {
-            "undulations": [
-                { "amplitude": 1.2e-5, "wavelength": 0.0025, "stretch": 8.0 },
-                { "amplitude": 1e-5, "wavelength": 0.02, "stretch": 0.125 },
-                { "amplitude": 4e-6, "wavelength": 0.025, "stretch": 2.0 }
-            ],
-            "passes": [
-                {
-                    "name": "first",
-                    "tool": { "grit": { "grooves": "cross_first", "abundance": 2.5, "pressure": 0.32, "pass": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "removal": 6e-6, "span": 0.02 },
-                    "roughness": 0.17,
-                    "mottle": 0.2,
-                    "mottle_size": 0.008,
-                    "haze": 0.04,
-                    "haze_spread": 0.16,
-                    "loss": 0.71,
-                    "rebound": 0.5
-                },
-                { "name": "second", "tool": { "grit": { "grooves": "cross_second", "abundance": 2.5, "pressure": 0.32, "pass": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "span": 0.02 }, "roughness": 0.17, "mottle": 0.2, "mottle_size": 0.008, "haze": 0.04, "haze_spread": 0.16, "loss": 0.71, "rebound": 0.5 }
-            ],
-            "seed": 16
+        "crosshatch": {
+            "tool": { "grit": { "grooves": "cross_first", "abundance": 2.5, "unevenness": 0.0906, "pad": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "removal": 6e-6, "bridging": 0.02 },
+            "roughness": 0.17,
+            "mottle": 0.2,
+            "mottle_size": 0.008,
+            "haze": 0.04,
+            "haze_spread": 0.16,
+            "loss": 0.71,
+            "rebound": 0.5
+        },
+        "crosshatch_back": { "tool": { "grit": { "grooves": "cross_second", "abundance": 2.5, "unevenness": 0.0906, "pad": 0.05, "lap": 0.4, "grades": 4 }, "share": 1.0, "bridging": 0.02 }, "roughness": 0.17, "mottle": 0.2, "mottle_size": 0.008, "haze": 0.04, "haze_spread": 0.16, "loss": 0.71, "rebound": 0.5 },
+        "hone": { "tool": { "grit": { "grooves": "hone", "abundance": 1.5, "unevenness": 0.0566, "pad": 0.03, "lap": 0.4, "grades": 2 }, "share": 1.0, "removal": 1.5e-5, "bridging": 0.05 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.1, "haze_spread": 0.3 },
+        "plateau_hone": { "tool": { "grit": { "grooves": "stone", "abundance": 2.0, "unevenness": 0.0283, "pad": 0.03, "lap": 0.4, "grades": 2 }, "share": 1.0, "removal": 1.6e-6, "bridging": 0.05 }, "roughness": 0.11, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.05, "haze_spread": 0.3 },
+        "rotary_grind": {
+            "tool": { "grit": { "grooves": "grinding_wheel", "abundance": 2.0, "unevenness": 0.0424, "pad": 0.004, "lap": 0.4, "grades": 3 }, "lay": { "sweep": 0.15, "direction": 0.0 }, "share": 1.0, "removal": 1.5e-5, "bridging": 10.0 },
+            "roughness": 0.15,
+            "mottle": 0.06,
+            "mottle_size": 0.02,
+            "haze": 0.08,
+            "haze_spread": 0.3
+        },
+        "rotary_grind_back": {
+            "tool": { "grit": { "grooves": { "base": "grinding_wheel", "density": 0.05, "seed": 2 }, "abundance": 2.0, "unevenness": 0.0424, "pad": 0.004, "lap": 0.4, "grades": 3 }, "lay": { "sweep": 0.15, "direction": 3.1415927 }, "share": 1.0, "bridging": 10.0 },
+            "roughness": 0.15,
+            "mottle": 0.06,
+            "mottle_size": 0.02,
+            "haze": 0.08,
+            "haze_spread": 0.3
+        },
+        "bead_blast": {
+            "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um. Simulated at 1.6",
+            "tool": { "share": 1.0 },
+            "dents": [{ "name": "beads", "share": 3.0, "size": 0.0001, "least": 0.4, "abundance": 1.0, "depth": 0.1, "spread": 0.6, "easing": 1.0, "ridge": 8e-7, "halvings": 1 }],
+            "roughness": 0.26,
+            "mottle": 0.08,
+            "mottle_size": 0.03,
+            "haze": 0.15,
+            "haze_spread": 0.3,
+            "etch": 0.15
+        },
+        "grit_blast": { "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Simulated at 60", "tool": { "share": 1.0 }, "dents": [{ "name": "grit", "base": "grit_blasted" }], "roughness": 0.34, "mottle": 0.08, "mottle_size": 0.03, "haze": 0.2, "haze_spread": 0.3 },
+        "shot_peen": { "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Simulated at 3.8", "tool": { "share": 1.0 }, "dents": [{ "name": "shot", "base": "shot_peened" }], "roughness": 0.18, "mottle": 0.08, "mottle_size": 0.03, "haze": 0.1, "haze_spread": 0.3 },
+        "hammer": { "tool": { "share": 1.0 }, "dents": [{ "name": "blows", "base": "hammered" }], "roughness": 0.13, "mottle": 0.2, "mottle_size": 0.01, "haze": 0.08, "haze_spread": 0.25 },
+        "mill": {
+            "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, simulated at 1.3. Runout half the 24 um Torta et al. 2020 measured on one cutter of 6 edges, doi 10.1007/s00170-019-04687-x",
+            "tool": {
+                "cut": { "feed": 0.0008, "nose": 0.03, "flank": 0.12, "heel": 0.2, "runout": 1.2e-5, "chatter": 8e-7, "chatter_wavelength": 0.0035, "chatter_shift": 0.2, "burr": 2e-6, "burr_width": 6e-5, "teeth": 6 },
+                "grit": { "grooves": "wheel", "abundance": 2.5, "pad": 0.01, "grades": 1 },
+                "lay": { "waver": { "amplitude": 1e-5, "wavelength": 0.004, "stretch": 1.0 }, "sweep": 0.04, "pitch": 0.058, "tilt": 0.0004 },
+                "share": 1.0,
+                "removal": 0.0002,
+                "bridging": 100.0
+            },
+            "roughness": 0.15,
+            "mottle": 0.06,
+            "mottle_size": 0.02,
+            "haze": 0.1,
+            "haze_spread": 0.3
+        },
+        "lathe": {
+            "source": "ASME B46.1, finish turning, Ra 0.4 to 1.6 um. Feed 0.2 mm over a nose of 0.8 mm, whose geometry gives 1.6",
+            "tool": {
+                "cut": { "feed": 0.0002, "nose": 0.0008, "flank": 0.6, "runout": 1e-6, "chatter": 6e-7, "chatter_wavelength": 0.004, "chatter_shift": 0.3, "burr_width": 6e-5 },
+                "lay": { "waver": { "amplitude": 6e-6, "wavelength": 0.003, "stretch": 1.0 }, "center": [0.05, 0.05], "spot": 100.0 },
+                "share": 1.0,
+                "removal": 0.0002,
+                "bridging": 100.0
+            },
+            "roughness": 0.16,
+            "mottle_size": 0.02,
+            "haze": 0.08,
+            "haze_spread": 0.3
+        },
+        "graver": {
+            "tool": { "cut": { "feed": 0.0007, "nose": 4e-5, "flank": 0.45, "burr": 4e-6, "burr_width": 5e-5, "chatter_wavelength": 0.0035 }, "lay": { "waver": { "amplitude": 0.0045, "wavelength": 0.0105, "stretch": 1.0 } }, "share": 1.0, "removal": 0.000142, "bridging": 100.0 },
+            "roughness": 0.07,
+            "mottle_size": 0.02,
+            "haze": 0.05,
+            "haze_spread": 0.3
+        },
+        "knurl_blank": { "tool": { "cut": { "feed": 0.00015, "nose": 0.0008, "flank": 0.6, "runout": 1e-6, "burr_width": 6e-5, "chatter_wavelength": 0.0035 }, "share": 1.0, "removal": 0.0001, "bridging": 100.0 }, "roughness": 0.2, "mottle_size": 0.02, "haze": 0.1, "haze_spread": 0.3 },
+        "knurl": {
+            "source": "DIN 82, RGE 1.0: pitch 1 mm, profile angle 90 degrees",
+            "tool": { "cut": { "feed": 0.001, "nose": 5e-5, "flank": 1.0, "crossing": 1.0472, "runout": 1.5e-5, "burr": 1.5e-5, "burr_width": 6e-5, "chatter_wavelength": 0.0035 }, "lay": { "waver": { "amplitude": 3e-5, "wavelength": 0.012, "stretch": 1.0 } }, "share": 1.0, "removal": 0.0004, "bridging": 100.0 },
+            "roughness": 0.2,
+            "mottle": 0.2,
+            "mottle_size": 0.006,
+            "haze": 0.1,
+            "haze_spread": 0.3
+        },
+        "engine_turn": {
+            "tool": { "grit": { "grooves": { "base": "wheel", "length": 0.012 }, "abundance": 2.5, "unevenness": 0.141, "pad": 0.0015, "lap": 0.4, "grades": 4 }, "lay": { "spot": 0.0095, "pitch": 0.0125, "wander": 0.035, "tilt": 0.0004 }, "share": 1.0, "bridging": 0.002 },
+            "roughness": 0.15,
+            "mottle": 0.08,
+            "mottle_size": 0.02,
+            "haze": 0.1,
+            "haze_spread": 0.3
         },
         "angel_hair": {
-            "undulations": [
-                { "amplitude": 1e-5, "wavelength": 0.004, "stretch": 1.0 },
-                { "amplitude": 5e-6, "wavelength": 0.018, "stretch": 1.0 },
-                { "amplitude": 8e-6, "wavelength": 0.12, "stretch": 1.5 }
-            ],
-            "passes": [
-                { "name": "wide", "tool": { "grit": { "grooves": "pad", "abundance": 2.5, "pressure": 0.24, "pass": 0.04, "lap": 0.0, "grades": 4 }, "share": 1.0, "removal": 5e-6, "span": 0.006 }, "roughness": 0.205, "mottle": 0.2, "mottle_size": 0.009, "haze": 0.1, "haze_spread": 0.3, "loss": 0.32, "rebound": 0.5 },
-                { "name": "fine", "tool": { "grit": { "grooves": "pad_fine", "abundance": 2.5, "pressure": 0.24, "pass": 0.04, "lap": 0.0, "grades": 3 }, "share": 1.0, "span": 0.006 }, "roughness": 0.205, "mottle": 0.2, "mottle_size": 0.009, "haze": 0.1, "haze_spread": 0.3, "loss": 0.32, "rebound": 0.5 }
-            ],
-            "seed": 17
+            "tool": { "grit": { "grooves": "hair", "abundance": 2.5, "grades": 3 }, "lay": { "sweep": 0.007, "spot": 0.006, "pitch": 0.005, "wander": 0.5, "turn": 3.1416 }, "share": 1.0, "bridging": 0.006 },
+            "roughness": 0.205,
+            "mottle_size": 0.009,
+            "haze": 0.1,
+            "haze_spread": 0.3,
+            "loss": 0.32,
+            "rebound": 0.5
         },
-        "honed": {
-            "source": "ASME B46.1, honing with a cross hatch, Ra 0.05 to 0.4 um. A plateau hone, fitted to 0.25",
-            "passes": [
-                { "name": "hone", "tool": { "grit": { "grooves": "hone", "abundance": 1.5, "pressure": 0.2, "pass": 0.03, "lap": 0.4, "grades": 2 }, "share": 1.0, "removal": 1.5e-5, "span": 0.05 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.1, "haze_spread": 0.3 },
-                { "name": "plateau", "tool": { "grit": { "grooves": "stone", "abundance": 2.0, "pressure": 0.1, "pass": 0.03, "lap": 0.4, "grades": 2 }, "share": 1.0, "removal": 1.6e-6, "span": 0.05 }, "roughness": 0.11, "mottle": 0.1, "mottle_size": 0.01, "haze": 0.05, "haze_spread": 0.3 }
-            ],
-            "seed": 31
-        },
-        "rotary_ground": {
-            "source": "ASME B46.1, grinding, Ra 0.1 to 1.6 um. A segmented wheel crossing back over its own arcs, fitted to 0.37",
-            "passes": [
-                {
-                    "name": "leading",
-                    "tool": { "grit": { "grooves": "grinding_wheel", "abundance": 2.0, "pressure": 0.15, "pass": 0.004, "lap": 0.4, "grades": 3 }, "lay": { "sweep": 0.15, "angle": 0.0 }, "share": 1.0, "removal": 1.5e-5, "span": 10.0 },
-                    "roughness": 0.15,
-                    "mottle": 0.06,
-                    "mottle_size": 0.02,
-                    "haze": 0.08,
-                    "haze_spread": 0.3
-                },
-                {
-                    "name": "trailing",
-                    "tool": { "grit": { "grooves": { "base": "grinding_wheel", "density": 0.05, "seed": 2 }, "abundance": 2.0, "pressure": 0.15, "pass": 0.004, "lap": 0.4, "grades": 3 }, "lay": { "sweep": 0.15, "angle": 3.1415927 }, "share": 1.0, "span": 10.0 },
-                    "roughness": 0.15,
-                    "mottle": 0.06,
-                    "mottle_size": 0.02,
-                    "haze": 0.08,
-                    "haze_spread": 0.3
-                }
-            ],
-            "seed": 32
-        },
-        "bead_blasted": {
-            "source": "Airblast, Glass bead blasting: 0.1 to 0.2 mm beads leave Ra 1.5 um",
-            "undulations": [{ "name": "sheet", "base": "sheet" }],
-            "passes": [
-                { "name": "beads", "tool": { "share": 1.0 }, "blows": { "share": 3.0, "size": 0.0001, "least": 0.4, "slope": 0.4, "spread": 0.6, "softness": 8e-7, "abundance": 1.0, "cluster": 0.02, "grades": 2 }, "roughness": 0.26, "mottle": 0.08, "mottle_size": 0.03, "haze": 0.15, "haze_spread": 0.3, "etch": 0.15 }
-            ],
-            "seed": 18
-        },
-        "grit_blasted": {
-            "source": "ISO 8503-1:2012, grit comparator segment 2, Ry5 60 um. Fitted to 60",
-            "undulations": [{ "name": "sheet", "base": "sheet" }],
-            "passes": [
-                {
-                    "name": "grit",
-                    "tool": { "share": 1.0 },
-                    "blows": { "share": 3.0, "size": 0.0006, "least": 0.3, "slope": 1.05, "spread": 0.7, "softness": 5e-6, "stretch": 1.0, "turn": 1.5708, "abundance": 0.9, "cluster": 0.02, "grades": 4 },
-                    "roughness": 0.34,
-                    "mottle": 0.08,
-                    "mottle_size": 0.03,
-                    "haze": 0.2,
-                    "haze_spread": 0.3
-                }
-            ],
-            "seed": 24
-        },
-        "shot_peened": {
-            "source": "ASME B46.1, shot peening, Ra 1.6 to 6.3 um. Fitted to 4",
-            "undulations": [{ "name": "sheet", "base": "sheet" }],
-            "passes": [{ "name": "shot", "tool": { "share": 1.0 }, "blows": { "share": 3.0, "size": 0.00035, "least": 0.5, "slope": 0.28, "spread": 0.5, "softness": 2e-6, "abundance": 1.0, "cluster": 0.02, "grades": 1 }, "roughness": 0.18, "mottle": 0.08, "mottle_size": 0.03, "haze": 0.1, "haze_spread": 0.3 }],
-            "seed": 33
-        },
-        "cast": {
-            "source": "ASME B46.1, sand casting, Ra 12.5 to 25 um. Fitted to 16",
-            "undulations": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, { "base": "uneven" }, { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }],
-            "passes": [
-                { "name": "skin", "base": "sand_skin" },
-                { "name": "pores", "base": "gas_pores" }
-            ],
-            "seed": 19
-        },
-        "cast_pitted": {
-            "base": "cast",
-            "passes": [
-                { "name": "skin", "blows": { "share": 2.0, "size": 0.0005, "slope": -0.6 } },
-                { "name": "pores", "blows": { "share": 0.35, "size": 0.0014, "slope": 1.1, "clustering": 1.8, "cluster": 0.015 } }
-            ],
-            "seed": 29
-        },
-        "fettled": {
-            "base": "cast",
-            "parting": { "waver": { "amplitude": 0.0012, "wavelength": 0.05, "stretch": 1.0 }, "width": 0.0035, "height": 0.0011, "spacing": 0.24, "offset": 0.05, "angle": 0.4 },
-            "passes": [{ "name": "skin" }, { "name": "pores" }, { "name": "grind", "base": "belt_80", "tool": { "lay": { "angle": 1.1 }, "removal": 0.00108, "span": 0.05 } }],
-            "seed": 34
-        },
-        "hammered": {
-            "undulations": [{ "amplitude": 0.0008, "wavelength": 0.12, "stretch": 1.0 }],
-            "passes": [
-                {
-                    "name": "hammer",
-                    "tool": { "share": 1.0 },
-                    "blows": { "share": 4.0, "size": 0.019, "least": 0.75, "slope": 0.085, "spread": 0.35, "softness": 2.5e-5, "stretch": 0.25, "turn": 0.6, "abundance": 1.0, "cluster": 0.02, "grades": 1 },
-                    "roughness": 0.13,
-                    "mottle": 0.2,
-                    "mottle_size": 0.01,
-                    "haze": 0.08,
-                    "haze_spread": 0.25
-                },
-                { "name": "buff", "base": "buff", "tool": { "removal": 6e-5, "span": 0.02 }, "roughness": 0.1 }
-            ],
-            "seed": 20
-        },
-        "milled": {
-            "source": "ASME B46.1, face milling, Ra 0.8 to 3.2 um. Wiper inserts on 6 teeth at 0.8 mm a tooth, fitted to 1.2 with the runout",
-            "passes": [
-                {
-                    "name": "mill",
-                    "tool": {
-                        "cut": { "feed": 0.0008, "nose": 0.03, "flank": 0.12, "heel": 0.2, "runout": 3e-6, "chatter": 8e-7, "chatter_wavelength": 0.0035, "chatter_shift": 0.2, "burr": 2e-6, "burr_width": 6e-5, "teeth": 6 },
-                        "grit": { "grooves": "wheel", "abundance": 2.5, "pass": 0.01, "grades": 1 },
-                        "lay": { "waver": { "amplitude": 1e-5, "wavelength": 0.004, "stretch": 1.0 }, "sweep": 0.04, "pitch": 0.058, "tilt": 0.0004 },
-                        "share": 1.0,
-                        "removal": 0.0002,
-                        "span": 100.0
-                    },
-                    "roughness": 0.15,
-                    "mottle": 0.06,
-                    "mottle_size": 0.02,
-                    "haze": 0.1,
-                    "haze_spread": 0.3
-                }
-            ],
-            "seed": 21
-        },
-        "turned": {
-            "source": "ASME B46.1, finish turning, Ra 0.4 to 1.6 um. Feed 0.2 mm over a nose of 0.8 mm, whose geometry gives 1.6",
-            "passes": [
-                {
-                    "name": "lathe",
-                    "tool": {
-                        "cut": { "feed": 0.0002, "nose": 0.0008, "flank": 0.6, "runout": 1e-6, "chatter": 6e-7, "chatter_wavelength": 0.004, "chatter_shift": 0.3, "burr_width": 6e-5 },
-                        "lay": { "waver": { "amplitude": 6e-6, "wavelength": 0.003, "stretch": 1.0 }, "center": [0.05, 0.05], "spot": 100.0 },
-                        "share": 1.0,
-                        "removal": 0.0002,
-                        "span": 100.0
-                    },
-                    "roughness": 0.16,
-                    "mottle_size": 0.02,
-                    "haze": 0.08,
-                    "haze_spread": 0.3
-                }
-            ],
-            "seed": 25
-        },
-        "guilloche": {
-            "passes": [
-                { "name": "lap", "base": "buff", "tool": { "removal": 5e-6, "span": 0.1 } },
-                {
-                    "name": "graver",
-                    "tool": { "cut": { "feed": 0.0007, "nose": 4e-5, "flank": 0.45, "burr": 4e-6, "burr_width": 5e-5, "chatter_wavelength": 0.0035 }, "lay": { "waver": { "amplitude": 0.0045, "wavelength": 0.0105, "stretch": 1.0 } }, "share": 1.0, "removal": 0.000142, "span": 100.0 },
-                    "roughness": 0.07,
-                    "mottle_size": 0.02,
-                    "haze": 0.05,
-                    "haze_spread": 0.3
-                }
-            ],
-            "seed": 28
-        },
-        "knurled": {
-            "source": "DIN 82, RGE 1.0: pitch 1 mm, profile angle 90 degrees",
-            "passes": [
-                { "name": "lathe", "tool": { "cut": { "feed": 0.00015, "nose": 0.0008, "flank": 0.6, "runout": 1e-6, "burr_width": 6e-5, "chatter_wavelength": 0.0035 }, "share": 1.0, "removal": 0.0001, "span": 100.0 }, "roughness": 0.2, "mottle_size": 0.02, "haze": 0.1, "haze_spread": 0.3 },
-                {
-                    "name": "knurl",
-                    "tool": { "cut": { "feed": 0.001, "nose": 5e-5, "flank": 1.0, "crossing": 1.0472, "runout": 1.5e-5, "burr": 1.5e-5, "burr_width": 6e-5, "chatter_wavelength": 0.0035 }, "lay": { "waver": { "amplitude": 3e-5, "wavelength": 0.012, "stretch": 1.0 } }, "share": 1.0, "removal": 0.0004, "span": 100.0 },
-                    "roughness": 0.2,
-                    "mottle": 0.2,
-                    "mottle_size": 0.006,
-                    "haze": 0.1,
-                    "haze_spread": 0.3
-                }
-            ],
-            "seed": 22
-        },
-        "engine_turned": {
-            "passes": [
-                { "name": "ground", "base": "belt_180", "tool": { "removal": 1.2e-5, "span": 0.1 } },
-                {
-                    "name": "spots",
-                    "tool": { "grit": { "grooves": { "base": "wheel", "length": 0.012 }, "abundance": 2.5, "pressure": 0.5, "pass": 0.0015, "lap": 0.4, "grades": 4 }, "lay": { "spot": 0.0095, "pitch": 0.0125, "wander": 0.035, "tilt": 0.0004 }, "share": 1.0, "span": 0.002 },
-                    "roughness": 0.15,
-                    "mottle": 0.08,
-                    "mottle_size": 0.02,
-                    "haze": 0.1,
-                    "haze_spread": 0.3
-                }
-            ],
-            "seed": 23
-        },
-        "etched": {
-            "undulations": [{ "name": "sheet", "base": "sheet" }],
-            "passes": [
-                { "name": "buff", "base": "buff" },
-                { "name": "acid", "base": "ferric" }
-            ],
-            "seed": 35
-        }
+        "hand_rub": { "tool": { "grit": { "grooves": "rubbed", "abundance": 2.5, "grades": 3 }, "lay": { "sweep": 0.25, "spot": 0.045, "pitch": 0.035, "wander": 0.5, "turn": 0.45 }, "share": 1.0, "bridging": 0.01 }, "roughness": 0.17, "mottle": 0.1, "mottle_size": 0.02, "haze": 0.1, "haze_spread": 0.3 }
     }
 }

@@ -1,0 +1,1278 @@
+{
+    "Film_spectrum": {
+        "even": { "source": "Exact, 1 at every wavelength", "shortest": 0.3, "interval": 0.6, "count": 2, "values": [1.0, 1.0] },
+        "clear": { "source": "Exact, 0 at every wavelength", "shortest": 0.3, "interval": 0.6, "count": 2, "values": [0.0, 0.0] },
+        "negative_cyan": {
+            "source": "Kodak H-1-5219, traced",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [0.2, 0.2, 0.2, 0.157, 0.113, 0.0743, 0.0434, 0.0238, 0.0137, 0.0114, 0.0128, 0.0163, 0.0235, 0.0321, 0.0448, 0.0631, 0.0872, 0.122, 0.162, 0.206, 0.259, 0.339, 0.436, 0.535, 0.634, 0.725, 0.805, 0.876, 0.935, 0.978, 1.0, 0.999, 0.971, 0.918, 0.842, 0.748, 0.642, 0.528, 0.435, 0.342, 0.257]
+        },
+        "negative_magenta": {
+            "source": "Kodak H-1-5219, traced",
+            "shortest": 0.45,
+            "interval": 0.01,
+            "count": 34,
+            "values": [0.0, 0.0111, 0.0947, 0.213, 0.369, 0.537, 0.7, 0.849, 0.963, 1.0, 0.935, 0.787, 0.594, 0.414, 0.216, 0.173, 0.141, 0.111, 0.0893, 0.0761, 0.0679, 0.0626, 0.0584, 0.0552, 0.0521, 0.0509, 0.0475, 0.0437, 0.0396, 0.0369, 0.0321, 0.0269, 0.0226, 0.0179]
+        },
+        "negative_yellow": { "source": "Kodak H-1-5219, traced", "shortest": 0.38, "interval": 0.01, "count": 25, "values": [0.49, 0.49, 0.49, 0.662, 0.794, 0.922, 0.99, 1.0, 0.937, 0.809, 0.646, 0.484, 0.348, 0.247, 0.187, 0.15, 0.126, 0.105, 0.0811, 0.0584, 0.0401, 0.0262, 0.0152, 0.00865, 0.00441] },
+        "ektachrome_cyan": {
+            "source": "Kodak H-1-5294, traced",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [0.141, 0.141, 0.141, 0.117, 0.0891, 0.0713, 0.0567, 0.0492, 0.0406, 0.0361, 0.0347, 0.0379, 0.0454, 0.0594, 0.0788, 0.103, 0.136, 0.178, 0.234, 0.301, 0.381, 0.476, 0.582, 0.682, 0.773, 0.848, 0.904, 0.934, 0.942, 0.923, 0.884, 0.829, 0.743, 0.532, 0.381, 0.273, 0.196, 0.14, 0.101, 0.072, 0.0516]
+        },
+        "ektachrome_magenta": {
+            "source": "Kodak H-1-5294, traced",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 31,
+            "values": [0.0702, 0.0702, 0.0704, 0.115, 0.111, 0.136, 0.141, 0.131, 0.148, 0.191, 0.261, 0.358, 0.53, 0.654, 0.729, 0.833, 0.91, 0.93, 0.899, 0.807, 0.69, 0.595, 0.424, 0.251, 0.166, 0.108, 0.072, 0.0484, 0.0317, 0.0201, 0.00543]
+        },
+        "ektachrome_yellow": { "source": "Kodak H-1-5294, traced", "shortest": 0.38, "interval": 0.01, "count": 18, "values": [0.5, 0.5, 0.501, 0.634, 0.762, 0.856, 0.913, 0.909, 0.862, 0.74, 0.599, 0.449, 0.308, 0.2, 0.117, 0.0629, 0.0295, 0.0077] },
+        "print_cyan": {
+            "source": "Kodak H-1-2383, traced",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [0.286, 0.295, 0.283, 0.248, 0.194, 0.138, 0.0865, 0.0634, 0.0444, 0.0338, 0.0307, 0.0304, 0.0304, 0.0359, 0.0497, 0.0712, 0.106, 0.153, 0.214, 0.294, 0.386, 0.503, 0.625, 0.746, 0.86, 0.957, 1.03, 1.07, 1.09, 1.08, 1.03, 0.962, 0.88, 0.817, 0.695, 0.565, 0.421, 0.333, 0.239, 0.171, 0.123]
+        },
+        "print_magenta": {
+            "source": "Kodak H-1-2383, traced",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 38,
+            "values": [0.0388, 0.0439, 0.0589, 0.0699, 0.0792, 0.0934, 0.0714, 0.0755, 0.11, 0.168, 0.256, 0.373, 0.516, 0.657, 0.762, 0.837, 0.877, 0.856, 0.763, 0.608, 0.444, 0.298, 0.197, 0.132, 0.0895, 0.0631, 0.0464, 0.0327, 0.0264, 0.0177, 0.0134, 0.00833, 0.00734, 0.00487, 0.00414, 0.0, 0.0, 0.00424]
+        },
+        "print_yellow": {
+            "source": "Kodak H-1-2383, traced",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 38,
+            "values": [0.205, 0.278, 0.388, 0.516, 0.649, 0.756, 0.805, 0.809, 0.764, 0.661, 0.524, 0.393, 0.261, 0.168, 0.108, 0.0722, 0.0517, 0.039, 0.0328, 0.0257, 0.0198, 0.015, 0.0122, 0.0073, 0.00736, 0.00786, 0.00993, 0.0154, 0.016, 0.0163, 0.0132, 0.00822, 0.00734, 0.00497, 0.00432, 0.0, 0.0, 0.00441]
+        },
+        "kodachrome_cyan": {
+            "source": "Kodak E-88, read from the chart",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [0.22, 0.22, 0.22, 0.185, 0.15, 0.113, 0.08, 0.0523, 0.035, 0.029, 0.0243, 0.0211, 0.02, 0.0228, 0.0301, 0.04, 0.0599, 0.09, 0.124, 0.17, 0.244, 0.34, 0.484, 0.72, 0.968, 1.16, 1.26, 1.24, 1.15, 1.01, 0.84, 0.701, 0.58, 0.482, 0.4, 0.329, 0.27, 0.222, 0.181, 0.141, 0.1]
+        },
+        "kodachrome_magenta": {
+            "source": "Kodak E-88, read from the chart",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [0.38, 0.38, 0.38, 0.351, 0.32, 0.282, 0.25, 0.233, 0.236, 0.27, 0.373, 0.506, 0.65, 0.808, 0.944, 1.03, 1.06, 1.03, 0.949, 0.82, 0.676, 0.523, 0.38, 0.277, 0.2, 0.147, 0.11, 0.0851, 0.0653, 0.05, 0.0385, 0.0293, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02]
+        },
+        "kodachrome_yellow": {
+            "source": "Kodak E-88, read from the chart",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [
+                0.5, 0.5, 0.5, 0.568, 0.64, 0.74, 0.768, 0.758, 0.714, 0.63, 0.486, 0.333, 0.2, 0.116, 0.0731, 0.05, 0.0316, 0.02, 0.0147, 0.0102, 0.0066, 0.00412, 0.003, 0.00266, 0.00237, 0.00214, 0.00194, 0.00178, 0.00163, 0.00149, 0.00134, 0.00118, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001, 0.001
+            ]
+        },
+        "aerochrome_cyan": {
+            "source": "Kodak TI-2562, read from the chart, preliminary data there",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [0.21, 0.21, 0.21, 0.169, 0.13, 0.0909, 0.06, 0.0397, 0.0233, 0.015, 0.0124, 0.0106, 0.01, 0.02, 0.04, 0.0656, 0.1, 0.145, 0.2, 0.266, 0.34, 0.417, 0.5, 0.591, 0.68, 0.761, 0.83, 0.886, 0.92, 0.929, 0.926, 0.903, 0.87, 0.825, 0.764, 0.7, 0.636, 0.569, 0.5, 0.43, 0.36]
+        },
+        "aerochrome_magenta": {
+            "source": "Kodak TI-2562, read from the chart, preliminary data there",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [0.06, 0.06, 0.06, 0.0938, 0.12, 0.131, 0.14, 0.148, 0.16, 0.197, 0.26, 0.351, 0.47, 0.617, 0.76, 0.868, 0.917, 0.929, 0.9, 0.826, 0.72, 0.602, 0.48, 0.367, 0.27, 0.196, 0.14, 0.0979, 0.063, 0.04, 0.0276, 0.0188, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
+        },
+        "aerochrome_yellow": {
+            "source": "Kodak TI-2562, read from the chart, preliminary data there",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 32,
+            "values": [0.63, 0.63, 0.63, 0.732, 0.82, 0.887, 0.9, 0.9, 0.857, 0.774, 0.65, 0.504, 0.36, 0.241, 0.15, 0.0902, 0.05, 0.0232, 0.01, 0.00871, 0.00759, 0.00663, 0.00579, 0.00505, 0.00441, 0.00384, 0.00331, 0.00281, 0.00231, 0.00181, 0.00127, 0.00067]
+        },
+        "paper_cyan": {
+            "source": "Kodak E-4070, read from the chart",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [0.08, 0.08, 0.08, 0.0636, 0.05, 0.0407, 0.0331, 0.03, 0.03, 0.03, 0.03, 0.03, 0.0333, 0.0422, 0.055, 0.07, 0.0972, 0.14, 0.2, 0.28, 0.393, 0.538, 0.7, 0.825, 0.903, 0.95, 0.986, 0.999, 0.98, 0.894, 0.752, 0.57, 0.42, 0.324, 0.25, 0.189, 0.138, 0.1, 0.0762, 0.0581, 0.04]
+        },
+        "paper_magenta": {
+            "source": "Kodak E-4070, read from the chart",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [0.12, 0.12, 0.12, 0.0887, 0.07, 0.07, 0.07, 0.0914, 0.134, 0.2, 0.281, 0.387, 0.52, 0.677, 0.816, 0.92, 0.975, 1.0, 0.93, 0.73, 0.548, 0.365, 0.2, 0.117, 0.0681, 0.04, 0.0307, 0.0243, 0.02, 0.0169, 0.0144, 0.0123, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01, 0.01]
+        },
+        "paper_yellow": {
+            "source": "Kodak E-4070, read from the chart",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [
+                0.58, 0.58, 0.58, 0.757, 0.889, 0.97, 0.998, 0.988, 0.931, 0.8, 0.656, 0.505, 0.353, 0.22, 0.143, 0.09, 0.0525, 0.03, 0.0202, 0.0132, 0.01, 0.00901, 0.00815, 0.00742, 0.0068, 0.00625, 0.00577, 0.00532, 0.0049, 0.00447, 0.00403, 0.00355, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003, 0.003
+            ]
+        },
+        "transfer_cyan": {
+            "source": "Assumed, acid dyes with narrower bands than coupled ones",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [
+                0.0641, 0.0757, 0.08, 0.0784, 0.0738, 0.0668, 0.0581, 0.0485, 0.039, 0.0302, 0.0226, 0.0166, 0.0126, 0.011, 0.0124, 0.0181, 0.0302, 0.0513, 0.0851, 0.136, 0.206, 0.298, 0.411, 0.539, 0.674, 0.801, 0.906, 0.976, 1.0, 0.986, 0.946, 0.882, 0.801, 0.707, 0.607, 0.506, 0.411, 0.325, 0.249, 0.186, 0.135
+            ]
+        },
+        "transfer_magenta": {
+            "source": "Assumed, acid dyes with narrower bands than coupled ones",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 30,
+            "values": [0.0961, 0.114, 0.12, 0.119, 0.114, 0.107, 0.104, 0.109, 0.132, 0.18, 0.263, 0.384, 0.537, 0.703, 0.856, 0.964, 1.0, 0.935, 0.761, 0.54, 0.334, 0.18, 0.0847, 0.0347, 0.0124, 0.00387, 0.00105, 0.000249, 5.15e-5, 9.3e-6]
+        },
+        "transfer_yellow": {
+            "source": "Assumed, acid dyes with narrower bands than coupled ones",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 22,
+            "values": [0.325, 0.458, 0.607, 0.755, 0.882, 0.969, 1.0, 0.952, 0.823, 0.644, 0.458, 0.295, 0.172, 0.0914, 0.0439, 0.0192, 0.00758, 0.00272, 0.000884, 0.000261, 6.98e-5, 1.69e-5]
+        },
+        "instant_cyan": {
+            "source": "Assumed, metallized dyes with broad bands",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 41,
+            "values": [0.131, 0.15, 0.166, 0.177, 0.18, 0.178, 0.171, 0.161, 0.148, 0.134, 0.12, 0.11, 0.105, 0.108, 0.12, 0.146, 0.186, 0.242, 0.315, 0.403, 0.503, 0.61, 0.718, 0.818, 0.903, 0.964, 0.996, 0.997, 0.969, 0.917, 0.844, 0.755, 0.657, 0.556, 0.458, 0.367, 0.286, 0.216, 0.159, 0.114, 0.0796]
+        },
+        "instant_magenta": {
+            "source": "Assumed, metallized dyes with broad bands",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 35,
+            "values": [0.122, 0.152, 0.178, 0.198, 0.208, 0.213, 0.217, 0.226, 0.246, 0.284, 0.347, 0.436, 0.548, 0.675, 0.802, 0.911, 0.983, 1.01, 0.966, 0.859, 0.708, 0.54, 0.381, 0.249, 0.151, 0.0847, 0.0439, 0.0211, 0.00939, 0.00387, 0.00147, 0.00052, 0.00017, 5.14e-5, 1.44e-5]
+        },
+        "instant_yellow": {
+            "source": "Assumed, metallized dyes with broad bands",
+            "shortest": 0.38,
+            "interval": 0.01,
+            "count": 39,
+            "values": [
+                0.298, 0.411, 0.54, 0.675, 0.803, 0.909, 0.981, 1.01, 0.978, 0.887, 0.755, 0.604, 0.457, 0.331, 0.233, 0.164, 0.119, 0.0913, 0.074, 0.0622, 0.053, 0.0447, 0.0368, 0.0293, 0.0226, 0.0167, 0.0119, 0.00812, 0.00534, 0.00337, 0.00204, 0.00119, 0.000667, 0.000359, 0.000185, 9.2e-5, 4.39e-5, 2.01e-5, 8.86e-6
+            ]
+        },
+        "block_cyan": { "source": "Chosen, one band for each primary", "shortest": 0.53, "interval": 0.01, "count": 26, "values": [0.0, 1.3e-5, 0.000158, 0.00193, 0.023, 0.223, 0.777, 0.977, 0.998, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0] },
+        "block_magenta": { "source": "Chosen, one band for each primary", "shortest": 0.44, "interval": 0.01, "count": 20, "values": [0.0, 1.3e-5, 0.000158, 0.00193, 0.023, 0.223, 0.777, 0.977, 0.998, 1.0, 1.0, 1.0, 0.998, 0.977, 0.777, 0.223, 0.023, 0.00193, 0.000158, 1.3e-5] },
+        "block_yellow": { "source": "Chosen, one band for each primary", "shortest": 0.38, "interval": 0.01, "count": 17, "values": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 0.998, 0.977, 0.777, 0.223, 0.023, 0.00193, 0.000158, 1.3e-5] }
+    },
+    "Film_development": {
+        "ecn2": { "title": "ECN-2", "source": "Kodak H-24.07, 3:00 at 41.1 C and 3:40 for a stop. Activation, still bath and exhaustion assumed", "seconds": 180.0, "temperature": 314.25, "activation": 8000.0, "still": 0.7, "push_step": 0.29, "speed_gain": 0.21, "exhaustion": 0.12 },
+        "c41": { "title": "C-41", "source": "Kodak Z-131, 3:15 at 37.8 C and 3:45 for a stop. Activation, still bath and exhaustion assumed", "seconds": 195.0, "temperature": 310.95, "activation": 8000.0, "still": 0.7, "push_step": 0.206, "speed_gain": 0.29, "exhaustion": 0.12 },
+        "e6": { "title": "E-6", "source": "Kodak Z-119, first developer 6:00 at 38 C and 8:00 for a stop. Activation, still bath and exhaustion assumed", "seconds": 360.0, "temperature": 311.15, "activation": 8000.0, "still": 0.7, "push_step": 0.415, "speed_gain": 0.6, "exhaustion": 0.1 },
+        "k14": { "title": "K-14", "source": "First developer of K-14, 2:00 at 37.8 C. The rest assumed as for E-6", "seconds": 120.0, "temperature": 310.95, "activation": 8000.0, "still": 0.7, "push_step": 0.415, "speed_gain": 0.6, "exhaustion": 0.1 },
+        "d76": {
+            "title": "D-76",
+            "source": "Kodak F-4017, 6:45 at 20 C, activation fitted to the five temperatures of its table, still bath from its small and large tanks. Push and exhaustion assumed",
+            "seconds": 405.0,
+            "temperature": 293.15,
+            "activation": 7651.0,
+            "still": 0.75,
+            "push_step": 0.4,
+            "speed_gain": 0.2,
+            "exhaustion": 0.2
+        },
+        "ecp2": { "title": "ECP-2", "source": "Kodak H-24.09, 3:00 at 36.7 C. The rest assumed", "seconds": 180.0, "temperature": 309.85, "activation": 8000.0, "still": 0.7, "push_step": 0.263, "speed_gain": 0.19, "exhaustion": 0.08 },
+        "ra4": { "title": "RA-4", "source": "Kodak E-4070, 0:45 at 35 C. The rest assumed", "seconds": 45.0, "temperature": 308.15, "activation": 8000.0, "still": 0.7, "push_step": 0.3, "speed_gain": 0.15, "exhaustion": 0.05 },
+        "tray": { "source": "Assumed, paper developer at 20 C", "seconds": 90.0, "temperature": 293.15, "activation": 7651.0, "still": 0.8, "push_step": 0.3, "speed_gain": 0.15, "exhaustion": 0.1 }
+    },
+    "Film_granularity": {
+        "vision3_500t": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.832, "share": 0.248 },
+                        { "mass": 0.0168, "share": 0.712 },
+                        { "mass": 0.476, "share": 0.04 }
+                    ],
+                    "fog": 0.074
+                },
+                {
+                    "speeds": [
+                        { "mass": 1.08, "share": 0.211 },
+                        { "mass": 0.0219, "share": 0.299 },
+                        { "mass": 0.0109, "share": 0.49 }
+                    ],
+                    "fog": 0.1
+                },
+                {
+                    "speeds": [
+                        { "mass": 1.39, "share": 0.194 },
+                        { "mass": 0.0282, "share": 0.465 },
+                        { "mass": 0.447, "share": 0.341 }
+                    ],
+                    "fog": 1.45
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.04
+        },
+        "vision3_250d": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.489, "share": 0.322 },
+                        { "mass": 0.00989, "share": 0.212 },
+                        { "mass": 0.00491, "share": 0.466 }
+                    ],
+                    "fog": 0.0674
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.643, "share": 0.248 },
+                        { "mass": 0.0445, "share": 0.262 },
+                        { "mass": 0.0293, "share": 0.49 }
+                    ],
+                    "fog": 0.0508
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.685, "share": 0.196 },
+                        { "mass": 0.277, "share": 0.764 },
+                        { "mass": 0.00688, "share": 0.04 }
+                    ],
+                    "fog": 0.314
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.04
+        },
+        "portra_400": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.674, "share": 0.248 },
+                        { "mass": 0.0136, "share": 0.712 },
+                        { "mass": 0.386, "share": 0.04 }
+                    ],
+                    "fog": 0.06
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.878, "share": 0.211 },
+                        { "mass": 0.0178, "share": 0.299 },
+                        { "mass": 0.00882, "share": 0.49 }
+                    ],
+                    "fog": 0.081
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.705, "share": 0.196 },
+                        { "mass": 0.286, "share": 0.764 },
+                        { "mass": 0.00709, "share": 0.04 }
+                    ],
+                    "fog": 0.324
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.04
+        },
+        "ektar_100": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.467, "share": 0.322 },
+                        { "mass": 0.00944, "share": 0.212 },
+                        { "mass": 0.00469, "share": 0.466 }
+                    ],
+                    "fog": 0.0644
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.47, "share": 0.248 },
+                        { "mass": 0.0325, "share": 0.262 },
+                        { "mass": 0.0214, "share": 0.49 }
+                    ],
+                    "fog": 0.0371
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.309, "share": 0.196 },
+                        { "mass": 0.125, "share": 0.764 },
+                        { "mass": 0.0031, "share": 0.04 }
+                    ],
+                    "fog": 0.142
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.04
+        },
+        "ektachrome_100d": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 7.8, "share": 0.35 },
+                        { "mass": 1.46, "share": 0.423 },
+                        { "mass": 0.0784, "share": 0.227 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 8.59, "share": 0.257 },
+                        { "mass": 2.51, "share": 0.41 },
+                        { "mass": 0.0863, "share": 0.333 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.599, "share": 0.01 },
+                        { "mass": 12.2, "share": 0.5 },
+                        { "mass": 0.00602, "share": 0.49 }
+                    ],
+                    "fog": 0.0029
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.3
+        },
+        "kodachrome_64": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 5.49, "share": 0.35 },
+                        { "mass": 1.03, "share": 0.423 },
+                        { "mass": 0.0552, "share": 0.227 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 6.05, "share": 0.257 },
+                        { "mass": 1.77, "share": 0.41 },
+                        { "mass": 0.0608, "share": 0.333 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.422, "share": 0.01 },
+                        { "mass": 8.59, "share": 0.5 },
+                        { "mass": 0.00424, "share": 0.49 }
+                    ],
+                    "fog": 0.00204
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.3
+        },
+        "color_infrared": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 26.1, "share": 0.35 },
+                        { "mass": 4.89, "share": 0.423 },
+                        { "mass": 0.262, "share": 0.227 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 28.7, "share": 0.257 },
+                        { "mass": 8.42, "share": 0.41 },
+                        { "mass": 0.289, "share": 0.333 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 2.0, "share": 0.01 },
+                        { "mass": 40.8, "share": 0.5 },
+                        { "mass": 0.0202, "share": 0.49 }
+                    ],
+                    "fog": 0.0097
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.3
+        },
+        "tri_x_400": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.373, "share": 0.348 },
+                        { "mass": 1.6, "share": 0.439 },
+                        { "mass": 3.78, "share": 0.213 }
+                    ],
+                    "fog": 0.0642
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.6
+        },
+        "vision_2383": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.0246, "share": 0.164 },
+                        { "mass": 0.428, "share": 0.552 },
+                        { "mass": 1.18, "share": 0.284 }
+                    ],
+                    "fog": 0.012
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.0389, "share": 0.401 },
+                        { "mass": 0.798, "share": 0.432 },
+                        { "mass": 2.15, "share": 0.167 }
+                    ],
+                    "fog": 0.0128
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.292, "share": 0.34 },
+                        { "mass": 13.2, "share": 0.497 },
+                        { "mass": 29.1, "share": 0.163 }
+                    ],
+                    "fog": 0.175
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.4
+        },
+        "three_strip": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.346, "share": 0.25 },
+                        { "mass": 0.917, "share": 0.5 },
+                        { "mass": 2.17, "share": 0.25 }
+                    ],
+                    "fog": 0.04
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.346, "share": 0.25 },
+                        { "mass": 0.917, "share": 0.5 },
+                        { "mass": 2.17, "share": 0.25 }
+                    ],
+                    "fog": 0.04
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.346, "share": 0.25 },
+                        { "mass": 0.917, "share": 0.5 },
+                        { "mass": 2.17, "share": 0.25 }
+                    ],
+                    "fog": 0.04
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.6
+        },
+        "dye_transfer": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.0, "share": 0.25 },
+                        { "mass": 0.0, "share": 0.5 },
+                        { "mass": 0.0, "share": 0.25 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.0, "share": 0.25 },
+                        { "mass": 0.0, "share": 0.5 },
+                        { "mass": 0.0, "share": 0.25 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.0, "share": 0.25 },
+                        { "mass": 0.0, "share": 0.5 },
+                        { "mass": 0.0, "share": 0.25 }
+                    ]
+                }
+            ],
+            "size_spread": 0.0,
+            "cloud_density": 1.0
+        },
+        "instant": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 3.0, "share": 0.25 },
+                        { "mass": 1.0, "share": 0.5 },
+                        { "mass": 0.3, "share": 0.25 }
+                    ],
+                    "fog": 0.02
+                },
+                {
+                    "speeds": [
+                        { "mass": 3.0, "share": 0.25 },
+                        { "mass": 1.0, "share": 0.5 },
+                        { "mass": 0.3, "share": 0.25 }
+                    ],
+                    "fog": 0.02
+                },
+                {
+                    "speeds": [
+                        { "mass": 4.0, "share": 0.25 },
+                        { "mass": 1.4, "share": 0.5 },
+                        { "mass": 0.4, "share": 0.25 }
+                    ],
+                    "fog": 0.02
+                }
+            ],
+            "size_spread": 0.5,
+            "cloud_density": 0.02
+        },
+        "color_paper": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.02, "share": 0.25 },
+                        { "mass": 0.02, "share": 0.5 },
+                        { "mass": 0.02, "share": 0.25 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.02, "share": 0.25 },
+                        { "mass": 0.02, "share": 0.5 },
+                        { "mass": 0.02, "share": 0.25 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.02, "share": 0.25 },
+                        { "mass": 0.02, "share": 0.5 },
+                        { "mass": 0.02, "share": 0.25 }
+                    ]
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.4
+        },
+        "silver_paper": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.03, "share": 0.25 },
+                        { "mass": 0.03, "share": 0.5 },
+                        { "mass": 0.03, "share": 0.25 }
+                    ]
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.6
+        },
+        "scanner": {
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.0, "share": 0.25 },
+                        { "mass": 0.0, "share": 0.5 },
+                        { "mass": 0.0, "share": 0.25 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.0, "share": 0.25 },
+                        { "mass": 0.0, "share": 0.5 },
+                        { "mass": 0.0, "share": 0.25 }
+                    ]
+                },
+                {
+                    "speeds": [
+                        { "mass": 0.0, "share": 0.25 },
+                        { "mass": 0.0, "share": 0.5 },
+                        { "mass": 0.0, "share": 0.25 }
+                    ]
+                }
+            ],
+            "size_spread": 0.0,
+            "cloud_density": 1.0
+        }
+    },
+    "Film_halation": {
+        "motion_picture_negative": { "shares": [0.42, 0.1, 0.012, 0.0], "thickness": 125.0, "index": 1.48, "antihalation": 1.6 },
+        "still_negative": { "shares": [0.42, 0.1, 0.012, 0.0], "thickness": 125.0, "index": 1.48, "antihalation": 0.6 },
+        "ektachrome_100d": { "shares": [0.42, 0.12, 0.015, 0.0], "thickness": 125.0, "index": 1.48, "antihalation": 0.9 },
+        "kodachrome_64": { "shares": [0.42, 0.12, 0.015, 0.0], "thickness": 125.0, "index": 1.48, "antihalation": 1.6 },
+        "color_infrared": { "shares": [0.42, 0.12, 0.03, 0.0], "thickness": 100.0, "index": 1.64, "antihalation": 0.4 },
+        "tri_x_400": { "shares": [0.3, 0.0, 0.0, 0.0], "thickness": 125.0, "index": 1.48, "antihalation": 0.3 },
+        "vision_2383": { "shares": [0.42, 0.1, 0.012, 0.0], "thickness": 120.0, "index": 1.64, "antihalation": 1.2 },
+        "three_strip": { "shares": [0.2, 0.25, 0.05, 0.0], "thickness": 130.0, "index": 1.48, "antihalation": 0.3 },
+        "dye_transfer": { "shares": [0.0, 0.0, 0.0, 0.0], "thickness": 125.0, "index": 1.48, "antihalation": 1.0 },
+        "instant": { "shares": [0.02, 0.02, 0.02, 0.0], "thickness": 100.0, "index": 1.5, "antihalation": 1.0 },
+        "color_paper": { "shares": [0.03, 0.03, 0.03, 0.0], "thickness": 230.0, "index": 1.5, "antihalation": 1.0 },
+        "silver_paper": { "shares": [0.03, 0.0, 0.0, 0.0], "thickness": 230.0, "index": 1.5, "antihalation": 1.0 },
+        "scanner": { "shares": [0.0, 0.0, 0.0, 0.0], "thickness": 100.0, "index": 1.5, "antihalation": 1.0 }
+    },
+    "Film_stock": {
+        "vision3_500t": {
+            "title": "Vision3 500T",
+            "source": "Kodak H-1-5219, charts traced, grain fitted to its rms curves through 48 um. Inhibition, depths, halation and clouds assumed",
+            "layers": [
+                {
+                    "sensitivity": {
+                        "shortest": 0.45,
+                        "interval": 0.01,
+                        "count": 29,
+                        "values": [0.0, 4.06e-5, 0.000128, 0.000406, 0.00128, 0.00406, 0.0128, 0.0181, 0.0197, 0.0166, 0.0151, 0.0283, 0.0493, 0.117, 0.349, 0.489, 0.653, 0.912, 0.856, 0.84, 1.0, 0.905, 0.435, 0.173, 0.0346, 0.0069, 0.00138, 0.000275, 5.48e-5]
+                    },
+                    "curve": { "toe": -3.04, "shoulder": 0.706, "contrast": 0.539, "toe_width": 0.282, "shoulder_width": 0.399 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "inhibition": [0.14, 0.12, 0.05, 0.0],
+                    "depth": 21.0,
+                    "scatter": 3.02,
+                    "completion": 0.833,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.39, "interval": 0.01, "count": 25, "values": [0.0, 5.47e-5, 0.000173, 0.000547, 0.00173, 0.00547, 0.0173, 0.0225, 0.0287, 0.0633, 0.162, 0.272, 0.369, 0.467, 0.606, 0.827, 1.0, 0.833, 0.653, 0.425, 0.092, 0.00896, 0.00179, 0.000357, 7.12e-5] },
+                    "curve": { "toe": -3.02, "shoulder": 0.848, "contrast": 0.448, "toe_width": 0.26, "shoulder_width": 0.447 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "inhibition": [0.12, 0.14, 0.09, 0.0],
+                    "depth": 14.0,
+                    "scatter": 3.41,
+                    "completion": 0.833,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 19, "values": [0.444, 0.721, 0.98, 1.0, 0.958, 0.929, 0.84, 0.763, 0.739, 0.71, 0.475, 0.271, 0.128, 0.0503, 0.0166, 0.00324, 0.000647, 0.000129, 2.58e-5] },
+                    "curve": { "toe": -3.01, "shoulder": 0.717, "contrast": 0.52, "toe_width": 0.223, "shoulder_width": 0.365 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "inhibition": [0.05, 0.09, 0.14, 0.0],
+                    "depth": 7.0,
+                    "scatter": 5.35,
+                    "completion": 0.833,
+                    "reciprocity": 0.1
+                }
+            ],
+            "dyes": ["negative_cyan", "negative_magenta", "negative_yellow"],
+            "support": {
+                "density": {
+                    "shortest": 0.38,
+                    "interval": 0.01,
+                    "count": 41,
+                    "values": [0.5, 0.55, 0.6, 0.675, 0.75, 0.807, 0.865, 0.842, 0.812, 0.777, 0.745, 0.715, 0.718, 0.72, 0.65, 0.56, 0.542, 0.525, 0.529, 0.533, 0.497, 0.405, 0.31, 0.253, 0.237, 0.217, 0.17, 0.16, 0.15, 0.147, 0.145, 0.143, 0.14, 0.132, 0.124, 0.116, 0.108, 0.1, 0.093, 0.086, 0.0791]
+                }
+            },
+            "grain": "vision3_500t",
+            "halation": "motion_picture_negative",
+            "inhibitor_reach": 11.0,
+            "development": "ecn2",
+            "middle_exposure": -1.59,
+            "balance": 3200.0,
+            "image": "exposed",
+            "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "fitted", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "vision3_250d": {
+            "title": "Vision3 250D",
+            "source": "Kodak H-1-5207, charts traced, grain fitted to its rms curves through 48 um. Inhibition, depths, halation and clouds assumed",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.48, "interval": 0.01, "count": 26, "values": [0.0, 4.91e-5, 0.000155, 0.000491, 0.00155, 0.00449, 0.00435, 0.0053, 0.00866, 0.0145, 0.0572, 0.185, 0.299, 0.457, 0.636, 0.698, 0.825, 1.0, 0.889, 0.428, 0.162, 0.0572, 0.00583, 0.00116, 0.000232, 4.63e-5] },
+                    "curve": { "toe": -2.78, "shoulder": 0.795, "contrast": 0.562, "toe_width": 0.263, "shoulder_width": 0.394 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "inhibition": [0.14, 0.12, 0.05, 0.0],
+                    "depth": 21.0,
+                    "scatter": 4.68,
+                    "completion": 0.833,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 26, "values": [0.00181, 0.00574, 0.017, 0.0143, 0.012, 0.0103, 0.00882, 0.01, 0.0135, 0.0161, 0.0361, 0.152, 0.258, 0.378, 0.477, 0.62, 0.818, 1.0, 0.802, 0.601, 0.376, 0.0737, 0.00843, 0.00168, 0.000335, 6.69e-5] },
+                    "curve": { "toe": -2.75, "shoulder": 0.948, "contrast": 0.466, "toe_width": 0.262, "shoulder_width": 0.408 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "inhibition": [0.12, 0.14, 0.09, 0.0],
+                    "depth": 14.0,
+                    "scatter": 3.12,
+                    "completion": 0.833,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 18, "values": [0.344, 0.505, 0.802, 0.826, 0.788, 0.86, 0.898, 0.803, 0.918, 1.0, 0.458, 0.0832, 0.0333, 0.0133, 0.00417, 0.000831, 0.000166, 3.31e-5] },
+                    "curve": { "toe": -2.75, "shoulder": 0.826, "contrast": 0.539, "toe_width": 0.219, "shoulder_width": 0.357 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "inhibition": [0.05, 0.09, 0.14, 0.0],
+                    "depth": 7.0,
+                    "scatter": 2.84,
+                    "completion": 0.833,
+                    "reciprocity": 0.1
+                }
+            ],
+            "dyes": ["negative_cyan", "negative_magenta", "negative_yellow"],
+            "support": {
+                "density": {
+                    "shortest": 0.38,
+                    "interval": 0.01,
+                    "count": 41,
+                    "values": [0.52, 0.58, 0.64, 0.71, 0.78, 0.835, 0.89, 0.857, 0.833, 0.818, 0.78, 0.723, 0.67, 0.69, 0.65, 0.56, 0.545, 0.53, 0.526, 0.522, 0.49, 0.39, 0.28, 0.237, 0.23, 0.215, 0.2, 0.203, 0.205, 0.207, 0.21, 0.205, 0.2, 0.193, 0.185, 0.178, 0.17, 0.157, 0.143, 0.13, 0.117]
+                }
+            },
+            "grain": "vision3_250d",
+            "halation": "motion_picture_negative",
+            "inhibitor_reach": 11.0,
+            "development": "ecn2",
+            "middle_exposure": -1.29,
+            "balance": 5500.0,
+            "image": "exposed",
+            "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "fitted", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "portra_400": {
+            "source": "Kodak E-4050, charts traced. Kodak states no rms, so red and green crystals follow 500T and the blue ones 250D, which is balanced for daylight as this film is",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.44, "interval": 0.01, "count": 28, "values": [0.0, 6.21e-5, 0.000196, 0.000621, 0.00196, 0.00605, 0.00847, 0.0115, 0.0149, 0.0162, 0.0149, 0.0157, 0.0264, 0.0509, 0.128, 0.261, 0.368, 0.491, 0.595, 0.623, 0.657, 1.0, 0.73, 0.115, 0.0109, 0.00218, 0.000434, 8.67e-5] },
+                    "curve": { "toe": -2.65, "shoulder": 2.04, "contrast": 0.649, "toe_width": 0.185, "shoulder_width": 0.0517 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "inhibition": [0.14, 0.12, 0.05, 0.0],
+                    "depth": 21.0,
+                    "scatter": 4.93,
+                    "completion": 0.286,
+                    "reciprocity": 0.12
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 26, "values": [0.0164, 0.0522, 0.103, 0.0997, 0.0828, 0.0712, 0.0629, 0.0612, 0.0643, 0.0731, 0.129, 0.231, 0.32, 0.388, 0.48, 0.608, 0.835, 1.0, 0.851, 0.648, 0.425, 0.0962, 0.0122, 0.00242, 0.000484, 9.65e-5] },
+                    "curve": { "toe": -2.71, "shoulder": 2.39, "contrast": 0.44, "toe_width": 0.121, "shoulder_width": 0.86 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "inhibition": [0.12, 0.14, 0.09, 0.0],
+                    "depth": 14.0,
+                    "scatter": 3.12,
+                    "completion": 0.286,
+                    "reciprocity": 0.12
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 18, "values": [0.142, 0.407, 0.949, 1.0, 0.9, 0.916, 0.894, 0.814, 0.861, 0.954, 0.49, 0.109, 0.0368, 0.0143, 0.0042, 0.000837, 0.000167, 3.33e-5] },
+                    "curve": { "toe": -2.86, "shoulder": 2.45, "contrast": 0.628, "toe_width": 0.13, "shoulder_width": 0.0316 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "inhibition": [0.05, 0.09, 0.14, 0.0],
+                    "depth": 7.0,
+                    "scatter": 2.68,
+                    "completion": 0.286,
+                    "reciprocity": 0.12
+                }
+            ],
+            "dyes": ["negative_cyan", "negative_magenta", "negative_yellow"],
+            "support": {
+                "density": {
+                    "shortest": 0.38,
+                    "interval": 0.01,
+                    "count": 41,
+                    "values": [0.72, 0.705, 0.69, 0.68, 0.75, 0.785, 0.82, 0.813, 0.8, 0.78, 0.76, 0.74, 0.76, 0.79, 0.74, 0.66, 0.627, 0.6, 0.58, 0.52, 0.43, 0.32, 0.24, 0.207, 0.197, 0.194, 0.19, 0.195, 0.2, 0.205, 0.21, 0.215, 0.22, 0.217, 0.215, 0.212, 0.21, 0.208, 0.205, 0.203, 0.2]
+                }
+            },
+            "grain": "portra_400",
+            "halation": "still_negative",
+            "inhibitor_reach": 11.0,
+            "development": "c41",
+            "middle_exposure": -1.44,
+            "balance": 5500.0,
+            "image": "exposed",
+            "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "estimated", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "ektar_100": {
+            "source": "Kodak E-4046, charts traced. Crystals estimated from 250D. The blue layer holds the others back half as much as in the motion picture films, whose value drew its blue too strong",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.49, "interval": 0.01, "count": 25, "values": [0.0, 2.08e-5, 6.57e-5, 0.000208, 0.000657, 0.00208, 0.00657, 0.0188, 0.0211, 0.0884, 0.299, 0.447, 0.527, 0.552, 0.63, 0.81, 1.0, 0.804, 0.247, 0.0993, 0.0421, 0.00828, 0.00165, 0.00033, 6.58e-5] },
+                    "curve": { "toe": -2.03, "shoulder": 1.42, "contrast": 0.729, "toe_width": 0.2, "shoulder_width": 0.772 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "inhibition": [0.14, 0.12, 0.05, 0.0],
+                    "depth": 21.0,
+                    "scatter": 4.93,
+                    "completion": 0.286,
+                    "reciprocity": 0.12
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 26, "values": [0.0185, 0.0584, 0.14, 0.137, 0.113, 0.0909, 0.068, 0.0632, 0.063, 0.063, 0.11, 0.261, 0.375, 0.447, 0.57, 0.775, 0.966, 1.0, 0.921, 0.713, 0.393, 0.0339, 0.00677, 0.00135, 0.000269, 5.37e-5] },
+                    "curve": { "toe": -2.07, "shoulder": 1.63, "contrast": 0.482, "toe_width": 0.14, "shoulder_width": 0.874 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "inhibition": [0.12, 0.14, 0.09, 0.0],
+                    "depth": 14.0,
+                    "scatter": 3.6,
+                    "completion": 0.286,
+                    "reciprocity": 0.12
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 16, "values": [0.0925, 0.265, 0.675, 0.784, 0.722, 0.778, 0.86, 0.739, 0.824, 1.0, 0.406, 0.0395, 0.0072, 0.00144, 0.000287, 5.72e-5] },
+                    "curve": { "toe": -2.24, "shoulder": 2.74, "contrast": 0.673, "toe_width": 0.158, "shoulder_width": 0.974 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "inhibition": [0.025, 0.045, 0.14, 0.0],
+                    "depth": 7.0,
+                    "scatter": 3.12,
+                    "completion": 0.286,
+                    "reciprocity": 0.12
+                }
+            ],
+            "dyes": ["negative_cyan", "negative_magenta", "negative_yellow"],
+            "support": {
+                "density": {
+                    "shortest": 0.38,
+                    "interval": 0.01,
+                    "count": 41,
+                    "values": [0.76, 0.75, 0.74, 0.732, 0.795, 0.843, 0.87, 0.845, 0.82, 0.78, 0.74, 0.712, 0.693, 0.71, 0.68, 0.63, 0.615, 0.6, 0.595, 0.59, 0.53, 0.4, 0.28, 0.23, 0.211, 0.2, 0.208, 0.217, 0.225, 0.237, 0.249, 0.254, 0.253, 0.251, 0.249, 0.248, 0.246, 0.245, 0.243, 0.242, 0.24]
+                }
+            },
+            "grain": "ektar_100",
+            "halation": "still_negative",
+            "inhibitor_reach": 11.0,
+            "development": "c41",
+            "middle_exposure": -0.84,
+            "balance": 5500.0,
+            "image": "exposed",
+            "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "estimated", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "ektachrome_100d": {
+            "title": "Ektachrome 100D",
+            "source": "Kodak H-1-5294, charts traced, grain fitted to its rms curves through 48 um. Inhibition, depths, halation and clouds assumed",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.51, "interval": 0.01, "count": 21, "values": [0.0, 5.74e-5, 0.000181, 0.000574, 0.00181, 0.00418, 0.00627, 0.0266, 0.121, 0.2, 0.289, 0.404, 0.556, 0.811, 1.0, 0.278, 0.0388, 0.00793, 0.00195, 0.00039, 7.78e-5] },
+                    "curve": { "toe": -2.18, "shoulder": -0.445, "contrast": 1.78, "toe_width": 0.169, "shoulder_width": 0.268 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "inhibition": [0.04, 0.05, 0.02, 0.0],
+                    "depth": 20.0,
+                    "scatter": 6.69,
+                    "completion": 1.66,
+                    "reciprocity": 0.05
+                },
+                {
+                    "sensitivity": { "shortest": 0.41, "interval": 0.01, "count": 24, "values": [0.0, 4e-5, 0.000127, 0.0004, 0.00127, 0.004, 0.0127, 0.0379, 0.114, 0.229, 0.33, 0.461, 0.645, 0.9, 1.0, 0.999, 0.993, 0.516, 0.0817, 0.018, 0.00338, 0.000675, 0.000135, 2.69e-5] },
+                    "curve": { "toe": -2.15, "shoulder": -0.823, "contrast": 2.54, "toe_width": 0.168, "shoulder_width": 0.304 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "inhibition": [0.05, 0.04, 0.035, 0.0],
+                    "depth": 12.0,
+                    "scatter": 4.16,
+                    "completion": 1.66,
+                    "reciprocity": 0.05
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 18, "values": [0.021, 0.0664, 0.225, 0.554, 0.842, 1.0, 0.685, 0.698, 0.713, 0.458, 0.104, 0.0424, 0.0244, 0.0133, 0.00612, 0.00122, 0.000244, 4.86e-5] },
+                    "curve": { "toe": -2.32, "shoulder": -0.951, "contrast": 2.54, "toe_width": 0.158, "shoulder_width": 0.331 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "inhibition": [0.02, 0.035, 0.04, 0.0],
+                    "depth": 6.0,
+                    "scatter": 3.41,
+                    "completion": 1.66,
+                    "reciprocity": 0.05
+                }
+            ],
+            "dyes": ["ektachrome_cyan", "ektachrome_magenta", "ektachrome_yellow"],
+            "support": {
+                "density": {
+                    "shortest": 0.38,
+                    "interval": 0.01,
+                    "count": 41,
+                    "values": [0.25, 0.225, 0.2, 0.194, 0.188, 0.182, 0.176, 0.17, 0.169, 0.168, 0.167, 0.166, 0.165, 0.164, 0.163, 0.162, 0.161, 0.16, 0.161, 0.162, 0.163, 0.164, 0.165, 0.166, 0.167, 0.168, 0.169, 0.17, 0.169, 0.168, 0.168, 0.167, 0.166, 0.165, 0.165, 0.164, 0.163, 0.162, 0.162, 0.161, 0.16]
+                }
+            },
+            "grain": "ektachrome_100d",
+            "halation": "ektachrome_100d",
+            "inhibitor_reach": 9.0,
+            "development": "e6",
+            "middle_exposure": -0.99,
+            "balance": 5500.0,
+            "image": "unexposed",
+            "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "fitted", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "kodachrome_64": {
+            "source": "Kodak E-88, charts read by eye to 0.03 of density. Crystals follow Ektachrome, scaled to its visual rms of 10, scatter from its modulation transfer. Inhibition, depths and halation assumed",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.47, "interval": 0.01, "count": 25, "values": [0.0, 0.0017, 0.00182, 0.002, 0.00281, 0.00427, 0.00543, 0.00657, 0.00794, 0.0136, 0.0267, 0.0558, 0.12, 0.2, 0.262, 0.368, 0.575, 0.87, 1.0, 0.51, 0.116, 0.0232, 0.00689, 0.00205, 0.00024] },
+                    "curve": { "toe": -1.93, "shoulder": -0.342, "contrast": 1.91, "toe_width": 0.134, "shoulder_width": 0.237 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "inhibition": [0.05, 0.02, 0.01, 0.0],
+                    "depth": 14.0,
+                    "scatter": 5.25,
+                    "completion": 1.66,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.42, "interval": 0.01, "count": 21, "values": [0.0, 0.00651, 0.011, 0.0151, 0.0196, 0.0257, 0.055, 0.0859, 0.129, 0.215, 0.343, 0.513, 0.752, 0.973, 0.882, 0.571, 0.225, 0.0414, 0.00617, 0.00165, 0.000195] },
+                    "curve": { "toe": -1.93, "shoulder": -0.467, "contrast": 2.04, "toe_width": 0.162, "shoulder_width": 0.267 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "inhibition": [0.02, 0.05, 0.02, 0.0],
+                    "depth": 9.0,
+                    "scatter": 4.6,
+                    "completion": 1.66,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 17, "values": [0.0102, 0.0446, 0.162, 0.363, 0.904, 0.938, 0.763, 0.589, 0.466, 0.346, 0.229, 0.13, 0.0588, 0.0204, 0.00646, 0.00175, 0.000271] },
+                    "curve": { "toe": -2.02, "shoulder": -0.568, "contrast": 1.89, "toe_width": 0.179, "shoulder_width": 0.304 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "inhibition": [0.01, 0.02, 0.05, 0.0],
+                    "depth": 5.0,
+                    "scatter": 4.0,
+                    "completion": 1.66,
+                    "reciprocity": 0.1
+                }
+            ],
+            "dyes": ["kodachrome_cyan", "kodachrome_magenta", "kodachrome_yellow"],
+            "support": { "density": { "shortest": 0.3, "interval": 0.6, "count": 2, "values": [0.17, 0.17] } },
+            "grain": "kodachrome_64",
+            "halation": "kodachrome_64",
+            "inhibitor_reach": 7.0,
+            "development": "k14",
+            "middle_exposure": -0.81,
+            "balance": 5500.0,
+            "image": "unexposed",
+            "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "estimated", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "color_infrared": {
+            "source": "Kodak TI-2562 for Aerochrome III 1443, charts read by eye to 0.05 of density. Its first layer records infrared. Every layer sees blue, so it is exposed through a yellow filter. Crystals follow Ektachrome, scaled to its visual rms of 23. Depths, scatter and halation assumed",
+            "layers": [
+                {
+                    "sensitivity": {
+                        "shortest": 0.38,
+                        "interval": 0.01,
+                        "count": 54,
+                        "values": [
+                            0.417, 0.547, 0.692, 0.816, 0.912, 0.972, 1.0, 0.946, 0.832, 0.615, 0.417, 0.305, 0.227, 0.168, 0.171, 0.253, 0.208, 0.14, 0.112, 0.117, 0.131, 0.148, 0.176, 0.209, 0.228, 0.244, 0.263, 0.287, 0.316, 0.347, 0.384, 0.429, 0.472, 0.501, 0.518, 0.525, 0.507, 0.471, 0.437, 0.407, 0.38, 0.363,
+                            0.356, 0.351, 0.346, 0.339, 0.319, 0.286, 0.251, 0.214, 0.166, 0.0872, 0.0234, 0.00123
+                        ]
+                    },
+                    "curve": { "toe": -0.805, "shoulder": -0.548, "contrast": 13.5, "toe_width": 0.13, "shoulder_width": 0.216 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "depth": 20.0,
+                    "scatter": 9.0,
+                    "completion": 1.66,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": {
+                        "shortest": 0.38,
+                        "interval": 0.01,
+                        "count": 34,
+                        "values": [0.589, 0.651, 0.692, 0.664, 0.599, 0.525, 0.43, 0.323, 0.234, 0.16, 0.105, 0.0666, 0.0434, 0.0328, 0.026, 0.0224, 0.0224, 0.026, 0.0328, 0.0434, 0.0666, 0.105, 0.158, 0.234, 0.333, 0.468, 0.72, 0.988, 0.708, 0.236, 0.0372, 0.0103, 0.00203, 0.000144]
+                    },
+                    "curve": { "toe": -1.45, "shoulder": -0.459, "contrast": 3.69, "toe_width": 0.24, "shoulder_width": 0.22 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "depth": 12.0,
+                    "scatter": 7.0,
+                    "completion": 1.66,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 26, "values": [0.38, 0.496, 0.631, 0.785, 0.891, 0.906, 0.912, 0.862, 0.762, 0.676, 0.602, 0.562, 0.603, 0.697, 0.794, 0.878, 0.962, 1.0, 0.975, 0.912, 0.603, 0.214, 0.038, 0.00862, 0.000911, 6.03e-5] },
+                    "curve": { "toe": -1.02, "shoulder": -0.817, "contrast": 13.5, "toe_width": 0.119, "shoulder_width": 0.156 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "depth": 6.0,
+                    "scatter": 6.0,
+                    "completion": 1.66,
+                    "reciprocity": 0.1
+                }
+            ],
+            "dyes": ["aerochrome_cyan", "aerochrome_magenta", "aerochrome_yellow"],
+            "support": { "density": { "shortest": 0.3, "interval": 0.6, "count": 2, "values": [0.15, 0.15] } },
+            "grain": "color_infrared",
+            "halation": "color_infrared",
+            "inhibitor_reach": 9.0,
+            "development": "e6",
+            "middle_exposure": -0.6,
+            "balance": 5500.0,
+            "image": "unexposed",
+            "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "estimated", "inhibition": "chosen", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "tri_x_400": {
+            "title": "Tri-X 400",
+            "source": "Kodak F-4017, charts traced, grain fitted to its rms of 17, reciprocity fitted to its exposure table. Depth, halation and clouds assumed",
+            "layers": [
+                {
+                    "sensitivity": {
+                        "shortest": 0.38,
+                        "interval": 0.01,
+                        "count": 32,
+                        "values": [1.0, 0.991, 0.971, 0.947, 0.914, 0.865, 0.804, 0.735, 0.65, 0.548, 0.451, 0.375, 0.333, 0.331, 0.359, 0.401, 0.446, 0.489, 0.524, 0.55, 0.545, 0.497, 0.459, 0.477, 0.504, 0.426, 0.185, 0.0274, 0.00496, 0.00141, 0.000282, 5.62e-5]
+                    },
+                    "curve": { "toe": -2.71, "shoulder": 0.49, "contrast": 0.602, "toe_width": 0.23, "shoulder_width": 0.25 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "depth": 8.0,
+                    "scatter": 3.6,
+                    "completion": 0.551,
+                    "reciprocity": 0.37
+                }
+            ],
+            "dyes": ["even"],
+            "support": { "density": { "shortest": 0.3, "interval": 0.6, "count": 2, "values": [0.32, 0.32] } },
+            "grain": "tri_x_400",
+            "halation": "tri_x_400",
+            "inhibitor_reach": 8.0,
+            "development": "d76",
+            "middle_exposure": -1.6,
+            "balance": 5500.0,
+            "image": "exposed",
+            "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "fitted", "inhibition": "chosen", "optics": "estimated", "development": "fitted", "reciprocity": "fitted" }
+        },
+        "vision_2383": {
+            "source": "Kodak H-1-2383, charts traced, grain fitted to its rms curves through 48 um. Depths, halation and clouds assumed",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.52, "interval": 0.01, "count": 26, "values": [0.0, 2.8e-5, 8.86e-5, 0.00028, 0.000886, 0.0028, 0.00886, 0.0422, 0.0558, 0.0769, 0.12, 0.171, 0.204, 0.218, 0.275, 0.457, 0.74, 1.0, 0.906, 0.488, 0.168, 0.0139, 0.00278, 0.000554, 0.000111, 2.21e-5] },
+                    "curve": { "toe": 1.09, "shoulder": 1.44, "contrast": 12.0, "toe_width": 0.185, "shoulder_width": 0.204 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "depth": 8.0,
+                    "scatter": 1.97,
+                    "completion": 1.08,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 24, "values": [0.0, 2.67e-5, 8.46e-5, 0.000267, 0.000846, 0.00267, 0.00846, 0.0267, 0.0377, 0.0531, 0.0737, 0.112, 0.158, 0.174, 0.184, 0.218, 0.381, 1.0, 0.283, 0.0867, 0.0266, 0.00119, 0.000238, 4.74e-5] },
+                    "curve": { "toe": 0.705, "shoulder": 1.26, "contrast": 7.48, "toe_width": 0.211, "shoulder_width": 0.199 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "depth": 4.0,
+                    "scatter": 1.25,
+                    "completion": 1.08,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 15, "values": [0.185, 0.134, 0.11, 0.123, 0.175, 0.278, 0.361, 0.552, 0.907, 1.0, 0.27, 0.0276, 0.00309, 0.000259, 5.11e-5] },
+                    "curve": { "toe": 0.379, "shoulder": 0.898, "contrast": 8.04, "toe_width": 0.23, "shoulder_width": 0.0714 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "depth": 12.0,
+                    "scatter": 3.12,
+                    "completion": 1.08,
+                    "reciprocity": 0.1
+                }
+            ],
+            "dyes": ["print_cyan", "print_magenta", "print_yellow"],
+            "support": {
+                "density": {
+                    "shortest": 0.38,
+                    "interval": 0.01,
+                    "count": 41,
+                    "values": [0.25, 0.185, 0.12, 0.105, 0.09, 0.085, 0.08, 0.075, 0.07, 0.065, 0.06, 0.055, 0.05, 0.049, 0.048, 0.047, 0.046, 0.045, 0.044, 0.043, 0.042, 0.041, 0.04, 0.0395, 0.039, 0.0385, 0.038, 0.0375, 0.037, 0.0365, 0.036, 0.0355, 0.035, 0.034, 0.033, 0.032, 0.031, 0.03, 0.03, 0.03, 0.03]
+                }
+            },
+            "grain": "vision_2383",
+            "halation": "vision_2383",
+            "inhibitor_reach": 6.0,
+            "development": "ecp2",
+            "middle_image": 1.0,
+            "balance": 3200.0,
+            "image": "exposed",
+            "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "fitted", "inhibition": "chosen", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "three_strip": {
+            "title": "Three-strip negative",
+            "source": "Assumed after descriptions of the beam splitter camera. The red record lies behind the blue one, so it is the softest",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.53, "interval": 0.01, "count": 24, "values": [0.0, 0.00012, 0.000884, 0.00509, 0.0228, 0.0796, 0.216, 0.458, 0.755, 0.969, 0.986, 0.882, 0.707, 0.506, 0.325, 0.186, 0.0956, 0.0439, 0.0181, 0.00665, 0.00219, 0.000644, 0.00017, 4.01e-5] },
+                    "curve": { "toe": -1.25, "shoulder": 1.85, "contrast": 0.65, "toe_width": 0.25, "shoulder_width": 0.3 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "depth": 8.0,
+                    "scatter": 13.0,
+                    "completion": 0.551,
+                    "reciprocity": 0.3
+                },
+                {
+                    "sensitivity": { "shortest": 0.42, "interval": 0.01, "count": 23, "values": [0.0, 6.25e-5, 0.000335, 0.00153, 0.00598, 0.0198, 0.0561, 0.135, 0.278, 0.487, 0.726, 0.923, 1.0, 0.902, 0.662, 0.395, 0.191, 0.0756, 0.0243, 0.00633, 0.00134, 0.000232, 3.26e-5] },
+                    "curve": { "toe": -1.25, "shoulder": 1.85, "contrast": 0.65, "toe_width": 0.25, "shoulder_width": 0.3 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "depth": 8.0,
+                    "scatter": 5.0,
+                    "completion": 0.551,
+                    "reciprocity": 0.3
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 19, "values": [0.0657, 0.135, 0.249, 0.411, 0.607, 0.801, 0.946, 1.0, 0.923, 0.726, 0.487, 0.278, 0.135, 0.0561, 0.0198, 0.00598, 0.00153, 0.000335, 6.25e-5] },
+                    "curve": { "toe": -1.25, "shoulder": 1.85, "contrast": 0.65, "toe_width": 0.25, "shoulder_width": 0.3 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "depth": 8.0,
+                    "scatter": 6.0,
+                    "completion": 0.551,
+                    "reciprocity": 0.3
+                }
+            ],
+            "dyes": ["even", "even", "even"],
+            "support": { "density": { "shortest": 0.3, "interval": 0.6, "count": 2, "values": [0.12, 0.12] } },
+            "grain": "three_strip",
+            "halation": "three_strip",
+            "inhibitor_reach": 8.0,
+            "development": "d76",
+            "middle_exposure": 0.0,
+            "balance": 5500.0,
+            "image": "exposed",
+            "separate": 1,
+            "evidence": { "sensitivity": "estimated", "dyes": "chosen", "curve": "estimated", "grain": "estimated", "inhibition": "chosen", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "dye_transfer": {
+            "title": "Dye transfer print",
+            "source": "Assumed. Each matrix carries one record and its dye spreads in the gelatin of the blank, so the print adds no grain",
+            "layers": [
+                { "sensitivity": "even", "curve": { "toe": 0.0, "shoulder": 1.25, "contrast": 2.7, "toe_width": 0.12, "shoulder_width": 0.15 }, "dyes": [1.0, 0.0, 0.0], "depth": 8.0, "scatter": 12.0 },
+                { "sensitivity": "even", "curve": { "toe": 0.0, "shoulder": 1.25, "contrast": 2.7, "toe_width": 0.12, "shoulder_width": 0.15 }, "dyes": [0.0, 1.0, 0.0], "depth": 6.0, "scatter": 12.0 },
+                { "sensitivity": "even", "curve": { "toe": 0.0, "shoulder": 1.25, "contrast": 2.7, "toe_width": 0.12, "shoulder_width": 0.15 }, "dyes": [0.0, 0.0, 1.0], "depth": 4.0, "scatter": 12.0 }
+            ],
+            "dyes": ["transfer_cyan", "transfer_magenta", "transfer_yellow"],
+            "support": { "density": { "shortest": 0.3, "interval": 0.6, "count": 2, "values": [0.05, 0.05] } },
+            "grain": "dye_transfer",
+            "halation": "dye_transfer",
+            "inhibitor_reach": 0.0,
+            "development": "tray",
+            "middle_image": 1.0,
+            "balance": 3200.0,
+            "image": "exposed",
+            "evidence": { "sensitivity": "chosen", "dyes": "estimated", "curve": "estimated", "grain": "chosen", "inhibition": "chosen", "optics": "estimated", "development": "chosen", "reciprocity": "chosen" }
+        },
+        "instant": {
+            "title": "Instant print",
+            "source": "Assumed. Dyes that no exposed silver holds travel to the surface, over a white pigment that stands in for paper",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.5, "interval": 0.01, "count": 27, "values": [0.0, 4.01e-5, 0.00017, 0.000644, 0.00219, 0.00665, 0.0181, 0.0439, 0.0956, 0.186, 0.325, 0.506, 0.707, 0.882, 0.986, 0.98, 0.835, 0.607, 0.375, 0.198, 0.0889, 0.034, 0.0111, 0.00309, 0.000732, 0.000148, 2.54e-5] },
+                    "curve": { "toe": -2.55, "shoulder": -1.15, "contrast": 0.72, "toe_width": 0.2, "shoulder_width": 0.28 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "inhibition": [0.03, 0.03, 0.03, 0.0],
+                    "depth": 30.0,
+                    "scatter": 18.0,
+                    "completion": 1.2,
+                    "reciprocity": 0.25
+                },
+                {
+                    "sensitivity": { "shortest": 0.41, "interval": 0.01, "count": 25, "values": [0.0, 8.36e-5, 0.000335, 0.0012, 0.00387, 0.0111, 0.0286, 0.0657, 0.135, 0.249, 0.411, 0.607, 0.801, 0.946, 1.0, 0.902, 0.662, 0.395, 0.191, 0.0756, 0.0243, 0.00633, 0.00134, 0.000232, 3.26e-5] },
+                    "curve": { "toe": -2.55, "shoulder": -1.15, "contrast": 0.72, "toe_width": 0.2, "shoulder_width": 0.28 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "inhibition": [0.03, 0.03, 0.03, 0.0],
+                    "depth": 20.0,
+                    "scatter": 16.0,
+                    "completion": 1.2,
+                    "reciprocity": 0.25
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 21, "values": [0.178, 0.291, 0.438, 0.607, 0.775, 0.912, 0.99, 0.986, 0.882, 0.707, 0.506, 0.325, 0.186, 0.0956, 0.0439, 0.0181, 0.00665, 0.00219, 0.000644, 0.00017, 4.01e-5] },
+                    "curve": { "toe": -2.55, "shoulder": -1.15, "contrast": 0.72, "toe_width": 0.2, "shoulder_width": 0.28 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "inhibition": [0.03, 0.03, 0.03, 0.0],
+                    "depth": 10.0,
+                    "scatter": 14.0,
+                    "completion": 1.2,
+                    "reciprocity": 0.25
+                }
+            ],
+            "dyes": ["instant_cyan", "instant_magenta", "instant_yellow"],
+            "support": {
+                "reflectance": 0.78,
+                "density": {
+                    "shortest": 0.38,
+                    "interval": 0.01,
+                    "count": 41,
+                    "values": [0.09, 0.08, 0.07, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 0.05]
+                }
+            },
+            "grain": "instant",
+            "halation": "instant",
+            "inhibitor_reach": 12.0,
+            "development": { "seconds": 180.0, "temperature": 294.15, "activation": 6000.0, "still": 1.0, "push_step": 0.3, "speed_gain": 0.1 },
+            "middle_exposure": -1.78,
+            "balance": 5500.0,
+            "image": "unexposed",
+            "evidence": { "sensitivity": "estimated", "dyes": "estimated", "curve": "estimated", "grain": "estimated", "inhibition": "estimated", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "color_paper": {
+            "source": "Kodak E-4070 for Endura Premier, charts read by eye. Reflection density turned into dye by the light that crosses the image twice. Crystals, scatter and depths assumed",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.52, "interval": 0.01, "count": 24, "values": [0.0, 0.024, 0.025, 0.0263, 0.0294, 0.0343, 0.0417, 0.0505, 0.0631, 0.0864, 0.135, 0.219, 0.251, 0.258, 0.299, 0.477, 0.776, 0.981, 0.871, 0.424, 0.158, 0.0547, 0.0209, 0.00307] },
+                    "curve": { "toe": -1.28, "shoulder": -1.18, "contrast": 11.3, "toe_width": 0.127, "shoulder_width": 0.141 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "depth": 5.0,
+                    "scatter": 10.0,
+                    "completion": 1.08,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.41, "interval": 0.01, "count": 20, "values": [0.0, 0.00891, 0.0118, 0.0158, 0.0221, 0.0316, 0.0465, 0.0708, 0.128, 0.186, 0.186, 0.186, 0.265, 0.529, 1.0, 0.123, 0.00891, 0.00265, 0.000579, 7.08e-5] },
+                    "curve": { "toe": -1.28, "shoulder": -1.18, "contrast": 8.92, "toe_width": 0.11, "shoulder_width": 0.114 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "depth": 9.0,
+                    "scatter": 10.0,
+                    "completion": 1.08,
+                    "reciprocity": 0.1
+                },
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 15, "values": [0.0257, 0.0592, 0.0977, 0.0867, 0.0981, 0.145, 0.194, 0.282, 0.513, 0.94, 0.457, 0.0575, 0.00457, 0.000646, 4.05e-5] },
+                    "curve": { "toe": -1.3, "shoulder": -1.17, "contrast": 6.35, "toe_width": 0.107, "shoulder_width": 0.106 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "depth": 13.0,
+                    "scatter": 10.0,
+                    "completion": 1.08,
+                    "reciprocity": 0.1
+                }
+            ],
+            "dyes": ["paper_cyan", "paper_magenta", "paper_yellow"],
+            "support": { "reflectance": 0.89, "density": "clear" },
+            "grain": "color_paper",
+            "halation": "color_paper",
+            "inhibitor_reach": 4.0,
+            "development": "ra4",
+            "middle_image": 0.35,
+            "balance": 3000.0,
+            "image": "exposed",
+            "evidence": { "sensitivity": "measured", "dyes": "measured", "curve": "fitted", "grain": "estimated", "inhibition": "chosen", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "silver_paper": {
+            "source": "Assumed, a bromide paper of grade 2 whose range of exposure is 1.1",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.38, "interval": 0.01, "count": 26, "values": [0.726, 0.835, 0.923, 0.98, 1.0, 0.978, 0.912, 0.815, 0.707, 0.607, 0.536, 0.504, 0.509, 0.536, 0.558, 0.55, 0.47, 0.319, 0.17, 0.0715, 0.0238, 0.00635, 0.00143, 0.000302, 7.14e-5, 2.05e-5] },
+                    "curve": { "toe": 0.0, "shoulder": 0.62, "contrast": 1.62, "toe_width": 0.12, "shoulder_width": 0.13 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "depth": 8.0,
+                    "scatter": 9.0,
+                    "completion": 1.0,
+                    "reciprocity": 0.3
+                }
+            ],
+            "dyes": ["even"],
+            "support": { "reflectance": 0.88, "density": "clear" },
+            "grain": "silver_paper",
+            "halation": "silver_paper",
+            "inhibitor_reach": 6.0,
+            "development": "tray",
+            "middle_image": 0.35,
+            "balance": 3000.0,
+            "image": "exposed",
+            "evidence": { "sensitivity": "estimated", "dyes": "chosen", "curve": "estimated", "grain": "estimated", "inhibition": "chosen", "optics": "estimated", "development": "estimated", "reciprocity": "estimated" }
+        },
+        "scanner": {
+            "title": "Inverting scanner",
+            "source": "Chosen. The layers are the channels of a sensor under three diodes and the image is the inverted file, so it adds no crystals, halo or spread",
+            "layers": [
+                {
+                    "sensitivity": { "shortest": 0.57, "interval": 0.01, "count": 12, "values": [0.0, 0.00017, 0.00387, 0.0439, 0.249, 0.707, 1.0, 0.707, 0.249, 0.0439, 0.00387, 0.00017] },
+                    "curve": { "toe": 0.0, "shoulder": 1.75, "contrast": 1.75, "toe_width": 0.3, "shoulder_width": 0.2 },
+                    "dyes": [1.0, 0.0, 0.0],
+                    "depth": 1.0
+                },
+                {
+                    "sensitivity": { "shortest": 0.46, "interval": 0.01, "count": 15, "values": [0.0, 2.09e-5, 0.000445, 0.00571, 0.0439, 0.203, 0.563, 0.938, 0.938, 0.563, 0.203, 0.0439, 0.00571, 0.000445, 2.09e-5] },
+                    "curve": { "toe": 0.0, "shoulder": 1.75, "contrast": 1.75, "toe_width": 0.3, "shoulder_width": 0.2 },
+                    "dyes": [0.0, 1.0, 0.0],
+                    "depth": 1.0
+                },
+                {
+                    "sensitivity": { "shortest": 0.39, "interval": 0.01, "count": 13, "values": [0.0, 2.74e-5, 0.000884, 0.0142, 0.114, 0.458, 0.917, 0.917, 0.458, 0.114, 0.0142, 0.000884, 2.74e-5] },
+                    "curve": { "toe": 0.0, "shoulder": 1.75, "contrast": 1.75, "toe_width": 0.3, "shoulder_width": 0.2 },
+                    "dyes": [0.0, 0.0, 1.0],
+                    "depth": 1.0
+                }
+            ],
+            "dyes": ["block_cyan", "block_magenta", "block_yellow"],
+            "support": { "density": "clear" },
+            "grain": "scanner",
+            "halation": "scanner",
+            "inhibitor_reach": 0.0,
+            "development": "tray",
+            "middle_image": 0.745,
+            "balance": 5500.0,
+            "image": "exposed",
+            "evidence": { "sensitivity": "chosen", "dyes": "chosen", "curve": "chosen", "grain": "chosen", "inhibition": "chosen", "optics": "chosen", "development": "chosen", "reciprocity": "chosen" }
+        }
+    }
+}

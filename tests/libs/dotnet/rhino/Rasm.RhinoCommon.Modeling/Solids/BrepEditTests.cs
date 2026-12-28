@@ -50,6 +50,17 @@ public sealed class BrepEditTests {
         Assert.Equal(40d, source.GetArea(), ModelGrid.Model.Absolute);
     }
 
+    [Fact]
+    public async Task AFacePushedByADistanceMovesAlongItsOwnOutwardNormal() {
+        using Brep box = new BoundingBox(0, 0, 0, 8, 6, 4).ToBrep();
+        Assert.NotNull(box);
+        await Assert.AllAsync(box.Faces, async face => {
+            using Brep single = face.DuplicateFace(duplicateMeshes: false);
+            using Brep pushed = await RhinoHost.RunAsync(new BrepEdit.PushPull(face.FaceIndex, 2d).Single(ModelGrid.Model, box));
+            Assert.Equal(192d + 2d * single.GetArea(), pushed.GetVolume(), pushed.GetArea() * ModelGrid.Model.Absolute);
+        });
+    }
+
     // --- [EDGES]
 
     [Fact]
@@ -86,7 +97,7 @@ public sealed class BrepEditTests {
                 toSeq(Enumerable.Repeat(absent, 1).Select(static edge => {
                     Assert.True(RhinoApp.IsOnMainThread);
                     return edge;
-                })), new EdgeReplacement.Along(guide)).Run(ModelGrid.Model, piece))
+                })), guide).Run(ModelGrid.Model, piece))
             from outcome in IO.liftVAsync(scope => new ValueTask<Fin<Shapes<Brep>>>(worker.WaitAsync(scope.Token)))
             select outcome));
         _ = Expect.FailedReason(result, RhinoReason.OutOfRange);

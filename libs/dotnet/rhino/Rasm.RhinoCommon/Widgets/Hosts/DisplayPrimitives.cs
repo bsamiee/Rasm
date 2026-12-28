@@ -2,13 +2,12 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Metal;
-using Rasm.Imaging.Pixels;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Hosting;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -60,7 +59,8 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
                 origin = motion.Origin.Map(programs.Lowered).IfNone(DisplayPrograms.At(frame.Origin)),
                 spans = programs.Lowered(motion.Spans),
                 flags = (follows ? rhino_motion_flags.follows_tangent : rhino_motion_flags.none)
-                    | (motion.GripFrame ? rhino_motion_flags.grip_frame : rhino_motion_flags.none),
+                    | (motion.GripFrame ? rhino_motion_flags.grip_frame : rhino_motion_flags.none)
+                    | (motion.TurnsAboutOrigin ? rhino_motion_flags.about_origin : rhino_motion_flags.none),
             };
         });
 
@@ -308,7 +308,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
             Primitive.Inset.Texture texture => frame with {
                 texture = (void*)(nint)texture.Surface.Handle,
                 sample = new Vector2d(texture.Sample.Vector.X, texture.Sample.Vector.Y),
-                flags = texture.Alpha == AlphaConvention.Associated ? rhino_inset_flags.associated_alpha : default,
+                flags = texture.Alpha is SKAlphaType.Premul ? rhino_inset_flags.associated_alpha : default,
             },
         };
     }

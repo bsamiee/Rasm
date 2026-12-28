@@ -13,12 +13,15 @@
     "benchmark",
     "boost-scope",
     "catch2",
+    "cavalier-contours",
     "eigen3",
     "embree",
+    "glaze",
     "magic-enum",
     "oidn",
     "sqlite-vec",
-    "unordered-dense"
+    "unordered-dense",
+    "utf8proc"
   ],
   "features": {
     "benchmark": {
@@ -53,6 +56,12 @@
       "description": "Test cases, generators, matchers, and benchmarks of the C++ suites",
       "dependencies": [
         "catch2"
+      ]
+    },
+    "cavalier-contours": {
+      "description": "Booleans, offsets and distances of closed polylines whose sides are lines and arcs",
+      "dependencies": [
+        "cavalier-contours"
       ]
     },
     "ctre": {
@@ -128,6 +137,12 @@
       "description": "Contiguous vector-backed open-addressing hash maps and sets with bulk extraction",
       "dependencies": [
         "unordered-dense"
+      ]
+    },
+    "utf8proc": {
+      "description": "Unicode decomposition, case folding and character categories of UTF-8 text",
+      "dependencies": [
+        "utf8proc"
       ]
     },
     "xxhash": {

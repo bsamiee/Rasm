@@ -16,13 +16,13 @@ public closed record FrameMask {
 
     internal rhino_frame_mask NativeRequest => this switch {
         WiresAlpha alpha => new() {
-            kind = rhino_frame_image_kind.wires_alpha, scale = alpha.Scale, mask = Native.Argb(alpha.Mask), background = Native.Argb(alpha.Background),
+            kind = rhino_frame_mask_kind.wires_alpha, scale = alpha.Scale, mask = Native.Argb(alpha.Mask), background = Native.Argb(alpha.Background),
         },
         ObjectsAlpha alpha => new() {
-            kind = rhino_frame_image_kind.objects_alpha, scale = 1, mask = Native.Argb(alpha.Mask), background = Native.Argb(alpha.Background),
+            kind = rhino_frame_mask_kind.objects_alpha, scale = 1, mask = Native.Argb(alpha.Mask), background = Native.Argb(alpha.Background),
         },
-        Wires wires => new() { kind = rhino_frame_image_kind.wires, scale = wires.Scale, background = Native.Argb(wires.Background) },
-        Specular specular => new() { kind = rhino_frame_image_kind.specular, scale = 1, ignores_transparency = specular.IgnoresTransparency },
+        Wires wires => new() { kind = rhino_frame_mask_kind.wires, scale = wires.Scale, background = Native.Argb(wires.Background) },
+        Specular specular => new() { kind = rhino_frame_mask_kind.specular, scale = 1, ignores_transparency = specular.IgnoresTransparency },
     };
 }
 
@@ -35,20 +35,14 @@ public closed record FrameImage {
         (Option<Guid> mode, rhino_frame_image request) = this switch {
             Depth depth => (None, new rhino_frame_image { kind = rhino_frame_image_kind.depth, inverts_depth = depth.Inverted }),
             Selection => (None, new rhino_frame_image { kind = rhino_frame_image_kind.selection }),
-            Masked mask => (mask.Mode, Requested(mask.Size, mask.Content)),
+            Masked masked => (masked.Mode, new rhino_frame_image {
+                kind = rhino_frame_image_kind.mask, mask = masked.Content.NativeRequest, width = masked.Size.Width, height = masked.Size.Height,
+            }),
         };
         return Native.Sent(mode, id => Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows => {
             rhino_frame_image image = request;
             image.mode = id;
             return HostNative.rhino_frame_image_read((void*)Interop.NativeNonConstPointer(pipeline), &image, *rows);
         }, pipeline)).Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, this))).Bind(static result => result);
-    }
-
-    private static rhino_frame_image Requested(Size size, FrameMask content) {
-        rhino_frame_mask mask = content.NativeRequest;
-        return new() {
-            kind = mask.kind, width = size.Width, height = size.Height, scale = mask.scale,
-            mask = mask.mask, background = mask.background, ignores_transparency = mask.ignores_transparency,
-        };
     }
 }

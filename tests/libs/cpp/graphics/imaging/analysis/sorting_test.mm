@@ -14,6 +14,11 @@
 #include <vector>
 
 #include "metal/image.hpp"
+#include "metal/operation.hpp"
+
+extern "C" {
+#include "graphics/imaging/analysis/sorting.h"
+}
 
 namespace imaging {
 
@@ -52,6 +57,27 @@ TEST_CASE("Row sorting orders each span by seam phase then key, holds gaps, and 
             CHECK_THAT(std::span{actual}.subspan(row * width, width), Catch::Matchers::RangeEquals(expected));
         });
     });
+}
+
+TEST_CASE("A table of any width is sorted row by row by one lane, and equal keys keep their order", "[gpu][analysis]") {
+    const auto width = GENERATE(1U, 7U, 4096U, 4097U, 6000U);
+    const auto channel = GENERATE(2, -2);
+    CAPTURE(width, channel);
+    constexpr std::uint32_t rows = 3U;
+    const auto entry = [](std::uint32_t x, std::uint32_t y) static {
+        return std::array{static_cast<float>(x), static_cast<float>((x * 7919U + y * 31U) % 503U) - 251.0F, static_cast<float>(y), 1.0F};
+    };
+    @autoreleasepool {
+        const test::metal::Operation_stage stage{width, rows};
+        const auto actual =
+            stage.picture(imaging_row_sort_plan, imaging_row_sort{.channel = channel}, imaging_row_sort_role_sorted, {{.role = imaging_row_sort_role_table, .object = stage.plane(entry)}});
+        std::ranges::for_each(std::views::indices(rows), [&](std::uint32_t y) {
+            CAPTURE(y);
+            auto expected = std::views::indices(width) | std::views::transform([&](std::uint32_t x) { return entry(x, y); }) | std::ranges::to<std::vector>();
+            std::ranges::stable_sort(expected, {}, [channel](const std::array<float, 4>& held) { return channel < 0 ? -held[1] : held[1]; });
+            CHECK_THAT(std::span{actual}.subspan(std::size_t{y} * width, width), Catch::Matchers::RangeEquals(expected));
+        });
+    }
 }
 
 }

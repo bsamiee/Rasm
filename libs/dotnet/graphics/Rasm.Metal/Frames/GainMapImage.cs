@@ -67,7 +67,7 @@ public static class ImageDestination {
 
     private static IO<Unit> Write(
         PixelFrame frame, UTType type, int quality, FileMetadata metadata, Stream stream, Func<CGImage, NSMutableDictionary, ColorEncoding, float, IO<NSData>> encode)
-        => (from _ in IO.lift(Fault.Unless(quality >= RasterCodec.Jpeg.Qualities.Low && quality <= RasterCodec.Jpeg.Qualities.High, ImagingReason.Range, quality))
+        => (from _ in IO.lift(Fault.Unless(quality >= JpegCodec.Qualities.Low && quality <= JpegCodec.Qualities.High, ImagingReason.Range, quality))
             from encoding in IO.lift(frame.Content.Encoding.ToFin(Fault.Of(ImagingReason.Unsupported, frame.Content)))
             from space in use(IO.lift(AppleColorSpaces.Opened(encoding)))
             from bytes in use(IO.lift(() => ColorPixels.Read(frame, ColorPixels.Copied)))
@@ -78,7 +78,7 @@ public static class ImageDestination {
                 ? use(IO.lift(() => Optional(bitmap.CopyWithCalculatedHdrStats()).ToFin(Fault.Of(ImagingReason.Refused, encoding))))
                 : IO.pure(bitmap)
             from properties in Properties(metadata)
-            from data in encode(image, properties, encoding, (float)(quality / RasterCodec.Jpeg.Qualities.High))
+            from data in encode(image, properties, encoding, (float)(quality / JpegCodec.Qualities.High))
             from encoded in use(data.AsStream)
             from written in IO.liftAsync(environment => encoded.CopyToAsync(stream, environment.Token).ToUnit())
             select written)

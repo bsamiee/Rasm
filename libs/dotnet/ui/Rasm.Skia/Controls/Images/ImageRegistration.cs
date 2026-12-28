@@ -1,9 +1,9 @@
 using System.Numerics;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
@@ -21,8 +21,8 @@ public sealed record ImageRegistration {
     internal static SKRect Unit { get; } = SKRect.Create(1f, 1f);
     internal static Entrance Cut { get; } = new Entrance.Cut();
     internal static ViewStyle Viewport { get; } = ViewStyle.Unpainted with {
-        Clip = Clipping.Content,
-        Lengths = [(LengthProperty.Radius, new Metric.Points(0f))],
+        Clips = true,
+        Lengths = [(LengthProperty.Radius, new StyleLength(0f))],
     };
 
     internal static ElementStyle Clipped { get; } = ElementStyle.Styled(new StyleRole(), Viewport);
@@ -231,17 +231,17 @@ public static class ImageBacking {
 
     public static ElementStyle Well { get; } = new(StyleRole.Well);
 
-    public static ElementStyle Filled(params Seq<Paint> fills) => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with { Clip = None, Fills = fills });
+    public static ElementStyle Filled(params Seq<Paint> fills) => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with { Clips = None, Fills = fills });
 
-    public static ElementStyle Checkerboard(Option<Metric> cell = default, Option<ColorValue> light = default, Option<ColorValue> dark = default)
+    public static ElementStyle Checkerboard(Option<StyleLength> cell = default, Option<ColorValue> light = default, Option<ColorValue> dark = default)
         => ElementStyle.Styled(s_surface, ImageRegistration.Viewport with {
-            Clip = None,
+            Clips = None,
             Fills = s_checker,
             Text = light.IfNone(s_light),
-            Lengths = ImageRegistration.Viewport.Lengths.Add(LengthProperty.Spacing, cell.IfNone(static () => new Metric.Points(8f))),
+            Lengths = ImageRegistration.Viewport.Lengths.Add(LengthProperty.Spacing, cell.IfNone(static () => new StyleLength(8f))),
         }) with {
             Series = new DataSeries(0u) {
-                Color = dark.IfNone(() => new ColorValue.Mixed(light.IfNone(s_light), new ColorValue.Ink(Ink.Strong), new Fraction(0.14f))),
+                Color = dark.IfNone(() => new ColorValue.Mixed(light.IfNone(s_light), new ColorValue.Ink(Ink.Strong), Fraction.Create(0.14f))),
             },
         };
 

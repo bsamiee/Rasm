@@ -14,14 +14,14 @@
 #include <utility>
 
 #include "documents.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/text.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/buffers.h"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/text.hpp"
 
 namespace rhino::document {
 
@@ -80,6 +80,7 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
                     .autosave = autosave,
                     .selected = selected,
                     .batch = options.UseBatchMode(),
+                    .canceled = options.WriteFailedReason() == CRhinoFileWriteOptions::kUserCanceled,
                     .reserved = {}
                 };
             },

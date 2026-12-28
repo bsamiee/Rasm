@@ -1,0 +1,258 @@
+internal import Concurrency
+internal import Effects
+internal import IdentifiedCollections
+@unsafe @preconcurrency internal import Metal
+internal import Rendering
+internal import ShadingLayout
+internal import TestSupport
+internal import Testing
+internal import simd
+
+@testable internal import Viewport
+
+// --- [FIXTURES] ------------------------------------------------------------------------
+
+private struct Stage {
+    static let height = 8.0
+    static let pixels = 64
+
+    let device: any MTLDevice
+
+    init() throws { device = try GPU.current.device }
+
+    func boxes(_ lows: [SIMD3<Float>], size: SIMD3<Float> = .one, sides: Range<Int> = 0..<6, slots: [UInt32] = [], parts: [UInt32] = []) async throws -> SurfaceMesh {
+        let faces: [[UInt32]] = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]
+        let positions = lows.flatMap { low in (0..<8).map { corner in low + size * SIMD3(Float(corner & 1), Float(corner >> 1 & 1), Float(corner >> 2 & 1)) } }
+        let triangles = lows.indices.flatMap { box in faces[sides].flatMap { face in [0, 1, 2, 0, 2, 3].map { corner in UInt32(8 * box) + face[corner] } } }
+        func spread(_ column: [UInt32]) -> [UInt32] { column.flatMap { value in repeatElement(value, count: 2 * sides.count) } }
+        return try await SurfaceMesh(positions: .single(positions), triangles: triangles, slots: spread(slots), parts: spread(parts), on: device)
+    }
+
+    func pose(around center: SIMD3<Double> = .zero) throws -> CameraPose {
+        try #require(CameraPose(eye: center + SIMD3(0, 0, 10), target: center, up: SIMD3(0, 1, 0), lens: .parallel(height: Self.height)))
+    }
+
+    func hits(_ objects: [ModelObject], at x: Double, _ y: Double = 0.5, around center: SIMD3<Double> = .zero, through style: ModelStyle = ModelStyle()) async throws -> [ModelHit] {
+        try await ModelScene(IdentifiedArray(uniqueElements: objects)).hits(
+            at: SIMD2(0.5 + x / Self.height, 0.5 - y / Self.height), from: pose(around: center), width: Self.pixels, height: Self.pixels, through: style)
+    }
+
+    func pictures(of scenes: [ModelScene], as style: ModelStyle, across sizes: [Int] = [Self.pixels]) async throws -> [any MTLTexture] {
+        let (session, ring, pose) = (ComputeEffectSession(device: device), try FrameRing(device: device, depth: .double), try pose())
+        let frames = try await scenes.enumerated().map { index, scene in (scene: scene, size: sizes[index % sizes.count]) }.concurrentMap(maxConcurrent: 1) { scene, size in
+            let output = try device.output(.rgba32, size, size)
+            let ticket = try await ring.submit { graph throws(RenderingError) in
+                let frame = EffectFrame(covering: output, context: EffectContext(time: 0, destination: .extendedLinearSRGB))
+                try scene.encode(style, from: pose, into: EffectTextures(destination: output, session: session), in: frame, graph: &graph)
+            }
+            return (output: output, ticket: ticket)
+        }
+        return try await frames.concurrentMap(maxConcurrent: 1) { output, ticket in
+            _ = try await ticket.completion()
+            return output
+        }
+    }
+
+    func color(_ picture: any MTLTexture, at x: Double, _ y: Double = 0.5) throws -> SIMD3<Float> {
+        let (middle, scale) = (Double(picture.width) / 2, Double(picture.width) / Self.height)
+        return simd_make_float3(try picture.raster(.rgba32)[Int(middle + x * scale), Int(middle - y * scale)])
+    }
+}
+
+extension simd_double4x4 {
+    fileprivate static func moved(_ x: Double, _ y: Double, _ z: Double) -> Self { Self(columns: (SIMD4(1, 0, 0, 0), SIMD4(0, 1, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(x, y, z, 1))) }
+}
+
+extension ModelPlane { fileprivate static func facing(_ normal: SIMD3<Double>, through origin: SIMD3<Double>) throws -> Self { try #require(Self(origin: origin, normal: normal)) } }
+
+private let paints: IdentifiedArrayOf<ModelMaterial> = [ModelMaterial(id: 50, color: SIMD4(1, 0, 0, 1)), ModelMaterial(id: 60, color: SIMD4(0, 0, 1, 1)), ModelMaterial(id: 70, color: SIMD4(0, 1, 0, 1))]
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+@Suite(.gpu) struct ModelSceneTests {
+    // --- [PICKING]
+
+    @Test func aClickNamesTheObjectNearestTheEyeAndTheVeryPlace() async throws {
+        let stage = try Stage()
+        let box = try await stage.boxes([.zero])
+        let objects = [ModelObject(id: 7, mesh: box), ModelObject(id: 3, mesh: box, transform: .moved(0.5, 0, 2))]
+        let near = try #require(try await stage.hits(objects, at: 0.77).first)
+        let far = try #require(try await stage.hits(objects, at: 0.27).first)
+        let missed = try await stage.hits(objects, at: -0.3)
+        #expect([near.object, far.object] == [3, 7])
+        #expect(simd_distance(near.position, SIMD3(0.77, 0.5, 3)) < 1e-4)
+        #expect(simd_distance(far.position, SIMD3(0.27, 0.5, 1)) < 1e-4)
+        #expect(near.normal == SIMD3(0, 0, 1))
+        #expect(missed.isEmpty)
+    }
+
+    @Test(arguments: [(-2.5, 10, 0, 0, 60), (-0.5, 10, 1, 1, 50), (0.5, 30, 0, 0, 60), (2.5, 30, 1, 1, 60), (3.5, 40, 0, 0, nil)] as [(Double, Int, UInt32, Int, Int?)])
+    func objectsOfOneMeshKeepTheirOwnPartsSlotsAndMaterials(x: Double, object: Int, part: UInt32, slot: Int, material: Int?) async throws {
+        let stage = try Stage()
+        let pair = try await stage.boxes([.zero, SIMD3(2, 0, 0)], slots: [0, 1], parts: [0, 1])
+        let single = try await stage.boxes([.zero])
+        let hit = try await stage.hits(
+            [
+                ModelObject(id: 10, mesh: pair, transform: .moved(-3, 0, 0), materials: [60, 50]), ModelObject(id: 20, mesh: pair, transform: .moved(-3, 0, 3), isHidden: true),
+                ModelObject(id: 40, mesh: single, transform: .moved(3, 0, 1)), ModelObject(id: 30, mesh: pair, materials: [60])
+            ], at: x
+        ).first
+        #expect(hit?.object == object)
+        #expect(hit?.part == part)
+        #expect(hit?.face == .surface(slot: slot))
+        #expect(hit?.material == material)
+    }
+
+    @Test func aSiteFarFromTheOriginIsHitWhereItStands() async throws {
+        let stage = try Stage()
+        let site = SIMD3<Double>(4e6, 5e6, 0)
+        let hit = try #require(try await stage.hits([ModelObject(id: 1, mesh: stage.boxes([.zero]), transform: .moved(site.x, site.y, site.z))], at: 0.77, around: site).first)
+        #expect(simd_distance(hit.position - site, SIMD3(0.77, 0.5, 1)) < 1e-4)
+    }
+
+    @Test(arguments: [(0.27, 2, 1), (0.6, 1, 1)] as [(Double, Int, Int)]) func aWireThinnerThanAPixelIsHitBesideItAndAWallIsNot(x: Double, wired: Int, walled: Int) async throws {
+        let stage = try Stage()
+        let floor = try await stage.boxes([SIMD3(-2, -2, 0)], size: SIMD3(4, 4, 1))
+        let wire = try await stage.boxes([SIMD3(0.2, -2, 2)], size: SIMD3(0.02, 4, 0.02))
+        let wall = try await stage.boxes([SIMD3(-1.8, -2, 2)], size: SIMD3(2.02, 4, 1))
+        let (thin, wide) = (
+            try await stage.hits([ModelObject(id: 1, mesh: floor), ModelObject(id: 2, mesh: wire)], at: x), try await stage.hits([ModelObject(id: 1, mesh: floor), ModelObject(id: 2, mesh: wall)], at: x)
+        )
+        #expect(thin.first?.object == wired)
+        #expect(wide.first?.object == walled)
+    }
+
+    @Test(arguments: [(0.5, [1, 2]), (-0.5, [2])] as [(Double, [Int])]) func aClickThroughGlassNamesWhatStandsBehindBeforeTheGlass(x: Double, seen: [Int]) async throws {
+        let stage = try Stage()
+        let (pipe, pane) = (try await stage.boxes([.zero]), try await stage.boxes([SIMD3(-1, 0, 2)], size: SIMD3(2, 1, 0.1)))
+        let hits = try await stage.hits([ModelObject(id: 1, mesh: pipe), ModelObject(id: 2, mesh: pane)], at: x, through: ModelStyle(layers: [SurfaceLayers(objects: [2])]))
+        #expect(hits.map(\.object) == seen)
+    }
+
+    // --- [CUTS]
+
+    @Test(arguments: [(-0.5, 1), (0.5, 2)] as [(Double, Int)]) func aCutBetweenTouchingObjectsNamesEachOnItsOwnSide(x: Double, object: Int) async throws {
+        let stage = try Stage()
+        let box = try await stage.boxes([.zero])
+        let section = ModelSection([try .facing(SIMD3(1, 0, 0), through: SIMD3(3, 0, 0)), try .facing(SIMD3(0, 0, 1), through: SIMD3(0, 0, 0.25))])
+        let objects = [ModelObject(id: 1, mesh: box, transform: .moved(-1, 0, 0)), ModelObject(id: 2, mesh: box, cutMaterial: 70)]
+        let hit = try #require(try await stage.hits(objects, at: x, through: ModelStyle(section: section)).first)
+        #expect(hit.object == object)
+        #expect(hit.face == .cut(plane: 1))
+        #expect(hit.material == (object == 2 ? 70 : nil))
+        #expect(hit.normal == SIMD3(0, 0, 1))
+        #expect(abs(hit.position.z - 0.25) < 1e-4)
+    }
+
+    @Test(arguments: [(0.5, 0), (2.5, 1)] as [(Double, UInt32)]) func aCutNamesThePartItRunsThrough(x: Double, part: UInt32) async throws {
+        let stage = try Stage()
+        let pair = try await stage.boxes([.zero, SIMD3(2, 0, 0)], parts: [0, 1])
+        let style = ModelStyle(section: ModelSection([try .facing(SIMD3(0, 0, 1), through: SIMD3(0, 0, 0.5))]))
+        let hit = try await stage.hits([ModelObject(id: 1, mesh: pair)], at: x, through: style).first
+        #expect(hit?.part == part)
+        #expect(hit?.face == .cut(plane: 0))
+    }
+
+    @Test(arguments: [([0, 0, 0], 2), ([1, 0, 0], 0), ([0, 1, 0], 1), ([1, 1, 0], 1)]) func overlappingObjectsAreCutByPrecedenceThenByTheirOrderInTheScene(precedences: [Int], shown: Int) async throws
+    {
+        let stage = try Stage()
+        let (shared, single) = (try await stage.boxes([.zero]), try await stage.boxes([.zero, SIMD3(0, 3, 0)]))
+        let objects = zip([shared, single, shared], precedences).enumerated().map { index, member in ModelObject(id: index, mesh: member.0, precedence: member.1) }
+        let hit = try await stage.hits(objects, at: 0.5, through: ModelStyle(section: ModelSection([try .facing(SIMD3(0, 0, 1), through: SIMD3(0, 0, 0.5))]))).first
+        #expect(hit?.object == shown)
+    }
+
+    @Test(arguments: [(.beyondEveryPlane, -0.5, 1), (.beyondEveryPlane, 0.5, 0.5), (.beyondAnyPlane, -0.5, 0.5), (.beyondAnyPlane, 0.5, nil)] as [(SectionRemoval, Double, Double?)])
+    func planesTakeAwayTheirCornerOrAllThatLiesBeyondAny(removal: SectionRemoval, x: Double, height: Double?) async throws {
+        let stage = try Stage()
+        let box = try await stage.boxes([.zero])
+        let section = ModelSection([try .facing(SIMD3(1, 0, 0), through: .zero), try .facing(SIMD3(0, 0, 1), through: SIMD3(0, 0, 0.5))], removal: removal)
+        let objects = [ModelObject(id: 1, mesh: box, transform: .moved(-1, 0, 0)), ModelObject(id: 2, mesh: box)]
+        let hit = try await stage.hits(objects, at: x, through: ModelStyle(section: section)).first
+        #expect(hit.map { hit in (hit.position.z * 1_000).rounded() / 1_000 } == height)
+    }
+
+    @Test(arguments: [(.enclosed, 1, .cut(plane: 0), 0.5), (.empty, 2, .surface(slot: 0), 0)] as [(SectionFill, Int, ModelHit.Face, Double)]) func wallsWithoutEndsAreFilledWhereTheirCutCloses(
+        fill: SectionFill, object: Int, face: ModelHit.Face, height: Double
+    ) async throws {
+        let stage = try Stage()
+        let (walls, floor) = (try await stage.boxes([.zero], sides: 2..<6), try await stage.boxes([.zero], sides: 0..<1))
+        let objects = [ModelObject(id: 1, mesh: walls, fill: fill), ModelObject(id: 2, mesh: floor)]
+        let style = ModelStyle(section: ModelSection([try .facing(SIMD3(0, 0, 1), through: SIMD3(0, 0, 0.5))]))
+        let hit = try #require(try await stage.hits(objects, at: 0.5, through: style).first)
+        #expect(hit.object == object)
+        #expect(hit.face == face)
+        #expect(abs(hit.position.z - height) < 1e-4)
+        #expect(hit.normal == SIMD3(0, 0, 1))
+    }
+
+    @Test func earthIsFilledUnderACutWhoseLineLiesOutsideTheView() async throws {
+        let stage = try Stage()
+        let ground = try await stage.boxes([SIMD3(-50, 19, -50)], size: SIMD3(100, 1, 100), sides: 3..<4)
+        let style = ModelStyle(section: ModelSection([try .facing(SIMD3(0, 0, 1), through: SIMD3(0, 0, 0.5))]))
+        let hit = try await stage.hits([ModelObject(id: 1, mesh: ground, fill: .below)], at: 0.5, through: style).first
+        #expect(hit?.face == .cut(plane: 0))
+    }
+
+    // --- [PICTURES]
+
+    @Test(
+        arguments: [
+            ([], SIMD3(0, 0, 1)), ([SurfaceLayers(objects: [2], tint: SIMD4(1, 1, 1, 0.5))], SIMD3(0.25, 0, 0.75)),
+            ([SurfaceLayers(objects: [1], keepsSurfaces: true, tint: SIMD4(1, 1, 1, 0.5), hidden: 1)], SIMD3(0.75, 0, 0.25))
+        ] as [([SurfaceLayers], SIMD3<Float>)]) func aLayerShowsWhatItsObjectHidesOrWhatHidesItsObject(layers: [SurfaceLayers], expected: SIMD3<Float>) async throws
+    {
+        let stage = try Stage()
+        let box = try await stage.boxes([.zero])
+        let scene = ModelScene([ModelObject(id: 1, mesh: box, materials: [50]), ModelObject(id: 2, mesh: box, transform: .moved(0, 0, 2), materials: [60])], materials: paints)
+        let picture = try #require(try await stage.pictures(of: [scene], as: ModelStyle(surface: .plain, layers: layers)).first)
+        #expect(simd_distance(try stage.color(picture, at: 0.56), expected) < 0.002)
+    }
+
+    @Test func aResizedViewFollowsAnObjectThatMovesChangesItsMaterialAndHides() async throws {
+        let stage = try Stage()
+        let (box, pair) = (try await stage.boxes([.zero]), try await stage.boxes([SIMD3(0, 2, 0), SIMD3(0, 2, 2)]))
+        let first = ModelScene([ModelObject(id: 1, mesh: box, materials: [50]), ModelObject(id: 2, mesh: pair, materials: [60]), ModelObject(id: 3, mesh: box, transform: .moved(-3, 0, 0), materials: [70])], materials: paints)
+        var (moved, painted, hidden) = (first, first, first)
+        moved.objects[id: 1]?.transform = .moved(2, 0, 0)
+        painted.objects[id: 1]?.materials = [70]
+        hidden.objects[id: 1]?.isHidden = true
+        let pictures = try await stage.pictures(of: [first, moved, painted, hidden, first], as: ModelStyle(surface: .plain), across: [64, 96, 72, 80])
+        let (red, blue, green, none) = (SIMD3<Float>(1, 0, 0), SIMD3<Float>(0, 0, 1), SIMD3<Float>(0, 1, 0), SIMD3<Float>.zero)
+        func shows(_ colors: [SIMD3<Float>], at x: Double, _ y: Double = 0.5) throws -> Bool {
+            try zip(pictures, colors).allSatisfy { picture, color in simd_distance(try stage.color(picture, at: x, y), color) < 0.01 }
+        }
+        #expect(try shows([red, none, green, none, red], at: 0.56))
+        #expect(try shows([none, red, none, none, none], at: 2.56))
+        #expect(try shows(Array(repeating: blue, count: 5), at: 0.56, 2.5))
+        #expect(try shows(Array(repeating: green, count: 5), at: -2.44))
+    }
+
+    @Test(arguments: [(-0.5, SIMD3(1, 0, 0)), (0.5, SIMD3(0, 0, 1)), (2.5, SIMD3(0, 1, 0))] as [(Double, SIMD3<Float>)]) func aCutIsInkedByTheMaterialItOpens(x: Double, ink: SIMD3<Float>) async throws {
+        let stage = try Stage()
+        let box = try await stage.boxes([.zero])
+        let low = try await stage.boxes([.zero], size: SIMD3(1, 1, 0.25))
+        let scene = ModelScene(
+            [
+                ModelObject(id: 1, mesh: box, transform: .moved(-1, 0, 0), materials: [50]), ModelObject(id: 2, mesh: box, materials: [60]),
+                ModelObject(id: 3, mesh: low, transform: .moved(2, 0, 0), materials: [70])
+            ], materials: [ModelMaterial(id: 50), ModelMaterial(id: 60), ModelMaterial(id: 70, color: SIMD4(0, 1, 0, 1))])
+        let marks = SurfaceMarks(
+            [
+                .init(.lines, ink: SIMD4(1, 0, 0, 1), material: 50, faces: .cut(by: 0)), .init(.lines, ink: SIMD4(0, 0, 1, 1), material: 60, faces: .cut(by: 0)),
+                .init(.lines, ink: SIMD4(1, 1, 1, 1), material: 70, faces: .cut(by: 0))
+            ], tone: .full)
+        let style = ModelStyle(surface: .plain, marks: [marks], section: ModelSection([try .facing(SIMD3(0, 0, 1), through: SIMD3(0, 0, 0.5))]))
+        let picture = try #require(try await stage.pictures(of: [scene], as: style).first)
+        #expect(simd_distance(try stage.color(picture, at: x + 0.06), ink) < 0.01)
+    }
+
+    @Test(arguments: [(0.5, SIMD3(1, 0, 0)), (2.5, SIMD3(0, 0, 1)), (-1.5, .zero)] as [(Double, SIMD3<Float>)]) func aMeasuredViewColorsEachObjectByItsOwnHeight(x: Double, color: SIMD3<Float>) async throws {
+        let stage = try Stage()
+        let (low, high) = (try await stage.boxes([.zero], size: SIMD3(1, 1, 0.5)), try await stage.boxes([.zero], size: SIMD3(1, 1, 1.5)))
+        let scale = ColorScale(0...2, colors: [SIMD4(1, 0, 0, 1), SIMD4(1, 0, 0, 1), SIMD4(0, 0, 1, 1), SIMD4(0, 0, 1, 1)])
+        let style = ModelStyle(surface: .measured(.height(along: SIMD3(0, 0, 1), from: .zero), scale))
+        let picture = try #require(try await stage.pictures(of: [ModelScene([ModelObject(id: 1, mesh: low), ModelObject(id: 2, mesh: high, transform: .moved(2, 0, 0))])], as: style).first)
+        #expect(simd_distance(try stage.color(picture, at: x), color) < 0.01)
+    }
+}

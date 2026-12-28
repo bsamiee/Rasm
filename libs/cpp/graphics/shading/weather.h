@@ -48,6 +48,26 @@ typedef struct shading_weather_precipitation {
     uint32_t seed MEANING("Draw of what falls");
 } shading_weather_precipitation;
 
+// --- [STORMS]
+
+enum { shading_weather_most_spells = 8 };
+
+typedef struct shading_weather_spell {
+    shading_weather_wind wind;
+    shading_weather_precipitation fall;
+    float seconds PARAMETER(parameter_unit_second, 0.0F, 1.0e9F, "How long it lasts") USUAL(60.0F, 36000.0F);
+    float drying PARAMETER(parameter_unit_millimeter_per_hour, 0.0F, 10.0F, "Water the air takes from a wet face. 0.05 on a still night, 0.8 in sun and wind") USUAL(0.05F, 0.8F);
+    float air PARAMETER(parameter_unit_kelvin, 200.0F, 330.0F, "Temperature of the air near the ground, which thaws lying snow from 273 up") USUAL(255.0F, 300.0F);
+    float sunshine PARAMETER(parameter_unit_watt_per_square_meter, 0.0F, 1500.0F, "Sunlight on a face turned to the sun, which thaws snow in such air where it strikes") USUAL(0.0F, 1000.0F);
+} shading_weather_spell;
+
+typedef struct shading_weather_storm {
+    shading_weather_spell spells MEANING("Spells of weather one after another, as drizzle, a downpour, a night of snow and a thaw. The last goes on for good")[shading_weather_most_spells];
+    uint32_t count PARAMETER(parameter_unit_one, 1, shading_weather_most_spells, "Spells in the storm");
+} shading_weather_storm;
+
+// --- [DROPS]
+
 typedef struct shading_weather_drops {
     float crowding MEANING("Drops in a cubic meter for each meter of width, toward the smallest, in 1/m4");
     float slope MEANING("Rate at which wider ones grow rare, in 1/m. A width is that of the melted drop");
@@ -66,6 +86,7 @@ typedef struct shading_weather_approach {
 static_assert(sizeof(shading_weather_wind) == 32U && alignof(shading_weather_wind) == 4U && __builtin_offsetof(shading_weather_wind, gust_length) == 20U);
 static_assert(sizeof(shading_weather_level) == 24U && alignof(shading_weather_level) == 4U && __builtin_offsetof(shading_weather_level, wind) == 12U);
 static_assert(sizeof(shading_weather_precipitation) == 20U && alignof(shading_weather_precipitation) == 4U);
+static_assert(sizeof(shading_weather_spell) == 68U && __builtin_offsetof(shading_weather_spell, seconds) == 52U && sizeof(shading_weather_storm) == 548U && alignof(shading_weather_storm) == 4U);
 static_assert(sizeof(shading_weather_drops) == 8U && sizeof(shading_weather_pace) == 8U && sizeof(shading_weather_approach) == 12U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -92,6 +113,8 @@ static inline packed_float3 shading_weather_wind_between(
 }
 
 #ifndef __METAL_VERSION__
+#pragma clang unsafe_buffer_usage begin
+
 static inline uint32_t shading_weather_level_above(const shading_weather_level* const levels, const uint32_t next, const uint32_t last, const float height) {
     return next < last && levels[next].height <= height ? shading_weather_level_above(levels, next + 1U, last, height) : next;
 }
@@ -100,6 +123,8 @@ static inline packed_float3 shading_weather_wind_aloft(const shading_weather_win
     const uint32_t next = count > 1U ? shading_weather_level_above(levels, 1U, count - 1U, levels[0].height + height) : 0U;
     return count > 1U ? shading_weather_wind_between(wind, levels[next - 1U], levels[next], levels[0].height, height) : shading_weather_wind_at(wind, height);
 }
+
+#pragma clang unsafe_buffer_usage end
 #else
 template <typename Levels>
 static inline auto shading_weather_wind_aloft(const shading_weather_wind wind, const Levels levels, const uint count, const float height) -> packed_float3 {
@@ -166,6 +191,16 @@ static inline shading_weather_approach shading_weather_slant(const shading_weath
     return approach;
 }
 
+// --- [THAW]
+
+MEANING("Water that melts out of lying snow in m/s, by the enhanced temperature index of Pellicciotti et al. 2005, for sunlight the snow keeps in W/m2")
+
+static inline float shading_weather_thaw(const float air, const float kept) {
+    const float over = air > 273.15F ? air - 273.15F : 0.0F;
+    const float open = over < 1.0F ? over : 1.0F;
+    return open * (0.05F * over + 0.0094F * kept) / 3.6e6F;
+}
+
 // --- [VISIBILITY]
 
 static inline float shading_weather_extinction(const shading_weather_precipitation fall) {
@@ -224,7 +259,7 @@ struct Rain_rings {
     static constexpr constant uint landings = 8U;
     static constexpr constant float life = 1.0F - 1.0F / float(landings);
     static constexpr constant float reach = half_width + spreading * life + 3.0F * half_width;
-    static constexpr constant float widest = 0.006F;
+    static constexpr constant float widest = 0.008F;
 
     float least;
     float mean_excess;
@@ -234,25 +269,32 @@ struct Rain_rings {
     float hidden;
     uint seed;
 
+    static auto pushed(const float width) -> float { return width * width * width * shading_weather_fall_speed(shading_weather_form_rain, width); }
+
     static auto of(const shading_weather_precipitation fall) -> Rain_rings {
         constexpr float finest = 0.0005F;
         constexpr float expected = 0.5F * float(landings);
         constexpr float2 speeds(9.65F, -10.3F);
         constexpr float faded = 45.5625F / 105.0F;
         constexpr float packet = M_PI_F * wavelength * half_width * 0.5F * M_2_SQRTPI_F * M_PI_F * life * faded;
+        constexpr Steps<16U> widths;
+        constexpr float span = widest / float(widths.count);
         const shading_weather_drops drops = shading_weather_drops_of(fall, shading_weather_form_rain);
         const float2 slopes = drops.slope + float2(0.0F, 600.0F);
         const auto landed = [&](const float width) { return drops.crowding * metal::dot(speeds, metal::exp(-slopes * width) / slopes) * reach * reach; };
         const float smallest =
             fold(Steps<4U>(), finest, [&](const uint, const float width) { return metal::max(finest, width + metal::log(metal::max(landed(width), FLT_MIN) / expected) / drops.slope); });
         const float arrivals = landed(smallest);
-        const float s = 1.0F / drops.slope;
-        const float drawn = smallest * smallest * smallest * smallest + s * (4.0F * smallest * smallest * smallest + s * (12.0F * smallest * smallest + s * (24.0F * smallest + s * 24.0F)));
-        const float2 squared = slopes * slopes;
-        const float struck = 24.0F * drops.crowding * metal::dot(speeds, 1.0F / (squared * squared * slopes));
-        const float measured = 9.24e-8F * metal::powr(fall.rate * (1.0F - fall.frozen), 0.53F);
-        const float resolved = metal::saturate(safe_div(arrivals / (reach * reach) * drawn, struck));
-        return {smallest, s, metal::min(arrivals / float(landings), 1.0F), metal::sqrt(safe_div(measured, struck * packet)), metal::sqrt(measured * (1.0F - resolved)), measured, fall.seed};
+        const float pace = safe_div(arrivals * drops.slope, reach * reach * drops.crowding * metal::exp(-drops.slope * smallest));
+        const float2 struck = fold(widths, float2(0.0F), [&](const uint at, const float2 held) {
+            const float width = (float(at) + 0.5F) * span;
+            const float push = pushed(width);
+            const float met = push * push * drops.crowding * metal::exp(-drops.slope * width) * span;
+            return held + met * float2(shading_weather_fall_speed(shading_weather_form_rain, width), pace * metal::saturate((width - smallest) / span + 0.5F));
+        });
+        const float raised = 7.26e4F / (1.0F + fall.rate * (1.0F - fall.frozen) / 48.7F);
+        const float2 heights = raised * struck;
+        return {smallest, 1.0F / drops.slope, metal::min(arrivals / float(landings), 1.0F), metal::sqrt(raised / packet), metal::sqrt(metal::max(heights.x - heights.y, 0.0F)), heights.x, fall.seed};
     }
 
     auto operator()(const float2 point, const float time, const float footprint = 0.0F) const -> Dual<2> {
@@ -274,10 +316,11 @@ struct Rain_rings {
                 const auto spread = [&] {
                     const Dual<2> distance = length(offset);
                     const Dual<2> beyond = distance - radius;
-                    const float width = metal::min(least - mean_excess * metal::log(draw.z / chance), widest);
+                    const float width = least - mean_excess * metal::log(draw.z / chance);
+                    const float push = width < widest ? pushed(width) : 0.0F;
                     const float fading = 6.75F * age * (1.0F - age) * (1.0F - age);
                     return exp(squared(beyond) * (-0.5F / (half_width * half_width))) * cospi(distance * (2.0F / wavelength) - 2.0F * crests * life * age)
-                           * (gain * width * width * fading * metal::sqrt(wavelength / radius));
+                           * (gain * push * fading * metal::sqrt(wavelength / radius));
                 };
                 const bool near = metal::abs(metal::length(offset.value()) - radius) < 3.0F * half_width;
                 return draw.z < chance && age > 0.0F && age < 1.0F && near ? spread() : Dual<2>();

@@ -1,4 +1,4 @@
-"""Read-only arrays of `ArrayRecord` and the tags of `Case` unions."""
+"""Read-only arrays of `ArrayRecord`, and the tags and classes of `Case` unions."""
 
 from expression import NOTHING, Option, Some
 import msgspec
@@ -7,7 +7,7 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.records.fields import Positive
-from rasm.records.structs import ArrayRecord, Case
+from rasm.records.structs import ArrayRecord, Case, case_types
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
@@ -25,6 +25,13 @@ class _Circle(Case, frozen=True, kw_only=True):
 class _Box(Case, frozen=True, kw_only=True):
     width: Positive
     height: Positive
+
+
+class _Solid[T](Case, frozen=True, kw_only=True, tag="solid"):
+    base: T
+
+
+type _Shape = _Circle | _Solid[_Box] | _Box
 
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -52,3 +59,8 @@ def test_case_union_roundtrips_with_class_name_kind_tag() -> None:
     encoded = msgspec.json.encode(shapes)
     assert [row["kind"] for row in msgspec.json.decode(encoded, type=list[dict[str, object]])] == ["_Circle", "_Box"]
     assert msgspec.json.decode(encoded, type=tuple[_Circle | _Box, ...]) == shapes
+
+
+def test_case_types_lists_the_classes_of_a_union_by_tag_in_declaration_order() -> None:
+    """A generic case answers its class, and a stated tag wins over the class name."""
+    assert tuple(case_types(_Shape).items()) == (("_Circle", _Circle), ("solid", _Solid), ("_Box", _Box))

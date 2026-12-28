@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Doc;
+using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Skinning;
@@ -35,19 +36,19 @@ public sealed class GestureTests {
             from document in GrasshopperHost.Inert
             let relay = new Relay()
             from placed in IO.lift(() => Assert.True(document.Objects.Add(relay)))
-            let state = ObjectValue.Of(relay, nameof(IsolatedWires), IsolatedWires.Pins, relay.Nomen)
-            let choices = Assert.IsType<CanvasAction.Choice>(CanvasAction.Choose(state, [
-                (new(nameof(IsolatedWires.Outputs), ""), IsolatedWires.Outputs),
-                (new(nameof(IsolatedWires.Inputs), ""), IsolatedWires.Inputs),
-                (new(nameof(IsolatedWires.Pins), ""), IsolatedWires.Pins),
-            ]))
+            let state = ObjectValue.Of(relay, nameof(Access), Access.Item, relay.Nomen)
+            let choices = Assert.IsType<CanvasAction.Choice>(CanvasCommand.Choose(relay.Nomen, state, [
+                (new(nameof(Access.Tree), ""), Access.Tree),
+                (new(nameof(Access.Twig), ""), Access.Twig),
+                (new(nameof(Access.Item), ""), Access.Item),
+            ]).Action)
             from selected in choices.Items[0].Select
             from stored in state.Read
             from after in choices.Checked.Read
             from undone in IO.lift(document.Undo.Undo)
             from before in choices.Checked.Read
             from observed in IO.lift(() => {
-                Assert.Equal(IsolatedWires.Outputs, stored);
+                Assert.Equal(Access.Tree, stored);
                 Assert.Equal((true, false, false), (after(0), after(1), after(2)));
                 Assert.Equal((false, false, true), (before(0), before(1), before(2)));
             })
@@ -90,7 +91,7 @@ public sealed class GestureTests {
         => RhinoHost.RunAsync(RhinoHost.Bound(
             from document in GrasshopperHost.Inert
             let counter = new CanvasObjectHost<Counter, int>()
-            from placed in DocumentEdit.Apply(document, ("Place", nameof(Counter)), new DocumentEdit.Place(new ObjectSource.Instance(counter), PointF.Empty))
+            from placed in document.Edit(("Place", nameof(Counter)), DocumentEdit.Place(counter, PointF.Empty))
             from scope in IO.lift(() => {
                 counter.Attributes.Layout(Shape.Default);
                 Assert.True(Counter.Controls.TryGetValue(counter, out CanvasObjectScope<int>? control));

@@ -16,7 +16,7 @@
 namespace {
 
 inline auto darkness(const Stippling record, const float4 color) -> float {
-    const float tone = 1.0F - metal::saturate(metal::dot(unpremultiply_translucent(color).rgb, float3(record.luminance)));
+    const float tone = 1.0F - metal::saturate(luminance(color, float3(record.luminance)));
     return metal::saturate(color.a) * metal::powr(tone, record.power);
 }
 
@@ -154,7 +154,7 @@ inline auto total(const device uint* const words) -> float { return float(words[
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], const constant imaging_stipple& stipple [[buffer(0)]]) {
     const uint2 at = grid_position();
     const float4 color = picture.read(at);
-    const float tone = 1.0F - metal::saturate(metal::dot(unpremultiply_translucent(color).rgb, float3(stipple.luminance)));
+    const float tone = 1.0F - metal::saturate(luminance(color, float3(stipple.luminance)));
     output.write(float4(metal::saturate(color.a) * metal::powr(tone, stipple.power)), at);
 }
 

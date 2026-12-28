@@ -7,25 +7,24 @@ from types import GenericAlias
 from typing import Final
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import NOTHING, Ok, Option
 import msgspec
 
-from rasm.addons.lifecycle.callbacks import Subscription, UnitHandler
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions, Declaration
-from rasm.addons.registration.resources import Resource
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler, Subscription
+from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.compositing.effects.camera_inputs import FRAMING
 from rasm.compositing.effects.entries import EXECUTING
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.compositing.stacks.graph import TermFiltering
 from rasm.compositing.stacks.layers import OWNERSHIP, StoredLayer
-from rasm.compositing.stacks.service import LayerRows, LayerStackService, StackView
+from rasm.compositing.stacks.store import LayerRows, LayerStackService, StackView
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
-from rasm.render_outputs.framing.overscan import FrameSize
-from rasm.render_outputs.view_layers.passes import PassFlags
+from rasm.render.view_layers.passes import PassFlags
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -43,50 +42,44 @@ class LayerStacks(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def refresh(self) -> Resource[Callable[[], None]]:
         """Deferred reconciliation of editable stacks for the registered extension."""
-        return Resource[Callable[[], None]](made=lambda identity: identity.scheduler.deferred(lambda: self.bound(identity).bind(LayerStackService.refreshed)))
+        return Resource[Callable[[], None]](made=lambda addon: addon.scheduler.deferred(lambda: self.bound(addon).bind(LayerStackService.refreshed)))
 
     @cached_property
     def layered(self) -> Attachment[LayerRows]:
         """Layer names, flags, and order stored on the stack group."""
-        return Attachment(key=f"{OWNERSHIP.key}_layers", form=LayerRows, owner=bpy.types.NodeTree, changed=Some(lambda identity: nullcontext(lambda _owner, _context: self.refresh[identity]())))
+        return Attachment(key=f"{OWNERSHIP.key}_layers", form=LayerRows, owner=bpy.types.NodeTree, update=lambda addon: nullcontext(lambda _owner, _context: self.refresh[addon]()))
 
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Native attachments and the scene execution scope shared with rendering."""
-        return self.rows, self.refresh, VIEW, self.layered, FrameSize.attachment, EXECUTING
+        return self.rows, self.refresh, VIEW, self.layered, EXECUTING
 
     @cached_property
     def decoder(self) -> msgspec.msgpack.Decoder[Mapping[Identifier, StoredLayer]]:
         """Decoder for layer keys and the registered effect records."""
         return msgspec.msgpack.Decoder(GenericAlias(Mapping, (Identifier, GenericAlias(StoredLayer, (self.rows.form,)))))
 
-    def bound(self, identity: Identity) -> Outcome[LayerStackService]:
+    def bound(self, addon: Addon) -> Outcome[LayerStackService]:
         """Binds the layer records, native rows, and screen selection."""
-        return combined(self.layered.bound(identity), VIEW.bound(identity)).map(
+        return combined(self.layered.bound(addon), VIEW.bound(addon)).map(
             lambda layer_rows, view: LayerStackService(
-                identity=identity,
-                rows=self.rows,
-                filtering=self.filtering,
-                store=RecordProperty.of(identity.manifest.id, OWNERSHIP.key, self.decoder),
-                layer_rows=layer_rows,
-                view=view,
-                flags=PassFlags.of(),
+                addon=addon, rows=self.rows, filtering=self.filtering, store=RecordProperty.of(addon.manifest.id, OWNERSHIP.key, self.decoder), layer_rows=layer_rows, view=view, flags=PassFlags.of()
             )
         )
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
+    def declarations(self, addon: Addon) -> Declarations:
         """Registers stack ownership and subscribes reconciliation to native changes."""
 
         def schedule() -> Outcome[None]:
-            self.refresh[identity]()
+            self.refresh[addon]()
             return Ok(None)
 
         watched = ((bpy.types.RenderSettings, "film_transparent"), (bpy.types.ViewLayer, "name"), (bpy.types.ViewLayer, "use"), (bpy.types.Object, "lightgroup"), (bpy.types.World, "lightgroup"))
         return (
             OWNERSHIP,
-            UnitHandler(handlers=bpy.app.handlers.load_post, body=schedule),
-            *(Subscription(owner=owner, setting=prop, body=schedule) for owner, prop in FRAMING.reads),
-            *(Subscription(owner=owner, setting=owner.bl_rna.properties[name], body=schedule) for owner, name in watched),
+            Handler(bpy.app.handlers.load_post, schedule),
+            *(Subscription(owner, (prop.identifier,), schedule) for owner, prop in FRAMING.reads),
+            *(Subscription(owner, (name,), schedule) for owner, name in watched),
         )
 
 

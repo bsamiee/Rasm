@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/shading/parameter.h"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 

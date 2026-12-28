@@ -15,7 +15,7 @@ public static class StandaloneShell {
         public void Dispose() => ignore(closing.TrySetResult());
     }
 
-    public static PluginMembers Standalone<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<GrasshopperDefinition> {
+    public static PluginMembers Standalone<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<GrasshopperPluginDefinition> {
         Assembly body = typeof(TDefinition).Assembly;
         Seq<Hosted.Plugin> plugins = Seq(new Hosted.Plugin(typeof(TDefinition), static () => TDefinition.Definition))
             + hosted.Choose(static item => Optional(item as Hosted.Plugin).Filter(static plugin => plugin.Marker != typeof(TDefinition)));

@@ -1,13 +1,13 @@
 using System.Runtime.CompilerServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
+using Rasm.Editing;
+using Rasm.Editing.Values;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Layout;
-using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Display;
@@ -26,9 +26,9 @@ public sealed record DetailSiting {
     public Seq<Vector2d> Sites { get; init; } = [Vector2d.Zero];
     public Option<Vector2d> Toward { get; init; }
     public int Directions { get; init; } = 8;
-    public Seq<Metric> Gaps { get; init; }
-    public Metric Clearance { get; init; } = Gap.Row;
-    public Metric Hold { get; init; } = Gap.Group;
+    public Seq<StyleLength> Gaps { get; init; }
+    public StyleLength Clearance { get; init; } = Gap.Row;
+    public StyleLength Hold { get; init; } = Gap.Group;
     public TimingCurve Glide { get; init; } = WidgetStyleSheet.ValueTransition;
 
     internal Option<Vector2d> Axis => from direction in Toward.Filter(static direction => direction.IsValid)

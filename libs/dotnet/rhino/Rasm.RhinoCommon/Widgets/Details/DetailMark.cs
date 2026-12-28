@@ -3,7 +3,8 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Plotting;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Styling;
+using Rasm.Typography;
 using Rhino;
 using Rhino.DocObjects;
 using SkiaSharp;
@@ -30,6 +31,7 @@ public closed record DetailMark {
     public sealed record Label(Point2d Center, Readout Text, ColorBinding Ink, double Size) : DetailMark {
         public double Angle { get; init; }
         public TextFace Face { get; init; } = TextFace.Empty;
+        public TextPaint TextPaint { get; init; } = TextPaint.Empty;
         public int Priority { get; init; }
         public Seq<Vector2d> Offsets { get; init; }
     }
@@ -44,6 +46,7 @@ public closed record DetailMark {
         public Option<Terminator> StartTerminator { get; init; }
         public Option<Terminator> EndTerminator { get; init; }
         public TextFace CaptionFace { get; init; } = TextFace.Empty;
+        public TextPaint CaptionPaint { get; init; } = TextPaint.Empty;
         public Option<double> CaptionGap { get; init; }
         public Option<double> CaptionAngle { get; init; }
         public Option<ColorBinding> CaptionInk { get; init; }
@@ -78,7 +81,7 @@ public closed record DetailMark {
                 + (last ? Arrow(To, -tangent, End, EndTerminator, drafting.Bind(static held => held.End), Accent) : [])
                 + Caption.Map<DetailMark>(words => new Label(middle + outward * CaptionGap.IfNone(
                     () => style.Map(held => (0.5d + held.TextGap) * height).IfNone(height)), words.Text, CaptionInk.IfNone(Ink), words.Size) {
-                    Angle = CaptionAngle.IfNone(() => double.Atan2(tangent.Y, tangent.X)), Face = CaptionFace,
+                    Angle = CaptionAngle.IfNone(() => double.Atan2(tangent.Y, tangent.X)), Face = CaptionFace, TextPaint = CaptionPaint,
                 }).ToSeq();
 
             Seq<DetailMark> Arrow(Point2d at, Vector2d direction, (double Length, double Weight, Option<ColorBinding> Ink) end,
@@ -98,6 +101,7 @@ public closed record DetailMark {
         public Option<(Terminator Form, double Length)> End { get; init; }
         public Option<(Readout Text, double Size)> Caption { get; init; }
         public TextFace CaptionFace { get; init; } = TextFace.Empty;
+        public TextPaint CaptionPaint { get; init; } = TextPaint.Empty;
         public Option<double> CaptionGap { get; init; }
 
         internal Seq<DetailMark> Lines(double resolution) {
@@ -125,7 +129,7 @@ public closed record DetailMark {
                         Seq(first, last).Map<DetailMark>(radians => new Path([At(radians, reach.T0), At(radians, reach.T1)], Ink, Width))).IfNone([])
                     + Seq((At: first, Sign: sign, Form: Start), (At: last, Sign: -sign, Form: End)).Bind(held => held.Form.Map(terminal =>
                         Terminated(At(held.At, Radius), Normal(Direction(held.At)) * held.Sign, terminal.Length, Width, Ink, terminal.Form.Shape)).IfNone([]))
-                    + Caption.Map(caption => (DetailMark)new Label(At(span.Mid, Radius + CaptionGap.IfNone(caption.Size)), caption.Text, Ink, caption.Size) { Face = CaptionFace }).ToSeq();
+                    + Caption.Map(caption => (DetailMark)new Label(At(span.Mid, Radius + CaptionGap.IfNone(caption.Size)), caption.Text, Ink, caption.Size) { Face = CaptionFace, TextPaint = CaptionPaint }).ToSeq();
             }
         }
 

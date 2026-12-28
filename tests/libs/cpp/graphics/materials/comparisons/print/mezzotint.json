@@ -1,0 +1,12 @@
+[
+    {
+        "name": "macaque",
+        "medium": "print",
+        "families": ["intaglio"],
+        "formed": [
+            { "stage": "picture", "file": "pictures/macaque.jpg", "width": 0.15 },
+            { "stage": "print_process", "base": "mezzotint" },
+            { "stage": "paper_sheet", "base": "intaglio", "size": [0.21, 0.29], "plate_mark": { "size": [0.17, 0.228] } }
+        ]
+    }
+]

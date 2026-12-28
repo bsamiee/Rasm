@@ -49,7 +49,7 @@ internal sealed partial class FolderInterpreter {
     private IO<TResult> InFolder<TResult>(FolderPath folder, TResult empty, Option<int> limit, Func<IO<TResult>> work)
         => limit.Exists(static count => count <= 0)
             ? IO.pure(empty)
-            : FilePublication.OffUi(FilePublication.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => work())));
+            : NativeFiles.OffUi(NativeFiles.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => work())));
 
     private static IO<Seq<TResult>> Collect<TSource, TResult>(IEnumerable<TSource> rows, Option<int> limit, Func<TSource, IO<Option<TResult>>> read)
         => rows.FoldWhileM(Seq<TResult>(), (values, row) => read(row).Map(found => found.Match(
@@ -64,7 +64,7 @@ internal sealed partial class FolderInterpreter {
     private IO<Option<TResult>> ReadListed<TResult>(string file, Func<FilePath, FileStream, SidecarEntry, IO<TResult>> read)
         => IO.lift(FilePath.From(file)).Bind(path =>
                 Pinned(path, held => read(path, held.Stream, held.Entry)))
-            | @catch(FilePublication.Missing, static _ => IO.pure(Option<TResult>.None));
+            | @catch(NativeFiles.Missing, static _ => IO.pure(Option<TResult>.None));
 
     private IEnumerable<ListedFile> BlobFiles(Page page, bool ordered)
         => (ordered

@@ -1,6 +1,7 @@
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/transport.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
 #include "precipitation.h"
 
@@ -17,7 +18,7 @@ struct View_ray {
     float2 breadth;
 
     static auto through(const constant effect_precipitation_frame& frame, const float2 position) -> View_ray {
-        const metal_camera_parameters camera = frame.view.camera;
+        const shading_camera_pose camera = frame.view.camera;
         const float2 at = metal::fma(position, float2(frame.pitch), float2(frame.corner)) - float2(frame.view.jitter);
         const Ray ray = world_ray(camera, at);
         const Ray right = world_ray(camera, at + float2(frame.pitch.x, 0.0F));
@@ -108,7 +109,7 @@ struct Flake {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto melted_width(const constant effect_precipitation_population& drops, const float draw) -> float {
-    const float span = 1.0F - metal::exp(-drops.slope * (drops.widths.y - drops.widths.x));
+    const float span = -expm1(-drops.slope * (drops.widths.y - drops.widths.x));
     return drops.widths.x - metal::log(1.0F - draw * span) / drops.slope;
 }
 
@@ -150,7 +151,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
 
 [[kernel]] void effect_precipitation_gusts(metal::texture3d<float, metal::access::write> output [[texture(0)]], constant effect_precipitation_air& air [[buffer(0)]]) {
     const uint3 cell = grid_index();
-    const metal_camera_parameters camera = air.camera;
+    const shading_camera_pose camera = air.camera;
     const shading_weather_wind wind = air.wind;
     const Ray ray = world_ray(camera, metal::fma(float2(cell.xy) + 0.5F, float2(air.pitch), float2(air.corner)));
     const float3 point = ray.origin + ray.direction * (air.nearest * metal::exp2(0.5F * float(cell.z)));
@@ -179,7 +180,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     const uint2 position = grid_position();
     const float2 whole = float2(texture_extent(levels));
     const uint2 sources = texture_extent(levels, level);
-    const metal_camera_parameters camera = frame.view.camera;
+    const shading_camera_pose camera = frame.view.camera;
     const auto toward = [&](const float2 share) { return world_ray(camera, metal::fma(share * whole, float2(frame.pitch), float2(frame.corner))).direction; };
     const float3 sight = toward((float2(position) + 0.5F) / float2(texture_extent(refracted)));
     const Gathered found = fold(Steps<most_sources>(sources.x * sources.y), Gathered{}, [&](const uint index, const Gathered held) {
@@ -236,7 +237,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     const uint3 faces(first, facing[others.x] >= facing[others.y] ? others : others.yx);
     const uint near = 1U + uint(facing[faces.y] > seam * greatest) + uint(facing[faces.z] > seam * greatest);
     const uint sheets = frame.sheets + 1U;
-    const metal_depth_coding sheltered = frame.shelter.depth;
+    const shading_camera_depth sheltered = frame.shelter.depth;
 
     const auto opened = [&](const uint group) __attribute__((always_inline)) {
         const uint population = group / (near * sheets);
@@ -246,9 +247,10 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
         const float heading = sight.direction[face];
         const bool ahead = heading > 0.0F;
         const float inside = ahead ? drops.place[face][2] : 1.0F - drops.place[face][2];
-        const float number = metal::floor(float(frame.sheets) + 0.5F + inside) + float(group % sheets);
+        const float straight = facing[face];
+        const float number = metal::floor(float(frame.sheets) * straight + 0.5F + inside) + float(group % sheets);
         const float away = (number - inside) * drops.pitch;
-        const float2 ends = float2(away - drops.start, metal::min(2.0F * drops.start, frame.farthest) - away) / drops.pitch + 0.5F;
+        const float2 ends = float2(away - drops.start * straight, metal::min(2.0F * drops.start, frame.farthest) * straight - away) / drops.pitch + 0.5F;
         const float opacity = metal::saturate(ends.x) * metal::saturate(ends.y);
         const float distance = (metal::copysign(away, heading) - sight.offset[face]) / heading;
         const auto met = [&]() __attribute__((always_inline)) {
@@ -271,7 +273,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
             const int sheet = drops.cells[face][2] + (ahead ? int(number) : 1 - int(number));
             return Drop_sheet{window, gust, place, shear, metal::copysign(away, heading), distance, opacity, sheet, population, face, window.count()};
         };
-        const bool reached = opacity > 0.0F && distance > 0.0F && away - 0.5F * drops.pitch < far * facing[face];
+        const bool reached = opacity > 0.0F && distance > 0.0F && away - 0.5F * drops.pitch < far * straight;
         return reached ? met() : Drop_sheet{};
     };
 
@@ -337,7 +339,7 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
                     constexpr float filled = 0.45F;
                     constexpr float facet = 0.02F;
                     const float detail = streak.half_length < radius ? metal::smoothstep(1.0F, 2.5F, radius / streak.blur) : 0.0F;
-                    const metal::float3x3 plane = basis(safe_normalize(drop));
+                    const metal::float3x3 plane = shading::basis(safe_normalize(drop));
                     const auto formed = [&] { return flake.cover(-float2(metal::dot(toward, plane[0]), metal::dot(toward, plane[1])) / radius, streak.blur / radius); };
                     const float solid = metal::mix(filled, detail > 0.0F ? formed() : 0.0F, detail);
                     const float3 normal = flake.normal(second);
@@ -371,5 +373,5 @@ static inline auto lamplight(const constant metal_light* const lamps, const uint
     const float3 light = float3(frame.light) * fallen.light + fallen.transmission * (1.0F - passed) * veil;
     const float open = fallen.transmission * passed;
     const float4 color(base.rgb * open + light, 1.0F - open * (1.0F - base.a));
-    output.write(display_encoded_premultiplied(metal::min(color, float(HALF_MAX)), frame.encoding), position);
+    output.write(display_encoded(metal::min(color, float(HALF_MAX)), frame.encoding), position);
 }

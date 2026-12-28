@@ -22,7 +22,7 @@ PRESET float metal_noise_peak_four = 2.16F;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum metal_noise_basis_code {
+typedef enum __attribute__((enum_extensibility(closed))) metal_noise_basis_code {
     metal_noise_basis_code_perlin,
     metal_noise_basis_code_voronoi,
     metal_noise_basis_code_gabor,
@@ -32,7 +32,7 @@ typedef enum metal_noise_basis_code {
     metal_noise_basis_code_shard
 } metal_noise_basis_code;
 
-typedef enum metal_fractal_code {
+typedef enum __attribute__((enum_extensibility(closed))) metal_fractal_code {
     metal_fractal_code_fbm,
     metal_fractal_code_multifractal,
     metal_fractal_code_hetero_terrain,
@@ -41,16 +41,21 @@ typedef enum metal_fractal_code {
     metal_fractal_code_turbulence
 } metal_fractal_code;
 
-typedef enum metal_voronoi_feature_code {
+typedef enum __attribute__((enum_extensibility(closed))) metal_voronoi_feature_code {
     metal_voronoi_feature_code_f1,
     metal_voronoi_feature_code_f2,
     metal_voronoi_feature_code_distance_to_edge,
     metal_voronoi_feature_code_n_sphere_radius
 } metal_voronoi_feature_code;
 
-typedef enum metal_wave_type_code { metal_wave_type_code_bands, metal_wave_type_code_rings } metal_wave_type_code;
+typedef enum __attribute__((enum_extensibility(closed))) metal_wave_type_code { metal_wave_type_code_bands, metal_wave_type_code_rings } metal_wave_type_code;
 
-typedef enum metal_wave_profile_code { metal_wave_profile_code_sine, metal_wave_profile_code_saw, metal_wave_profile_code_triangle, metal_wave_profile_code_square } metal_wave_profile_code;
+typedef enum __attribute__((enum_extensibility(closed))) metal_wave_profile_code {
+    metal_wave_profile_code_sine,
+    metal_wave_profile_code_saw,
+    metal_wave_profile_code_triangle,
+    metal_wave_profile_code_square
+} metal_wave_profile_code;
 
 typedef enum metal_octaves_limit : uint32_t { metal_octaves_limit_count = 24U, metal_octaves_limit_cells = 12U } metal_octaves_limit;
 
@@ -232,27 +237,20 @@ template <metal_wave_profile_code Code>
 struct Wave_profile {
     static constexpr constant bool square = Code == metal_wave_profile_code_square;
 
-    static constexpr auto profile() {
+    static auto profile() {
         if constexpr (Code == metal_wave_profile_code_sine) {
-            return Profile<Sine_shape>{};
+            return Repeated<Profile<Sine_shape>>{};
         } else {
             constexpr float rise = Code == metal_wave_profile_code_saw ? 1.0F : square ? 0.0F : 0.5F;
-            return Profile<Wave_shape>{{.rise = rise, .hold = square ? 0.5F : 0.0F, .fall = Code == metal_wave_profile_code_triangle ? 0.5F : 0.0F}};
+            return wave_form(rise, square ? 0.5F : 0.0F, Code == metal_wave_profile_code_triangle ? 0.5F : 0.0F);
         }
     }
 
     static auto phase(const float x) -> float { return x - metal::rint(x) - (square ? 0.5F : 0.0F); }
 
-    auto level(const float x) const -> float { return profile().shape.integral(phase(x)).z; }
+    auto level(const float x) const -> float { return profile().at(phase(x)).height; }
 
-    auto averaged(const float x, const Blur blur) const -> Response<float> {
-        constexpr float widest = 0x1p8F;
-        const auto whole = [&] {
-            const auto cycle = profile().shape.integral(1.0F);
-            return Response<float>{cycle.x, 0.0F, 0.0F, metal::fdim(cycle.y, cycle.x * cycle.x), profile().shape.steepness(1.0F)};
-        };
-        return blur.width >= widest ? whole() : profile().averaged(phase(x), blur);
-    }
+    auto averaged(const float x, const Blur blur) const -> Response<float> { return profile().averaged(phase(x), blur); }
 };
 
 struct Relief_bands {
@@ -290,7 +288,6 @@ struct Wander {
 struct Self_affine_fields {
     Wander field;
     Surface_location at;
-    metal::float3x3 bend;
     Dual<2> width;
 
     static constexpr auto oblique() -> metal::float3x3 { return metal::float3x3(float3(2.0F, -2.0F, 1.0F) / 3.0F, float3(1.0F, 2.0F, 2.0F) / 3.0F, float3(-2.0F, -1.0F, 2.0F) / 3.0F); }
@@ -298,10 +295,7 @@ struct Self_affine_fields {
     auto volume(const int lane) const -> Dual<3> { return with<&Dual<3>::variance>(field.relief(lane).pulled_back(oblique()) * (1.0F / field.deviation), metal::fdim(field.drawable, field.seen)); }
 
     auto operator[](const int lane) const -> Dual<2> {
-        const Dual<3> relief = volume(lane);
-        const Dual<2> surface = along(relief, at) + width.mapped(0.0F, field.blur_rate[lane] / field.deviation);
-        const float3 change = relief.slope * bend;
-        return with<&Dual<2>::curvature>(surface, surface.curvature + metal::float2x2(change.xy, change.yz));
+        return along(volume(lane), at) + width.mapped(0.0F, field.blur_rate[lane] / field.deviation);
     }
 };
 
@@ -1070,16 +1064,8 @@ static inline auto relief_bands(const Place<3, 2, true> at, const float3 pitch, 
     return self_affine(at.at, pitch, -metal::log2(persistence), seed, finest_relief, span);
 }
 
-static inline auto relief_bands(const Surface_location at, const float3 pitch, const float persistence, const uint seed, const float span, const metal::float3x3 bend) -> Relief_bands {
-    const auto point = Dual_vector<3, 2>::made([&](const int axis) {
-        const metal::float2x2 curvature(bend[0][axis], bend[1][axis], bend[1][axis], bend[2][axis]);
-        return Dual<2>(at.point[axis], float2(at.dx[axis], at.dy[axis]), curvature);
-    });
-    return self_affine(point, pitch, -metal::log2(persistence), seed, finest_relief, span);
-}
-
-static inline auto ruggedness(const Surface_location at, const float3 pitch, const float persistence, const uint seed, const metal::float3x3 bend = metal::float3x3(0.0F)) -> Dual<2> {
-    return relief_bands(at, pitch, persistence, seed, 0.0F, bend).height;
+static inline auto ruggedness(const Surface_location at, const float3 pitch, const float persistence, const uint seed) -> Dual<2> {
+    return self_affine(at.coordinates(), pitch, -metal::log2(persistence), seed, finest_relief, 0.0F).height;
 }
 
 static inline auto undulation(const Surface_location at, const float3 pitch, const uint seed) -> Dual<2> {
@@ -1214,7 +1200,6 @@ static inline auto wander(const float3 at,
 
 template <uint Most = wander_octaves>
 static inline auto self_affine_fields(const Surface_location at,
-    const metal::float3x3 bend,
     const float wavelength,
     const float hurst,
     const float ductility,
@@ -1223,8 +1208,8 @@ static inline auto self_affine_fields(const Surface_location at,
     const float smoothing = 0.0F,
     const float3 origin = 0.0F) -> Self_affine_fields {
     const auto turn = Self_affine_fields::oblique();
-    const Dual<2> width = at.footprint(bend);
-    return {wander<Most>(turn * at.point, wavelength, hurst, ductility, width.value, seed, turn * origin, finest, smoothing), at, bend, width};
+    const Dual<2> width = at.pixel();
+    return {wander<Most>(turn * at.point, wavelength, hurst, ductility, width.value, seed, turn * origin, finest, smoothing), at, width};
 }
 
 static inline auto uneven(const float3 at, const float size, const float hurst, const float deviation, const float blur, const uint seed) -> float {

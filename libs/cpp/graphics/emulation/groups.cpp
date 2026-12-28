@@ -1,0 +1,232 @@
+#include "groups.h"
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <barrier>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <mutex>
+#include <print>
+#include <ranges>
+#include <semaphore>
+#include <span>
+#include <thread>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
+
+namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+constexpr std::uint32_t most_lanes = 64U;
+
+enum class State : std::uint8_t { running, waiting, finished };
+
+struct Meeting {
+    emulation_scope scope;
+    const void* site;
+    std::span<const std::byte> value;
+    std::span<std::byte> gathered;
+};
+
+struct Lane {
+    emulation_lane place{};
+    State state = State::running;
+    Meeting at{};
+    std::uint64_t met = 0U;
+    std::binary_semaphore released{0};
+
+    auto position() const -> std::uint32_t { return at.scope == emulation_scope_quadgroup ? place.lane % 4U : place.lane; }
+
+    auto meets(const Lane& other) const -> bool {
+        const bool near = at.scope != emulation_scope_quadgroup || place.lane / 4U == other.place.lane / 4U;
+        return state == State::waiting && other.state == State::waiting && at.scope == other.at.scope && at.site == other.at.site && near;
+    }
+};
+
+struct alignas(64) Block {
+    std::array<std::byte, 64> bytes;
+};
+
+class Group {
+public:
+    Group(const std::uint32_t most, const std::uint32_t lanes)
+        : lanes_(most), width_(std::clamp(lanes, 1U, most_lanes)) {}
+
+    auto placed(const std::uint32_t index) -> std::span<Lane> { return std::span{lanes_}.first(count_).subspan(std::min<std::size_t>(index, count_)).first(index < count_ ? 1U : 0U); }
+
+    auto whole() const -> bool { return whole_; }
+
+    auto open(const std::uint32_t count) -> void {
+        count_ = std::min<std::size_t>(count, lanes_.size());
+        std::ranges::for_each(std::views::indices(static_cast<std::uint32_t>(count_)), [&](const std::uint32_t index) {
+            const std::uint32_t simdgroup = index / width_;
+            lanes_[index].state = State::running;
+            lanes_[index].place = {
+                .index = index,
+                .count = count,
+                .simdgroup = simdgroup,
+                .simdgroups = (count + width_ - 1U) / width_,
+                .lane = index % width_,
+                .lanes = std::min(width_, count - (simdgroup * width_)),
+            };
+        });
+        memory_.clear();
+    }
+
+    auto meet(Lane& own, const Meeting& at) -> std::uint64_t {
+        {
+            const std::scoped_lock held{guard_};
+            own.at = at;
+            own.state = State::waiting;
+            settle(own);
+        }
+        own.released.acquire();
+        return own.met;
+    }
+
+    auto leave(Lane& own) -> void {
+        const std::scoped_lock held{guard_};
+        own.state = State::finished;
+        settle(own);
+    }
+
+    auto memory(const void* const key, const std::size_t size) -> void* {
+        const std::scoped_lock held{guard_};
+        return memory_.try_emplace(key, (size + sizeof(Block) - 1U) / sizeof(Block)).first->second.data();
+    }
+
+private:
+    template <typename Test>
+    static auto chosen(const std::span<Lane> lanes, const Test test) -> std::vector<Lane*> {
+        return lanes | std::views::filter(test) | std::views::transform([](Lane& lane [[clang::lifetimebound]]) { return &lane; }) | std::ranges::to<std::vector>();
+    }
+
+    static auto release(Lane& lane, const std::uint64_t met) -> void {
+        lane.met = met;
+        lane.state = State::running;
+        lane.released.release();
+    }
+
+    static auto join(const std::span<Lane> beside, const Lane& first) -> void {
+        const auto members = chosen(beside, [&](const Lane& lane) { return first.meets(lane); });
+        const auto met = std::ranges::fold_left(members, std::uint64_t{0U}, [](const std::uint64_t held, const Lane* const lane) { return held | (std::uint64_t{1U} << lane->position()); });
+        std::ranges::for_each(members, [&](const Lane* const reader) {
+            std::ranges::for_each(members, [&](const Lane* const stated) {
+                const auto value = stated->at.value;
+                std::ranges::copy(value, reader->at.gathered.subspan(stated->position() * value.size(), value.size()).begin());
+            });
+        });
+        std::ranges::for_each(members, [&](Lane* const lane) { release(*lane, met); });
+    }
+
+    auto settle(const Lane& own) -> void {
+        const auto blocked = [](const Lane& lane) { return lane.state != State::running; };
+        const auto all = std::span{lanes_}.first(count_);
+        const auto beside = all.subspan(std::size_t{own.place.simdgroup} * width_, own.place.lanes);
+        const bool met = std::ranges::all_of(beside, blocked);
+        const auto leads = [&](const Lane& lane) {
+            const auto first = std::ranges::find_if(beside, [&](const Lane& other) { return lane.meets(other); });
+            return met && lane.at.scope != emulation_scope_threadgroup && first != beside.end() && &*first == &lane;
+        };
+        std::ranges::for_each(chosen(beside, leads), [&](const Lane* const lane) { join(beside, *lane); });
+        const bool reached = std::ranges::all_of(all, blocked);
+        const auto waiting = chosen(all, [&](const Lane& lane) { return reached && lane.state == State::waiting; });
+        whole_ = whole_ && (waiting.empty() || waiting.size() == all.size());
+        std::ranges::for_each(waiting, [](Lane* const lane) { release(*lane, 0U); });
+    }
+
+    std::vector<Lane> lanes_;
+    std::size_t count_ = 0U;
+    std::uint32_t width_;
+    bool whole_ = true;
+    std::mutex guard_{};
+    std::unordered_map<const void*, std::vector<Block>> memory_{};
+};
+
+struct Seat {
+    Group* group = nullptr;
+    Lane* lane = nullptr;
+};
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constinit thread_local Seat seat{};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <std::predicate Step>
+auto exhausted(Step step) -> void {
+    while (std::invoke(step)) {
+    }
+}
+
+template <typename Work>
+auto together(const std::uint32_t count, const Work& work) -> void {
+    const auto helpers = std::views::iota(1U, count) | std::views::transform([&work](const std::uint32_t index) { return std::jthread{std::cref(work), index}; }) | std::ranges::to<std::vector>();
+    work(0U);
+}
+
+}
+
+auto emulation_lane_current() -> const emulation_lane* { return seat.lane != nullptr ? &seat.lane->place : nullptr; }
+
+#pragma clang unsafe_buffer_usage begin
+
+auto emulation_lanes_exchange(const emulation_scope scope, const void* const value, const std::size_t size, void* const gathered) -> std::uint64_t {
+    return seat.group->meet(*seat.lane, {scope, __builtin_return_address(0), {static_cast<const std::byte*>(value), size}, {static_cast<std::byte*>(gathered), size * most_lanes}});
+}
+
+#pragma clang unsafe_buffer_usage end
+
+auto emulation_lanes_wait(const emulation_scope scope) -> void { seat.group->meet(*seat.lane, {scope, __builtin_return_address(0), {}, {}}); }
+
+auto emulation_group_memory(const void* const key, const std::size_t size) -> void* { return seat.group->memory(key, size); }
+
+auto emulation_lane_absent(const char* const function, const std::uint32_t lane) -> void {
+    std::println(stderr, "Metal emulation: {} reads lane {}, and this kernel runs one thread at a time. Run it through emulation_groups_dispatch, in groups of the size it states", function, lane);
+    std::abort();
+}
+
+auto emulation_groups_dispatch(const std::uint32_t groups,
+    const std::uint32_t most,
+    const std::uint32_t lanes,
+    const std::uint32_t workers,
+    std::uint32_t (*const counted)(const void* kernel, std::uint32_t group),
+    void (*const form)(const void* kernel, std::uint32_t group, std::uint32_t index),
+    const void* const kernel) -> bool {
+    std::atomic<std::uint32_t> next{0U};
+    std::atomic<std::uint32_t> parted{0U};
+    const auto team = [&](std::uint32_t) {
+        Group group{most, lanes};
+        std::uint32_t chosen = 0U;
+        const auto take = [&]() noexcept {
+            chosen = next.fetch_add(1U, std::memory_order_relaxed);
+            group.open(chosen < groups ? counted(kernel, chosen) : 0U);
+        };
+        std::barrier<std::remove_const_t<decltype(take)>> start{static_cast<std::ptrdiff_t>(most), take};
+        const auto member = [&](const std::uint32_t index) {
+            exhausted([&] {
+                start.arrive_and_wait();
+                std::ranges::for_each(group.placed(index), [&](Lane& lane) {
+                    seat = {&group, &lane};
+                    form(kernel, chosen, index);
+                    seat = {};
+                    group.leave(lane);
+                });
+                return chosen < groups;
+            });
+        };
+        together(most, member);
+        parted.fetch_add(group.whole() ? 0U : 1U, std::memory_order_relaxed);
+    };
+    const auto wanted = workers > 0U ? workers : std::thread::hardware_concurrency();
+    together(std::clamp((wanted + most - 1U) / most, 1U, std::max(groups, 1U)), team);
+    return parted == 0U;
+}

@@ -1,8 +1,9 @@
 using System.Numerics;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
@@ -46,14 +47,14 @@ public static class Grips {
         static (ramp, at) =>
             from position in Fraction.Validated(at.X).ToOption()
             from color in ramp.At(position)
-            select new Stop(color, position),
-        Some<Comparison<Stop>>(static (left, right) => left.At.CompareTo(right.At)));
+            select new RampStop(color, position),
+        Some<Comparison<RampStop>>(static (left, right) => left.At.CompareTo(right.At)));
 
-    public static Grips<ToneCurve> Curve { get; } = Listed(
-        static (ToneCurve curve) => curve.Knots,
+    public static Grips<ResponseCurve> Curve { get; } = Listed(
+        static (ResponseCurve curve) => curve.Knots,
         static knot => knot.Vector,
         static (_, to) => Some(UnitPoint.Clamped(to)),
-        static (_, knots) => ToneCurve.Validated(knots).ToOption(),
+        static (curve, knots) => curve.With(knots).ToOption(),
         static (curve, at) => Fraction.Validated(at.X).ToOption().Map(input => new UnitPoint(input, curve.At(input))),
         Some<Comparison<UnitPoint>>(static (left, right) => left.X.CompareTo(right.X)));
 

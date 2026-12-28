@@ -21,17 +21,17 @@
 #include "model.hpp"
 #include "primitive_builds.hpp"
 #include "projections.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/identities.h"
+#include "rhino/pixels.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
 #include "rhino/widgets/lists.h"
 #include "rulers.hpp"
 #include "screens.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 
@@ -158,7 +158,7 @@ auto shaft_of(Stroke& stroke, const std::array<std::optional<Head>, 2>& heads) -
 
 // --- [LAYERS]
 
-auto halo_of(const Look& look) -> std::optional<Layer> {
+auto halo_of(const Resolved_style& look) -> std::optional<Layer> {
     const float spread = pixel_length(look, 2.0 * look.halo_width);
     return painted(look.halo, spread > 0.0F ? look.opacity : 0.0).transform([spread](const ON_Color& color) { return Layer{.spread = spread, .stroke = color, .accent = color}; });
 }
@@ -176,7 +176,7 @@ auto draw_layers(CRhinoDisplayPipeline& pipeline, const std::optional<Layer>& ha
 
 // --- [FILLS]
 
-auto draw_fill(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, std::optional<const Primitive_cache::Gradient&> ramp, const Look& look) -> void {
+auto draw_fill(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, std::optional<const Primitive_cache::Gradient&> ramp, const Resolved_style& look) -> void {
     const auto flat = [&](const ON_Color& color) {
         const auto draw = [&] { pipeline.DrawHatch(*built.fill, 0.0F, color, ON_Color::UnsetColor, &built.filled); };
         color.Alpha() > 0 ? draw_translucent(pipeline, draw) : draw();
@@ -217,7 +217,8 @@ auto hatch_at(Primitive_cache& built [[clang::lifetimebound]], double pitch) -> 
     return ON_IsValidPositiveNumber(pitch) && !equal(pitch, built.fill->PatternScale()) ? rescaled() : *built.fill;
 }
 
-auto draw_hatch(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, const Primitive& row, std::optional<const Primitive_cache::Gradient&> ramp, const Look& look, const View& view) -> void {
+auto draw_hatch(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, const Primitive& row, std::optional<const Primitive_cache::Gradient&> ramp, const Resolved_style& look, const View& view)
+    -> void {
     const ON_Plane& plane = built.fill->Plane();
     const ON_Xform device = view.device * pipeline.ModelTransform();
     const double cosine = std::cos(row.hatch_angle);
@@ -249,7 +250,7 @@ auto draw_hatch(CRhinoDisplayPipeline& pipeline, Primitive_cache& built, const P
 
 // --- [STROKES]
 
-auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const Ink& ink, const Look& look, std::optional<CRhinoCacheHandle&> cache) -> void {
+auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const Ink& ink, const Resolved_style& look, std::optional<CRhinoCacheHandle&> cache) -> void {
     const auto pattern = look.dash.pixels(look.dpi) | std::ranges::to<std::vector>();
     const float cycle = std::ranges::fold_left(pattern, 0.0F, std::plus{});
     const bool dashed = cycle > 0.0F;
@@ -315,7 +316,7 @@ auto draw_span(const Stroke& stroke, const ON_Interval& span, std::invocable<con
     span == stroke.curve->Domain() ? std::invoke(draw, *stroke.curve) : std::invoke(draw, ON_CurveProxy{stroke.curve.get(), span});
 }
 
-auto draw_gradient(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Shaft_span& shaft, const Ink& ink, const Trace& trace, const Look& look) -> bool {
+auto draw_gradient(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Shaft_span& shaft, const Ink& ink, const Trace& trace, const Resolved_style& look) -> bool {
     const auto segments = trace.lines;
     const auto& gradient = *trace.gradient;
     const float thickness = pixel_length(look, look.width) + ink.spread;
@@ -352,7 +353,7 @@ auto draw_gradient(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Shaft_
     return stops.Count() == 1 ? draw_flat() : gradient.type == ON_GradientType::Radial ? draw_radial() : draw_along();
 }
 
-auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const Ink& ink, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const Ink& ink, const Resolved_style& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     const bool comparative = occlusion == Occlusion::hidden && magic_enum::enum_flags_test(look.row.get().flags, rhino_style_flags_xray);
     const bool additive = magic_enum::enum_flags_test(look.row.get().flags, rhino_style_flags_add);
     const bool styled = !look.dash.lengths.empty() || !look.dash.previous.empty() || magic_enum::enum_flags_test(look.row.get().flags, rhino_style_flags_taper);
@@ -381,12 +382,12 @@ auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const I
 
 // --- [PRIMITIVES]
 
-auto point_style(const Look& look, bool visible) -> std::optional<ERhinoPointStyle> {
+auto point_style(const Resolved_style& look, bool visible) -> std::optional<ERhinoPointStyle> {
     const auto style = point_styles.decode(look.row.get().point_style);
     return visible && style ? std::optional{*style} : std::nullopt;
 }
 
-auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, const Resolved_style& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     Primitive_cache& built = reader.cache(primitive);
     const Primitive& row = reader.rows().primitives[primitive];
     const auto engine = values::borrowed(pipeline.Engine());
@@ -495,7 +496,7 @@ auto draw_geometry(Scene& state,
     const Reader& reader,
     const rhino_geometry_primitive& row,
     std::uint32_t primitive,
-    const Look& look,
+    const Resolved_style& look,
     Occlusion occlusion,
     const View& view,
     CRhinoDisplayPipeline& pipeline,
@@ -633,7 +634,7 @@ auto draw(Scene& state,
     const Reader& reader,
     std::uint32_t primitive,
     std::uint32_t copy,
-    const Look& look,
+    const Resolved_style& look,
     Occlusion occlusion,
     const View& view,
     CRhinoDisplayPipeline& pipeline,
@@ -693,7 +694,7 @@ auto draw(Scene& state,
     });
 }
 
-auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void {
+auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Resolved_style& look) -> void {
     const ON_Color clear{0, 0, 0, 255};
     const auto paint = [&](const Layer& layer) {
         const auto draw_points = [&](ERhinoPointStyle shape) {

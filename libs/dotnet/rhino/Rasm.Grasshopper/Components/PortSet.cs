@@ -6,10 +6,10 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using GrasshopperIO;
 using PolyType.Abstractions;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 
 namespace Rasm.Grasshopper.Components;
 
@@ -24,6 +24,8 @@ public sealed record PortSet {
     public bool IsWhole { get; private init; }
     public bool Timed { get; private init; }
     public bool HasPreview { get; init; }
+    internal bool Refines { get; private init; }
+    internal bool ReadsSolve { get; private init; }
     public Seq<Guid> Pins { get; private init; }
     public Seq<Port> Parameters { get; private init; }
     public bool Variable { get; private init; }
@@ -98,7 +100,7 @@ public sealed record PortSet {
     public static PortSet Of(Seq<Port> inputs, Seq<Port> outputs, Func<Solving, IO<LanguageExt.Unit>> solve,
         Seq<Guid> pins = default, bool whole = false, bool timed = false) {
         PortSet declared = new(inputs, outputs, at => at.Finished(() => solve(at).RunSafe(at.Environment))) {
-            Pins = pins, IsWhole = whole, Timed = timed,
+            Pins = pins, IsWhole = whole, Timed = timed, ReadsSolve = true,
         };
         return declared.BoundTo(declared);
     }
@@ -124,11 +126,14 @@ public sealed record PortSet {
                 IsWhole = inlets.Exists(static inlet => inlet.Iteration.IsSome),
                 Timed = inlets.Exists(static inlet => inlet.Timed),
                 HasPreview = outlet.HasPreview,
+                Refines = outlet.Refines,
+                ReadsSolve = inlets.Exists(static inlet => inlet.Iteration.IsSome) || toSeq(parameters).Exists(parameter =>
+                    parameter.ParameterType.Type == typeof(Solving) || (outlet.Refines && parameter.ParameterType.Type == typeof(CancellationToken))),
             };
 
             LanguageExt.Unit SolveAt(Solving at)
                 => Try.lift(() => bindings.Traverse(row => row.Input.Read(at).Map(value => (row.Set, Value: value))).As()).Run().Match(
-                    Succ: values => at.Finished(() => {
+                    Succ: values => at.Solved(() => {
                         TArgumentState arguments = start();
                         try {
                             foreach ((Setter<TArgumentState, object?> set, object? value) in values)
@@ -136,7 +141,7 @@ public sealed record PortSet {
                             TFunction target = (TFunction)(object)function;
                             IO<TResult> invocation = LanguageExt.IO.liftVAsync(() => invoke(ref target, ref arguments));
                             return (functionShape.IsAsync ? Session.Run(invocation.Scoped(Some(at.Environment))) : invocation.RunSafe(at.Environment))
-                                .Bind(value => outlet.Write(at, value));
+                                .Bind(value => outlet.Solved(at.Environment, value));
                         } finally {
                             arguments.Return();
                         }
@@ -221,7 +226,7 @@ public sealed record PortSet {
     private static Seq<Port> Coded(Seq<Port> ports) {
         Seq<(Port Port, Seq<string> Prefixes)> rows = ports.Map(static port => (port, port.SuppliedCode.Match(
             Some: static code => Seq(code),
-            None: () => Shaping.GraphemeBreaks(port.Nomen.Name).Skip(1).Map(end => port.Nomen.Name[..end]).Strict()))).Strict();
+            None: () => TextBoundaries.Graphemes(port.Nomen.Name).Skip(1).Map(end => port.Nomen.Name[..end]).Strict()))).Strict();
         Dictionary<string, int> counts = rows.Bind(static row => row.Prefixes).CountBy(static text => text.Normalize(), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(StringComparer.OrdinalIgnoreCase);
         return rows.Map(row => row.Port.SuppliedCode.IsSome ? row.Port : row.Port with {

@@ -1,5 +1,7 @@
 #include "clouds.h"
 #include "graphics/reconstruction/accumulation.h"
+#include "graphics/shading/fields/evaluation.h"
+#include "graphics/shading/fields/field.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
@@ -14,7 +16,7 @@ constexpr constant float cloud_least_transport = 0.12F;
 namespace {
 
 struct Cloud_view {
-    metal_camera_parameters camera;
+    shading_camera_pose camera;
     float2 at;
     float2 pitch;
 
@@ -23,15 +25,9 @@ struct Cloud_view {
         return {frame.view.camera, metal::fma(position, pitch, float2(frame.corner)) - float2(frame.view.jitter), pitch};
     }
 
-    auto ray(const float2 offset = float2(0.0F)) const -> Ray { return world_ray(camera, metal::fma(offset, pitch, at)); }
+    auto ray() const -> Ray { return world_ray(camera, at); }
 
-    auto footprint(const Ray sight) const -> float2 {
-        const auto span = [&](const float2 offset) {
-            const Ray adjacent = ray(offset);
-            return float2(metal::length_squared(adjacent.origin - sight.origin), metal::length_squared(adjacent.direction - sight.direction));
-        };
-        return metal::sqrt(metal::max(span(float2(1.0F, 0.0F)), span(float2(0.0F, 1.0F))));
-    }
+    auto footprint(const Ray sight) const -> float2 { return pixel_footprint(camera, sight, at, pitch); }
 };
 
 auto surface_pixel(const uint2 pixel, const uint2 size, const metal::texture2d<float, metal::access::read> depth) -> uint2 {
@@ -42,6 +38,23 @@ auto surface_pixel(const uint2 pixel, const uint2 size, const metal::texture2d<f
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+[[kernel]] void effect_cloud_placing(metal::texture2d<float, metal::access::write> answered [[texture(0)]],
+    metal::texture2d<float, metal::access::write> refined [[texture(1)]],
+    const device uchar* const chain [[buffer(0)]],
+    constant effect_cloud_places& places [[buffer(1)]],
+    constant float& time [[buffer(2)]],
+    const device Texture_picture* const pictures [[buffer(3)]]) {
+    const uint2 pixel = grid_position();
+    const float2 size = float2(places.upper) - float2(places.lower);
+    const float2 pitch = size / float2(texture_extent(answered));
+    const float2 place = metal::fma(shading::sample_position(pixel), pitch, float2(places.lower));
+    const Field_site at(Surface_location{float3(place, 0.0F), float3(pitch.x, 0.0F, 0.0F), float3(0.0F, pitch.y, 0.0F)}, time, 0.0F);
+    const effect_cloud_site found = fields_followed(chain, shared_fields(), at, Field_textures{pictures, size}, effect_cloud_site(places.site));
+    const float2 lifts(places.lifts);
+    answered.write(float4(metal::saturate(found.cover), metal::clamp(found.growth, 0.0F, places.tallest), metal::clamp(found.lift, lifts.x, lifts.y), metal::max(found.water, 0.0F)), pixel);
+    refined.write(float4(metal::max(found.refinement, 0.0F)), pixel);
+}
 
 [[kernel]] void effect_cloud_shading(
     metal::texture3d<float, metal::access::write> output [[texture(0)]], const device effect_cloud_deck* const deck [[buffer(0)]], constant effect_cloud_shade& shade [[buffer(1)]]) {
@@ -97,8 +110,8 @@ auto surface_pixel(const uint2 pixel, const uint2 size, const metal::texture2d<f
             const float cosine = metal::dot(view.direction, toward);
             const Cloud_phase phase = phase_of(here.deck, here.ice, body, cosine);
             const auto diffusion = shading::diffusion_of(cloud_medium(decks[here.deck].matter, here.ice), phase.asymmetry());
-            const float3 daylight = sight.exposure * shading::air_seen(atmosphere.direct(point, sight.bodies[body]));
-            const float3 skylight = sight.exposure * shading::air_seen(atmosphere.diffuse(point, sight.bodies[body]) + (body == 0U ? atmosphere.shone(point) : float4(0.0F)));
+            const float3 daylight = sight.exposure * air_seen(atmosphere.direct(point, sight.bodies[body]));
+            const float3 skylight = sight.exposure * air_seen(atmosphere.diffuse(point, sight.bodies[body]) + (body == 0U ? atmosphere.shone(point, sight) : float4(0.0F)));
             const float4 whole = shades.around(here.deck, body, point, toward);
             const auto direct = [&] {
                 const metal::texture3d<float> volume = stored[body * march.decks + here.deck];
@@ -145,7 +158,7 @@ auto surface_pixel(const uint2 pixel, const uint2 size, const metal::texture2d<f
         const auto aired = [&] {
             const auto open = [&](const float3 point, const uint body) { return shades.passed(point, float3(sight.bodies[body].direction), body); };
             const shading::Transported<4> between = atmosphere.between(view.origin, view.direction, distances.x, sight, open);
-            return metal::mix(seen.radiance, sight.exposure * shading::air_seen(between.radiance) * opacity + shading::air_passed(between.transmission) * seen.radiance, share);
+            return metal::mix(seen.radiance, sight.exposure * air_seen(between.radiance) * opacity + air_passed(between.transmission) * seen.radiance, share);
         };
         return float4(share > 0.0F && reached ? aired() : seen.radiance, opacity);
     };

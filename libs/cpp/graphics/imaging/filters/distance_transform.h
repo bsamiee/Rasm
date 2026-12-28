@@ -155,7 +155,7 @@ static inline auto site_offsets(const uint width, const uint laps, device short*
         const short before = offsets[column * pitch];
         const uint distance = ahead(previous, before == 0);
         const bool nearer = distance < (before == Site_column::absent ? unfound : uint(before));
-        step >= kept&& nearer ? void(offsets[column * pitch] = short(-int(distance))) : void();
+        (step >= kept && nearer) ? void(offsets[column * pitch] = short(-int(distance))) : void();
         return distance;
     });
 }

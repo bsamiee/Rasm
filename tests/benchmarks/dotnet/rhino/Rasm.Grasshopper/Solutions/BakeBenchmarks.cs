@@ -55,7 +55,7 @@ public class BakeBenchmarks {
         ImmutableArray<Point3d> shifted = [.. anchors.Select(static point => point + Vector3d.YAxis)];
         Bake initial = Bake.Named(nameof(Anchors), Garden.TreeFromList(anchors));
         Bake moved = initial with { Values = Garden.TreeFromList(shifted) };
-        return (new(anchors, initial.Into(document)), new(shifted, moved.Into(document)));
+        return (new(anchors, initial.Into(document).Map(static baked => baked.Objects)), new(shifted, moved.Into(document).Map(static baked => baked.Objects)));
     }
 
     [Benchmark]

@@ -1,0 +1,23 @@
+{
+    "material_blade": {
+        "disc_saw": { "cut": { "feed": 0.004, "nose": 0.05, "flank": 0.2, "runout": 0.00004 }, "lay": { "sweep": 0.6 } },
+        "frame_saw": { "cut": { "feed": 0.0015, "nose": 0.0028, "flank": 0.5, "runout": 0.0003 } },
+        "wire_saw": { "cut": { "feed": 0.011, "nose": 0.1, "flank": 0.2, "runout": 0.00015 } },
+        "boaster": { "cut": { "feed": 0.0033, "nose": 0.0005, "flank": 0.6, "stroke": 0.05, "lift": 0.0002, "stray": 0.15, "runout": 0.0002 } },
+        "drove": { "cut": { "feed": 0.0029, "nose": 0.0005, "flank": 0.45, "runout": 0.00008 } }
+    },
+    "material_dressing": {
+        "disc_sawn": { "blades": ["disc_saw"], "place": { "share": 1.0 }, "bruising": 1.0, "seed": 2 },
+        "frame_sawn": { "base": "disc_sawn", "blades": ["frame_saw"] },
+        "wire_sawn": { "base": "disc_sawn", "blades": ["wire_saw"], "bruising": 0.6 },
+        "flamed": { "breaking": { "amplitude": 0.0008, "wavelength": 0.012, "hurst": 0.8, "ductility": 0.2 }, "depth": 0.002, "splitting": 0.45, "bruising": 1.2, "place": { "share": 1.0 }, "seed": 4 },
+        "split": { "base": "flamed", "breaking": { "amplitude": 0.012, "wavelength": 0.25, "ductility": 0.1 }, "depth": 0.03, "splitting": 0.8, "bruising": 0.6, "seed": 5 },
+        "bush_hammered": { "blows": [{ "share": 2.0, "size": 0.0051, "least": 1.0, "depth": 0.235, "spread": 0.5, "easing": 1.0, "ridge": 0.00005, "seed": 6 }], "reference": 0.65, "splitting": 0.9, "bruising": 2.0, "place": { "share": 1.0 }, "seed": 6 },
+        "fine_bush_hammered": { "base": "bush_hammered", "blows": [{ "share": 2.0, "size": 0.0038, "least": 1.0, "depth": 0.21, "spread": 0.5, "easing": 1.0, "ridge": 0.00005, "seed": 6 }] },
+        "coarse_bush_hammered": { "base": "bush_hammered", "blows": [{ "share": 2.0, "size": 0.0089, "least": 1.0, "depth": 0.18, "spread": 0.5, "easing": 1.0, "ridge": 0.00005, "seed": 6 }] },
+        "pointed": { "base": "bush_hammered", "blows": [{ "share": 4.6, "size": 0.057, "least": 1.0, "halvings": 2, "abundance": 0.75, "nesting": 1.0, "depth": 0.21, "spread": 0.6, "easing": 0.8, "stretch": 1.0, "turn": 0.35, "ridge": 0.0002, "seed": 7 }], "lay": 0.6, "bruising": 1.5 },
+        "boasted": { "blades": ["boaster"], "bruising": 0.8, "place": { "share": 1.0 }, "seed": 9 },
+        "tooled": { "base": "boasted", "blades": ["drove"] },
+        "drafted": { "base": "pointed", "margin": { "blades": [{ "base": "boaster", "lay": { "direction": 1.5708 } }], "width": 0.038, "depth": 0.006, "shoulder": 0.004 } }
+    }
+}

@@ -4,7 +4,7 @@ using Darkroom.Grading;
 using Darkroom.Output.Formats;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -50,11 +50,11 @@ internal static class KeptFrames {
     public static IO<Unit> Keep(Guid entry, int moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default)
         => IO.lift(SequenceNumber.From(moment)).Bind(number => Save(entry, number, frame, side, stamp)).Map(unit);
 
-    internal static IO<KeptGeneration> Capture(TakeFrame take, Guid entry, int side, EffectChain grade, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default)
-        => (from captured in stamp.Map(IO.pure).IfNone(() => DocumentEvents.Stamp(take.Document))
-            from run in GradeEffect.Definition.Run(Some(take.Document), grade)
-            from frame in use(GradedFrame.Open(run, take, Some(captured)))
-            from kept in Save(entry, take.Moment.Number.IfNone(SequenceNumber.MinValue), frame, side, Some(captured), attempt)
+    internal static IO<KeptGeneration> Capture(RenderedView view, Guid entry, SequenceNumber moment, int side, EffectChain grade, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default)
+        => (from captured in stamp.Map(IO.pure).IfNone(() => DocumentStamp.Of(view.Document))
+            from run in GradeEffect.Definition.Run(Some(view.Document), grade)
+            from frame in use(GradedFrame.Open(run, view, Some(captured)))
+            from kept in Save(entry, moment, frame, side, Some(captured), attempt)
             select kept).Bracket();
 
     internal static IO<KeptGeneration> Save(Guid entry, SequenceNumber moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default, Option<Guid> attempt = default) {
@@ -238,9 +238,9 @@ internal static class KeptFrames {
             (from kept in use(() => frame)
              from run in GradeEffect.Definition.Run(Some(doc), stack)
              from pixels in kept.Proxy(1280, proxy => (run with { Depth = Some(OutputDepth.UInt8), Camera = Some(kept.Camera) }).Rendered(proxy))
-             from codec in IO.lift(RasterCodec.Jpeg.Validated(82, JpegColor.Ratio420))
+             from codec in IO.lift(JpegCodec.Validated(82, JpegColor.Ratio420))
              from metadata in OutputTarget.Metadata(doc, Some(frame.Camera))
              from bytes in use(static () => new MemoryStream())
-             from written in new ImageFile.Raster(pixels, Alpha: false, codec).Write(metadata, bytes)
-             select (Filename: $"{print.Entry:N}.jpg", Picture: new ReadOnlyMemory<byte>(bytes.ToArray()))).Bracket()).As());
+             from written in new ImageFile.Jpeg(pixels, codec).Write(metadata, bytes)
+             select (Filename: $"{print.Entry:N}{ImageFormat.Jpeg.Extension}", Picture: new ReadOnlyMemory<byte>(bytes.ToArray()))).Bracket()).As());
 }

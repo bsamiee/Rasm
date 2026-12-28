@@ -1,5 +1,4 @@
 using Eto.Drawing;
-using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -23,16 +22,10 @@ public sealed partial class DisplayPixelFormat {
 
     internal int Bytes => Layout.GetBytesPerPixel();
 
-    internal Fin<(PixelExtent Extent, int Stride)> Storage(System.Drawing.Size size, nuint stride, nuint length)
-        => PixelExtent.Validated(size.Width, size.Height).Bind(extent => stride <= int.MaxValue && length <= int.MaxValue
-            && (long)stride % Bytes == 0 && (long)stride / Bytes >= extent.Width
-            && (long)stride * extent.Height == (long)length
-                ? Fin.Succ((extent, (int)stride))
-                : Fault.Of(RhinoReason.OutOfRange, (size, stride, length)));
-}
-
-public sealed record ScreenPath(params Seq<PathFigure> Figures) {
-    internal rhino_path_segment[] Rows => [.. Figures.Bind(static figure => figure.Rows)];
+    internal Fin<int> Stride(System.Drawing.Size size, nuint stride, nuint length)
+        => Fault.Unless(size is { Width: > 0, Height: > 0 } && stride <= int.MaxValue && length <= int.MaxValue
+            && (long)stride % Bytes == 0 && (long)stride / Bytes >= size.Width && (long)stride * size.Height == (long)length,
+            RhinoReason.OutOfRange, (size, stride, length)).Map(_ => (int)stride);
 }
 
 public sealed record PathFigure(PointF Start, Seq<PathSegment> Segments, bool Closed = false) {
@@ -57,16 +50,14 @@ public closed record PathSegment {
         };
 }
 
-public closed record PathFill {
-    public sealed record Solid(System.Drawing.Color Color) : PathFill;
-    public sealed record Gradient(ColorGradient Value) : PathFill;
-    public sealed record Texture(DisplayImage.Pixels Image, Transform Placement, float Opacity = 1f) : PathFill;
+public readonly union PathFill(System.Drawing.Color, ColorGradient, PathFill.Texture) {
+    public sealed record Texture(DisplayImage.Pixels Image, Transform Placement, float Opacity = 1f);
 }
 
 public closed record DisplayImage {
     public sealed record Svg(string Text, System.Drawing.Size Size) : DisplayImage {
-        internal IO<Pixels> Raster => IO.lift(() => PixelExtent.Validated(Size.Width, Size.Height).Bind(extent =>
-            Optional(DrawingUtilities.PixelsFromSvg(Text, extent.Width, extent.Height, premultiplyAlpha: false, System.Drawing.Color.Empty))
+        public IO<Pixels> Raster => IO.lift(() => Fault.Unless(Size is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, Size).Bind(_ =>
+            Optional(DrawingUtilities.PixelsFromSvg(Text, Size.Width, Size.Height, premultiplyAlpha: false, System.Drawing.Color.Empty))
                 .Map(bytes => new Pixels(bytes, Size) { Format = DisplayPixelFormat.Rgba8 })
                 .ToFin(Fault.Of(RhinoReason.Declined, (typeof(Svg), Size)))));
     }
@@ -79,11 +70,11 @@ public closed record DisplayImage {
             DisplayPixelFormat format = toSeq(DisplayPixelFormat.Items).Find(held => held.Layout == image.ColorType).IfNone(DisplayPixelFormat.Rgba8);
             SKImageInfo info = image.Info.WithColorType(format.Layout).WithAlphaType(SKAlphaType.Unpremul);
             System.Drawing.Size size = new(info.Width, info.Height);
-            return format.Storage(size, (nuint)info.RowBytes, (nuint)info.BytesSize64).Bind(storage => {
-                byte[] pixels = GC.AllocateUninitializedArray<byte>(storage.Stride * storage.Extent.Height);
+            return format.Stride(size, (nuint)info.RowBytes, (nuint)info.BytesSize64).Bind(stride => {
+                byte[] pixels = GC.AllocateUninitializedArray<byte>(stride * size.Height);
                 unsafe {
                     fixed (byte* start = pixels)
-                        return Fault.Unless(image.ReadPixels(info, (nint)start, storage.Stride), RhinoReason.Declined, info)
+                        return Fault.Unless(image.ReadPixels(info, (nint)start, stride), RhinoReason.Declined, info)
                             .Map(_ => new Pixels(pixels, size) { Format = format });
                 }
             });
@@ -101,19 +92,19 @@ public closed record DisplayImage {
             });
         }).Run();
 
-        internal Fin<(PixelExtent Extent, int Stride)> Storage
-            => Format.Storage(Size, RowBytes.Match(
+        public Fin<int> Stride
+            => Format.Stride(Size, RowBytes.Match(
                 Some: static bytes => (nuint)bytes, None: () => (nuint)Size.Width * (nuint)Format.Bytes), (nuint)Data.Length);
 
-        internal Fin<DisplayBitmap> Bitmap()
-            => Storage.Bind(storage => new PixelView(storage.Extent, storage.Stride, Format, Data.Span, BottomUp).ToBitmap())
+        public Fin<DisplayBitmap> Bitmap()
+            => Stride.Bind(stride => new PixelView(Size, stride, Format, Data.Span, BottomUp).ToBitmap())
                 .Bind(bitmap => Try.lift(() => {
                     using (bitmap)
                         return new DisplayBitmap(bitmap);
                 }).Run());
     }
 
-    public sealed record Path(ScreenPath Outline) : DisplayImage {
+    public sealed record Path(params Seq<PathFigure> Figures) : DisplayImage {
         public Option<PathFill> Fill { get; init; }
         public Option<DisplayPen> Stroke { get; init; }
     }
@@ -128,10 +119,10 @@ public closed record DisplayImage {
             }).Map<Func<DisplayPipeline, System.Drawing.Rectangle, Fin<Unit>>>(bitmap => (pipeline, area) =>
                 Try.lift(() => pipeline.DrawBitmap(bitmap, area.X, area.Y, area.Width, area.Height)).Run());
 
-    internal unsafe IO<rhino_handle> Added
+    public unsafe IO<rhino_handle> Added
         => this switch {
             Svg svg => svg.Raster.Bind(static pixels => pixels.Added),
-            Pixels pixels => IO.lift(() => pixels.Storage).Bind(storage => Native.Acquire(pixels, (session, handle) => {
+            Pixels pixels => IO.lift(() => pixels.Stride).Bind(stride => Native.Acquire(pixels, (session, handle) => {
                 fixed (byte* bytes = pixels.Data.Span) {
                     rhino_drawing drawing = new() {
                         kind = rhino_drawing_kind.bitmap,
@@ -139,7 +130,7 @@ public closed record DisplayImage {
                             bitmap = new() {
                                 data = bytes,
                                 length = (nuint)pixels.Data.Length,
-                                stride = (nuint)storage.Stride,
+                                stride = (nuint)stride,
                                 region = new System.Drawing.Rectangle(System.Drawing.Point.Empty, pixels.Size),
                                 format = (rhino_pixel_format)pixels.Format.Key,
                                 pixel_size = (uint)pixels.Format.Bytes,
@@ -152,7 +143,7 @@ public closed record DisplayImage {
             })),
             Path path => path.Fill.Bind(static fill => fill switch {
                 PathFill.Texture { Image: var image } => Some(image),
-                PathFill.Solid or PathFill.Gradient => Option<Pixels>.None,
+                System.Drawing.Color or ColorGradient => Option<Pixels>.None,
             })
                 .Traverse(static image => Scopes.Owned(image.Added))
                 .As()
@@ -168,11 +159,11 @@ public closed record DisplayImage {
         }).RunSafe();
 
     private static unsafe rhino_status Outlined(rhino_session* session, Path path, Option<rhino_handle> texture, rhino_handle* handle) {
-        rhino_path_segment[] segments = path.Outline.Rows;
+        rhino_path_segment[] segments = [.. path.Figures.Bind(static figure => figure.Rows)];
         float[] pattern = path.Stroke.Map(static pen => pen.PatternAsArray()).IfNone([]);
         ColorStop[] stops = path.Fill.Bind(static fill => fill switch {
-            PathFill.Gradient { Value: var gradient } => Some(gradient.GetColorStops()),
-            PathFill.Solid or PathFill.Texture => Option<ColorStop[]>.None,
+            ColorGradient gradient => Some(gradient.GetColorStops()),
+            System.Drawing.Color or PathFill.Texture => Option<ColorStop[]>.None,
         }).IfNone([]);
         rhino_color[] colors = [.. stops.Select(static stop => Native.Argb(stop.Color))];
         float[] positions = [.. stops.Select(static stop => (float)stop.Position)];
@@ -201,8 +192,8 @@ public closed record DisplayImage {
 
     private static unsafe rhino_path_fill Filled(PathFill fill, Option<rhino_handle> texture, nint colors, nint stops, nuint count)
         => fill switch {
-            PathFill.Solid { Color: var color } => new() { kind = rhino_path_fill_kind.color, data = new() { color = Native.Argb(color) } },
-            PathFill.Gradient { Value: var gradient } => new() {
+            System.Drawing.Color color => new() { kind = rhino_path_fill_kind.color, data = new() { color = Native.Argb(color) } },
+            ColorGradient gradient => new() {
                 kind = rhino_path_fill_kind.gradient,
                 data = new() {
                     gradient = new() {

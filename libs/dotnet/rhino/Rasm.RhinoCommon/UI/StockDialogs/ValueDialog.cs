@@ -1,18 +1,18 @@
 using Eto.Forms;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
-using Rasm.RhinoCommon.UI.Pickers;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -58,7 +58,7 @@ public closed record ValueKind<T> where T : notnull {
 }
 
 public sealed record ValueDialog<T>(Rhino.UI.LocalizeStringPair Title, ValueKind<T> Kind) : StockDialog<T> where T : notnull {
-    public Option<ControlForm> Form { get; init; }
+    public Option<ControlKind> Form { get; init; }
     public Option<Rhino.UI.LocalizeStringPair> Message { get; init; }
     public Option<T> Initial { get; init; }
     public Option<Func<T, IO<Unit>>> Preview { get; init; }
@@ -89,7 +89,7 @@ public sealed record ValueDialog<T>(Rhino.UI.LocalizeStringPair Title, ValueKind
             ValueKind<T>.List list =>
                 from held in IO.lift(() => Initial.Map(list.Held).IfNone(() => list.Names.Map(static _ => false)).Strict())
                 from valid in IO.lift(() => Fault.Unless(held.Count == list.Names.Count, RhinoReason.Mismatched, (held.Count, list.Names.Count)))
-                from picks in Form.Exists(static form => form == ControlForm.Check) || list.Names.Distinct().Count != list.Names.Count
+                from picks in Form.Exists(static form => form == ControlKind.Check) || list.Names.Distinct().Count != list.Names.Count
                     ? StockDialog.Answered(() => Optional(ShowCheckListBox(Title.Local, Said, list.Names.ToArray(), [.. held]))).Map(static states => toSeq(states))
                     : StockDialog.Answered(() => Optional(ShowMultiListBox(Title.Local, Said,
                         [.. list.Names], [.. list.Names.Zip(held).Filter(static pair => pair.Second).Map(static pair => pair.First)])))
@@ -122,7 +122,7 @@ public sealed record ValueDialog<T>(Rhino.UI.LocalizeStringPair Title, ValueKind
     private IO<T> Listed(Seq<T> items)
         => StockDialog.Answered(() => {
             Seq<Picked<T>> rows = items.Map(static item => new Picked<T>(item, Item.Named(unit, item).Name)).Strict();
-            return Form.Exists(static form => form == ControlForm.Menu) && toSeq(rows.DistinctBy(static row => row.Name, StringComparer.Ordinal)).Count == rows.Count
+            return Form.Exists(static form => form == ControlKind.Menu) && toSeq(rows.DistinctBy(static row => row.Name, StringComparer.Ordinal)).Count == rows.Count
                 ? Optional(ShowComboListBox(Title.Local, Said, rows.Map(static row => row.Name).ToArray()))
                     .Bind(name => rows.Find(row => StringComparer.Ordinal.Equals(row.Name, name))).Map(static row => row.Value)
                 : ShowListBox(Title.Local, Said, rows.ToArray(), Initial.Bind(value => rows.Find(row => System.Collections.Generic.EqualityComparer<T>.Default.Equals(row.Value, value)))

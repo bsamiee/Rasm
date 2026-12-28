@@ -6,7 +6,6 @@
         <Version>0.1.0</Version>
         <Description>Simulate fluids, fire, smoke, waves and particles in physical units on a Metal GPU and draw them as textures</Description>
         <InterfaceLibrary>rasm-simulation</InterfaceLibrary>
-        <SupportedPlatforms>macOS</SupportedPlatforms>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -24,7 +23,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
+        <BindingHeader Include="$(NativeSources)scheduling/status.h" MethodClassName="StatusTypes" />
         <BindingHeader Include="$(NativeSources)simulation/**/*.h" LibraryPath="$(InterfaceLibrary)"
-            Using="Rasm.Imaging.Effects.Atmosphere;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
+            Using="Rasm.Imaging.Skies;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>
 </Project>

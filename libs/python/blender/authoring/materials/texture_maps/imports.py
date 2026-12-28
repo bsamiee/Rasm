@@ -6,20 +6,19 @@ from pathlib import Path
 from typing import Annotated, Final
 
 import bpy
-from expression import Ok, option, Some
+from expression import Ok, option
 import msgspec
 
-from rasm.addons.commands.calls import Call
-from rasm.addons.commands.file_browser import Open
-from rasm.addons.commands.operators import Operator
-from rasm.addons.commands.results import Answer, Done, ReportEntry, Unchanged
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.addons.operators.file_browser import OpenFiles
+from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult, Report
+from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.materials.overrides import material
 from rasm.materials.slots import ACTIVE_OBJECT, assign_material
-from rasm.materials.texture_maps.sets import DisplacementMap, Textured, TextureProjection
+from rasm.materials.texture_maps.sets import DisplacementMap, Textured
 from rasm.records.faults import Fault, Outcome, Reason
-from rasm.records.names import label
 from rasm.records.transactions import commit
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -34,7 +33,12 @@ class TextureImport(bpy.types.PropertyGroup):
 
     openpbr: Annotated[bool, bpy.props.BoolProperty(name="OpenPBR", description="Use OpenPBR shading and native map values in place of Principled BSDF", default=True)]
     projection: Annotated[
-        str, bpy.props.EnumProperty(name="Projection", items=enum_items((mode.name, label(mode.name.lower()), mode.value) for mode in TextureProjection), default=TextureProjection.FLAT.name)
+        str,
+        bpy.props.EnumProperty(
+            name="Projection",
+            items=enum_items(item for item in Descriptor.of(bpy.types.ShaderNodeTexImage, "projection", bpy.types.EnumProperty).prop.enum_items if item.identifier in {"FLAT", "BOX"}),
+            default="FLAT",
+        ),
     ]
     projection_blend: Annotated[float, bpy.props.FloatProperty(name="Box Blend", min=0.0, max=1.0, subtype="FACTOR")]
     uv_map: Annotated[str, bpy.props.StringProperty(name="UV Map", description="UV layer used by image sampling and tangent normals")]
@@ -48,11 +52,11 @@ class TextureImport(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, setup: TextureImport, _identity: Identity, /) -> None:
+def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, setup: TextureImport, _addon: Addon, /) -> None:
     layout.prop(setup, "openpbr")
     layout.prop(setup, "projection")
-    match TextureProjection[setup.projection], context.active_object:
-        case TextureProjection.BOX, _:
+    match setup.projection, context.active_object:
+        case "BOX", _:
             layout.prop(setup, "projection_blend")
         case _, bpy.types.Object(data=bpy.types.Mesh() as mesh):
             layout.prop_search(setup, "uv_map", mesh, "uv_layers")
@@ -67,33 +71,33 @@ def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, se
     relief.prop(setup, "displacement_midlevel")
 
 
-@Operator.of(TextureImport, condition=Some(ACTIVE_OBJECT), invoke=Some(Open[TextureImport](extensions=lambda _: _IMAGE_EXTENSIONS)), draw=Some(_texture_controls))
-def import_texture_set(call: Call[TextureImport]) -> Outcome[Answer]:
+@Operator.of(TextureImport, condition=ACTIVE_OBJECT, invoke=OpenFiles[TextureImport](extensions=lambda _: _IMAGE_EXTENSIONS), draw=_texture_controls)
+def import_texture_set(call: Call[TextureImport]) -> Outcome[OperatorResult]:
     """Builds texture set material from chosen files into active object's active slot, noting unmatched files."""
 
-    def assigned(setup: Textured, unmatched: tuple[Path, ...]) -> Outcome[Answer]:
+    def assigned(setup: Textured, unmatched: tuple[Path, ...]) -> Outcome[OperatorResult]:
         if not setup.maps:
-            return Ok(Unchanged(reason="No chosen file matches a map kind"))
+            return Ok(Cancelled(reason="No chosen file matches a map kind"))
 
         form = call.properties
         setup = msgspec.structs.replace(
             setup,
             openpbr=form.openpbr,
-            projection=TextureProjection[form.projection],
+            projection="BOX" if form.projection == "BOX" else "FLAT",
             projection_blend=form.projection_blend,
             uv_map=form.uv_map,
             repeat=(form.repeat[0], form.repeat[1]),
             opacity_channel="Alpha" if form.opacity_channel == "Alpha" else "Color",
             displacement=DisplacementMap(scale=form.displacement_scale, midlevel=form.displacement_midlevel) if form.deform else None,
         )
-        notes: tuple[ReportEntry, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
+        notes: tuple[Report, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
         with ExitStack() as rollback:
             return commit(
                 option
                 .of_optional(call.context.active_object)
                 .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
-                .bind(lambda item: material(setup, call.identity, Some(rollback)).bind(partial(assign_material, rollback, item)))
-                .map(lambda _: Done(notes=notes)),
+                .bind(lambda item: material(setup, call.addon, rollback).bind(partial(assign_material, rollback, item)))
+                .map(lambda _: Finished(reports=notes)),
                 rollback,
             )
 

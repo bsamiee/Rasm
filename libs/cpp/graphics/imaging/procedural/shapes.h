@@ -7,6 +7,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
@@ -137,7 +138,7 @@ static inline auto bolt_subfork(const Bolt_path parameters, const int index) -> 
     };
     const auto twig_branch = [&]() -> Bolt_subfork {
         const Bolt_subfork base = trunk_branch(parent);
-        const float place = metal::fract(math_golden_angle / math_tau * float(twig / primary_count) + fixed(index).y);
+        const float place = golden_sequence(uint(twig / primary_count), fixed(index).y);
         const int node = forks / 4 + int(place * float(forks / 2));
         const float remain = 1.0F - float(node) / float(forks);
         return {

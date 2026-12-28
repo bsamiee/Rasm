@@ -1,12 +1,12 @@
 """What rain, frost, feet and tools take off a surface."""
 
-from typing import Annotated
+from typing import Annotated, override
 
 import msgspec
 
-from rasm.materials.patterns.fields import patches, ruggedness
-from rasm.materials.patterns.processes import Length, Process, Share, SurfaceState, Years
-from rasm.nodes.expressions.terms import clamped, math, mixed, positive
+from rasm.materials.forming.fields import patches, ruggedness
+from rasm.materials.forming.processes import Length, Process, Share, SurfaceState, Years
+from rasm.nodes.expressions.values import clamp, math, mix, positive
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -22,6 +22,7 @@ class Erosion(Process, frozen=True, kw_only=True):
     unevenness: Annotated[Share, msgspec.Meta(description="Change of the loss from place to place")] = 0.35
     patch: Annotated[Length, msgspec.Meta(description="Size of those places", extra={"usual": (0.005, 0.3)})] = 0.03
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Takes depth by hardness, so mortar recedes behind brick and a skin holds until it is breached."""
         years = math("DIVIDE", math("MINIMUM", self.age, held.age), 100.0)
@@ -41,12 +42,13 @@ class Abrasion(Process, frozen=True, kw_only=True):
     share: Annotated[Share, msgspec.Meta(description="Share of the area it reached. Link a painted path here")] = 1.0
     patch: Annotated[Length, msgspec.Meta(description="Size of the places it reached", extra={"usual": (0.05, 2.0)})] = 0.3
 
+    @override
     def formed(self, held: SurfaceState, /) -> SurfaceState:
         """Cuts only what stands above the plane, so layers survive in hollows and part on crests."""
         reached = patches(ruggedness(held.site, self.patch, 0.55, seed=held.object + self.seed), self.share, 0.6)
-        yielding = mixed(self.pressure, positive(1.0 - held.hardness), 1.0)
+        yielding = mix(self.pressure, positive(1.0 - held.hardness), 1.0)
         touched = positive(yielding * self.depth - held.hollow) * reached
-        return held.carved(touched, self.patch).polished(clamped(touched * 20000.0) * self.polish)
+        return held.carved(touched, self.patch).polished(clamp(touched * 20000.0) * self.polish)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

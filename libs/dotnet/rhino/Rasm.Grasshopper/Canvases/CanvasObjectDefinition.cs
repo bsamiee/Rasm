@@ -1,4 +1,5 @@
 using Eto.Drawing;
+using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.UI.Canvas;
@@ -7,11 +8,12 @@ using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using GrasshopperIO;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Panels;
 
 namespace Rasm.Grasshopper.Canvases;
 
@@ -28,41 +30,27 @@ public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Fun
 
 public sealed class CanvasObjectScope<TState> where TState : notnull {
     private static readonly Name s_key = new(nameof(IStateHost.State));
+    private readonly TState _initial;
 
     public IDocumentObject Owner { get; }
     public Preference<TState> State { get; }
     public StateSource<TState> Source { get; }
 
     internal CanvasObjectScope(IDocumentObject owner, TState initial) {
+        _initial = initial;
         Owner = owner;
         State = ObjectValue.Of(owner, s_key, initial, owner.Nomen);
-        Source = State.State with {
-            Write = commit => Updated((commit.Name, Owner.Nomen.Name), commit.Change, None),
-            Atomic = true,
-        };
+        Source = StateSource.Of(State.Read, State.State.Changed,
+            commit => ObjectValue.Modify(owner, s_key, initial, (commit.Name, owner.Nomen.Name), commit.Change)) with { Atomic = true };
     }
 
-    public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Option<Guid> gesture = default)
-        => Updated(name, prior => change(prior), gesture);
+    public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Guid gesture = default)
+        => ObjectValue.Modify(Owner, s_key, _initial, name, prior => Fin.Succ(change(prior)), gesture);
 
     public IO<Unit> Edit(Canvas canvas, RectangleF frame)
         => (from current in State.Read
-            from edited in CanvasView.Edit(canvas, frame, Owner, current, next =>
-                Seq<DocumentEdit>(ObjectValue.Storing(s_key, next).At(Owner)))
+            from edited in canvas.EditInline(Owner, frame, Garden.Pear(current), next => Seq(ObjectValue.Storing(Owner, s_key, next.Item)))
             select unit).OnMainThread;
-
-    private IO<Unit> Updated(VerbNoun name, Func<TState, Fin<TState>> change, Option<Guid> gesture) {
-        IO<Option<ObjectChange.Stored>> plan =
-            from prior in State.Read
-            from next in LanguageExt.IO.lift(() => change(prior))
-            select Conversions.Present(!Conversions.Same(prior, next), next).Map(value => ObjectValue.Storing(s_key, value, gesture));
-        return LanguageExt.IO.lift(() => Owner.Document is { } document
-            ? DocumentEdit.Apply(document, name,
-                from attached in LanguageExt.IO.lift(() => DocumentEdit.Member(document, Owner))
-                from stored in plan
-                select stored.Map(edit => (DocumentEdit)edit.At(Owner)).ToSeq()).Map(unit)
-            : plan.Bind(stored => stored.Traverse(edit => edit.Commit(Owner, name)).As()).Map(unit)).Flatten().OnMainThread;
-    }
 }
 
 internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomIoId, IStateHost

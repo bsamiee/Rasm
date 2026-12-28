@@ -40,7 +40,8 @@ static_assert(sizeof(imaging_row_sort) == 4U && alignof(imaging_row_sort) == 4U)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-size_t imaging_row_sort_plan(const imaging_row_sort* _Nonnull sort, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_row_sort_plan(
+    const imaging_row_sort* _Nonnull sort, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
@@ -53,13 +54,6 @@ static inline auto ordered_float(const float value) -> uint {
     constexpr uint sign = uint(1) << (sizeof(uint) * CHAR_BIT - 1U);
     const uint bits = as_type<uint>(value);
     return (bits & sign) != 0U ? 0U - bits : bits | sign;
-}
-
-static inline auto span_key(const float metric, const float low, const float high, const bool descending) -> float4 {
-    const bool wrapped = low > high;
-    const bool2 within(metric >= low, metric <= high);
-    const bool member = wrapped ? metal::any(within) : metal::all(within);
-    return metal::isfinite(metric) ? float4(descending ? -metric : metric, float(member ? span_place_member : span_place_outside), float(wrapped && within.x == descending), 0.0F) : float4(0.0F);
 }
 
 static inline auto radix_digit(const Radix_pass pass, const uint key) -> uint { return (pass.descending != 0U ? ~key : key) >> pass.shift & (radix_digits - 1U); }

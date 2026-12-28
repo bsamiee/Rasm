@@ -1,4 +1,4 @@
-"""Registration and access for Blender form pointer properties."""
+"""Settings attached to a Blender type as a registered property group, with their locks, presets and history."""
 
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, contextmanager, ExitStack
@@ -12,25 +12,26 @@ from typing import ClassVar, Final, Never, TYPE_CHECKING
 import bpy
 from expression import Error, fst, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
+from expression.extra.result import catch
 import msgspec
 
+from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Startup
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.acquisitions import Tier
-from rasm.addons.registration.declarations import Acquisitions
-from rasm.addons.registration.forms import Callbacks, Changed, declaring, pointed
+from rasm.addons.registration.declarations import Declarations
+from rasm.addons.settings.definitions import property_definitions
+from rasm.addons.settings.forms import hosted, PropertyCallbacks, scoped_form, Update
 from rasm.addons.settings.presets import skipped_paths
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import node_trees
-from rasm.datablocks.rna.definitions import annotated
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
+from rasm.datablocks.rna.paths import prefixes
+from rasm.datablocks.rna.structs import BpyStruct, rna_definition
 from rasm.datablocks.rna.values import is_stored
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import PropertyOwner, RecordProperty
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
-from rasm.records.history import Dated, History, Retention
+from rasm.records.history import Dated, History, Retention, Step
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -39,7 +40,7 @@ if TYPE_CHECKING:
 
 
 class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
-    """Registered pointer property over its target class and the form group it holds, with locks and snapshot history."""
+    """Attached settings of the enabled add-on: each owner's group, its locks, presets and history."""
 
     __slots__ = ("form", "name", "owner")
 
@@ -64,36 +65,19 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
     def locks(self, host: PropertyOwner) -> Outcome[frozenset[str]]:
         """Read the locked property paths for the host."""
-        return self._locks(self.struct(host)).map(lambda held: frozenset(map(rna, held)))
+        return self._locks(self.struct(host))
 
-    def _locks(self, group: bpy.types.PropertyGroup, /) -> Outcome[frozenset[RnaPath]]:
+    def _locks(self, group: bpy.types.PropertyGroup, /) -> Outcome[frozenset[str]]:
         return self.lock_store.read(group).map(lambda found: frozenset(path for key in found.default_value(frozenset()) for path in self._lock_path(key).to_option().to_list()))
 
-    def _lock_path(self, key: str, /) -> Outcome[RnaPath]:
-        def member(descriptor: Descriptor) -> RnaPath:
-            return next(
-                (
-                    ancestor.member
-                    for part in range(1, len(descriptor.owner) + 1)
-                    for ancestor in Descriptor.resolve(self.form, descriptor.owner[:part], bpy.types.Property).to_option().to_list()
-                    if ancestor.compound
-                ),
-                descriptor.member,
-            )
-
-        return (
-            parsed_path(key)
-            .to_option()
-            .filter(lambda path: bool(path) and path[0] in annotated(self.form))
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, self.form, member=key))
-            .bind(lambda path: Descriptor.resolve(self.form, path, bpy.types.Property))
-            .map(member)
-        )
+    def _lock_path(self, key: str, /) -> Outcome[str]:
+        declared = Ok(key).filter_with(lambda path: not property_definitions(self.form).keys().isdisjoint(prefixes(path)[:1]), lambda path: Fault.of(Reason.ABSENT, self.form, member=path))
+        return declared.bind(lambda path: Descriptor.resolve(self.form, path, bpy.types.Property)).map(lambda descriptor: descriptor.whole.path)
 
     def toggled(self, host: PropertyOwner, key: str) -> Outcome[None]:
         """Toggles a lock on an RNA member. Array and collection elements lock the member as a whole."""
         group = self.struct(host)
-        return self._lock_path(key).bind(lambda path: self._locks(group).bind(lambda held: self.lock_store.write(group, frozenset(map(rna, held ^ {path})))))
+        return self._lock_path(key).bind(lambda path: self._locks(group).bind(lambda held: self.lock_store.write(group, held ^ {path})))
 
     # --- [PRESETS]
 
@@ -102,18 +86,18 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         group = self.struct(host)
         return Snapshot.capture(group).bind(lambda current: current.projected(group, current, skipped_paths(group)).map(fst))
 
-    def excluded(self, host: PropertyOwner, *, incoming: tuple[Snapshot, ...] = ()) -> Outcome[frozenset[RnaPath]]:
+    def excluded(self, host: PropertyOwner, *, incoming: tuple[Snapshot, ...] = ()) -> Outcome[frozenset[str]]:
         """Returns paths left untouched by presets, including RNA exclusions in incoming collection rows and live locks."""
         return self._excluded(self.struct(host), incoming)
 
-    def _excluded(self, group: bpy.types.PropertyGroup, incoming: tuple[Snapshot, ...], /) -> Outcome[frozenset[RnaPath]]:
+    def _excluded(self, group: bpy.types.PropertyGroup, incoming: tuple[Snapshot, ...], /) -> Outcome[frozenset[str]]:
         return self._locks(group).map(lambda held: skipped_paths(group, incoming) | held)
 
     def applied(self, host: PropertyOwner, preset: Snapshot) -> Outcome[bool]:
         """Applies the changed, unlocked preset values and returns whether it wrote."""
         group = self.struct(host)
 
-        def apply(current: Snapshot, excluded: frozenset[RnaPath]) -> Outcome[bool]:
+        def apply(current: Snapshot, excluded: frozenset[str]) -> Outcome[bool]:
             return preset.projected(group, current, excluded).bind(lambda pair: pair[0].apply(group).outcome.map(lambda _: True) if pair[1] != current else Ok(False))
 
         return combined(Snapshot.capture(group), self._excluded(group, (preset,))).bind(apply)
@@ -140,12 +124,12 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         """Undoes for positive offset, redoes for negative, preserving both branches on refusal."""
         group = self.struct(host)
 
-        def moved(target: Snapshot, arrived: History[Snapshot], kept: History[Snapshot]) -> Outcome[Option[None]]:
-            answer = target.apply(group).outcome
-            return combined(answer, self.history_store.write(group, arrived if answer.is_ok() else kept)).map(lambda *_: Some(None))
+        def moved(step: Step[Snapshot]) -> Outcome[Option[None]]:
+            answer = step.value.apply(group).outcome
+            return combined(answer, self.history_store.write(group, step.applied if answer.is_ok() else step.refused)).map(lambda *_: Some(None))
 
         def navigated(record: Snapshot, history: History[Snapshot]) -> Outcome[Option[None]]:
-            return history.step(offset, Dated(moment=moment, value=record), retention).map(lambda found: moved(*found)).default_value(Ok(NOTHING))
+            return history.step(offset, Dated(moment=moment, value=record), retention).map(moved).default_value(Ok(NOTHING))
 
         return combined(Snapshot.capture(group), self._history(group)).bind(navigated)
 
@@ -201,9 +185,12 @@ class Attached[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
 
 
 class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
-    """Form, pointer owner and callbacks for a registered property group."""
+    """Settings of one form on every data-block, or other owner, of a Blender type.
 
-    __slots__ = ("_callbacks", "changed", "form", "key", "owner", "seed")
+    `seed` supplies values for owners in a file that hold none, `update` runs when any setting changes, and `callbacks` gives named settings their own.
+    """
+
+    __slots__ = ("_callbacks", "form", "key", "owner", "seed", "update")
 
     def __init__(
         self,
@@ -211,21 +198,21 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
         key: Identifier,
         form: type[G],
         owner: type[PropertyOwner],
-        seed: Option[Callable[[Identity], Outcome[Snapshot]]] = NOTHING,
-        changed: Option[Callable[[Identity], AbstractContextManager[Changed]]] = NOTHING,
-        callbacks: Option[Callable[[Identity], AbstractContextManager[Mapping[str, Callbacks[G]]]]] = NOTHING,
+        seed: Callable[[Addon], Outcome[Snapshot]] | None = None,
+        update: Callable[[Addon], AbstractContextManager[Update]] | None = None,
+        callbacks: Callable[[Addon], Mapping[str, PropertyCallbacks[G]] | AbstractContextManager[Mapping[str, PropertyCallbacks[G]]]] | None = None,
     ) -> None:
-        """Binds callback owners to form and retains each supplied acquisition scope."""
+        """Attach a form to its owner type under a key."""
         self.key: Final = key
         self.form: Final = form
         self.owner: Final = owner
         self.seed: Final = seed
-        self.changed: Final = changed
-        self._callbacks: Final[Option[Callable[[Identity], AbstractContextManager[Mapping[str, Callbacks[Never]]]]]] = callbacks
+        self.update: Final = update
+        self._callbacks: Final[Callable[[Addon], Mapping[str, PropertyCallbacks[Never]] | AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]]] | None] = callbacks
 
-    def bound(self, identity: Identity) -> Outcome[Attached[G]]:
-        """Resolve the pointer and its registered property group."""
-        name = identity.identifier(self.key)
+    def bound(self, addon: Addon) -> Outcome[Attached[G]]:
+        """Resolve the registered property and its form."""
+        name = addon.identifier(self.key)
 
         def attached(member: Descriptor[bpy.types.PointerProperty]) -> Outcome[Attached[G]]:
             match member.prop.fixed_type:
@@ -239,10 +226,10 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
                         else Error(Fault.of(Reason.ABSENT, self.form, member=target.identifier))
                     )
 
-        return Descriptor.resolve(self.owner, (name,), bpy.types.PointerProperty).bind(attached)
+        return Descriptor.resolve(self.owner, name, bpy.types.PointerProperty).bind(attached)
 
-    def read(self, identity: Identity, host: PropertyOwner) -> Outcome[G]:
-        """Read the registered group from its host."""
+    def read(self, addon: Addon, host: PropertyOwner) -> Outcome[G]:
+        """Return the settings an owner holds."""
 
         def read(attached: Attached[G]) -> Outcome[G]:
             try:
@@ -250,23 +237,49 @@ class Attachment[G: bpy.types.PropertyGroup = bpy.types.PropertyGroup]:
             except (TypeError, ReferenceError) as error:
                 return Error(Fault.of(BlenderReason.REFUSED, host, error, member=attached.name))
 
-        return self.bound(identity).bind(read)
+        return self.bound(addon).bind(read)
 
     @contextmanager
-    def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
-        """Yields cleanly derived scoped group subclasses, pointer, and seed without mutating `self.form`."""
+    def declarations(self, addon: Addon) -> Generator[Declarations]:
+        """Register the form under the add-on's names and the property holding it, then seed the owners of each file."""
         with ExitStack() as stack:
-            callbacks = self._callbacks.map(lambda build: stack.enter_context(build(identity))).default_value(MappingProxyType({}))
-            change = self.changed.map(lambda build: stack.enter_context(build(identity)))
-            groups, derived_form = declaring(identity, self.form, callbacks, change, scope=f"{self.owner.__name__}_{self.key}")
-            overridable: set[rna_enums.PropertyOverrideFlagItems] = {"LIBRARY_OVERRIDABLE"}
-            pointer = bpy.props.PointerProperty(type=derived_form, override=overridable, description=inspect.getdoc(self.form) or "")
-            name = identity.identifier(self.key)
-            yield (
-                *groups,
-                (Tier.ATTACHMENTS, pointed(self.owner, name, pointer)),
-                *(Startup(body=lambda: seed(identity).bind(Attached(name=name, owner=self.owner, form=derived_form).seeded)) for seed in self.seed.to_list()),
+
+            def callbacks(build: Callable[[Addon], Mapping[str, PropertyCallbacks[Never]] | AbstractContextManager[Mapping[str, PropertyCallbacks[Never]]]]) -> Mapping[str, PropertyCallbacks[Never]]:
+                match build(addon):
+                    case AbstractContextManager() as scope:
+                        return stack.enter_context(scope)
+                    case held:
+                        return held
+
+            groups, form = scoped_form(
+                addon,
+                self.form,
+                callbacks(self._callbacks) if self._callbacks is not None else MappingProxyType({}),
+                stack.enter_context(self.update(addon)) if self.update is not None else None,
+                scope=f"{self.owner.__name__}_{self.key}",
             )
+            overridable: set[rna_enums.PropertyOverrideFlagItems] = {"LIBRARY_OVERRIDABLE"}
+            pointer = bpy.props.PointerProperty(type=form, override=overridable, description=inspect.getdoc(self.form) or "")
+            attached, seed = Attached(name=addon.identifier(self.key), owner=self.owner, form=form), self.seed
+            yield (*groups, attached_property(self.owner, attached.name, pointer), *((Startup(lambda: seed(addon).bind(attached.seeded)),) if seed is not None else ()))
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+@contextmanager
+def attached_property(owner: type[BpyStruct], name: str, definition: bpy.props._PropertyDeferred) -> Generator[Outcome[None]]:
+    """Register a property on a Blender type until scope exit, refusing a name the type already holds."""
+    request = f"{owner.__name__}.{name}"
+    native = rna_definition(owner)
+    with ExitStack() as stack:
+        yield (
+            Ok(None)
+            .filter_with(lambda _: not (name in native.properties or name in native.functions or hasattr(owner, name)), lambda _: Fault.of(BlenderReason.TAKEN, request, member=owner))
+            .bind(lambda _: catch(setattr, exception=ValueError)(owner, name, hosted(definition)).map_error(partial(Fault.of, BlenderReason.REFUSED, request)))
+            .map(lambda _: stack.callback(delattr, owner, name))
+            .map(lambda _: None)
+        )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

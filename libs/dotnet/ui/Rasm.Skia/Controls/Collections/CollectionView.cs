@@ -1,14 +1,14 @@
 using System.Globalization;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
@@ -178,20 +178,23 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
 
     private View Tabbed(Projection projection)
         => Chosen.Match<View>(
-            Some: chosen => new Tabs(projection.Keys, key => projection.ByKey.Find(key).Map(static entry => {
-                Item<T> face = entry.Row.Item.Face;
-                return new Item<Key>(face.Name) {
-                    Icon = face.Icon, Section = entry.Row.Item.Section, Note = face.Note, Picture = face.Picture, Progress = face.Progress, Pinned = entry.Row.Item.Pinned, Terms = face.Terms,
-                };
-            }).IfNone(() => new Item<Key>(key.Identifier)), chosen.Focused(held => held.Lead || projection.Keys.Head,
+            Some: chosen => new Tabs(projection.Rows.Map(row => {
+                Item<T> face = row.Item.Face;
+                return new Destination(row.Key, new Item<Key>(face.Name) {
+                    Section = row.Item.Section,
+                    Note = face.Note,
+                    Appearance = new ItemAppearance { Icon = Some(face.Icon), Picture = face.Picture },
+                    Progress = face.Progress,
+                    Pinned = row.Item.Pinned,
+                    Terms = face.Terms,
+                }, () => Bodied(face, Held(row), row.Key, Layout, Relaid, Pictures).Head.IfNone(static () => new Layers()));
+            }), chosen.Focused(held => held.Lead || projection.Keys.Head,
                 static (_, key) => new Selection.One(Some(key)))) {
                 Order = Ordering(projection.Keys),
                 Ordered = Ordered,
                 Removable = Removable,
                 Hovered = Hovering(projection.Find),
                 Activated = Activating(projection.Find),
-                Content = Some<Func<Key, View>>(key => projection.ByKey.Find(key)
-                    .Bind(entry => Bodied(entry.Row.Item.Face, Held(entry.Row), key, Layout, Relaid, Pictures).Head).IfNone(static () => new Layers())),
             },
             None: () => new Flex(PhysicalAxis.Horizontal, projection.Rows.Map<View>(static row => new Text(row.Item.Face.Name))));
 
@@ -217,7 +220,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
                     return SnapshotOf(targets);
                 }
 
-                return face.Actions.IsEmpty ? [] : Strip<T>.Listed(face.Actions, Targets());
+                return face.Actions.IsEmpty ? [] : Toolbar<T>.Listed(face.Actions, Targets());
             }),
             Find = Find,
             Children = Children,
@@ -229,7 +232,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
                 ? Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>((moving, target, placement) => Keyed.Placed(keys, moving, target, placement)
                     .Map(placed => Ordering(keys).Write(EditPhase.Commit, placed)).ToFin(Fault.Of(SkiaReason.Unfit, target))) : None,
             Edited = Items.Settable ? Some<Func<Key, Edit<T>, IO<Unit>>>((key, edit) => Lookup(key)
-                .Map(row => row.Path.Count is 1 || WithChildren.IsSome ? Applied([row.Path], edit) : IO.fail<Unit>(Fault.Of(SkiaReason.Derived, key)))
+                .Map(row => row.Path.Count is 1 || WithChildren.IsSome ? Applied([row.Path], edit) : IO.fail<Unit>(Fault.Of(EditingReason.ReadOnly, key)))
                 .IfNone(() => IO.fail<Unit>(Fault.Of(SkiaReason.Missing, key)))) : None,
             Editable = key => WithChildren.IsSome || roots.Contains(key),
             Sized = Layout.Map(layout => Form.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))), layout, Relaid)),
@@ -247,11 +250,11 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
 
     private Option<View> Addition(CultureInfo culture)
         => Added.Map<View>(add => Form.Pressable([new Layers { Style = StyleRole.Add }], Some<Part>(new Part.Press(_ => add)),
-            Accessible.Derived with { Label = Reading.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
+            Accessible.Derived with { Label = Readout.Words.Write(culture, "Add") }, role: StyleRole.ListRow) with { Key = s_added });
 
     private Option<View> Removal(OutlineRow<CollectionItem> row, CultureInfo culture)
         => Removable && Items.Settable && !row.Item.Pinned && (row.Depth is 0 || WithChildren.IsSome)
-            ? Some(Form.Dismiss(new Key.Named(nameof(Removal)).Under(row.Key), Reading.Words.Write(culture, "Item.Remove", ("item", row.Item.Face.Name)),
+            ? Some(Form.Dismiss(new Key.Named(nameof(Removal)).Under(row.Key), Readout.Words.Write(culture, "Item.Remove", ("item", row.Item.Face.Name)),
                 Items.Edited(new Edit<Seq<T>>(EditPhase.Commit, items => Rewritten(items, [row.Path], static _ => Option<T>.None)))))
             : None;
 
@@ -309,7 +312,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
             return SnapshotOf(selected.Map(static held => (held.Item.Item, held.Path)));
         }
 
-        return actions.IsEmpty ? [] : Strip<T>.Listed(actions, Targets());
+        return actions.IsEmpty ? [] : Toolbar<T>.Listed(actions, Targets());
     }
 
     // --- [ITEMS]
@@ -346,11 +349,7 @@ public sealed partial record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item
     }
 
     private IO<Unit> Applied(Seq<Seq<Key>> paths, Edit<T> edit)
-        => Items.Edited(new Edit<Seq<T>>(edit.Phase, items => Rewritten(items, paths, item => edit.Change(item).Map(Some))) {
-            Border = edit.Border.Map<Func<Seq<T>, Fin<Seq<T>>>>(border => items => Rewritten(items, paths, item => border(item).Map(Some))),
-            Fields = edit.Fields,
-            Selection = edit.Selection,
-        });
+        => Items.Edited(edit.Lifted<Seq<T>>((items, change) => Rewritten(items, paths, item => change(item).Map(Some))));
 
     private bool Opened(Key key)
         => Open.Bind(static open => open.Value).Map(open => open.Contains(key)).IfNone(() => Layout.Exists(layout => layout.Unfolded.Contains(Unfolding(key))));

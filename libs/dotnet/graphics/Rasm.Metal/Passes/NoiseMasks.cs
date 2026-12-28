@@ -1,8 +1,8 @@
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;

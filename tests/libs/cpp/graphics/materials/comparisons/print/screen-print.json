@@ -1,0 +1,22 @@
+[
+    {
+        "name": "parrots",
+        "medium": "print",
+        "families": ["silkscreen", "serigraph"],
+        "formed": [
+            { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.24 },
+            { "stage": "print_process", "base": "screen_print" },
+            { "stage": "paper_sheet", "size": [0.3, 0.22] }
+        ]
+    },
+    {
+        "name": "parrots-on-dark",
+        "medium": "print",
+        "families": ["silkscreen", "serigraph"],
+        "formed": [
+            { "stage": "picture", "file": "pictures/parrots.jpg", "width": 0.24 },
+            { "stage": "print_process", "base": "screen_print_on_dark" },
+            { "stage": "paper_sheet", "size": [0.3, 0.22] }
+        ]
+    }
+]

@@ -9,7 +9,7 @@
 #include <ranges>
 #include <string_view>
 
-#include "materials/bakery.hpp"
+#include "materials/library.hpp"
 #include "metal/compute_harness.hpp"
 
 namespace material {
@@ -59,6 +59,11 @@ auto opacity(const Light& sheet) -> double {
     return sheet.returned / stack.returned;
 }
 
+auto baked_light(const test::material::Library& library, std::string_view stages) -> Light {
+    const auto program = checked(library.program(checked(library.chain(stages))));
+    return green(checked(test::material::bake(*program, {.texel = 0x1p-9F, .width = 64U, .height = 64U, .row_mask = material_stored_rows(material_property_base, material_property_subsurface)})));
+}
+
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -71,14 +76,19 @@ TEST_CASE("one sheet over black returns the share of a thick stack its mill or a
         Mill_sheet{.paper = "material_paper/tracing", .opacity = 0.325, .tolerance = 0.075},
         Mill_sheet{.paper = "material_paper/gampi", .opacity = 0.2, .tolerance = 0.03}
     };
-    const auto bakery = checked(test::material::Bakery::open());
+    const auto library = checked(test::material::Library::open());
     std::ranges::for_each(sheets, [&](const Mill_sheet& sheet) {
-        const auto program = checked(bakery.program(checked(bakery.chain(sheet.paper))));
-        const auto baked =
-            checked(test::material::bake(*program, {.texel = 0x1p-9F, .width = 64U, .height = 64U, .row_mask = material_stored_rows(material_property_base, material_property_subsurface)}));
         CAPTURE(sheet.paper);
-        CHECK_THAT(opacity(green(baked)), WithinAbs(sheet.opacity, sheet.tolerance));
+        CHECK_THAT(opacity(baked_light(library, sheet.paper)), WithinAbs(sheet.opacity, sheet.tolerance));
     });
+}
+
+TEST_CASE("a sheet returns less light and passes more once water fills its pores", "[native][gpu][materials]") {
+    const auto library = checked(test::material::Library::open());
+    const Light dry = baked_light(library, "material_paper/copy+material_cockling/dried");
+    const Light soaked = baked_light(library, "material_paper/copy+material_cockling/waterlogged");
+    CHECK(soaked.returned < dry.returned);
+    CHECK(soaked.passed > dry.passed);
 }
 
 }

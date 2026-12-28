@@ -9,7 +9,7 @@ internal import Testing
 struct EffectChainTests {
     @EffectChain private static func layeredBackdrop(withRelief: Bool) -> EffectChain {
         EffectChain(BlurEffect.Backdrop(radius: 14), id: "background")
-        withRelief ? EffectChain.buildExpression(WarpEffect.Emboss()) : EffectChain.buildBlock()
+        withRelief ? EffectChain.buildExpression(Emboss()) : EffectChain.buildBlock()
         EffectChain(BlurEffect.Backdrop(radius: 14), id: "foreground")
     }
 

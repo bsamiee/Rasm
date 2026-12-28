@@ -5,8 +5,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
-#include "graphics/shading/fields/sample.h"
-#include "graphics/shading/fields/site.h"
+#include "graphics/shading/fields/field.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -30,6 +29,7 @@ template <typename Read>
 inline auto material_reading::operator()(const Field_site, const Read read) const -> Field_sample {
     const Surface_state held = read.surface(surface);
     const auto& around = held.surroundings;
+    const auto varied = [](const float number, const float variance) { return Field_sample(Dual<2>(number, float2(0.0F), metal::float2x2(0.0F), variance)); };
     switch (uint(property)) {
     case material_property_height:
         return held.height;
@@ -45,12 +45,26 @@ inline auto material_reading::operator()(const Field_site, const Read read) cons
         return held.moisture.field();
     case material_property_hardness:
         return held.hardness;
+    case material_property_heat:
+        return varied(held.heat, held.spread.heat);
+    case material_property_wear:
+        return varied(held.wear, held.spread.wear);
+    case material_property_deposit:
+        return varied(held.deposit, held.spread.deposit);
+    case material_property_oxide:
+        return varied(held.oxide, held.spread.oxide);
+    case material_property_recess:
+        return held.recess;
+    case material_property_leveled:
+        return held.leveled.field();
+    case material_property_constituent_cleavage:
+        return held.constituent_cleavage;
     case material_property_constituent_edge:
         return held.constituent_edge;
     case material_property_joint_width:
         return held.gap;
     case material_property_worn:
-        return around.worn;
+        return Dual<2>(held.taken);
     case material_property_loose:
         return around.loose;
     case material_property_water:

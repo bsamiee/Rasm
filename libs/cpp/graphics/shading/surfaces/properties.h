@@ -43,12 +43,14 @@ typedef struct metal_surface_properties {
     simd_float4 fluorescence;
     simd_float2 fluorescence_band;
     simd_float2 fuzz_lean;
+    simd_float4 metamerism;
 } metal_surface_properties;
 
-static_assert(sizeof(metal_surface_properties) == 320U && alignof(metal_surface_properties) == 16U);
+static_assert(sizeof(metal_surface_properties) == 336U && alignof(metal_surface_properties) == 16U);
 static_assert(__builtin_offsetof(metal_surface_properties, anisotropy) == 72U && __builtin_offsetof(metal_surface_properties, transmission) == 96U);
 static_assert(__builtin_offsetof(metal_surface_properties, coat) == 176U && __builtin_offsetof(metal_surface_properties, emission) == 256U);
-static_assert(__builtin_offsetof(metal_surface_properties, haze_anisotropy) == 88U && __builtin_offsetof(metal_surface_properties, fluorescence_band) == 304U);
+static_assert(__builtin_offsetof(metal_surface_properties, haze_anisotropy) == 88U && __builtin_offsetof(metal_surface_properties, fluorescence_band) == 304U
+              && __builtin_offsetof(metal_surface_properties, metamerism) == 320U);
 
 // --- [PRESETS] -------------------------------------------------------------------------
 
@@ -79,7 +81,7 @@ PRESET metal_surface_properties metal_surface_properties_dielectric = {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline packed_float3 surface_color(const simd_float4 base, const simd_float4 conductor, const float conductor_weight) {
+static inline packed_float3 surface_color(const packed_float4 base, const packed_float4 conductor, const float conductor_weight) {
     const float body = (1.0F - conductor.w) * base.w;
     const float metal = conductor.w * conductor_weight;
     const packed_float3 color = {body * base.x + metal * conductor.x, body * base.y + metal * conductor.y, body * base.z + metal * conductor.z};
@@ -91,7 +93,9 @@ static inline packed_float3 surface_color(const simd_float4 base, const simd_flo
 constexpr constant float least_lobe_distance = 0x1p-16F;
 constexpr constant float half_height_variance = 8.0F * M_LN2_F;
 
-static inline auto surface_color(const thread metal_surface_properties& surface) -> float3 { return float3(surface_color(surface.base, surface.conductor, surface.conductor_weight)); }
+static inline auto surface_color(const thread metal_surface_properties& surface) -> float3 {
+    return float3(surface_color(packed_float4(surface.base), packed_float4(surface.conductor), surface.conductor_weight));
+}
 
 static inline auto normal_reflectance(const float index) -> float {
     const float amplitude = (index - 1.0F) / (index + 1.0F);
@@ -178,15 +182,25 @@ struct Highlight {
             return metal::mix(at.specular.rgb * (at.specular.a * normal_reflectance(at.ior)), at.conductor.rgb * at.conductor_weight, at.conductor.a);
         };
         const auto strength = [](const float3 color) { return metal::dot(color, float3(1.0F / 3.0F)); };
+        const auto colored = carrying([&](const thread metal_surface_properties& at) { return dielectric(at) * at.base.a * metal::max(strength(at.base.rgb), 0.0F); });
         const metal::float2x3 colors(reflectance(first), reflectance(second));
         const metal::float2x3 scattered(first.haze.rgb * first.haze.a, second.haze.rgb * second.haze.a);
         const float2 bright(strength(colors[0]), strength(colors[1]));
         const auto mirrored = Mixture::of(share, float2(first.opacity, second.opacity) * bright);
         const float2 haze = safe_div(float2(strength(colors[0] * scattered[0]), strength(colors[1] * scattered[1])), bright, float2(strength(scattered[0]), strength(scattered[1])));
         const Mixture returned = matched ? seen : mirrored;
-        const float4 lobes(returned.weights * (matched ? float2(1.0F) : 1.0F - haze), returned.weights * haze);
         const float4 widths(first.roughness, second.roughness, first.haze_roughness, second.haze_roughness);
         const metal::float2x4 moments = metal::transpose(metal::float4x2(first.anisotropy, second.anisotropy, first.haze_anisotropy, second.haze_anisotropy));
+        const float4 own(1.0F - haze, haze);
+        const auto crossed = [&](const uint lobe) {
+            constexpr float slightest = 1.0F / 16.0F;
+            constexpr float farthest = 0.5F;
+            const float2 width(widths[lobe], widths[lobe + 1U]);
+            const float2 turned = width.x * float2(moments[0][lobe], moments[1][lobe]) - width.y * float2(moments[0][lobe + 1U], moments[1][lobe + 1U]);
+            return metal::min(own[lobe], own[lobe + 1U]) > slightest && metal::length_squared(turned) > farthest * metal::length_squared(width);
+        };
+        const bool slotted = matched && !crossed(0U) && !crossed(2U);
+        const float4 lobes(returned.weights * (slotted ? float2(1.0F) : 1.0F - haze), returned.weights * haze);
         const auto alike = [&] {
             const metal::float3x4 shapes(widths, widths * moments[0], widths * moments[1]);
             const float3 center = lobes * shapes;
@@ -198,7 +212,7 @@ struct Highlight {
             const bool4 beyond = offsets * float3(offsets[0][outlier], offsets[1][outlier], offsets[2][outlier]) > least_lobe_distance;
             return beyond == bool4(beyond.x);
         };
-        const bool4 joined = matched ? bool4(true, true, false, false) : alike();
+        const bool4 joined = slotted ? bool4(true, true, false, false) : alike();
         const auto gathered = [&](const float4 by) -> Highlight {
             const float held = metal::dot(by, float4(1.0F));
             const float3 variance = (by * roughness_variance(widths)) * metal::float3x4(float4(1.0F), moments[0], moments[1]);
@@ -206,11 +220,16 @@ struct Highlight {
         };
         const Highlight leading = gathered(metal::select(float4(0.0F), lobes, joined));
         const Highlight following = gathered(metal::select(lobes, float4(0.0F), joined));
-        const bool narrower = !matched && following.share > 0.0F && (leading.share <= 0.0F || leading.roughness - following.roughness > least_lobe_distance);
-        const Highlight core = narrower ? following : leading;
-        const Highlight broad = narrower ? leading : following;
+        const auto precedes = [&] {
+            constexpr float2 foremost(0.9659F, 0.2588F);
+            const float2 width = metal::max(float2(leading.roughness, following.roughness), least_lobe_distance);
+            return metal::log(width.y / width.x) + metal::dot(leading.moment - following.moment, foremost) < 0.0F;
+        };
+        const bool turned_over = following.share > 0.0F && (leading.share <= 0.0F || (!joined.y && precedes()));
+        const Highlight core = turned_over ? following : leading;
+        const Highlight broad = turned_over ? leading : following;
         const bool paired = broad.share > 0.0F;
-        const float4 outer = float4(joined == bool4(narrower));
+        const float4 outer = float4(joined == bool4(turned_over));
         const metal::float2x3 arriving(returned.weights.x * safe_div(colors[0], float3(bright.x), float3(1.0F)), returned.weights.y * safe_div(colors[1], float3(bright.y), float3(1.0F)));
         const float3 widened = arriving[0] * (outer.x * (1.0F - scattered[0]) + outer.z * scattered[0]) + arriving[1] * (outer.y * (1.0F - scattered[1]) + outer.w * scattered[1]);
         const float3 taken = safe_div(widened, arriving[0] + arriving[1]);
@@ -269,6 +288,7 @@ struct Highlight {
             .fluorescence = tint(glowing, insulating, first.fluorescence, second.fluorescence),
             .fluorescence_band = first.fluorescence.a + second.fluorescence.a > 0.0F ? joined_band() : metal::mix(first.fluorescence_band, second.fluorescence_band, share),
             .fuzz_lean = fuzzed.mean(first.fuzz_lean, second.fuzz_lean),
+            .metamerism = colored.mean(first.metamerism, second.metamerism),
         };
     };
     return share <= 0.0F ? first : share >= 1.0F ? second : blended();

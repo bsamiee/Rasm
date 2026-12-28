@@ -1,3 +1,5 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -8,11 +10,11 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Traversals;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Panels;
+using Rasm.Traversals;
 using Rhino;
+using Rhino.Commands;
 using Rhino.Display;
 
 namespace Rasm.RhinoCommon.UI;
@@ -25,6 +27,7 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
     public Func<RhinoDoc, StateReading<Option<SessionView>>, IO<Unit>> Observe { get; init; } = static (_, _) => unitIO;
     public WidgetNeeds ModelRequirements { get; init; }
     public Func<RhinoView, bool> Viewports { get; init; } = static _ => true;
+    public Func<TState, Seq<BoundingBox>> Subjects { get; init; } = static _ => [];
     public bool PointerDepth { get; init; }
     public DockPlacement Placement { get; init; } = new DockPlacement.Last();
     public required TimeProvider Clock { get; init; }
@@ -44,7 +47,19 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
         };
 
     public CommandDefinition Open
-        => new(Presentation.Name, new CommandInput.Document(run => Show(run.Document, expand: true).Map(unit))) { Presentation = Panel.Presentation };
+        => new(Presentation.Name, run => Show(run.Document, expand: true).Map(unit)) { Presentation = Panel.Presentation };
+
+    public CommandDefinition Editing {
+        get {
+            Seq<Property<TState>> properties = Property.Derived<TState>();
+            HostView.Panel panel = Panel;
+            return new(Presentation.Name, run => run.Mode switch {
+                RunMode.Scripted => panel.Floated(run.Document, None)
+                    >> IO.lift(() => State(run.Document)).Bind(source => run.Edit(panel.Presentation.Text, source, _ => properties)),
+                RunMode.Interactive => Show(run.Document, expand: true).Map(unit),
+            }, CommandProperties.Of(Option<TState>.None, properties)) { Presentation = panel.Presentation };
+        }
+    }
 
     public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)
         => DocumentEvents.Each(doc => Show(doc).Bind(shown => shown.Followed >> (observe is null ? unitIO : observe(doc, shown))).OnMainThread,
@@ -60,7 +75,7 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
 
     public IO<ShownInterface<TState>> Show(RhinoDoc doc, bool expand = false)
         => (from shown in Shown.GetOrAdd(doc, ShownInterface<TState>.Opened(this, doc, State(doc), Some(Panel.Host)))
-            from placed in when(expand, shown.Dock.Change(static _ => PanelState.Docked)).As()
+            from placed in when(expand, shown.Arrange(static layout => layout with { Panel = PanelState.Docked })).As()
             select shown).OnMainThread;
 
     public IO<Unit> Ask<TAnswer>(RhinoDoc doc, Question<TAnswer> question, Func<TAnswer, IO<Unit>> accepted) where TAnswer : notnull
@@ -68,7 +83,7 @@ public sealed record PanelDefinition<TState>(Type Identity, Interface<TState> In
             .Bind(shown => shown.Session.Ask(question).OnMainThread)
             .Bind(answer => answer.Match(Some: accepted, None: static () => unitIO)).Bracket(), question.Title)));
 
-    public IO<Unit> Toggle(RhinoDoc doc, PanelState hidden) => Show(doc).Bind(shown => shown.Dock.Change(panel => panel == PanelState.Docked ? hidden : PanelState.Docked)).OnMainThread;
+    public IO<Unit> Toggle(RhinoDoc doc, PanelState hidden) => Show(doc).Bind(shown => shown.Arrange(layout => layout with { Panel = layout.Panel == PanelState.Docked ? hidden : PanelState.Docked })).OnMainThread;
 
     private DocumentSlot<ShownInterface<TState>> Shown => new(Identity.GUID);
 
@@ -121,7 +136,7 @@ internal sealed class DockedPane(
 
     internal IO<Unit> Closed => Transition(static current => Conversions.Present(current == PanelState.Docked, PanelState.Closed)).Map(unit);
 
-    internal IO<Unit> Change(Func<PanelState, PanelState> change) => Layout.Write(new Commit<SessionLayout>(nameof(SessionLayout.Panel), layout => layout with { Panel = change(layout.Panel) }));
+    internal IO<Unit> Change(Func<SessionLayout, SessionLayout> change) => Layout.Write(new Commit<SessionLayout>(nameof(SessionLayout), layout => change(layout)));
 
     internal IO<Unit> Apply(PanelState next)
         => Transition(current => Conversions.Present(current != next, next)).Bind(changed => changed.Match(

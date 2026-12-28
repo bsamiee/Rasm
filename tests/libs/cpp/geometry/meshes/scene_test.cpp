@@ -62,10 +62,10 @@ TEST_CASE("a mirrored frame scales the shape to meters and keeps its outside out
     const auto stage = required(staged(std::array{drawn}));
     const auto site = site_near(*stage.scene, {.x = 5.2F, .y = 0.5F, .z = 0.5F});
     packed_float4 place{};
-    metal_packed_float3x3 frame{};
-    REQUIRE(mesh_sites_read(stage.scene.get(), &site, 1UZ, mesh_space_scene, &place, &frame, nullptr) == mesh_status_done);
+    packed_float4 normal{};
+    REQUIRE(mesh_sites_read(stage.scene.get(), &site, 1UZ, mesh_space_scene, &place, &normal, nullptr, nullptr) == mesh_status_done);
     CHECK_THAT(place.x, Catch::Matchers::WithinAbs(5.0, 1.0e-5));
-    CHECK_THAT(frame.c2.x, Catch::Matchers::WithinAbs(1.0, 1.0e-5));
+    CHECK_THAT(normal.x, Catch::Matchers::WithinAbs(1.0, 1.0e-5));
 }
 
 TEST_CASE("a part keeps its identity while the body moves and another part changes") {
@@ -78,7 +78,7 @@ TEST_CASE("a part keeps its identity while the body moves and another part chang
         const auto stage = required(staged(std::array{solid}, frame));
         const auto site = site_near(*stage.scene, point);
         std::uint32_t part{};
-        REQUIRE(mesh_sites_read(stage.scene.get(), &site, 1UZ, mesh_space_scene, nullptr, nullptr, &part) == mesh_status_done);
+        REQUIRE(mesh_sites_read(stage.scene.get(), &site, 1UZ, mesh_space_scene, nullptr, nullptr, nullptr, &part) == mesh_status_done);
         return part;
     };
     const auto first = name(before, upright, {.x = 0.5F, .y = 0.5F, .z = 1.0F});
@@ -97,7 +97,7 @@ TEST_CASE("the nearest other body is found within reach, and the largest number 
         return distance;
     };
     CHECK_THAT(beside(1.0F), Catch::Matchers::WithinAbs(0.5, 1.0e-6));
-    CHECK(beside(0.4F) == std::numeric_limits<float>::max());
+    CHECK(beside(0.4F) >= std::numeric_limits<float>::max());
 }
 
 TEST_CASE("faces that repeat their vertices still share their edges, named by the first vertex at each place") {

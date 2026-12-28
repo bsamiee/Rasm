@@ -1,14 +1,9 @@
+using Rasm.Editing.Values;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Mounting;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public interface IInterpolated<TSelf> where TSelf : IInterpolated<TSelf> {
-    public Option<TSelf> Toward(TSelf to, float progress);
-
-    public float Distance(TSelf to);
-}
 
 public sealed record Morph<T>(T From, T To, NodaTime.Duration Start, TimingCurve Curve) where T : IInterpolated<T> {
     private const double Probe = 1d / 256d;

@@ -2,9 +2,7 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/stars.h"
 #ifdef __METAL_VERSION__
-#include "graphics/effects/particles/populations.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #endif
@@ -27,14 +25,7 @@ typedef struct star_instrument {
     uint32_t samples PARAMETER("1", 1, star_instrument_samples, "Points averaged over each texel, along a side");
 } star_instrument;
 
-typedef struct Star_drawing {
-    metal_star_parameters stars;
-    metal_packed_float3x2 frame MEANING("Pixels to places of the field");
-    packed_float2 extent MEANING("Pixels of the target along each axis");
-} Star_drawing;
-
 static_assert(sizeof(star_instrument) == 52U && alignof(star_instrument) == 4U);
-static_assert(sizeof(Star_drawing) == 776U && alignof(Star_drawing) == 8U);
 
 #ifdef __METAL_VERSION__
 
@@ -105,13 +96,5 @@ struct Pupil {
         return (real * real + passed[1] * passed[1]) / (open() * wavelengths * wavelengths);
     }
 };
-
-// --- [DRAWS]
-
-[[gnu::always_inline]] static inline auto element_bounds(const Star_drawing drawing, const population_element element) -> float4 {
-    const float2 smear = star_smear(drawing.stars, float2(element.site), element.depth, element.scale);
-    const float reach = star_reach(drawing.stars, element.size, element.gain, pixel_length(drawing.frame));
-    return float2(element.site).xyxy + float4(metal::min(-smear, 0.0F) - reach, metal::max(-smear, 0.0F) + reach);
-}
 
 #endif

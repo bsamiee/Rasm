@@ -29,19 +29,24 @@ enum { field_rows_limit = 1U << 16U };
 
 #ifdef __METAL_VERSION__
 
-template <auto Share, auto Name, typename Rows, typename Rank>
-static inline auto row_drawn(const Rows rows, const Rank rank) -> uint {
+template <auto Name, typename Rows, typename Share, typename Rank>
+static inline auto row_drawn(const Rows rows, const Share share_of, const Rank rank) -> uint {
     struct Nearest {
         float wait;
         uint index;
     };
 
     const auto sooner = [&](const uint index, const Nearest held) {
-        const float share = rows.first[index].*Share;
+        const float share = share_of(index);
         const float wait = -metal::log(rank(rows.first[index].*Name)) / share;
         return share > 0.0F && wait < held.wait ? Nearest{wait, index} : held;
     };
     return fold(Steps<field_rows_limit>(rows.count), Nearest{INFINITY, 0U}, sooner).index;
+}
+
+template <auto Share, auto Name, typename Rows, typename Rank>
+static inline auto row_drawn(const Rows rows, const Rank rank) -> uint {
+    return row_drawn<Name>(rows, [&](const uint index) { return float(rows.first[index].*Share); }, rank);
 }
 
 template <auto Name, typename Rows>

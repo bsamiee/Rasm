@@ -267,7 +267,7 @@ public static class Contents {
         => Commits.Commit(doc, content.Name, (from undo in use(() => new ContentUndoHelper(doc))
                                               from recorded in Calls.Accepted(() => !doc.UndoRecordingIsActive || record(undo))
                                               from edited in Changing(doc, edit)
-                                              select edited).Bracket()).Map(static committed => committed.Value);
+                                              select edited).Bracket());
 
     internal static RenderContent.ChangeContexts Context(RenderContent content)
         => content.DocumentOwner is null ? RenderContent.ChangeContexts.Ignore : RenderContent.ChangeContexts.Program;

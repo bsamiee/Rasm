@@ -29,7 +29,6 @@ using scheduling::Handle;
 using scheduling::listed;
 using scheduling::Plan;
 using scheduling::plane;
-using scheduling::Reads;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
@@ -82,24 +81,9 @@ auto settling_time(const effect_precipitation& weather) -> float {
 
 // --- [SHEETS]
 
-auto pixel_width(const metal_projection_parameters& lens, float distance) -> float {
+auto pixel_width(const shading_camera_lens& lens, float distance) -> float {
     const auto width = static_cast<float>(std::max(lens.width, 1U));
-    switch (lens.kind) {
-    case metal_projection_code_rectilinear:
-    case metal_projection_code_fitted:
-    case metal_projection_code_cylindrical:
-        return distance * lens.size.x / width;
-    case metal_projection_code_orthographic:
-        return lens.size.x / width;
-    case metal_projection_code_equirectangular:
-        return distance * 2.0F * std::numbers::pi_v<float> / width;
-    case metal_projection_code_equidistant:
-    case metal_projection_code_equisolid:
-    case metal_projection_code_stereographic:
-    case metal_projection_code_panini:
-        return distance * lens.sweep / width;
-    }
-    __builtin_verbose_trap("precipitation", "a lens outside its enumeration");
+    return (lens.kind == shading_camera_projection_orthographic ? 1.0F : distance) * lens.size.x / width;
 }
 
 auto population_of(const effect_precipitation_scene& scene, const Drops& drops, std::uint32_t doubling) -> effect_precipitation_population {
@@ -109,7 +93,7 @@ auto population_of(const effect_precipitation_scene& scene, const Drops& drops, 
     const auto& weather = scene.weather;
     const auto start = weather.nearest * std::exp2(static_cast<float>(doubling));
     const auto pitch = start / static_cast<float>(weather.sheets);
-    const auto& stands = std::span{scene.view.camera.view_to_world.rows}[3];
+    const auto& stands = scene.view.camera.view_to_world.rows[3];
     const std::array eye{double{stands.x}, double{stands.y}, double{stands.z}};
     const auto wind = shading_weather_wind_at(weather.wind, stands.y + drops.speed * drops.speed / gravity);
     const auto fallen = std::max(drops.speed - wind.y, slowest);
@@ -179,6 +163,7 @@ auto frame_of(const effect_precipitation_scene& scene, const scheduling_request&
     const bool whole = scene.part.z <= 0.0F || scene.part.w <= 0.0F;
     const packed_float2 size{whole ? static_cast<float>(lens.width) : scene.part.z, whole ? static_cast<float>(lens.height) : scene.part.w};
     const auto gain = std::exp2(weather.light);
+    constexpr auto cycle = double{effect_precipitation_cycle};
     const auto seen = weather.count * weather.width * weather.width;
     return {
         .surroundings = scene.surroundings,
@@ -200,7 +185,7 @@ auto frame_of(const effect_precipitation_scene& scene, const scheduling_request&
         .mist = weather.fall.mist,
         .veil = seen * (shading_weather_extinction(weather.fall) - weather.fall.mist),
         .temperature = weather.fall.temperature,
-        .moment = static_cast<float>(std::fmod(std::fmod(scene.time, effect_precipitation_cycle) + effect_precipitation_cycle, effect_precipitation_cycle)),
+        .moment = static_cast<float>(std::fmod(std::fmod(scene.time, cycle) + cycle, cycle)),
         .sheets = weather.sheets,
         .populations = static_cast<std::uint32_t>(populations),
         .lamps = scene.lamp_count,
@@ -213,7 +198,7 @@ auto frame_of(const effect_precipitation_scene& scene, const scheduling_request&
 
 auto drawable(const effect_precipitation_scene& scene) -> std::expected<void, scheduling_refusal> {
     const auto& weather = scene.weather;
-    constexpr double least = std::numeric_limits<float>::min();
+    constexpr auto least = std::numeric_limits<float>::min();
     return within("weather.nearest", weather.nearest, least, unbounded)
         .and_then([&] { return within("weather.farthest", weather.farthest, weather.nearest, std::ldexp(double{weather.nearest}, effect_precipitation_most_doublings)); })
         .and_then([&] { return within("weather.sheets", weather.sheets, 1.0, effect_precipitation_most_sheets); })
@@ -270,7 +255,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
                                       {.resources = {seen}, .records = {Record{frame}, Record{coarse}}, .handles = handles})
                                 : std::vector{Resource::none, Resource::none};
         const auto gusts = gusts_over(plan, scene, frame, request);
-        plan.run({.function = "effect_precipitation_drawn", .weight = static_cast<float>(populations.size() * scene.weather.sheets + 1UZ)},
+        plan.output({.function = "effect_precipitation_drawn", .weight = static_cast<float>(populations.size() * scene.weather.sheets + 1UZ)},
             as_role(effect_precipitation_role_picture, plane(scheduling_format_any, request.width, request.height)),
             {.resources = {picture, supplied(effect_precipitation_role_depth), supplied(effect_precipitation_role_cover), supplied(effect_precipitation_role_shelter), seen, sent[0], sent[1], gusts},
                 .records = {Record{frame}, Record{populations}, Record{listed(scene.lamps, scene.lamp_count)}},
@@ -285,6 +270,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-extern "C" auto effect_precipitation_plan(const effect_precipitation_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) -> std::size_t {
+extern "C" auto effect_precipitation_plan(const effect_precipitation_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept
+    -> std::size_t {
     return graphics::scheduling::stated([&] { return graphics::effects::planned(*scene, *request); }, storage, size, refusal);
 }

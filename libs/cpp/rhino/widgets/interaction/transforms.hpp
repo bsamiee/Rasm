@@ -18,12 +18,12 @@
 #include <utility>
 
 #include "constraints.hpp"
-#include "rhino/values/errors.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::interaction {
+namespace rhino::widgets {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -52,7 +52,7 @@ struct Pointer {
     std::optional<double> pressure{};
     std::optional<ON_2dPoint> device{};
     std::optional<double> dpi{};
-    drawing::Clock::time_point at;
+    Clock::time_point at;
     std::uint32_t modifiers{};
 
     auto same_input(const Pointer& other) const -> bool {
@@ -72,7 +72,7 @@ struct Cancel_source {
 
 class Lowering {
 public:
-    Lowering(const std::shared_ptr<drawing::List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part);
+    Lowering(const std::shared_ptr<List>& list, std::span<const std::uint32_t> components, std::optional<std::uint32_t> part);
 
     Lowering(Lowering&&) noexcept = default;
     auto operator=(Lowering&&) -> Lowering& = delete;
@@ -80,7 +80,7 @@ public:
 
     auto components() const noexcept [[clang::lifetimebound]] -> const std::flat_set<std::uint32_t>&;
 
-    auto mark(drawing::Clock::time_point at, const Edit_sample& sample, const std::shared_ptr<Authority>& authority) -> void;
+    auto mark(Clock::time_point at, const Edit_sample& sample, const std::shared_ptr<Authority>& authority) -> void;
 
     auto stop() noexcept -> void;
 
@@ -102,7 +102,7 @@ struct Pane {
 
 struct Movement {
     ON_Xform xform;
-    std::optional<std::array<double, drawing::coordinates>> grip_scales{};
+    std::optional<std::array<double, coordinates>> grip_scales{};
 };
 
 struct Drag_result {
@@ -137,7 +137,7 @@ public:
 
     virtual auto on_move(CRhinoViewport& viewport, const Pointer& pointer) -> std::expected<std::optional<Movement>, values::Rhino_error> = 0;
 
-    virtual auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point, drawing::Clock::time_point now) -> void = 0;
+    virtual auto on_draw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point, Clock::time_point now) -> void = 0;
 
     virtual auto pane() const -> std::optional<Pane> = 0;
 
@@ -148,9 +148,9 @@ class Defined_drag final : public CRhinoGetXform {
 public:
     static auto elevator_of(const CRhinoGetPoint& getter) -> std::optional<ON_Line>;
 
-    static auto run(Subject& subject, std::uint32_t document, std::optional<const Settings&> pressed = std::nullopt) -> std::expected<Drag_result, values::Rhino_error>;
+    static auto run(Subject& subject, std::uint32_t document, std::optional<const Guide&> pressed = std::nullopt) -> std::expected<Drag_result, values::Rhino_error>;
 
-    auto configure(const Settings& settings) -> std::expected<void, values::Rhino_error>;
+    auto configure(const Guide& guide) -> std::expected<void, values::Rhino_error>;
 
     auto CalculateTransform(CRhinoViewport& viewport, const ON_3dPoint& point, ON_Xform& xform) -> BOOL32 override;
 
@@ -173,7 +173,7 @@ private:
 
     auto get() -> std::expected<Drag_result, values::Rhino_error>;
 
-    auto sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, drawing::Clock::time_point now) const -> std::expected<Sampled, values::Rhino_error>;
+    auto sample(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const ON_2iPoint&> window, Clock::time_point now) const -> std::expected<Sampled, values::Rhino_error>;
 
     auto resolve(CRhinoViewport& viewport, Sampled& sample) -> const std::expected<std::optional<Movement>, values::Rhino_error>&;
 
@@ -190,42 +190,41 @@ private:
 
 class Resolver final {
 public:
-    Resolver(const Settings& settings, std::uint32_t document);
+    Resolver(const Guide& guide, std::uint32_t document);
     Resolver(Resolver&&) = delete("the getter and preview list belong to one hold");
     auto operator=(Resolver&&) -> Resolver& = delete("the getter and preview list belong to one hold");
     ~Resolver();
 
     auto configured() const noexcept -> std::expected<void, values::Rhino_error> { return configured_; }
 
-    auto at(const CRhinoMouseEventArgs& mouse, ON_2dVector offset, drawing::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error>;
+    auto at(const CRhinoMouseEventArgs& mouse, ON_2dVector offset, Clock::time_point now) -> std::expected<Pointer, values::Rhino_error>;
 
     auto preview(const ON_Xform& xform) -> void;
 
 private:
     Snap_exclusions exclusions_;
     CRhinoXformObjectList previews_;
-    Settings settings_;
+    Guide guide_;
     std::uint32_t document_;
     std::expected<void, values::Rhino_error> configured_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto format_of(const drawing::List& list [[clang::lifetimebound]], std::uint32_t component) -> const rhino_format&;
+auto format_of(const List& list [[clang::lifetimebound]], std::uint32_t component) -> const rhino_format&;
 
-auto step_of(const drawing::List& list, std::uint32_t part) -> std::optional<std::uint32_t>;
+auto stepped_component(const List& list, std::uint32_t part) -> std::optional<std::uint32_t>;
 
 // --- [POINTERS]
 
 auto modifiers() -> std::uint32_t;
 
-auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, drawing::Clock::time_point now, std::optional<const CRhinoGetPoint&> getter = std::nullopt) -> Pointer;
+auto pointer_of(const CRhinoMouseEventArgs& mouse, const ON_3dPoint& point, Clock::time_point now, std::optional<const CRhinoGetPoint&> getter = std::nullopt) -> Pointer;
 
-auto pointer_at(
-    const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, drawing::Clock::time_point now, std::optional<const ON_2iPoint&> window = std::nullopt)
+auto pointer_at(const CRhinoViewport& viewport, const ON_3dPoint& point, std::optional<const CRhinoGetPoint&> getter, Clock::time_point now, std::optional<const ON_2iPoint&> window = std::nullopt)
     -> std::expected<Pointer, values::Rhino_error>;
 
-auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, drawing::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error>;
+auto pointer_over(const CRhinoViewport& viewport, NSEvent* event, Clock::time_point now) -> std::expected<Pointer, values::Rhino_error>;
 
 auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen, std::optional<ON_Line> ray = std::nullopt) -> std::optional<CRhinoPickContext>;
 
@@ -235,7 +234,7 @@ auto past_grip_threshold(const ON_2dPoint& origin, const CRhinoViewport& viewpor
 
 template <typename Step>
     requires std::invocable<Step&>
-auto settle(Step step) -> std::invoke_result_t<Step&>::value_type {
+auto first_answer(Step step) -> std::invoke_result_t<Step&>::value_type {
     auto answer = std::invoke(step);
     while (!answer) {
         answer = std::invoke(step);
@@ -243,14 +242,14 @@ auto settle(Step step) -> std::invoke_result_t<Step&>::value_type {
     return *std::move(answer);
 }
 
-auto gizmo(drawing::Scene& state, std::shared_ptr<drawing::List> list, const CRhinoDoc& document, drawing::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto gizmo(Scene& state, std::shared_ptr<List> list, const CRhinoDoc& document, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto drag(drawing::Scene& state,
-    const std::shared_ptr<drawing::List>& list,
+auto drag(Scene& state,
+    const std::shared_ptr<List>& list,
     std::uint32_t part,
     const CRhinoDoc& document,
     const CRhinoMouseEventArgs& mouse,
-    drawing::Clock::time_point now,
+    Clock::time_point now,
     const std::shared_ptr<Authority>& authority = {}) -> std::optional<CRhinoCommand::result>;
 
 }

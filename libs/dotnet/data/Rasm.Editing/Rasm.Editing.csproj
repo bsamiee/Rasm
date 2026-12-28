@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup>
+        <Version>0.1.0</Version>
+        <Description>Typed values with units, ranges and defaults, edited with preview and undo, and listed as a tree any interface can draw</Description>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Packages">
+        <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Streaming" />
+        <PackageReference Include="MathNet.Numerics" />
+        <PackageReference Include="MessageFormat" />
+        <PackageReference Include="NCalc.Core" />
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="PolyType" />
+        <PackageReference Include="SuperLinq" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
+        <PackageReference Include="UnitsNet" />
+        <PackageReference Include="Wacton.Unicolour" />
+        <PackageReference Include="Wacton.Unicolour.Datasets" />
+    </ItemGroup>
+
+    <ItemGroup Label="Projects">
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../Rasm.Traversals/Rasm.Traversals.csproj" />
+    </ItemGroup>
+</Project>

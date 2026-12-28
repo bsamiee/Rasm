@@ -15,29 +15,34 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-#define ANNOTATED(name, ...)
+#define DESCRIBED(meaning, ...)
 #define PRESET constant
 #else
-#define ANNOTATED(name, ...) [[clang::annotate(name, name, __VA_ARGS__)]]
+#define DESCRIBED(meaning, ...) [[clang::annotate(meaning, __VA_ARGS__)]]
 #define PRESET static const
 #endif
 
-#define PARAMETER(unit, least, most, meaning) ANNOTATED("parameter", unit, least, most, meaning)
+#define ANNOTATED(name, ...) DESCRIBED("", name, __VA_ARGS__)
+#define PARAMETER(unit, least, most, meaning) DESCRIBED(meaning, "parameter", unit, least, most, meaning)
 #define USUAL(least, most) ANNOTATED("usual", least, most)
-#define COLOR(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.0F, meaning)
-#define REFLECTANCE(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.1F, meaning)
-#define TINT(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 16.0F, meaning)
-#define MEANING(text) ANNOTATED("meaning", text)
+#define FOLLOWS(unit, least, most) ANNOTATED("follows", unit, least, most)
+#define COLOR(meaning) DESCRIBED(meaning, "color", parameter_unit_one, 0.0F, 1.0F, meaning)
+#define REFLECTANCE(meaning) DESCRIBED(meaning, "color", parameter_unit_one, 0.0F, 1.1F, meaning)
+#define TINT(meaning) DESCRIBED(meaning, "color", parameter_unit_one, 0.0F, 16.0F, meaning)
+#define MEANING(text) DESCRIBED(text, "meaning", text)
+#define SOURCE(text) ANNOTATED("source", text)
 #define TITLED(text) ANNOTATED("title", text)
 #define LANES(...) ANNOTATED("lanes", __VA_ARGS__)
 #define SUBJECT(subject) ANNOTATED("subject", parameter_subject_##subject)
 #define PER_PIECE ANNOTATED("per_piece", 1)
-#define SHARE(meaning) ANNOTATED("share", meaning)
-#define SEED(meaning) ANNOTATED("seed", meaning)
-#define ENTRY(list, meaning) ANNOTATED("entry", list, meaning)
-#define SURFACE(meaning) ANNOTATED("surface", meaning)
-#define WORD(meaning) ANNOTATED("word", meaning)
-#define SUPPLIED(meaning) ANNOTATED("supplied", meaning)
+#define SHARE(meaning) DESCRIBED(meaning, "share", meaning)
+#define SEED(meaning) DESCRIBED(meaning, "seed", meaning)
+#define ENTRY(list, meaning) DESCRIBED(meaning, "entry", list, meaning)
+#define FIELD(meaning) DESCRIBED(meaning, "field", meaning)
+#define SURFACE(meaning) DESCRIBED(meaning, "surface", meaning)
+#define WORD(meaning) DESCRIBED(meaning, "word", meaning)
+#define COUNTS(list) ANNOTATED("counts", list)
+#define SUPPLIED(meaning) DESCRIBED(meaning, "supplied", meaning)
 #define SLOT(kind) ANNOTATED("slot", #kind)
 #define UCUM(code) ANNOTATED("ucum", code)
 
@@ -89,6 +94,7 @@ typedef enum parameter_unit : uint32_t {
     parameter_unit_kilogram_per_meter UCUM("kg.m-1"),
     parameter_unit_kilogram_per_square_meter UCUM("kg.m-2"),
     parameter_unit_kilogram_per_cubic_meter UCUM("kg.m-3"),
+    parameter_unit_kilogram_per_cubic_meter_second UCUM("kg.m-3.s-1"),
     parameter_unit_kilogram_per_meter_to_the_fourth UCUM("kg.m-4"),
     parameter_unit_square_meter_per_kilogram UCUM("m2.kg-1"),
     parameter_unit_milligram_per_square_meter_day UCUM("mg.m-2.d-1"),
@@ -97,6 +103,7 @@ typedef enum parameter_unit : uint32_t {
     parameter_unit_pascal UCUM("Pa"),
     parameter_unit_pascal_second UCUM("Pa.s"),
     parameter_unit_kelvin UCUM("K"),
+    parameter_unit_kelvin_difference UCUM("K{difference}") MEANING("Warmer or colder by so much, apart from any temperature"),
     parameter_unit_per_kelvin UCUM("K-1"),
     parameter_unit_joule UCUM("J"),
     parameter_unit_joule_per_square_meter UCUM("J.m-2"),
@@ -114,14 +121,55 @@ typedef enum parameter_unit : uint32_t {
     parameter_unit_pixel UCUM("{pixel}") MEANING("Pixels of the picture written")
 } parameter_unit;
 
+typedef struct metal_step_header {
+    uint32_t stride;
+    uint32_t reserved[3];
+} metal_step_header;
+
+static_assert(sizeof(metal_step_header) == 16U && alignof(metal_step_header) == 4U);
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline uint32_t parameter_scalar_size(const parameter_scalar scalar) {
-    switch (scalar) {
-#define PARAMETER_SIZE(name, type) \
-    case parameter_scalar_##name: \
-        return sizeof(type);
-        PARAMETER_SCALARS(PARAMETER_SIZE)
+#define PARAMETER_SIZE(name, type) scalar == parameter_scalar_##name ? (uint32_t)sizeof(type):
+    return PARAMETER_SCALARS(PARAMETER_SIZE) 0U;
 #undef PARAMETER_SIZE
-    }
 }
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Parameters>
+[[gnu::always_inline]] static inline auto parameters_of(const device uchar* const record) -> Parameters {
+    return *reinterpret_cast<const device Parameters*>(record + sizeof(metal_step_header));
+}
+
+template <typename T, typename Missing, typename Found>
+[[gnu::always_inline]] static inline auto load_record(const device void* const record, const int size, const Missing& missing, const Found& found) {
+    const auto copied = [record]() __attribute__((always_inline)) {
+        T value{};
+        __builtin_memcpy(&value, record, sizeof(T));
+        return value;
+    };
+    return record != nullptr && size >= static_cast<int>(sizeof(T)) ? found(copied()) : missing();
+}
+
+static inline auto next_record(const device uchar* const record) -> const device uchar* { return record + reinterpret_cast<const device metal_step_header*>(record)->stride; }
+
+template <typename Parameters>
+static inline auto step_after(const device void* const buffer, const uint count = 1U) -> const device uchar* {
+    return static_cast<const device uchar*>(buffer) + (count * sizeof(Parameters) + sizeof(metal_step_header) - 1U) / sizeof(metal_step_header) * sizeof(metal_step_header);
+}
+
+template <typename Parameters>
+static inline auto step_after(const device Parameters& parameters) -> metal::enable_if_t<metal::is_class_v<Parameters>, const device uchar*> {
+    return step_after<Parameters>(&parameters);
+}
+
+template <typename Parameters>
+static inline auto payload_after(const device uchar* const record) -> const device uchar* {
+    return step_after<Parameters>(record + sizeof(metal_step_header));
+}
+
+#endif

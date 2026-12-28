@@ -38,10 +38,12 @@ auto accepted(const Relit_scene& scene, const scheduling_request& request) -> st
         .and_then([&] { return within("relighting.lamps", scene.relighting.lamps, 0.0, scene.lamps != nullptr ? double{relighting_most_lamps} : 0.0); });
 }
 
-auto estimated(Plan& plan, const Present_light& present, const scheduling_resource& image, Resource scene, Resource depth) -> Resource {
+auto estimated(Plan& plan, const Relit_scene& scene, const scheduling_resource& image, Resource picture, Resource depth) -> Resource {
     constexpr std::array spacings{0U, 1U, 2U, 4U};
-    return std::ranges::fold_left(spacings, scene, [&](Resource before, std::uint32_t spacing) {
-        auto record = present;
+    return std::ranges::fold_left(spacings, picture, [&](Resource before, std::uint32_t spacing) {
+        auto record = scene.present;
+        record.depth = scene.relighting.view.depth;
+        record.discontinuity = scene.relighting.discontinuity;
         record.spacing = spacing;
         return plan.run({.function = "imaging_present_light"}, image, {.resources = {before, depth}, .records = {Record{record}}});
     });
@@ -56,7 +58,7 @@ auto relit(const Relit_scene& scene, const scheduling_request& request) -> Plan 
     const auto stated_light = supplied(relighting_role_light);
     const bool reads_light = scene.relighting.retained < 1.0F || albedo == Resource::none;
     const bool estimates = stated_light == Resource::none && reads_light && scene.present.taps > 0U;
-    const auto light = estimates ? estimated(plan, scene.present, plane(scheduling_format_r16_float, request.width, request.height), picture, depth) : stated_light;
+    const auto light = estimates ? estimated(plan, scene, plane(scheduling_format_r16_float, request.width, request.height), picture, depth) : stated_light;
     const auto lamps = lamps_of(scene);
     plan.update({.function = "imaging_relight", .grid = {request.width, request.height, 1U}, .cut = scheduling_axis_flags_all},
         plan.result(relighting_role_picture, plane(scheduling_format_any, request.width, request.height)),
@@ -68,6 +70,6 @@ auto relit(const Relit_scene& scene, const scheduling_request& request) -> Plan 
 }
 
 size_t imaging_relight_plan(
-    const Relit_scene* _Nonnull const scene, const scheduling_request* _Nonnull const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) {
+    const Relit_scene* _Nonnull const scene, const scheduling_request* _Nonnull const request, void* _Nullable const storage, const size_t size, scheduling_refusal* _Nullable const refusal) noexcept {
     return stated([&] { return accepted(*scene, *request).transform([&] { return relit(*scene, *request); }); }, storage, size, refusal);
 }

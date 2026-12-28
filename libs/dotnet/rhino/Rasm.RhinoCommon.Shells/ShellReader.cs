@@ -6,7 +6,7 @@ namespace Rasm.RhinoCommon.Shells;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record Binding(string Name, IMethodSymbol Method, bool Exposed, Location Site) {
+internal sealed record Binding(string Name, IMethodSymbol Method, bool Exposed, Location Site, int Row = 0) {
     internal const string Skin = "Rhino.Runtime.Skin";
 
     internal ITypeSymbol Host => Method.Parameters[0].Type;
@@ -47,8 +47,11 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
             _ => [],
         };
         ImmutableArray<(string Name, INamedTypeSymbol? Type)> hosts = [.. roles.Select(role => (role.Name, compilation.GetTypeByMetadataName(role.Name)))];
-        ILookup<string?, Binding> groups = bindings.ToLookup(binding => binding.Exposed ? null : hosts.FirstOrDefault(
-            role => role.Type is not null && Spelling.Bases(binding.Host).Any(type => Spelling.Same(type, role.Type))).Name, StringComparer.Ordinal);
+        ILookup<string?, Binding> offered = bindings.ToLookup(Role, StringComparer.Ordinal);
+        ImmutableArray<Binding> leading = bindings.RemoveAll(binding => Role(binding) is { } name
+            && roles.Any(role => role.Most is 1 && string.Equals(role.Name, name, StringComparison.Ordinal))
+            && offered[name].Any(other => other.Row < binding.Row));
+        ILookup<string?, Binding> groups = leading.ToLookup(Role, StringComparer.Ordinal);
         ImmutableArray<(ImmutableArray<Binding> Members, string Detail)> violations = [
             .. from role in roles
                let members = groups[role.Name].ToImmutableArray()
@@ -58,11 +61,14 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
         ];
         ImmutableArray<Binding> excluded = options.Kind is HostOutputKind.Skin ? [.. groups[null]] : [];
         return (
-            bindings.RemoveAll(binding => excluded.Contains(binding) || violations.Any(row => row.Members.Contains(binding))),
+            leading.RemoveAll(binding => excluded.Contains(binding) || violations.Any(row => row.Members.Contains(binding))),
             [
                 .. excluded.Select(binding => Contract(binding.Site, binding.Name, $"Only {Binding.Skin} shells are allowed, received {Spelling.Name(binding.Host)}")),
                 .. violations.SelectMany(row => row.Members.IsEmpty ? [Contract(Location.None, subject, row.Detail)] : row.Members.Select(binding => Contract(binding.Site, binding.Name, row.Detail))),
             ]);
+
+        string? Role(Binding binding) => binding.Exposed ? null : hosts.FirstOrDefault(
+            role => role.Type is not null && Spelling.Bases(binding.Host).Any(type => Spelling.Same(type, role.Type))).Name;
     }
 
     private Diagnostic Contract(Location site, string subject, string detail) => ShellDiagnostics.s_outputContract.At(site, options.Kind.ToString(), subject, detail);
@@ -81,18 +87,25 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
                 .OrderBy(Spelling.Name, StringComparer.Ordinal),
         ];
         ImmutableArray<INamedTypeSymbol> candidates = [.. types.Where(static type => type is { IsStatic: false, TypeKind: not TypeKind.Interface })];
-        ImmutableArray<(ShellRow Row, Match Choice)> shells = [
-            .. from row in rows
-               let methods = Operations(owners[row.TypeId]).RemoveAll(static method => method.Parameters.IsEmpty)
-               from choice in Matches(candidates, methods)
-               select (row, choice),
+        ImmutableArray<(ShellRow Row, int Position, ImmutableArray<IMethodSymbol> Methods)> binders = [
+            .. rows.Select((row, position) => (row, position, Operations(owners[row.TypeId]).RemoveAll(static method => method.Parameters.IsEmpty))),
         ];
+        ImmutableArray<(ShellRow Row, int Position, Match Choice)> shells = [
+            .. from binder in binders
+               from choice in Matches(candidates, binder.Methods)
+               select (binder.Row, binder.Position, choice),
+        ];
+        ImmutableArray<string> undefined = options.Kind is HostOutputKind.PlugIn && shells.All(static shell => shell.Row.Exposed) ? [
+            .. binders.Where(static binder => !binder.Row.Exposed).SelectMany(static binder => binder.Methods)
+                .SelectMany(static method => method.TypeParameters[0].ConstraintTypes).Select(static constraint => constraint.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))
+                .Distinct(StringComparer.Ordinal).OrderBy(static name => name, StringComparer.Ordinal),
+        ] : [];
         (ImmutableArray<Binding> kept, ImmutableArray<Diagnostic> violations) = Constrained([
             .. from shell in shells
                where shell.Choice.Method is not null
                let method = shell.Choice.Method
                let definition = method.TypeArguments[0]
-               select new Binding(shell.Row.Exposed ? shell.Row.Name : definition.Name + shell.Row.Name, method, shell.Row.Exposed, definition.Site()),
+               select new Binding(shell.Row.Exposed ? shell.Row.Name : definition.Name + shell.Row.Name, method, shell.Row.Exposed, definition.Site(), shell.Position),
         ], compilation.AssemblyName ?? Entry);
         ImmutableArray<Family> families = Families(options.Registrations.SelectMany(id => Operations(owners[id])), candidates);
         ImmutableArray<(string? Code, ImmutableArray<Diagnostic> Errors)> entries = [
@@ -110,6 +123,7 @@ internal sealed class ShellReader(Compilation compilation, ShellOptions options,
             .. shells.Select(static shell => shell.Choice.Error).OfType<Diagnostic>(),
             .. families.SelectMany(static family => family.Matches).Select(static match => match.Error).OfType<Diagnostic>(),
             .. violations,
+            .. undefined.IsEmpty ? [] : ImmutableArray.Create(Contract(Location.None, compilation.AssemblyName ?? Entry, $"No type defines a plug-in. Implement one of {string.Join(", ", undefined)}")),
             .. entries.SelectMany(static entry => entry.Errors),
         ]);
     }

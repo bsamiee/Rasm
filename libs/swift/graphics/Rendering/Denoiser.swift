@@ -3,7 +3,6 @@ internal import Concurrency
 public import Denoising
 internal import Dispatch
 public import Foundation
-internal import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Synchronization
@@ -103,9 +102,8 @@ internal import Synchronization
         let layout = try inputs.map { texture throws(RenderingError) -> (format: metal_pixel_format, row: Int, bytes: Int, alignment: Int) in
             switch metal_pixel_format(texture: texture.pixelFormat) {
             case let format?:
-                let block = pixel_layout(format: texture.pixelFormat, options: []).block
-                let transfer = pixel_transfer(block: block, extent: region.size, rowStride: 0, imageStride: .init(packing: .tight, bytes: 0))
-                return (format, transfer.row_stride, transfer.required_bytes, block.bytes)
+                let row = texture.width * format.bytesPerPixel
+                return (format, row, row * texture.height, format.bytesPerPixel)
             case nil: throw .unmet(.pixelFormat(texture.pixelFormat))
             }
         }
@@ -234,7 +232,12 @@ extension metal_pixel_format {
         }
     }
 
-    public var bytesPerPixel: Int { pixel_layout(format: metalPixelFormat, options: []).block.bytes }
+    public var bytesPerPixel: Int {
+        switch self {
+        case .float4: MemoryLayout<SIMD4<Float>>.stride
+        case .half4: MemoryLayout<SIMD4<Float16>>.stride
+        }
+    }
 }
 
 @safe private final class DenoiserRuntime: Sendable {

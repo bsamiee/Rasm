@@ -6,7 +6,7 @@
 # prerelease = "allow"
 #
 # [tool.uv.sources]
-# imaging-stubs = { path = "../../../../../libs/python/stubs/imaging-stubs" }
+# imaging-stubs = { path = "../../../../../libs/python/graphics/imaging-stubs" }
 # ///
 """Independent codec oracle answering one JSON request per stdin line through OpenEXR, OpenImageIO, and LittleCMS."""
 
@@ -98,13 +98,15 @@ class _WriteExr(msgspec.Struct, frozen=True, tag="write-exr", tag_field="op"):
 class _ReadImage(msgspec.Struct, frozen=True, rename="camel", tag="read-image", tag_field="op"):
     path: str
     unassociated_alpha: bool = False
+    level: int = 0
 
     def answered(self) -> dict[str, object]:
         config = OpenImageIO.ImageSpec()
         config.attribute("oiio:UnassociatedAlpha", int(self.unassociated_alpha))
         with closing(_required(OpenImageIO.ImageInput.open(self.path, config), OpenImageIO.geterror)) as image:
+            _required(image.seek_subimage(0, self.level), image.geterror)
             spec = image.spec()
-            pixels = _required(image.read_image(OpenImageIO.UNKNOWN), image.geterror)
+            pixels = _required(image.read_image(0, self.level, 0, spec.nchannels, OpenImageIO.UNKNOWN), image.geterror)
             return {
                 "format": image.format_name(),
                 "width": spec.width,

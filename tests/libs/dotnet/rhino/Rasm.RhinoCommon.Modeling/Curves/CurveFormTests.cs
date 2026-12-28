@@ -18,7 +18,7 @@ public sealed class CurveFormTests {
                 new CircularArc(new(7, 2), new(4, 2), double.Pi / 2d),
             ], ModelGrid.Model.Absolute).ThrowIfFail();
             using Curve path = await RhinoHost.RunAsync(new CurveForm.Placed(chain) { Scale = scale }
-                .Single(ModelGrid.Model, frame));
+                .Run(ModelGrid.Model, frame));
             RhinoHost.PointsClose(frame.PointAt(scale, 5 * scale), path.PointAtStart, ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(frame.PointAt(4 * scale, 2 * scale), path.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(frame.PointAt(7 * scale, -scale), path.PointAtEnd, ModelGrid.Model.Absolute);
@@ -32,7 +32,7 @@ public sealed class CurveFormTests {
                 double from = start * double.Pi / 8d;
                 double to = from + sweep * double.Pi / 8d;
                 CurveForm.EllipticArc trim = new(major, minor, new Interval(from, to));
-                using Curve arc = await RhinoHost.RunAsync(trim.Single(ModelGrid.Model, frame));
+                using Curve arc = await RhinoHost.RunAsync(trim.Run(ModelGrid.Model, frame));
                 RhinoHost.PointsClose(frame.PointAt(major * double.Cos(from), minor * double.Sin(from)), arc.PointAtStart, ModelGrid.Model.Absolute);
                 RhinoHost.PointsClose(frame.PointAt(major * double.Cos(to), minor * double.Sin(to)), arc.PointAtEnd, ModelGrid.Model.Absolute);
                 Vector3d middle = arc.PointAtNormalizedLength(0.5d) - frame.Origin;
@@ -44,8 +44,8 @@ public sealed class CurveFormTests {
     [Fact]
     public Task OneHarmonicTracesOneEllipseRegardlessOfItsFrequency()
         => Gen.Int[2, 8].Select(Gen.Int[5, 12], Gen.Int[2, 4], ModelGrid.Frame).SampleAsync(static async (frequency, major, minor, frame) => {
-            AnalyticCurve.Harmonic wave = AnalyticCurve.Harmonic.Validated([(frequency, new(major, 0, 0), new(0, minor, 0))]).ThrowIfFail();
-            using Curve path = await RhinoHost.RunAsync(new CurveForm.Placed(wave).Single(ModelGrid.Model, frame));
+            ParametricCurve.Harmonic wave = ParametricCurve.Harmonic.Validated([(frequency, new(major, 0, 0), new(0, minor, 0))]).ThrowIfFail();
+            using Curve path = await RhinoHost.RunAsync(new CurveForm.Placed(wave).Run(ModelGrid.Model, frame));
             Assert.True(path.IsClosed);
             using NurbsCurve? ellipse = new Ellipse(frame, major, minor).ToNurbsCurve();
             Assert.NotNull(ellipse);

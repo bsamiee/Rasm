@@ -128,7 +128,7 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         return self.find(namespace, data=data, **origin) if self.single else NOTHING
 
     def adopt(
-        self, namespace: str, block: T, /, *, filled: Callable[[T], Outcome[T]] = Ok, scope: Option[ExitStack] = NOTHING, data: bpy.types.BlendData | None = None, **origin: Unpack[_Origin]
+        self, namespace: str, block: T, /, *, filled: Callable[[T], Outcome[T]] = Ok, scope: ExitStack | None = None, data: bpy.types.BlendData | None = None, **origin: Unpack[_Origin]
     ) -> Outcome[T]:
         """Tags and fills a block made elsewhere, removing it on failure or when the scope closes."""
         return self._tagged(namespace, Ok(block), OwnershipTag(key=self.key, **origin), filled, scope, data)
@@ -140,7 +140,7 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         /,
         *,
         filled: Callable[[T], Outcome[T]] = Ok,
-        scope: Option[ExitStack] = NOTHING,
+        scope: ExitStack | None = None,
         data: bpy.types.BlendData | None = None,
         **origin: Unpack[_Origin],
     ) -> Outcome[T]:
@@ -174,14 +174,14 @@ class Ownership[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
                 return rename_id(block, name, mode="ALWAYS" if held.library is None else "NEVER").bind(renamed)
 
             tagged = self.tag(namespace, held).to_result_with(lambda: Fault.of(Reason.ABSENT, held, member=namespace))
-            replacement = tagged.bind(lambda tag: self._tagged(namespace, build(), tag, Ok, Some(rollback), data)).bind(swapped)
+            replacement = tagged.bind(lambda tag: self._tagged(namespace, build(), tag, Ok, rollback, data)).bind(swapped)
             return commit(replacement, rollback)
 
     def purge(self, namespace: str, /, *, data: bpy.types.BlendData | None = None) -> Outcome[int]:
         """Removes blocks without users where the file keeps used blocks alone, and returns their count."""
         return remove_ids(tuple(block for block, _ in self.blocks(namespace, data=data) if block.users == 0), data=data) if self.persistence is Persistence.USED else Ok(0)
 
-    def _tagged(self, namespace: str, made: Outcome[T], tag: OwnershipTag, filled: Callable[[T], Outcome[T]], scope: Option[ExitStack], data: bpy.types.BlendData | None, /) -> Outcome[T]:
+    def _tagged(self, namespace: str, made: Outcome[T], tag: OwnershipTag, filled: Callable[[T], Outcome[T]], scope: ExitStack | None, data: bpy.types.BlendData | None, /) -> Outcome[T]:
         def configured(block: T) -> Outcome[T]:
             def keep(_: None) -> Outcome[T]:
                 block.is_runtime_data = self.persistence is Persistence.RUNTIME
@@ -204,7 +204,7 @@ def property_identifier(namespace: str, key: str, /) -> str:
 def _field[V](held: idprop.types.IDPropertyGroup, name: str, kind: TypeForm[V], /) -> Option[V]:
     """Returns a stored tag field as kind, Nothing for an absent or invalid field."""
     value: object = held.get(name)
-    return option.of_optional(value).bind(lambda stored: converted_value(stored, kind, name).to_option())
+    return option.of_optional(value).bind(lambda stored: converted_value(kind, name, stored).to_option())
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

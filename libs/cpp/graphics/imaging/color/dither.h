@@ -1,7 +1,17 @@
 #pragma once
 
+#include "blue_noise.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#ifndef __METAL_VERSION__
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+#endif
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -40,7 +50,8 @@ typedef enum __attribute__((enum_extensibility(closed))) Palette_limit {
 typedef enum __attribute__((enum_extensibility(closed))) Code_curve_code : uint32_t { code_curve_code_power, code_curve_code_logarithmic, code_curve_code_pq, code_curve_code_hlg } Code_curve_code;
 
 typedef enum __attribute__((enum_extensibility(closed))) Threshold_code : uint32_t {
-    threshold_code_screen,
+    threshold_code_screen MEANING("A supplied screen of offsets around 0, the same for every channel"),
+    threshold_code_picture MEANING("A supplied picture of thresholds from 0 to 1, one for each channel"),
     threshold_code_masks,
     threshold_code_dispersed,
     threshold_code_sequence,
@@ -83,22 +94,27 @@ typedef struct Dither_parameters {
     float cell PARAMETER(parameter_unit_one, 1.0F, 256.0F, "Side in pixels of the square that shares one threshold");
 
 #ifdef __METAL_VERSION__
-    auto operator()(const uint2 position) const -> float3 {
+    template <typename Screen>
+    auto threshold(const uint2 position, const Screen screen) const -> float3 {
         const uint2 at = uint2(shading::sample_position(position) / metal::max(cell, 1.0F));
         const uint2 start = metal::select(uint2(0U), pcg(uint3(period, 0U, 0U)).xy >> 16U, period != 0U);
         switch (source) {
         case threshold_code_screen:
-            return float3(thresholds.read((at + start) % texture_extent(thresholds)).x);
+            return float3(screen.read((at + start) % texture_extent(screen)).x);
+        case threshold_code_picture:
+            return float3(screen.read((at + start) % texture_extent(screen)).rgb) - 0.5F;
         case threshold_code_masks:
-            return masked_draws(thresholds, metal::max(frames, 1U), at, period, 0U).xyz - 0.5F;
+            return blue_noise(thresholds, metal::max(frames, 1U), at, period, 0U).xyz - 0.5F;
         case threshold_code_dispersed:
-            return float3(dispersed_threshold(at + start, doublings) - 0.5F);
+            return float3(bayer_threshold(at + start, doublings) - 0.5F);
         case threshold_code_sequence:
             return sample_sequence(at, period, 0U).triple(0U) - 0.5F;
         case threshold_code_white:
             return unit_draws(pcg(uint3(at, period))) - 0.5F;
         }
     }
+
+    auto operator()(const uint2 position) const -> float3 { return threshold(position, thresholds); }
 #endif
 } Dither_parameters;
 
@@ -118,13 +134,24 @@ typedef struct Quantized {
         return amount * metal::mix(offset, triangular_quantile(offset + 0.5F), evenness * room);
     }
 
-    auto operator()(const float3 color, const float3 offset) const -> float3 {
-        const float3 coded = quantized(color, max_code, lifted(color, max_code, offset), curve);
+    template <typename Decode>
+    auto operator()(const float3 color, const float3 offset, const Decode decode) const -> float3 {
+        const float3 coded = quantized(color, max_code, lifted(color, max_code, offset), decode);
         return kept_hue > 0.0F ? preserve_hue(color, coded, kept_hue) : coded;
     }
+
+    auto operator()(const float3 color, const float3 offset) const -> float3 { return (*this)(color, offset, curve); }
 #endif
 } Quantized;
 
+typedef struct imaging_diffusion {
+    Quantized rounding;
+    uint32_t columns;
+    uint32_t rows;
+    float weights[palette_limit_weights];
+} imaging_diffusion;
+
+static_assert(sizeof(imaging_diffusion) == 336U && alignof(imaging_diffusion) == 8U);
 static_assert(sizeof(Dither_tile) == 4U && alignof(Dither_tile) == 4U && sizeof(Palette_limit) == 4U && sizeof(Threshold_code) == 4U);
 static_assert(sizeof(Code_curve) == 12U && alignof(Code_curve) == 4U);
 static_assert(sizeof(Dither_parameters) == 40U && alignof(Dither_parameters) == 8U);
@@ -139,6 +166,33 @@ struct Identity_entry {
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+typedef enum __attribute__((enum_extensibility(closed))) imaging_dither_role : uint32_t {
+    imaging_dither_role_scene MEANING("Picture to round, as codes of the stated curve, premultiplied by its coverage"),
+    imaging_dither_role_picture MEANING("The finished picture"),
+    imaging_dither_role_palette MEANING("Colors to paint in, one a texel. Without it each channel rounds to its own levels"),
+    imaging_dither_role_thresholds MEANING("Screen, picture or noise mask the thresholds come from. A mask nobody supplies is made once and kept")
+} imaging_dither_role;
+
+typedef struct imaging_dither {
+    Quantized rounding MEANING("Levels, strength and source of the thresholds. Its pictures are the roles");
+    const float* _Nullable weights MEANING(
+        "Share of an error that each later neighbor takes, row by row, to pass errors on in place of thresholds. The first row starts with the pixels before this one and "
+        "itself, as zeros, and rounding.dither.offset is its own column");
+    size_t weight_count;
+    uint32_t columns MEANING("Weights in a row");
+    uint32_t mask_side PARAMETER(parameter_unit_one, 8U, 256U, "Pixels along a side of a noise mask that is made") USUAL(64U, 128U);
+    imaging_noise_mask mask MEANING("How a noise mask is made");
+} imaging_dither;
+
+[[gnu::nothrow]] MEANING("Rounds a picture to few levels or the colors of a palette and hides the steps in noise, a screen or passed-on errors") size_t
+    imaging_dither_plan(const imaging_dither* _Nonnull dither, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
 
 #ifdef __METAL_VERSION__
 

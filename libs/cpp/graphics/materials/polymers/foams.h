@@ -6,9 +6,15 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/constituents.h"
-#include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -45,7 +51,7 @@ typedef struct ROLE(finish, 0.05F) material_foaming {
 
 // --- [CELLS]
 
-inline auto material_foaming::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_foaming::operator()(const Surface_state held) const -> Surface_state {
     const auto opened = [&] {
         constexpr float beyond = 0.8F;
         const Surface_location at = held.stock;
@@ -70,7 +76,7 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
                 const float2 draw = unit_draws(pcg(uint3(words.xy, index))).xy;
                 const float slant = metal::mix(0.35F, 0.8F, draw.y);
                 const float2 around = slant * bearing(math_tau * (float(index) + draw.x) / float(material_foam_openings));
-                return max(before, coverage(rim - (lengthwise * around.x + crosswise * around.y + inward * metal::sqrt(1.0F - slant * slant)), 0x1p-4F));
+                return max(before, shape_coverage(rim - (lengthwise * around.x + crosswise * around.y + inward * metal::sqrt(1.0F - slant * slant)), 0x1p-4F));
             });
         };
         const auto deepest = [&](const Dual<2> above, const Boolean_element<2> cell) {
@@ -85,7 +91,7 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
             return max(above, (1.0F - squared(squared_radius)) * (1.0F + behind * beyond) * (kept * depth * (1.0F - cut * cell.draw.y) * radius / aspect));
         };
         const auto joined = [&](const Dual<2> coarser, const Dual<2> drawn, const Boolean_level level) {
-            const float taken = shading::removed_share(level.share * slimness);
+            const float taken = -expm1(-level.share * slimness);
             const float radius = level.radius / swollen;
             const float closed = window * 2.0F * radius / size;
             const float level_sunk = taken * mean * radius * (1.0F - closed * (1.0F - film));
@@ -95,10 +101,11 @@ inline auto material_foaming::operator()(const Surface_state held) const -> Surf
         const Boolean_model law{.share = share / slimness, .size = size * swollen, .least = least, .ratio = ratio, .falloff = falloff, .levels = generations};
         const Dual<2> sunk = boolean_fold<2>(law, at, branch(seed, 4U), Dual<2>(), deepest, joined) * (1.0F - skin);
         const Dual<2> buried = saturate(2.0F * sunk / (size * depth));
-        const auto deepened = [&](const float3 color) { return metal::powr(metal::max(color, 0.0F), 1.0F + glow * buried.value); };
+        const auto deepened = [&](const auto reflected) { return metal::powr(metal::max(reflected, 0.0F), 1.0F + glow * buried.value); };
         const auto shaded =
             with<&metal_surface_properties::conductor>(recolored(held.surface, deepened(held.surface.base.rgb)), float4(deepened(held.surface.conductor.rgb), held.surface.conductor.a));
-        return held.raised(-sunk).with<&Surface_state::surface, &Surface_state::pores>(shaded, max(held.pores, buried));
+        return held.raised(-sunk).with<&Surface_state::surface, &Surface_state::conductor, &Surface_state::pores, &Surface_state::pore_depth>(
+            shaded, held.conductor.mapped(deepened), max(held.pores, buried), max(held.pore_depth, safe_div(sunk, buried)));
     };
     return size * depth * share * stretch > 0.0F && skin < 1.0F ? opened() : held;
 }

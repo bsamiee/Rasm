@@ -51,12 +51,17 @@ final class SurfaceAttempt: Sendable {
     let content: UInt64
     let begun: TimeInterval
     private let invalidated = Atomic(false)
+    private let spent = Mutex<Duration?>(nil)
 
     init(generation: UInt64, revision: UInt64, content: UInt64, begun: TimeInterval) { (self.generation, self.revision, self.content, self.begun) = (generation, revision, content, begun) }
 
     var isValid: Bool { !invalidated.load(ordering: .acquiring) }
 
     func invalidate() { invalidated.store(true, ordering: .releasing) }
+
+    var gpuDuration: Duration? { spent.withLock(\.self) }
+
+    func spend(_ duration: Duration) { spent.withLock { held in held = duration } }
 
     func validate(for cadence: EffectPass.Cadence, requests: SurfacePresentationRequests) throws(RenderingError) {
         switch isValid && !Task.isCancelled && requests.needsFrame(for: cadence) {

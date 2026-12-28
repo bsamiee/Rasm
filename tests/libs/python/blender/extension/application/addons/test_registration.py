@@ -7,22 +7,22 @@ from dataclasses import dataclass
 from itertools import repeat
 import logging
 from pathlib import Path
-from types import ModuleType
 from typing import Annotated, override, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.addons.lifecycle.callbacks import SceneHandler
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import Scheduler, WorkStep
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
 from rasm.addons.registration.registries import CliCommand
-from rasm.addons.registration.resources import Resource
 from rasm.addons.settings.attachments import Attachment
-from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.blender_host.addons import Registered
+from rasm.blender_host.plugin import BlendFile, Extension
 from rasm.datablocks.errors import BlenderReason
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import refused, settled
@@ -109,15 +109,15 @@ class _Work(WorkStep):
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(addon: ModuleType, identity: Identity, scene: bpy.types.Scene) -> None:
+def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(extension: Extension, addon: Addon, scene: bpy.types.Scene) -> None:
     """Late operator/group refusal releases prior RNA, leaves original `PropertyGroup` unmutated, and allows subsequent registration."""
     attachment = Attachment(key="probe_settings", form=ProbeSettings, owner=bpy.types.Scene)
-    pointer = identity.identifier(attachment.key)
+    pointer = addon.identifier(attachment.key)
     category, refusal = RefusingOperator.bl_idname.split(".")
     operators = getattr(bpy.ops, category)
     assert pointer not in bpy.types.Scene.bl_rna.properties
 
-    with Registration(addon.__name__, (attachment, RefusingOperator)).opened() as outcome:
+    with Registration(extension.package, (attachment, RefusingOperator), log=Telemetry).opened() as outcome:
         refused(outcome, BlenderReason.UNREGISTERED, subject=RefusingOperator.__name__, cause=RuntimeError)
 
     assert pointer not in bpy.types.Scene.bl_rna.properties
@@ -125,22 +125,22 @@ def test_late_refusal_rolls_back_attachment_and_preserves_property_group_name(ad
     assert "bl_rna" not in vars(ProbeSettings)
     assert ProbeSettings.__name__ == "ProbeSettings"
 
-    with Registration(addon.__name__, (RefusingGroup,)).opened() as group_outcome:
+    with Registration(extension.package, (RefusingGroup,), log=Telemetry).opened() as group_outcome:
         refused(group_outcome, BlenderReason.UNREGISTERED, subject="RefusingGroup")
     assert "bl_rna" not in vars(RefusingGroup)
     assert RefusingGroup.__name__ == "RefusingGroup"
 
-    with Registration(addon.__name__, (attachment,)).opened() as enabled:
+    with Registration(extension.package, (attachment,), log=Telemetry).opened() as enabled:
         active = settled(enabled)
         settings = settled(attachment.read(active, scene))
         assert settings.samples == 13
     assert pointer not in bpy.types.Scene.bl_rna.properties
 
 
-def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, identity: Identity, scene: bpy.types.Scene) -> None:
+def test_foreign_class_collision_preserves_foreign_operator(extension: Extension, addon: Addon, scene: bpy.types.Scene) -> None:
     """A foreign class collision refuses registration without unregistering or disabling the foreign operator."""
     attachment = Attachment(key="probe_settings", form=ProbeSettings, owner=bpy.types.Scene)
-    pointer = identity.identifier(attachment.key)
+    pointer = addon.identifier(attachment.key)
     category, foreign = ForeignOperator.bl_idname.split(".")
     operators = getattr(bpy.ops, category)
 
@@ -156,7 +156,7 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
         cleanup.callback(unregister_foreign)
         assert getattr(operators, foreign)() == {"FINISHED"}
         del scene["foreign_ran"]
-        with Registration(addon.__name__, (attachment, ForeignOperator)).opened() as outcome:
+        with Registration(extension.package, (attachment, ForeignOperator), log=Telemetry).opened() as outcome:
             refused(outcome, BlenderReason.UNREGISTERED, subject=ForeignOperator.__name__)
         assert foreign in dir(operators)
         assert getattr(operators, foreign)() == {"FINISHED"}
@@ -164,26 +164,26 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
         assert pointer not in bpy.types.Scene.bl_rna.properties
 
 
-def test_registration_refuses_cycles_without_acquiring_either_class(addon: ModuleType, identity: Identity) -> None:
+def test_registration_refuses_cycles_without_acquiring_either_class(extension: Extension, addon: Addon) -> None:
     """A dependency cycle must leave neither class registered."""
-    with Registration(addon.__name__, (CycleA, CycleB)).opened() as cyclic:
+    with Registration(extension.package, (CycleA, CycleB), log=Telemetry).opened() as cyclic:
         refused(cyclic, BlenderReason.UNREGISTERED)
 
-    assert all(bpy.types.PropertyGroup.bl_rna_get_subclass_py(identity.name(bpy.types.PropertyGroup, group.__name__)) is None for group in (CycleA, CycleB))
+    assert all(bpy.types.PropertyGroup.bl_rna_get_subclass_py(addon.name(bpy.types.PropertyGroup, group.__name__)) is None for group in (CycleA, CycleB))
 
 
-def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, blend_file: BlendFile) -> None:
+def test_resource_lifecycle_and_load_post_renewal(extension: Extension, blend_file: BlendFile) -> None:
     """`Resource` is readable only inside registration scope, invokes cleanup on exit, and runs `renewed` after `.blend` load."""
     closed: list[int] = []
 
     @contextmanager
-    def make_state(_ident: Identity) -> Generator[int]:
+    def make_state(_ident: Addon) -> Generator[int]:
         with ExitStack() as cleanup:
             cleanup.callback(closed.append, 1)
             yield 1
 
-    state = Resource[int](made=make_state, renewed=Some(lambda value: value + 10))
-    with Registration(addon.__name__, (state,)).opened() as outcome:
+    state = Resource[int](made=make_state, renewed=lambda value: value + 10)
+    with Registration(extension.package, (state,), log=Telemetry).opened() as outcome:
         active = settled(outcome)
         assert state[active] == 1
 
@@ -198,14 +198,14 @@ def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, blend_file:
 
 
 def test_handler_skips_marked_runtime_scene_and_passes_normal_scene(registered: Registered, scene: bpy.types.Scene) -> None:
-    """Default `SceneHandler` scene policy skips runtime scenes bearing the extension's mark while firing for ordinary scenes."""
+    """`Handler` skips runtime scenes bearing the extension's mark while firing for ordinary scenes."""
     seen: list[tuple[str, int]] = []
 
     def on_frame(target: bpy.types.Scene) -> Outcome[None]:
         seen.append((target.name, target.frame_current))
         return Ok(None)
 
-    active = registered((SceneHandler(handlers=bpy.app.handlers.frame_change_post, body=on_frame),))
+    active = registered((Handler(bpy.app.handlers.frame_change_post, on_frame),))
     scene.frame_set(3)
     runtime_scene = bpy.data.scenes.new("RuntimeProbe")
     with ExitStack() as cleanup:
@@ -246,21 +246,21 @@ def test_scheduler_and_telemetry_drain_bound_stalls_and_deduplicate_faults(tmp_p
             records.append(record)
 
     capture = Capture()
-    telemetry = Telemetry("rasm_telemetry_probe", tmp_path, extension="probe", version="0.1.0")
-    scheduler = Scheduler(telemetry.logged, max_background_steps=4)
+    telemetry = Telemetry("rasm_telemetry_probe", tmp_path, service="probe", version="0.1.0")
+    scheduler = Scheduler(telemetry.record, max_background_steps=4)
     telemetry.logger.addHandler(capture)
     with ExitStack() as cleanup:
         cleanup.callback(telemetry.logger.removeHandler, capture)
         steps: list[int] = []
         expected = (3, 2, 1)
-        settled(scheduler.waiting(_Work(map(steps.append, expected))))
+        settled(scheduler.run(_Work(map(steps.append, expected)), later=True))
         assert tuple(steps) == expected
 
-        refused(scheduler.waiting(_Work(repeat(None))), BlenderReason.LOCKED)
+        refused(scheduler.run(_Work(repeat(None)), later=True), BlenderReason.LOCKED)
 
         fault = Fault.of(Reason.INVALID, "probe", "bad input")
-        assert telemetry.spanned("probe.fail", lambda: Error(fault)) == Error(fault)
+        assert telemetry.traced("probe.fail", lambda: Error(fault)) == Error(fault)
         before_count = len(records)
-        telemetry.logged(fault)
-        telemetry.logged(fault)
+        telemetry.record(fault)
+        telemetry.record(fault)
         assert len(records) == before_count + 1

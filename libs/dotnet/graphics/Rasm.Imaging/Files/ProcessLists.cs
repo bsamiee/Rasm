@@ -6,7 +6,7 @@ using System.Xml;
 using System.Xml.Linq;
 using CommunityToolkit.HighPerformance;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Pixels;
 using TinyEXR;
 
 namespace Rasm.Imaging.Files;
@@ -65,15 +65,12 @@ internal static partial class ProcessLists {
         public static readonly ClfNode Gamma = new("Gamma", static (node, _) => ReadExponent(node, "GammaParams", "gamma"), Dialect.Ctf);
         public static readonly ClfNode Cdl = new("ASC_CDL", static (node, _) =>
             from read in (
-                    Attribute(node, Style).Match(
-                        Some: static token => CdlStyle.TryGet(token, out CdlStyle? style)
-                            ? Some(style)
-                            : toSeq(CdlStyle.Items).Find(item => string.Equals(item.Clf2Name, token, StringComparison.OrdinalIgnoreCase)),
-                        None: static () => Some(CdlStyle.Fwd)).ToFin(Malformed(node)),
+                    Attribute(node, Style).Match(Some: s_corrections.Read, None: static () => (Clamps: true, Inverted: false)).ToFin(Malformed(node)),
                     CorrectionValues(node))
                 .Apply(static (style, values) => (Style: style, Values: values))
                 .As()
-            select (ColorTransform)new ColorTransform.Cdl(read.Style, read.Values.Slope, read.Values.Offset, read.Values.Power, read.Values.Saturation));
+            select (ColorTransform)new ColorTransform.Cdl(
+                read.Values.Slope, read.Values.Offset, read.Values.Power, read.Values.Saturation, read.Style.Clamps, read.Style.Inverted));
         public static readonly ClfNode FixedFunction = new("FixedFunction", static (node, _) =>
             from token in Attribute(node, Style).ToFin(Malformed(node))
             from inverted in s_compressions.Read(token).ToFin(Fault.Of(ImagingReason.Unsupported, token, Line(node)))
@@ -108,6 +105,12 @@ internal static partial class ProcessLists {
     private static readonly Tokens<(Option<float> Base, bool Camera, bool Inverted)> s_logs = new([
         ("log10", (10f, false, false)), ("antiLog10", (10f, false, true)), ("log2", (2f, false, false)), ("antiLog2", (2f, false, true)),
         ("linToLog", (None, false, false)), ("logToLin", (None, false, true)), ("cameraLinToLog", (None, true, false)), ("cameraLogToLin", (None, true, true)),
+    ]);
+    private static readonly Tokens<(ExponentStyle Style, bool Inverted)> s_exponents = new(
+        toSeq(ExponentStyle.Items).Bind(static style => Seq(($"{style.Key}Fwd", (style, false)), ($"{style.Key}Rev", (style, true)))).Strict());
+    private static readonly Tokens<(bool Clamps, bool Inverted)> s_corrections = new([
+        ("Fwd", (true, false)), ("FwdNoClamp", (false, false)), ("Rev", (true, true)), ("RevNoClamp", (false, true)),
+        ("v1.2_Fwd", (true, false)), ("noClampFwd", (false, false)), ("v1.2_Rev", (true, true)), ("noClampRev", (false, true)),
     ]);
     private static readonly Tokens<bool> s_compressions = new([("GamutComp13Fwd", false), ("GamutComp13Rev", true)]);
     private static readonly Tokens<bool> s_clamps = new([("Clamp", true), ("noClamp", false)]);
@@ -148,7 +151,7 @@ internal static partial class ProcessLists {
     private static readonly XNamespace s_asc = "urn:ASC:CDL:v1.01";
     private static readonly string s_float = Token(OutputDepth.Float32);
     private static readonly FrozenDictionary<string, OutputDepth> s_depths = OutputDepth.Items
-        .Where(static depth => depth != OutputDepth.UInt14)
+        .Where(static depth => depth != OutputDepth.UInt14 && depth != OutputDepth.Bit)
         .ToFrozenDictionary(Token, StringComparer.Ordinal);
 
     private const string Compatible = "compCLFversion";
@@ -189,7 +192,7 @@ internal static partial class ProcessLists {
     internal static Fin<ColorTransform> Corrected(XDocument document)
         => toSeq(document.Descendants()).Find(static element => element.Name.LocalName is CorrectionNode).ToFin(Fault.Of(ImagingReason.Missing, CorrectionNode))
             .Bind(CorrectionValues)
-            .Map(static values => (ColorTransform)new ColorTransform.Cdl(CdlStyle.FwdNoClamp, values.Slope, values.Offset, values.Power, values.Saturation));
+            .Map(static values => (ColorTransform)new ColorTransform.Cdl(values.Slope, values.Offset, values.Power, values.Saturation));
 
     private static Fin<ColorTransform> ReadCurve(XElement node, (float In, float Out) scales, Func<ColorTransform, Fin<ColorTransform>> direction) {
         return
@@ -223,22 +226,23 @@ internal static partial class ProcessLists {
     private static bool Close(float left, float right) => float.Abs(left - right) <= 1e-6f * float.Max(1f, float.Abs(float.MaxMagnitude(left, right)));
 
     private static Fin<ColorTransform> ReadExponent(XElement node, string parameters, string exponent)
-        => from style in Attribute(node, Style).Bind(static token => ExponentStyle.TryGet(token, out ExponentStyle? style) ? Some(style) : None).ToFin(Malformed(node))
-           let least = style.MonCurve ? (Power: 1f + 1e-6f, Offset: 1e-6f) : (Power: 1f, Offset: 0f)
+        => from read in Attribute(node, Style).Bind(s_exponents.Read).ToFin(Malformed(node))
+           let least = read.Style.HasToe ? (Power: 1f + 1e-6f, Offset: 1e-6f) : (Power: 1f, Offset: 0f)
            from channels in Channels(node, parameters)
            from required in Fault.Unless(channels.Somes().ForAll(element => Attribute(element, exponent).IsSome), ImagingReason.Malformed, parameters, Line(node))
            from stated in (Stated(channels, exponent), Stated(channels, OffsetValue)).Apply(static (powers, offsets) => (Powers: powers, Offsets: offsets)).As()
            from _ in Fault.Unless(
                stated.Powers.Zip(stated.Offsets).ForAll(channel => channel.First.Match(
                    Some: power => channel.Second.Match(
-                       Some: offset => style.MonCurve && power is >= 1f and <= 10f && offset is >= 0f and <= 0.9f,
-                       None: () => !style.MonCurve && power > 0f),
+                       Some: offset => read.Style.HasToe && power is >= 1f and <= 10f && offset is >= 0f and <= 0.9f,
+                       None: () => !read.Style.HasToe && power > 0f),
                    None: () => channel.Second.IsNone)),
                ImagingReason.Range, parameters, Line(node))
            select (ColorTransform)new ColorTransform.Exponent(
-               style,
-               LutFormat.Across(stated.Powers, power => style.MonCurve ? float.Max(power.IfNone(least.Power), least.Power) : power.IfNone(least.Power)),
-               LutFormat.Across(stated.Offsets, offset => float.Max(offset.IfNone(least.Offset), least.Offset)));
+               read.Style,
+               LutFormat.Across(stated.Powers, power => read.Style.HasToe ? float.Max(power.IfNone(least.Power), least.Power) : power.IfNone(least.Power)),
+               LutFormat.Across(stated.Offsets, offset => float.Max(offset.IfNone(least.Offset), least.Offset)),
+               read.Inverted);
 
     private static Fin<(Vector3 Slope, Vector3 Offset, Vector3 Power, float Saturation)> CorrectionValues(XElement correction)
         => from values in (
@@ -362,7 +366,7 @@ internal static partial class ProcessLists {
                 nodes.IsEmpty ? Seq(Matrix(Matrix4x4.Identity)) : nodes));
 
     internal static Option<XElement> Correction(ColorTransform table, string name, Seq<string> ancestors)
-        => table.Steps is [ColorTransform.Cdl cdl] && cdl.Style == CdlStyle.FwdNoClamp
+        => table.Steps is [ColorTransform.Cdl { Clamps: false, Inverted: false } cdl]
             ? Some(ancestors.FoldBack(new XElement(s_asc + CorrectionNode, new XAttribute(Identifier, name), CorrectionNodes(s_asc, cdl)), static (inner, ancestor)
                 => new XElement(s_asc + ancestor, inner)))
             : None;
@@ -408,13 +412,13 @@ internal static partial class ProcessLists {
                     Seq((LogBase, log.Curve.Base), (LogSideSlope, log.Curve.LogSideSlope[channel]), (LogSideOffset, log.Curve.LogSideOffset[channel]), (LinSideSlope,
                         log.Curve.LinSideSlope[channel]), (LinSideOffset, log.Curve.LinSideOffset[channel]))
                     + log.Curve.Camera.ToSeq().Bind(camera => Seq((LinSideBreak, camera.LinSideBreak[channel]), (LinearSlope, camera.LinearSlope[channel]))))))),
-            ColorTransform.Exponent exponent => Some(Seq(Node(
+            ColorTransform.Exponent exponent => s_exponents.Of(Style, (exponent.Style, exponent.Inverted)).Map(style => Seq(Node(
                 ClfNode.Exponent.Key,
-                new XAttribute(Style, exponent.Style.Key),
-                Parameters(ExponentParams, channel => exponent.Style.MonCurve
+                style,
+                Parameters(ExponentParams, channel => exponent.Style.HasToe
                     ? Seq((ExponentValue, exponent.Power[channel]), (OffsetValue, exponent.Offset[channel]))
                     : Seq((ExponentValue, exponent.Power[channel])))))),
-            ColorTransform.Cdl cdl => Some(Seq(Node(ClfNode.Cdl.Key, new XAttribute(Style, cdl.Style.Key), CorrectionNodes(XNamespace.None, cdl)))),
+            ColorTransform.Cdl cdl => s_corrections.Of(Style, (cdl.Clamps, cdl.Inverted)).Map(style => Seq(Node(ClfNode.Cdl.Key, style, CorrectionNodes(XNamespace.None, cdl)))),
             ColorTransform.GamutCompression compression => (dialect == Dialect.Ctf, compression.Compression) switch {
                 (true, var held) when held.Power >= 1f && held.Power <= (float)Half.MaxValue && Vector3.AllWhereAllBitsSet(
                     Vector3.GreaterThanOrEqual(held.Limit, new Vector3(1.001f)) & Vector3.LessThanOrEqual(held.Limit,
@@ -427,10 +431,9 @@ internal static partial class ProcessLists {
                 _ => None,
             },
             ColorTransform.Sequence sequence => Nodes(sequence.Steps, dialect),
-            ColorTransform.Cube or ColorTransform.Transfer or ColorTransform.GamutCheck or ColorTransform.Primary or ColorTransform.Tone or ColorTransform.RgbCurve
-                or ColorTransform.HueCurve or ColorTransform.HueRange or ColorTransform.HueWeight or ColorTransform.SelectiveColor or ColorTransform.Wheels or ColorTransform.Ramp
-                or ColorTransform.ToneCurve or ColorTransform.Aces or ColorTransform.AcesFitted or ColorTransform.Eetf or ColorTransform.NegativeDesaturation
-                or ColorTransform.PbrNeutral or ColorTransform.Photoreceptor or ColorTransform.Film => None,
+            ColorTransform.Cube or ColorTransform.FixedFunction or ColorTransform.Transfer or ColorTransform.Primary or ColorTransform.Tone or ColorTransform.RgbCurve
+                or ColorTransform.HueCurve or ColorTransform.HueRange or ColorTransform.HueWeight or ColorTransform.Moves or ColorTransform.GamutFit or ColorTransform.SelectiveColor or ColorTransform.Wheels or ColorTransform.Ramp
+                or ColorTransform.ToneCurve or ColorTransform.Aces or ColorTransform.Eetf or ColorTransform.Photoreceptor or ColorTransform.Film => None,
         };
 
     private static Option<Seq<XElement>> Nodes(Seq<ColorTransform> steps, Dialect dialect) => steps.TraverseM(step => Nodes(step, dialect)).As().Map(static nodes => nodes.Flatten());

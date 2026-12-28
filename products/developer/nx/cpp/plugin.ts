@@ -17,7 +17,7 @@ const BUILDSYSTEM_FILES = ['**/{.cmake,CMakeFiles,Testing}/**', '**/{*.ninja,.ni
 const TRAVERSAL_COMMANDS = new Set(['add_subdirectory', 'foreach', 'include']);
 const TARGET_COMMANDS = new Set(['add_library', 'add_executable']);
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
-const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '^(?:-framework\\s+)?(?:Metal(?:FX)?|AppKit|UIKit)$|\\.metal$|\\.app/Contents/+(?:Frameworks|MacOS)(?:/|$)': 'metal' };
+const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '^(?:-framework\\s+)?(?:Metal(?:FX)?|AppKit|UIKit)$|\\.app/Contents/+(?:Frameworks|MacOS)(?:/|$)': 'metal' };
 const TEST_COMMANDS = /^(?:add_test|\w+_(?:add|discover)_tests)$/v;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
 
@@ -114,7 +114,10 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
         const included = cmakeLists.projectIncludeCalls.filter(active);
         const versioned = new Set(declarations.filter(({ name, words }) => name === 'project' && words.includes('VERSION')).map(Struct.get('root')));
         const keyed = ({ root, first }: (typeof declarations)[number]) => (first.includes('$') ? `${root} ${first}` : first);
-        const callsByTarget = Array.groupBy(declarations, keyed);
+        const callsByTarget = Array.groupBy(
+            declarations.filter(({ name }) => name !== 'project'),
+            keyed,
+        );
         const targets = Record.map(
             Array.groupBy(
                 declarations.filter(({ name }) => TARGET_COMMANDS.has(name)),
@@ -242,7 +245,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                             host === undefined ? 'test' : 'test-host',
                             {
                                 weight: workflows.reduce((peak, { test }) => Math.max(peak, presets.testJobs(test) ?? cores), 1),
-                                cache: host === undefined && hostOf(testCalls.flatMap(({ first, references }) => [first, ...references])) === undefined,
+                                cache: host === undefined && hostOf(testCalls.flatMap(({ name: command, first, references }) => (command === 'project' ? [] : [first, ...references]))) === undefined,
                                 ...configurationsOf(workflows, ({ test, folder, configure }) => ({ tree, steps: [{ configure }], commands: [['ctest', '--preset', test, '--test-dir', relativeFrom(tree, directory(folder))]] })),
                                 dependsOn: [...(buildable ? [targetName('build')] : []), `^${targetName('build')}`, ...(testedMembers.length > 0 ? [{ projects: testedMembers.map(Struct.get('name')), target: targetName('build') }] : [])],
                                 inputs: [...scopedInputs(workflows), ...Array.dedupe(workflows.flatMap(({ test }) => presets.environmentInputs('test', test))), ...(testedMembers.length > 0 ? [{ input: 'default', projects: testedMembers.map(Struct.get('name')) }] : [])],

@@ -1,20 +1,21 @@
 using Darkroom.Output.Formats;
 using Darkroom.Output.Proofs;
 using Darkroom.Queue.Planning;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Files;
-using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Controls.Forms;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
-using Rasm.Skia.Layout;
-using Rasm.Skia.Styling;
+using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Panels;
+using Rasm.Skia.Styling;
 using Rasm.Storage.Files;
 
 namespace Darkroom.Output.Delivery;
@@ -113,7 +114,7 @@ internal static class FileRows {
             => Clause(key, active, [false, true], on => Word(on ? "Files.Option.On" : "Files.Option.Off"), edit);
         View Quality(int quality, Func<int, OutputTarget> edit) => PanelLayout.Line(Word("Files.Quality"),
             PanelLayout.Button(quality.ToString(state.Format.Culture), Conversions.Present(!busy,
-                new ValueDialog<int>(LocalText.Of(Word("Files.Quality")), new ValueKind<int>.Number(RasterCodec.Jpeg.Qualities)) { Initial = Some(quality) }
+                new ValueDialog<int>(LocalText.Of(Word("Files.Quality")), new ValueKind<int>.Number(JpegCodec.Qualities)) { Initial = Some(quality) }
                     .Ask(Some(workspace.Document)).Bind(value => UpdateTarget(workspace, "Files.Quality", target, _ => Some(edit(value)))))));
         Seq<View> specific = target switch {
             OutputTarget.Exr exr => [Clause("Files.Layers", exr.HasLayers, [false, true], enabled => Word(enabled ? "Files.Layers.DepthMattes" : "Files.Layers.PictureAlone"),

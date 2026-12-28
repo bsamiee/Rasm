@@ -21,7 +21,7 @@
                 { "reach": [0.0412, 0.0, 0.0, 2] },
                 { "reach": [0, 0.0, 0.0, 1.9176] }
             ],
-            "parts": [{ "sides": 6 }, { "sides": 6, "kind": 1 }],
+            "parts": [{ "sides": 6 }, { "sides": 6, "kind": "lower" }],
             "along": [1.0, 0.0, 0.0, 0.0],
             "up": [0.0, 0.0, 0.0, 2.0]
         }
@@ -47,9 +47,7 @@
             "collectors": "collectors",
             "backing": [0.78, 0.79, 0.78],
             "backing_roughness": 0.6,
-            "glass": "low_iron_glass",
-            "face": "solar",
-            "thickness": 0.0032,
+            "cover": { "glass": "low_iron_glass", "face": "solar", "thickness": 0.0032 },
             "frame": "silver_frame",
             "source": "60 cells. Wafer of 156.75 mm from ingots 210 mm across is the trade's M2 size, no source read. Silicon from Aspnes at refractiveindex.info, CC0. Nitride film near 75 nm is chosen"
         },
@@ -65,14 +63,12 @@
             "collectors": "collectors",
             "backing": [0.78, 0.79, 0.78],
             "backing_roughness": 0.6,
-            "glass": "low_iron_glass",
-            "face": "solar",
-            "thickness": 0.0032,
+            "cover": { "glass": "low_iron_glass", "face": "solar", "thickness": 0.0032 },
             "frame": "silver_frame",
             "source": "108 half cells of 182 mm in 1722 by 1134 by 30 mm with cells 1.5 mm apart, M10 module datasheets"
         },
         "black": { "base": "half_cut", "wafer": { "film": 0.071, "seed": 3 }, "backing": [0.012, 0.012, 0.013], "backing_roughness": 0.5, "collectors": { "color": [0.03, 0.03, 0.032], "roughness": 0.5 }, "frame": "black_frame", "source": "Half-cut module with a black sheet, black collectors and a black frame" },
-        "bifacial": { "base": "half_cut", "modules": { "size": [1.134, 2.278] }, "rows": 24, "see_through": 1.0, "thickness": 0.002, "wafer": { "seed": 4 }, "source": "144 half cells between two sheets of 2 mm glass. Length follows the cells" },
+        "bifacial": { "base": "half_cut", "modules": { "size": [1.134, 2.278] }, "rows": 24, "see_through": 1.0, "wafer": { "seed": 4 }, "cover": { "thickness": 0.002 }, "source": "144 half cells between two sheets of 2 mm glass. Length follows the cells" },
         "shingled": {
             "base": "monocrystalline",
             "modules": { "size": [1.0, 1.64] },
@@ -126,9 +122,7 @@
             "collectors": { "color": [0.05, 0.05, 0.055], "roughness": 0.5, "width": 0.004, "rise": 0.0001, "overhang": 0.006 },
             "backing": [0.02, 0.02, 0.022],
             "backing_roughness": 0.4,
-            "glass": "low_iron_glass",
-            "face": "floated",
-            "thickness": 0.0028,
+            "cover": { "glass": "low_iron_glass", "face": "floated", "thickness": 0.0028 },
             "frame": "black_frame",
             "source": "264 cells in 2009 by 1232 mm, First Solar Series 6. Sputtered CdTe over a CdS window, Treharne et al. 2011 at refractiveindex.info, CC0. Window thickness is chosen"
         },
@@ -151,17 +145,14 @@
             },
             "backing": [0.02, 0.018, 0.018],
             "backing_roughness": 0.4,
-            "glass": "low_iron_glass",
-            "face": "floated",
-            "thickness": 0.0032,
+            "cover": { "glass": "low_iron_glass", "face": "floated", "thickness": 0.0032 },
             "source": "Film from Pierce and Spicer 1972 at refractiveindex.info, CC0. Oxide window, strips and size are chosen, without a frame"
         },
         "encapsulated": {
             "base": "monocrystalline",
             "modules": { "size": [1.2, 1.8] },
             "see_through": 1.0,
-            "face": "floated",
-            "thickness": 0.006,
+            "cover": { "face": "floated", "thickness": 0.006 },
             "frame": { "width": 0.0 },
             "cells": { "joint": [0.025, 0.025] },
             "columns": 6,
@@ -193,5 +184,10 @@
             },
             "source": "Snail trails 5 to 9 mm wide on silver at cracks and cell edges, Energy Procedia 38, 498 (2013). Browning over the middle of cells with a clear band of 3 to 10 mm, US 6093757. Its depth, the cracks and the dust are chosen"
         }
+    },
+    "material_cover_glass": {
+        "solar": { "glass": "low_iron_glass", "face": "solar", "thickness": 0.0032, "source": "Glass 3.2 mm thick, module datasheets" },
+        "picture": { "glass": "clear_glass", "face": "floated", "thickness": 0.002, "source": "Chosen for the glass over a framed print" },
+        "tabletop": { "glass": "clear_glass", "face": "floated", "thickness": 0.01, "source": "Chosen for a sheet over a table" }
     }
 }

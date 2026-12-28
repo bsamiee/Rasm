@@ -341,7 +341,7 @@ public static class NamedStates {
     private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, Seq<NamedChange> segment, IO<T> body)
         => iff(
                 segment.ForAll(static change => change.Batches),
-                Commits.Commit(
+                Commits.Record(
                     doc,
                     string.Join(", ", segment.Map(static change => change.Label)),
                     body,

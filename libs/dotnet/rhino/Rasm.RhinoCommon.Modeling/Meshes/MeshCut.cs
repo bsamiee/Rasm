@@ -38,6 +38,16 @@ public sealed record MeshCutting {
            select options;
 }
 
+[SmartEnum]
+public sealed partial class MeshParting {
+    public static readonly MeshParting NonManifoldEdges = new(static (mesh, options) => mesh.SplitNon2Manifolds(options.TextLog, options.CancellationToken, options.ProgressReporter));
+    public static readonly MeshParting UnweldedEdges = new(static (mesh, _) => mesh.ExplodeAtUnweldedEdges());
+    public static readonly MeshParting DisjointShells = new(static (mesh, _) => mesh.SplitDisjointPieces());
+
+    [UseDelegateFromConstructor]
+    internal partial Mesh[]? Split(Mesh mesh, MeshSplitOptions options);
+}
+
 public sealed record MeshPieces(params Seq<Mesh> Values) : Shapes<Mesh>(Values) {
     public Option<Mesh> Remaining { get; init; }
 
@@ -55,11 +65,7 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
 
     public sealed record ByPolylines(Seq<PolylineCurve> Curves) : MeshCut;
 
-    public sealed record AtNonManifolds : MeshCut;
-
-    public sealed record AtUnweldedEdges : MeshCut;
-
-    public sealed record Disjoint : MeshCut;
+    public sealed record Parted(MeshParting At) : MeshCut;
 
     public sealed record Partitioned(int Vertices, int Faces) : MeshCut;
 
@@ -74,7 +80,18 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
 
     public sealed record ExtractFaces(Seq<int> Indices) : MeshCut;
 
-    public IO<MeshPieces> Run(Conditions conditions, Mesh mesh) {
+    private Seq<GeometryBase> Guides
+        => this switch {
+            ByMeshes cut => cut.Cutters.Map(static GeometryBase (cutter) => cutter).Strict(),
+            ByPolylines cut => cut.Curves.Map(static GeometryBase (curve) => curve).Strict(),
+            BySelf or ByPlane or Parted or Partitioned or Batched or ExtractNonManifoldEdges or ExtractDuplicateFaces or ExtractFaces => [],
+        };
+
+    public IO<MeshPieces> Run(Conditions conditions, Mesh mesh)
+        => cancelToken.Bind(token => Operations.Abandonable(Seq<GeometryBase>(mesh) + Guides, held =>
+            IO.lift(Conversions.Cast<Mesh>(held[0])).Bind(source => Cut(conditions.Until(token), source, held.Tail))));
+
+    private IO<MeshPieces> Cut(Conditions conditions, Mesh mesh, Seq<GeometryBase> cutters) {
         IO<MeshPieces> Split(MeshCutting cutting, Func<MeshSplitOptions, Mesh[]?> cut)
             => cutting.Options(conditions, static () => new MeshSplitOptions()).Bind(options =>
                 (from answer in Scopes.Captured(() => cut(options) ?? [], static rows => rows)
@@ -85,23 +102,18 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
 
         static IO<MeshPieces> Pieces(Func<Mesh[]?> cut) => Calls.Many(() => cut() ?? [], minimum: 0).Map(static pieces => new MeshPieces(pieces));
 
-        static IO<MeshPieces> Divided(Func<Mesh[]> cut)
-            => Pieces(cut).Bind(pieces => pieces.Values.Count is 1
-                ? IO.lift(pieces.Dispose).Map(static _ => new MeshPieces())
-                : IO.pure(pieces));
+        static IO<MeshPieces> Divided(MeshPieces pieces) => pieces.Values.Count is 1 ? IO.lift(pieces.Dispose).Map(static _ => new MeshPieces()) : IO.pure(pieces);
 
         IO<MeshPieces> Extract(Func<Mesh, IO<Option<Mesh>>> take) => Scopes.Transfer(Calls.Copied(mesh), copy => take(copy).Map(taken => new MeshPieces(taken.ToSeq()) { Remaining = copy }));
 
-        return Calls.OnGeometry([mesh], this switch {
-            ByMeshes cut => Calls.OnGeometry(cut.Cutters.Map(static GeometryBase (cutter) => cutter), Split(cut.Cutting, options => mesh.Split(cut.Cutters, options))),
+        return this switch {
+            ByMeshes cut => Split(cut.Cutting, options => mesh.Split(cutters.OfType<Mesh>(), options)),
             BySelf cut => Split(cut.Cutting, mesh.SelfSplit),
             ByPlane { Plane.IsValid: false } cut => IO.fail<MeshPieces>(Fault.Of(RhinoReason.Invalid, cut.Plane)),
             ByPlane cut => Pieces(() => mesh.Split(cut.Plane)),
-            ByPolylines cut => Calls.OnGeometry(cut.Curves.Map(static GeometryBase (curve) => curve), Split(new(), options =>
-                mesh.SplitWithProjectedPolylines(cut.Curves, conditions.Tolerances.Absolute, options.TextLog, options.CancellationToken, options.ProgressReporter))),
-            AtNonManifolds => Split(new(), options => mesh.SplitNon2Manifolds(options.TextLog, options.CancellationToken, options.ProgressReporter)),
-            AtUnweldedEdges => Divided(mesh.ExplodeAtUnweldedEdges),
-            Disjoint => Divided(mesh.SplitDisjointPieces),
+            ByPolylines => Split(new(), options => mesh.SplitWithProjectedPolylines(
+                cutters.OfType<PolylineCurve>(), conditions.Tolerances.Absolute, options.TextLog, options.CancellationToken, options.ProgressReporter)),
+            Parted part => Split(new(), options => part.At.Split(mesh, options)).Bind(Divided),
             Partitioned { Vertices: <= 0 } or Partitioned { Faces: <= 0 } => IO.fail<MeshPieces>(Fault.Of(RhinoReason.OutOfRange, this)),
             Partitioned part => Pieces(() => Mesh.PartitionMesh(mesh, part.Vertices, part.Faces)),
             Batched { Maximum: <= 0 } batch => IO.fail<MeshPieces>(Fault.Of(RhinoReason.OutOfRange, batch.Maximum)),
@@ -110,6 +122,6 @@ public closed record MeshCut : IOperation<Mesh, MeshPieces> {
             ExtractDuplicateFaces => Extract(static copy => Calls.Maybe(copy.Faces.ExtractDuplicateFaces)),
             ExtractFaces faces => Extract(copy => IO.lift(() => copy.Within(ComponentIndexType.MeshFace, faces.Indices))
                 .Bind(held => Calls.Maybe(() => copy.Faces.ExtractFaces(held.Distinct())))),
-        });
+        };
     }
 }

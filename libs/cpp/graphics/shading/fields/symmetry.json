@@ -1,5 +1,5 @@
 {
-    "plane_symmetry": {
+    "shading_symmetry": {
         "p1": { "turns": 1 },
         "p2": { "turns": 2 },
         "pm": { "turns": 1, "mirrored": 1, "axis": 1.5707964 },

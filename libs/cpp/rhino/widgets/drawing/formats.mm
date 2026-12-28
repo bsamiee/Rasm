@@ -21,10 +21,10 @@
 #include <vector>
 
 #include "model.hpp"
-#include "rhino/values/identities.h"
+#include "rhino/identities.h"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 

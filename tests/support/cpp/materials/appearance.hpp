@@ -6,6 +6,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace test::appearance {
@@ -55,14 +56,16 @@ struct Appearance {
 
 enum class Measure : std::uint8_t { color, gloss, contrast, sheen, edges, direction, relief, form, agreement, repetition, independence };
 
+struct Differences : std::array<float, std::to_underlying(Measure::independence) + 1U> {
+    auto distance() const -> float;
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto measured(std::span<const Window> windows) -> Appearance;
 
 auto trusted(const Appearance& look, std::optional<const Appearance&> shine) -> Appearance;
 
-auto differences(const Appearance& reference, const Appearance& made) -> std::array<float, 11>;
-
-auto distance(const std::array<float, 11>& found) -> float;
+auto differences(const Appearance& reference, const Appearance& made) -> Differences;
 
 }

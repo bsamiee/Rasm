@@ -11,11 +11,11 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/events.h"
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
-#include "rhino/session/library.h"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/events.h"
+#include "rhino/session.h"
 #include "rhino_host/runtime.hpp"
 
 namespace bench {

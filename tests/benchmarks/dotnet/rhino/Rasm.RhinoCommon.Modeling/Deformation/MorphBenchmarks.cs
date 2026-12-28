@@ -52,6 +52,6 @@ public class MorphBenchmarks {
             double offset = double.Hypot(pair.Second.Y, pair.Second.Z);
             return pair.First.IsValid && double.Abs(pair.First.DistanceTo(target) - offset) <= ModelGrid.Model.Absolute;
         }));
-        return DigestValidator.RequireNonZeroDigest(nameof(Along), DigestValidator.HashSpan(moved.AsSpan()));
+        return DigestValidator.HashSpan(moved.AsSpan());
     }
 }

@@ -1,5 +1,8 @@
 using System.Collections.Generic;
 using System.Text.Json;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Effects;
@@ -69,7 +72,7 @@ public sealed record EffectChain {
     public Fin<(EffectEdit.Insert Edit, EffectChain Stack)> TryInsert(Effect effect, IEnumerable<Guid> candidates) {
         FrozenSet<Guid> occupied = (Effects.Map(static held => held.Id) + Unread.Map(static held => held.Id)).ToFrozenSet();
         return from id in toSeq(candidates).Find(candidate => candidate != Guid.Empty && !occupied.Contains(candidate))
-                   .ToFin(Fault.Of(ImagingReason.Repeated, effect.Kind.Id))
+                   .ToFin(Fault.Of(ImagingReason.Repeated, effect.Kind.Key))
                let edit = new EffectEdit.Insert(effect with { Id = id })
                from applied in Applied(edit)
                select (edit, applied);
@@ -152,7 +155,7 @@ public sealed record EffectChain {
             })
             .Strict();
 
-    public IO<EffectGraph> Graph(PixelPass input, EffectContext context, EffectFiles files)
+    public IO<EffectGraph> Graph(Picture input, EffectContext context, EffectFiles files)
         => (from unread in Unread.Find(static stored => stored.On && stored.Mix is not 0f).Traverse(static stored => IO.fail<Unit>(stored.Reason)).As()
             from assets in files.Read(Needs with {
                 Images = Needs.Images.Filter(path => !context.Images.ContainsKey(path)),
@@ -164,4 +167,125 @@ public sealed record EffectChain {
                 SourceColor = Some(context.SourceColor.IfNone((input, context.Encoding))),
             })
             .Bind(start => IO.lift(EffectGraph.Stepped(new EffectGraph(start, [], input, start) { Chain = Effects }, Effects)));
+
+    // --- [DIFFERENCES]
+
+    public Differences<EffectChain> Differences(EffectChain to) {
+        Seq<Effect> left = Effects.Filter(effect => to.Find(effect.Id).IsNone).Strict();
+        Seq<Effect> arrived = to.Effects.Filter(effect => Find(effect.Id).IsNone).Strict();
+        Seq<EffectPair> pairs = to.Effects.Choose(after => (Find(after.Id) || left.Filter(effect => effect.Kind == after.Kind)
+                .At(arrived.TakeWhile(effect => effect.Id != after.Id).Filter(effect => effect.Kind == after.Kind).Count))
+            .Map(before => new EffectPair(this, to, before, after))).Strict();
+        Seq<EffectPair> ordered = Effects.Choose(effect => pairs.Find(pair => pair.Before.Id == effect.Id)).Strict();
+        return new([
+            .. ordered.Map(static pair => pair.Before.Id) == pairs.Map(static pair => pair.Before.Id) ? [] : Seq<Difference<EffectChain>>(new EffectOrder(ordered, pairs)),
+            .. to.Effects.Bind(after => pairs.Find(pair => pair.After.Id == after.Id).Match(
+                Some: static pair => pair.Differences(), None: () => Seq(Placed(to, after, adds: true)))),
+            .. Effects.Filter(before => !pairs.Exists(pair => pair.Before.Id == before.Id)).Map(before => Placed(this, before, adds: false)),
+        ]);
+
+        Difference<EffectChain> Placed(EffectChain source, Effect effect, bool adds) {
+            int at = source.Effects.TakeWhile(held => held.Id != effect.Id).Count;
+            return new EffectPresence(effect, adds, chain => source.Effects.Take(at).Rev().Choose(prior => Position(chain, prior)).Head.Map(static index => index + 1)
+                || source.Effects.Skip(at + 1).Choose(next => Position(chain, next)).Head);
+        }
+
+        Option<int> Position(EffectChain chain, Effect neighbor)
+            => (pairs.Find(pair => pair.Before.Id == neighbor.Id || pair.After.Id == neighbor.Id).Bind(pair => pair.In(chain)) || chain.Find(neighbor.Id))
+                .Bind(held => chain.Effects.Map(static (effect, index) => (effect.Id, Index: index)).Find(row => row.Id == held.Id)).Map(static row => row.Index);
+    }
+}
+
+file sealed record EffectPair(EffectChain From, EffectChain To, Effect Before, Effect After) {
+    internal Key Key { get; } = new Key.Named(Before.Id.ToString("D"));
+
+    internal Option<Effect> In(EffectChain chain)
+        => chain.Find(Before.Id) || chain.Find(After.Id)
+            || chain.Effects.Filter(held => held.Kind == Before.Kind && From.Find(held.Id).IsNone && To.Find(held.Id).IsNone)
+                .At(From.Effects.TakeWhile(held => held.Id != Before.Id).Filter(held => held.Kind == Before.Kind && chain.Find(held.Id).IsNone).Count);
+
+    internal Seq<Difference<EffectChain>> Differences() {
+        Property<EffectChain, Effect> placed = new(Key, After.Kind.Name, In) {
+            Write = Some<Func<EffectChain, Effect, Fin<EffectChain>>>(static (chain, effect) => chain.Applied(new EffectEdit.Replace(effect))),
+        };
+        return (Before.Kind == After.Kind ? [] : Seq<Difference<EffectChain>>(new EffectSubstitution(this)))
+            + After.Compared(Before).Bind(setting => setting.Under(placed).Differences(From, To));
+    }
+}
+
+file sealed record EffectSubstitution(EffectPair Pair) : Difference<EffectChain>(Pair.Key, [nameof(Effect)]) {
+    public override (Option<string> From, Option<string> To) Values(QuantityFormat format) => (Pair.Before.Kind.Name, Pair.After.Kind.Name);
+
+    public override Option<double> Share(EffectChain state) => Pair.In(state).Map(held => held.Kind == Pair.After.Kind ? 1d : 0d);
+
+    protected override Func<EffectChain, Fin<EffectChain>> Moved(EffectChain state, double by) {
+        Effect next = by > 0d ? Pair.After : Pair.Before;
+        return chain => Pair.In(chain).Filter(held => held.Kind != next.Kind).Match<Fin<EffectChain>>(
+            Some: held => chain.Applied(new EffectEdit.Replace(next with {
+                Id = held.Id,
+                On = held.On,
+                Mix = held.Mix,
+                Exposure = held.Exposure,
+                Blend = held.Blend,
+                Where = held.Where,
+                Modulation = held.Modulation,
+                Motions = held.Motions,
+            })),
+            None: () => chain);
+    }
+}
+
+file sealed record EffectOrder : Difference<EffectChain> {
+    private readonly Seq<EffectPair> _before;
+    private readonly Seq<EffectPair> _after;
+
+    internal EffectOrder(Seq<EffectPair> before, Seq<EffectPair> after) : base(new Key.Named("Order"), ["Order"]) => (_before, _after) = (before, after);
+
+    public override (Option<string> From, Option<string> To) Values(QuantityFormat format) {
+        return (Listed(_before), Listed(_after));
+
+        string Listed(Seq<EffectPair> pairs) => format.Culture.TextInfo.Listed(pairs.Map(static pair => pair.After.Kind.Name));
+    }
+
+    public override Option<double> Share(EffectChain state)
+        => Some(_after.Choose(pair => pair.In(state)).Map(static held => held.Id).Strict()).Filter(static held => held.Count > 1)
+            .Map(wanted => state.Effects.Map(static held => held.Id).Filter(id => wanted.Exists(held => held == id)) == wanted ? 1d : 0d);
+
+    protected override Func<EffectChain, Fin<EffectChain>> Moved(EffectChain state, double by) {
+        Seq<Guid> wanted = (by > 0d ? _after : _before).Choose(pair => pair.In(state)).Map(static held => held.Id).Strict();
+        return chain => chain.Edited(effect => wanted.Exists(id => id == effect.Id), wanted.Choose(chain.Find));
+    }
+}
+
+file sealed record EffectPresence : Difference<EffectChain> {
+    private readonly Effect _placed;
+    private readonly bool _adds;
+    private readonly Func<EffectChain, Option<int>> _place;
+
+    internal EffectPresence(Effect placed, bool adds, Func<EffectChain, Option<int>> place) : base(new Key.Named(placed.Id.ToString("D")), [placed.Kind.Name]) {
+        (_placed, _adds, _place) = (placed, adds, place);
+        Divides = placed.Kind.Mixes && placed.Mix is not 0f;
+    }
+
+    public override (Option<string> From, Option<string> To) Values(QuantityFormat format) {
+        Option<string> mix = format.Write(Scale.Percent.Notation, _placed.Mix);
+        return _adds ? (None, mix) : (mix, None);
+    }
+
+    public override Option<double> Share(EffectChain state) => _adds ? Present(state) : 1d - Present(state);
+
+    protected override Func<EffectChain, Fin<EffectChain>> Moved(EffectChain state, double by) {
+        double present = double.Round(Present(state) + (_adds ? by : -by), 6, MidpointRounding.ToEven);
+        bool kept = _adds && Divides && state.Find(_placed.Id).Exists(held => (held with { Mix = _placed.Mix }) != _placed);
+        float mix = Divides ? float.Clamp((float)(_placed.Mix * present), 0f, 1f) : _placed.Mix;
+        return chain => (chain.Find(_placed.Id), present > 0d || kept) switch {
+            ( { IsSome: true } held, true) => Divides ? held.Filter(effect => effect.Mix != mix).Match<Fin<EffectChain>>(
+                Some: effect => chain.Applied(new EffectEdit.Replace(effect with { Mix = mix })), None: () => chain) : chain,
+            ( { IsSome: true }, false) => chain.Applied(new EffectEdit.Remove(_placed.Id)),
+            (_, true) => chain.Applied(new EffectEdit.Insert(_placed with { Mix = mix }, _place(chain))),
+            (_, false) => chain,
+        };
+    }
+
+    private double Present(EffectChain chain) => chain.Find(_placed.Id).Map(held => Divides ? (double)held.Mix / _placed.Mix : 1d).IfNone(0d);
 }

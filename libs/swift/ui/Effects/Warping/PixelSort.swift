@@ -1,81 +1,76 @@
+internal import Color
 public import CoreGraphics
-public import EffectsLayout
+internal import EffectsLayout
 internal import Imaging
+public import ImagingLayout
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
+internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-extension WarpEffect {
-    @MemberwiseInit(.public) public struct PixelSort: DrawnEffect {
-        public var lowThreshold: CGFloat = 0.2
-        public var highThreshold: CGFloat = 0.85
-        public var spanLength: CGFloat? = nil
-        public var axis: Axis = .horizontal
-        public var descending: Bool = false
-        public var jitter: CGFloat = 0
-        public var seed: Int32 = 0
-        public var metric: shader_sort_metric = .luma
+@MemberwiseInit(.public) public struct PixelSort: RenderedEffect {
+    public var lowThreshold: CGFloat = 0.2
+    public var highThreshold: CGFloat = 0.85
+    public var metric: Sort_metric = .luma
+    public var angle: Angle = .zero
+    public var descending: Bool = false
+    public var jitter: CGFloat = 0
+    public var spanLength: CGFloat? = nil
+    public var raggedness: CGFloat = 0
+    public var seed: Int32 = 0
 
-        private func record(pixel: CGFloat) -> EffectsLayout.shader_pixel_sort? {
-            let span: UInt32 =
-                spanLength.map { length in
-                    let texels = (length / pixel).rounded(.up)
-                    return UInt32(texels.isFinite ? min(max(1, texels), CGFloat(Int32.max / 4)) : 1)
-                } ?? 0
-            let record = EffectsLayout.shader_pixel_sort(
-                seed: metal_seed_parameters(seed: seed, draw: 0, stream: 0), vertical: axis == .vertical ? 1 : 0, low: Float(lowThreshold), high: Float(highThreshold),
-                jitter: jitter.isFinite ? Float(min(max(0, jitter), 1)) : 0, span: span, descending: descending ? 1 : 0, metric: metric)
-            return jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true) ? record : nil
-        }
+    private func record(in frame: EffectFrame, encoding: shading_color_encoding) -> Spans_parameters? {
+        let texels = spanLength.map { length in (length / frame.context.pixelLength).rounded(.up) }
+        let isStated = [lowThreshold, highThreshold, jitter, raggedness, angle.radians, texels ?? 0].allSatisfy(\.isFinite) && (spanLength ?? 1) > 0
+        let weights = Gamut.sRGB.luminanceWeights
+        return isStated
+            ? Spans_parameters(
+                metric: metric, style: .linear, encoding: encoding, luminance: .init(weights), low: Float(lowThreshold), high: Float(highThreshold), descending: descending ? 1 : 0,
+                jitter: Float(max(0, jitter)), length: texels.map { UInt32(min(max(1, $0), CGFloat(Int32.max / 4))) } ?? 0, raggedness: Float(min(max(0, raggedness), 1)), angle: Float(angle.radians),
+                seed: metal_seed_parameters(seed: seed, draw: 0, stream: Spans_parameters.self)) : nil
+    }
 
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let along: SIMD2<Float> = axis == .vertical ? SIMD2(0, 1) : SIMD2(1, 0)
-            return record(pixel: frame.context.pixelLength).map { record in
-                let pixel = Float(frame.context.pixelLength)
-                let extent = axis == .vertical ? Float(frame.bounds.size.height) : Float(frame.bounds.size.width)
-                let span = Float(record.span)
-                let run = min((extent / pixel).rounded(.up), record.span == 0 ? .infinity : span + 2 * (0.5 * span * record.jitter).rounded(.up))
-                let failure: InlinePass.Requirement? = run > Float(shader_pixel_sort_view_run) ? .samplingExtent : nil
-                return EffectDraw(warp: .pixelSort, record, reach: along * min(run * pixel, extent), inlineFailure: failure)
-            } ?? .unchanged
-        }
+    private func run(of record: Spans_parameters, in frame: EffectFrame) -> Float {
+        let heading = angle.direction
+        let extent = frame.bounds.size.extent / Float(frame.context.pixelLength)
+        let along = (abs(heading.y) > abs(heading.x) ? extent.y : extent.x).rounded(.up)
+        let length = Float(record.length)
+        return record.length == 0 ? along : min(along, length + 2 * (0.5 * length * record.raggedness).rounded(.up))
+    }
 
-        public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) { try encode(textures, limit: nil, in: frame, into: &graph) }
+    public func draw(in frame: EffectFrame) -> EffectDraw {
+        record(in: frame, encoding: frame.context.destination.displayEncoding).map { record in
+            let run = run(of: record, in: frame)
+            let reach = simd_abs(angle.direction) * run * Float(frame.context.pixelLength)
+            return EffectDraw(
+                WarpFunction.sorted, record, reach: simd_min(reach + Float(frame.context.pixelLength), frame.bounds.size.extent),
+                inlineFailure: run > Float(Spans_parameters.viewRun) ? .samplingExtent : nil)
+        } ?? .unchanged
+    }
 
-        public func encode(_ textures: EffectTextures, limitedBy limit: EffectLimit, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            try encode(textures, limit: limit, in: frame, into: &graph)
-        }
+    public var appliesLimit: Bool { true }
 
-        private func encode(_ textures: EffectTextures, limit: EffectLimit?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-            let source = try textures.content()
-            let output = frame.context.destination.stored(in: textures.destination.pixelFormat)
-            switch record(pixel: frame.context.pixelLength) {
-            case nil: try graph.transferEffect(source, into: textures.destination, context: frame.context)
-            case let record?:
-                try textures.destination.requireExtent(of: [source])
-                let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(textures.mask, over: textures.destination, context: frame.context, session: textures.session, into: &graph)
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let source = try textures.content()
+        let encoding = frame.context.destination.stored(in: source.pixelFormat).displayEncoding
+        switch record(in: frame, encoding: encoding) {
+        case nil: try graph.transferEffect(source, into: textures.destination, context: frame.context)
+        case let record? where run(of: record, in: frame) <= Float(Spans_parameters.viewRun):
+            try draw(in: frame).encode(source: source, destination: textures.destination, context: frame.context, budget: frame.budget, into: &graph, mask: textures.limit)
+        case let record?:
+            try textures.destination.requireExtent(of: [source])
+            try textures.mixed(in: frame, into: &graph) { textures, frame, graph throws(RenderingError) in
+                try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                    input, output, graph throws(RenderingError) in
+                    let moves = try textures.session.resources(of: Self.self, for: (input.width, input.height), in: graph) { allocator throws(RenderingError) in
+                        try allocator.texture(width: input.width, height: input.height, pixelFormat: .rg32Float, label: "Warp.SortMoves")
+                    }
+                    return try record.moves(of: source, into: moves) + ImageSorting.moved(input, by: moves, into: output)
                 }
-                let (length, count) = axis == .vertical ? (source.height, source.width) : (source.width, source.height)
-                let (places, keys, sorted) = try textures.session.resources(of: Self.self, for: (count, length), in: graph) { allocator throws(RenderingError) in
-                    (
-                        try allocator.texture(width: length, height: count, pixelFormat: .r32Float, label: "Warp.SortPlaces"),
-                        try allocator.texture(width: length, height: count, pixelFormat: .rgba32Float, label: "Warp.SortKeys"),
-                        try allocator.texture(width: length, height: count, pixelFormat: .r32Float, label: "Warp.SortedPlaces")
-                    )
-                }
-                let placed = shader_effect_frame(frame.context, in: source.pixelFormat, size: 0)
-                let measure = EffectLibrary.pass("pixel_sort_keys", textures: [places, keys, source], buffers: [.value(placed.encoding), .value(record)])
-                let overlaps = [source, mask?.texture].compactMap(\.self).contains { StorageIdentity.overlaps($0, textures.destination) }
-                let target = try overlaps ? graph.effectTexture(like: textures.destination, label: "Warp.SortDestination") : textures.destination
-                let gather = EffectLibrary.pass(
-                    "pixel_sort_gather", textures: [target, source, sorted, mask?.texture],
-                    buffers: [.value(record), .value(placed), .value(output.displayEncoding), .value(mask?.record ?? EffectLimit(least: 1).record(at: frame.context.time))])
-                try EffectLibrary.encode([measure] + ImageSorting.rows(of: places, by: keys, into: sorted) + [gather], into: &graph, label: "Effects.pixel_sort")
-                try graph.encode(target === textures.destination ? [] : ImagePresentation.copy(target, into: textures.destination))
             }
         }
     }
@@ -83,4 +78,4 @@ extension WarpEffect {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-extension SurfaceEffect where Self == WarpEffect.PixelSort { public static var pixelSort: Self { Self() } }
+extension SurfaceEffect where Self == PixelSort { public static var pixelSort: Self { Self() } }

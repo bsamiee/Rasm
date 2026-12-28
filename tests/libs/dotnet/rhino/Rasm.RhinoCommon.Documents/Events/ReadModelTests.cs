@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -80,6 +81,23 @@ public sealed class ReadModelTests {
             select (attempted, listeners.Value))));
         Assert.Same(failure, result.RequireFailure());
         Assert.Equal(0, remaining);
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task AReaderKeepsRefreshingAfterTheSessionThatReadFirstCloses() {
+        Atom<uint> marks = Atom(0u);
+        ReadModel<int> model = new(HostEvent.Of(marks), static doc => IO.lift(() => doc.Objects.Count));
+        Option<int> visible = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+            from scope in IO.env
+            from owner in IO.lift(static () => Session.Current)
+            from live in Session.Use(Guid.NewGuid(), typeof(Enumerable).Assembly, NullLogger.Instance,
+                model.In(doc).Scoped() >> Session.With(Some(owner), model.In(doc)).Scoped(Some(scope)))
+            from added in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)).OnMainThread
+            from marked in marks.SwapIO(_ => doc.RuntimeSerialNumber).OnMainThread
+            from refreshed in MainLoop.Turn
+            select live.Value)));
+        Assert.Equal(Some(1), visible);
     }
 
     [Fact]

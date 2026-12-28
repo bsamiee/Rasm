@@ -6,19 +6,20 @@ using Grasshopper2.Doc;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Interactions;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Eto;
+using Rasm.Eto.Panes;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Skia.Editing;
-using Rasm.Eto;
-using Rasm.Eto.Panes;
 using Rasm.Skia.Hosting;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Panels;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Grasshopper.Canvases;
@@ -30,16 +31,16 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
     public Option<Key> LayoutKey { get; init; }
     public required TimeProvider Clock { get; init; }
 
-    public CanvasExtension Extension => new CanvasExtension.Attached(Opened);
+    public IO<Unit> Attach(Canvas canvas) => canvas.InDocument(document => Opened(canvas, document));
 
     private IO<Unit> Opened(Canvas canvas, Document document)
         => from control in Scopes.Acquired(IO.lift(() => new InterfaceControl(Clock)))
-           from shaping in Scopes.Acquired(IO.lift(CanvasAppearance.Typography))
-           from host in Scopes.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, document, Targets, shaping)))
+           from fonts in Scopes.Acquired(IO.lift(CanvasAppearance.Typography))
+           from host in Scopes.Acquired(IO.lift(() => new CanvasPaneHost(control.Host, canvas, document, Targets, fonts)))
            from covered in host.Cover
            from appearance in host.Appearance
            from source in IO.lift(() => Bound(canvas, document, State(canvas, document)))
-           from store in Scopes.Acquired(Skia.Editing.Store.Open(source, appearance.Format))
+           from store in Scopes.Acquired(Editing.Store.Open(source, appearance.Format))
            from layout in Layout
            from session in Scopes.Acquired(Interface.Open(host, store, layout, Clock))
            from watched in host.Watch
@@ -58,16 +59,15 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
 
     private static StateSource<TState> Bound(Canvas canvas, Document document, StateSource<TState> source) {
         IO<Unit> active = IO.lift(() => Fault.Unless(ReferenceEquals(canvas.Document, document), RhinoReason.Mismatched, document.Identity));
-        return source.Through(boundary => boundary with {
-            Read = (active >> boundary.Read).OnMainThread,
-            Write = commit => (active >> boundary.Write(commit)).OnMainThread,
-        }) with {
+        return source with {
+            Targets = (active >> source.Targets).OnMainThread,
+            Write = commit => (active >> source.Write(commit)).OnMainThread,
             Settlement = source.Settlement with { Accept = (active >> source.Settlement.Accept).OnMainThread },
         };
     }
 }
 
-internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, Shaping shaping) : IPaneHost {
+internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document document, Func<Document, HashMap<Key, Guid>> targets, FontCollection fonts) : IPaneHost {
     private static readonly Key s_region = new Key.Named(nameof(Canvas));
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Ref<Option<Owned<Unit>>> _motion = Ref(Option<Owned<Unit>>.None);
@@ -81,7 +81,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
 
     public IO<HostAppearance> Appearance => docked.Hosted.Appearance.Map(Appeared);
 
-    private HostAppearance Appeared(HostAppearance platform) => CanvasAppearance.Of(platform with { Shaping = shaping }, canvas.Skin);
+    private HostAppearance Appeared(HostAppearance platform) => CanvasAppearance.Of(platform with { Fonts = fonts }, canvas.Skin);
 
     private Stage Staged(Stage measured) {
         IMatrix projection = canvas.ContentToControl;

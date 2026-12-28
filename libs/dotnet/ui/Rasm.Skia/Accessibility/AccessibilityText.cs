@@ -1,6 +1,9 @@
-using Rasm.Skia.Editing.Quantities;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Quantities;
 using Rasm.Skia.Input;
-using Rasm.Skia.Typography;
+using Rasm.Skia.Text;
+using Rasm.Traversals;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Accessibility;
@@ -44,11 +47,11 @@ public sealed class AccessibilityText(AccessibilityNode node, Option<TextSession
 
     public Option<TextGeometry> Geometry => Session.Bind(static session => session.Geometry);
 
-    public Seq<int> Graphemes => Content.Map(static content => Shaping.GraphemeBreaks(content)).IfNone([0]);
+    public Seq<int> Graphemes => Content.Map(static content => TextBoundaries.Graphemes(content)).IfNone([0]);
 
     public (int Start, int End) Character(int offset, bool previousAtEnd = false) {
         Seq<int> edges = Graphemes;
-        int index = int.Clamp(Paragraph.Past(edges.AsSpan(), offset) - 1, 0, int.Max(0, edges.Count - (previousAtEnd ? 2 : 1)));
+        int index = int.Clamp(edges.AsSpan().UpperBound(offset) - 1, 0, int.Max(0, edges.Count - (previousAtEnd ? 2 : 1)));
         return (edges[index], edges[int.Min(index + 1, edges.Count - 1)]);
     }
 

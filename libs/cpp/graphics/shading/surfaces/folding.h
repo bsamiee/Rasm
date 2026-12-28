@@ -1,5 +1,6 @@
 #pragma once
 
+#include "graphics/shading/fields/rows.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
@@ -49,6 +50,8 @@ typedef struct Sheet_crease {
     Sheet_crossing crossing;
 } Sheet_crease;
 
+ROWS(Sheet_crease);
+
 typedef struct Sheet_crushing {
     float size PARAMETER(parameter_unit_meter, 0.001F, 10.0F, "Length of the ridges the first crushing left") USUAL(0.02F, 0.15F);
     float ratio PARAMETER(parameter_unit_one, 0.2F, 0.95F, "Length of the ridges of one crushing over that of the one before") USUAL(0.5F, 0.8F);
@@ -72,11 +75,12 @@ struct Creased_sheet {
     Dual<2> height = 0.0F;
     float2 drawn MEANING("Step from here, in the frame of the slopes, to the matter that lay here before the sheet drew in") = 0.0F;
     float strain MEANING("Share of the face broken here") = 0.0F;
-    float beside MEANING("Wear of the nearest crease, fading over the reach of a crossing") = 0.0F;
-    float crossing MEANING("Wear two creases share where they cross") = 0.0F;
-    Dual<2> away MEANING("Distance to the nearest crease, below 0 to its left") = INFINITY;
-    Dual<2> run MEANING("Distance along it from its start") = 0.0F;
-    uint nearest MEANING("That crease, counted from 1 in the order they were folded, each repeat drawn apart") = 0U;
+    float beside MEANING("1 on a crease, fading over the reach of a crossing") = 0.0F;
+    float crossing MEANING("1 where two creases cross, fading over that reach") = 0.0F;
+    Dual<2> away MEANING("Distance to the nearest crease or crushed ridge, below 0 to its left") = INFINITY;
+    float sharpness MEANING("How sharp it is, 1 for a fold along its whole length") = 0.0F;
+    Dual<2> run MEANING("Distance along it. That of a crushed ridge jumps where the ridge turns") = 0.0F;
+    uint nearest MEANING("Name of it, each repeat and each crushing drawn apart, 0 for none") = 0U;
     uint count MEANING("Creases folded so far") = 0U;
 
     static auto laid(const Dual<2> across, const Dual<2> down) -> Creased_sheet {
@@ -105,9 +109,9 @@ struct Crease_section {
         const Dual<2> left = max((half_pitch - apart) / reach, 0.0F);
         const float fallen = metal::exp(left.value - middle.value);
         const float returned = metal::exp(-2.0F * middle.value);
-        const float steady = shading::removed_share(2.0F * middle.value) / (1.0F + returned);
+        const float steady = -expm1(-2.0F * middle.value) / (1.0F + returned);
         const float whole = 1.0F / (1.0F + returned);
-        const float level = fallen * shading::removed_share(2.0F * left.value);
+        const float level = fallen * -expm1(-2.0F * left.value);
         const float rate = fallen * (1.0F + metal::exp(-2.0F * left.value));
         return {left.mapped(level, rate, level) * middle.mapped(whole, -whole * steady, whole * (2.0F * steady * steady - 1.0F)), rate * whole, steady};
     }
@@ -167,7 +171,7 @@ struct Crease_section {
     const float spread = metal::length(float2(zone, pixel));
     const auto fading = [&](const float width) { return metal::exp(-0.5F * metal::pow(distance / width, 2.0F)); };
     const float wear = crease.wear * kept.value;
-    const Creased_sheet pressed = sheet.worn(wear * fading(spread) * zone / spread, wear * fading(metal::length(float2(stiffness.crossing, pixel))));
+    const Creased_sheet pressed = sheet.worn(wear * fading(spread) * zone / spread, kept.value * fading(metal::length(float2(stiffness.crossing, pixel))));
     const uint own = sheet.count + 1U;
     const bool closer = kept.value > 0.0F && distance < metal::abs(sheet.away.value);
 
@@ -178,10 +182,12 @@ struct Crease_section {
         return with<&Creased_sheet::folded, &Creased_sheet::facing>(pressed, Dual_vector<2, 2>{{{sheet.folded[0] + moved * normal.x, sheet.folded[1] + moved * normal.y}}}, sheet.facing * face);
     };
     const bool folds_over = crease.taper <= 0.0F && crease.crossing != sheet_crossing_apart;
-    return with<&Creased_sheet::height, &Creased_sheet::drawn, &Creased_sheet::away, &Creased_sheet::run, &Creased_sheet::nearest, &Creased_sheet::count>(folds_over ? turned_over() : pressed,
+    return with<&Creased_sheet::height, &Creased_sheet::drawn, &Creased_sheet::away, &Creased_sheet::sharpness, &Creased_sheet::run, &Creased_sheet::nearest, &Creased_sheet::count>(
+        folds_over ? turned_over() : pressed,
         sheet.height + rise + hidden_rise,
         sheet.drawn + safe_normalize(beside.slope) * drawn,
         select(sheet.away, beside, closer),
+        closer ? kept.value : sheet.sharpness,
         select(sheet.run, run, closer),
         closer ? branch(own, as_type<uint>(int(order))) : sheet.nearest,
         own);
@@ -233,6 +239,10 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
         Dual<2> height = 0.0F;
         float whole = 1.0F;
         float beside = 0.0F;
+        Dual<2> away = INFINITY;
+        float sharpness = 0.0F;
+        Dual<2> run = 0.0F;
+        uint name = 0U;
     };
 
     const Steps<sheet_crushings_limit> steps(crushing.count);
@@ -273,19 +283,32 @@ static inline auto crushed(const thread Creased_sheet& sheet, const Sheet_crushi
                 const Dual<2> share = (reached < 1.0F ? patches() : Dual<2>(1.0F)) * seen;
                 const float zone = metal::length(float2(crushing.width, stiffness.thickness));
                 const float blurred = metal::length(float2(zone, pixel));
-                const float away = metal::abs(from.value) / metal::max(steepness, FLT_MIN);
-                const float severity = crushing.wear * share.value * (1.0F - metal::exp(-metal::pow(safe_div(steepness, crushing.slope), 2.0F)));
+                const Dual<2> aside = from.without_unresolved_variance() * safe_div(1.0F, steepness);
+                const float away = steepness > 0.0F ? metal::abs(aside.value) : INFINITY;
+                const float severity = share.value * -expm1(-metal::pow(safe_div(steepness, crushing.slope), 2.0F));
                 const auto fading = [&](const float width) { return metal::exp(-0.5F * metal::pow(metal::min(away / width, 16.0F), 2.0F)); };
+                const float beside = severity * fading(metal::length(float2(stiffness.crossing, pixel)));
+                const float2 heading(-aside.slope.y, aside.slope.x);
+                const bool stronger = beside > held.beside;
                 return {
                     held.height + (crest * (draw.w < 0.5F ? -1.0F : 1.0F) - from) * share,
-                    held.whole * (1.0F - severity * fading(blurred) * zone / blurred),
-                    metal::max(held.beside, severity * fading(metal::length(float2(stiffness.crossing, pixel))))
+                    held.whole * (1.0F - crushing.wear * severity * fading(blurred) * zone / blurred),
+                    metal::max(held.beside, beside),
+                    select(held.away, aside, stronger),
+                    stronger ? severity : held.sharpness,
+                    select(held.run, Dual<2>(metal::dot(place, heading), heading), stronger),
+                    stronger ? field : held.name
                 };
             };
             const Crumpled next = seen > 0.0F ? mirrored() : held;
             return with<&Crumpled::height>(next, next.height + Dual<2>(0.0F, 0.0F, metal::float2x2(0.0F), 0.0F, 2.0F * grade * grade * reached * (1.0F - seen * seen)));
         });
-        return with<&Creased_sheet::height>(sheet.worn(1.0F - found.whole, found.beside), sheet.height + composed<2>(found.height, sheet.flat));
+        const Creased_sheet ridged = with<&Creased_sheet::height>(sheet.worn(1.0F - found.whole, found.beside), sheet.height + composed<2>(found.height, sheet.flat));
+        const auto led = [&] {
+            return with<&Creased_sheet::away, &Creased_sheet::sharpness, &Creased_sheet::run, &Creased_sheet::nearest>(
+                ridged, composed<2>(found.away, sheet.flat), found.sharpness, composed<2>(found.run, sheet.flat), found.name);
+        };
+        return found.beside > sheet.beside ? led() : ridged;
     };
     return steps.count > 0U && crushing.slope > 0.0F ? battered() : sheet;
 }

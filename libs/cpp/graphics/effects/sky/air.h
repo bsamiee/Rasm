@@ -11,7 +11,7 @@
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { effect_sky_most_matter = 8, effect_sky_most_bodies = 4, effect_sky_most_samples = 256 };
+enum { effect_sky_most_matter = 8, effect_sky_most_bodies = 4, effect_sky_most_towns = 4, effect_sky_most_samples = 256 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -26,15 +26,21 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sky_profile : ui
     effect_sky_profile_layer MEANING("Full at its height and gone a thickness above and below it")
 } effect_sky_profile;
 
+typedef enum __attribute__((enum_extensibility(closed))) effect_sky_datum : uint32_t {
+    effect_sky_datum_sea MEANING("Sea level, which gases and what drifts far above the land follow"),
+    effect_sky_datum_ground MEANING("The ground of the site, which fog and the haze of a town follow")
+} effect_sky_datum;
+
 typedef struct effect_sky_matter {
     float extinction PARAMETER(parameter_unit_per_meter, 0.0F, INFINITY, "Light lost along a meter at 0.55 um where the matter is densest. 3.912 over the distance at which a dark hill fades")
         USUAL(1.0e-6F, 0.05F);
     float power PARAMETER(parameter_unit_one, -1.0F, 4.0F, "Power of wavelength by which that loss falls. 4 for molecules, 1.3 for haze, 0 for fog");
     packed_float4 spectrum MEANING("Loss at 0.45, 0.51, 0.57 and 0.63 um over that at 0.55. All 0 follows the power");
     packed_float3 color COLOR("Share of the lost light sent on. The rest turns to heat");
-    float height PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height above sea level up to which it is full, or the middle of a layer. Infinite for even matter") USUAL(0.0F, 30000.0F);
+    float height PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height up to which it is full, infinite for even matter, or the middle of a layer") USUAL(0.0F, 30000.0F);
     float thickness PARAMETER(parameter_unit_meter, 0.1F, INFINITY, "Rise over which it thins") USUAL(5.0F, 15000.0F);
     effect_sky_profile profile;
+    effect_sky_datum datum MEANING("Where that height is measured from");
     metal_phase_parameters phase MEANING("Directions it scatters into");
 } effect_sky_matter;
 
@@ -42,43 +48,47 @@ typedef struct effect_sky_air {
     effect_sky_matter matter[effect_sky_most_matter];
     uint32_t count PARAMETER(parameter_unit_one, 0, effect_sky_most_matter, "Kinds of matter in the air");
     packed_float3 ground COLOR("Share of light the ground sends back");
-    packed_float3 glow PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light the ground gives off itself, as a town does") USUAL(0.0F, 10.0F);
+    float elevation PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Height of the ground of the site above sea level. 1200 in Tehran") USUAL(0.0F, 4000.0F);
     float radius PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Distance from the middle of the planet to sea level. 6.36e6 on Earth");
-    float top PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Height above which there is no air") USUAL(60000.0F, 100000.0F);
+    float top PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Height above sea level at which the air ends") USUAL(60000.0F, 100000.0F);
 } effect_sky_air;
+
+// --- [SOURCES]
 
 typedef struct effect_sky_body {
     packed_float3 direction MEANING("Unit direction toward it, y up");
     float angular_radius PARAMETER(parameter_unit_radian, 0.0F, 0.8F, "Half the angle it covers. 0.00465 for the sun and 0.0045 for the moon from Earth");
     packed_float3 light PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Light above the air over that of the sun at Earth. 2.4e-6 for a full moon") USUAL(0.0F, 4.0F);
     float limb PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkening toward its rim. 0.6 for the sun, 0 for the moon");
+    packed_float3 lit MEANING("Unit direction from it toward the light it sends back, as from the moon toward the sun. All 0 for a body that shines itself");
+    packed_float3 north MEANING("Direction of its north pole, which turns its face");
+    metal_table_texture face MEANING("Picture of its disc from the front with north up, as a factor on its light. None for an even one");
 } effect_sky_body;
+
+typedef struct effect_sky_town {
+    packed_float2 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of its lit ground along x and z of the scene") USUAL(-50000.0F, 50000.0F);
+    float radius PARAMETER(parameter_unit_meter, 1.0F, INFINITY, "Distance from there to its edge. Infinite for ground that glows everywhere") USUAL(500.0F, 30000.0F);
+    packed_float3 light PARAMETER(parameter_unit_candela_per_square_meter, 0.0F, INFINITY, "Light its ground sends up, 0.3 in the middle of a large city") USUAL(0.0F, 2.0F);
+} effect_sky_town;
 
 // --- [COEFFICIENTS]
 
 typedef struct effect_sky_coefficients {
     packed_float4 scattering MEANING("Light sent on along a meter where the matter is densest, at 0.45, 0.51, 0.57 and 0.63 um, in 1/m");
     packed_float4 extinction MEANING("Light lost along a meter there");
-    float height;
+    float height MEANING("Meters above the ground of the site, as every height below");
     float thickness;
     effect_sky_profile profile;
     metal_phase_parameters phase;
-#ifdef __METAL_VERSION__
-    auto density(const float altitude) const constant -> float {
-        const float rise = (altitude - height) / thickness;
-        return profile == effect_sky_profile_layer ? metal::saturate(1.0F - metal::abs(rise)) : metal::fast::exp(-metal::max(rise, 0.0F));
-    }
-#endif
 } effect_sky_coefficients;
 
 typedef struct effect_sky_medium {
     effect_sky_coefficients matter[effect_sky_most_matter];
     uint32_t count;
     packed_float4 ground MEANING("Share of light the ground sends back at each wavelength");
-    packed_float4 glow MEANING("Light the ground gives off itself, in W/(m2 sr um)");
-    float radius;
+    float radius MEANING("Distance from the middle of the planet to the ground");
     float top;
-    float finest MEANING("Thickness of the thinnest matter, which every march has to resolve");
+    float finest MEANING("Thickness of the thinnest matter, which the tables have to resolve");
 } effect_sky_medium;
 
 typedef struct effect_sky_source {
@@ -86,20 +96,40 @@ typedef struct effect_sky_source {
     float angular_radius;
     packed_float4 irradiance MEANING("Light on a surface facing it above the air, in W/(m2 um)");
     float limb;
+    float share MEANING("Its part of all the light of the bodies that reaches the eye");
+    packed_float3 lit;
+    packed_float3 north;
+    metal_table_texture face;
 } effect_sky_source;
 
+typedef struct effect_sky_glow {
+    packed_float4 radiance MEANING("Light the ground sends up, in W/(m2 sr um)");
+    packed_float2 center MEANING("Meters from the ground under the eye to its middle, along x and z");
+    float inverse_square MEANING("One over the square of its radius, 0 for ground that glows everywhere");
+#ifdef __METAL_VERSION__
+    auto beside(const float3 point) const -> float { return inverse_square * metal::length_squared(point.xz - float2(center)); }
+
+    auto raised(const float altitude) const -> float { return inverse_square * altitude * altitude; }
+#endif
+} effect_sky_glow;
+
 typedef struct effect_sky_sight {
-    effect_sky_source bodies[effect_sky_most_bodies];
+    effect_sky_source bodies MEANING("The one whose light reaches the eye strongest comes first")[effect_sky_most_bodies];
+    effect_sky_glow glows[effect_sky_most_towns];
     uint32_t count;
+    uint32_t glow_count;
     uint32_t samples PARAMETER(parameter_unit_one, 1, effect_sky_most_samples, "Steps along a ray through the air") USUAL(16, 48);
-    float altitude PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height of the eye above sea level");
+    float altitude PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Height of the eye above the ground");
     float exposure PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Value of the picture that one candela a square meter takes");
+    uint32_t reserved;
 } effect_sky_sight;
 
-static_assert(sizeof(effect_sky_matter) == 68U && alignof(effect_sky_matter) == 4U && __builtin_offsetof(effect_sky_matter, phase) == 48U);
-static_assert(sizeof(effect_sky_air) == 580U && sizeof(effect_sky_body) == 32U && __builtin_offsetof(effect_sky_air, count) == 544U);
-static_assert(sizeof(effect_sky_coefficients) == 64U && sizeof(effect_sky_medium) == 560U && __builtin_offsetof(effect_sky_medium, count) == 512U);
-static_assert(sizeof(effect_sky_source) == 36U && sizeof(effect_sky_sight) == 160U && alignof(effect_sky_sight) == 4U);
+static_assert(sizeof(effect_sky_matter) == 72U && alignof(effect_sky_matter) == 4U && __builtin_offsetof(effect_sky_matter, phase) == 52U);
+static_assert(
+    sizeof(effect_sky_air) == 604U && __builtin_offsetof(effect_sky_air, count) == 576U && sizeof(effect_sky_body) == 64U && alignof(effect_sky_body) == 8U && sizeof(effect_sky_town) == 24U);
+static_assert(sizeof(effect_sky_coefficients) == 64U && sizeof(effect_sky_medium) == 544U && __builtin_offsetof(effect_sky_medium, count) == 512U);
+static_assert(
+    sizeof(effect_sky_source) == 72U && alignof(effect_sky_source) == 8U && sizeof(effect_sky_glow) == 28U && sizeof(effect_sky_sight) == 424U && __builtin_offsetof(effect_sky_sight, count) == 400U);
 
 // --- [PRESETS]
 
@@ -107,17 +137,30 @@ PRESET effect_sky_air effect_sky_air_earth = {
     .matter =
         {{.extinction = 1.3558e-5F, .power = 4.0F, .color = {1.0F, 1.0F, 1.0F}, .thickness = 8000.0F, .phase = {.first = {.alpha = 1.0F}}},
             {.extinction = 1.881e-6F, .spectrum = {0.0662F, 0.4577F, 1.3349F, 0.9186F}, .height = 25000.0F, .thickness = 15000.0F, .profile = effect_sky_profile_layer},
-            {.extinction = 3.996e-6F, .power = 1.3F, .color = {0.92F, 0.913F, 0.905F}, .thickness = 1200.0F, .phase = {.first = {.asymmetry = 0.76F}}}},
+            {.extinction = 7.0e-5F,
+                .power = 1.3F,
+                .color = {0.92F, 0.913F, 0.905F},
+                .thickness = 1200.0F,
+                .datum = effect_sky_datum_ground,
+                .phase = {.first = {.asymmetry = 0.737F}, .second = {.asymmetry = 0.97F}, .share = 0.1F}}},
     .count = 3U,
     .ground = {0.18F, 0.17F, 0.15F},
     .radius = 6.36e6F,
     .top = 1.0e5F
 };
 
-PRESET effect_sky_matter effect_sky_matter_fog = {.extinction = 0.0196F, .color = {1.0F, 1.0F, 1.0F}, .height = 40.0F, .thickness = 20.0F, .phase = {.first = {.asymmetry = 0.85F}}};
+PRESET effect_sky_matter effect_sky_matter_fog = {
+    .extinction = 0.0196F, .color = {1.0F, 1.0F, 1.0F}, .height = 40.0F, .thickness = 20.0F, .datum = effect_sky_datum_ground, .phase = {.first = {.asymmetry = 0.85F}}
+};
 
 PRESET effect_sky_matter effect_sky_matter_dust = {
-    .extinction = 2.0e-4F, .power = 0.2F, .color = {0.97F, 0.95F, 0.92F}, .height = 3000.0F, .thickness = 2500.0F, .profile = effect_sky_profile_layer, .phase = {.first = {.asymmetry = 0.73F}}
+    .extinction = 2.0e-4F,
+    .power = 0.2F,
+    .color = {0.97F, 0.95F, 0.92F},
+    .height = 3000.0F,
+    .thickness = 2500.0F,
+    .profile = effect_sky_profile_layer,
+    .phase = {.first = {.asymmetry = 0.65F}, .second = {.asymmetry = 0.97F}, .share = 0.25F}
 };
 
 PRESET effect_sky_matter effect_sky_matter_smoke = {
@@ -130,30 +173,44 @@ PRESET effect_sky_matter effect_sky_matter_ash = {
 
 PRESET effect_sky_body effect_sky_body_sun = {.direction = {0.0F, 1.0F, 0.0F}, .angular_radius = 0.00465F, .light = {1.0F, 1.0F, 1.0F}, .limb = 0.6F};
 
+PRESET effect_sky_town effect_sky_town_city = {.radius = 12000.0F, .light = {0.42F, 0.28F, 0.14F}};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline float effect_sky_falling_density(const float low, const float run) {
+    const float high = low + run;
+    const float share = low >= 0.0F ? 1.0F : high > 0.0F ? high / run : 0.0F;
+    const float fallen = share * run;
+    const float thinned = fallen > 0.01F ? (1.0F - __builtin_expf(-fallen)) / fallen : 1.0F - 0.5F * fallen;
+    return 1.0F - share + share * thinned * __builtin_expf(low > 0.0F ? -low : 0.0F);
+}
+
+static inline float effect_sky_layer_share(const float rise) {
+    const float inside = rise < -1.0F ? -1.0F : rise > 1.0F ? 1.0F : rise;
+    return inside * (1.0F - 0.5F * (inside < 0.0F ? -inside : inside));
+}
+
+static inline float effect_sky_layer_density(const float low, const float run) {
+    const float middle = low + 0.5F * run;
+    const float here = 1.0F - (middle < 0.0F ? -middle : middle);
+    return run > 0.01F ? (effect_sky_layer_share(low + run) - effect_sky_layer_share(low)) / run : here > 0.0F ? here : 0.0F;
+}
+
+MEANING("Mean density of matter between two heights, over its densest")
+
+static inline float effect_sky_density(const effect_sky_coefficients matter, const float start, const float end) {
+    const float low = ((start < end ? start : end) - matter.height) / matter.thickness;
+    const float run = (start < end ? end - start : start - end) / matter.thickness;
+    return matter.profile == effect_sky_profile_layer ? effect_sky_layer_density(low, run) : effect_sky_falling_density(low, run);
+}
+
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
 }
 #endif
 
 #ifdef __METAL_VERSION__
 
-// --- [LIGHT]
-
-struct Air_sample {
-    float4 scattering;
-    float4 extinction;
-    float4 toward;
-};
-
-struct Air_phases {
-    metal::array<float, effect_sky_most_matter> share;
-
-    static auto toward(const constant effect_sky_medium& medium, const float cosine) -> Air_phases {
-        return fold(Steps<effect_sky_most_matter>(medium.count), Air_phases{}, [&](const uint index, Air_phases held) {
-            held.share[index] = metal_phase_parameters(medium.matter[index].phase)(cosine);
-            return held;
-        });
-    }
-};
+// --- [TYPES] ---------------------------------------------------------------------------
 
 struct Air_level {
     float altitude;
@@ -175,10 +232,35 @@ struct Air_level {
     }
 };
 
+struct Air_crossing {
+    shading::Ray_interval inside;
+    float ground;
+
+    static auto of(const Air_level level, const constant effect_sky_medium& medium, const float farthest) -> Air_crossing {
+        const shading::Ray_interval shell = level.crossing(medium.top * metal::fma(2.0F, medium.radius, medium.top));
+        const float ground = metal::isinf(farthest) ? level.landing() : INFINITY;
+        return {{metal::max(0.0F, shell.first), metal::min3(shell.last, ground, farthest)}, ground <= shell.last ? ground : INFINITY};
+    }
+};
+
+struct Air_rows {
+    float top;
+    float power;
+
+    static auto of(const constant effect_sky_medium& medium, const uint rows) -> Air_rows {
+        return {medium.top, metal::clamp(metal::log(4.0F * medium.top / medium.finest) / metal::log(metal::max(float(rows) - 1.0F, 2.0F)), 2.0F, 8.0F)};
+    }
+
+    auto altitude(const float row) const -> float { return top * metal::powr(row, power); }
+
+    auto row(const float altitude) const -> float { return metal::powr(metal::saturate(altitude / top), 1.0F / power); }
+};
+
 struct Air_mapping {
     float ground;
     float top;
     float horizon;
+    Air_rows rows;
 
     struct Start {
         float altitude;
@@ -186,14 +268,14 @@ struct Air_mapping {
         float distance;
     };
 
-    static auto covering(const constant effect_sky_medium& medium) -> Air_mapping {
-        return {medium.radius, medium.top, metal::precise::sqrt(medium.top * metal::fma(2.0F, medium.radius, medium.top))};
+    static auto covering(const constant effect_sky_medium& medium, const uint rows) -> Air_mapping {
+        return {medium.radius, medium.top, metal::precise::sqrt(medium.top * metal::fma(2.0F, medium.radius, medium.top)), Air_rows::of(medium, rows)};
     }
 
     auto start(const float2 uv) const -> Start {
-        const float rho = uv.y * horizon;
-        const float radius = metal::precise::sqrt(metal::fma(ground, ground, rho * rho));
-        const float altitude = rho * rho / (radius + ground);
+        const float altitude = rows.altitude(uv.y);
+        const float rho = metal::precise::sqrt(altitude * metal::fma(2.0F, ground, altitude));
+        const float radius = ground + altitude;
         const float distance = metal::mix(metal::max(0.0F, top - altitude), rho + horizon, uv.x);
         const float projection = distance > 0.0F ? (shading::difference_of_squares(horizon, rho) - distance * distance) / (2.0F * distance) : radius;
         return {altitude, metal::clamp(projection / radius, -1.0F, 1.0F), distance};
@@ -202,154 +284,224 @@ struct Air_mapping {
     auto coordinate(const Air_level level) const -> float2 {
         const auto [first, last] = level.crossing(horizon * horizon);
         const float distance = shading::Ray_interval{metal::max(0.0F, first), last}.length();
-        const float rho = metal::min(level.rho(), horizon);
         const float nearest = metal::max(top - level.altitude, 0.0F);
-        return float2((distance - nearest) / (rho + horizon - nearest), rho / horizon);
+        return float2((distance - nearest) / (metal::min(level.rho(), horizon) + horizon - nearest), rows.row(level.altitude));
+    }
+};
+
+struct Air_phases {
+    metal::array<float4, effect_sky_most_matter> share;
+
+    static auto along(const float3 ray, const constant effect_sky_medium& medium, const constant effect_sky_sight& sight) -> Air_phases {
+        return fold(Steps<effect_sky_most_matter>(medium.count), Air_phases{}, [&](const uint index, Air_phases held) {
+            const metal_phase_parameters phase = medium.matter[index].phase;
+            held.share[index] = fold(Steps<effect_sky_most_bodies>(sight.count), float4(0.0F), [&](const uint body, float4 toward) {
+                toward[body] = phase(metal::dot(ray, float3(sight.bodies[body].direction)));
+                return toward;
+            });
+            return held;
+        });
+    }
+
+    auto aureole(const constant effect_sky_medium& medium, const constant effect_sky_sight& sight) const -> float {
+        const float4 arriving(sight.bodies[0].share, sight.bodies[1].share, sight.bodies[2].share, sight.bodies[3].share);
+        return fold(Steps<effect_sky_most_matter>(medium.count), FLT_EPSILON, [&](const uint index, const float held) {
+            const constant effect_sky_coefficients& matter = medium.matter[index];
+            const float full = matter.profile == effect_sky_profile_layer ? 0.0F : metal::max(matter.height, 0.0F);
+            const float depth = metal::min(shading::channel_mean(float4(matter.scattering)) * metal::min(full + matter.thickness, medium.top), 1.0F);
+            return metal::fma(depth, 1.0F + metal::dot(share[index], arriving) / shading::isotropic_phase, held);
+        });
+    }
+};
+
+struct Air_sample {
+    float4 scattering;
+    float4 extinction;
+    metal::float4x4 toward;
+
+    [[gnu::always_inline]] static auto between(const float2 altitudes, const constant effect_sky_medium& medium, const thread Air_phases& phases) -> Air_sample {
+        return fold(Steps<effect_sky_most_matter>(medium.count), Air_sample{float4(0.0F), float4(0.0F), metal::float4x4(0.0F)}, [&](const uint index, const Air_sample held) {
+            const float density = effect_sky_density(medium.matter[index], altitudes.x, altitudes.y);
+            const float4 scattering = density * float4(medium.matter[index].scattering);
+            const float4 share = phases.share[index];
+            const metal::float4x4 toward(share.x * scattering, share.y * scattering, share.z * scattering, share.w * scattering);
+            return Air_sample{held.scattering + scattering, held.extinction + density * float4(medium.matter[index].extinction), held.toward + toward};
+        });
     }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto horizon_angle(const float altitude, const constant effect_sky_medium& medium) -> float {
-    return -metal::precise::atan2(metal::precise::sqrt(altitude * metal::fma(2.0F, medium.radius, altitude)), medium.radius);
-}
-
 // --- [TABLES]
 
 static inline auto air_table(const metal::texture2d<float> table, const float2 uv) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 extent(texture_extent(table));
+    const float2 extent = float2(texture_extent(table));
     return table.sample(linear, (metal::saturate(uv) * (extent - 1.0F) + 0.5F) / extent);
 }
 
-static inline auto scattering_power(const constant effect_sky_medium& medium, const float rows) -> float {
-    return metal::clamp(metal::log(4.0F * medium.top / medium.finest) / metal::log(metal::max(rows - 1.0F, 2.0F)), 2.0F, 8.0F);
+static inline auto horizon_angle(const float altitude, const constant effect_sky_medium& medium) -> float {
+    return -metal::precise::atan2(metal::precise::sqrt(altitude * metal::fma(2.0F, medium.radius, altitude)), medium.radius);
 }
 
-static inline auto sky_coordinate(const float3 heading, const float3 body, const float horizon) -> float2 {
-    const float azimuth = metal::acos(metal::clamp(metal::dot(safe_normalize(heading.xz), safe_normalize(body.xz)), -1.0F, 1.0F)) * M_1_PI_F;
+static inline auto sky_coordinate(const float3 heading, const float horizon) -> float2 {
     const float elevation = metal::asin(metal::clamp(heading.y, -1.0F, 1.0F)) - horizon;
     const float span = M_PI_2_F - metal::sign(elevation) * horizon;
-    return float2(azimuth, 0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::saturate(metal::abs(elevation) / span)), elevation));
+    return float2(metal::precise::atan2(heading.x, heading.z) / math_tau, 0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::saturate(metal::abs(elevation) / span)), elevation));
+}
+
+static inline auto sky_direction(const float2 uv, const float horizon) -> float3 {
+    const float relative = 2.0F * uv.y - 1.0F;
+    const float span = M_PI_2_F - metal::sign(relative) * horizon;
+    const float elevation = horizon + metal::copysign(relative * relative * span, relative);
+    const float horizontal = metal::fast::cos(elevation);
+    return float3(horizontal * metal::fast::sinpi(2.0F * uv.x), metal::fast::sin(elevation), horizontal * metal::fast::cospi(2.0F * uv.x));
+}
+
+static inline auto sky_light(const metal::texture2d<float> table, const float3 heading, const constant effect_sky_medium& medium, const constant effect_sky_sight& sight) -> float4 {
+    constexpr metal::sampler around(metal::coord::normalized, metal::s_address::repeat, metal::t_address::clamp_to_edge, metal::filter::linear);
+    return Air_phases::along(heading, medium, sight).aureole(medium, sight) * table.sample(around, sky_coordinate(heading, horizon_angle(sight.altitude, medium)));
 }
 
 // --- [MARCH]
 
-[[gnu::always_inline]] static inline auto air_sample(const float altitude, const constant effect_sky_medium& medium, const thread Air_phases& phases) -> Air_sample {
-    return fold(Steps<effect_sky_most_matter>(medium.count), Air_sample{}, [&](const uint index, const Air_sample held) {
-        const float density = medium.matter[index].density(metal::max(altitude, 0.0F));
-        const float4 scattering = density * float4(medium.matter[index].scattering);
-        return Air_sample{held.scattering + scattering, held.extinction + density * float4(medium.matter[index].extinction), held.toward + phases.share[index] * scattering};
-    });
-}
-
-static inline auto air_path(const float projection, const shading::Ray_interval crossed) -> shading::Ray_path {
-    return {.near = crossed, .focus = safe_div(metal::clamp(-projection, crossed.first, crossed.last) - crossed.first, crossed.length())};
-}
-
-static inline auto air_growth(const constant effect_sky_medium& medium, const float length, const uint samples) -> float {
-    return metal::clamp(metal::log(metal::max(4.0F * length / medium.finest, 1.0F)) / metal::log(float(metal::max(samples, 2U))), 2.0F, 8.0F);
-}
-
-template <typename Direct, typename Diffuse>
-[[gnu::always_inline]] static inline auto air_light(const float3 origin,
+template <uint Most, typename State, typename Step>
+[[gnu::always_inline]] static inline auto air_marched(const float3 origin,
     const float3 ray,
-    const float farthest,
-    const float3 toward,
-    const float4 glow,
+    const shading::Ray_interval inside,
     const constant effect_sky_medium& medium,
-    const Steps<effect_sky_most_samples> steps,
     const thread Air_phases& phases,
-    const Direct direct,
-    const Diffuse diffuse) -> shading::Transported<4> {
-    const Air_level level = Air_level::of(origin, ray, medium.radius);
-    const float horizon = Air_mapping::covering(medium).horizon;
-    const float ground = level.landing();
-    const shading::Ray_interval shell = level.crossing(horizon * horizon);
-    const auto path = air_path(level.projection, {metal::max(0.0F, shell.first), metal::min3(shell.last, ground, farthest)});
-    const auto crossed = [&](const uint, const shading::Transported<4> held, const float first, const float place, const float width) {
-        const float3 point = origin + ray * place;
-        const Air_sample here = air_sample(Air_level::of(point, ray, medium.radius).altitude, medium, phases);
-        const float4 taken = here.extinction * width;
-        const float4 passed = metal::exp(-taken);
-        const float4 arriving = direct(point) * here.toward + diffuse(point) * here.scattering;
-        const float opacity = shading::channel_mean(-expm1(-taken, passed));
-        const float2 inside = shading::absorbed_moments(taken, passed, float4(1.0F)) * float2(width, width * width);
-        const float2 moments(metal::fma(first, opacity, inside.x), first * metal::fma(first, opacity, 2.0F * inside.x) + inside.y);
-        return held.then({arriving * (width * exprel(-taken, passed)), passed, moments});
+    const Steps<Most> steps,
+    const State start,
+    const Step step) -> State {
+    struct Climbed {
+        State held;
+        float altitude;
     };
-    const auto seen = shading::marched(path, steps, air_growth(medium, path.length(), steps.count), 0.5F, shading::Transported<4>::clear(), crossed);
-    const auto reflected = [&] {
-        const float3 point = origin + ray * ground;
-        const float3 normal = safe_normalize(point + float3(0.0F, medium.radius, 0.0F));
-        const float4 sent = float4(medium.ground) * (direct(point) * (M_1_PI_F * metal::saturate(metal::dot(normal, toward))) + diffuse(point)) + glow;
-        return seen.then({sent, float4(0.0F), float2(0.0F)});
-    };
-    return ground <= metal::min(shell.last, farthest) ? reflected() : seen;
+
+    const auto altitude = [&](const float place) { return Air_level::of(origin + ray * place, ray, medium.radius).altitude; };
+    const float lowest = metal::clamp(-Air_level::of(origin, ray, medium.radius).projection, inside.first, inside.last);
+    const shading::Ray_path path{.near = inside, .focus = safe_div(lowest - inside.first, inside.length())};
+    const float growth = metal::clamp(metal::log(metal::max(4.0F * path.length() / medium.finest, 1.0F)) / metal::log(float(metal::max(steps.count, 2U))), 2.0F, 8.0F);
+    return shading::marched(path, steps, growth, 0.5F, Climbed{start, altitude(inside.first)}, [&](const uint, const Climbed at, const float first, const float place, const float width) {
+        const float reached = altitude(first + width);
+        return Climbed{step(at.held, origin + ray * place, Air_sample::between(float2(at.altitude, reached), medium, phases), first, width), reached};
+    }).held;
+}
+
+// --- [TOWNS]
+
+static inline auto disc_form_factor(const float beside, const float raised) -> float {
+    const float away = beside + raised - 1.0F;
+    const float span = metal::sqrt(metal::max(metal::fma(away, away, 4.0F * raised), FLT_MIN));
+    return away > 0.0F ? 2.0F * raised / (span * (span + away)) : 0.5F * (1.0F - away / span);
+}
+
+static inline auto disc_solid_angle_share(const float beside, const float raised) -> float {
+    const float facing = disc_form_factor(beside, raised);
+    const float cosine = metal::sqrt(safe_div(raised, beside + raised, 1.0F));
+    const float widened = metal::saturate(safe_div(facing, metal::max(cosine, metal::sqrt(facing))));
+    return widened / (1.0F + metal::sqrt(1.0F - widened));
 }
 
 // --- [LOOKUPS]
-
-[[gnu::always_inline]] static inline auto air_transport(
-    const float3 point, const float3 toward, const constant effect_sky_medium& medium, const metal::texture2d<float> depths, const float angular_radius = 0.0F) -> float4 {
-    const Air_level level = Air_level::of(point, toward, medium.radius);
-    const float clearance = (level.projection + level.rho()) / metal::max(medium.radius * metal::fast::sin(angular_radius), FLT_EPSILON);
-    const float chord = metal::clamp(clearance, -1.0F, 1.0F);
-    const float visible = metal::saturate(0.5F + M_1_PI_F * (chord * metal::precise::sqrt(1.0F - chord * chord) + metal::asin(chord)));
-    return clearance > -1.0F ? visible * metal::fast::exp(-air_table(depths, Air_mapping::covering(medium).coordinate(level))) : float4(0.0F);
-}
 
 struct Atmosphere {
     const constant effect_sky_medium* medium;
     metal::texture2d<float> depths;
     metal::texture2d<float> scattered;
 
-    auto direct(const float3 point, const effect_sky_source body) const -> float4 {
-        return float4(body.irradiance) * air_transport(point, float3(body.direction), *medium, depths, body.angular_radius);
-    }
+    auto normal(const float3 point) const -> float3 { return safe_normalize(point + float3(0.0F, medium->radius, 0.0F)); }
 
-    auto diffuse(const float3 point, const effect_sky_source body) const -> float4 {
-        const Air_level level = Air_level::of(point, float3(body.direction), medium->radius);
-        const float cosine = level.projection / (medium->radius + level.altitude);
-        const float height = metal::saturate(level.altitude / medium->top);
-        const float power = scattering_power(*medium, float(scattered.get_height()));
-        return float4(body.irradiance) * air_table(scattered, float2(0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::abs(cosine)), cosine), metal::powr(height, 1.0F / power)));
-    }
+    // --- [LOSS]
 
-    auto shone(const float3 point) const -> float4 {
-        const auto above = [&](const float rho) { return air_table(depths, float2(0.0F, rho / Air_mapping::covering(*medium).horizon)); };
-        const auto risen = [&] { return 0.5F * float4(medium->glow) * metal::fast::exp(-metal::max(above(0.0F) - above(Air_level::of(point, float3(0.0F), medium->radius).rho()), 0.0F)); };
-        return metal::any(float4(medium->glow) > 0.0F) ? risen() : float4(0.0F);
-    }
+    auto beyond(const Air_level level) const -> float4 { return air_table(depths, Air_mapping::covering(*medium, depths.get_height()).coordinate(level)); }
 
-    template <typename Open>
-    auto between(const float3 origin, const float3 ray, const float farthest, const constant effect_sky_sight& sight, const Open open) const -> shading::Transported<4> {
-        const auto lit = [&](const uint index) {
-            const effect_sky_source body = sight.bodies[index];
-            const float3 toward(body.direction);
-            const auto sunlit = [&](const float3 point) { return direct(point, body) * open(point, index); };
-            const auto skylit = [&](const float3 point) { return diffuse(point, body) + (index == 0U ? shone(point) : float4(0.0F)); };
-            return air_light(origin,
-                ray,
-                farthest,
-                toward,
-                index == 0U ? float4(medium->glow) : float4(0.0F),
-                *medium,
-                Steps<effect_sky_most_samples>(sight.samples),
-                Air_phases::toward(*medium, metal::dot(ray, toward)),
-                sunlit,
-                skylit);
-        };
-        return fold(Steps<effect_sky_most_bodies>(metal::max(sight.count, 1U)), shading::Transported<4>::clear(), [&](const uint index, const shading::Transported<4> held) {
-            const auto seen = lit(index);
-            return shading::Transported<4>{held.radiance + seen.radiance, seen.transmission, seen.moments};
-        });
+    auto above(const float altitude) const -> float4 { return air_table(depths, float2(0.0F, Air_rows::of(*medium, depths.get_height()).row(altitude))); }
+
+    [[gnu::always_inline]] auto passed(const float3 point, const float3 toward, const float angular_radius = 0.0F) const -> float4 {
+        const Air_level level = Air_level::of(point, toward, medium->radius);
+        const float clearance = (level.projection + level.rho()) / metal::max(medium->radius * metal::fast::sin(angular_radius), FLT_EPSILON);
+        const float chord = metal::clamp(clearance, -1.0F, 1.0F);
+        const float visible = metal::saturate(0.5F + M_1_PI_F * (chord * metal::precise::sqrt(1.0F - chord * chord) + metal::asin(chord)));
+        return clearance > -1.0F ? visible * metal::fast::exp(-beyond(level)) : float4(0.0F);
     }
 
     auto transmission(const float3 start, const float3 end, const float3 ray) const -> float4 {
         const float heading = metal::isinf(Air_level::of(start, ray, medium->radius).landing()) ? 1.0F : -1.0F;
-        const auto beyond = [&](const float3 point) { return air_table(depths, Air_mapping::covering(*medium).coordinate(Air_level::of(point, heading * ray, medium->radius))); };
-        return metal::fast::exp(-metal::max(0.0F, (beyond(start) - beyond(end)) * heading));
+        const auto left = [&](const float3 point) { return beyond(Air_level::of(point, heading * ray, medium->radius)); };
+        return metal::fast::exp(-metal::max(0.0F, (left(start) - left(end)) * heading));
+    }
+
+    // --- [LIGHT]
+
+    auto direct(const float3 point, const effect_sky_source body) const -> float4 { return float4(body.irradiance) * passed(point, float3(body.direction), body.angular_radius); }
+
+    auto from_above_and_below(const float3 point, const effect_sky_source body) const -> metal::float2x4 {
+        const Air_level level = Air_level::of(point, float3(body.direction), medium->radius);
+        const float cosine = level.projection / (medium->radius + level.altitude);
+        const float across = 0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::abs(cosine)), cosine);
+        const uint rows = scattered.get_height() / 2U;
+        const float row = Air_rows::of(*medium, rows).row(level.altitude) * float(rows - 1U);
+        const auto half_of = [&](const uint first) { return float4(body.irradiance) * air_table(scattered, float2(across, (float(first) + row) / float(2U * rows - 1U))); };
+        return metal::float2x4(half_of(0U), half_of(rows));
+    }
+
+    auto diffuse(const float3 point, const effect_sky_source body) const -> float4 { return from_above_and_below(point, body) * float2(1.0F); }
+
+    auto shone(const float3 point, const constant effect_sky_sight& sight) const -> float4 {
+        const auto risen = [&] {
+            const float altitude = metal::max(Air_level::of(point, float3(0.0F), medium->radius).altitude, 1.0F);
+            const float4 lost = metal::max(above(0.0F) - above(altitude), 0.0F);
+            return fold(Steps<effect_sky_most_towns>(sight.glow_count), float4(0.0F), [&](const uint index, const float4 held) {
+                const effect_sky_glow town = sight.glows[index];
+                const float beside = town.beside(point);
+                const float outside = beside > 1.0F ? metal::length(point.xz - float2(town.center)) * (1.0F - metal::rsqrt(beside)) / altitude : 0.0F;
+                const float slant = metal::sqrt(metal::fma(outside, outside, 1.0F));
+                return held + float4(town.radiance) * (0.5F * disc_solid_angle_share(beside, town.raised(altitude))) * metal::fast::exp(-slant * lost);
+            });
+        };
+        return sight.glow_count > 0U ? risen() : float4(0.0F);
+    }
+
+    auto glowing(const float3 point, const constant effect_sky_sight& sight) const -> float4 {
+        constexpr float edge = 0.0025F;
+        return fold(Steps<effect_sky_most_towns>(sight.glow_count), float4(0.0F), [&](const uint index, const float4 held) {
+            const effect_sky_glow town = sight.glows[index];
+            return held + float4(town.radiance) * disc_form_factor(town.beside(point), edge);
+        });
+    }
+
+    // --- [VIEW]
+
+    template <typename Open>
+    auto between(const float3 origin, const float3 ray, const float farthest, const constant effect_sky_sight& sight, const Open open) const -> shading::Transported<4> {
+        const Air_phases phases = Air_phases::along(ray, *medium, sight);
+        const Air_crossing path = Air_crossing::of(Air_level::of(origin, ray, medium->radius), *medium, farthest);
+        const auto lit = [&](const float3 point, const auto scattering, const auto toward) {
+            return fold(Steps<effect_sky_most_bodies>(sight.count), shone(point, sight) * scattering, [&](const uint index, const float4 held) {
+                const effect_sky_source body = sight.bodies[index];
+                return held + direct(point, body) * open(point, index) * toward(index, float3(body.direction)) + diffuse(point, body) * scattering;
+            });
+        };
+        const auto crossed = [&](const shading::Transported<4> held, const float3 point, const Air_sample here, const float first, const float width) {
+            const float4 taken = here.extinction * width;
+            const float4 left = metal::exp(-taken);
+            const float opacity = shading::channel_mean(-expm1(-taken, left));
+            const float2 within = shading::absorbed_moments(taken, left, float4(1.0F)) * float2(width, width * width);
+            const float2 moments(metal::fma(first, opacity, within.x), first * metal::fma(first, opacity, 2.0F * within.x) + within.y);
+            const float4 arriving = lit(point, here.scattering, [&](const uint index, const float3) { return here.toward[index]; });
+            return held.then({arriving * (width * exprel(-taken, left)), left, moments});
+        };
+        const auto seen = air_marched(origin, ray, path.inside, *medium, phases, Steps<effect_sky_most_samples>(sight.samples), shading::Transported<4>::clear(), crossed);
+        const auto reflected = [&] {
+            const float3 point = origin + ray * path.ground;
+            const float3 facing = normal(point);
+            const float4 back(medium->ground);
+            const float4 arriving = lit(point, back, [&](const uint, const float3 toward) { return back * (M_1_PI_F * metal::saturate(metal::dot(facing, toward))); });
+            return seen.then({arriving + glowing(point, sight), float4(0.0F), float2(0.0F)});
+        };
+        return metal::isfinite(path.ground) ? reflected() : seen;
     }
 };
 

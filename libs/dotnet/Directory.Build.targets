@@ -1,0 +1,12 @@
+<Project>
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Native Interface" Condition="'$(InterfaceLibrary)' != '' and '$(RhinoHost)' != 'true'">
+        <SupportedPlatforms Condition="'$(SupportedPlatforms)' == ''">macOS</SupportedPlatforms> <!-- C interface libraries build for macOS alone, and Rhino packages run without theirs elsewhere -->
+    </PropertyGroup>
+
+    <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.targets', '$(MSBuildThisFileDirectory)../'))" />
+</Project>

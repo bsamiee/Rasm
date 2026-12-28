@@ -16,18 +16,18 @@
 #include <utility>
 
 #include "holds.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/identities.hpp"
-#include "rhino/values/pixels.h"
-#include "rhino/values/text.hpp"
-#include "rhino/values/threads.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/buffers.h"
+#include "rhino/callbacks.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/identities.hpp"
+#include "rhino/pixels.h"
+#include "rhino/text.hpp"
+#include "rhino/threads.hpp"
 #include "windows.hpp"
 
 namespace rhino::render {
@@ -44,17 +44,6 @@ auto use_channel(IRhRdkRenderWindow& window, const ON_UUID& id, auto operate) ->
     const auto held =
         std::unique_ptr<IRhRdkRenderWindow::IChannel, decltype([](IRhRdkRenderWindow::IChannel* opened) static noexcept { values::contain([opened] { opened->Close(); }); })>{window.OpenChannel(id)};
     return values::present(dynamic_cast<IRhRdkRenderWindow::IChannelEx*>(held.get()), values::Rhino_error::missing).and_then(std::move(operate));
-}
-
-// --- [WINDOWS]
-
-template <auto Write>
-auto write_file(rhino_uuid session, const rhino_text& filename, const auto&... settings) -> std::expected<rhino_render_file_result, values::Rhino_error> {
-    return values::terminated_text(filename).and_then([&](const ON_wString& path) {
-        return values::require(!path.IsEmpty(), values::Rhino_error::invalid).and_then([session] { return window_of(session); }).and_then([&](const IRhRdkRenderWindow& window) {
-            return encoded<rhino_render_file_result>(std::invoke(Write, window, path.Array(), settings...));
-        });
-    });
 }
 
 }
@@ -166,12 +155,18 @@ extern "C" rhino_status rhino_render_window_finish(rhino_uuid session, rhino_ren
     });
 }
 
-extern "C" rhino_status rhino_render_window_save(rhino_uuid session, rhino_text filename, rhino_uuid renderer, bool saves_alpha, rhino_render_file_result* result) noexcept {
-    return values::boundary(values::borrowed(result), [&] { return write_file<&IRhRdkRenderWindow::SaveRenderImageAs>(session, filename, std::bit_cast<ON_UUID>(renderer), saves_alpha); });
-}
-
-extern "C" rhino_status rhino_render_frame_write(rhino_uuid session, rhino_text filename, rhino_render_file_result* result) noexcept {
-    return values::boundary(values::borrowed(result), [&] { return write_file<&IRhRdkRenderWindow::WriteFrameBufferFile>(session, filename); });
+extern "C" rhino_status rhino_render_window_save(rhino_uuid session, const rhino_render_file* file, rhino_render_file_result* result) noexcept {
+    return values::boundary(
+        values::borrowed(result),
+        [session](const rhino_render_file& target) {
+            return values::terminated_text(target.filename).and_then([&](const ON_wString& path) {
+                return values::require(!path.IsEmpty(), values::Rhino_error::invalid).and_then([session] { return window_of(session); }).and_then([&](const IRhRdkRenderWindow& window) {
+                    return target.frame_buffer ? encoded<rhino_render_file_result>(window.WriteFrameBufferFile(path.Array()))
+                                               : encoded<rhino_render_file_result>(window.SaveRenderImageAs(path.Array(), std::bit_cast<ON_UUID>(target.renderer), target.saves_alpha));
+                });
+            });
+        },
+        values::borrowed(file));
 }
 
 // --- [CHANNELS]
@@ -241,6 +236,12 @@ auto transfer_channel(const rhino_channel_source& from, const rhino_pixels& bloc
     });
 }
 
+}
+
+auto read_channel(IRhRdkRenderWindow& window, const ON_UUID& channel, const rhino_pixels& block) -> std::expected<void, values::Rhino_error> {
+    return values::elements_of(static_cast<std::uint8_t*>(block.data), block.length).and_then([&](std::span<std::uint8_t> pixels) {
+        return use_channel(window, channel, [&](const IRhRdkRenderWindow::IChannelEx& held) { return transfer_pixels(held, block, pixels); });
+    });
 }
 
 extern "C" rhino_status rhino_channel_read(const rhino_channel_source* source, const rhino_pixels* pixels) noexcept {

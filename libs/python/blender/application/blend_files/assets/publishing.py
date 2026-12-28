@@ -1,104 +1,86 @@
-"""Publishing asset files with their previews and catalog entries."""
+"""Writing data-blocks into a library as assets."""
 
-from collections.abc import Callable
+from collections.abc import Mapping
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from uuid import UUID
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
-from rasm.blend_files.storage.sessions import Pending
 
-from rasm.addons.lifecycle.identity import Identity
-from rasm.blend_files.assets.catalogs import CATALOG_FILENAME, CatalogEntry, format_catalogs, indexed_catalogs, read_catalogs
-from rasm.blend_files.assets.libraries import library_root
-from rasm.blend_files.assets.metadata import AssetMark
+from rasm.blend_files.assets.catalogs import CatalogFile
+from rasm.blend_files.assets.metadata import AssetMetadata
+from rasm.blend_files.jobs import FileJob
 from rasm.datablocks.ids.references import IdReference
-from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
-from rasm.records.files import atomic_write, make_folder, remove_file
+from rasm.records.files import make_folder
 from rasm.records.transactions import commit
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def published(
-    identity: Identity,
-    folder: Path | bpy.types.UserAssetLibrary,
-    stem: str,
-    entries: tuple[tuple[bpy.types.ID, AssetMark], ...],
-    *,
-    catalog_id: UUID | None = None,
-    kept: bool = False,
-    compress: bool = False,
-    finished: Callable[[Outcome[Path]], None] = lambda _: None,
-) -> Outcome[Path]:
-    """Schedules a relative blend stem below the library root, returning its path before completion."""
-    match Some(folder) if isinstance(folder, Path) else library_root(folder):
-        case Some(location):
-            root = location.absolute()
-        case _:
-            return Error(Fault.of(Reason.ABSENT, folder, member="local library root"))
-    target = root / f"{stem}.blend"
-    handles = tuple((IdReference.of(block), mark) for block, mark in entries)
-    previewed = False
+def publish_assets(library: Path, name: str, assets: Mapping[bpy.types.ID, AssetMetadata], /, *, namespace: str, keep_marked: bool = False, compress: bool = False) -> Outcome[FileJob[Path]]:
+    """Writes data-blocks to `<name>.blend` below a library folder once their previews are rendered, adding the catalogs the library lacks.
 
-    def ready(assets: tuple[tuple[bpy.types.ID, AssetMark], ...]) -> Outcome[Option[Path]]:
-        nonlocal previewed
-        if not previewed:
-            seq.iter(lambda block: block.asset_generate_preview())(block for block, _ in assets if block.preview is None)
-            previewed = True
-        return Ok(NOTHING) if bpy.app.is_job_running("RENDER_PREVIEW") else written(identity, target, assets, kept=kept, catalog_root=root, catalog_id=catalog_id, compress=compress).map(Some)
+    Args:
+        library: Folder of the asset library.
+        name: File to write, without its suffix, in a subfolder when it holds `/`.
+        assets: Metadata by data-block. What each depends on is written with it.
+        namespace: Name of the publishing tool, under which it finds its catalogs and asset keys again.
+        keep_marked: Whether the data-blocks stay assets of the open file.
+        compress: Whether the file is compressed.
+
+    Returns:
+        The job writing the file, or an `OUTSIDE` fault for a name that leaves the library.
+    """
+    root = library.absolute()
+    target = root / f"{name}.blend"
+    if not target.parent.resolve().is_relative_to(root.resolve()):
+        return Error(Fault.of(Reason.OUTSIDE, library, target, member=root))
+    entries = tuple((IdReference.of(block), metadata) for block, metadata in assets.items())
+    requested = False
+
+    def rendered(blocks: tuple[tuple[bpy.types.ID, AssetMetadata], ...]) -> Outcome[Option[Path]]:
+        nonlocal requested
+        if not requested:
+            seq.iter(lambda block: block.asset_generate_preview())(block for block, _ in blocks if block.preview is None)
+            requested = True
+        return Ok(NOTHING) if bpy.app.is_job_running("RENDER_PREVIEW") else _written(root, target, blocks, namespace=namespace, keep_marked=keep_marked, compress=compress).map(Some)
 
     def poll() -> Outcome[Option[Path]]:
-        return accumulated(handle.resolve().map(lambda block: (block, mark)) for handle, mark in handles).bind(ready)
+        return accumulated(held.resolve().map(lambda block: (block, metadata)) for held, metadata in entries).bind(rendered)
 
-    return identity.scheduler.queued(Pending(target=target, poll=poll, finished=finished)).map(lambda _: target)
+    return Ok(FileJob(target=target, poll=poll))
 
 
-def written(
-    identity: Identity, target: Path, entries: tuple[tuple[bpy.types.ID, AssetMark], ...], /, *, kept: bool, catalog_root: Path | None = None, catalog_id: UUID | None = None, compress: bool = False
-) -> Outcome[Path]:
-    """Writes the blend and updates the owning library's catalog definition."""
-    root = target.parent if catalog_root is None else catalog_root
-    catalog = root / CATALOG_FILENAME
-
-    def publish(records: tuple[Option[str], tuple[CatalogEntry, ...]]) -> Outcome[Path]:
-        prior, existing = records
-        namespace = identity.manifest.id
-        limit = Descriptor.of(bpy.types.AssetMetaData, ("catalog_simple_name",), bpy.types.StringProperty).prop.length_max
-        index = indexed_catalogs(existing, (mark.catalog for _, mark in entries), namespace, limit, selected=catalog_id, subject=catalog)
-        if isinstance(index, Error):
-            return index
-        uids, added = index.ok
+def _written(root: Path, target: Path, assets: tuple[tuple[bpy.types.ID, AssetMetadata], ...], /, *, namespace: str, keep_marked: bool, compress: bool) -> Outcome[Path]:
+    def publish(prior: CatalogFile) -> Outcome[Path]:
+        catalogs = prior.extended((metadata.catalog for _, metadata in assets if isinstance(metadata.catalog, str)), namespace=namespace)
+        added = catalogs is not prior
         with ExitStack() as marks, ExitStack() as staging:
-            blocks = accumulated(mark.tag(namespace, block, str(uids[mark.catalog]), rollback=marks, preview=False) for block, mark in entries)
+            blocks = accumulated(metadata.mark(block, catalogs, namespace=namespace, scope=marks, preview=False) for block, metadata in assets)
             if isinstance(blocks, Error):
                 return blocks
             with NamedTemporaryFile(dir=target.parent, prefix=f".{target.stem}-", suffix=target.suffix, delete=False) as temporary:
                 stage = Path(temporary.name)
             staging.callback(stage.unlink, missing_ok=True)
             bpy.data.libraries.write(str(stage), set(blocks.ok), path_remap="RELATIVE_ALL", fake_user=True, compress=compress)
-            if added and isinstance(saved := atomic_write(catalog, format_catalogs(added, prior=prior.to_optional()).encode()), Error):
-                return saved
+            if added and isinstance(filed := catalogs.write(), Error):
+                return filed
             result = catch(stage.replace, exception=OSError)(target).map_error(partial(Fault.of, Reason.UNWRITABLE, target))
             if added and isinstance(result, Error):
-                undo = prior.map(lambda text: atomic_write(catalog, text.encode())).default_with(lambda: remove_file(catalog))
-                return Error((*result.error, *undo.swap().default_value(())))
-            return commit(result, marks) if kept else result
+                return Error((*result.error, *prior.write().swap().default_value(())))
+            return commit(result, marks) if keep_marked else result
 
     try:
-        if not target.parent.resolve().is_relative_to(root.resolve()):
-            return Error(Fault.of(Reason.OUTSIDE, catalog, target, member=root))
-        return make_folder(target.parent).bind(lambda _: read_catalogs(catalog)).bind(publish)
+        return make_folder(target.parent).bind(lambda _: CatalogFile.read(root)).bind(publish)
     except (OSError, RuntimeError) as error:
         return Error(Fault.of(Reason.UNWRITABLE, target, error))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["published", "written"]
+__all__ = ["publish_assets"]

@@ -1,12 +1,12 @@
 #pragma once
 
+#include "graphics/shading/kernel.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/imaging/pixel_format.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/textures.h"
 #endif
@@ -17,9 +17,14 @@ enum { pyramid_tile_levels = 6U, pyramid_tile_threads = 1U << (pyramid_tile_leve
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Pyramid_reduction : uint32_t { pyramid_reduction_mean, pyramid_reduction_least, pyramid_reduction_greatest, pyramid_reduction_range } Pyramid_reduction;
+typedef enum __attribute__((enum_extensibility(closed))) Pyramid_reduction : uint32_t {
+    pyramid_reduction_mean,
+    pyramid_reduction_least,
+    pyramid_reduction_greatest,
+    pyramid_reduction_range
+} Pyramid_reduction;
 
-typedef enum Pyramid_reading : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) Pyramid_reading : uint32_t {
     pyramid_reading_picture MEANING("The four lanes as they are. A mean counts infinite light as the greatest a half holds and what is no number as 0"),
     pyramid_reading_stops MEANING("Base-2 logarithm of light in red, premultiplied by its coverage in alpha. Where nothing is lit, coverage is 0"),
     pyramid_reading_range MEANING("Least and greatest in red and green, as a level of an earlier range holds them")
@@ -95,7 +100,7 @@ struct Reduction {
 
     auto restrained() const -> bool { return settings.reduction == pyramid_reduction_mean && settings.reading == pyramid_reading_picture && settings.restraint > 0.0F; }
 
-    auto shade(const float3 rgb) const -> float { return settings.restraint * metal::max(rec709_luma(rgb), 0.0F); }
+    auto shade(const float3 rgb) const -> float { return settings.restraint * metal::max(luminance(rgb), 0.0F); }
 
     auto empty() const -> Weighed { return {float4(extreme() ? -INFINITY : 0.0F), 0.0F}; }
 
@@ -109,8 +114,8 @@ struct Reduction {
 
     auto decoded(const float4 stored) const -> Weighed {
         const auto bright = [&] {
-            const float2 known = stored.xy * rec709_luma_weights.rb;
-            const float green = ((1.0F + stored.w) / settings.restraint - known.x - known.y) / rec709_luma_weights.g;
+            const float2 known = stored.xy * luminance_weights().rb;
+            const float green = ((1.0F + stored.w) / settings.restraint - known.x - known.y) / luminance_weights().g;
             return Weighed{float4(stored.x, green, stored.y, stored.z), -stored.w};
         };
         return restrained() && stored.w < 0.0F ? bright() : Weighed{stored, restrained() ? 1.0F - shade(stored.rgb) : 1.0F};
@@ -132,7 +137,7 @@ struct Reduction {
 
     auto read(const float4 texel) const -> Weighed {
         const auto counted = [&] {
-            const float4 bounded = metal::select(texel, metal::copysign(float4(HALF_MAX), texel), metal::isinf(texel));
+            const float4 bounded = metal::select(texel, metal::copysign(float4(float(HALF_MAX)), texel), metal::isinf(texel));
             return metal::select(bounded, float4(0.0F), metal::isnan(texel));
         };
         const auto averaged = [&] {
@@ -142,7 +147,7 @@ struct Reduction {
         };
         const auto logarithmic = [&] {
             const float4 color = counted();
-            const float level = metal::log2(straight_luma(color));
+            const float level = metal::log2(luminance(color));
             const float4 taken = (extreme() ? 1.0F : metal::saturate(color.a)) * float4(level, 0.0F, 0.0F, 1.0F);
             return color.a > 0.0F && metal::isfinite(level) ? Weighed{ends(taken, taken), 1.0F} : empty();
         };
@@ -293,7 +298,7 @@ static inline auto pyramid(const Tile tile, const Row source, const uint2 base, 
         const auto row = [&](const uint2 at, const uint width, const auto) { return tile.reduction.row(at, width, cell); };
         each(Steps<upper_side * upper_side>(upper.x * upper.y), [&](const uint index) {
             tile(extent, uint2(index % upper.x, index / upper.x), first, metal::min(deepest - first, tile_levels), row);
-            leads&& round + 1U < rounds ? kept(next + index) : void();
+            (leads && round + 1U < rounds) ? kept(next + index) : void();
         });
         metal::threadgroup_barrier(metal::mem_flags::mem_device);
         return next;

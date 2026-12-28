@@ -5,7 +5,7 @@ using Darkroom.Pictures;
 using Darkroom.Queue;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
-using Rasm.Imaging.Effects;
+using Rasm.Imaging.Masks;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -121,12 +121,11 @@ public sealed class ViewTests(Fixtures fixtures) {
 
         KeyPlanCamera chosen = Assert.Single(map.Cameras, camera => camera.Entry == west.Id);
         KeyPlanCamera live = Assert.Single(map.Cameras, camera => camera.Entry == east.Id);
-        Assert.True(chosen.Position.X < live.Position.X);
-        Assert.Contains(chosen.Position, chosen.Field);
-        Assert.Contains(live.Position, live.Field);
+        Assert.True(chosen.Placed.Position.X < live.Placed.Position.X);
+        Assert.Contains(chosen.Placed.Position, chosen.Placed.Field);
+        Assert.Contains(live.Placed.Position, live.Placed.Field);
         Assert.Equal(Some(map), held);
-        Assert.True(live.HorizontalAngle.IsSome);
-        Assert.Equal(double.Atan2(frustum.high, frustum.near) - double.Atan2(frustum.low, frustum.near), live.HorizontalAngle.IfNone(0d), 1e-5);
+        Assert.Equal(double.Atan2(frustum.high, frustum.near) - double.Atan2(frustum.low, frustum.near), Assert.Single(live.Camera.HorizontalFieldOfView.ToSeq()), 1e-5);
 
         Plane frame = new(Point3d.Origin, Vector3d.YAxis, Vector3d.ZAxis);
         Point3d target = new(-10d, 0d, 0d);

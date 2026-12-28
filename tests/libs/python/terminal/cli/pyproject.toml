@@ -1,0 +1,18 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-cli-tests"
+version = "0.1.0"
+
+dependencies = [
+    "anyio",
+    "cyclopts",                # App each invocation parses
+    "expression",
+    "msgspec",
+    "platformdirs",            # Per-user folders settings default to
+    "pytest",
+    "rasm-cli",
+    "rasm-records",
+    "rasm-testing[telemetry]", # Shared telemetry isolation and quiet environment
+    "sysexits",                # Exit statuses of refused commands
+]

@@ -33,6 +33,11 @@ static_assert(sizeof(Halftone) == 32U + sizeof(Print_process) && alignof(Halfton
 
 #ifdef __METAL_VERSION__
 
+struct Laid_inks {
+    Printed_light light{1.0F, 0.0F, 0.0F};
+    Wet_ink wet{};
+};
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Table>
@@ -49,24 +54,35 @@ static inline auto halftone_applied(const float4 color, const float2 point, cons
     const float2 place = point * texel + float2(halftone.corner);
     const uint chance = seeded(process.screen);
     const uint landing = seeded(process.registration);
-    const auto struck = [&](const uint index, const float tone, const Printed_light held) {
+    const auto struck = [&](const uint index, const float tone, const Laid_inks held) {
         const device Print_plate& plate = plates[index];
         const Print_screen screen = plate.screen;
         const float spread = plate.press.spread;
         const float2 at = registered(place, plate_register(plate, branch(landing, index)), plate.stretch);
-        const float edge = exposed_edge(plate, halftone.thresholds, index, [&](const float2) { return tone; }, at, texel, branch(chance, index), Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}});
+        const float edge = exposed_edge(
+            plate,
+            halftone.thresholds,
+            index,
+            [&](const float2) { return tone; },
+            at,
+            texel,
+            branch(chance, index),
+            Screen_bend{float2(0.0F), metal::float2x2(0.0F), {}},
+            process.separation.gain_compensation);
         const float share = screened_coverage(screen, edge, edge * texel - spread, spread, texel, texel);
-        const float around = metal::mix(spread_tone(screen, area_tone(tone, plate.press.depth), spread), share, dot_contrast(screen, process.stock.scattering));
-        const float film = tone_film(tone, plate.press.depth);
-        return share > 0.0F || around > 0.0F
-                   ? ink_over(held, solved_ink(halftone.inks, index), float2(share, share * film), float2(around, around * film), unresolved_contrast(screen, process.stock.scattering, texel))
-                   : held;
+        const float around = metal::mix(spread_tone(screen, area_tone(tone, plate.press.depth), spread), share, dot_contrast(screen, process.stock.spread));
+        const float laid = tone_film(tone, plate.press.depth);
+        const float film = laid * held.wet.taken(plate);
+        const auto over = [&] {
+            return ink_over(held.light, solved_ink(halftone.inks, index), float2(share, share * film), float2(around, around * film), unresolved_contrast(screen, process.stock.spread, texel));
+        };
+        return Laid_inks{share > 0.0F || around > 0.0F ? over() : held.light, held.wet.under(plate, share * laid)};
     };
-    const auto grouped = [&](const uint group, const Printed_light held) {
+    const auto grouped = [&](const uint group, const Laid_inks held) {
         const float4 tones = separated(color.rgb, halftone.films, separation_table_side, group);
-        return fold(Steps<4U>(metal::subsat(process.count, 4U * group)), held, [&](const uint lane, const Printed_light under) { return struck(4U * group + lane, tones[lane], under); });
+        return fold(Steps<4U>(metal::subsat(process.count, 4U * group)), held, [&](const uint lane, const Laid_inks under) { return struck(4U * group + lane, tones[lane], under); });
     };
-    const Printed_light light = fold(Steps<(plate_limit_count + 3U) / 4U>(print_groups(process)), Printed_light{1.0F, 0.0F, 0.0F}, grouped);
+    const Printed_light light = fold(Steps<(plate_limit_count + 3U) / 4U>(print_groups(process)), Laid_inks{}, grouped).light;
     return float4(printed_reflectance(sheet_bands(process.stock), light).color(), color.a);
 }
 

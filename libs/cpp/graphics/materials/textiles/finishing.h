@@ -1,7 +1,6 @@
 #pragma once
 
 #include "graphics/materials/stage.h"
-#include "graphics/materials/structure/strands.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -18,17 +17,11 @@ typedef struct ROLE(wear, 0.05F) material_pilling {
     STAGE
 } material_pilling;
 
-typedef struct ROLE(finish, 0.5F) material_folds {
-    material_strands lines MEANING("Folds pressed into the cloth");
-    float wear PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the dye lost along a fold") USUAL(0.0F, 0.4F);
-    STAGE
-} material_folds;
-
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/coatings/dye.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/guides.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
@@ -52,7 +45,7 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
         const Dual<2> lump = 1.0F + raggedness * (composed<2>(peer, pill.local) - 0.5F);
         const Dual<2> inside = 1.0F - length_squared(pill.local) / squared(lump);
         const auto ball = [&] { return max(over.rise, sqrt(inside) * (1.0F + wound * height) * (2.0F * height * pill.radius)); };
-        const float cover = coverage(-inside).value;
+        const float cover = shape_coverage(-inside).value;
         return {inside.value > 0.0F ? ball() : over.rise, metal::max(over.cover, cover), cover > over.cover ? noise.value : over.tone};
     };
     const Pills pills = boolean_fold<2>(Boolean_model{.share = -metal::log(metal::max(1.0F - share, FLT_EPSILON)), .size = size, .least = least, .stray = 0.5F * raggedness},
@@ -63,13 +56,7 @@ inline auto material_pilling::operator()(const Surface_state held) const -> Surf
         [&](const Pills over, const Pills drawn, const Boolean_level sieve) -> Pills {
             return {over.rise + drawn.rise * sieve.seen + sieve.bowls(2.0F * height), metal::mix(share, drawn.cover, sieve.seen), drawn.tone * sieve.seen};
         });
-    return redyed(held, [&](const float3 own) { return own * metal::mix(1.0F, (1.0F - pale) * metal::exp(pills.tone), pills.cover); }).raised(pills.rise);
-}
-
-inline auto material_folds::operator()(const Surface_state held) const -> Surface_state {
-    const Dual<2> crease = lines.relief(straight_guide(held.stock, 0.0F));
-    const Surface_state worn = redyed(held, [&](const float3 own) { return own * (1.0F - wear * metal::saturate(crease.value / metal::max(metal::abs(lines.depth), FLT_MIN))); });
-    return worn.raised(crease);
+    return redyed(held, [&](const Band_spectrum own) { return own * metal::mix(1.0F, (1.0F - pale) * metal::exp(-pills.tone), pills.cover); }).raised(pills.rise);
 }
 
 #endif

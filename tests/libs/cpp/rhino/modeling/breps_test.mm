@@ -7,12 +7,15 @@
 #include <bit>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <ranges>
+#include <span>
 #include <vector>
 
 #include "geometry.hpp"
 #include "rhino/modeling/breps.h"
+#include "rhino_host/library_session.hpp"
 #include "testing/string_makers.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -20,6 +23,16 @@
 namespace {
 
 constexpr double tolerance = 1.0e-6;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto through(ON_2dPoint uv, const ON_3dPoint& target) -> rhino_bend_constraint {
+    return {.kind = rhino_bend_constraint_kind_point, .trim_or_side = 0, .geometry = nullptr, .uv = {.x = uv.x, .y = uv.y}, .point = std::bit_cast<rhino_point>(target)};
+}
+
+auto bend_of(std::span<const rhino_bend_constraint> constraints [[clang::lifetimebound]]) -> rhino_face_bend {
+    return {.constraints = constraints.data(), .constraint_count = constraints.size(), .tolerance = tolerance, .seconds = 0.0, .cancellation = {}, .face = 0, .reserved = 0U};
+}
 
 }
 
@@ -92,14 +105,12 @@ TEST_CASE("Bending a face through an interior point holds the entire boundary in
     const auto v = patch.Domain(1);
     auto target = patch.PointAt(u.Mid(), v.Mid());
     target.z = height;
-    const rhino_bend_constraint point{
-        .kind = rhino_bend_constraint_kind_point, .trim_or_side = 0, .geometry = nullptr, .uv = {.x = u.Mid(), .y = v.Mid()}, .point = std::bit_cast<rhino_point>(target)
-    };
-    const rhino_brep_edit edit{
-        .kind = rhino_brep_edit_kind_bend_face, .reserved = 0U, .data = {.bend = {.constraints = &point, .constraint_count = 1U, .tolerance = tolerance, .seconds = 0.0, .face = 0, .reserved = 0U}}
-    };
+    const std::array constraints{through(ON_2dPoint{u.Mid(), v.Mid()}, target)};
+    const auto bend = bend_of(constraints);
     std::unique_ptr<ON_Geometry> result;
-    REQUIRE(rhino_brep_edit_apply(brep.get(), &edit, std::out_ptr(result), nullptr) == rhino_status_done);
+    std::int32_t refused{};
+    REQUIRE(rhino_brep_face_bend(brep.get(), &bend, std::out_ptr(result), &refused) == rhino_status_done);
+    CHECK(refused == -1);
     const auto* bent = ON_Surface::Cast(result.get());
     REQUIRE(bent != nullptr);
     CAPTURE(height);
@@ -113,4 +124,33 @@ TEST_CASE("Bending a face through an interior point holds the entire boundary in
             CHECK_THAT(bent->PointAt(uv.x, uv.y).DistanceTo(patch.PointAt(uv.x, uv.y)), Catch::Matchers::WithinAbs(0.0, 1.0e-3));
         });
     });
+}
+
+TEST_CASE("A refused brep edit names the row that caused it", "[modeling][brep]") {
+    ON_PlaneSurface patch{ON_Plane::World_xy};
+    REQUIRE(patch.SetExtents(0, ON_Interval{0.0, 4.0}, true));
+    REQUIRE(patch.SetExtents(1, ON_Interval{0.0, 10.0}, true));
+    const std::unique_ptr<ON_Brep> brep{patch.BrepForm()};
+    REQUIRE(brep != nullptr);
+    SECTION("A bend names the point outside the face") {
+        const std::array constraints{through(ON_2dPoint{1.0, 1.0}, ON_3dPoint{1.0, 1.0, 0.5}), through(ON_2dPoint{-1.0, 1.0}, ON_3dPoint{-1.0, 1.0, 0.5})};
+        const auto bend = bend_of(constraints);
+        std::int32_t refused{};
+        test::expect_geometry_refusal(rhino_status_out_of_range, [&](void*& output) { return rhino_brep_face_bend(brep.get(), &bend, &output, &refused); });
+        CHECK(refused == 1);
+    }
+    SECTION("An edge chain names the missing trim, and then the sample past its end") {
+        const auto link = [](std::int32_t trim) static { return rhino_edge_link{.trim = trim, .reversed = false, .reserved = {}}; };
+        const auto [trims, positions, link_refused, sample_refused] = GENERATE_COPY(table<std::array<std::int32_t, 2>, std::array<double, 2>, std::int32_t, std::int32_t>(
+            {{std::array{0, brep->m_T.Count()}, std::array{0.0, 1.0}, 1, -1}, {std::array{0, 1}, std::array{0.0, 1.5}, -1, 1}}));
+        const std::array chain{link(trims[0]), link(trims[1])};
+        unsigned deliveries{};
+        rhino_edge_chain_refusal refusal{};
+        const auto status =
+            rhino_edge_chain_evaluate(brep.get(), chain.data(), chain.size(), rhino_tangent_direction_automatic, positions.data(), positions.size(), test::counting_rows(deliveries), &refusal);
+        CHECK(status == rhino_status_out_of_range);
+        CHECK(deliveries == 0U);
+        CHECK(refusal.link == link_refused);
+        CHECK(refusal.sample == sample_refused);
+    }
 }

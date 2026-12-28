@@ -9,6 +9,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/light/optics.h"
+#include "graphics/shading/numerics/special_functions.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -50,7 +51,7 @@ typedef struct ROLE(wear, 0.2F) material_bloom {
 
 // --- [STRESS]
 
-inline auto material_stress_whitening::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_stress_whitening::operator()(const Surface_state held) const -> Surface_state {
     const auto pressed = [&] {
         const Dual<2> bent = marks.landed(held.site).rise;
         const auto curvature = metric_relief(held.site, bent).curvature;
@@ -65,24 +66,24 @@ inline auto material_stress_whitening::operator()(const Surface_state held) cons
 
 // --- [DAYLIGHT]
 
-inline auto material_photoaging::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_photoaging::operator()(const Surface_state held) const -> Surface_state {
     const auto aged = [&] {
         constexpr float absorption_tail = 0.05F;
-        const float years = exposure * metal::mix(1.0F, held.surroundings.visibility.value * held.local_visibility, sheltering);
+        const float years = metal::min(exposure, held.age) * metal::mix(1.0F, held.surroundings.visibility.value * held.local_visibility, sheltering);
         const float open = metal::max(years - holding, 0.0F);
         const float3 absorbed = yellowing * years * metal::exp((rgb_wavelengths.z - rgb_wavelengths) / absorption_tail);
         const float loosened = chalking * open * (1.0F - held.wear);
         const float parted = metal::saturate(safe_div(open, holding, float(open > 0.0F)));
-        const Strand_contact cracks = crazes.drawn<material_strand_tooled, Strand_contact>(straight_guide(held.site, direction));
-        const auto chalked = refaced(turbid(held.surface, absorbed, loosened + glinting * parted * cracks.coverage()), 1.0F, 1.0F - metal::exp(-loosened));
-        return held.with<&Surface_state::surface>(roughened(chalked, cracks.spread * (parted * parted), held.site)).raised(cracks.height * parted);
+        const Strand_contact cracks = crazes.contact(straight_guide(held.site, direction, held.period));
+        const auto chalked = refaced(turbid(held.surface, absorbed, loosened + glinting * parted * cracks.coverage()), 1.0F, -expm1(-loosened));
+        return held.with<&Surface_state::surface>(chalked).raised(cracks.height * parted);
     };
     return exposure > 0.0F ? aged() : held;
 }
 
 // --- [BLOOM]
 
-inline auto material_bloom::operator()(const Surface_state held) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_bloom::operator()(const Surface_state held) const -> Surface_state {
     const auto risen = [&] {
         const float share = metal::saturate(cover * uneven(held.site, patch, contrast, seed).value) * (1.0F - held.wear);
         const metal_surface_properties host = held.surface;

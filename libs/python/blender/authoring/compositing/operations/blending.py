@@ -4,32 +4,29 @@ import functools
 from typing import Annotated, Final
 
 import bpy
-from expression import Some
 import msgspec
 import psdtags
 import PyOpenColorIO
 
-from rasm.compositing.color.transforms import straight, with_alpha
-from rasm.compositing.effects.entries import COLOR_INPUT
+from rasm.compositing.color.transforms import straight
 from rasm.compositing.operations.masks import input_socket, mask_coverage, masked
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.nodes.expressions.choices import menu, switched
-from rasm.nodes.expressions.placement import group_input, place_group
-from rasm.nodes.expressions.terms import Expr, mixed, Term
-from rasm.nodes.graphs.groups import build_group
-from rasm.nodes.graphs.topology import NodeGroup
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.expressions.conditions import menu_switch, switch
+from rasm.nodes.expressions.values import Expr, Input, mix, set_alpha
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItems
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.panels import Interface, InterfacePanel
+from rasm.nodes.interfaces.sockets import Socket
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier
+from rasm.render.compositor_effects import COLOR_INPUT
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 BLEND: Final[Identifier] = "blend"
 MASKS_KEY: Final[Identifier] = "masks"
-FORMULAS: Final = Descriptor.of(bpy.types.ShaderNodeMix, ("blend_type",), bpy.types.EnumProperty).prop
+FORMULAS: Final = Descriptor.of(bpy.types.ShaderNodeMix, "blend_type", bpy.types.EnumProperty).prop
 MODE: Final = Socket(
     key="mode", name="Blend", kind=bpy.types.NodeSocketMenu, description="Mix node formula mixing result with base", default_value=FORMULAS.enum_items["MIX"].name, items=MenuItems.of(FORMULAS).items
 )
@@ -77,9 +74,9 @@ def photoshop(name: str) -> psdtags.PsdBlendMode:
             return psdtags.PsdBlendMode[identifier]
 
 
-def mixed_back(key: Identifier, base: Term, result: Term, mode: Term, mask_weight: Term) -> Outcome[Expr]:
+def mixed_back(key: Identifier, base: Input, result: Input, mode: Input, mask_weight: Input) -> Outcome[Expr]:
     """Places the shared mix-back group under the stored key `<key>_mixback`."""
-    return mixback().map(lambda group: place_group(group, {MIX_BASE.key: base, MIX_RESULT.key: result, MODE.key: mode, MIX_WEIGHT.key: mask_weight}, COLOR_INPUT.key).keyed(f"{key}_mixback"))
+    return mixback().map(lambda group: group.node({MIX_BASE.key: base, MIX_RESULT.key: result, MODE.key: mode, MIX_WEIGHT.key: mask_weight}, COLOR_INPUT.key).keyed(f"{key}_mixback"))
 
 
 @functools.cache
@@ -87,17 +84,17 @@ def mixback() -> Outcome[NodeGroup]:
     """Returns the shared HDR blend group mixing straight colors per formula over base by coverage."""
     base, result = input_socket(MIX_BASE), input_socket(MIX_RESULT)
     background, foreground = straight(base), straight(result)
-    pure = menu(
+    pure = menu_switch(
         input_socket(MODE),
-        {item: mixed(1.0, background, foreground, blend=formula.identifier, socket_type=bpy.types.NodeSocketColor) for formula, item in zip(FORMULAS.enum_items, MODE.items, strict=True)},
+        {item: mix(1.0, background, foreground, blend=formula.identifier, socket_type=bpy.types.NodeSocketColor) for formula, item in zip(FORMULAS.enum_items, MODE.items, strict=True)},
     )
-    covered = with_alpha(with_alpha(mixed(base["Alpha"], foreground, pure), 1.0), result["Alpha"], masked=True)
-    mixed_result = switched(pure.at(FORMULAS.enum_items["MIX"].name), covered, result)
+    covered = set_alpha(set_alpha(mix(base["Alpha"], foreground, pure), 1.0), result["Alpha"], mask=True)
+    mixed_result = switch(pure.at(FORMULAS.enum_items["MIX"].name), covered, result)
     interface = Interface(inputs=(MIX_BASE, MIX_RESULT, MODE, MIX_WEIGHT), outputs=(COLOR_INPUT,))
-    return build_group("mixback", interface, {COLOR_INPUT.key: mixed(input_socket(MIX_WEIGHT), base, mixed_result)}, bpy.types.CompositorNodeTree, name=Some("Mix Back"))
+    return NodeGroup.of("mixback", interface, {COLOR_INPUT.key: mix(input_socket(MIX_WEIGHT), base, mixed_result)}, bpy.types.CompositorNodeTree, name="Mix Back")
 
 
-def blended(blend: Blend, base: Term, result: Expr, frame: tuple[Expr, Term, Term], config: PyOpenColorIO.Config) -> Outcome[Expr]:
+def blended(blend: Blend, base: Input, result: Expr, frame: tuple[Expr, Input, Input], config: PyOpenColorIO.Config) -> Outcome[Expr]:
     """Mixes a result back over its base through the blend panel's mode and opacity, weighted by its masks."""
     weight = group_input(item_key(BLEND, OPACITY.key))
     return (

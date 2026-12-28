@@ -1,15 +1,17 @@
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rasm.Skia;
 
 namespace Darkroom.Grading;
 
@@ -21,14 +23,14 @@ internal static class GradeTrack {
     private static readonly StyleSheet s_proofTrack = TrackStyle(proof: true);
     private static readonly StyleSheet s_numericTrack = TrackStyle(proof: false);
 
-    internal static Bar<T> Of<T>(Bound<T> bound, bool proof = false, Option<View> label = default) where T : notnull {
+    internal static Slider<T> Of<T>(Bound<T> bound, bool proof = false, Option<View> label = default) where T : notnull {
         float height = proof ? 26f : 15f;
         float inset = proof ? 0f : 4f / height;
         AxisRange band = AxisRange.Validated(inset, 1f - inset).ThrowIfFail();
         View caption = bound.Refused.Match(
             Some: static error => new View.Text(error.Message) { Style = new(StyleRole.Caption) { States = [StyleState.Refused] }, MaxLines = 1 },
             None: () => label.IfNone(() => new View.Text(bound.Name) { Role = TypeRole.Label, MaxLines = 1 }));
-        return new Bar<T>(bound) {
+        return new Slider<T>(bound) {
             Key = bound.Key,
             Spoken = Accessible.Derived with { LabelledBy = caption.Key || Some(bound.Key.Caption()) },
             Neutral = bound.Default.Bind(static value => Domain.Number(value)),
@@ -64,12 +66,10 @@ internal static class GradeTrack {
 
     private static ViewStyle TrackLine(ColorValue ink) => ViewStyle.Unpainted with {
         Strokes = Seq(new Stroke(ink)),
-        Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f))],
+        Lengths = [(LengthProperty.Stroke, new StyleLength { Stems = 1f })],
     };
 
     internal static Field<Workspace, T> WithSamples<T>(Property<Workspace, T> property, bool pictured = true) where T : notnull
-        => new(property) {
-            Steps = Conversions.Present<(int, Func<Workspace, Option<ItemPicture>>)>(pictured, (ProofSteps, static stepped =>
-                EffectRows.Patch(stepped, stepped.Stack, EffectScale.Broad, stepped.View.Spot))),
-        };
+        => new Field<Workspace, T>(property).Sampled(Conversions.Present<(int, Func<Workspace, Option<ItemPicture>>)>(pictured, (ProofSteps, static stepped =>
+            EffectRows.Patch(stepped, stepped.Stack, EffectScale.Broad, stepped.View.Spot))));
 }

@@ -1,7 +1,9 @@
-"""Pictures of one thing with their origin, the conditions of each view and what a camera or a scanner says of them."""
+"""Pictures of one thing with their origin, the conditions of each and what a camera, a scanner or a ruler in the picture says of its width."""
 
+from collections import Counter
 from collections.abc import Mapping
 from enum import auto, StrEnum
+from functools import cache, reduce
 import math
 from pathlib import Path
 from typing import Annotated, Final
@@ -12,18 +14,20 @@ import OpenImageIO
 
 from rasm.mahak.rubric.attributes import Attribute
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.views.frames import Card, Frame
-from rasm.mahak.views.lights import Light, Rig
-from rasm.mahak.views.shots import Channel, Form, View
+from rasm.mahak.views.frames import Card, Conditions, Frame, Scale
+from rasm.rasters.files.clips import Clip
 from rasm.rasters.files.formats import Format
-from rasm.rasters.files.images import opened
+from rasm.rasters.files.images import display_size, opened
+from rasm.rasters.files.photos import develop, SUFFIXES
 from rasm.records.faults import Outcome
 from rasm.records.fields import Finite, Name, NonNegative, Positive
+from rasm.records.hashes import file_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-CLIPS: Final = frozenset({".avi", ".m2ts", ".m4v", ".mkv", ".mov", ".mp4", ".mpeg", ".mpg", ".mts", ".mxf", ".ogv", ".webm", ".wmv"})
-STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.suffixes) - CLIPS
+INCH: Final = 0.0254
+SCREEN: Final = 96.0 / INCH
+STILLS: Final = frozenset(suffix for row in Format.readable() for suffix in row.suffixes) - Clip.suffixes
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -48,25 +52,16 @@ class Route(StrEnum):
         return self in {Route.PHOTOGRAPH, Route.SCAN}
 
 
-class Scale(StrEnum):
-    """How the physical width of a source is known."""
-
-    STATED = auto()
-    ESTIMATED = auto()
-    ASSUMED = auto()
-
-
 class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
     """The origin of a source, with what identifies its producer, its specimen and its renderer."""
 
-    route: Route
+    route: Route = Route.PICTURE
     producer: str = ""
     revision: str = ""
     specimen: str = ""
     input: str = ""
     renderer: str = ""
     output_transform: str = ""
-    scale: Scale = Scale.STATED
     settings: Mapping[str, str] = {}
 
     @property
@@ -87,36 +82,54 @@ class Provenance(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, 
         """Whether the ledger can identify the source and its renderer."""
         return not self.lacking
 
+    def filled(self, *found: "Provenance") -> "Provenance":
+        """Fills what it leaves out from what the files themselves say, as far as every one of them says it."""
+
+        def told(texts: tuple[str, ...], /) -> str:
+            return ", ".join(dict.fromkeys(texts)) if all(texts) else ""
+
+        routes, first = {origin.route for origin in found}, next(iter(found), Provenance())
+        return msgspec.structs.replace(
+            self,
+            route=first.route if self.route is Route.PICTURE and len(routes) == 1 else self.route,
+            producer=self.producer or told(tuple(origin.producer for origin in found)),
+            output_transform=self.output_transform or told(tuple(origin.output_transform for origin in found)),
+            settings={**{name: text for name, text in first.settings.items() if all(origin.settings.get(name) == text for origin in found)}, **self.settings},
+        )
+
 
 # --- [CAPTURES]
 
 
-class Capture(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
+class Ruler(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
+    """A known length in a picture: both its ends in pixels from the top left, and the meters between them. A coin lends the ends of its diameter, a scale bar those of its line."""
+
+    ends: tuple[tuple[Finite, Finite], tuple[Finite, Finite]]
+    meters: Positive
+
+    def __post_init__(self) -> None:
+        """Refuses a length without two ends."""
+        if self.ends[0] == self.ends[1]:
+            raise ValueError("both ends of a ruler lie on one pixel")
+
+    def width(self, columns: int, /) -> float:
+        """Meters that columns of its picture span."""
+        return columns * self.meters / math.dist(*self.ends)
+
+
+class Capture(Conditions, frozen=True, kw_only=True, forbid_unknown_fields=True):
     """A still, a clip or one numbered frame, and the conditions it was taken in.
 
-    `width` is the meters its columns span, `distance` those from the camera to the thing and `thickness` those light
-    crosses in it. `elevation` is the camera's height above the surface in degrees. `rig` states lamps that stand apart
-    from those of `light`, `card` a patch of known reflectance, and `specimen` the thing where the views show several.
+    `place` counts the places of one thing. Pictures of one view in one light that state none are counted in their
+    order. `ruler` is a known length in the picture, which decides its width, and `card` a patch of known reflectance.
+    `closes` is the meters a clip that comes nearer spans at its end.
     """
 
     file: Name
-    specimen: str = ""
-    view: View | None = None
-    light: Light | None = None
-    rig: Rig | None = None
-    channel: Channel | None = None
-    setting: Annotated[str, msgspec.Meta(max_length=32, pattern=r"^[\w-]*$")] = ""
-    place: int = 0
-    index: int | None = None
-    time: NonNegative | None = None
-    rate: Positive | None = None
-    form: Form | None = None
-    width: Positive | None = None
-    elevation: Annotated[float, msgspec.Meta(ge=-90, le=90)] | None = None
-    distance: Positive | None = None
-    thickness: Positive | None = None
-    origin: tuple[Finite, Finite] | None = None
+    place: int | None = None
+    ruler: Ruler | None = None
     card: Card | None = None
+    closes: Positive | None = None
 
 
 class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
@@ -133,16 +146,48 @@ class Anchor(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forb
     attributes: Annotated[frozenset[Attribute], msgspec.Meta(min_length=1)]
 
 
-class Captures(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True):
-    """The manifest a producer writes: one thing, its origin, every view of it and the manifest it stands beside, `medium` None where nobody stated one."""
+class Captures(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, forbid_unknown_fields=True):
+    """The manifest of one thing: its origin, every view of it and what it stands beside.
 
-    name: Name
+    Whatever it leaves out comes from the pictures themselves. A capture can name them by a pattern, `*.jpg`, for all
+    that no other capture names, and a manifest without captures takes every picture beside it.
+    """
+
+    name: str = ""
     medium: Medium | None = None
-    provenance: Provenance
-    captures: Annotated[tuple[Capture, ...], msgspec.Meta(min_length=1)]
+    provenance: Provenance = Provenance()
+    captures: tuple[Capture, ...] = ()
     families: frozenset[str] = frozenset()
-    reference: Name | None = None
+    reference: str = ""
     anchor: Anchor | None = None
+
+    @property
+    def extent(self) -> str:
+        """The meters its pictures span and what each width rests on, unless somebody states it."""
+
+        def known(capture: Capture, /) -> str:
+            match capture:
+                case Capture(width=None):
+                    return "of unknown width"
+                case Capture(ruler=Ruler()):
+                    return "measured by a known length"
+                case Capture(scale=Scale.ESTIMATED, distance=float()):
+                    return "estimated from the focus distance"
+                case Capture(scale=scale):
+                    return "" if scale is Scale.STATED else scale
+
+        widths = sorted(capture.width for capture in self.captures if capture.width is not None)
+        spans = dict.fromkeys(f"{width:.3g}" for width in (*widths[:1], *widths[-1:]))
+        grounds = Counter(filter(None, map(known, self.captures)))
+        return ", ".join((*(f"{' to '.join(spans)} m across" for _ in widths[:1]), *(ground if count == len(self.captures) else f"{count} {ground}" for ground, count in grounds.items())))
+
+
+class Reading(msgspec.Struct, frozen=True, kw_only=True):
+    """What a file says of itself: a capture with the width it settles, the origin of its picture and the stops a camera set it apart by in a row of exposures."""
+
+    capture: Capture
+    origin: Provenance = Provenance()
+    bracket: float | None = None
 
 
 class Evidence(msgspec.Struct, frozen=True, kw_only=True):
@@ -160,50 +205,103 @@ class Evidence(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def described(file: Path, /) -> Outcome[tuple[Capture, Provenance]]:
-    """Reads what a picture's own metadata settles: the instrument, its lens and exposure, and the width it spans.
+@cache
+def clip_of(path: Path, /) -> Outcome[Clip]:
+    """Reads the size, times, hashes and camera of a clip once a run."""
+    return Clip.read(path)
 
-    A camera names an exposure, and its focus distance and lens give an estimate of the width. A scanner names a
-    resolution and no exposure, which gives the width itself. Any other file is a picture of unknown origin.
+
+def described(capture: Capture, cache: Path, /, *, width: float | Ruler | None = None) -> Outcome[Reading]:
+    """Completes a capture by what its file says: the instrument, its lens and exposure, and the width it spans.
+
+    A width comes from the first of these that has one: a ruler of the capture, the capture itself, the `width` its
+    caller gives, the resolution of a scanner, and the lens and focus distance of a camera, which only estimate it.
+    A camera names an exposure. A scanner names itself and a resolution finer than a screen's, which programs write
+    into any file. Camera raw and HEIC are developed into `cache` once, and the capture names the file they became.
 
     Returns:
-        The capture and its origin, or the fault of a file that holds no picture.
+        The reading, or the fault of a file that holds no picture.
     """
+    file = Path(capture.file)
 
-    def read(image: OpenImageIO.ImageInput, /) -> Outcome[tuple[Capture, Provenance]]:
-        spec = image.spec()
-        text, number = spec.get_string_attribute, spec.get_float_attribute
-        upright = spec.get_int_attribute("Orientation", 1) < 5
-        columns, rows = (spec.width, spec.height) if upright else (spec.height, spec.width)
-        make, model = text("Make").strip(), text("Model").strip()
-        instrument = model if model.casefold().startswith(make.casefold()) else f"{make} {model}".strip()
+    def settled(columns: int, scanned: float | None = None, estimated: float | None = None, /) -> Capture:
+        given, lent = (None, width if capture.width is None else None) if isinstance(width, Ruler) else (width, None)
+        ruler = capture.ruler or lent
+        ruled = None if ruler is None else ruler.width(columns)
+        known = ((ruled, Scale.STATED), (capture.width, capture.scale), (given, Scale.STATED), (scanned, Scale.STATED), (estimated, Scale.ESTIMATED))
+        span, scale = next(((meters, scale) for meters, scale in known if meters is not None), (None, Scale.STATED))
+        return msgspec.structs.replace(capture, width=span, scale=scale, ruler=ruler)
+
+    def moving(clip: Clip, /) -> Reading:
+        camera = _instrument(clip.make or "", clip.model or "")
+        return Reading(capture=settled(clip.size[0]), origin=Provenance(route=Route.PHOTOGRAPH if camera else Route.PICTURE, producer=camera))
+
+    def still(size: tuple[int, int], spec: OpenImageIO.ImageSpec, /) -> Reading:
+        text, number, columns = spec.get_string_attribute, spec.get_float_attribute, size[0]
+        instrument = _instrument(text("Make"), text("Model"))
         seconds, focal, equivalent, focus = (number(name) for name in ("ExposureTime", "Exif:FocalLength", "Exif:FocalLengthIn35mmFilm", "Exif:SubjectDistance"))
+        density = number("XResolution" if spec.get_int_attribute("Orientation", 1) < 5 else "YResolution") * {"in": 1.0 / INCH, "inch": 1.0 / INCH, "cm": 100.0}.get(text("ResolutionUnit"), 0.0)
+        scanned = columns / density if density > SCREEN and not seconds else None
         distance = focus if focal / 1000.0 < focus < 1000.0 else None
-        resolution = number("XResolution" if upright else "YResolution") * (100.0 if text("ResolutionUnit") == "cm" else 1.0 / 0.0254)
+        framed = None if distance is None or not equivalent else math.hypot(36.0, 24.0) * (distance - focal / 1000.0) / equivalent * columns / math.hypot(*size)
+        route = Route.PHOTOGRAPH if instrument and seconds else Route.SCAN if instrument and scanned is not None else Route.PICTURE
+        held = settled(columns, scanned if route is Route.SCAN else None, framed if route is Route.PHOTOGRAPH else None)
         readings = {
             "lens": text("Exif:LensModel"),
-            "focal length": f"{focal:g} mm" if focal > 0.0 else "",
-            "shutter": f"{seconds:g} s" if seconds > 0.0 else "",
-            "aperture": f"f/{number('FNumber'):g}" if number("FNumber") > 0.0 else "",
-            "sensitivity": f"ISO {number('Exif:PhotographicSensitivity'):g}" if number("Exif:PhotographicSensitivity") > 0.0 else "",
+            "focal length": f"{focal:g} mm" if focal else "",
+            "shutter": f"{seconds:g} s" if seconds else "",
+            "aperture": f"f/{number('FNumber'):g}" if number("FNumber") else "",
+            "sensitivity": f"ISO {number('Exif:PhotographicSensitivity'):g}" if number("Exif:PhotographicSensitivity") else "",
             "taken": text("Exif:DateTimeOriginal"),
+            "resolution": f"{density * INCH:.0f} dpi spans {scanned:.3g} m" if scanned is not None else "",
         }
-        stated = Provenance(
-            route=Route.PICTURE,
-            producer=instrument,
-            input=file.name,
+        origin = Provenance(
+            route=route,
+            producer=instrument or text("Software").strip(),
             output_transform="sRGB" if number("Exif:ColorSpace") == 1.0 else text("ICCProfile:profile_description"),
             settings={name: reading for name, reading in readings.items() if reading},
         )
-        match instrument, seconds > 0.0:
-            case "", _:
-                return Ok((Capture(file=str(file)), msgspec.structs.replace(stated, settings={})))
-            case _, True:
-                width = math.hypot(36.0, 24.0) * (distance - focal / 1000.0) / equivalent * columns / math.hypot(columns, rows) if distance is not None and equivalent > 0.0 else None
-                origin = msgspec.structs.replace(stated, route=Route.PHOTOGRAPH, scale=Scale.STATED if width is None else Scale.ESTIMATED)
-                return Ok((Capture(file=str(file), distance=distance, width=width), origin))
-            case _:
-                width = columns / resolution if resolution > 0.0 else None
-                return Ok((Capture(file=str(file), width=width), stated if width is None else msgspec.structs.replace(stated, route=Route.SCAN)))
+        return Reading(
+            capture=held if held.distance is not None else msgspec.structs.replace(held, distance=distance),
+            origin=origin,
+            bracket=number("Exif:ExposureBiasValue") if spec.get_int_attribute("Exif:ExposureMode") == 2 else None,
+        )
 
-    return opened(file, read)
+    def developed(digest: bytes, /) -> Outcome[Reading]:
+        target = cache / "photos" / digest.hex() / f"{file.name}.tif"
+        ready = Ok(target) if target.is_file() else develop(file, target)
+        return ready.bind(lambda held: described(msgspec.structs.replace(capture, file=str(held)), cache, width=width)).map(
+            lambda reading: msgspec.structs.replace(reading, origin=msgspec.structs.replace(reading.origin, settings={**reading.origin.settings, "developed from": file.suffix.lower()}))
+        )
+
+    match file.suffix.lower():
+        case suffix if suffix in Clip.suffixes:
+            return clip_of(file).map(moving)
+        case suffix if suffix in SUFFIXES:
+            return file_hash(file).bind(developed)
+        case _:
+            return display_size(file).bind(lambda size: opened(file, lambda image: Ok(still(size, image.spec()))))
+
+
+def _instrument(make: str, model: str, /) -> str:
+    return model.strip() if model.strip().casefold().startswith(make.strip().casefold()) else f"{make} {model}".strip()
+
+
+def metered(readings: tuple[Reading, ...], /) -> tuple[tuple[Reading, ...], ...]:
+    """Gathers the exposures a camera took of one thing in a row, the metered one first. Every other picture stands alone."""
+
+    def alike(first: Capture, second: Capture, /) -> bool:
+        return msgspec.structs.replace(first, file="") == msgspec.structs.replace(second, file="")
+
+    def joined(rows: tuple[tuple[Reading, ...], ...], reading: Reading, /) -> tuple[tuple[Reading, ...], ...]:
+        match rows:
+            case (*earlier, row) if None not in {reading.bracket, *(held.bracket for held in row)} and all(held.bracket != reading.bracket and alike(held.capture, reading.capture) for held in row):
+                return (*earlier, (*row, reading))
+            case _:
+                return (*rows, (reading,))
+
+    def ordered(row: tuple[Reading, ...], /) -> tuple[Reading, ...]:
+        middle = sorted(row, key=lambda reading: reading.bracket or 0.0)[len(row) // 2]
+        return middle, *(reading for reading in row if reading is not middle)
+
+    return tuple(map(ordered, reduce(joined, readings, ())))

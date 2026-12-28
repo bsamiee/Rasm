@@ -1,6 +1,7 @@
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Typography;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Skia.Text;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Skia.Input;
@@ -26,6 +27,9 @@ public sealed record TextSession(Key Pane, Key Field, TextSelection Selection, T
 
     public InputEvent.TextInput Stamp(InputEvent.TextInput input) => input with { Field = Field, Revision = Revision };
 
+    internal bool Retyped(Option<TextSession> before)
+        => (before.Filter(held => held.Field == Field).Map(static held => held.Selection.Text) || Editor.Map(static state => state.BaselineText)) != Some(Selection.Text);
+
     public bool Matches(Option<Key> field, Option<int> revision) => field.ForAll(target => target == Field) && revision.ForAll(expected => expected == Revision);
 }
 
@@ -35,8 +39,8 @@ internal closed record TextEditCommand {
     internal sealed record Selection(InputEvent.SelectText Input) : TextEditCommand {
         internal bool Matches(int revision) => Input.Revision.ForAll(expected => expected == revision);
 
-        internal TextSelection Within(TextSelection text, Option<Typeset> typeset = default)
-            => text.WithGraphemeRange(Input.Start, Input.End, Input.Affinity, typeset);
+        internal TextSelection Within(TextSelection text, Option<TextLayout> layout = default)
+            => text.WithGraphemeRange(Input.Start, Input.End, Input.Affinity, layout);
     }
 
     internal sealed record Delete(bool Forward, bool ByWord, bool ToLineEnd) : TextEditCommand;

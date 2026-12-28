@@ -14,7 +14,7 @@ internal import Testing
         let source = try GPU.current.device.texture(.rgba8, 9, 7) { _, _ in SIMD4<UInt8>(0, 255, 0, 255) }
         let chain = ImageEffectChain {
             ColorGradeEffect.Blend(color: .black, opacity: 1)
-            GlassEffect.Clear(cornerRadii: .zero, tint: .white, tintOpacity: 1, rimOpacity: 0, frost: 0, specularStrength: 0)
+            LayerBody(styles: [.fill(.white)])
             BlurEffect.Backdrop(radius: 0, saturation: 1, brightness: 0.5)
         }
         let drawn = try await chain.drawn(over: source, as: .rgba8, context: EffectContext(reduceTransparency: reduceTransparency), budget: budget)

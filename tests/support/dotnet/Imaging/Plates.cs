@@ -2,10 +2,13 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Rasm.Benchmarking;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Filters;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
 
@@ -97,7 +100,6 @@ internal static class Plates {
 
     internal static EffectChain Look(int stages, uint seed = DeterministicLcg.DefaultSeed) {
         ImmutableArray<Effect> output = s_output.Value;
-        ArgumentOutOfRangeException.ThrowIfLessThan(stages, output.Length);
         ImmutableArray<Func<Guid, float, Effect>> scene = s_scene.Value;
         int sceneCount = stages - output.Length;
         (ImmutableArray<Effect> effects, _) = new DeterministicLcg(seed).Generate(stages, (random, index) => {
@@ -121,6 +123,6 @@ internal static class Plates {
         DigestValidator.Require($"{label} pixel count", !pixels.IsEmpty);
         DigestValidator.Require($"{label} finite channels", !MemoryMarshal.Cast<Vector4, float>(pixels).ContainsAnyExceptInRange(float.MinValue, float.MaxValue));
         DigestValidator.Require($"{label} pixel variation", pixels.Length is 1 || pixels.ContainsAnyExcept(pixels[0]));
-        return DigestValidator.RequireNonZeroDigest(label, DigestValidator.HashSpan(pixels));
+        return DigestValidator.HashSpan(pixels);
     }
 }

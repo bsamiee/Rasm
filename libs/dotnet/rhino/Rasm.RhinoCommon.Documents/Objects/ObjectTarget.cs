@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -86,6 +87,10 @@ public closed record ObjectTarget {
 
     public sealed record Definition(Guid Id) : ObjectTarget;
 
+    public sealed record InstancesOf(Guid Definition) : ObjectTarget;
+
+    public sealed record At(params Seq<Seq<Guid>> Paths) : ObjectTarget;
+
     public sealed record InGroup(ComponentRef<Group> Address) : ObjectTarget;
 
     public sealed record LayerTree(ComponentRef<Layer> Root, bool IncludeRoot = true) : ObjectTarget;
@@ -130,6 +135,9 @@ public closed record ObjectTarget {
                 .Bind(ids => IO.lift(() => Located(ids, doc.Objects.FindId))),
             Definition definition => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(definition.Id, ignoreDeletedInstanceDefinitions: true), subject: definition.Id)
                 .Map(static found => Conversions.Rows(found.GetObjects()))),
+            InstancesOf placed => Definitions.Local(doc, placed.Definition).Bind(_ => All.Every(ObjectType.InstanceReference).In(doc))
+                .Map(found => found.Filter(item => item is InstanceObject { InstanceDefinition: { } definition } && definition.Id == placed.Definition).Strict()).Bracket(),
+            At => Placed(doc).Map(static found => Unique(found.Map(static placed => placed.Object))),
             InGroup group => Groups.Find(doc, group.Address).Map(found => Conversions.Rows(doc.Groups.GroupMembers(found.Index))),
             LayerTree tree => Layers.Table.Find(doc, tree.Root).Bind(root => {
                 Seq<int> indices = (tree.IncludeRoot ? Seq(root.Index) : Seq<int>())
@@ -165,6 +173,35 @@ public closed record ObjectTarget {
             Where where => where.Source.In(doc).Map(rows => rows.Filter(where.Predicate).Strict()),
         }).OnMainThread;
 
+    public IO<Seq<PlacedObject>> Placed(RhinoDoc doc)
+        => (this switch {
+            At at => at.Paths.Map(static path => path.Head).Somes().Distinct().MapM(id => Calls.Of(() => doc.Objects.FindId(id)))
+                .Bind(owners => {
+                    FrozenSet<Seq<Guid>> named = at.Paths.ToFrozenSet();
+                    FrozenSet<Seq<Guid>> around = at.Paths.Bind(static path => toSeq(Range(1, path.Count - 1)).Map(count => path.Take(count).Strict())).ToFrozenSet();
+                    return Instances.Placed(owners, piece =>
+                        (named.Contains(piece.Path) ? BlockEntry.Keep : BlockEntry.Skip) | (around.Contains(piece.Path) ? BlockEntry.Open : BlockEntry.Skip));
+                })
+                .Bind(found => IO.lift(() => Calls.Each(at.Paths, (path, index) => Conversions.Required(found.Find(piece => piece.Path == path), index, path)))),
+            Union union => union.Targets.MapM(target => target.Placed(doc)).Map(static sets => toSeq(sets.Flatten().DistinctBy(static piece => piece.Path)).Strict()),
+            Intersect intersect => intersect.Targets.MapM(target => target.Placed(doc)).Map(static sets => sets.Tail.Fold(sets.Head.IfNone([]), static (shared, next) => {
+                FrozenSet<Seq<Guid>> paths = next.Map(static piece => piece.Path).ToFrozenSet();
+                return shared.Filter(piece => paths.Contains(piece.Path)).Strict();
+            })),
+            Except except => from included in except.Included.Placed(doc)
+                             from excluded in except.Excluded.Placed(doc)
+                             let denied = excluded.Map(static piece => piece.Path).ToFrozenSet()
+                             select included.Filter(piece => !denied.Contains(piece.Path)).Strict(),
+            Where where => where.Source.Placed(doc).Map(found => found.Filter(piece => where.Predicate(piece.Object)).Strict()),
+            _ => from found in In(doc)
+                 let members = found.Filter(static item => item.IsInstanceDefinitionGeometry).Map(static item => item.Id).ToFrozenSet()
+                 from blocks in members.Count is 0 ? IO.pure(Seq<RhinoObject>()) : All.InSpace(ActiveSpace.None, ObjectType.InstanceReference).In(doc)
+                 from standing in Instances.Placed(found.Filter(static item => !item.IsInstanceDefinitionGeometry), static _ => BlockEntry.Keep)
+                 from inside in Instances.Placed(blocks, piece =>
+                     (members.Contains(piece.Object.Id) ? BlockEntry.Keep : BlockEntry.Skip) | (piece.Object is InstanceObject ? BlockEntry.Open : BlockEntry.Skip))
+                 select (standing + inside).Strict(),
+        }).OnMainThread;
+
     private static Seq<RhinoObject> Unique(IEnumerable<RhinoObject> rows)
         => toSeq(rows.DistinctBy(static found => found.RuntimeSerialNumber)).Strict();
 
@@ -197,7 +234,7 @@ public closed record ObjectTarget {
 
     public IO<Seq<Guid>> IdList(RhinoDoc doc)
         => (this is InMarkup markup ? Markups.ObjectIds(doc, markup.Address)
-            : Project(doc, static rows => toSeq(rows.Select(static row => row.Id)), static (table, settings) => toSeq(table.GetObjectIdList(settings)))
+            : Project(doc, static rows => toSeq(rows.Select(static row => row.Id)))
                 .Map(ids => (this is All ? ids.Distinct() : ids).Strict())).OnMainThread;
 
     public static IO<(TObject Object, TGeometry Geometry)> Resolve<TObject, TGeometry>(RhinoDoc doc, Guid id) where TObject : RhinoObject where TGeometry : GeometryBase

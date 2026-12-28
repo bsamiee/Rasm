@@ -277,7 +277,10 @@
             pkgs.local.ruff
             pkgs.local.ty
           ]
-          ++ lib.optional (isLinux && isx86_64) pkgs.local.blender-daily-linux;
+          ++ lib.optionals (isLinux && isx86_64) [
+            pkgs.local.blender-daily-linux
+            pkgs.weston
+          ];
           variables = lib.optionalAttrs (isLinux && isx86_64) {
             BLENDER_BIN = lib.getExe pkgs.local.blender-daily-linux;
           };
@@ -317,7 +320,11 @@
           python = pythonBuild // {
             project = "libs/python/blender";
           };
-          variables.BLENDER_BUILD_HASH = pkgs.local.blender-daily-linux.buildHash or null;
+          variables = {
+            MAHAK_SOURCE = "$PRJ_ROOT/libs/cpp";
+            MAHAK_WORKER = "navgan run -- flakenv exec --dev-shell blender --";
+            MAHAK_WORKERS = "48";
+          };
         };
 
         # --- [WEB]

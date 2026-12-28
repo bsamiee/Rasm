@@ -2,12 +2,9 @@
 
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/vectors.h"
 
 #ifndef __METAL_VERSION__
-#include <simd/common.h>
-#include <simd/conversion.h>
-#include <simd/matrix_types.h>
-#include <simd/types.h>
 #include <stddef.h>
 #include <stdint.h>
 #endif
@@ -20,7 +17,7 @@ enum : uint32_t { vector_none = ~0U, vector_pixel_steps = 1U << 11U, vector_curv
 
 // --- [OUTLINES]
 
-typedef enum vector_verb : uint8_t {
+typedef enum __attribute__((enum_extensibility(closed))) vector_verb : uint8_t {
     vector_verb_move MEANING("A point, where a contour starts"),
     vector_verb_line MEANING("A point"),
     vector_verb_quadratic MEANING("A control point and an end"),
@@ -72,11 +69,11 @@ typedef struct vector_arc {
     packed_float2 start;
     packed_float2 control;
     packed_float2 end;
-    uint32_t shape;
+    uint32_t placed MEANING("Placed shape it belongs to");
 } vector_arc;
 
 typedef struct vector_piece {
-    uint32_t shape;
+    uint32_t placed;
     uint32_t curve;
     uint32_t dash MEANING("Number of the dash along its contour, 0 for a fill or a solid stroke");
     float start MEANING("Distance along the contour, minus infinity where the line runs on over the seam of a closed path");

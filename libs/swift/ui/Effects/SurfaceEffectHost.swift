@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
 public import Foundation
+internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
 internal import QuartzCore
@@ -12,20 +13,24 @@ struct SurfaceEffectClock: Equatable, Sendable {
     private var elapsed: TimeInterval = 0
     private var resumed: TimeInterval?
     private var reachedBoundary: TimeInterval = 0
+    private var held: TimeInterval?
 
     var isRunning: Bool { resumed != nil }
 
-    func time(at timestamp: @autoclosure () -> TimeInterval) -> TimeInterval { elapsed + (resumed.map { max(0, max(timestamp(), reachedBoundary) - $0) } ?? 0) }
+    func holding(_ time: TimeInterval?) -> Self {
+        var copy = self
+        copy.held = time
+        return copy
+    }
+
+    func time(at timestamp: @autoclosure () -> TimeInterval) -> TimeInterval { held ?? elapsed + (resumed.map { max(0, max(timestamp(), reachedBoundary) - $0) } ?? 0) }
 
     func timestamp(for elapsed: TimeInterval) -> TimeInterval? { resumed.map { $0 + elapsed - self.elapsed } }
 
-    func step(
-        at timestamp: TimeInterval, previousSample: TimeInterval?, maximumStep: TimeInterval? = 0.1, nominalInterval: TimeInterval? = nil
-    ) -> (time: TimeInterval, timing: EffectContext.FrameTiming, nextSample: TimeInterval?) {
+    func step(at timestamp: TimeInterval, previousSample: TimeInterval?, nominalInterval: TimeInterval? = nil) -> (time: TimeInterval, timing: EffectContext.FrameTiming, nextSample: TimeInterval?) {
         let now = max(timestamp, reachedBoundary)
-        let raw = resumed == nil ? 0 : previousSample.map { max(0, now - $0) } ?? 0
-        let delta = maximumStep.flatMap { cap in cap.isFinite && cap > 0 ? min(raw, cap) : nil } ?? raw
-        let timing = EffectContext.FrameTiming(presentationTimestamp: now, elapsed: delta, nominalInterval: nominalInterval)
+        let step = resumed == nil ? 0 : previousSample.map { max(0, now - $0) } ?? 0
+        let timing = EffectContext.FrameTiming(presentationTimestamp: now, elapsed: step, nominalInterval: nominalInterval)
         return (time(at: now), timing, resumed == nil ? nil : now)
     }
 
@@ -138,12 +143,13 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let margin = CGFloat(live.count) * (play?.margin ?? 0)
         let shifted = live.map { event in EffectEvent(origin: event.origin, location: CGPoint(x: event.location.x + margin, y: event.location.y + margin), start: event.start) }
         let stated = play.map { play in play.effect(shifted) } ?? self.effect
-        let effect = dimsFlashes ? stated.withoutFlashes : stated
+        let effect = (dimsFlashes ? stated.withoutFlashes : stated).settled(in: colors)
         let rendersEffect = active && (play == nil || !live.isEmpty)
         let requested = effect.drivers(context: colors, budget: budget).union(drivers)
         let drawnSize = CGSize(width: surfaceSize.width + 2 * margin, height: surfaceSize.height + 2 * margin)
         let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: EffectFrame(size: drawnSize, context: colors, budget: budget))
-        let elapsed = clock.time(at: CACurrentMediaTime())
+        let shown = clock.holding(policy.heldTime)
+        let elapsed = shown.time(at: CACurrentMediaTime())
         let clockRunning = motionAllowed && requested.contains(.clock) && (windows.map { clock.hasActiveWindow(in: $0, at: elapsed) } ?? true)
         let wakeup = motionAllowed ? windows.flatMap { clock.nextBoundary(in: $0, at: elapsed) }.flatMap(clock.timestamp(for:)) : nil
         let readsPointer = !requested.isDisjoint(with: [.hover, .drag])
@@ -157,7 +163,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let slots = max(play?.slots ?? 0, effect.resolvesOverTime ? 0 : resolved.count(where: \.isInline))
         let follow = interaction.isActive ? theme.motion.follow : theme.motion.release
         func surfaces(_ placement: EffectPass.Placement) -> EffectSurfaces {
-            EffectSurfaces(placement: placement, chain: effect, isEnabled: rendersEffect, context: still, clock: clock, budget: budget, origin: origin, isTicking: clockRunning)
+            EffectSurfaces(placement: placement, chain: effect, isEnabled: rendersEffect, context: still, clock: shown, budget: budget, origin: origin, isTicking: clockRunning)
         }
         let timeline = TimelineView(.animation(minimumInterval: budget.activity.frameInterval, paused: !ticks)) { timelineContext in
             let nominalInterval: TimeInterval? =
@@ -308,12 +314,11 @@ extension View {
     ) -> some View { playing(EffectPlay(origin: origin, onTap: onTap, limit: limit, margin: 0, effect: effect), trigger: trigger, isEnabled: isEnabled) }
 
     public func rippleEffect(
-        _ style: WarpEffect.Ripple.Style = .water, trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, limit: Int = 8, movesOutline: Bool = true,
-        isEnabled: Bool = true
+        _ style: Ripple.Style = .water, trigger: some Equatable = false, at origin: UnitPoint = .center, onTap: Bool = true, limit: Int = 8, movesOutline: Bool = true, isEnabled: Bool = true
     ) -> some View {
-        let play = EffectPlay(origin: origin, onTap: onTap, limit: min(limit, Int(shader_ripple_most_waves)), margin: movesOutline ? abs(style.amplitude) : 0) { events in
-            let waves = events.map { event in WarpEffect.Ripple.Wave(style: style, origin: event.location, startTime: event.start) }
-            return EffectChain.buildExpression(WarpEffect.Ripple(waves: waves, movesOutline: movesOutline))
+        let play = EffectPlay(origin: origin, onTap: onTap, limit: min(limit, Int(warp_most_rows)), margin: movesOutline ? abs(style.amplitude) : 0) { events in
+            let waves = events.map { event in Ripple.Wave(style: style, origin: event.location, startTime: event.start) }
+            return EffectChain.buildExpression(Ripple(waves: waves, movesOutline: movesOutline))
         }
         return playing(play, trigger: trigger, isEnabled: isEnabled)
     }
@@ -327,6 +332,6 @@ extension View {
 extension VisualEffect {
     public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
         let active = isEnabled && effect.isEnabled(context: context, budget: budget)
-        return applying(active ? effect.inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)) : .disabled, isEnabled: active)
+        return applying(active ? effect.settled(in: context).inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)) : .disabled, isEnabled: active)
     }
 }

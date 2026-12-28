@@ -13,8 +13,14 @@ using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using Darkroom.Styles;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
@@ -28,10 +34,6 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Mounting;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
@@ -46,6 +48,7 @@ namespace Darkroom;
 
 internal sealed record LookDraft(Guid Id, string Name, LookPlace Place, EffectChain Stack) {
     public Option<LookBasis> Basis { get; init; }
+    public Seq<LookControl> Controls { get; init; }
 
     public static LookDraft Of(string name, LookPlace place, EffectChain stack) => new(Guid.CreateVersion7(), name, place, stack);
 
@@ -322,10 +325,7 @@ internal sealed record Workspace(
 
     private Fin<IO<Unit>> Took(FilePath file)
         => file.Extension.Exists(static extension => CodecKind.TryGet(extension.Name, out CodecKind? kind) && kind == CodecKind.Json)
-            ? from look in LookStorage.Import(file)
-              let edit = new LookEdit.Saved(look)
-              from saved in LookStorage.Edit(Document, edit, Wording.Undo(edit, Looks, LocalText.Culture))
-              select unit
+            ? LookLibrary.Import(Document, file)
             : Attached(new FileSetting(file)).ToFin(Fault.Of(SkiaReason.Unfit, file)).Map(Apply);
 
     private Option<EffectEdit> Attached(EffectReader<Option<Effect>> file)
@@ -370,7 +370,7 @@ internal sealed record Workspace(
     }
 
     internal static StateSource<Workspace> Mounted(RhinoDoc doc) {
-        StateSource<Workspace> state = StateSource.Join(Of(doc), SceneLighting.Source(doc),
+        StateSource<Workspace> state = StateSource.Join(Of(doc), Lights.State(doc),
             static (workspace, lights) => workspace with { SceneLights = lights }, static workspace => (workspace with { SceneLights = [] }, workspace.SceneLights));
         return state.Displayed(DeliveryReading.Displayed) with {
             Changed = Source.merge(state.Changed, DeliveryReading.Changed(doc)),

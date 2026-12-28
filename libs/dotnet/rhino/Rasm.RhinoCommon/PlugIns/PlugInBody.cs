@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns.Licenses;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Telemetry;
 using Rhino;
 using Rhino.FileIO;
 using Rhino.PlugIns;
@@ -31,13 +30,13 @@ public sealed class PlugInBody {
     private readonly PlugInDefinition _definition;
     private readonly Seq<Registration> _registered;
 
-    internal HostSession Owner { get; }
+    public HostSession Owner { get; }
 
-    internal PlugInBody(PlugIn host, Assembly assembly, PlugInDefinition definition, HostMembers members, Seq<Registration> registered) {
+    public PlugInBody(PlugIn host, Assembly assembly, PlugInDefinition definition, HostMembers members, Seq<Registration> registered) {
         (_members, _definition, _registered) = (members, definition, registered);
-        Owner = Telemetry.Open(host, assembly, definition.Instrumentation, owner =>
+        Owner = SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner =>
             Licensing.Held(owner, members, definition.License)
-            >> _stop.Exchange(_ => Some(() => owner.Shutdown(Calls.Each(definition.Stopping).Map(unit), $"{nameof(PlugIn)}.{nameof(OnShutdown)}"))).Map(unit)
+            >> _stop.Exchange(_ => Some<Func<Fin<Unit>>>(owner.Shutdown)).Map(unit)
             >> HostLifecycle.Closing.Subscribe(_ => ignore(Stop()))
             >> HostLifecycle.RegisterShutdownGuard(new ShutdownTrigger(Stop))).ThrowIfFail();
     }
@@ -50,7 +49,7 @@ public sealed class PlugInBody {
 
     public PlugInLoadTime LoadTime
         => _definition.LoadTime.IfNone(() => _definition switch {
-            var host when host.Modes.IsSome || !host.Themes.IsEmpty || !host.Started.IsEmpty || !host.Documents.IsEmpty || !host.Endpoints.IsEmpty => PlugInLoadTime.AtStartup,
+            var host when !host.Startup.IsEmpty || !host.Themes.IsEmpty || !host.Registered.IsEmpty || !host.Endpoints.IsEmpty => PlugInLoadTime.AtStartup,
             { Views: var views } when views.Exists(static view => view is HostView.Panel) => PlugInLoadTime.WhenNeededOrTabbedDockBar,
             { Views: var views } when views.Exists(static view => view is HostView.Page) => PlugInLoadTime.WhenNeededOrOptionsDialog,
             _ => PlugInLoadTime.WhenNeeded,
@@ -108,12 +107,11 @@ public sealed class PlugInBody {
     public static void CreateCommands() { }
 
     public (LoadReturnCode Code, string Message) OnLoad()
-        => Owner.Run(Telemetry.Realized, nameof(Telemetry.Realized)).Bind(_ =>
-            ProcessEnvironment.WithInherited(Some(Owner.Activities.Name), parent => Owner.Run(
-                from licensed in _definition.License.Traverse(license => Licensing.Request(_members, license)).As()
-                from applied in _definition.Apply(_registered)
-                select unit,
-                $"{nameof(PlugIn)}.{nameof(OnLoad)}", parent.TraceId != default ? Some(new TraceLink(parent)) : None))).Match(
+        => Owner.Run(SessionLogger.Realized, nameof(SessionLogger.Realized)).Bind(_ => Owner.Run(
+            from licensed in _definition.License.Traverse(license => Licensing.Request(_members, license)).As()
+            from applied in _definition.Apply(_registered)
+            select unit,
+            $"{nameof(PlugIn)}.{nameof(OnLoad)}", TraceEnvironment.Parent(Some(Owner.Activities.Name)).Map(static parent => new TraceLink(parent)))).Match(
             Succ: static _ => (LoadReturnCode.Success, ""),
             Fail: error => Stop().Match(
                 Succ: _ => error.IsCancellation ? (LoadReturnCode.ErrorNoDialog, "") : (LoadReturnCode.ErrorShowDialog, error.Messages()),
@@ -128,11 +126,4 @@ public sealed class PlugInBody {
 
 file sealed class ShutdownTrigger(Func<Fin<Unit>> stop) : IDisposable {
     public void Dispose() => ignore(stop());
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-public static partial class PlugInShell {
-    public static PlugInBody PlugIn<TDefinition>(PlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<PlugInDefinition>
-        => new(host, typeof(TDefinition).Assembly, TDefinition.Definition, members, registered);
 }

@@ -18,7 +18,7 @@ struct EffectLibraryTests {
                 let passes = EffectLibrary.stitchablePasses
                 let names = Set(passes.compactMap { pass in pass.configuration?.shader.function.name })
                 expectNoDifference(names.subtracting(available), [])
-                let required = WarpFunction.allCases.compactMap(\.textureName) + GlassFunction.allCases.compactMap(\.textureName)
+                let required = WarpFunction.allCases.compactMap(\.textureName) + LayerFunction.allCases.compactMap(\.textureName)
                 let kernels = available.intersection(names.lazy.map { name in "image_\(name)" }).union(required)
                 async let compiled = EffectLibrary.prepare(Set(kernels.map { .compute($0) }), device: device, format: .rgba8Unorm)
                 await EffectLibrary.prewarm(maxConcurrent: device.maximumConcurrentCompilationTaskCount, passes: passes).forEach { failure in Issue.record(failure) }

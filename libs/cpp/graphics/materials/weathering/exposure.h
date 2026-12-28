@@ -8,26 +8,44 @@
 
 typedef struct ROLE(wear, 0.3F) material_weathering {
     Relief_sky_view sky MEANING("Horizon of the surface at this point in its history");
-    Relief_erosion weather MEANING("Water, loose matter and erosion during this exposure. Zero mobility leaves the surface intact");
+    Relief_erosion weather MEANING("Storms of this exposure and how the ground answers them. No storms leave the surface intact");
     float finest PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Finest relief that influences subsequent processes. Three further scales progress by factors of four. Zero keeps the previous scales");
     float burnish PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Erosion depth that polishes a surface by half. Zero leaves its finish intact");
     float run PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance previous deposits can travel before a later stage lays them down. Zero for none") USUAL(0.01F, 0.5F);
     float reach PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance over which transported material falls to 1/e") USUAL(0.01F, 0.5F);
-    STAGE
+    WEAR
 } material_weathering;
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/properties.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_weathering::operator()(const Surface_state substrate) const -> Surface_state {
-    const float worn = metal::max(substrate.surroundings.worn.value, 0.0F);
-    const float polish = burnish > 0.0F ? worn / (worn + burnish) : 0.0F;
-    const auto burnished_surface = with<&metal_surface_properties::roughness, &metal_surface_properties::coat_roughness>(
-        substrate.surface, substrate.surface.roughness * (1.0F - polish), substrate.surface.coat_roughness * (1.0F - polish));
-    return substrate.with<&Surface_state::surface, &Surface_state::wear>(burnished_surface, metal::max(substrate.wear, polish));
+inline auto material_weathering::lost(const Surface_state held) const -> Dual<2> { return max(held.surroundings.worn, 0.0F); }
+
+inline auto material_weathering::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
+    constexpr float resistance = 2.5F;
+    constexpr float opaque = 1.0e-4F;
+    constexpr float loose_roughness = 0.95F;
+    constexpr float loose_pores = 0.4F;
+    const float polish = burnish > 0.0F ? taken.value / (taken.value + burnish) : 0.0F;
+    const auto face =
+        with<&metal_surface_properties::roughness, &metal_surface_properties::coat_roughness>(held.surface, held.surface.roughness * (1.0F - polish), held.surface.coat_roughness * (1.0F - polish));
+    const auto standing = [&] {
+        const float reach = 0.5F * held.constituent_breadth;
+        const float kept = 1.0F - metal::powr(held.body_hardness / metal::max(held.hardness.value, FLT_MIN), resistance);
+        const Dual<2> proud = min(max(taken * kept, -reach), reach);
+        const Dual<2> rim = max(-held.constituent_edge, 0.0F);
+        const float rise = 2.0F * safe_div(proud.value, held.constituent_breadth);
+        return held.constituent_breadth > held.site.footprint() ? min(max(proud, -rim), rim) : held.site.hidden(rise * rise);
+    };
+    const bool grained = held.body_hardness > 0.0F && metal::isfinite(held.constituent_breadth);
+    const Surface_state worn = held.with<&Surface_state::surface, &Surface_state::wear>(face, metal::max(held.wear, polish)).raised(grained ? standing() : Dual<2>());
+    const Dual<2> lying = max(held.surroundings.loose - held.surroundings.worn, 0.0F);
+    const Dual<2> hidden = 1.0F - exp(lying * (-1.0F / opaque));
+    return worn.replaced(dielectric_surface(held.surroundings.matter, loose_roughness), hidden, worn.constituent, loose_pores).with<&Surface_state::coat>(worn.coat + lying);
 }
 
 #endif

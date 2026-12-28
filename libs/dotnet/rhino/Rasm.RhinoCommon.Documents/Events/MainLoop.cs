@@ -5,28 +5,10 @@ using Eto.Forms;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
-using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class ApplicationEvents {
-    public static HostEvent<Unit> Closing { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.Closing += h, static h => RhinoApp.Closing -= h, static deliver => (_, args) => deliver(args)).Signal();
-
-    public static HostEvent<Unit> EscapeKeyPressed { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.EscapeKeyPressed += h, static h => RhinoApp.EscapeKeyPressed -= h, static deliver => (_, args) => deliver(args)).Signal();
-
-    public static HostEvent<Unit> MainLoop { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.MainLoop += h, static h => RhinoApp.MainLoop -= h, static deliver => (_, args) => deliver(args)).Signal();
-
-    public static HostEvent<LicenseStateChangedEventArgs> LicenseStateChanged { get; } =
-        HostEvent.Of<LicenseStateChangedEventArgs>(static h => RhinoApp.LicenseStateChanged += h, static h => RhinoApp.LicenseStateChanged -= h);
-
-    public static HostEvent<Unit> RendererChanged { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(static h => RhinoApp.RendererChanged += h, static h => RhinoApp.RendererChanged -= h, static deliver => (_, args) => deliver(args)).Signal();
-}
 
 public static class MainLoop {
     private static readonly Ref<Seq<IO<Unit>>> s_posted = Ref(Seq<IO<Unit>>());
@@ -42,7 +24,11 @@ public static class MainLoop {
             .Bind(static turned => Post(IO.lift(() => ignore(turned.TrySetResult()))).Bind(_ => Session.Waited(token => turned.Task.WaitAsync(token).ToUnit())));
 
     public static IO<Unit> Post(IO<Unit> work)
-        => s_posted.Exchange(batch => batch.Add(work)).Bind(static prior => prior.IsEmpty ? ScheduleDrain() : unitIO).Uninterrupted;
+        => (from owner in Session.Owner
+            let owned = Session.With(owner, work | @catch(static error => IO.lift(() => Session.Failed(error, nameof(Post)))))
+            from prior in s_posted.Exchange(batch => batch.Add(owned))
+            from scheduled in prior.IsEmpty ? ScheduleDrain() : unitIO
+            select unit).Uninterrupted;
 
     private static IO<Unit> ScheduleDrain()
         => RhinoApp.IsRunningHeadless switch {
@@ -80,10 +66,9 @@ public static class MainLoop {
 
     internal static IO<Func<TValue, IO<Unit>>> Gathered<TBatch, TValue>(TBatch empty, Func<TBatch, TValue, TBatch> add, Func<TBatch, IO<Unit>> drain)
         => from pending in IO.lift(static () => Ref((Rows: Option<TBatch>.None, Live: true)))
-           from owner in IO.lift(static () => Session.Current.ToOption())
+           from owner in Session.Owner
            from released in Scopes.Released(pending.Exchange(static _ => (None, false)).Map(unit))
-           let flush = owner.Fold(pending.Exchange(static held => (None, held.Live)).Bind(taken => taken.Rows.Traverse(drain).As().Map(unit)),
-               static (work, session) => Session.With(session, work))
+           let flush = Session.With(owner, pending.Exchange(static held => (None, held.Live)).Bind(taken => taken.Rows.Traverse(drain).As().Map(unit)))
            select fun((TValue value) => pending.Exchange(held => held.Live ? (Some(add(held.Rows.IfNone(empty), value)), true) : held)
                .Bind(prior => when(prior.Live && prior.Rows.IsNone, Post(flush)).As()).Uninterrupted);
 

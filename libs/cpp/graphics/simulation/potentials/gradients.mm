@@ -11,7 +11,7 @@ using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::reported;
-using graphics::scheduling::Storing;
+using graphics::scheduling::Schedule;
 using graphics::simulation::flatten_passes;
 using graphics::simulation::hierarchy;
 using graphics::simulation::Level;
@@ -41,7 +41,7 @@ auto solved(const simulation_library& library, const simulation_potential& poten
     const id<MTLTexture> _Nullable mask = potential.mask;
     const bool steered = mask != nil;
     const auto indices = std::views::indices(static_cast<std::size_t>(problem.channels));
-    Storing storing{.device = library.device()};
+    auto storing = library.storing();
     const auto plane = [&](MTLSize extent, MTLPixelFormat format = MTLPixelFormatR32Float) { return storing.image({.format = format, .extent = extent}); };
     std::vector<Level> levels{};
     std::ranges::for_each(hierarchy(finest),
@@ -55,13 +55,12 @@ auto solved(const simulation_library& library, const simulation_potential& poten
         return bytes(
             potential_step{.problem = problem, .width = static_cast<std::uint32_t>(result.width), .height = static_cast<std::uint32_t>(result.height), .channel = static_cast<std::uint32_t>(at)});
     };
-    const auto solve = [&] {
-        auto schedule = library.schedule(pace);
+    const auto solve = [&](Schedule& schedule) {
         const auto channel = [&](std::size_t at) {
             auto& finer = levels.front();
             const auto solution = channels[at];
             finer.pressure = steered ? finer.pressure : solution;
-            const Multigrid grid{.domain = domain, .fenced = true, .levels = levels};
+            const Multigrid grid{.domain = domain, .levels = levels};
             const auto flat = [&](const char* kernel, std::vector<id<MTLTexture> _Nullable> textures) {
                 return Pass{.kernel = {.name = kernel}, .grid = finest, .textures = std::move(textures), .arguments = {{.slot = 0U, .value = Range{.buffer = sums}}}};
             };
@@ -94,9 +93,9 @@ auto solved(const simulation_library& library, const simulation_potential& poten
             .textures = {result, channels[0], channels[1], channels[2], channels[3], mask, potential.held},
             .arguments = {{.slot = 0U, .value = stated(0U)}}
         };
-        return schedule.finish([&] { return each(indices, channel).and_then([&] { return schedule.run(compose); }); });
+        return each(indices, channel).and_then([&] { return schedule.run(compose); });
     };
-    return std::move(storing.outcome).and_then(solve);
+    return std::move(storing.outcome).and_then([&] { return library.queue().submit(solve, {.pace = pace}); });
 }
 
 }

@@ -74,6 +74,38 @@ public sealed class FilePublicationTests(Fixtures fixtures) {
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task FilesAWriterAddsBesideItsOwnArriveWithItOrNotAtAll(bool cancelled) {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        FilePath At(string name) => FilePath.From(Path.Join(folder.FullName, name)).ThrowIfFail();
+        await File.WriteAllTextAsync(At("chair.obj"), "old mesh", token);
+        await File.WriteAllTextAsync(At("chair.mtl"), "old finish", token);
+        BlobSource.PathWriter mesh = new(path => IO.lift(() => {
+            File.WriteAllText(path, "mesh");
+            File.WriteAllText(Path.ChangeExtension(path, ".mtl"), "finish");
+            File.WriteAllText(Path.Join(Directory.CreateDirectory(Path.Join(path.Folder.To(), "maps")).FullName, "oak.png"), "oak");
+        })) { Output = PathOutput.WithSiblings };
+        BlobSource.PathWriter model = new(path => cancelled ? IO.fail<Unit>(Errors.Cancelled) : IO.lift(() => {
+            Assert.Equal(folder.FullName, path.Folder.To());
+            File.WriteAllText(path, "model");
+        })) { Output = PathOutput.RelativeToFolder };
+
+        (string Name, string Text)[] expected = cancelled
+            ? [("chair.mtl", "old finish"), ("chair.obj", "old mesh")]
+            : [("chair.3dm", "model"), ("chair.mtl", "finish"), ("chair.obj", "mesh"), ("maps/oak.png", "oak")];
+
+        Fin<Unit> result = await Expect.RunSafeAsync(FilePublication.Together([(At("chair.obj"), mesh), (At("chair.3dm"), model)], FileWriteMode.Overwrite));
+
+        Assert.Equal(cancelled, result.IsFail);
+        Assert.Equal(expected, toSeq(Directory.EnumerateFiles(folder.FullName, "*", SearchOption.AllDirectories))
+            .Map(path => (Name: Path.GetRelativePath(folder.FullName, path).Replace('\\', '/'), Text: File.ReadAllText(path)))
+            .OrderBy(static file => file.Name, StringComparer.Ordinal)
+            .ToArray());
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task PublicationDistinguishesIndependentCaseVariantsFromAliasedDestinations(bool linked) {

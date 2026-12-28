@@ -22,8 +22,6 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
 
     internal Option<Mounted> Current => _mounted.Value.Map(static held => held.Value);
 
-    internal static string HelpUrl(HostView view) => Conversions.Unset(HelpTopic.Of(view.Help).Map(static string (topic) => topic));
-
     // --- [MOUNTING]
 
     internal IO<Mounted> Mounting
@@ -33,25 +31,6 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
                 None: () => Scopes.Replace(_mounted, mount()).Bind(made => IO.lift(() => frame.Content = made.Content).Map(_ => made)
                     .Ensuring(result => result.IsFail ? Cleared : unitIO))))
             .OnMainThread.Scoped(Scope);
-
-    internal static IO<Mounted> Opened(HostView view, RowScope scope)
-        => from identified in IO.lift(Conversions.Identified(view.Identity))
-           from stacked in Stacked(view.Children, scope)
-           let rules = view.Visible.ToSeq() + view.Enabled.ToSeq()
-           let evaluated = Evaluate(view, scope, stacked.Content)
-           from applied in rules.IsEmpty ? unitIO : evaluated
-           select rules.IsEmpty ? stacked : stacked with {
-               Listen = stacked.Listen >> Monoid.combine(rules.Map(rule => rule.Changed(scope))).Within(_ => evaluated),
-               Reread = stacked.Reread >> evaluated,
-           };
-
-    private static IO<Unit> Evaluate(HostView view, RowScope scope, Control content)
-        => from shows in Condition.Applies(view.Visible, scope)
-           from enables in Condition.Applies(view.Enabled, scope)
-           from applied in IO.lift(() => {
-               (content.Visible, content.Enabled) = (shows, enables);
-           }).OnMainThread
-           select unit;
 
     internal static IO<Mounted> Stacked(Seq<Func<RowScope, IO<Mounted>>> children, RowScope scope)
         => children.MapM(child => child(scope)).Bind(static parts => parts switch {
@@ -66,13 +45,11 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
     internal static Result Scripted(HostView view, IO<RhinoDoc> document, CommitMode mode)
         => Session.Run((
                 from doc in document
-                from mounted in Opened(view, new RowScope(view.Identity, Some(doc), mode))
+                from mounted in view.Open(new RowScope(view.Identity, Some(doc), mode))
                 from asked in mounted.Scripted(doc)
                 select unit).OnMainThread.Bracket())
             .ToResult()
             .IfFail(Result.Failure);
-
-    internal static IO<Mounted> Styled(IO<Mounted> opened) => opened.Bind(static mounted => IO.lift(mounted.Content.UseRhinoStyle).Map(_ => mounted).OnMainThread);
 
     // --- [VISIBILITY]
 
@@ -116,9 +93,13 @@ internal sealed class HostedView(Panel frame, Func<IO<Mounted>> mount) : IDispos
 }
 
 public class HostFrame : Panel {
-    internal HostFrame(Func<IO<Mounted>> mount) => Hosted = new HostedView(this, mount);
+    public HostFrame(Func<IO<Mounted>> mount) => Hosted = new HostedView(this, mount);
 
     internal HostedView Hosted { get; }
+
+    protected IO<Unit> Showing(bool visible) => Hosted.Showing(visible);
+
+    protected Unit Reread() => Hosted.Reread();
 
     protected override void OnPreLoad(EventArgs e) {
         base.OnPreLoad(e);
@@ -132,7 +113,7 @@ public class HostFrame : Panel {
 }
 
 internal sealed class PageFrame(Func<IO<Mounted>> mount) : IDisposable {
-    private readonly Lazy<HostFrame> _frame = new(() => new HostFrame(() => HostedView.Styled(mount())));
+    private readonly Lazy<HostFrame> _frame = new(() => new HostFrame(() => mount().Bind(static mounted => mounted.Styled)));
 
     internal HostFrame Control => _frame.Value;
 
@@ -148,8 +129,8 @@ internal sealed class PageFrame(Func<IO<Mounted>> mount) : IDisposable {
 }
 
 public abstract class HostedPanel<TSelf, TView> : HostFrame, IHelp where TSelf : HostedPanel<TSelf, TView>, IDefined<TView> where TView : HostView {
-    private protected HostedPanel(RhinoDoc document, Func<IO<Mounted>, IO<Mounted>> finish)
-        : base(() => finish(HostedView.Opened(TSelf.Definition, new RowScope(TSelf.Definition.Identity, Some(document), new CommitMode.Immediate())))) { }
+    private protected HostedPanel(RhinoDoc document)
+        : base(() => TSelf.Definition.Open(new RowScope(TSelf.Definition.Identity, Some(document), new CommitMode.Immediate()))) { }
 
-    public string HelpUrl => HostedView.HelpUrl(TSelf.Definition);
+    public string HelpUrl => TSelf.Definition.HelpUrl;
 }

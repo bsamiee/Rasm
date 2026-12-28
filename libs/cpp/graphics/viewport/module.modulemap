@@ -1,6 +1,9 @@
 module ViewportLayout {
     use ImagingLayout
+    use SchedulingLayout
     use ShadingLayout
+    use VectorLayout
     umbrella "."
+    exclude header "view.hpp"
     export *
 }

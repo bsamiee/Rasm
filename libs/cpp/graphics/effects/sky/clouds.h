@@ -171,13 +171,22 @@ typedef struct effect_cloud_life {
     uint32_t renewed MEANING("1 where another cloud is born in the place of each that ends");
 } effect_cloud_life;
 
+typedef struct effect_cloud_site {
+    float cover PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the coverage");
+    float growth PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Height or thickness over the stated one") USUAL(0.0F, 1.0F);
+    float lift PARAMETER(parameter_unit_meter, -10000.0F, 10000.0F, "Rise of the base") USUAL(-500.0F, 500.0F);
+    float water PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Water over the stated one") USUAL(0.0F, 1.0F);
+    float refinement PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Refinement over the stated one") USUAL(0.0F, 1.0F);
+} effect_cloud_site;
+
 typedef struct effect_cloud_places {
-    metal_varying_parameters cover MEANING("Share of the coverage, over the ground");
-    metal_varying_parameters growth MEANING("Share of the height or thickness");
-    metal_varying_parameters lift MEANING("Meters the base rises");
-    metal_varying_parameters water MEANING("Share of the water held");
-    metal_varying_parameters refinement MEANING("Share of the refinement");
-    metal_packed_float3x2 within MEANING("Meters of the deck along x and z to shares of those pictures");
+    metal_table_texture answered MEANING("Cover, growth, lift and water over the ground, as effect_cloud_placing writes them, none for the numbers of the site");
+    metal_table_texture refined MEANING("Refinement over the ground");
+    effect_cloud_site site MEANING("Numbers over all the ground, each of which can follow a field through its curve");
+    packed_float2 lower MEANING("Corner of the ground those pictures cover, in meters of the deck along x and z");
+    packed_float2 upper MEANING("Its far corner");
+    packed_float2 lifts MEANING("Least and greatest lift, where the site follows a field");
+    float tallest PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Greatest growth, where the site follows a field");
     packed_float2 center PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Middle of the group on the ground, x and z");
     float extent PARAMETER(parameter_unit_meter, 10.0F, INFINITY, "Distance over which the group weakens to 1/e") USUAL(1000.0F, 1.0e9F);
 } effect_cloud_places;
@@ -227,8 +236,19 @@ typedef struct effect_cloud_march {
 } effect_cloud_march;
 
 #ifndef __METAL_VERSION__
+typedef struct effect_cloud_following {
+    const void* _Nullable chain MEANING("Fields that numbers of the deck's site follow, as field_graph_lower writes them, over x to the right and z down in meters. Null for none");
+    uint64_t bytes MEANING("Length of the chain");
+    const uint64_t* _Nullable pictures MEANING("Resource IDs of the pictures it reads, in the order of their numbers");
+    uint32_t picture_count;
+    uint32_t cells PARAMETER(parameter_unit_one, 16, 4096, "Texels along each side of the ground it covers") USUAL(128, 1024);
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time the fields are read at");
+    uint32_t reserved;
+} effect_cloud_following;
+
 typedef struct effect_cloud_drawing {
     const effect_cloud_deck* _Nullable decks MEANING("Decks of the sky, as many as the march counts, null for none");
+    const effect_cloud_following* _Nullable following MEANING("What the site of each deck follows, one for each deck, null where none follows a field");
     effect_cloud_march march;
     uint32_t cells PARAMETER(parameter_unit_one, 8, 512, "Cells across the volume that holds the shade of a deck") USUAL(64, 192);
     float share PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Side of the drawn clouds over that of the picture") USUAL(0.25F, 1.0F);
@@ -246,7 +266,7 @@ typedef struct effect_cloud_shade {
 } effect_cloud_shade;
 
 typedef struct effect_cloud_frame {
-    metal_depth_view view MEANING("Camera over sea level under the eye. Its lens states the whole picture");
+    shading_camera_view view MEANING("Camera over the ground under the eye, in meters. Its lens states the whole picture");
     packed_float2 corner MEANING("Pixel of the whole picture at the corner of this one");
     packed_float2 pitch MEANING("Pixels of the whole picture along one of this one");
     packed_float2 travel MEANING("Travel of each deck")[effect_cloud_most_decks];
@@ -255,14 +275,14 @@ typedef struct effect_cloud_frame {
 } effect_cloud_frame;
 
 static_assert(
-    sizeof(effect_cloud_updrafts) == 64U && sizeof(effect_cloud_sheet) == 64U && sizeof(effect_cloud_streaks) == 72U && sizeof(effect_cloud_volume) == 48U && sizeof(effect_cloud_noise) == 336U);
-static_assert(sizeof(effect_cloud_edge) == 40U && sizeof(effect_cloud_matter) == 60U && sizeof(effect_cloud_life) == 24U && sizeof(effect_cloud_places) == 120U);
+    sizeof(effect_cloud_updrafts) == 64U && sizeof(effect_cloud_sheet) == 64U && sizeof(effect_cloud_streaks) == 72U && sizeof(effect_cloud_volume) == 48U && sizeof(effect_cloud_noise) == 344U);
+static_assert(sizeof(effect_cloud_edge) == 40U && sizeof(effect_cloud_matter) == 60U && sizeof(effect_cloud_life) == 24U && sizeof(effect_cloud_places) == 80U);
 static_assert(sizeof(effect_cloud_paint) == 88U && alignof(effect_cloud_paint) == 8U && __builtin_offsetof(effect_cloud_paint, air) == 72U);
-static_assert(sizeof(effect_cloud_deck) == 696U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == 456U && __builtin_offsetof(effect_cloud_deck, paint) == 608U);
-static_assert(sizeof(effect_cloud_march) == 56U && sizeof(effect_cloud_shade) == 28U && sizeof(effect_cloud_frame) == sizeof(metal_depth_view) + 88U);
+static_assert(sizeof(effect_cloud_deck) == 664U && alignof(effect_cloud_deck) == 8U && __builtin_offsetof(effect_cloud_deck, edge) == 424U && __builtin_offsetof(effect_cloud_deck, paint) == 576U);
+static_assert(sizeof(effect_cloud_march) == 56U && sizeof(effect_cloud_shade) == 28U && sizeof(effect_cloud_frame) == sizeof(shading_camera_view) + 88U);
 
 #ifndef __METAL_VERSION__
-static_assert(sizeof(effect_cloud_drawing) == 80U && alignof(effect_cloud_drawing) == 8U && __builtin_offsetof(effect_cloud_drawing, cells) == 64U);
+static_assert(sizeof(effect_cloud_drawing) == 88U && alignof(effect_cloud_drawing) == 8U && __builtin_offsetof(effect_cloud_drawing, cells) == 72U && sizeof(effect_cloud_following) == 40U);
 #endif
 
 #if defined(__cplusplus) && !defined(__METAL_VERSION__)
@@ -345,9 +365,17 @@ struct Cloud_place {
 
     [[gnu::always_inline]] static auto of(const device effect_cloud_deck& deck, const float2 place) -> Cloud_place {
         const effect_cloud_places places = deck.places;
-        const float2 uv = transform(places.within) * float3(place, 1.0F);
         const float share = metal::exp(-metal::length_squared((place - float2(places.center)) / places.extent));
-        return {share, varied(places.cover, uv), varied(places.growth, uv), varied(places.lift, uv), varied(places.water, uv), varied(places.refinement, uv)};
+        const auto read = [&](const metal_table_texture answers) {
+            const float2 across = metal::saturate((place - float2(places.lower)) / (float2(places.upper) - float2(places.lower)));
+            return bilinear(answers, across * float2(texture_extent(answers)));
+        };
+        const auto stated = [&] { return Cloud_place{share, places.site.cover, places.site.growth, places.site.lift, places.site.water, places.site.refinement}; };
+        const auto followed = [&] {
+            const float4 answers = read(places.answered);
+            return Cloud_place{share, answers.x, answers.y, answers.z, answers.w, read(places.refined).x};
+        };
+        return metal::is_null_texture(places.answered) ? stated() : followed();
     }
 };
 
@@ -625,8 +653,9 @@ static inline auto turned_onto(const float2 place, const float2 heading) -> floa
         };
         return body.cells == effect_cloud_cells_open ? open() : closed();
     };
-    const metal_table_texture cover = deck.places.cover.coverage;
-    const bool whole = body.cells == effect_cloud_cells_closed && body.gap <= 0.0F && body.swelling <= 0.0F && body.coverage >= 1.0F && here.share > 0.99F && metal::is_null_texture(cover);
+    const metal_table_texture answered = deck.places.answered;
+    const bool whole =
+        body.cells == effect_cloud_cells_closed && body.gap <= 0.0F && body.swelling <= 0.0F && body.coverage * here.cover >= 1.0F && here.share > 0.99F && metal::is_null_texture(answered);
     const Layer layer = whole ? Layer{-body.cell, 1.0F, int2(0)} : celled();
     const Cloud_age age = cloud_age(deck.life, layer.cell, deck.seed);
     const float rise = (point.y - body.base) / body.depth;
@@ -729,21 +758,22 @@ static inline auto turned_onto(const float2 place, const float2 heading) -> floa
     return {age.fullness > 0.0F && here.cover > 0.0F ? distance : INFINITY, traits};
 }
 
-[[gnu::always_inline]] static inline auto clouded(const float3 point, const device effect_cloud_deck& deck) -> Cloud_surface {
+[[gnu::always_inline]] static inline auto clouded(const float3 point, const float width, const device effect_cloud_deck& deck) -> Cloud_surface {
     const effect_cloud_noise body = deck.noise;
     const Cloud_place here = Cloud_place::of(deck, point.xz);
     const Cloud_age age = Cloud_age::of(deck.life, 0.0F);
     const float low = body.base + here.lift;
     const float half_depth = 0.5F * body.depth * here.growth * age.fullness;
-    const float3 place = (point - float3(deck.places.center.x, low, deck.places.center.y)) / body.scale;
-    const Density_sample found = body.density(float4(body.upright != 0U ? place : place.xzy, 0.0F));
+    const float2 carried = float2(deck.lean) * (point.y - low) + float2(deck.places.center);
+    const float3 place = (point - float3(carried.x, low, carried.y)) / body.scale;
+    const Density_sample found = body.density(float4(body.upright != 0U ? place : place.xzy, 0.0F), metal::float2x2(width / body.scale));
     const float level = found.density * found.kept * metal::saturate(here.cover * here.share);
     const float distance = metal::max(body.softness * (1.0F - 2.0F * level), metal::abs(point.y - low - half_depth) - half_depth);
     const Cloud_traits traits = Cloud_traits::of(low, low + body.depth, age.ended, 0.0F, 1.0F, metal::saturate(2.0F * level) * here.water * (1.0F - age.ended), here.refinement, point);
     return {level > 0.0F && age.fullness > 0.0F ? distance : INFINITY, traits};
 }
 
-[[gnu::always_inline]] static inline auto cloud_surface(const float3 point, const device effect_cloud_deck& deck) -> Cloud_surface {
+[[gnu::always_inline]] static inline auto cloud_surface(const float3 point, const float width, const device effect_cloud_deck& deck) -> Cloud_surface {
     switch (deck.body) {
     case effect_cloud_body_updrafts:
         return updrafts(point, deck);
@@ -754,7 +784,7 @@ static inline auto turned_onto(const float2 place, const float2 heading) -> floa
     case effect_cloud_body_volume:
         return gridded(point, deck);
     case effect_cloud_body_noise:
-        return clouded(point, deck);
+        return clouded(point, width, deck);
     }
 }
 
@@ -784,12 +814,11 @@ static inline auto cloud_heights(const device effect_cloud_deck& deck) -> float2
         switch (deck.body) {
         case effect_cloud_body_updrafts: {
             const effect_cloud_updrafts body = deck.updrafts;
-            return body.condensation
-                   + float2(-2.0F * body.condensation_spread, body.condensation_spread + varying_maximum(deck.places.growth) * body.growth * (1.0F + cloud_towers.shortest) + body.cap);
+            return body.condensation + float2(-2.0F * body.condensation_spread, body.condensation_spread + deck.places.tallest * body.growth * (1.0F + cloud_towers.shortest) + body.cap);
         }
         case effect_cloud_body_sheet: {
             const effect_cloud_sheet body = deck.sheet;
-            return body.base + float2(-2.0F * body.base_spread - body.hanging, 2.0F * body.base_spread + varying_maximum(deck.places.growth) * body.depth);
+            return body.base + float2(-2.0F * body.base_spread - body.hanging, 2.0F * body.base_spread + deck.places.tallest * body.depth);
         }
         case effect_cloud_body_streaks: {
             const effect_cloud_streaks body = deck.streaks;
@@ -798,13 +827,13 @@ static inline auto cloud_heights(const device effect_cloud_deck& deck) -> float2
         case effect_cloud_body_volume:
             return float2(deck.volume.lower.y, deck.volume.upper.y);
         case effect_cloud_body_noise:
-            return deck.noise.base + float2(0.0F, varying_maximum(deck.places.growth) * deck.noise.depth);
+            return deck.noise.base + float2(0.0F, deck.places.tallest * deck.noise.depth);
         }
     }();
-    const float lifted = varying_maximum(deck.places.lift);
+    const float2 lifts(deck.places.lifts);
     const float reach = cloud_reach(deck.edge);
     const float rained = deck.matter.rain > 0.0F ? deck.matter.rain_reach : 0.0F;
-    return stood + float2(metal::min(lifted, 0.0F) - metal::max(reach, rained), metal::max(lifted, 0.0F) + reach);
+    return stood + float2(lifts.x - metal::max(reach, rained), lifts.y + reach);
 }
 
 // --- [BILLOWS]
@@ -869,7 +898,7 @@ template <uint Octaves = 8U>
     const effect_cloud_matter matter = deck.matter;
     const uint seed = deck.seed;
     const auto wave = [&](const Cloud_stream stream, const float size) { return gradient_noise(point / size, branch(0U, cloud_stream(seed, stream))) / noise_deviation; };
-    const Cloud_surface body = cloud_surface(point, deck);
+    const Cloud_surface body = cloud_surface(point, width, deck);
     const float risen = metal::saturate(safe_div(point.y - body.traits.base(), body.traits.top() - body.traits.base()));
     const float outside = body.distance - cloud_reach(edge);
 
@@ -908,7 +937,7 @@ template <uint Octaves = 8U>
     const auto falling = [&] {
         const float above = drop + 0.25F * deck.edge.turbulence;
         const float2 across = above * float2(matter.rain_slant);
-        const float distance = cloud_surface(point + float3(-across.x, above, -across.y), deck).distance;
+        const float distance = cloud_surface(point + float3(-across.x, above, -across.y), 0.0F, deck).distance;
         const float inside = metal::saturate(-distance / (0.5F * deck.edge.turbulence));
         return inside > 0.0F ? shading_weather_extinction({matter.rain * inside * (1.0F - fallen) * (1.0F - fallen), 0.0F, 0.0F, 0.0F, 0U}) : 0.0F;
     };
@@ -1074,11 +1103,7 @@ struct Cloud_decks {
     auto operator()(const float3 point, const float width) const -> shading::Medium<> {
         const float3 level = flat(point, ground);
         return fold(Steps<effect_cloud_most_decks>(march.decks), shading::Medium<>{float3(0.0F), float3(0.0F), float3(0.0F)}, [&](const uint index, const shading::Medium<> held) {
-            const auto added = [&] {
-                const shading::Medium<> next = matter(index, sampled(index, level, width), level.y);
-                return shading::Medium<>{held.absorption + next.absorption, held.scattering + next.scattering, float3(0.0F)};
-            };
-            return apart(index, level.y) < 0.0F ? added() : held;
+            return apart(index, level.y) < 0.0F ? held + matter(index, sampled(index, level, width), level.y) : held;
         });
     }
 
@@ -1131,9 +1156,8 @@ struct Cloud_decks {
                 const float outside = metal::min(metal::max(law.clear * here.clearance, edge), rained);
                 const float inside = metal::min(metal::fma(law.inside, metal::max(-here.clearance, 0.0F), edge), safe_div(metal::fma(law.buried, depth, law.depth), extinction, INFINITY));
                 const bool denser = extinction > held.extinction;
-                const shading::Medium<> sum{held.medium.absorption + medium.absorption, held.medium.scattering + medium.scattering, held.medium.emission + medium.emission};
                 const float stride = metal::min(held.stride, metal::max(here.water > 0.0F ? inside : outside, law.seen * width));
-                return Strode{sum, stride, denser ? extinction : held.extinction, denser ? cloud_ice(decks[index].matter, level.y) : held.ice, denser ? index : held.deck};
+                return Strode{held.medium + medium, stride, denser ? extinction : held.extinction, denser ? cloud_ice(decks[index].matter, level.y) : held.ice, denser ? index : held.deck};
             };
             return gap < 0.0F && shows(index, place) ? entered() : with<&Strode::stride>(held, metal::min(held.stride, gap < 0.0F ? march.reach : metal::max(crossing(index), law.seen * width)));
         });

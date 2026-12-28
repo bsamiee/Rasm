@@ -5,10 +5,14 @@ using Darkroom.Grading;
 using Darkroom.Queue.Frames;
 using Darkroom.Queue.Planning;
 using Darkroom.Styles;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Values;
+using Rasm.Imaging;
+using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Tone;
 using Rasm.Metal;
 using Rasm.Metal.Textures;
 using Rasm.RhinoCommon.Capture;
@@ -21,8 +25,7 @@ using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Images;
 using Rhino.Display;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -108,15 +111,12 @@ internal static class RenderPicture {
 
     private static IO<CameraFrame> Captured(Workspace workspace, ViewportCapture request, PixelExtent extent,
         Option<(Guid Owner, DisplayModeDefinition Style)> draft = default, Option<ComparisonPage> page = default, Option<StyleRevision> appearance = default)
-        => from scene in workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(workspace.Document))
+        => from scene in workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentStamp.Of(workspace.Document))
            let capture = request with { Camera = request.Camera with { Pixels = new Size(extent.Width, extent.Height) } }
            from texture in PictureCache.Of(workspace.Document).GetOrCapture(new ViewportStyleKey(capture, scene, page, appearance), () =>
-               from registration in CaptureRegistration.Open(workspace.Document, capture.Target, capture.Camera)
-               let registered = new ViewportCapture(registration, capture.Mode)
                from renderer in MetalRenderer.Default
-               from pixels in draft.Match(
-                   Some: held => registered.Read(workspace.Document, held.Owner, held.Style, view => view.Upload(renderer.Textures)),
-                   None: () => registered.Read(workspace.Document, view => view.Upload(renderer.Textures)))
+               let styled = capture with { Style = draft.Map<CaptureStyle>(static held => new CaptureStyle.Owned(held.Owner, held.Style)) }
+               from pixels in styled.Whole(workspace.Document, tile => tile.Picture((view, _) => view.Upload(renderer.Textures)))
                from uploaded in IO.lift(pixels)
                select uploaded)
            select new CameraFrame(texture) { ColorSpace = Some(s_srgb) };
@@ -208,10 +208,10 @@ internal static class RenderPicture {
                         .ToFin(Fault.Of(RhinoReason.Missing, ran.Value.Measurement)).Map(reach => (lease, reach))))), read);
     }
 
-    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, PixelPass.Measured Value)> Difference(EffectGraph graph, PictureKind.Film film, PixelExtent extent)
+    private static Fin<(Picture Output, Seq<Picture.Measured> Readings, Picture.Measured Value)> Difference(EffectGraph graph, PictureKind.Film film, PixelExtent extent)
         => graph.Without(film.Effect).Map(bypassed => {
-            PixelPass after = Display(graph);
-            PixelPass before = ReferenceEquals(graph.Root, bypassed.Root) && graph.Context.Encoding == bypassed.Context.Encoding ? after : Display(bypassed);
+            Picture after = Display(graph);
+            Picture before = ReferenceEquals(graph.Root, bypassed.Root) && graph.Context.Encoding == bypassed.Context.Encoding ? after : Display(bypassed);
             DifferenceGain gain = film.Gain switch {
                 DifferenceGain.Fixed fixedGain => fixedGain,
                 DifferenceGain.Scaled scaled => scaled with { Analysis = Some(extent.Fitted((film.Analysis || scaled.Analysis).IfNone(extent))) },
@@ -220,36 +220,36 @@ internal static class RenderPicture {
                 DifferenceGain.Fixed => new(before, ReachQuantile, Analysis: Some(extent.Fitted(film.Analysis.IfNone(extent)))),
                 DifferenceGain.Scaled scaled => new(before, scaled.Quantile, scaled.Window, scaled.Analysis, scaled.Interior),
             };
-            PixelPass.Measured measured = new(after, reach);
-            return ((PixelPass)new PixelPass.Positional(after, new PositionalOperation.Difference(before, gain,
+            Picture.Measured measured = new(after, reach);
+            return ((Picture)new Picture.Positional(after, new PositionalOperation.Difference(before, gain,
                 (film.LightTheme ? 150f : 112f) / byte.MaxValue, Some(s_filmAlpha))), Seq(measured), measured);
 
-            static PixelPass Display(EffectGraph picture) => new PixelPass.Retained(picture.Root.Converted(picture.Context.Encoding, ColorEncoding.Srgb));
+            static Picture Display(EffectGraph picture) => new Picture.Retained(picture.Root.Converted(picture.Context.Encoding, ColorEncoding.Srgb));
         });
 
-    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Unit Value)> Contours(EffectGraph graph, PictureKind.Stops stops) {
+    private static Fin<(Picture Output, Seq<Picture.Measured> Readings, Unit Value)> Contours(EffectGraph graph, PictureKind.Stops stops) {
         EffectContext context = graph.Context.Shown(DisplayDevice.Srgb);
-        (PixelPass light, EffectContext scene) = graph.LightStep;
-        PixelPass basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
-        return (new PixelPass.Positional(basePicture, new PositionalOperation.Contours(light.Converted(scene.Encoding, new ColorEncoding(context.Working, new Transfer.Linear())),
+        (Picture light, EffectContext scene) = graph.LightStep;
+        Picture basePicture = graph.Root.Converted(graph.Context.Encoding, context.Encoding);
+        return (new Picture.Positional(basePicture, new PositionalOperation.Contours(light.Converted(scene.Encoding, new ColorEncoding(context.Working, new Transfer.Linear())),
             context.Working, context.Encoded(stops.Above), context.Encoded(s_white), context.Encoded(s_burn), stops.Step,
             Saturation: 0.35f, Dim: 0.82f, LineWidth: 0.62f, ZeroWidth: 1.05f, LineOpacity: 0.86f, HatchPitch: 9f, BurnOpacity: 0.55f,
             BurnStops: Some(stops.BurnStops)) {
             Hatch = HatchGeometry.Default with { Normal = UnitsNet.Angle.FromDegrees(-45d), Duty = Fraction.Clamped(0.29f), FilterWidth = 1f },
-        }), Seq<PixelPass.Measured>(), unit);
+        }), Seq<Picture.Measured>(), unit);
     }
 
-    private static Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, Unit Value)> Isolated(EffectGraph graph, PictureKind.Isolated isolated) {
-        PixelPass original = graph.Steps.Head.Map(static step => step.Input).IfNone(graph.Root);
+    private static Fin<(Picture Output, Seq<Picture.Measured> Readings, Unit Value)> Isolated(EffectGraph graph, PictureKind.Isolated isolated) {
+        Picture original = graph.Steps.Head.Map(static step => step.Input).IfNone(graph.Root);
         Option<EffectStep> previous = isolated.Effect.Bind(id => {
             HashSet<Guid> earlier = toHashSet(isolated.Stack.Effects.TakeWhile(effect => effect.Id != id).Map(static effect => effect.Id));
             return graph.Steps.TakeWhile(step => earlier.Contains(step.Effect.Id)).Last;
         });
         return isolated.Mask.Plane(previous.Map(static step => step.Mixed).IfNone(original), previous.Map(static step => step.Context).IfNone(graph.Start))
-            .Map(mask => (mask.Fold(graph.Root, (root, plane) => new PixelPass.Positional(root, new PositionalOperation.Isolation(
+            .Map(mask => (mask.Fold(graph.Root, (root, plane) => new Picture.Positional(root, new PositionalOperation.Isolation(
                 plane, graph.Context.Working, graph.Context.Encoded(isolated.Outline), isolated.DimOutside ? 0.45f : 1f,
                 isolated.DimOutside ? 0.48f : 1f, LineWidth: 1.1f, OutlineOpacity: 0.95f, isolated.Hatch)))
-                .Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<PixelPass.Measured>(), unit));
+                .Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<Picture.Measured>(), unit));
     }
 
     internal static Fin<EffectChain> AvailableGrade(GradedFrame frame, EffectChain stack) {
@@ -270,18 +270,19 @@ internal static class RenderPicture {
         Rectangle padded = Rectangle.Intersect(new Rectangle(0, 0, frame.Extent.Width, frame.Extent.Height), Rectangle.Inflate(area, pad, pad));
         Rectangle inner = new(area.X - padded.X, area.Y - padded.Y, area.Width, area.Height);
         return IO.lift(AvailableGrade(frame, chain)).Bind(grade => frame.Run<Unit>(static graph =>
-                (graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<PixelPass.Measured>(), unit),
+                (graph.Root.Converted(graph.Context.Encoding, ColorEncoding.Srgb), Seq<Picture.Measured>(), unit),
                 grade, extent, crop: Some(inner), window: Some(padded)))
             .Map(static ran => ran.Picture);
     }
 
     private static IO<TextureLease> Model(PictureCache cache, Workspace workspace, Guid source, PictureKind.ModelCapture model, PixelExtent extent)
-        => workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(workspace.Document))
+        => workspace.Picture.SceneStamp.Match(Some: IO.pure, None: () => DocumentStamp.Of(workspace.Document))
             .Bind(stamp => cache.GetOrRender(new PictureKey(source, workspace.Picture.Revision, model, s_whole, extent) { Scene = stamp }, () =>
                 from sized in IO.lift(model.Camera.Sized(new Size(extent.Width, extent.Height)))
                 from renderer in MetalRenderer.Default
-                from texture in FrameOverlay.Upload(workspace.Document, sized, model.Mode,
-                    OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, renderer.Textures)
+                from lines in LineWork.Read(workspace.Document, sized, model.Mode,
+                    OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, view => view.Upload(renderer.Textures))
+                from texture in IO.lift(lines)
                 select texture));
 
     private static IO<Rasm.Skia.Media.ImageSource> Backed(IO<TextureLease> texture) => use(texture).Bind(lease => IO.lift(() => MetalImages.Backed(lease, s_srgb))).Bracket();

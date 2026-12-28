@@ -24,7 +24,7 @@ constexpr constant uint luma_threads = 256U;
     const auto read = [&](const uint2 at) {
         const float4 pixel = source.read(at);
         const float4 linear = display_decoded(float4(pixel.rgb, metal::saturate(pixel.a)), sampling.pixels);
-        const float weighted = rec709_luma(linear.rgb);
+        const float weighted = luminance(linear.rgb);
         return linear.a > 0.0F && metal::isfinite(weighted) ? float2(metal::max(weighted, 0.0F), linear.a) : float2(0.0F);
     };
     const auto spread = [&] {

@@ -93,6 +93,27 @@ constexpr constant metal::sampler bounded_picture(metal::coord::normalized, meta
     output.write(films[1], position.xy, group + groups);
 }
 
+[[kernel]] void imaging_film_refusal(metal::texture2d_array<float, metal::access::read_write> impressions [[texture(0)]], const device Print_process& process [[buffer(0)]]) {
+    struct Laid {
+        Wet_ink wet;
+        float4 film;
+    };
+
+    const uint2 position = grid_position();
+    const uint groups = print_groups(process);
+    fold(Steps<(plate_limit_count + 3U) / 4U>(groups), Wet_ink{}, [&](const uint group, const Wet_ink beneath) {
+        const float4 share = impressions.read(position, group);
+        const float4 film = impressions.read(position, group + groups);
+        const Laid laid = fold(Steps<4U>(metal::subsat(process.count, 4U * group)), Laid{beneath, film}, [&](const uint lane, const Laid held) {
+            const device Print_plate& plate = print_plates(process)[4U * group + lane];
+            const float4 taken = metal::select(float4(1.0F), float4(held.wet.taken(plate)), uint4(0U, 1U, 2U, 3U) == lane);
+            return Laid{held.wet.under(plate, metal::min(share[lane], film[lane])), held.film * taken};
+        });
+        impressions.write(laid.film, position, group + groups);
+        return laid.wet;
+    });
+}
+
 [[kernel]] void imaging_print_relief(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d_array<float, metal::access::sample> impressions [[texture(1)]],
     const device Print_process& process [[buffer(0)]]) {

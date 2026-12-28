@@ -1,206 +1,201 @@
 public import Foundation
 public import MaterialsLayout
-internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
 public import Rendering
-internal import ShadingLayout
+public import ShadingLayout
+internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct MaterialPattern: Sendable {
-    @Init(label: "_") public var kind: material_field_kind
-    public var image: (any MTLTexture)? = nil
-    public var path: String? = nil
-    public var space: material_field_space = .automatic
-    public var property: material_property = .base
-    public var lane: UInt32 = 0
-    public var radius: Float = 0
-    public var scale: Float = 1
-    public var offset: SIMD3<Float> = .zero
-    public var octaves: UInt32 = 1
-    public var seed: UInt32 = 0
-    public var range: ClosedRange<Float> = 0...1
-    public var curve: [material_knot] = []
+public final class Material: Sendable {
+    private static let made = Atomic<UInt32>(0)
 
-    @unsafe fileprivate func record(in library: MaterialLibrary) throws(RenderingError) -> material_field {
-        let limit = Int(material_curve_knots)
-        try RenderingError.require(curve.count <= limit, .capacity(curve.count, limit: limit))
-        var shape = material_curve()
-        shape.count = UInt32(curve.count)
-        withUnsafeMutableBytes(of: &shape.knots) { held in curve.withUnsafeBytes { knots in unsafe held.copyMemory(from: knots) } }
-        return try unsafe material_field(
-            image: image.map(library.opaque), kind: kind, property: property, lane: lane, radius: radius, scale: scale, offset: packed_float3(offset), octaves: octaves, seed: seed,
-            least: range.lowerBound, most: range.upperBound, curve: shape, space: space)
+    let record: StatedRecord
+    let before: Material?
+    let second: Material?
+    let isFormed: Bool
+    let number: UInt32
+
+    private init(_ record: StatedRecord, before: Material?, second: Material?, isFormed: Bool, number: UInt32? = nil) {
+        (self.record, self.before, self.second, self.isFormed) = (record, before, second, isFormed)
+        self.number = number ?? Self.made.wrappingAdd(1, ordering: .relaxed).newValue
+    }
+
+    public convenience init<Record: BitwiseCopyable>(_ record: MaterialRecord<Record>) { self.init(record.stated, before: nil, second: nil, isFormed: false) }
+
+    public convenience init<Record: BitwiseCopyable>(_ record: Record, named name: String? = nil, _ members: MaterialMember<Record>...) {
+        self.init(MaterialRecord(record, named: name, members))
+    }
+
+    public convenience init<Record: BitwiseCopyable>(_ type: Record.Type, preset: String, named name: String? = nil, _ members: MaterialMember<Record>...) {
+        self.init(MaterialRecord(type, preset: preset, named: name, members))
+    }
+
+    // --- [COMPOSING]
+
+    public func then(_ next: Material) -> Material { next.laid(on: self) }
+
+    public func then<Record: BitwiseCopyable>(_ record: MaterialRecord<Record>) -> Material { then(Material(record)) }
+
+    public func joined<Record: BitwiseCopyable>(with other: Material, by record: MaterialRecord<Record>) -> Material { Material(record.stated, before: self, second: other, isFormed: false) }
+
+    public func weathered(by next: Material) -> Material { next.laid(on: Material(record, before: before, second: second, isFormed: true, number: number)) }
+
+    var pictures: Set<FieldPicture> { Set(record.pictures).union(before?.pictures ?? []).union(second?.pictures ?? []) }
+
+    private func laid(on body: Material) -> Material { Material(record, before: before?.laid(on: body) ?? body, second: second, isFormed: isFormed, number: number) }
+}
+
+public struct MaterialRecord<Record: BitwiseCopyable>: Sendable {
+    let stated: StatedRecord
+
+    public init(_ record: Record, named name: String? = nil, _ members: [MaterialMember<Record>] = []) {
+        stated = StatedRecord(type: Record.self, bytes: withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }, preset: nil, name: name, members: members.map(\.part))
+    }
+
+    public init(_: Record.Type, preset: String, named name: String? = nil, _ members: [MaterialMember<Record>] = []) {
+        stated = StatedRecord(type: Record.self, bytes: nil, preset: preset, name: name, members: members.map(\.part))
     }
 }
 
-@MemberwiseInit(.public) public struct Material: Sendable {
-    @MemberwiseInit(.public) public struct Control: Sendable {
-        @Init(label: "_") public var parameter: String
-        public var lanes: Range<Int>? = nil
-        @Init(label: "from") public var least: SIMD4<Float>
-        @Init(label: "to") public var most: SIMD4<Float>
-        @Init(label: "over") public var pattern: MaterialPattern
-    }
+public struct MaterialMember<Record: BitwiseCopyable>: Sendable {
+    let part: StatedRecord.Part
 
-    @MemberwiseInit(.public) public struct Node: Sendable {
-        @Init(label: "_") public var stage: String
-        @Init(label: "_") public var record: Data
-        public var varying: [Control] = []
-        public var before: Int
-        public var second: Int = 0
-        public var base: String? = nil
-        public var name: String? = nil
-        public var entries: [String: String] = [:]
-
-        public init<Record: BitwiseCopyable>(
-            _ stage: String, _ record: Record, varying: [Control] = [], before: Int, second: Int = 0, base: String? = nil, name: String? = nil, entries: [String: String] = [:]
-        ) {
-            let bytes = withUnsafeBytes(of: record) { bytes in unsafe Data(bytes) }
-            self.init(stage, bytes, varying: varying, before: before, second: second, base: base, name: name, entries: entries)
+    private init(_ content: StatedRecord.Content, at member: PartialKeyPath<Record>) {
+        switch MemoryLayout<Record>.offset(of: member) {
+        case let offset?: part = .member(.init(offset: offset, content: content))
+        case nil: preconditionFailure("A record keeps no bytes of its own for \(member)")
         }
     }
 
-    public var nodes: [Node] = []
-    public var formed: Int = 0
-
-    public func then<Record: BitwiseCopyable>(_ stage: String, _ record: Record, varying: [Control] = [], base: String? = nil, name: String? = nil) -> Self {
-        Self(nodes: nodes + [Node(stage, record, varying: varying, before: nodes.count, base: base, name: name)], formed: formed)
-    }
-
-    public func then(_ next: Self) -> Self {
-        let root = next.nodes.indices.reversed().reduce(next.nodes.count) { surface, index in
-            let before = next.nodes[index].before
-            return surface == index + 1 && before > 0 ? before : surface
-        }
-        let boundary = formed == 0 && next.formed > 0 ? nodes.count + next.formed : formed
-        return Self(nodes: nodes + next.moved(by: nodes.count, attaching: root), formed: boundary)
-    }
-
-    public func joined<Record: BitwiseCopyable>(with other: Self, by stage: String, _ record: Record, varying: [Control] = [], base: String? = nil, name: String? = nil) -> Self {
-        let both = nodes + other.moved(by: nodes.count)
-        return Self(nodes: both + [Node(stage, record, varying: varying, before: nodes.count, second: both.count, base: base, name: name)], formed: formed)
-    }
-
-    public func weathered(by next: Self) -> Self { Self(nodes: nodes, formed: nodes.count).then(next) }
-
-    private func moved(by count: Int, attaching root: Int? = nil) -> [Node] {
-        nodes.enumerated().map { index, node in
-            var next = node
-            next.before = node.before == 0 && root != index + 1 ? 0 : node.before + count
-            next.second = node.second == 0 ? 0 : node.second + count
-            return next
-        }
-    }
-
-    // --- [RECORDS]
-
-    @unsafe func graph(in library: MaterialLibrary, arena: Arena) throws(RenderingError) -> UnsafePointer<material_graph> {
-        let records = try unsafe nodes.map { node throws(RenderingError) in
-            let (before, second): (UInt32, UInt32) =
-                switch (UInt32(exactly: node.before), UInt32(exactly: node.second)) {
-                case (let before?, let second?): (before, second)
-                default: throw .unmet(.parameters)
-                }
-            let varying = try unsafe node.varying.map { control throws(RenderingError) in
-                switch library.stages[node.stage]?.parameters[control.parameter] {
-                case let place?:
-                    let available = 0..<place.lanes
-                    let lanes = control.lanes ?? available
-                    try RenderingError.require(!lanes.isEmpty && lanes.clamped(to: available) == lanes, .parameters)
-                    return try unsafe material_varying(
-                        least: control.least, most: control.most, offset: UInt32(place.byteOffset(of: lanes.lowerBound)), lanes: UInt32(lanes.count), scalar: place.scalar, reserved: 0,
-                        field: control.pattern.record(in: library))
-                case nil: throw .functionNotFound(["\(node.stage).\(control.parameter)"])
-                }
-            }
-            let entries = unsafe node.entries.sorted { one, other in one.key < other.key }.map { place, name in
-                unsafe material_entry(place: arena.copy(place.utf8CString), name: arena.copy(name.utf8CString))
-            }
-            return unsafe material_node(
-                stage: arena.copy(node.stage.utf8CString), record: UnsafeRawPointer(arena.copy(node.record)), size: node.record.count, varying: arena.buffer(varying), varying_count: varying.count,
-                before: before, second: second, base: node.base.map { unsafe arena.copy($0.utf8CString) }, name: node.name.map { unsafe arena.copy($0.utf8CString) }, entries: arena.buffer(entries),
-                entry_count: entries.count)
-        }
-        return unsafe arena.copy(CollectionOfOne(material_graph(nodes: arena.copy(records), count: records.count, formed: formed)))
-    }
+    private init(_ control: FieldControl) { part = .control(control) }
 }
 
-@safe public final class MaterialDesign: Sendable {
-    public struct Image: Hashable, Sendable {
-        public let path: String
-        public let url: URL
-        public let isColor: Bool
-        public let node: Int
-        public let control: Int
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension MaterialMember {
+    public static func set<Value: BitwiseCopyable>(_ value: Value, at member: KeyPath<Record, Value>) -> Self { Self(.bytes(withUnsafeBytes(of: value) { bytes in unsafe Data(bytes) }), at: member) }
+
+    public static func part<Part: BitwiseCopyable>(_ part: MaterialRecord<Part>, at member: KeyPath<Record, Part>) -> Self { Self(.part(part.stated), at: member) }
+
+    @safe public static func rows<Row: BitwiseCopyable>(_ rows: [MaterialRecord<Row>], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self { Self(.rows(rows.map(\.stated)), at: member) }
+
+    @safe public static func rows<Row: BitwiseCopyable>(_ rows: [Row], at member: KeyPath<Record, UnsafePointer<Row>?>) -> Self {
+        Self(.list(rows.withUnsafeBytes { bytes in unsafe Data(bytes) }, count: rows.count), at: member)
     }
 
-    let handle: material_design
-    let library: MaterialLibrary
-    private let directory: URL?
-    public let text: String
-    public let images: [Image]
-    public let places: [String]
+    @safe public static func picture(_ picture: FieldPicture, at member: KeyPath<Record, field_picture_slot>) -> Self { unsafe Self(.picture(picture), at: member) }
 
-    // --- [DOCUMENTS]
+    public static func field(_ field: Field, at member: KeyPath<Record, UInt32>) -> Self { Self(.field(field), at: member) }
 
-    public convenience init(_ text: String, in library: MaterialLibrary, relativeTo directory: URL? = nil) throws(RenderingError) {
-        defer { withExtendedLifetime(library) {} }
-        let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_read(library.handle, text, text.utf8.count, design, error) }
-        unsafe self.init(made, in: library, relativeTo: directory)
+    public static func field(_ field: SurfaceField, at member: KeyPath<Record, UInt32>) -> Self { Self(.field(field.field), at: member) }
+
+    public static func surface(_ surface: Material, at member: KeyPath<Record, UInt32>) -> Self { Self(.surface(surface.number), at: member) }
+
+    public static func response(_ response: FieldResponse, at member: KeyPath<Record, field_response>) -> Self { Self(.response(response), at: member) }
+
+    @safe public static func guide(_ following: Following, over extent: SIMD2<Float> = .zero, at member: KeyPath<Record, material_guide>) -> Self {
+        unsafe Self(.guide(following, extent: extent), at: member)
     }
 
-    public convenience init(contentsOf url: URL, in library: MaterialLibrary) throws(RenderingError) {
-        let text = try RenderingError.bridging(as: { .libraryNotFound(url, $0) }, { try String(contentsOf: url, encoding: .utf8) })
-        try self.init(text, in: library, relativeTo: url.deletingLastPathComponent())
+    // --- [VARYING]
+
+    public static func control(_ control: FieldControl) -> Self { Self(control) }
+
+    public static func varying(_ member: KeyPath<Record, some FieldNumber>, following: Following) -> Self { Self(FieldControl(member, following: following)) }
+
+    public static func varying(
+        _ member: KeyPath<Record, some FieldNumber>, following field: Field, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value, lane: field_lane = .x,
+        reach: field_reach = .texel
+    ) -> Self { varying(member, following: Following(field, at: knots, blend: blend, measure: measure, lane: lane, reach: reach)) }
+
+    public static func varying(
+        _ member: KeyPath<Record, some FieldNumber>, following field: SurfaceField, at knots: [FieldResponse.Knot], blend: field_blend = .smooth, measure: field_measure = .value,
+        lane: field_lane = .x, reach: field_reach = .texel
+    ) -> Self { varying(member, following: field.field, at: knots, blend: blend, measure: measure, lane: lane, reach: reach) }
+}
+
+// --- [RECORDS]
+
+struct StatedRecord: Sendable {
+    indirect enum Content: Sendable {
+        case bytes(Data)
+        case field(Field)
+        case surface(UInt32)
+        case response(FieldResponse)
+        case guide(Following, extent: SIMD2<Float>)
+        case picture(FieldPicture)
+        case list(Data, count: Int)
+        case rows([StatedRecord])
+        case part(StatedRecord)
     }
 
-    public convenience init(_ material: Material, in library: MaterialLibrary, relativeTo directory: URL? = nil) throws(RenderingError) {
-        let arena = Arena()
-        defer { withExtendedLifetime((library, arena, material)) {} }
-        let images = unsafe material.nodes.enumerated().flatMap { index, node in
-            unsafe node.varying.enumerated().compactMap { varying, control in
-                unsafe control.pattern.path.map { path in unsafe material_image(path: arena.copy(path.utf8CString), node: index, varying: varying) }
+    struct Member: Sendable {
+        let offset: Int
+        let content: Content
+    }
+
+    enum Part: Sendable {
+        case member(Member)
+        case control(FieldControl)
+    }
+
+    let type: String
+    let bytes: Data?
+    let preset: String?
+    let name: String?
+    let members: [Member]
+    let controls: [FieldControl]
+
+    init(type: Any.Type, bytes: Data?, preset: String?, name: String?, members: [Part]) {
+        (self.type, self.bytes, self.preset, self.name) = (String(describing: type), bytes, preset, name)
+        self.members = members.compactMap { part in
+            switch part {
+            case .member(let member): member
+            case .control: nil
             }
         }
-        let graph = try unsafe material.graph(in: library, arena: arena)
-        let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_create(library.handle, graph, arena.buffer(images), images.count, design, error) }
-        unsafe self.init(made, in: library, relativeTo: directory)
-    }
-
-    @unsafe private init(_ handle: material_design, in library: MaterialLibrary, relativeTo directory: URL?) {
-        let runtime = library.runtime
-        let graph = unsafe runtime.design_graph_read(handle).pointee
-        var records: UnsafePointer<material_image>?
-        let count = unsafe runtime.design_images_read(handle, &records)
-        self.library = library
-        self.directory = directory
-        text = unsafe String(cString: runtime.design_text_read(handle))
-        images = unsafe UnsafeBufferPointer(start: records, count: count).map { image in
-            let path = unsafe String(cString: image.path)
-            let node = unsafe graph.nodes[image.node]
-            let control = unsafe UnsafeBufferPointer(start: node.varying, count: node.varying_count)[image.varying]
-            let offset = unsafe Int(control.offset)
-            let stage = unsafe library.stages[String(cString: node.stage)]
-            let color = stage?.parameters.values.contains { $0.containsColor(at: offset) } ?? false
-            return unsafe Image(path: path, url: URL(filePath: path, directoryHint: .notDirectory, relativeTo: directory).absoluteURL, isColor: color, node: image.node, control: image.varying)
+        controls = members.compactMap { part in
+            switch part {
+            case .control(let control): control
+            case .member: nil
+            }
         }
-        places = unsafe (0..<graph.count).map { node in unsafe String(cString: runtime.design_place_read(handle, node)) }
-        unsafe self.handle = handle
     }
 
-    deinit { withExtendedLifetime(library) { unsafe library.runtime.design_destroy(handle) } }
-
-    public func edited<Value: Encodable>(_ place: String, to value: Value) throws(RenderingError) -> MaterialDesign {
-        let json = try RenderingError.bridging(as: { .renderFailed($0) }) { try JSONEncoder().encode(value) }
-        return try edited(place, json: String(decoding: json, as: UTF8.self))
+    init(_ record: AuthoredRecord) {
+        (type, bytes, preset, name, controls) = (record.name, record.bytes, nil, nil, record.controls)
+        members = record.members.map { member in
+            let content: Content =
+                switch member.content {
+                case .field(let field): .field(field)
+                case .picture(let picture): .picture(picture)
+                case .rows(let rows, let count): .list(rows, count: count)
+                }
+            return Member(offset: member.offset, content: content)
+        }
     }
 
-    public func resetting(_ place: String) throws(RenderingError) -> MaterialDesign { try edited(place, json: nil) }
+    var pictures: [FieldPicture] {
+        members.flatMap { member -> [FieldPicture] in
+            switch member.content {
+            case .picture(let picture): [picture]
+            case .field(let field): StatedRecord(field.record).pictures
+            case .guide(let following, _): StatedRecord(following.field.record).pictures
+            case .part(let part): part.pictures
+            case .rows(let rows): rows.flatMap(\.pictures)
+            case .bytes, .surface, .response, .list: []
+            }
+        } + controls.flatMap { control in StatedRecord(control.following.field.record).pictures }
+    }
 
-    private func edited(_ place: String, json value: String?) throws(RenderingError) -> MaterialDesign {
-        defer { withExtendedLifetime(self) {} }
-        let made = try unsafe library.runtime.made { design, error in unsafe library.runtime.design_edit(handle, place, value, design, error) }
-        return unsafe MaterialDesign(made, in: library, relativeTo: directory)
+    var hasControls: Bool {
+        !controls.isEmpty
+            || members.contains { member in
+                switch member.content {
+                case .part(let part): part.hasControls
+                case .rows(let rows): rows.contains(where: \.hasControls)
+                case .bytes, .field, .surface, .response, .guide, .picture, .list: false
+                }
+            }
     }
 }

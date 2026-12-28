@@ -14,9 +14,36 @@ namespace Rasm.RhinoCommon.Capture;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PrinterMargins(UnitsNet.Length Left, UnitsNet.Length Top, UnitsNet.Length Right, UnitsNet.Length Bottom);
+public sealed record PrinterMargins(UnitsNet.Length Left, UnitsNet.Length Top, UnitsNet.Length Right, UnitsNet.Length Bottom) {
+    public static PrinterMargins None { get; } = new(UnitsNet.Length.Zero, UnitsNet.Length.Zero, UnitsNet.Length.Zero, UnitsNet.Length.Zero);
+}
 
-public sealed record PrinterForm(string Name, UnitsNet.Length Width, UnitsNet.Length Height, HashMap<SheetOrientation, PrinterMargins> Margins);
+public sealed record PrintPaper(UnitsNet.Length Width, UnitsNet.Length Height) {
+    public PrinterMargins Margins { get; init; } = PrinterMargins.None;
+
+    public SheetBounds Printable => new(Margins.Left, Margins.Bottom, Width - Margins.Right, Height - Margins.Top);
+
+    public static PrintPaper Of(Sheet sheet) => new(sheet.Extent.Width, sheet.Extent.Height);
+}
+
+public sealed record PrinterForm(string Name, UnitsNet.Length Width, UnitsNet.Length Height, HashMap<SheetOrientation, PrinterMargins> Margins) {
+    public Option<PrintPaper> Paper(SheetOrientation orientation)
+        => Margins.Find(orientation).Map(margins => orientation.Map(portrait: new PrintPaper(Width, Height), landscape: new PrintPaper(Height, Width)) with { Margins = margins });
+}
+
+public sealed record PrinterStretch {
+    private PrinterStretch(double horizontal, double vertical) => (Horizontal, Vertical) = (horizontal, vertical);
+
+    public static PrinterStretch None { get; } = new(1d, 1d);
+
+    public double Horizontal { get; }
+    public double Vertical { get; }
+
+    public static Fin<PrinterStretch> Measured((UnitsNet.Length Width, UnitsNet.Length Height) stated, (UnitsNet.Length Width, UnitsNet.Length Height) measured)
+        => Fault.Unless(Seq(stated.Width, stated.Height, measured.Width, measured.Height).ForAll(static side => side > UnitsNet.Length.Zero),
+                RhinoReason.OutOfRange, (stated, measured))
+            .Map(_ => new PrinterStretch((stated.Width / measured.Width).ToDouble(), (stated.Height / measured.Height).ToDouble()));
+}
 
 public sealed record PageTile(ViewCaptureSettings Page, Rectangle Area) {
     public Option<Guid> Mode { get; init; }

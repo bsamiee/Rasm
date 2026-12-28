@@ -2,12 +2,12 @@ using System.Numerics;
 using BenchmarkDotNet.Attributes;
 using Metal;
 using Rasm.Benchmarking;
+using Rasm.Imaging;
+using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Effects;
-using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
-using Rasm.Imaging.Tone;
 using Rasm.Metal.Frames;
 using Rasm.Testing;
 
@@ -33,13 +33,13 @@ public class FiltersBenchmarks : FramePassBenchmarks {
 
     private protected override int ExpectedStages => Regime is FilterRegime.BokehGather ? 3 : 2;
 
-    private protected override PixelPass PassAt(int slot)
+    private protected override Picture PassAt(int slot)
         => Regime switch {
-            FilterRegime.GaussianPyramid => new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
-            FilterRegime.BloomPyramid => new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Bloom(6)),
-            FilterRegime.LocalToneSurrounds => new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.LocalTone([0.1f], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
+            FilterRegime.GaussianPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Gaussian(24d, WrapMode.Clamp)),
+            FilterRegime.BloomPyramid => new Picture.Filtered(new Picture.Frame(), new ImageFilter.Bloom(6)),
+            FilterRegime.LocalToneSurrounds => new Picture.Filtered(new Picture.Frame(), new ImageFilter.LocalTone([0.1f], Gamut.Acescg) { Lift = new Vector2(1.5f, -2f) }),
             FilterRegime.BokehGather => Bokeh.Focal(
-                new PixelPass.Frame(), new BokehShape(Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d), Extent,
+                new Picture.Frame(), new BokehShape(Iris.Create(6, 0d, 0.2d, 0d, 1d), 0.05d), Extent,
                 new DistanceField.Box(new Vector2(0.25f, 0.125f), 0.25f), FieldPlacement.Default.Frame(Extent), 0.25f, 2, new VaryingNumber(16f)).ThrowIfFail(),
         };
 

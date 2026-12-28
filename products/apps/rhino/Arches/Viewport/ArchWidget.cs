@@ -1,4 +1,3 @@
-using Arches.Modeling.Masonry;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Drawing;
 using Arches.Viewport.Inspection;
@@ -55,7 +54,7 @@ internal static class ArchWidget {
                     : proposed ? ArchPreview.Preview(arch.Arch, settled: true)
                     : arch is { Touched: true, Thrust: true, Arch.Ring.IsSome: true, Menu.IsNone: true } ? ArchPreview.XRay(arch.Arch) : Widget.Empty);
             return outline + (arch.Menu.IsNone ? Handles(state) : Widget.Empty)
-                + (arch is { Draft.IsNone: true, Touched: true } ? Standing.PreparePlaces(arch) : Widget.Empty)
+                + (arch is { Draft.IsNone: true, Touched: true } ? ThrustSolutions.PreparePlaces(arch) : Widget.Empty)
                 + (opening ? GuideDrawing.Opening(arch.Arch) : Widget.Empty)
                 + (state.Document.IsHeadless && arch.Draft.IsSome ? Crown(state, None) : Widget.Empty);
         }

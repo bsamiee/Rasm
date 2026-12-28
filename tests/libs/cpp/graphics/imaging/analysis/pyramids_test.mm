@@ -1,6 +1,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
 
 #include <algorithm>
 #include <array>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include "metal/image.hpp"
+#include "testing/tolerance.hpp"
 
 extern "C" {
 #include "graphics/imaging/analysis/pyramids.h"
@@ -173,6 +175,27 @@ TEST_CASE("A mean stays finite over infinite light and missing numbers, and in l
         CHECK_THAT(halves[1][4U * 32U + 2U][0], Catch::Matchers::WithinULP(most, 0));
         CHECK_THAT(halves.back()[0][0], Catch::Matchers::WithinRel(lamp / 4096.0F, 1e-5F));
     });
+}
+
+TEST_CASE("An area mean weighs each texel by the share it covers and drops transparent texels", "[gpu][analysis]") {
+    with_image(2, 1, [](const Image& image) static {
+        constexpr std::array<std::array<float, 4>, 5> row{{{1.0F, 0.0F, 0.0F, 1.0F}, {2.0F, 0.0F, 0.0F, 1.0F}, {4.0F, 0.0F, 0.0F, 1.0F}, {8.0F, 0.0F, 0.0F, 1.0F}, {16.0F, 0.0F, 0.0F, 0.0F}}};
+        const auto actual = image.pass("imaging_area_mean", {image.plane(row, row.size())});
+        const float span = static_cast<float>(row.size()) / static_cast<float>(image.extent.width);
+        const std::array expected{std::array{(row[0][0] + row[1][0] + 0.5F * row[2][0]) / span, 0.0F, 0.0F, 1.0F}, std::array{(0.5F * row[2][0] + row[3][0]) / span, 0.0F, 0.0F, 1.5F / span}};
+        image.each_pixel(actual, [&](NSUInteger x, NSUInteger, const auto& texel) {
+            CAPTURE(x);
+            CHECK_THAT(texel, Catch::Matchers::RangeEquals(expected[x], test::Tolerance{1e-5}));
+        });
+    });
+}
+
+TEST_CASE("An area mean takes a row as wide as a texture into one texel", "[gpu][analysis]") {
+    const auto actual = with_image(1, 1, [](const Image& image) static {
+        const auto row = image.plane(Image::table_width, 1, [](NSUInteger x, NSUInteger) static { return std::array{x % 2U == 0U ? 1.0F : 0.5F, 0.25F, 0.0F, 1.0F}; });
+        return image.pass("imaging_area_mean", {row});
+    });
+    CHECK_THAT(actual[0], Catch::Matchers::RangeEquals(std::array{(1.0F + 0.5F) / 2.0F, 0.25F, 0.0F, 1.0F}, test::Tolerance{1e-6}));
 }
 
 }

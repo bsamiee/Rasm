@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using Rasm.Editing.Properties;
+using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
-using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Imaging.Effects;
 

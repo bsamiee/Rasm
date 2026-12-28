@@ -1,6 +1,6 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
 using SkiaSharp;

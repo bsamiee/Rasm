@@ -6,14 +6,13 @@
 #include <bit>
 #include <cstdint>
 
+#include "rhino/buffers.h"
+#include "rhino/errors.h"
+#include "rhino/events.h"
 #include "rhino/events/events.h"
-#include "rhino/values/buffers.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/events.h"
-#include "rhino/values/identities.h"
+#include "rhino/identities.h"
 #include "rhino/viewport/modes.h"
 #include "rhino/viewport/pipelines.h"
-#include "rhino/viewport/realtime.h"
 #include "rhino/viewport/views.h"
 #include "rhino_host/library_session.hpp"
 
@@ -36,10 +35,6 @@ auto check_refusal(const test::Library_session& library, rhino_status reason, au
 
 template <typename Callbacks>
 constexpr Callbacks ignored{.on = [](void*, const auto*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
-
-auto realtime_mode(rhino_text name) -> rhino_realtime_mode {
-    return {.id = test::new_uuid(), .name = name, .hud = rhino_realtime_hud_flags_none, .fast_draw = false, .capture_progress = false, .reserved = {}};
-}
 
 }
 
@@ -75,7 +70,7 @@ TEST_CASE("Reset and display mode access refuse workers before consulting a docu
     CHECK(deliveries == 0U);
 }
 
-TEST_CASE("Pipeline and realtime names and status text refuse an embedded NUL Rhino would cut", "[rhino][viewport]") {
+TEST_CASE("A pipeline name refuses an embedded NUL Rhino would cut", "[rhino][viewport]") {
     ON::Begin();
     const test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
@@ -83,18 +78,12 @@ TEST_CASE("Pipeline and realtime names and status text refuse an embedded NUL Rh
         .id = test::new_uuid(), .name = truncated, .replaced = rhino_pipeline_stage_flags_none, .observed = rhino_pipeline_stage_flags_none, .wireframe = true, .shaded = false, .reserved = {}
     };
     check_refusal(library, rhino_status_invalid, rhino_pipeline_register, pipeline, ignored<rhino_pipeline_callbacks>);
-    check_refusal(library, rhino_status_invalid, rhino_realtime_mode_register, realtime_mode(truncated), ignored<rhino_realtime_callbacks>);
-    rhino_realtime_state state{};
-    state.status = truncated;
-    CHECK(rhino_realtime_state_set(library.ownership.get(), rhino_handle{}, 0U, &state) == rhino_status_invalid);
 }
 
-TEST_CASE("Without RDK a realtime mode and a channel watch publish no handles", "[rhino][viewport]") {
+TEST_CASE("Without RDK a channel watch publishes no handle", "[rhino][viewport]") {
     ON::Begin();
     const test::Library_session library;
     REQUIRE(library.opened == rhino_status_done);
-
-    check_refusal(library, rhino_status_declined, rhino_realtime_mode_register, realtime_mode(whole), ignored<rhino_realtime_callbacks>);
 
     constexpr auto audience = static_cast<rhino_headless_flags>(rhino_headless_flags_application | rhino_headless_flags_documents);
     const rhino_watch watch{

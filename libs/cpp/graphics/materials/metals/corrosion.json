@@ -1,53 +1,95 @@
 {
-    "material_climate": {
-        "indoor": { "temperature": 293.0, "humidity": 0.45, "sulfur": 1.0, "chloride": 0.5 },
-        "rural": { "temperature": 283.0, "humidity": 0.77, "sulfur": 2.0, "chloride": 3.0 },
-        "urban": { "temperature": 284.0, "humidity": 0.76, "sulfur": 15.0, "chloride": 5.0 },
-        "industrial": { "temperature": 283.0, "humidity": 0.78, "sulfur": 90.0, "chloride": 10.0 },
-        "marine": { "temperature": 288.0, "humidity": 0.8, "sulfur": 5.0, "chloride": 300.0 }
+    "shading_climate": {
+        "of_its_place": {
+            "temperature": { "field": { "stage": "material_setting", "base": "temperature" } },
+            "humidity": { "field": { "stage": "material_setting", "base": "humidity" } },
+            "rain": { "field": { "stage": "material_setting", "base": "rain" } },
+            "sulfur": { "field": { "stage": "material_setting", "base": "sulfur" } },
+            "sulfide": { "field": { "stage": "material_setting", "base": "sulfide" } },
+            "chloride": { "field": { "stage": "material_setting", "base": "chloride" } }
+        }
     },
     "material_corrodibility": {
-        "steel": { "sulfur": { "loss": 1.77, "exponent": 0.52, "humidity": 2.0, "reference": 283.15, "cooling": 0.15, "warming": -0.054 }, "chloride": { "loss": 0.102, "exponent": 0.62, "humidity": 3.3, "reference": 273.15, "cooling": 0.04, "warming": 0.04 }, "exponent": 0.523, "steady": 20.0, "density": 7850.0 },
-        "weathering_steel": { "base": "steel", "exponent": 0.3 },
-        "zinc": { "sulfur": { "loss": 0.0129, "exponent": 0.44, "humidity": 4.6, "reference": 283.15, "cooling": 0.038, "warming": -0.071 }, "chloride": { "loss": 0.0175, "exponent": 0.57, "humidity": 0.8, "reference": 273.15, "cooling": 0.085, "warming": 0.085 }, "exponent": 0.813, "steady": 20.0, "density": 7140.0 },
+        "steel": {
+            "sulfur": { "loss": 1.77, "exponent": 0.52, "humidity": 2.0, "reference": 283.15, "cooling": 0.15, "warming": -0.054 },
+            "chloride": { "loss": 0.102, "exponent": 0.62, "humidity": 3.3, "reference": 273.15, "cooling": 0.04, "warming": 0.04 },
+            "exponent": 0.523,
+            "steady": 20.0,
+            "density": 7850.0,
+            "dissolving": 0.01,
+            "source": "ISO 9223:2012 dose-response function and ISO 9224:2012 exponent B1. Iron in the runoff is an estimate"
+        },
+        "weathering_steel": { "base": "steel", "exponent": 0.3, "dissolving": 0.006, "source": "ISO 9223:2012 dose-response function and ISO 9224:2012 exponent B1. The exponent and the iron in the runoff are estimates" },
+        "zinc": {
+            "sulfur": { "loss": 0.0129, "exponent": 0.44, "humidity": 4.6, "reference": 283.15, "cooling": 0.038, "warming": -0.071 },
+            "chloride": { "loss": 0.0175, "exponent": 0.57, "humidity": 0.8, "reference": 273.15, "cooling": 0.085, "warming": 0.085 },
+            "exponent": 0.813,
+            "steady": 20.0,
+            "density": 7140.0,
+            "dissolving": 0.0041,
+            "source": "ISO 9223:2012 dose-response function and ISO 9224:2012 exponent B1. Runoff of 1.9 to 2.5 g/(m² a) reported from Stockholm"
+        },
         "copper": {
             "sulfur": { "loss": 0.0053, "exponent": 0.26, "humidity": 5.9, "reference": 283.15, "cooling": 0.126, "warming": -0.08 },
             "chloride": { "loss": 0.01025, "exponent": 0.27, "humidity": 3.6, "reference": 273.15, "cooling": 0.049, "warming": 0.049 },
             "exponent": 0.667,
             "steady": 20.0,
-            "density": 8960.0
-        }
+            "density": 8960.0,
+            "dissolving": 0.0024,
+            "source": "ISO 9223:2012 dose-response function and ISO 9224:2012 exponent B1. Runoff of 1.2 to 1.5 g/(m² a) reported from Stockholm"
+        },
+        "bronze": { "base": "copper", "density": 8800.0 },
+        "aluminum": {
+            "sulfur": { "loss": 0.0042, "exponent": 0.73, "humidity": 2.5, "reference": 283.15, "cooling": 0.009, "warming": -0.043 },
+            "chloride": { "loss": 0.0018, "exponent": 0.6, "humidity": 2.0, "reference": 273.15, "cooling": 0.094, "warming": 0.094 },
+            "exponent": 0.728,
+            "steady": 20.0,
+            "density": 2700.0,
+            "dissolving": 0.0002,
+            "source": "ISO 9223:2012 dose-response function and ISO 9224:2012 exponent B1. The runoff is an estimate"
+        },
+        "silver": { "sulfur": { "loss": 0.012, "humidity": 1.5, "reference": 293.15 }, "exponent": 0.7, "steady": 20.0, "density": 10490.0, "source": "Estimate of 40 nm of sulfide in the first year of a room" }
     },
     "material_corrosion_product": {
-        "magnetite": { "matter": { "fresh": { "color": [0.06, 0.045, 0.038], "roughness": 0.6 }, "aged": { "color": [0.07, 0.062, 0.058], "roughness": 0.7 }, "turning": 1.0, "scattering": 200000.0, "porosity": 0.1, "ior": 2.42 }, "density": 5170.0, "metal": 0.724, "share": 0.3, "limit": 0.0001 },
-        "rust": {
+        "magnetite": { "matter": { "fresh": { "color": [0.06, 0.045, 0.038], "roughness": 0.6 }, "aged": { "color": [0.07, 0.062, 0.058], "roughness": 0.7 }, "turning": 1.0, "scattering": 200000.0, "porosity": 0.1, "ior": 2.42 }, "density": 5170.0, "metal": 0.724, "share": 1.0, "limit": 6e-5, "wetness": 1.5 },
+        "lepidocrocite": {
+            "matter": { "fresh": { "color": [0.4858, 0.1873, 0.035], "roughness": 0.82 }, "aged": { "color": [0.238, 0.082, 0.026], "roughness": 0.78 }, "turning": 1.2, "separation": 1.6, "scattering": 60000.0, "porosity": 0.35, "ior": 2.0 },
+            "density": 4090.0,
+            "metal": 0.629,
+            "share": 1.0,
+            "limit": 0.008,
+            "lasting": 4.0,
+            "source": "Fresh: Munsell median of Scheinost and Schwertmann 1999, as tabled by Torrent and Barrón 2002, 6.8YR 5.5/8.2. Aged: Color clusters of the CC0 map rust_coarse_01, Poly Haven"
+        },
+        "goethite": {
             "matter": {
-                "fresh": { "color": [0.36, 0.132, 0.018], "roughness": 0.76 },
-                "aged": { "color": [0.155, 0.081, 0.034], "roughness": 0.68 },
-                "dried": { "color": [0.115, 0.076, 0.055], "roughness": 0.6 },
-                "sealed": { "color": [0.062, 0.048, 0.04], "roughness": 0.56 },
-                "turning": 3.0,
-                "drying": 9.0,
-                "sealing": 90.0,
+                "fresh": { "color": [0.177, 0.059, 0.019], "roughness": 0.74 },
+                "aged": { "color": [0.139, 0.045, 0.014], "roughness": 0.7 },
+                "dried": { "color": [0.098, 0.034, 0.013], "roughness": 0.66 },
+                "sealed": { "color": [0.073, 0.024, 0.009], "roughness": 0.6 },
+                "turning": 4.0,
+                "drying": 14.0,
+                "sealing": 60.0,
                 "burial": 0.0008,
                 "separation": 2.2,
                 "scattering": 60000.0,
-                "porosity": 0.35,
-                "ior": 2.0
+                "porosity": 0.3,
+                "ior": 2.1
             },
-            "density": 4090.0,
+            "density": 4260.0,
             "metal": 0.629,
-            "share": 0.65,
-            "limit": 0.01
+            "share": 1.0,
+            "limit": 0.008,
+            "forming": 6.0,
+            "wetness": -0.5,
+            "source": "Color clusters of the CC0 map rust_coarse_01, Poly Haven"
         },
         "akaganeite": {
             "matter": {
-                "fresh": { "color": [0.34, 0.115, 0.022], "roughness": 0.88 },
-                "aged": { "color": [0.21, 0.072, 0.03], "roughness": 0.82 },
-                "dried": { "color": [0.185, 0.068, 0.052], "roughness": 0.8 },
+                "fresh": { "color": [0.2229, 0.0775, 0.0246], "roughness": 0.86 },
+                "aged": { "color": [0.14, 0.046, 0.016], "roughness": 0.82 },
                 "sealed": { "color": [0.05, 0.021, 0.012], "roughness": 0.74 },
-                "turning": 1.5,
-                "drying": 9.0,
+                "turning": 2.5,
                 "sealing": 200.0,
                 "burial": 5e-5,
                 "separation": 1.6,
@@ -57,33 +99,54 @@
             },
             "density": 3520.0,
             "metal": 0.59,
-            "share": 0.65,
-            "limit": 0.01
+            "share": 1.0,
+            "limit": 0.01,
+            "chloride": 120.0,
+            "wetness": 0.5,
+            "source": "Fresh: Munsell median of Scheinost and Schwertmann 1999, as tabled by Torrent and Barrón 2002, 5.2YR 3.8/5.8. The salt level is an estimate"
+        },
+        "black_rust": {
+            "matter": { "fresh": { "color": [0.066, 0.024, 0.015], "roughness": 0.62 }, "aged": { "color": [0.03, 0.013, 0.01], "roughness": 0.58 }, "turning": 3.0, "separation": 2.4, "scattering": 150000.0, "porosity": 0.2, "ior": 2.42 },
+            "density": 5170.0,
+            "metal": 0.724,
+            "share": 0.12,
+            "limit": 0.008,
+            "forming": 2.0,
+            "wetness": 3.0,
+            "source": "Darkest clusters of the CC0 map rusty_painted_metal, Poly Haven"
+        },
+        "young_patina": {
+            "base": "lepidocrocite",
+            "matter": { "fresh": { "color": [0.1588, 0.0585, 0.0227], "roughness": 0.86 }, "aged": { "color": [0.1289, 0.0402, 0.0146], "roughness": 0.82 }, "turning": 0.5, "separation": 0.6 },
+            "lasting": 2.5,
+            "source": "CIELAB of a natural weathering steel patina, Crespo et al. 2022, Metals 12:977, D65/10°, 3 and 6 months"
         },
         "nanogoethite": {
             "matter": {
-                "fresh": { "color": [0.48, 0.19, 0.09], "roughness": 0.88 },
-                "aged": { "color": [0.17, 0.06, 0.027], "roughness": 0.8 },
-                "dried": { "color": [0.095, 0.033, 0.018], "roughness": 0.78 },
+                "fresh": { "color": [0.1551, 0.0576, 0.0292], "roughness": 0.84 },
+                "aged": { "color": [0.1508, 0.0583, 0.0291], "roughness": 0.78 },
+                "dried": { "color": [0.095, 0.033, 0.018], "roughness": 0.76 },
                 "sealed": { "color": [0.055, 0.024, 0.016], "roughness": 0.72 },
-                "turning": 4.5,
-                "drying": 6.0,
+                "turning": 1.0,
+                "drying": 9.0,
                 "sealing": 120.0,
                 "burial": 0.0004,
                 "separation": 0.8,
                 "scattering": 150000.0,
-                "porosity": 0.35,
+                "porosity": 0.3,
                 "ior": 2.0
             },
             "density": 4260.0,
             "metal": 0.629,
-            "share": 0.65,
-            "limit": 0.0004
+            "share": 1.0,
+            "limit": 0.0006,
+            "forming": 1.5,
+            "source": "CIELAB of a natural weathering steel patina, Crespo et al. 2022, Metals 12:977, D65/10°, 12 and 24 months. The darker tones of later years are estimates"
         },
-        "cuprite": { "matter": "cuprite", "density": 6000.0, "metal": 0.888, "share": 0.5, "limit": 6e-6 },
-        "tenorite": { "matter": "tenorite", "density": 6310.0, "metal": 0.799, "share": 0.5, "limit": 2e-5 },
+        "cuprite": { "matter": "cuprite", "density": 6100.0, "metal": 0.888, "share": 1.0, "limit": 7e-6, "source": "Natural layers of 5 to 10 µm, Coatings 2019 9:837. Full color at 0.8 µm, Leygraf et al. 2019, Corrosion Science 157:337" },
+        "tenorite": { "matter": "tenorite", "density": 6310.0, "metal": 0.799, "share": 1.0, "limit": 1.5e-5 },
         "chalcocite": { "matter": "chalcocite", "density": 5650.0, "metal": 0.799, "share": 1.0, "limit": 4e-6 },
-        "brochantite": { "matter": { "base": "brochantite", "fresh": { "color": [0.21, 0.265, 0.252] }, "aged": { "color": [0.108, 0.145, 0.146] }, "dried": { "color": [0.33, 0.43, 0.395] }, "sealed": { "color": [0.095, 0.105, 0.105] } }, "density": 3970.0, "metal": 0.562, "share": 0.4, "limit": 4e-5, "onset": 7.0 },
+        "brochantite": { "matter": "brochantite", "density": 3970.0, "metal": 0.562, "share": 1.0, "limit": 4.5e-5, "forming": 12.0, "sulfur": 4.0, "source": "Natural layers of 5 to 40 µm, Coatings 2019 9:837. 12 µm hide the cuprite, Leygraf et al. 2019, Corrosion Science 157:337" },
         "atacamite": {
             "matter": {
                 "fresh": { "color": [0.3, 0.52, 0.48], "roughness": 0.7 },
@@ -100,103 +163,171 @@
             },
             "density": 3760.0,
             "metal": 0.595,
-            "share": 0.35,
+            "share": 1.0,
             "limit": 6e-5,
-            "onset": 5.0
+            "forming": 8.0,
+            "chloride": 60.0
         },
-        "zincite": { "matter": "zincite", "density": 5600.0, "metal": 0.803, "share": 0.3, "limit": 1e-5 },
-        "hydrozincite": { "matter": { "fresh": { "color": [0.78, 0.78, 0.75], "roughness": 0.85 }, "aged": { "color": [0.55, 0.56, 0.55], "roughness": 0.75 }, "turning": 3.0, "scattering": 100000.0, "porosity": 0.6, "ior": 1.65, "fuzz": 0.2 }, "density": 4000.0, "metal": 0.595, "share": 0.7, "limit": 0.001 }
+        "zincite": { "matter": "zincite", "density": 5600.0, "metal": 0.803, "share": 0.5, "limit": 5e-6 },
+        "hydrozincite": {
+            "matter": { "fresh": { "color": [0.78, 0.78, 0.75], "roughness": 0.85 }, "aged": { "color": [0.55, 0.56, 0.55], "roughness": 0.75 }, "turning": 3.0, "separation": 1.0, "scattering": 100000.0, "porosity": 0.5, "ior": 1.65, "fuzz": 0.2 },
+            "density": 3800.0,
+            "metal": 0.595,
+            "share": 1.0,
+            "limit": 2.5e-5
+        },
+        "simonkolleite": {
+            "matter": { "fresh": { "color": [0.84, 0.84, 0.82], "roughness": 0.92 }, "aged": { "color": [0.7, 0.7, 0.68], "roughness": 0.86 }, "turning": 2.0, "separation": 1.6, "scattering": 90000.0, "porosity": 0.55, "ior": 1.65, "fuzz": 0.35 },
+            "density": 3200.0,
+            "metal": 0.592,
+            "share": 1.0,
+            "limit": 0.0002,
+            "chloride": 60.0,
+            "wetness": 1.0
+        },
+        "zinc_hydroxysulfate": {
+            "matter": { "fresh": { "color": [0.8, 0.8, 0.79], "roughness": 0.88 }, "aged": { "color": [0.5, 0.51, 0.51], "roughness": 0.8 }, "turning": 4.0, "separation": 1.2, "scattering": 60000.0, "porosity": 0.5, "ior": 1.56, "fuzz": 0.1 },
+            "density": 2700.0,
+            "metal": 0.476,
+            "share": 1.0,
+            "limit": 4e-5,
+            "forming": 0.5,
+            "sulfur": 20.0
+        },
+        "alumina": { "matter": { "fresh": { "color": [0.62, 0.63, 0.64], "roughness": 0.35 }, "aged": { "color": [0.5, 0.51, 0.52], "roughness": 0.5 }, "turning": 10.0, "scattering": 300000.0, "porosity": 0.05, "ior": 1.65 }, "density": 3050.0, "metal": 0.45, "share": 1.0, "limit": 3e-7 },
+        "bayerite": {
+            "matter": { "fresh": { "color": [0.8, 0.8, 0.79], "roughness": 0.92 }, "aged": { "color": [0.55, 0.55, 0.54], "roughness": 0.86 }, "turning": 8.0, "separation": 1.0, "scattering": 120000.0, "porosity": 0.6, "ior": 1.58, "fuzz": 0.15 },
+            "density": 2530.0,
+            "metal": 0.346,
+            "share": 1.0,
+            "limit": 4e-6
+        },
+        "acanthite": { "matter": "acanthite", "density": 7240.0, "metal": 0.871, "share": 1.0, "limit": 4e-7, "source": "Yellow at 10 nm, violet at 26, blue at 47, then dark gray, doi 10.1186/s40494-015-0066-x" },
+        "chlorargyrite": {
+            "matter": { "fresh": { "color": [0.46, 0.42, 0.44], "roughness": 0.6 }, "aged": { "color": [0.2, 0.17, 0.2], "roughness": 0.62 }, "turning": 1.0, "separation": 1.5, "scattering": 120000.0, "porosity": 0.2, "ior": 2.07 },
+            "density": 5560.0,
+            "metal": 0.753,
+            "share": 1.0,
+            "limit": 1e-5,
+            "forming": 5.0,
+            "chloride": 100.0,
+            "wetness": 1.5
+        }
     },
     "material_corrosion_system": {
         "steel": {
             "metal": "steel",
             "inner": "magnetite",
-            "outer": "rust",
+            "outer": [
+                { "name": "lepidocrocite", "base": "lepidocrocite" },
+                { "name": "goethite", "base": "goethite" },
+                { "name": "akaganeite", "base": "akaganeite" },
+                { "name": "black_rust", "base": "black_rust" }
+            ],
             "attack": { "preference": { "edge": 1.0, "seam": 1.0, "pit": 1.0, "moisture": 2.0, "runoff": 1.0, "reach": 0.002, "clustering": 0.9, "cluster": 0.12 }, "sites": { "spacing": 0.02, "delay": 0.5, "speed": 0.05, "speed_spread": 1.5, "raggedness": 0.45, "generations": 3 }, "drift": [0.0, 0.06], "seed": 11 },
-            "crust": { "sites": { "spacing": 0.012, "delay": 0.06, "speed": 0.1, "speed_spread": 1.0, "raggedness": 0.3, "generations": 5 }, "relief": 0.03, "gathering": 1.0, "crystal": 0.001, "crumble": 0.05, "variation": 1.2, "patch": 0.12, "renewal": 8.0 },
-            "scaling": { "sites": { "spacing": 0.06, "delay": 200.0, "speed": 0.0025, "speed_spread": 1.5, "raggedness": 0.8, "generations": 5 }, "onset": 8.0, "lift": 6e-5, "lamella": 7e-5, "step": 0.003, "regrowth": 0.3 },
-            "bleed": 0.003,
-            "stain": 5e-6
+            "crust": { "sites": { "spacing": 0.012, "delay": 0.06, "speed": 0.1, "speed_spread": 1.0, "raggedness": 0.3, "generations": 5 }, "relief": 0.03, "gathering": 1.0, "crystal": 0.001, "crumble": 0.05, "variation": 1.2, "patch": 0.06, "renewal": 8.0 },
+            "bleed": 0.006,
+            "scaling": {
+                "shedding": {
+                    "fronts": { "preference": { "edge": 0.8, "seam": 1.0, "reach": 0.004, "clustering": 0.8, "cluster": 0.15 }, "sites": { "spacing": 0.06, "delay": 200.0, "speed": 0.0025, "speed_spread": 1.5, "raggedness": 0.8, "generations": 5 }, "seed": 16 },
+                    "age": 17.0,
+                    "sheet": 7e-5,
+                    "tread": 0.003,
+                    "edge": 2.0,
+                    "crumbling": 0.0006,
+                    "seed": 17
+                },
+                "lift": 6e-5,
+                "reach": 0.006,
+                "regrowth": 0.3
+            },
+            "settling": 0.4,
+            "crevice": 0.0006
+        },
+        "marine_steel": {
+            "base": "steel",
+            "attack": { "preference": { "clustering": 1.0, "cluster": 0.08 }, "sites": { "spacing": 0.03, "delay": 0.1, "speed": 0.25, "generations": 5 }, "drift": [0.0, 0.09], "grain": 0.02, "seed": 13 },
+            "crust": { "relief": 0.004, "crumble": 0.04, "variation": 0.5, "patch": 0.04 },
+            "pitting": { "sites": { "spacing": 0.007, "delay": 1.2, "speed": 0.0012, "speed_spread": 1.0, "raggedness": 0.4, "generations": 2 }, "depth": 0.08, "rim": 0.1, "width": 0.5, "largest": 0.0016, "cleared": 0.6, "chloride": 300.0 },
+            "bleed": 0.01,
+            "scaling": { "shedding": { "age": 3.0, "sheet": 0.00012, "fronts": { "sites": { "delay": 90.0 } } } }
+        },
+        "lapped_steel": {
+            "base": "steel",
+            "attack": { "preference": { "edge": 0.5, "seam": 6.0, "pit": 0.5, "reach": 0.0012, "clustering": 0.7, "cluster": 0.05 }, "sites": { "spacing": 0.012, "delay": 60.0, "speed": 0.0012, "raggedness": 0.55, "generations": 4 }, "drift": [0.0, 0.0006], "seed": 21 },
+            "crust": { "crystal": 0.0004, "crumble": 0.08, "patch": 0.03 },
+            "bleed": 0.004,
+            "settling": 0.6,
+            "crevice": 0.0012
         },
         "underfilm_steel": {
             "base": "steel",
-            "outer": {
-                "matter": {
-                    "fresh": { "color": [0.27, 0.074, 0.017], "roughness": 0.78 },
-                    "aged": { "color": [0.086, 0.018, 0.006], "roughness": 0.83 },
-                    "dried": { "color": [0.15, 0.038, 0.011], "roughness": 0.86 },
-                    "sealed": { "color": [0.037, 0.009, 0.003], "roughness": 0.7 },
-                    "turning": 1.1,
-                    "drying": 6.0,
-                    "sealing": 4.5,
-                    "burial": 8e-5,
-                    "scattering": 85000.0
-                }
-            },
             "attack": { "preference": { "clustering": 0.4 }, "sites": { "spacing": 0.009, "delay": 0.08, "speed": 0.1 } },
-            "crust": { "variation": 0.65, "patch": 0.045, "crystal": 0.0006, "crumble": 0.09 },
+            "crust": { "variation": 0.65, "patch": 0.03, "crystal": 0.0006, "crumble": 0.09 },
             "pitting": { "sites": { "spacing": 0.008, "delay": 2.0, "speed": 0.001, "speed_spread": 1.3, "raggedness": 0.3, "generations": 3 }, "depth": 0.08, "rim": 0.2, "width": 0.3, "largest": 0.002, "cleared": 0.65, "chloride": 3.0 },
             "bleed": 0.009,
-            "stain": 4e-6
-        },
-        "marine_steel": {
-            "metal": "steel",
-            "inner": "magnetite",
-            "outer": "akaganeite",
-            "attack": {
-                "preference": { "edge": 1.0, "seam": 1.0, "pit": 1.0, "moisture": 2.0, "runoff": 1.0, "reach": 0.002, "clustering": 1.0, "cluster": 0.08 },
-                "sites": { "spacing": 0.03, "delay": 0.1, "speed": 0.25, "speed_spread": 1.5, "raggedness": 0.45, "generations": 5 },
-                "drift": [0.0, 0.09],
-                "grain": 0.02,
-                "seed": 13
-            },
-            "crust": { "sites": { "spacing": 0.012, "delay": 0.06, "speed": 0.1, "speed_spread": 1.0, "raggedness": 0.3, "generations": 5 }, "relief": 0.004, "gathering": 1.0, "crystal": 0.001, "crumble": 0.04, "variation": 0.5, "patch": 0.12, "renewal": 8.0 },
-            "pitting": { "sites": { "spacing": 0.007, "delay": 1.2, "speed": 0.0012, "speed_spread": 1.0, "raggedness": 0.4, "generations": 2 }, "depth": 0.08, "rim": 0.1, "width": 0.5, "largest": 0.0016, "cleared": 0.4, "chloride": 300.0 },
-            "bleed": 0.006,
-            "stain": 1.5e-6
+            "settling": 0.5
         },
         "weathering_steel": {
             "metal": "weathering_steel",
             "inner": "magnetite",
-            "outer": "nanogoethite",
+            "outer": [
+                { "name": "young_patina", "base": "young_patina" },
+                { "name": "nanogoethite", "base": "nanogoethite" },
+                { "name": "akaganeite", "base": "akaganeite" }
+            ],
             "attack": { "preference": { "runoff": 1.0, "reach": 0.002, "clustering": 0.4, "cluster": 0.4 }, "sites": { "spacing": 0.01, "delay": 0.03, "speed": 0.2, "speed_spread": 1.0, "raggedness": 0.3 }, "seed": 41 },
-            "crust": { "sites": { "spacing": 0.006, "delay": 120.0, "speed": 0.002, "raggedness": 0.4, "generations": 2 }, "relief": 0.04, "gathering": 1.0, "crystal": 0.0012, "crumble": 0.06, "variation": 0.4, "patch": 0.08 },
+            "crust": { "sites": { "spacing": 0.006, "delay": 120.0, "speed": 0.002, "raggedness": 0.4, "generations": 2 }, "relief": 0.04, "gathering": 1.0, "crystal": 0.0012, "crumble": 0.06, "variation": 0.4, "patch": 0.05 },
+            "bleed": 0.004,
+            "settling": 0.3,
+            "crevice": 0.0006,
             "streaking": {
                 "tracks": { "preference": { "runoff": 2.0, "reach": 0.002, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.2, "delay": 2.0, "generations": 2 }, "grain": 0.1, "wander": 0.006, "seed": 43 },
                 "run": { "length": 0.5, "width": 0.008, "spreading": 0.02, "fall": 1.5708, "filling": 3.0 },
                 "threshold": 0.2,
                 "softness": 0.5,
-                "washed": 0.3
+                "washed": 0.3,
+                "dried": 0.2
             }
         },
         "copper": {
             "metal": "copper",
             "inner": "cuprite",
-            "outer": "brochantite",
+            "outer": [
+                { "name": "brochantite", "base": "brochantite" },
+                { "name": "atacamite", "base": "atacamite" }
+            ],
             "attack": { "preference": { "seam": 0.5, "moisture": 1.0, "runoff": 0.5, "reach": 0.01, "clustering": 0.35, "cluster": 0.25 }, "sites": { "spacing": 0.01, "delay": 0.05, "speed": 0.35, "speed_spread": 1.0, "raggedness": 0.2 }, "seed": 51 },
-            "crust": { "sites": { "spacing": 0.0046, "delay": 25.0, "speed": 6e-5, "speed_spread": 1.0, "raggedness": 0.5, "generations": 3 }, "relief": 0.05, "gathering": 1.0, "crystal": 0.00115, "crumble": 0.25, "variation": 0.6, "patch": 0.25 },
+            "crust": { "sites": { "spacing": 0.0046, "delay": 25.0, "speed": 6e-5, "speed_spread": 1.0, "raggedness": 0.5, "generations": 3 }, "relief": 0.05, "gathering": 1.0, "crystal": 0.00115, "crumble": 0.25, "variation": 0.6, "patch": 0.035 },
+            "bleed": 0.004,
+            "settling": 0.3,
+            "crevice": 0.0005,
             "streaking": {
                 "tracks": { "preference": { "runoff": 2.0, "reach": 0.002, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.25, "delay": 60.0, "generations": 2 }, "grain": 0.08, "wander": 0.004, "seed": 63 },
                 "run": { "length": 0.5, "width": 0.007, "spreading": 0.02, "fall": 1.5708, "filling": 30.0 },
                 "threshold": 0.2,
                 "softness": 0.2,
                 "washed": 0.35,
-                "lip": 1e-5
+                "dried": 0.4
             }
         },
         "bronze": {
-            "metal": "copper",
+            "base": "copper",
+            "metal": "bronze",
             "inner": "tenorite",
-            "outer": "atacamite",
-            "attack": { "sites": { "spacing": 0.01, "delay": 0.05, "speed": 0.35 }, "seed": 71 },
-            "crust": { "crystal": 0.0006, "crumble": 0.04, "variation": 0.8, "patch": 0.2 },
+            "outer": [
+                { "name": "brochantite", "base": "brochantite" },
+                { "name": "atacamite", "base": "atacamite" }
+            ],
+            "attack": { "seed": 71 },
+            "crust": { "crystal": 0.0006, "crumble": 0.04, "variation": 0.8, "patch": 0.08 },
             "streaking": {
                 "tracks": { "preference": { "runoff": 2.0, "reach": 0.002, "clustering": 0.6, "cluster": 0.3 }, "sites": { "spacing": 0.03, "delay": 90.0, "generations": 2 }, "grain": 0.05, "wander": 0.005, "seed": 73 },
                 "run": { "length": 0.12, "width": 0.0028, "spreading": 0.012, "fall": 1.5708, "filling": 25.0 },
                 "threshold": 0.4,
                 "softness": 0.06,
                 "washed": 1.0,
-                "lip": 3e-5
+                "dried": 0.5
             }
         },
         "sulfide": {
@@ -208,24 +339,67 @@
         "zinc": {
             "metal": "zinc",
             "inner": "zincite",
-            "outer": "hydrozincite",
+            "outer": [
+                { "name": "hydrozincite", "base": "hydrozincite" },
+                { "name": "simonkolleite", "base": "simonkolleite" },
+                { "name": "zinc_hydroxysulfate", "base": "zinc_hydroxysulfate" }
+            ],
             "attack": { "preference": { "seam": 2.0, "pit": 1.0, "moisture": 2.0, "runoff": 1.0, "reach": 0.004, "clustering": 1.2, "cluster": 0.1 }, "sites": { "spacing": 0.02, "delay": 4.0, "speed": 0.008, "speed_spread": 1.5, "raggedness": 0.4, "generations": 5 }, "seed": 91 },
             "crust": { "sites": { "spacing": 0.002, "delay": 0.5, "speed": 0.001, "raggedness": 0.4, "generations": 2 }, "relief": 0.25, "gathering": 1.5, "crystal": 0.0003, "crumble": 0.2, "variation": 0.6, "patch": 0.03 },
-            "bleed": 0.002,
-            "stain": 4e-6
+            "bleed": 0.003,
+            "settling": 0.5,
+            "crevice": 0.001
+        },
+        "weathered_zinc": {
+            "base": "zinc",
+            "outer": { "hydrozincite": { "matter": { "aged": { "color": [0.34, 0.35, 0.36], "roughness": 0.72 } } }, "zinc_hydroxysulfate": { "matter": { "aged": { "color": [0.4, 0.41, 0.42], "roughness": 0.76 } } } },
+            "attack": { "preference": { "clustering": 0.4, "cluster": 0.3 }, "sites": { "spacing": 0.03, "delay": 0.3, "speed": 0.1, "generations": 1 } },
+            "crust": { "relief": 0.06, "patch": 0.08 },
+            "streaking": {
+                "tracks": { "preference": { "runoff": 2.0, "reach": 0.002, "clustering": 0.8, "cluster": 0.3 }, "sites": { "spacing": 0.12, "delay": 12.0, "generations": 2 }, "grain": 0.06, "wander": 0.003, "seed": 97 },
+                "run": { "length": 0.4, "width": 0.006, "spreading": 0.02, "fall": 1.5708, "filling": 8.0 },
+                "threshold": 0.25,
+                "softness": 0.4,
+                "washed": 0.4,
+                "dried": 0.3
+            }
+        },
+        "aluminum": {
+            "metal": "aluminum",
+            "inner": "alumina",
+            "outer": [{ "name": "bayerite", "base": "bayerite" }],
+            "attack": { "preference": { "seam": 0.5, "clustering": 0.4, "cluster": 0.1, "reach": 0.003 }, "sites": { "spacing": 0.02, "delay": 0.2, "speed": 0.1, "speed_spread": 1.0, "raggedness": 0.3 }, "seed": 101 },
+            "crust": { "crystal": 0.0002, "crumble": 0.1, "variation": 0.6, "patch": 0.05 },
+            "pitting": { "sites": { "spacing": 0.0032, "delay": 14.0, "speed": 2.5e-5, "speed_spread": 1.6, "raggedness": 0.35, "generations": 3 }, "depth": 0.45, "rim": 0.08, "width": 0.3, "largest": 0.00045, "cleared": 0.3, "chloride": 20.0 },
+            "crevice": 0.0008,
+            "source": "Pits reach 250 µm in 20 industrial years and 10 µm in 20 urban ones on alloy 1035. The number of pits and the salt level are estimates"
+        },
+        "silver": {
+            "metal": "silver",
+            "inner": "acanthite",
+            "outer": [{ "name": "chlorargyrite", "base": "chlorargyrite" }],
+            "attack": { "preference": { "edge": -1.0, "seam": 1.5, "pit": 2.0, "reach": 0.002, "clustering": 0.7, "cluster": 0.06 }, "sites": { "spacing": 0.02, "delay": 0.5, "speed": 0.02, "speed_spread": 1.5, "raggedness": 0.35, "generations": 3 }, "seed": 111 },
+            "crust": { "variation": 0.4, "patch": 0.05 },
+            "crevice": 0.0004
         }
     },
     "material_corrosion": {
         "flash_rust": { "system": "steel", "climate": "urban", "age": 0.05 },
         "pitted_rust": { "system": "marine_steel", "climate": "marine", "age": 8.0 },
-        "layered_rust": { "system": "steel", "climate": "industrial", "age": 25.0 },
-        "weathering_steel_3_months": { "system": "weathering_steel", "climate": "urban", "age": 0.25 },
-        "weathering_steel": { "system": "weathering_steel", "climate": "urban", "age": 2.0 },
-        "weathering_steel_10_years": { "system": "weathering_steel", "climate": "urban", "age": 10.0 },
+        "layered_rust": { "synonyms": ["rusted through"], "system": "steel", "climate": "industrial", "age": 25.0 },
+        "lapped_rust": { "system": "lapped_steel", "climate": "marine", "age": 2.0, "rubbing": 6e-5 },
+        "weathering_steel_3_months": { "synonyms": ["new corten"], "system": "weathering_steel", "climate": "urban", "age": 0.25 },
+        "weathering_steel": { "synonyms": ["corten"], "system": "weathering_steel", "climate": "urban", "age": 2.0 },
+        "weathering_steel_10_years": { "synonyms": ["old corten"], "system": "weathering_steel", "climate": "urban", "age": 10.0 },
         "brown_copper": { "system": "copper", "climate": "rural", "age": 3.0 },
-        "green_copper": { "system": "copper", "climate": "urban", "age": 60.0 },
+        "green_copper": { "synonyms": ["verdigris", "copper roof"], "system": "copper", "climate": "urban", "age": 60.0 },
+        "sea_green_copper": { "synonyms": ["verdigris"], "system": "copper", "climate": "marine", "age": 40.0 },
         "bronze_streaks": { "system": "bronze", "climate": "industrial", "age": 80.0 },
+        "handled_bronze": { "system": { "base": "bronze", "streaking": { "tracks": { "sites": { "spacing": 0.0 } } } }, "climate": "urban", "age": 45.0, "rubbing": 9e-5, "hollow": 0.0002 },
         "black_sulfide": { "system": "sulfide", "climate": "indoor", "age": 3.0 },
-        "white_rust": { "system": "zinc", "climate": "marine", "age": 1.0 }
+        "white_rust": { "system": "zinc", "climate": "marine", "age": 1.0 },
+        "weathered_zinc": { "system": "weathered_zinc", "climate": "urban", "age": 20.0 },
+        "tarnished_silver": { "system": "silver", "climate": "indoor", "age": 1.6, "rubbing": 2e-7, "hollow": 0.0001 },
+        "pitted_aluminum": { "system": "aluminum", "climate": "marine", "age": 15.0 }
     }
 }

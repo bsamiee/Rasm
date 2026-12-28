@@ -58,7 +58,7 @@ public sealed record CommandMenu<TAction>(
             return (live, live.IsSome || (found.IsNone && CapturedDocument.IsNone));
         });
 
-    private static Option<RhinoDoc> Live(uint serial) => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(CommandMenu.Available);
+    private static Option<RhinoDoc> Live(uint serial) => RhinoDoc.Live(serial).Filter(CommandMenu.Available);
 
     private IO<Unit> Follow(ContextMenu menu, Seq<Binding> bindings)
         => from scope in IO.env
@@ -117,12 +117,9 @@ public sealed record CommandMenu<TAction>(
     private IO<Unit> Activate(CommandItem<TAction>.Run run)
         => Context.Bind(state => {
             Option<uint> serial = state.Document.Map(static doc => doc.RuntimeSerialNumber);
-            Option<HostSession> owner = Session.Current.ToOption();
             IO<Unit> work = IO.lift(() => serial.Bind(Live)).Bind(doc =>
                 when(serial.IsNone || doc.IsSome, when(Condition.Applies(run.Enabled, doc), unitIO.Bind(_ => Dispatch(doc, run.Action))).As()).As()).OnMainThread;
-            return when(state.Available, MainLoop.Post(IO.lift(() => ignore(owner.Match(
-                Some: session => session.StartAsync(work, run.Presentation.Name),
-                None: () => Session.StartAsync(work, run.Presentation.Name)))))).As();
+            return when(state.Available, MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(work, run.Presentation.Name))))).As();
         });
 
     private static IO<(bool Enabled, Option<bool> Marked)> Disabled => IO.pure((false, Option<bool>.None));
@@ -161,7 +158,7 @@ public static class CommandMenu {
             menu => IO.lift(() => ignore(control.ContextMenu = menu.ValueUnsafe())).OnMainThread));
 
     public static CommandMenu<Macro> For(RhinoDoc document, Seq<Seq<CommandItem<Macro>>> groups)
-        => For(document, groups, static (doc, macro) => (macro with { FromMenu = true }).Run(doc));
+        => For(document, groups, static (doc, macro) => macro.Run(doc, fromMenu: true));
 
     public static CommandMenu<TAction> For<TAction>(
         RhinoDoc document, Seq<Seq<CommandItem<TAction>>> groups, Func<RhinoDoc, TAction, IO<Unit>> dispatch) where TAction : notnull

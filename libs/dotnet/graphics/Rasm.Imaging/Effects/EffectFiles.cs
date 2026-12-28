@@ -1,7 +1,7 @@
+using Rasm.Editing.Properties;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Traversals;
 
 namespace Rasm.Imaging.Effects;

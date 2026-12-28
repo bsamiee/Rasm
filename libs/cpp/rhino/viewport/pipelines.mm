@@ -19,21 +19,21 @@
 #include <utility>
 
 #include "displays.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/buffers.h"
-#include "rhino/values/callbacks.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/geometry.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/identities.hpp"
-#include "rhino/values/pixels.hpp"
-#include "rhino/values/registrations.hpp"
-#include "rhino/values/text.hpp"
-#include "rhino/values/threads.hpp"
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
+#include "rhino/buffers.h"
+#include "rhino/callbacks.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.h"
+#include "rhino/errors.hpp"
+#include "rhino/geometry.h"
+#include "rhino/geometry.hpp"
+#include "rhino/identities.h"
+#include "rhino/identities.hpp"
+#include "rhino/pixels.hpp"
+#include "rhino/registrations.hpp"
+#include "rhino/text.hpp"
+#include "rhino/threads.hpp"
 
 namespace rhino::viewport {
 
@@ -45,7 +45,7 @@ constexpr std::size_t slot_count{16U};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Pipeline final : Display_registration {
+struct Pipeline final : values::Live_registration {
     values::Registration<rhino_pipeline_callbacks> callbacks;
     const ON_ClassId* identity{};
     rhino_pipeline_stage_flags replaced;
@@ -60,7 +60,7 @@ struct Pipeline final : Display_registration {
     ~Pipeline();
 };
 
-class Frame_start final : public CRhinoDisplayConduit, public Display_registration {
+class Frame_start final : public CRhinoDisplayConduit, public values::Live_registration {
 public:
     explicit Frame_start(values::Registration<rhino_frame_start_callbacks> registration);
 
@@ -246,7 +246,7 @@ auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino
                 return values::require(RegisterDisplayPipeline(&identity, id, name, pipeline.wireframe, pipeline.shaded), values::Rhino_error::declined).and_then([&] {
                     held->identity = &identity;
                     reset_pipelines();
-                    return Display_registration::adopt(std::move(held));
+                    return values::Live_registration::adopt(std::move(held));
                 });
             });
         },
@@ -264,7 +264,7 @@ auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) 
         return displays.registrations.add([&] {
             auto conduit = std::make_shared<Frame_start>(values::Registration{callbacks, displays.closing});
             conduit->Enable();
-            return values::require(conduit->IsEnabled(), values::Rhino_error::declined).and_then([&] { return Display_registration::adopt(std::move(conduit)); });
+            return values::require(conduit->IsEnabled(), values::Rhino_error::declined).and_then([&] { return values::Live_registration::adopt(std::move(conduit)); });
         });
     });
 }

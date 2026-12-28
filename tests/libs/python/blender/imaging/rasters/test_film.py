@@ -5,7 +5,7 @@ from copy import replace
 import numpy
 import PyOpenColorIO
 
-from rasm.rasters.color.film import Film, FilmStock
+from rasm.rasters.color.film import Development, Film
 from rasm.rasters.color.lattices import Lattice, Logarithmic
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
@@ -48,11 +48,11 @@ def test_film_handles_negative_zero_hdr_and_extreme_values_without_nonfinite_out
 
 def test_film_refuses_equal_black_and_white_density_without_explicit_black_point() -> None:
     """When black and white print densities coincide and black_point is None, development refuses OUTSIDE."""
-    collapsed = Film(low=50.0, negative=FilmStock(exposure=-50.0, density=0.01), positive=FilmStock(exposure=-50.0))
+    collapsed = Film(low=50.0, negative=Development(exposure=-50.0, density=0.01), positive=Development(exposure=-50.0))
     sample = numpy.array([[0.18, 0.18, 0.18]], dtype=numpy.float32)
     assert len(refused(collapsed.developed(sample), Reason.OUTSIDE)) == 1
 
-    with_floor = Film(low=50.0, negative=FilmStock(exposure=-50.0, density=0.01), positive=FilmStock(exposure=-50.0), black_point=0.0)
+    with_floor = Film(low=50.0, negative=Development(exposure=-50.0, density=0.01), positive=Development(exposure=-50.0), black_point=0.0)
     assert numpy.all(numpy.isfinite(settled(with_floor.developed(sample))))
 
 

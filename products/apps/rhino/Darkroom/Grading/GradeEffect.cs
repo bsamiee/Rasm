@@ -1,7 +1,14 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Rasm.Editing;
+using Rasm.Imaging;
+using Rasm.Imaging.Color.Grading;
+using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Reconstruction;
+using Rasm.Metal;
+using Rasm.Metal.Denoising;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -10,7 +17,6 @@ using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
-using Rasm.Skia.Editing;
 using Rasm.Storage.Serialization;
 using Rhino;
 using Rhino.DocObjects.SnapShots;
@@ -25,11 +31,12 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
     internal static DictionaryCodec<Option<Guid>> Active { get; } = DictionaryCodec.Json<Option<Guid>>(nameof(ActiveLook), 1);
 
     internal static StateSource<DocumentGrade> Of(RhinoDoc doc, Option<Redraw> redraw = default)
-        => new(Read(doc).Map(static snapshot => Seq(snapshot)), EffectList.Changed(doc).Feed,
+        => StateSource.Of(Read(doc), EffectList.Changed(doc).Feed,
             commit => Commits.Commit(doc, commit.Name,
                 from prior in Read(doc)
                 from next in IO.lift(commit.Change(prior))
-                from written in prior.Edited(doc, next)
+                from stored in EffectList.Stored<GradeEffect, EffectChain>(doc)
+                from written in Written(doc, stored == Some(next.Stack), prior.ActiveLook == next.ActiveLook, next)
                 select written, redraw, echo: true).Map(unit));
 
     internal static IO<DocumentGrade> Read(RenderSettingsSource target)
@@ -42,8 +49,8 @@ internal sealed record DocumentGrade(EffectChain Stack, Option<Guid> ActiveLook)
 
     internal IO<Unit> Write(RhinoDoc doc) => StackEffect.Write<GradeEffect>(doc, Stack, Selected(ActiveLook));
 
-    private IO<Unit> Edited(RhinoDoc doc, DocumentGrade next)
-        => (Stack == next.Stack, ActiveLook == next.ActiveLook) switch {
+    private static IO<Unit> Written(RhinoDoc doc, bool sameStack, bool sameLook, DocumentGrade next)
+        => (sameStack, sameLook) switch {
             (true, true) => unitIO,
             (true, false) => RenderSettingsSource.Edit(doc, Selected(next.ActiveLook)),
             (false, true) => StackEffect.Write<GradeEffect>(doc, next.Stack),
@@ -80,7 +87,7 @@ internal static class EffectStack {
     }
 
     extension(EffectGraph graph) {
-        public (PixelPass Pass, EffectContext Context) LightStep
+        public (Picture Pass, EffectContext Context) LightStep
             => graph.Steps
                 .TakeWhile(static step => step.Effect.Kind.Stage == EffectStage.SceneLight).Last
                 .Map(static step => (Pass: step.Mixed, step.Context))
@@ -95,12 +102,20 @@ internal static class EffectStack {
 [CustomPostEffect(PostEffectType.Early, nameof(Darkroom), PostEffectStyles.ExecuteForProductionRendering | PostEffectStyles.ExecuteForRealtimeRendering
     | PostEffectStyles.DefaultShown | PostEffectStyles.DefaultOn)]
 internal sealed class GradeEffect : StackEffect<GradeEffect>, IDefined<StackDefinition> {
+    private static readonly Lazy<Fin<MetalRenderer>> s_renderer = new(static () => MetalRenderer.Default.Map(static shared => shared.With(OpenImageDenoise.Open)).RunSafe());
+
+    internal static IO<MetalRenderer> Renderer { get; } = IO.lift(static () => s_renderer.Value);
+
     public static StackDefinition Definition { get; } = new(EffectCatalog.Standard) {
         Sections = [EffectRows.Section],
-        Run = static (document, stack) => PlugInSettings.Stored.Read.Map(settings => new StackRun(document, stack) {
-            Samples = settings.Samples,
-            SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
-        }),
+        Run = static (document, stack) =>
+            from settings in PlugInSettings.Stored.Read
+            from renderer in Renderer
+            select new StackRun(document, stack) {
+                Samples = settings.Samples,
+                Renderer = renderer,
+                SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
+            },
     };
 
     internal static IO<Unit> Snapshots

@@ -1,9 +1,10 @@
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Navigation;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
@@ -35,7 +36,7 @@ public sealed partial class GroupPresentation {
     public static readonly GroupPresentation Split = new();
 }
 
-public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State) : View.Component where TState : notnull {
+public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State) : View.Component where TState : notnull {
     private sealed record Slot(CommandEntry<TState> Entry, bool Separated, Option<IO<Unit>> Preview, Func<Option<bool>, View> Draw);
 
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Vertical;
@@ -54,19 +55,19 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
     public CollapseEnd CollapseFrom { get; init; } = CollapseEnd.End;
     public HashSet<Key> Pinned { get; init; }
     public GroupPresentation Grouping { get; init; } = GroupPresentation.Inline;
-    public Gap Gap { get; init; } = Gap.Row;
+    public StyleLength Gap { get; init; } = Styling.Gap.Row;
     public UnitPoint Align { get; init; }
     public bool LivePreview { get; init; }
 
     private CommandButton<TState> Buttons => new(State) { Badges = Badges, LivePreview = LivePreview };
 
-    internal static Strip<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
+    internal static Toolbar<TState> Horizontal(Seq<Command<TState>> commands, Snapshot<TState> state)
         => new(commands.Map(static Row<TState> (command) => command), state) { Axis = PhysicalAxis.Horizontal };
 
     public override View Drawn(Context context) {
         Seq<Slot> slots = Expanded(CommandEntry<TState>.Shown(Rows, State)).Map(entry => Prepared(entry.Entry, entry.Separated)).Strict();
         Part.Choose hover = CommandAppearance.Hover(State, slots.Map(static slot => (slot.Entry.Key, slot.Preview)), LivePreview);
-        ElementStyle style = ElementStyle.Styled(StyleRole.Strip, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Gaps(Gap))] });
+        ElementStyle style = ElementStyle.Styled(StyleRole.Strip, new ViewStyle { Lengths = [(LengthProperty.Gap, Gap)] });
         Option<bool> compact = Labels == LabelPresentation.Adaptive ? None : Some(Labels != LabelPresentation.Labeled);
         return (SynchronizedCollapse, Axis == PhysicalAxis.Horizontal) switch {
             (true, true) => Arranged(compact, Seq(Inline(icons: false, wraps: false))),
@@ -158,7 +159,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                     View leading = Labeled(icons).Action(lead.Command, lead.State, badge);
                     return Buttons.Held(group, lead.Command, members, Grouping == GroupPresentation.Split
                         ? new Flex(PhysicalAxis.Horizontal, leading, new Opening(CommandAppearance.Chevron(90f), () => Buttons.Menu(members)) {
-                            Key = Editing.Key.Slot.Overflow,
+                            Key = Slots.Overflow,
                             Style = StyleRole.Button,
                             Spoken = CommandAppearance.Spoken(group with { Name = group.Name || lead.Command.Name }, AccessRole.MenuButton, None, None),
                         }) { Align = UnitPoint.Center }
@@ -185,8 +186,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
                 Key = command.Key,
                 Terms = command.Terms,
                 Help = command.Help,
-                Icon = command.Icon,
-                Keys = command.Keys,
+                Appearance = new RowAppearance { Icon = Some(command.Icon), Keys = command.Keys },
                 Emphasis = command.Emphasis,
             });
 

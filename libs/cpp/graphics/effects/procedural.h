@@ -10,9 +10,9 @@
 #include "graphics/effects/particles/populations.h"
 #include "graphics/imaging/procedural/atmosphere.h"
 #include "graphics/imaging/procedural/shapes.h"
+#include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/fields/scatter.h"
 
 enum { shader_radiance_reduction_bits = 2U };
 
@@ -40,15 +40,6 @@ typedef struct shader_starfield {
     uint32_t colors MEANING("Colors of the stars, then of the nebula, bound with the view");
 } shader_starfield;
 
-typedef struct shader_lightning {
-    Bolt_path path;
-    Bolt_field field;
-    float support PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Distance from a stroke at which its light ends, in places of the bolt");
-    float radiance;
-    float flash MEANING("Share of the picture's light the flash leaves");
-    uint32_t branches;
-} shader_lightning;
-
 typedef struct shader_shape {
     Shape_layer style;
     packed_float2 half_size MEANING("Half the sides of the panel in the middle of the frame");
@@ -75,7 +66,6 @@ typedef struct shader_alpha_outline {
 
 static_assert(sizeof(shader_reaction_diffusion_uniforms) == 144U && alignof(shader_reaction_diffusion_uniforms) == 16U);
 static_assert(sizeof(shader_starfield) == 1520U && alignof(shader_starfield) == 16U);
-static_assert(sizeof(shader_lightning) == 100U && alignof(shader_lightning) == 4U);
 static_assert(sizeof(shader_shape) == 220U && alignof(shader_shape) == 4U);
 static_assert(sizeof(shader_population_field) == 1184U && alignof(shader_population_field) == 16U);
 static_assert(sizeof(shader_alpha_outline) == 80U && alignof(shader_alpha_outline) == 16U);

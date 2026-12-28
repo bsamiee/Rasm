@@ -1,0 +1,788 @@
+#include "search.h"
+
+#include <glaze/json/generic.hpp>
+#include <glaze/json/read.hpp>
+#include <glaze/json/write.hpp>
+#include <utf8proc.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <ranges>
+#include <set>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "catalog.hpp"
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
+#include "graphics/scheduling/outcome.hpp"
+#include "records.hpp"
+
+using data::outcomes::borrowed;
+using data::outcomes::iterate;
+using graphics::scheduling::Cause;
+using graphics::scheduling::contain;
+using graphics::scheduling::failure;
+using graphics::scheduling::viewed;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+namespace graphics::materials {
+
+struct Search_index {
+    struct Text {
+        material_answer_kind kind;
+        std::string shown;
+        std::string place;
+        std::vector<std::uint32_t> words;
+    };
+
+    struct Member {
+        const material_stage* _Nullable part;
+        std::array<Text, 2U> texts;
+    };
+
+    struct Look {
+        std::string title;
+        std::string laying;
+        std::string design;
+        std::string family;
+        material_role role;
+        float width;
+        const material_stage* _Nullable stage;
+        const char* _Nullable record;
+        const char* _Nullable preset;
+        const char* _Nullable source;
+        std::size_t entry;
+        std::vector<Text> texts;
+    };
+
+    std::shared_ptr<const Catalog> catalog;
+    std::map<const material_stage*, std::vector<Member>> members;
+    std::vector<Look> looks;
+    std::set<std::string> general;
+    std::set<std::uint32_t> bodies;
+    std::vector<std::u32string> vocabulary;
+};
+
+struct Search_result {
+    struct Answer {
+        float worth{};
+        float closeness{};
+        material_answer_kind kind{material_answer_kind_none};
+        std::string text{};
+        std::string place{};
+    };
+
+    const Search_index::Look* look;
+    std::vector<Answer> answers;
+    std::vector<float> named;
+    std::string design;
+    float score;
+};
+
+}
+
+struct material_search {
+    std::shared_ptr<const graphics::materials::Search_index> index;
+};
+
+struct material_matches {
+    material_matches(std::shared_ptr<const graphics::materials::Search_index> searched, std::vector<graphics::materials::Search_result> ranked, std::vector<std::pair<std::string, double>> weighed)
+        : index{std::move(searched)}, results{std::move(ranked)}, terms{std::move(weighed)} {}
+
+    material_matches(material_matches&&) = delete;
+
+    std::shared_ptr<const graphics::materials::Search_index> index;
+    std::vector<graphics::materials::Search_result> results;
+    std::vector<std::pair<std::string, double>> terms;
+    std::vector<material_word> words{
+        terms | std::views::transform([](const auto& term) static { return material_word{.text = term.first.c_str(), .weight = term.second}; }) | std::ranges::to<std::vector>()
+    };
+    std::vector<std::vector<material_answer>> answers{results | std::views::transform([](const graphics::materials::Search_result& result) static {
+        return result.answers | std::views::transform([](const graphics::materials::Search_result::Answer& answer) static {
+            return material_answer{.text = answer.text.c_str(), .place = answer.place.c_str(), .closeness = answer.closeness, .worth = answer.worth, .kind = answer.kind, .reserved = 0U};
+        }) | std::ranges::to<std::vector>();
+    }) | std::ranges::to<std::vector>()};
+    std::vector<material_search_match> matches{
+        std::views::zip_transform(
+            [](const graphics::materials::Search_result& result, const std::vector<material_answer>& held) static {
+                const auto& look = *result.look;
+                const auto& design = result.design.empty() ? look.design : result.design;
+                return material_search_match{
+                    .title = look.title.c_str(),
+                    .text = design.empty() ? nullptr : design.c_str(),
+                    .record = look.record,
+                    .preset = look.preset,
+                    .source = look.source,
+                    .answers = held.data(),
+                    .entry = look.entry,
+                    .width = look.width,
+                    .score = result.score,
+                };
+            },
+            results,
+            answers)
+        | std::ranges::to<std::vector>()
+    };
+};
+
+namespace graphics::materials {
+namespace {
+
+struct Word {
+    std::u32string letters;
+    std::vector<float> near;
+    std::vector<float> joined;
+    bool counts;
+};
+
+struct Query {
+    std::vector<Word> words;
+    std::vector<bool> touched;
+};
+
+struct Reading {
+    std::vector<float> closeness;
+    float covered;
+};
+
+struct Run {
+    std::u32string_view rest;
+    std::size_t end;
+};
+
+struct Laid {
+    glz::generic::object_t design;
+    std::vector<std::string> places;
+};
+
+class Lexicon {
+public:
+    auto numbers(std::string_view text) -> std::vector<std::uint32_t>;
+
+    auto text(material_answer_kind kind, std::string shown, std::string place = {}) -> Search_index::Text {
+        auto words = numbers(shown);
+        return {.kind = kind, .shown = std::move(shown), .place = std::move(place), .words = std::move(words)};
+    }
+
+    auto words() const -> std::vector<std::u32string> {
+        std::vector<std::u32string> held(known_.size());
+        std::ranges::for_each(known_, [&](const auto& row) { held[row.second] = row.first; });
+        return held;
+    }
+
+private:
+    std::map<std::u32string, std::uint32_t> known_{};
+};
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr auto whole_text = 0.7F;
+constexpr auto one_control = 1.3F;
+constexpr auto one_level = 0.95F;
+constexpr auto found_well = 0.5F;
+constexpr auto names_it = 0.85F;
+
+constexpr std::array<std::u32string_view, 10U> endings{U"s", U"es", U"d", U"ed", U"r", U"er", U"n", U"en", U"y", U"ing"};
+constexpr std::array<std::u32string_view, 8U> exchanged_endings{U"e", U"s", U"es", U"ed", U"er", U"en", U"y", U"ing"};
+constexpr std::array<std::u32string_view, 10U> joining_words{U"a", U"an", U"and", U"for", U"in", U"of", U"on", U"the", U"to", U"with"};
+constexpr std::array spellings{
+    std::pair{U'\'', U'\u200C'},
+    std::pair{U'`', U'\u200C'},
+    std::pair{U'\u02BC', U'\u200C'},
+    std::pair{U'\u02BE', U'\u200C'},
+    std::pair{U'\u02BF', U'\u200C'},
+    std::pair{U'\u2018', U'\u200C'},
+    std::pair{U'\u2019', U'\u200C'},
+    std::pair{U'\u0640', U'\u200C'},
+    std::pair{U'\u0629', U'\u0647'},
+    std::pair{U'\u0643', U'\u06A9'},
+    std::pair{U'\u0649', U'\u06CC'},
+    std::pair{U'\u064A', U'\u06CC'}
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [WORDS]
+
+auto letters_of(std::string_view text) -> std::expected<std::vector<utf8proc_int32_t>, scheduling::Failure> {
+    constexpr auto options = UTF8PROC_DECOMPOSE | UTF8PROC_COMPAT | UTF8PROC_CASEFOLD | UTF8PROC_STRIPMARK | UTF8PROC_IGNORE;
+    constexpr auto spelled = [](utf8proc_int32_t point, void* _Nullable) static {
+        const auto* const found = std::ranges::find(spellings, static_cast<char32_t>(point), [](const auto& row) static { return row.first; });
+        return found != spellings.end() ? static_cast<utf8proc_int32_t>(found->second) : point;
+    };
+    const auto bytes = text | std::ranges::to<std::vector<utf8proc_uint8_t>>();
+    const auto folded = [&](std::span<utf8proc_int32_t> into) { return utf8proc_decompose_custom(bytes.data(), std::ssize(bytes), into.data(), std::ssize(into), options, spelled, nullptr); };
+    const auto count = folded({});
+    const auto filled = [&] {
+        std::vector<utf8proc_int32_t> points(static_cast<std::size_t>(count));
+        folded(points);
+        return points;
+    };
+    return count < 0 ? failure(Cause::invalid, std::format("the text cannot be read: {}", utf8proc_errmsg(count))) : std::expected<std::vector<utf8proc_int32_t>, scheduling::Failure>{filled()};
+}
+
+auto spells(utf8proc_int32_t point) -> bool {
+    const auto category = utf8proc_category(point);
+    return (category >= UTF8PROC_CATEGORY_LU && category <= UTF8PROC_CATEGORY_LO) || (category >= UTF8PROC_CATEGORY_ND && category <= UTF8PROC_CATEGORY_NO);
+}
+
+auto is_space(utf8proc_int32_t point) -> bool {
+    const auto category = utf8proc_category(point);
+    return (category >= UTF8PROC_CATEGORY_ZS && category <= UTF8PROC_CATEGORY_ZP) || category == UTF8PROC_CATEGORY_CC;
+}
+
+auto runs_of(std::vector<utf8proc_int32_t> letters, auto belongs) -> std::vector<std::u32string> {
+    return std::move(letters) | std::views::chunk_by([=](utf8proc_int32_t one, utf8proc_int32_t next) { return belongs(one) == belongs(next); }) | std::views::filter([=](const auto& run) {
+        return belongs(run.front());
+    }) | std::views::transform([](const auto& run) static {
+        return run | std::views::filter(spells) | std::views::transform([](utf8proc_int32_t point) static { return static_cast<char32_t>(point); }) | std::ranges::to<std::u32string>();
+    }) | std::ranges::to<std::vector>();
+}
+
+auto written(std::u32string_view word) -> std::string {
+    return std::ranges::fold_left(word, std::string{}, [](std::string held, char32_t point) static {
+        std::array<utf8proc_uint8_t, 4U> bytes{};
+        const auto size = utf8proc_encode_char(static_cast<utf8proc_int32_t>(point), bytes.data());
+        held.append_range(bytes | std::views::take(size));
+        return held;
+    });
+}
+
+auto Lexicon::numbers(std::string_view text) -> std::vector<std::uint32_t> {
+    return runs_of(letters_of(text).value_or(std::vector<utf8proc_int32_t>{}), spells)
+           | std::views::transform([this](std::u32string word) { return known_.try_emplace(std::move(word), static_cast<std::uint32_t>(known_.size())).first->second; })
+           | std::ranges::to<std::vector>();
+}
+
+// --- [CLOSENESS]
+
+auto shared_letters(std::u32string_view one, std::u32string_view other) -> std::size_t { return static_cast<std::size_t>(std::ranges::mismatch(one, other).in1 - one.begin()); }
+
+auto inflects(std::u32string_view one, std::u32string_view other, char32_t last) -> bool {
+    const auto single = [=](std::u32string_view rest) { return rest.size() > 1U && rest.starts_with(last) ? rest.substr(1U) : rest; };
+    const auto a = single(one);
+    const auto b = single(other);
+    const bool plural = (a == U"e" && b == U"s") || (a == U"s" && b == U"e");
+    return a.empty()   ? std::ranges::contains(endings, b)
+           : b.empty() ? std::ranges::contains(endings, a)
+                       : !plural && std::ranges::contains(exchanged_endings, a) && std::ranges::contains(exchanged_endings, b);
+}
+
+auto is_slip(std::u32string_view one, std::u32string_view other) -> bool {
+    const auto ahead = shared_letters(one, other);
+    const auto a = one.substr(ahead);
+    const auto b = other.substr(ahead);
+    const auto back = a | std::views::reverse;
+    const auto other_back = b | std::views::reverse;
+    const auto behind = static_cast<std::size_t>(std::ranges::mismatch(back, other_back).in1 - back.begin());
+    return std::max(a.size(), b.size()) - behind <= 1U || (a.size() == behind + 2U && b.size() == behind + 2U && a[0U] == b[1U] && a[1U] == b[0U]);
+}
+
+auto closeness(std::u32string_view word, std::u32string_view held, bool slips) -> float {
+    constexpr auto root = 3UZ;
+    constexpr auto spelled = 4UZ;
+    const auto shared = shared_letters(word, held);
+    const auto share = static_cast<float>(word.size()) / static_cast<float>(held.size());
+    return word == held                                                                              ? 1.0F
+           : shared >= root && inflects(word.substr(shared), held.substr(shared), word[shared - 1U]) ? 0.9F
+           : shared == word.size()                                                                   ? 0.5F + 0.4F * share
+           : word.size() >= spelled && held.ends_with(word)                                          ? 0.2F + 0.5F * share
+           : slips && word.size() >= spelled && word.front() == held.front() && is_slip(word, held)  ? 0.6F
+                                                                                                     : 0.0F;
+}
+
+auto weight_of(material_answer_kind kind) -> float {
+    switch (kind) {
+    case material_answer_kind_none:
+        return 0.0F;
+    case material_answer_kind_name:
+        return 1.0F;
+    case material_answer_kind_look:
+        return 0.85F;
+    case material_answer_kind_layer:
+        return 0.8F;
+    case material_answer_kind_control:
+        return 0.65F;
+    case material_answer_kind_source:
+        return 0.3F;
+    case material_answer_kind_meaning:
+        return 0.2F;
+    }
+    __builtin_verbose_trap("material_answer_kind", "the kind is no enumerator");
+}
+
+// --- [INDEX]
+
+auto part_of(const std::map<std::string_view, const material_stage*>& stages, const material_parameter& parameter) -> const material_stage* _Nullable {
+    const bool holds = parameter.kind == material_parameter_kind_part || parameter.kind == material_parameter_kind_rows;
+    const auto found = holds && parameter.part != nullptr ? stages.find(parameter.part) : stages.end();
+    return found != stages.end() ? found->second : nullptr;
+}
+
+auto part_at(const std::map<std::string_view, const material_stage*>& stages, const material_stage& stage, std::string_view place) -> const material_stage* _Nullable {
+    return std::ranges::fold_left(
+        place | std::views::split('.'), &stage, [&](const material_stage* _Nullable held, const auto& step)->const material_stage* _Nullable {
+            const std::string_view token{step};
+            const auto parameters = held != nullptr ? viewed(held->parameters, held->parameter_count) : std::span<const material_parameter>{};
+            const auto found = std::ranges::find(parameters, token.substr(0U, token.find('[')), [](const material_parameter& parameter) static { return std::string_view{parameter.name}; });
+            return found != parameters.end() ? part_of(stages, *found) : nullptr;
+        });
+}
+
+auto title_of(const material_stage* _Nullable part, const char* preset) -> std::string {
+    const auto looks = part != nullptr ? viewed(part->presets, part->preset_count) : std::span<const material_preset>{};
+    const auto found = std::ranges::find(looks, std::string_view{preset}, [](const material_preset& look) static { return std::string_view{look.name}; });
+    return found != looks.end() ? found->title : preset;
+}
+
+auto members_of(Lexicon& lexicon, const std::map<std::string_view, const material_stage*>& stages, const material_stage& stage) -> std::vector<Search_index::Member> {
+    return viewed(stage.parameters, stage.parameter_count) | std::views::filter([](const material_parameter& parameter) static {
+        return (parameter.flags & material_parameter_flags_supplied) == 0U;
+    }) | std::views::transform([&](const material_parameter& parameter) {
+        const auto place = std::format("{}{}", parameter.name, parameter.count > 0U || parameter.kind == material_parameter_kind_rows ? "[0]" : "");
+        return Search_index::Member{
+            .part = part_of(stages, parameter),
+            .texts{lexicon.text(material_answer_kind_control, parameter.title, place), lexicon.text(material_answer_kind_meaning, parameter.meaning, place)},
+        };
+    }) | std::ranges::to<std::vector>();
+}
+
+auto names_of(Lexicon& lexicon, const auto& held) -> std::vector<Search_index::Text> {
+    return viewed(held.synonyms, held.synonym_count) | std::views::transform([&](const char* word) { return lexicon.text(material_answer_kind_name, word); }) | std::ranges::to<std::vector>();
+}
+
+auto source_of(Lexicon& lexicon, const char* _Nullable source) -> std::vector<Search_index::Text> {
+    return source != nullptr ? std::vector{lexicon.text(material_answer_kind_source, source)} : std::vector<Search_index::Text>{};
+}
+
+auto look_of(Lexicon& lexicon, const std::map<std::string_view, const material_stage*>& stages, const material_stage& stage, const material_preset& preset) -> Search_index::Look {
+    const auto laying = std::format(R"({{ "stage": "{}", "base": "{}" }})", stage.name, preset.name);
+    std::vector<Search_index::Text> texts{
+        lexicon.text(material_answer_kind_name, preset.title),
+        lexicon.text(material_answer_kind_name, std::format("{} {}", preset.title, stage.title)),
+        lexicon.text(material_answer_kind_name, stage.title)
+    };
+    texts.append_range(names_of(lexicon, preset));
+    texts.append_range(names_of(lexicon, stage));
+    texts.append_range(viewed(preset.node->entries, preset.node->entry_count) | std::views::filter([](const material_entry& entry) static {
+        return !std::string_view{entry.place}.empty();
+    }) | std::views::transform([&](const material_entry& entry) {
+        const auto place = std::format("formed[0].{}", entry.place);
+        const std::array<std::string, 2U> titles{
+            entry.base != nullptr ? title_of(part_at(stages, stage, entry.place), entry.base) : std::string{}, entry.name != nullptr ? std::string{entry.name} : std::string{}
+        };
+        return titles | std::views::filter([](const std::string& title) static { return !title.empty(); }) | std::views::transform([&](const std::string& title) {
+            return lexicon.text(material_answer_kind_look, title, place);
+        }) | std::ranges::to<std::vector>();
+    }) | std::views::join);
+    texts.append_range(source_of(lexicon, preset.source));
+    return {
+        .title = preset.title,
+        .laying = laying,
+        .design = std::format(R"({{ "formed": [{}] }})", laying),
+        .family = std::string_view{preset.family}.empty() ? stage.family : preset.family,
+        .role = stage.role,
+        .width = stage.width,
+        .stage = &stage,
+        .record = stage.name,
+        .preset = preset.name,
+        .source = preset.source,
+        .entry = 0U,
+        .texts = std::move(texts),
+    };
+}
+
+auto look_of(Lexicon& lexicon, const material_chain& chain) -> Search_index::Look {
+    std::vector<Search_index::Text> texts{lexicon.text(material_answer_kind_name, chain.title)};
+    texts.append_range(names_of(lexicon, chain));
+    texts.append_range(source_of(lexicon, chain.source));
+    return {
+        .title = chain.title,
+        .laying = std::format(R"({{ "chain": "{}" }})", chain.name),
+        .design = chain.text,
+        .family = chain.family,
+        .role = chain.role,
+        .width = chain.width,
+        .stage = nullptr,
+        .record = chain.name,
+        .preset = nullptr,
+        .source = chain.source,
+        .entry = 0U,
+        .texts = std::move(texts),
+    };
+}
+
+auto look_of(Lexicon& lexicon, const material_search_entry& entry, std::size_t number) -> Search_index::Look {
+    std::vector<Search_index::Text> texts{lexicon.text(material_answer_kind_name, entry.name)};
+    texts.append_range(viewed(entry.terms, entry.term_count) | std::views::transform([&](const char* term) { return lexicon.text(material_answer_kind_name, term); }));
+    return {
+        .title = entry.name,
+        .laying = {},
+        .design = entry.text != nullptr ? entry.text : "",
+        .family = {},
+        .role = material_role_substance,
+        .width = 0.0F,
+        .stage = nullptr,
+        .record = nullptr,
+        .preset = nullptr,
+        .source = nullptr,
+        .entry = number,
+        .texts = std::move(texts),
+    };
+}
+
+auto is_shown(material_role role) -> bool { return role == material_role_substance || role == material_role_finish || role == material_role_wear; }
+
+auto general_families(std::span<const material_stage> stages) -> std::set<std::string> {
+    const auto balance = std::ranges::fold_left(stages, std::map<std::string, std::int64_t>{}, [](std::map<std::string, std::int64_t> held, const material_stage& stage) static {
+        held[stage.family] += stage.role == material_role_substance ? 1 : stage.role == material_role_finish ? -1 : 0;
+        return held;
+    });
+    return balance | std::views::filter([](const auto& family) static { return family.second <= 0; }) | std::views::keys | std::ranges::to<std::set>();
+}
+
+auto index_of(std::shared_ptr<const Catalog> catalog, std::span<const material_search_entry> entries) -> std::shared_ptr<const Search_index> {
+    const std::span<const material_stage> listed{catalog->stages};
+    const auto stages = listed | std::views::transform([](const material_stage& stage) static { return std::pair{std::string_view{stage.name}, &stage}; }) | std::ranges::to<std::map>();
+    Lexicon lexicon{};
+    auto members = listed | std::views::transform([&](const material_stage& stage) { return std::pair{&stage, members_of(lexicon, stages, stage)}; }) | std::ranges::to<std::map>();
+    auto looks = std::views::enumerate(entries)
+                 | std::views::transform([&](const auto& row) { return look_of(lexicon, std::get<1U>(row), static_cast<std::size_t>(std::get<0U>(row)) + 1U); })
+                 | std::ranges::to<std::vector>();
+    std::ranges::for_each(listed | std::views::filter([](const material_stage& stage) static { return is_shown(stage.role); }), [&](const material_stage& stage) {
+        looks.append_range(viewed(stage.presets, stage.preset_count) | std::views::transform([&](const material_preset& preset) { return look_of(lexicon, stages, stage, preset); }));
+    });
+    looks.append_range(catalog->histories | std::views::transform([&](const material_chain& chain) { return look_of(lexicon, chain); }));
+    auto bodies = listed
+                  | std::views::filter([](const material_stage& stage) static { return stage.role == material_role_substance; })
+                  | std::views::transform([&](const material_stage& stage) { return lexicon.numbers(stage.title); })
+                  | std::views::filter([](const std::vector<std::uint32_t>& title) static { return title.size() == 1U; })
+                  | std::views::join
+                  | std::ranges::to<std::set>();
+    return std::make_shared<const Search_index>(Search_index{
+        .catalog = std::move(catalog),
+        .members = std::move(members),
+        .looks = std::move(looks),
+        .general = general_families(listed),
+        .bodies = std::move(bodies),
+        .vocabulary = lexicon.words(),
+    });
+}
+
+// --- [QUERIES]
+
+auto query_of(const Search_index& index, std::span<const std::u32string> typed) -> Query {
+    const auto joins = [](const std::u32string& word) static { return std::ranges::contains(joining_words, word); };
+    const bool only_joins = std::ranges::all_of(typed, joins);
+    const auto over = [&](auto measure) { return index.vocabulary | std::views::transform(measure) | std::ranges::to<std::vector<float>>(); };
+    auto words = std::views::indices(typed.size()) | std::views::transform([&](std::size_t at) {
+        const auto& word = typed[at];
+        const auto both = at + 1U < typed.size() ? word + typed[at + 1U] : std::u32string{};
+        const bool counts = !word.empty() && (only_joins || !joins(word));
+        auto near = over([&](const std::u32string& held) { return counts ? closeness(word, held, false) : 0.0F; });
+        const bool known = std::ranges::any_of(near, [](float held) static { return held >= found_well; });
+        return Word{
+            .letters = word,
+            .near = known || !counts ? std::move(near) : over([&](const std::u32string& held) { return closeness(word, held, true); }),
+            .joined = over([&](const std::u32string& held) { return counts && held.starts_with(word) && shared_letters(both, held) > word.size() ? closeness(both, held, false) : 0.0F; }),
+            .counts = counts,
+        };
+    }) | std::ranges::to<std::vector>();
+    auto touched = std::views::indices(index.vocabulary.size()) | std::views::transform([&](std::size_t number) {
+        const auto& held = index.vocabulary[number];
+        return std::ranges::any_of(words, [&](const Word& word) { return word.near[number] > 0.0F || word.joined[number] > 0.0F || (word.counts && word.letters.starts_with(held)); });
+    }) | std::ranges::to<std::vector<bool>>();
+    return {.words = std::move(words), .touched = std::move(touched)};
+}
+
+auto read(const Search_index& index, const Query& query, const Search_index::Text& text) -> Reading {
+    const auto letters = [&](std::size_t at) -> const std::u32string& { return index.vocabulary[text.words[at]]; };
+    const auto step = [&](const Run& held) {
+        const auto next = held.end < text.words.size() ? std::u32string_view{letters(held.end)} : std::u32string_view{};
+        return !next.empty() && held.rest.starts_with(next) ? std::optional{Run{.rest = held.rest.substr(next.size()), .end = held.end + 1U}} : std::nullopt;
+    };
+    const auto runs = query.words | std::views::transform([&](const Word& word) {
+        return std::views::indices(text.words.size()) | std::views::transform([&](std::size_t first) {
+            const auto found = iterate(Run{.rest = word.letters, .end = first}, step);
+            return found.rest.empty() ? found.end : first;
+        }) | std::ranges::to<std::vector>();
+    }) | std::ranges::to<std::vector>();
+    const auto held = [&](std::size_t at, std::size_t place) {
+        const auto& word = query.words[at];
+        const auto number = text.words[place];
+        const bool apart = std::ranges::any_of(runs[at] | std::views::take(place + 1U), [=](std::size_t end) { return end > place; });
+        return std::max({apart ? 1.0F : word.near[number], word.joined[number], at > 0U ? query.words[at - 1U].joined[number] : 0.0F});
+    };
+    const auto most = [](auto values) static { return std::ranges::fold_left(std::move(values), 0.0F, [](float one, float other) static { return std::max(one, other); }); };
+    const auto queried = std::views::indices(query.words.size());
+    const auto placed = std::views::indices(text.words.size());
+    const auto length = [&](std::size_t place) { return static_cast<float>(letters(place).size()); };
+    const auto whole = std::ranges::fold_left(placed, 0.0F, [&](float sum, std::size_t place) { return sum + length(place); });
+    const auto covered = std::ranges::fold_left(
+        placed, 0.0F, [&](float sum, std::size_t place) { return sum + length(place) * most(queried | std::views::transform([&](std::size_t at) { return held(at, place); })); });
+    return {
+        .closeness =
+            queried | std::views::transform([&](std::size_t at) { return most(placed | std::views::transform([&](std::size_t place) { return held(at, place); })); }) | std::ranges::to<std::vector>(),
+        .covered = covered / std::max(whole, 1.0F),
+    };
+}
+
+auto touches(const Query& query, const Search_index::Text& text) -> bool {
+    return std::ranges::any_of(text.words, [&](std::uint32_t number) { return query.touched[number]; });
+}
+
+auto answers_of(const Reading& reading, const Search_index::Text& text) -> std::vector<Search_result::Answer> {
+    return reading.closeness | std::views::transform([&](float close) {
+        return close > 0.0F ? Search_result::Answer{
+                                  .worth = weight_of(text.kind) * close * std::lerp(whole_text, 1.0F, reading.covered),
+                                  .closeness = close,
+                                  .kind = text.kind,
+                                  .text = text.shown,
+                                  .place = text.place,
+                              }
+                            : Search_result::Answer{};
+    }) | std::ranges::to<std::vector>();
+}
+
+auto better(std::vector<Search_result::Answer> one, std::vector<Search_result::Answer> other) -> std::vector<Search_result::Answer> {
+    return std::views::zip_transform([](Search_result::Answer& held, Search_result::Answer& next) static { return next.worth > held.worth ? std::move(next) : std::move(held); }, one, other)
+           | std::ranges::to<std::vector>();
+}
+
+// --- [CONTROLS]
+
+class Control_answers {
+public:
+    Control_answers(const Search_index& index [[clang::lifetimebound]], const Query& query [[clang::lifetimebound]])
+        : index_{index}, query_{query} {}
+
+    auto over(const material_stage& stage) [[clang::lifetimebound]] -> const std::vector<Search_result::Answer>& {
+        const auto [found, fresh] = known_.try_emplace(&stage, query_.get().words.size());
+        auto& held = found->second;
+        return fresh ? (held = gathered(stage)) : held;
+    }
+
+private:
+    auto gathered(const material_stage& stage) -> std::vector<Search_result::Answer> {
+        return std::ranges::fold_left(
+            index_.get().members.at(&stage), none(), [this](std::vector<Search_result::Answer> best, const Search_index::Member& member) { return better(std::move(best), within(member)); });
+    }
+
+    auto within(const Search_index::Member& member) -> std::vector<Search_result::Answer> {
+        auto own = std::ranges::fold_left(member.texts | std::views::filter([this](const Search_index::Text& text) { return touches(query_, text); }),
+            none(),
+            [this](std::vector<Search_result::Answer> best, const Search_index::Text& text) { return better(std::move(best), answers_of(read(index_, query_, text), text)); });
+        auto inner = member.part != nullptr ? raised(member, over(*member.part)) : none();
+        const auto controls = [](const std::vector<Search_result::Answer>& held) static { return std::ranges::contains(held, material_answer_kind_control, &Search_result::Answer::kind); };
+        const auto answered = std::ranges::count_if(own, [](const Search_result::Answer& answer) static { return answer.worth > 0.0F; });
+        const bool together = member.part != nullptr ? controls(own) && controls(inner) : answered > 1;
+        auto best = better(std::move(own), std::move(inner));
+        std::ranges::for_each(best | std::views::filter([&](const Search_result::Answer& answer) { return together && (member.part == nullptr || answer.kind == material_answer_kind_control); }),
+            [](Search_result::Answer& answer) static { answer.worth = std::min(1.0F, one_control * answer.worth); });
+        return best;
+    }
+
+    static auto raised(const Search_index::Member& member, std::vector<Search_result::Answer> inner) -> std::vector<Search_result::Answer> {
+        const auto& [title, meaning] = member.texts;
+        std::ranges::for_each(inner | std::views::filter([](const Search_result::Answer& answer) static { return answer.worth > 0.0F; }), [&](Search_result::Answer& answer) {
+            const bool direct = answer.kind == material_answer_kind_control && !answer.place.contains('.');
+            answer.worth *= one_level;
+            answer.text = direct ? std::format("{} {}", title.shown, answer.text) : std::move(answer.text);
+            answer.place = std::format("{}.{}", meaning.place, answer.place);
+        });
+        return inner;
+    }
+
+    auto none() const -> std::vector<Search_result::Answer> { return std::vector<Search_result::Answer>(query_.get().words.size()); }
+
+    std::reference_wrapper<const Search_index> index_;
+    std::reference_wrapper<const Query> query_;
+    std::map<const material_stage*, std::vector<Search_result::Answer>> known_{};
+};
+
+// --- [MATCHES]
+
+auto answered_by(const Search_index& index, const Query& query, Control_answers& controls, const Search_index::Look& look) -> Search_result {
+    const auto placed = [](std::vector<Search_result::Answer> held) static {
+        std::ranges::for_each(held | std::views::filter([](const Search_result::Answer& answer) static { return !answer.place.empty(); }),
+            [](Search_result::Answer& answer) static { answer.place.insert(0U, "formed[0]."); });
+        return held;
+    };
+    const auto count = query.words.size();
+    Search_result start{
+        .look = &look,
+        .answers = look.stage != nullptr ? placed(controls.over(*look.stage)) : std::vector<Search_result::Answer>(count),
+        .named = std::vector<float>(count),
+        .design = {},
+        .score = 0.0F
+    };
+    return std::ranges::fold_left(
+        look.texts | std::views::filter([&](const Search_index::Text& text) { return touches(query, text); }), std::move(start), [&](Search_result held, const Search_index::Text& text) {
+            const auto reading = read(index, query, text);
+            const bool names = text.kind == material_answer_kind_name && reading.covered >= names_it;
+            held.answers = better(answers_of(reading, text), std::move(held.answers));
+            held.named = std::views::zip_transform([=](float known, float close) { return names ? std::max(known, close) : known; }, held.named, reading.closeness) | std::ranges::to<std::vector>();
+            return held;
+        });
+}
+
+auto layers_for(const Search_index& index, const Query& query, std::span<const Search_result> found, std::size_t at) -> std::vector<std::reference_wrapper<const Search_result>> {
+    const auto& word = query.words[at];
+    const bool is_body = std::ranges::any_of(index.bodies, [&](std::uint32_t number) { return word.near[number] >= 0.9F; });
+    auto held =
+        found
+        | std::views::filter([&](const Search_result& result) { return !is_body && result.named[at] > 0.0F && (result.look->role == material_role_wear || result.look->role == material_role_finish); })
+        | std::views::transform([](const Search_result& result) static { return std::cref(result); })
+        | std::ranges::to<std::vector>();
+    std::ranges::stable_sort(held, std::ranges::greater{}, [=](const Search_result& result) { return result.named[at]; });
+    return held;
+}
+
+auto composed(const Search_index::Look& body, std::span<const Search_index::Look* const> layers) -> std::optional<std::pair<std::string, std::vector<std::string>>> {
+    const auto parsed = [](std::string_view text) static {
+        glz::generic made{};
+        return glz::read_json(made, text) ? std::optional<glz::generic>{} : std::optional{std::move(made)};
+    };
+    const auto opened = parsed(body.design).and_then([](const glz::generic& document) static {
+        return borrowed(document.get_if<glz::generic::object_t>()).transform([](const glz::generic::object_t& design) static { return Laid{.design = design, .places = {}}; });
+    });
+    return std::ranges::fold_left(layers, opened, [&](std::optional<Laid> held, const Search_index::Look* layer) {
+        return std::move(held).transform([&](Laid laid) {
+            const std::string key = layer->role == material_role_wear ? "weathered" : "formed";
+            auto& steps = laid.design[key];
+            const auto* const known = steps.get_if<glz::generic::array_t>();
+            auto rows = known != nullptr ? *known : glz::generic::array_t{};
+            laid.places.push_back(std::format("{}[{}]", key, rows.size()));
+            rows.push_back(parsed(layer->laying).value_or(glz::generic{}));
+            steps = glz::generic(std::move(rows));
+            return laid;
+        });
+    }).transform([](Laid laid) static { return std::pair{glz::generic(std::move(laid.design)).dump().value_or(std::string{}), std::move(laid.places)}; });
+}
+
+auto with_layers(const Search_index& index, std::span<const std::vector<std::reference_wrapper<const Search_result>>> offered, Search_result body) -> Search_result {
+    const auto names = [](const Search_result::Answer& answer) static { return answer.kind == material_answer_kind_name || answer.kind == material_answer_kind_look; };
+    const bool takes = body.look->role == material_role_substance && !body.look->design.empty() && std::ranges::any_of(body.answers, names);
+    const auto chosen = std::views::indices(takes ? body.answers.size() : 0U) | std::views::transform([&](std::size_t at)->std::pair<std::size_t, const Search_result* _Nullable> {
+        const auto& answer = body.answers[at];
+        const auto fitting = std::ranges::find_if(
+            offered[at], [&](const Search_result& layer) { return layer.look->role == material_role_wear || index.general.contains(layer.look->family) || layer.look->family == body.look->family; });
+        const bool lays = fitting != offered[at].end() && !names(answer) && weight_of(material_answer_kind_layer) * fitting->get().named[at] > answer.worth;
+        return {at, lays ? &fitting->get() : nullptr};
+    }) | std::views::filter([](const auto& row) static {
+        return row.second != nullptr;
+    }) | std::ranges::to<std::vector>();
+    const auto layers = std::ranges::fold_left(chosen, std::vector<const Search_index::Look*>{}, [](std::vector<const Search_index::Look*> held, const auto& row) static {
+        held.insert(held.end(), std::ranges::contains(held, row.second->look) ? 0U : 1U, row.second->look);
+        return held;
+    });
+    const auto lay = [&](std::pair<std::string, std::vector<std::string>> made) {
+        std::ranges::for_each(chosen, [&](const auto& row) {
+            const auto& [at, layer] = row;
+            body.answers[at] = {
+                .worth = weight_of(material_answer_kind_layer) * layer->named[at],
+                .closeness = layer->named[at],
+                .kind = material_answer_kind_layer,
+                .text = layer->look->title,
+                .place = made.second[static_cast<std::size_t>(std::ranges::find(layers, layer->look) - layers.begin())],
+            };
+        });
+        body.design = std::move(made.first);
+        return body;
+    };
+    return layers.empty() ? std::move(body) : composed(*body.look, layers).transform(lay).value_or(body);
+}
+
+auto ranked(const Search_index& index, const Query& query, float least) -> std::pair<std::vector<Search_result>, std::vector<double>> {
+    Control_answers controls{index, query};
+    const auto found = index.looks | std::views::transform([&](const Search_index::Look& look) { return answered_by(index, query, controls, look); }) | std::ranges::to<std::vector>();
+    const auto words = std::views::indices(query.words.size());
+    const auto answered = words | std::views::transform([&](std::size_t at) {
+        return std::ranges::fold_left(found, 0.0, [=](double sum, const Search_result& result) { return sum + double{result.answers[at].worth}; });
+    }) | std::ranges::to<std::vector>();
+    const auto weights = words
+                         | std::views::transform([&](std::size_t at) { return query.words[at].counts ? std::log1p(static_cast<double>(found.size()) / (answered[at] + 0.5)) : 0.0; })
+                         | std::ranges::to<std::vector>();
+    const auto weighed = [&](auto measure) {
+        return std::ranges::fold_left(words | std::views::filter([&](std::size_t at) { return answered[at] > 0.0; }), 0.0, [&](double sum, std::size_t at) { return sum + weights[at] * measure(at); });
+    };
+    const auto total = weighed([](std::size_t) static { return 1.0; });
+    const auto offered = words | std::views::transform([&](std::size_t at) { return layers_for(index, query, found, at); }) | std::ranges::to<std::vector>();
+    auto results = found | std::views::transform([&](const Search_result& result) {
+        auto held = with_layers(index, offered, result);
+        held.score = total > 0.0 ? static_cast<float>(weighed([&](std::size_t at) { return double{held.answers[at].worth}; }) / total) : 0.0F;
+        return held;
+    }) | std::ranges::to<std::vector>();
+    std::ranges::stable_sort(results, std::ranges::greater{}, [](const Search_result& result) static { return std::pair{result.score, result.look->role == material_role_substance}; });
+    const auto floor = results.empty() ? 0.0F : least * results.front().score;
+    const auto last = std::ranges::find_if(results, [=](const Search_result& result) { return result.score <= 0.0F || result.score < floor; });
+    results.erase(last, results.end());
+    return {std::move(results), weights};
+}
+
+auto matches_for(std::shared_ptr<const Search_index> index, std::span<const std::u32string> typed, float least) -> std::unique_ptr<material_matches> {
+    const auto query = query_of(*index, typed);
+    const auto every = [&] {
+        auto results = index->looks
+                       | std::views::transform([](const Search_index::Look& look) static { return Search_result{.look = &look, .answers = {}, .named = {}, .design = {}, .score = 1.0F}; })
+                       | std::ranges::to<std::vector>();
+        return std::pair{std::move(results), std::vector<double>{}};
+    };
+    auto [results, weights] = query.words.empty() ? every() : ranked(*index, query, least);
+    auto terms = std::views::zip_transform([](const Word& word, double weight) static { return std::pair{written(word.letters), weight}; }, query.words, weights) | std::ranges::to<std::vector>();
+    return std::make_unique<material_matches>(std::move(index), std::move(results), std::move(terms));
+}
+
+}
+}
+
+// --- [INTERFACE]
+
+using graphics::materials::answered;
+using graphics::materials::Refusal;
+
+auto material_search_create(const material_library* library,
+    const material_search_entry* _Nullable entries,
+    size_t count,
+    material_search* _Nullable* _Nonnull search,
+    const material_error* _Nullable* _Nullable error) noexcept -> material_status {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+        *search = std::make_unique<material_search>(graphics::materials::index_of(graphics::materials::catalog_of(*library), viewed(entries, count))).release();
+        return {};
+    }));
+}
+
+auto material_search_find(
+    const material_search* search, const char* text, size_t size, float least, material_matches* _Nullable* _Nonnull matches, const material_error* _Nullable* _Nullable error) noexcept
+    -> material_status {
+    return answered(borrowed(error), contain([&] -> std::expected<void, Refusal> {
+        const auto held = viewed(text, size);
+        return graphics::materials::letters_of({held.data(), held.size()}).transform([&](std::vector<utf8proc_int32_t> letters) {
+            *matches = graphics::materials::matches_for(
+                search->index, graphics::materials::runs_of(std::move(letters), [](utf8proc_int32_t point) static { return !graphics::materials::is_space(point); }), std::clamp(least, 0.0F, 1.0F))
+                           .release();
+        });
+    }));
+}
+
+auto material_matches_read(const material_matches* matches) noexcept -> material_search_match_list {
+    return {.matches = matches->matches.data(), .count = matches->matches.size(), .words = matches->words.data(), .word_count = matches->words.size()};
+}
+
+auto material_matches_destroy(material_matches* _Nullable matches) noexcept -> void { const std::unique_ptr<material_matches> held{matches}; }
+
+auto material_search_destroy(material_search* _Nullable search) noexcept -> void { const std::unique_ptr<material_search> held{search}; }

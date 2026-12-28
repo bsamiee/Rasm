@@ -52,19 +52,31 @@ public enum PixelColorSpace: CaseIterable, Hashable, Sendable {
 
     public var cgColorSpace: CGColorSpace? { CGColorSpace(name: name) }
 
-    public var gamut: Gamut { displayEncoding.primaries.gamut }
-
-    public var displayEncoding: metal_display_encoding {
+    public var gamut: Gamut {
         switch self {
-        case .extendedLinearSRGB: .linear_srgb
-        case .extendedLinearDisplayP3: .linear_display_p3
-        case .displayP3: .display_p3
-        case .extendedSRGB, .sRGB: .srgb
-        case .extendedLinearBT2020: .linear_bt2020
+        case .extendedLinearSRGB, .extendedSRGB, .sRGB: .sRGB
+        case .extendedLinearDisplayP3, .displayP3: .displayP3
+        case .extendedLinearBT2020: .rec2020
         }
     }
 
-    public var linear: Self { displayEncoding.primaries.space }
+    public var displayEncoding: shading_color_encoding {
+        switch self {
+        case .extendedLinearSRGB: .init(primaries: .rec709, transfer: .linear)
+        case .extendedLinearDisplayP3: .init(primaries: .display_p3, transfer: .linear)
+        case .displayP3: .init(primaries: .display_p3, transfer: .srgb)
+        case .extendedSRGB, .sRGB: .init(primaries: .rec709, transfer: .srgb)
+        case .extendedLinearBT2020: .init(primaries: .rec2020, transfer: .linear)
+        }
+    }
+
+    public var linear: Self {
+        switch self {
+        case .extendedLinearSRGB, .extendedSRGB, .sRGB: .extendedLinearSRGB
+        case .extendedLinearDisplayP3, .displayP3: .extendedLinearDisplayP3
+        case .extendedLinearBT2020: .extendedLinearBT2020
+        }
+    }
 
     public func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? linear : self }
 }
@@ -239,16 +251,10 @@ extension metal_pixel_encoding {
     public func stored(in format: MTLPixelFormat) -> Self { format.appliesSRGBTransfer ? Self(encoding: encoding.linear, alpha: alpha) : self }
 }
 
-extension metal_display_encoding {
-    fileprivate var primaries: (space: PixelColorSpace, gamut: Gamut) {
-        switch self {
-        case .linear_srgb, .srgb: (.extendedLinearSRGB, .sRGB)
-        case .linear_display_p3, .display_p3: (.extendedLinearDisplayP3, .displayP3)
-        case .linear_bt2020: (.extendedLinearBT2020, .rec2020)
-        }
-    }
+extension shading_color_encoding {
+    public var linear: Self { Self(primaries: primaries, transfer: .linear) }
 
-    public var linear: Self { primaries.space.displayEncoding }
+    public static func == (left: Self, right: Self) -> Bool { left.primaries == right.primaries && left.transfer == right.transfer }
 }
 
 extension MTLPixelFormat {

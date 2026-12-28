@@ -110,11 +110,6 @@ template <uint Count, typename Value>
                __attribute__((always_inline)) { return metal::array<decltype(value(0U)), Count>{{value(At)...}}; }(metal::make_integer_sequence<uint, Count>{});
 }
 
-template <typename Value, uint... At>
-[[gnu::always_inline]] static inline auto collected(const Value value, metal::integer_sequence<uint, At...>) {
-    return collected<sizeof...(At)>(value);
-}
-
 template <auto First, auto... Rest, typename Code, typename Then>
 [[gnu::always_inline]] static inline auto chosen(const Code code, const Then then) {
     if constexpr (sizeof...(Rest) == 0) {
@@ -123,4 +118,30 @@ template <auto First, auto... Rest, typename Code, typename Then>
         return code == First ? then(metal::integral_constant<decltype(First), First>{}) : chosen<Rest...>(code, then);
     }
 }
+
+// --- [RANKING]
+
+template <uint Most>
+struct Ranking {
+    static constexpr constant uint lanes = 4U;
+    static constexpr constant uint groups = Most / lanes;
+    metal::array<float4, groups> orders = collected<groups>([](const uint) { return float4(INFINITY); });
+    metal::array<uint4, groups> visits = {};
+
+    auto order(const uint rank) const -> float { return orders[rank / lanes][rank % lanes]; }
+
+    auto visit(const uint rank) const -> uint { return visits[rank / lanes][rank % lanes]; }
+
+    auto met(const float order, const uint visit) const -> Ranking {
+        const auto before = [&](const uint group) { return float4(group > 0U ? orders[group - 1U].w : -INFINITY, orders[group].xyz); };
+        const auto earlier = [&](const uint group) { return uint4(group > 0U ? visits[group - 1U].w : 0U, visits[group].xyz); };
+        const auto ordered = collected<groups>([&](const uint group) { return metal::select(metal::max(before(group), order), orders[group], orders[group] <= order); });
+        const auto visited = collected<groups>([&](const uint group) {
+            const uint4 moved = metal::select(uint4(visit), earlier(group), before(group) > order);
+            return metal::select(moved, visits[group], orders[group] <= order);
+        });
+        return {ordered, visited};
+    }
+};
+
 #endif

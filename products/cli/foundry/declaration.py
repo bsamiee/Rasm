@@ -1,16 +1,19 @@
-"""Font set declarations: families and ornament sets of faces, each face's original file, and the folders a set's originals, approvals, and builds live in."""
+"""The declaration of a font set: families and ornament sets of faces, each face's original file, and the folder of approved shaping."""
 
 from collections import Counter
 from functools import cached_property
-from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
+lazy import copy
 
-from expression import Ok
 import msgspec
+lazy from expression import Ok
 
-from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.fields import Name
-from rasm.typography.faces.declaration import Face, Genres, OrnamentFace
+from rasm.typography.faces import Face, Genre, OrnamentFace, Proportions
+lazy from rasm.records.faults import accumulated, Fault, Outcome, Reason
+lazy from rasm.typography.scripts.arabic import ARABIC
+lazy from rasm.typography.scripts.coverage import Coverage
+lazy from rasm.typography.scripts.persian import PERSIAN
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -18,13 +21,13 @@ from rasm.typography.faces.declaration import Face, Genres, OrnamentFace
 
 
 class _Text(Face, frozen=True, kw_only=True):
-    """Text face of a declared family with the original file it is rebuilt from."""
+    """Text face with the original file it is built from."""
 
     original: str
 
 
 class _Ornament(OrnamentFace, frozen=True, kw_only=True):
-    """Ornament face of a declared set with the original file it is rebuilt from."""
+    """Ornament face with the original file it is built from."""
 
     original: str
 
@@ -35,44 +38,48 @@ type Faces = _Text | _Ornament
 
 
 class _Group(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, dict=True):
-    """Named group of face tables under one original folder, each table naming a face's own fields."""
+    """Named group of faces under one folder of originals, each a table of a face's own fields."""
 
     name: Name
     original: str
     faces: Annotated[tuple[frozendict[str, object], ...], msgspec.Meta(min_length=1)]
     notes: str | None = None
 
-    def _converted[T](self, model: type[T], /, **fields: object) -> tuple[T, ...]:
-        return tuple(msgspec.convert(row | fields | {"family": self.name}, type=model) for row in self.faces)
+    def _converted[T](self, kind: type[T], proportions: Proportions, /) -> tuple[T, ...]:
+        base = msgspec.to_builtins(proportions)
+        return tuple(msgspec.convert(row | {"family": self.name, "proportions": base | msgspec.convert(row.get("proportions", {}), dict[str, object])}, type=kind) for row in self.faces)
 
 
 class _Family(_Group, frozen=True, kw_only=True):
-    """Text family under one genre, each face built from its table with the family's name and genre."""
+    """Text family of one genre, whose faces state the proportions they change, and of the languages it sets."""
 
-    genre: Genres
+    genre: Genre
+    languages: tuple[Literal["fa", "ar"], ...] = ("fa", "ar")
 
     @cached_property
     def members(self) -> tuple[_Text, ...]:
         """Every face of the family in declaration order."""
-        return self._converted(_Text, genre=msgspec.to_builtins(self.genre))
+        known = {language.tag: language for language in (PERSIAN, ARABIC)}
+        coverage = Coverage(languages=tuple(known[tag] for tag in self.languages))
+        return tuple(copy.replace(face, coverage=coverage) for face in self._converted(_Text, self.genre.proportions))
 
 
 class _OrnamentSet(_Group, frozen=True, kw_only=True):
-    """Ornament family, each face built from its table with the set's name."""
+    """Ornament family."""
 
     @cached_property
     def members(self) -> tuple[_Ornament, ...]:
         """Every face of the set in declaration order."""
-        return self._converted(_Ornament)
+        return self._converted(_Ornament, OrnamentFace(family=self.name, style="Regular").proportions)
 
 
 class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=True, dict=True):
-    """Declared font set: families, ornament sets, the shaping corpus, and the folder of approved shaping, both paths relative to the declaration."""
+    """Declared font set: its families and ornament sets, a file of texts in place of the languages' own, and the folder of approved shaping, both paths relative to the declaration."""
 
     name: Name
-    corpus: str
+    corpus: str | None = None
     approvals: str = "shaping"
-    families: tuple[_Family, ...]
+    families: tuple[_Family, ...] = ()
     ornaments: tuple[_OrnamentSet, ...] = ()
 
     def __post_init__(self) -> None:
@@ -97,50 +104,14 @@ class FontSet(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=T
         """Every text and ornament face in declaration order."""
         return tuple(*group.members for group in self.groups)
 
-    def selected(self, name: str | None = None, /) -> Outcome[tuple[Faces, ...]]:
-        """Selects faces by set, family, typographic family, or PostScript name, in declaration order."""
-        return Ok(self.faces if name in {None, self.name} else tuple(face for face in self.faces if name in {face.family, face.typographic, face.postscript})).filter_with(
-            bool, lambda _: Fault.of(Reason.ABSENT, self.name, member=f"family or face {name}")
+    def selected(self, *names: str) -> Outcome[tuple[Faces, ...]]:
+        """Returns the faces of some families, families with their suffix, or PostScript names in declaration order, every face for no name.
+
+        Returns:
+            Ok(faces), `ABSENT` naming each name the set does not hold.
+        """
+        spelled = {face.postscript: {self.name, face.family, face.typographic, face.postscript} for face in self.faces}
+        held = frozenset().union(*spelled.values())
+        return accumulated(Ok(name).filter_with(held.__contains__, lambda name: Fault.of(Reason.ABSENT, self.name, member=f"family or face {name}")) for name in names).map(
+            lambda known: tuple(face for face in self.faces if not known or not spelled[face.postscript].isdisjoint(known))
         )
-
-
-class Declared(msgspec.Struct, frozen=True, kw_only=True):
-    """Decoded font set with the folder its relative paths resolve against and the folder its builds write to."""
-
-    set: FontSet
-    root: Path
-    output: Path
-
-    @property
-    def corpus(self) -> Path:
-        """Shaping corpus file."""
-        return self.root / self.set.corpus
-
-    def original(self, face: Faces, /) -> Path:
-        """Returns the original binary a face reads."""
-        return self.root / next(group.original for group in self.set.groups if group.name == face.family) / face.original
-
-    def approved(self, face: Faces, /) -> Path:
-        """Returns the approved shaping of a face."""
-        return self.root / self.set.approvals / f"{face.postscript}.json"
-
-    def source(self, face: Faces, /) -> Path:
-        """Returns the UFO output for a face."""
-        return self.output / "source" / f"{face.postscript}.ufo"
-
-    def binary(self, face: Faces, /) -> Path:
-        """Returns the TrueType output for a face under its typographic family."""
-        return self.output / face.typographic.replace(" ", "") / f"{face.postscript}.ttf"
-
-    def check(self, face: Faces, /) -> Path:
-        """Returns the check report for a face."""
-        return self.output / "check" / f"{face.postscript}.json"
-
-    def stamp(self, face: Faces, /) -> Path:
-        """Returns the build stamp beside a face's binary."""
-        return self.binary(face).with_suffix(".json")
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Declared", "Faces", "FontSet"]

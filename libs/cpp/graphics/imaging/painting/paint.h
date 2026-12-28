@@ -1,12 +1,11 @@
 #pragma once
 
-#include "brush.h"
 #include "graphics/imaging/print/sheet_light.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "graphics/shading/surfaces/substances.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #else
 #include "graphics/scheduling/plan.h"
@@ -22,8 +21,11 @@ typedef enum imaging_paint_limit : uint32_t {
     imaging_paint_limit_pigments = 8U,
     imaging_paint_limit_planes MEANING("Planes of four pigments") = 2U,
     imaging_paint_limit_scales = 14U,
-    imaging_paint_limit_rounds = 8U,
-    imaging_paint_limit_drawings = 16U
+    imaging_paint_limit_levels = 16U,
+    imaging_paint_limit_rounds = 6U,
+    imaging_paint_limit_drawings = 16U,
+    imaging_paint_limit_reach MEANING("Places of strokes to each side whose strokes can cross a point") = 3U,
+    imaging_paint_limit_margin MEANING("Places of strokes outside the sheet") = 1U
 } imaging_paint_limit;
 
 typedef enum imaging_paint_table : uint32_t { imaging_paint_table_side = 33U, imaging_paint_table_rounds = 24U, imaging_paint_table_columns = 4U, imaging_paint_table_rows = 10U } imaging_paint_table;
@@ -54,7 +56,8 @@ typedef struct imaging_paint_sheet {
     packed_float2 relief_size MEANING("Width and height the picture of its relief covers, meters. The picture repeats beyond them");
     float relief_angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of that picture on the sheet");
     float tooth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of one unit of that picture, 1 for a picture that holds meters") USUAL(2.0e-5F, 5.0e-4F);
-    float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its pores the size closes. A sheet with little drinks a wash and lets it bleed past its edge") USUAL(0.6F, 1.0F);
+    float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its pores the size closes. A sheet with little drinks a wash, lets it bleed past its edge and dries without a rim")
+        USUAL(0.6F, 1.0F);
 } imaging_paint_sheet;
 
 // --- [WATER]
@@ -63,7 +66,8 @@ typedef struct imaging_paint_water {
     float viscosity PARAMETER(parameter_unit_pascal_second, 5.0e-4F, 1.0e+7F, "Viscosity of the wet paint at rest, 0.001 for water and over 1000 for paint that holds a brush mark")
         USUAL(1.0e-3F, 1.0e+4F);
     float drying PARAMETER(parameter_unit_second, 1.0F, 1.0e+8F, "Time a film 100 um deep takes to dry") USUAL(200.0F, 2000.0F);
-    float rim PARAMETER(parameter_unit_one, 0.0F, 16.0F, "How much faster water leaves at the edge of a wash than in its middle, which draws pigment to a dark edge") USUAL(0.5F, 4.0F);
+    float rim PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Share by which water leaves faster a millimeter from the edge of a wash than in its middle, which draws pigment to a dark edge")
+        USUAL(0.2F, 1.5F);
     float spreading PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance colors spread into each other in still water") USUAL(0.0F, 5.0e-3F);
     float straying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Unevenness of the way water takes, at every size, which breaks fronts and rims") USUAL(0.2F, 0.9F);
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle the sheet is tilted by") USUAL(0.0F, 0.6F);
@@ -72,9 +76,11 @@ typedef struct imaging_paint_water {
 } imaging_paint_water;
 
 typedef struct imaging_paint_round {
-    float cell MEANING("Side of a cell at this scale, meters");
+    float cell MEANING("Side of a cell of the grid, meters");
     float seconds MEANING("Time that passes in one round");
-    uint32_t scale MEANING("Doublings of a pixel in a cell");
+    float kept MEANING("Share of the water that may stay at most, 0 for the round that dries the sheet");
+    uint32_t stride MEANING("Cells between two that exchange paint");
+    uint32_t scale MEANING("Draw of the ways, one for each scale");
 } imaging_paint_round;
 
 // --- [WORK]
@@ -92,7 +98,34 @@ typedef struct imaging_paint_wash {
     uint32_t seed MEANING("Draw of the pools");
 } imaging_paint_wash;
 
-typedef enum imaging_paint_step_kind : uint32_t {
+typedef struct imaging_paint_brush {
+    packed_float4 mix MEANING("Share of each of the palette's pigments in the paint of a brush that follows a drawing. A brush that paints a picture mixes its own for each stroke")[2];
+    float width PARAMETER(parameter_unit_meter, 1.0e-4F, 0.5F, "Width of the mark under full pressure") USUAL(5.0e-4F, 0.05F);
+    float film PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth of wet paint a full brush lays, 0 for a clean brush that only moves what lies there") USUAL(2.0e-5F, 1.5e-3F);
+    float pigment PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume of pigment in that wet paint. A palette that does not cover thins it by itself where it paints a picture") USUAL(0.005F, 0.4F);
+    float spending PARAMETER(parameter_unit_meter, 1.0e-4F, 100.0F, "Distance over which a full brush empties to a third. A nearly empty one catches the high tooth alone") USUAL(0.02F, 1.0F);
+    float bristle PARAMETER(parameter_unit_meter, 1.0e-5F, 0.05F, "Distance between bristles") USUAL(1.0e-4F, 1.0e-3F);
+    float furrow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the film the bristles plough into ridges") USUAL(0.1F, 0.7F);
+    float bead PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Paint pushed up at the sides of the mark, over the film") USUAL(0.0F, 1.5F);
+    float streaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share by which the load differs from bristle to bristle") USUAL(0.0F, 0.6F);
+    float lifting PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Pressure at which the last bristle comes down. A light touch below it paints with some of them") USUAL(0.0F, 0.7F);
+    packed_float2 pickup MEANING("Share of the wet paint under it the brush takes up, 0 to 1, under the lightest touch and under full pressure");
+    packed_float2 mingling MEANING("Share of what it took up that it lays down again in its mark, 0 to 1, under the lightest touch and under full pressure");
+    float carrying PARAMETER(parameter_unit_meter, 1.0e-4F, 10.0F, "Distance over which it keeps what it took up") USUAL(2.0e-3F, 0.1F);
+    float stacking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the paint below that the mark covers without mixing, 0 for a wash and 1 for stiff paint");
+    float length PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Longest stroke that paints a picture, over the width") USUAL(3.0F, 8.0F);
+    float spacing PARAMETER(parameter_unit_one, 0.25F, 8.0F, "Distance between strokes that paint a picture, over the width, and never under a sixth of their length") USUAL(0.6F, 1.5F);
+    float tolerance PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Difference in color from the picture below which a place is left alone, in Oklab. 0 covers everything") USUAL(0.0F, 0.12F);
+    float angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Direction of the hand where the picture has no form of its own");
+    float following PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share in which strokes turn along the form of the picture");
+    float swing PARAMETER(parameter_unit_radian, 0.0F, 3.1415927F, "Largest turn of a stroke from that direction") USUAL(0.0F, 0.6F);
+    packed_float3 variation MEANING("Largest change of lightness, of chroma as a share and of hue in radians from stroke to stroke");
+    uint32_t refill PARAMETER(parameter_unit_one, 1.0F, 64.0F, "Strokes painted before the brush is loaded again") USUAL(1.0F, 8.0F);
+    float dirt PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the last stroke's color still in the brush when it starts the next one");
+    uint32_t seed MEANING("Draw of the hand");
+} imaging_paint_brush;
+
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_step_kind : uint32_t {
     imaging_paint_step_kind_wash MEANING("Water, with or without pigment. Clean water is a drop, stirring and blotting lift paint"),
     imaging_paint_step_kind_brush MEANING("Marks of a loaded brush"),
     imaging_paint_step_kind_glaze MEANING("The dry painting becomes the ground of the layers after it, out of reach of their water")
@@ -101,7 +134,7 @@ typedef enum imaging_paint_step_kind : uint32_t {
 typedef struct imaging_paint_step {
     imaging_paint_step_kind kind;
     uint32_t drawing MEANING("Drawn stroke it follows, counted from 1. 0 follows the picture, or covers the sheet where there is none");
-    float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the paint then runs before the next step, infinite until it is dry");
+    float seconds PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the paint then runs before the next step, infinite until it is dry. A glaze is dry already");
     imaging_paint_wash wash;
     imaging_paint_brush brush;
 } imaging_paint_step;
@@ -113,16 +146,7 @@ typedef struct imaging_paint_view {
     float roughness;
 } imaging_paint_view;
 
-typedef struct imaging_paint_work {
-    imaging_paint_palette palette;
-    imaging_paint_sheet sheet;
-    imaging_paint_water water;
-    Sheet_light light MEANING("Lamp over the finished sheet, all ambient for its color alone");
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deepest water still on a painting it goes on from");
-    uint32_t labeled MEANING("1 where the picture of regions holds integers, 0 where it holds numbers");
-} imaging_paint_work;
-
-typedef enum imaging_paint_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_role : uint32_t {
     imaging_paint_role_shown MEANING("The finished picture, premultiplied linear Rec.709"),
     imaging_paint_role_surface MEANING("Height of the paint in meters, its slope to the right and down, and roughness"),
     imaging_paint_role_painting MEANING(
@@ -142,69 +166,10 @@ typedef enum imaging_paint_role : uint32_t {
 } imaging_paint_role;
 
 static_assert(sizeof(imaging_paint_pigment) == sizeof(metal_pigment) + 16U && sizeof(imaging_paint_palette) == 8U * sizeof(imaging_paint_pigment) + 16U && alignof(imaging_paint_palette) == 4U);
-static_assert(sizeof(imaging_paint_sheet) == 36U && sizeof(imaging_paint_water) == 32U && sizeof(imaging_paint_round) == 12U && sizeof(imaging_paint_wash) == 68U);
+static_assert(
+    sizeof(imaging_paint_sheet) == 36U && sizeof(imaging_paint_water) == 32U && sizeof(imaging_paint_round) == 20U && sizeof(imaging_paint_wash) == 68U && sizeof(imaging_paint_brush) == 140U);
 static_assert(sizeof(imaging_paint_step) == 12U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) && alignof(imaging_paint_step) == 4U);
 static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings <= 64U);
-
-// --- [PALETTES]
-
-PRESET imaging_paint_pigment imaging_paint_yellow_ochre SOURCE(
-    "Grain, density and staining as usual for natural ochre") = {.body = pigment_yellow_ochre, .share = 0.5F, .grain = 4.0F, .density = 3000.0F, .staining = 0.3F};
-PRESET imaging_paint_pigment imaging_paint_chrome_yellow SOURCE(
-    "Grain, density and staining as usual for lead chromate") = {.body = pigment_chrome_yellow, .share = 0.5F, .grain = 0.5F, .density = 5900.0F, .staining = 0.3F};
-PRESET imaging_paint_pigment imaging_paint_vermilion SOURCE(
-    "Grain, density and staining as usual for mercuric sulfide") = {.body = pigment_vermilion, .share = 0.5F, .grain = 3.0F, .density = 8100.0F, .staining = 0.2F};
-PRESET imaging_paint_pigment imaging_paint_iron_oxide_red SOURCE(
-    "Grain, density and staining as usual for synthetic iron oxide") = {.body = pigment_iron_oxide_red, .share = 0.5F, .grain = 0.4F, .density = 5000.0F, .staining = 0.6F};
-PRESET imaging_paint_pigment imaging_paint_burnt_umber SOURCE(
-    "Grain, density and staining as usual for burnt umber") = {.body = pigment_burnt_umber, .share = 0.5F, .grain = 3.0F, .density = 3500.0F, .staining = 0.4F};
-PRESET imaging_paint_pigment imaging_paint_ultramarine SOURCE(
-    "Grain, density and staining as usual for ultramarine") = {.body = pigment_ultramarine, .share = 0.45F, .grain = 4.0F, .density = 2350.0F, .staining = 0.15F};
-PRESET imaging_paint_pigment imaging_paint_phthalo_blue SOURCE(
-    "Grain, density and staining as usual for copper phthalocyanine") = {.body = pigment_phthalo_blue, .share = 0.3F, .grain = 0.1F, .density = 1600.0F, .staining = 0.85F};
-PRESET imaging_paint_pigment imaging_paint_viridian SOURCE(
-    "Grain, density and staining as usual for hydrated chromium oxide") = {.body = pigment_viridian, .share = 0.45F, .grain = 5.0F, .density = 3300.0F, .staining = 0.1F};
-PRESET imaging_paint_pigment imaging_paint_ivory_black SOURCE(
-    "Grain, density and staining as usual for bone black") = {.body = pigment_ivory_black, .share = 0.45F, .grain = 3.0F, .density = 2500.0F, .staining = 0.3F};
-PRESET imaging_paint_pigment imaging_paint_lead_white SOURCE(
-    "Grain, density and staining as usual for basic lead carbonate") = {.body = pigment_lead_white, .share = 0.45F, .grain = 1.0F, .density = 6700.0F, .staining = 0.2F};
-PRESET imaging_paint_pigment imaging_paint_titanium_white SOURCE(
-    "Grain, density and staining as usual for rutile") = {.body = pigment_titanium_white, .share = 0.35F, .grain = 0.25F, .density = 4200.0F, .staining = 0.4F};
-
-PRESET imaging_paint_palette imaging_paint_palette_watercolor = {
-    .pigments =
-        {imaging_paint_chrome_yellow,
-            imaging_paint_yellow_ochre,
-            imaging_paint_vermilion,
-            imaging_paint_iron_oxide_red,
-            imaging_paint_ultramarine,
-            imaging_paint_phthalo_blue,
-            imaging_paint_viridian,
-            imaging_paint_ivory_black},
-    .count = 8U,
-    .binder = 1.4F,
-    .roughness = 0.9F
-};
-
-PRESET imaging_paint_palette imaging_paint_palette_oil = {
-    .pigments =
-        {imaging_paint_lead_white,
-            imaging_paint_chrome_yellow,
-            imaging_paint_yellow_ochre,
-            imaging_paint_vermilion,
-            imaging_paint_burnt_umber,
-            imaging_paint_ultramarine,
-            imaging_paint_viridian,
-            imaging_paint_ivory_black},
-    .count = 8U,
-    .binder = 1.5F,
-    .roughness = 0.35F,
-    .body = 60.0F
-};
-
-PRESET imaging_paint_palette imaging_paint_palette_four_earths SOURCE("Ochre, vermilion, black and white, the restricted palette of Anders Zorn's portraits") = {
-    .pigments = {imaging_paint_lead_white, imaging_paint_yellow_ochre, imaging_paint_vermilion, imaging_paint_ivory_black}, .count = 4U, .binder = 1.5F, .roughness = 0.35F, .body = 60.0F
-};
 
 #ifdef __METAL_VERSION__
 
@@ -308,7 +273,7 @@ static inline auto paint_ground(const metal::texture2d_array<float, metal::acces
 // --- [COLOR]
 
 static inline auto paint_color(const Paints paints, const Paint_film amounts, const Band_spectrum ground, const float binder) -> float3 {
-    return paints.film(amounts).over(ground).mapped([&](const float4 within) { return emerging(within, binder); }).color();
+    return paints.film(amounts).over(ground).mapped([&](const float4 within) { return saunderson_external(within, binder); }).color();
 }
 
 template <typename Mixtures>
@@ -335,6 +300,11 @@ static inline auto paint_prominence(const metal::texture2d_array<float, metal::a
     return painting.read(at, sheet).x - around;
 }
 
+static inline auto paint_column(const float prominence, const float water) -> float {
+    const float around = water + metal::abs(prominence);
+    return 1.0F - safe_div(prominence * water, around * around);
+}
+
 static inline auto paint_contact(const float prominence, const float reach) -> float {
     const float softness = 5.0F + 0.25F * reach;
     return metal::smoothstep(-softness, softness, prominence + reach);
@@ -342,15 +312,21 @@ static inline auto paint_contact(const float prominence, const float reach) -> f
 
 #else
 
+typedef struct imaging_paint_work {
+    imaging_paint_palette palette;
+    imaging_paint_sheet sheet;
+    imaging_paint_water water;
+    Sheet_light light MEANING("Lamp over the finished sheet, all ambient for its color alone");
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Deepest water still on a painting it goes on from");
+    uint32_t labeled MEANING("1 where the picture of regions holds integers, 0 where it holds numbers");
+    const imaging_paint_step* _Nullable steps MEANING("What is done to the sheet, in order");
+    uint32_t step_count;
+} imaging_paint_work;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-size_t imaging_paint_plan(const imaging_paint_work* _Nonnull work,
-    const imaging_paint_step* _Nonnull steps,
-    size_t count,
-    const scheduling_request* _Nonnull request,
-    void* _Nullable storage,
-    size_t size,
-    scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_paint_plan(
+    const imaging_paint_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }

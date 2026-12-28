@@ -1,263 +1,250 @@
 {
-    "material_matrix": {
-        "clay_porcelain": { "body": { "color": [0.78, 0.76, 0.71], "roughness": 0.6, "ior": 1.5 }, "porosity": 0.01, "relief": 6e-5, "pitch": 0.02, "persistence": 0.5, "mottle": 0.01, "patch": 0.05, "marbling": 0.75, "seed": 1 },
-        "clay_stoneware": {
-            "sand": { "color": [0.55, 0.45, 0.33], "dark": [0.2, 0.12, 0.07], "opacity": 0.35, "size": 0.0007, "share": 0.12, "relief": 0.15, "raggedness": 0.15, "roughness": 0.7, "halvings": 1, "seed": 3 },
-            "grit": { "color": [0.12, 0.05, 0.025], "dark": [0.03, 0.014, 0.008], "opacity": 0.9, "size": 0.0014, "share": 0.008, "relief": 0.05, "raggedness": 0.25, "roughness": 0.6, "halvings": 2, "seed": 14 },
-            "body": { "color": [0.4, 0.29, 0.185], "roughness": 0.75, "ior": 1.5 },
-            "porosity": 0.04,
-            "relief": 0.0002,
-            "pitch": 0.02,
-            "persistence": 0.55,
-            "mottle": 0.06,
-            "patch": 0.04,
-            "marbling": 0.75,
-            "seed": 1
+    "metal_dissolved_colorant": {
+        "cobalt": {
+            "source": "Molar extinction in soda-lime glass, Thiemsorn et al. 2007, Bulletin of Materials Science 30:487",
+            "oxidized": [82200.0, 146700.0, 449400.0, 829700.0, 944900.0, 1152400.0, 1436600.0, 1436600.0],
+            "reduced": [82200.0, 146700.0, 449400.0, 829700.0, 944900.0, 1152400.0, 1436600.0, 1436600.0],
+            "share": 0.005
         },
-        "grout_pale": {
-            "sand": { "color": [0.62, 0.58, 0.5], "dark": [0.3, 0.27, 0.23], "opacity": 0.6, "size": 0.0005, "share": 0.4, "relief": 0.3, "raggedness": 0.2, "roughness": 0.85, "halvings": 1, "seed": 13 },
-            "body": { "color": [0.5, 0.47, 0.42], "roughness": 0.9, "ior": 1.5 },
-            "porosity": 0.3,
-            "relief": 0.0002,
-            "pitch": 0.01,
-            "persistence": 0.6,
-            "mottle": 0.08,
-            "patch": 0.04,
-            "marbling": 0.75,
-            "seed": 4
+        "copper_in_alkali": {
+            "source": "Copper in Sèvres glazes, Cormier and Noirot 2024, https://doi.org/10.52825/glass-europe.v2i.1274. Starved of air: Copper spheres of 30 nm from the optical constants of Johnson and Christy 1972, a fifth of the copper taken as metal",
+            "oxidized": [60800.0, 43400.0, 34000.0, 34700.0, 48500.0, 76700.0, 112200.0, 158500.0],
+            "reduced": [3892800.0, 3670400.0, 3358400.0, 3153600.0, 3308800.0, 3603200.0, 2249600.0, 753600.0],
+            "share": 0.025
+        },
+        "copper_in_lime": {
+            "base": "copper_in_alkali",
+            "source": "Copper in Sèvres glazes, Cormier and Noirot 2024, https://doi.org/10.52825/glass-europe.v2i.1274. Starved of air: Copper spheres of 30 nm from the optical constants of Johnson and Christy 1972, a fifth of the copper taken as metal",
+            "oxidized": [211300.0, 188100.0, 169300.0, 158500.0, 161400.0, 168600.0, 188900.0, 219300.0],
+            "share": 0.02
+        },
+        "iron": {
+            "source": "Iron in aluminosilicate glass, Karlsson and Sundberg 2026, https://doi.org/10.52825/glass-europe.v4i.2804, and Bingham, https://etheses.whiterose.ac.uk/id/eprint/12823/1/549513.pdf",
+            "oxidized": [13700.0, 11500.0, 7200.0, 5000.0, 4000.0, 2500.0, 1400.0, 700.0],
+            "reduced": [700.0, 1400.0, 2900.0, 5800.0, 9400.0, 16600.0, 26000.0, 38900.0],
+            "share": 0.02
+        },
+        "manganese": {
+            "source": "Molar extinction in soda-lime glass, Thiemsorn et al. 2007, Bulletin of Materials Science 30:487. An eighth of the manganese taken as Mn3+, the rest as Mn2+, which hardly absorbs",
+            "oxidized": [75660.0, 114900.0, 130476.0, 124644.0, 107112.0, 83748.0, 66216.0, 53556.0],
+            "share": 0.03
+        },
+        "chromium": { "source": "Villain et al. 2007, https://arxiv.org/pdf/0705.3355", "oxidized": [182500.0, 179500.0, 125000.0, 66700.0, 54500.0, 81000.0, 113600.0, 132600.0], "reduced": [182500.0, 179500.0, 125000.0, 66700.0, 54500.0, 81000.0, 113600.0, 132600.0], "share": 0.01 },
+        "nickel": {
+            "source": "Molar extinction in soda-lime glass, Thiemsorn et al. 2007, Bulletin of Materials Science 30:487",
+            "oxidized": [391500.0, 432400.0, 322900.0, 236600.0, 209600.0, 179600.0, 158000.0, 154100.0],
+            "reduced": [391500.0, 432400.0, 322900.0, 236600.0, 209600.0, 179600.0, 158000.0, 154100.0],
+            "share": 0.01
         }
     },
-    "material_forming": { "pressed_tile": { "swell": 5e-5, "reach": 0.06, "seed": 2 }, "chiseled": { "pores": { "size": 0.003, "share": 0.012, "relief": -0.5, "raggedness": 0.25, "halvings": 2, "seed": 5 }, "swell": 0.0007, "reach": 0.035, "seed": 2 } },
-    "material_units": {
-        "wall_tile": {
-            "cell": "stack",
-            "tolerance": { "shift": [0.0002, 0.0002], "size": [0.0002, 0.0002], "tilt": [0.0015, 0.0015], "turn": 0.0008, "thickness": 0.0002 },
-            "edge": { "width": 0.0014, "depth": 0.0008, "fullness": 2.0, "corner": 0.0006 },
-            "size": [0.123, 0.123],
-            "joint": [0.002, 0.002],
-            "depth": 0.004,
-            "cut": [1.0, 1.0, 1.0],
-            "turns": 4,
-            "seed": 5
-        },
-        "finger_tile": {
-            "cell": "stack",
-            "tolerance": { "shift": [0.0003, 0.0003], "size": [0.0003, 0.0003], "tilt": [0.004, 0.0015], "turn": 0.001, "thickness": 0.0004, "wander": 0.0001, "reach": 0.05 },
-            "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.001 },
-            "size": [0.0803, 0.3541],
-            "joint": [0.003, 0.003],
-            "depth": 0.004,
-            "cut": [1.0, 1.0, 1.0],
-            "turns": 2,
-            "seed": 6
-        },
-        "zellige": {
-            "cell": "stack",
-            "tolerance": { "shift": [0.0004, 0.0004], "size": [0.0006, 0.0006], "tilt": [0.012, 0.012], "turn": 0.005, "thickness": 0.0008, "wander": 0.0004, "reach": 0.03 },
-            "edge": { "breaks": { "share": 0.2, "size": 0.01, "slope": 0.25, "jag": 0.4, "raggedness": 0.6, "halvings": 3 }, "width": 0.0012, "depth": 0.0006, "fullness": 1.4, "corner": 0.0008 },
-            "size": [0.0996, 0.0996],
-            "joint": [0.0014, 0.0014],
-            "depth": 0.004,
-            "cut": [1.0, 1.0, 1.0],
-            "turns": 4,
-            "seed": 7
-        },
-        "fishscale_tile": {
-            "cell": "fishscale",
-            "tolerance": { "shift": [0.0003, 0.0003], "tilt": [0.004, 0.004], "turn": 0.002, "thickness": 0.0002, "wander": 0.00012, "reach": 0.03, "raggedness": 0.5 },
-            "edge": { "width": 0.0025, "depth": 0.0014, "fullness": 2.0, "corner": 0.0008 },
-            "size": [0.076, 0.1765],
-            "joint": [0.002, 0.002],
-            "depth": 0.004,
-            "cut": [1.0, 1.0, 1.0],
-            "seed": 61
-        },
-        "penny_tile": { "base": "fishscale_tile", "cell": "penny", "size": [0.0485, 0.0485], "seed": 62 },
-        "roundel_tile": { "base": "fishscale_tile", "cell": "roundel", "size": [0.3095, 0.3095], "seed": 63 }
+    "metal_pigment": {
+        "tin_oxide": { "source": "Mie scattering of spheres of 0.4 µm and index 2.03 in glass, fitted to 1 percent by weight", "color": [0.97, 0.97, 0.95], "scattering": 1297000.0, "index": 2.03, "grain": 0.4 },
+        "zircon": { "source": "Mie scattering of spheres of 0.4 µm and index 1.95 in glass, fitted to 1 percent by weight", "color": [0.96, 0.96, 0.94], "scattering": 900000.0, "index": 1.95, "grain": 0.4 },
+        "glaze_bubbles": { "source": "Mie scattering of bubbles of 50 µm in glass", "color": [1.0, 1.0, 1.0], "scattering": 6800.0, "index": 1.0, "grain": 50.0 },
+        "glaze_iron": { "color": [0.022, 0.0065, 0.004], "scattering": 1500.0 }
     },
-    "material_joint": { "wall_tile": { "recess": 0.0012, "hollow": 0.0003, "fullness": 2.0, "feather": 2.0 }, "finger_tile": { "recess": 0.0012, "hollow": 0.0004, "fullness": 2.0, "feather": 2.0 }, "zellige": { "recess": 0.0008, "fullness": 2.0, "feather": 1.0 } },
     "material_spots": {
         "oil": { "color": [0.36, 0.33, 0.3], "dark": [0.36, 0.33, 0.3], "metalness": 0.55, "opacity": 0.85, "size": 0.0055, "share": 0.63, "relief": -0.015, "raggedness": 0.12, "grading": 0.25, "depth": 0.0009, "roughness": 0.28, "halvings": 3, "seed": 47 },
         "hare_fur": { "color": [0.3, 0.13, 0.045], "dark": [0.3, 0.13, 0.045], "metalness": 0.15, "opacity": 0.7, "size": 0.0018, "share": 0.51, "relief": -0.011, "raggedness": 0.12, "grading": 0.25, "running": 17.0, "fall": 1.5708, "depth": 0.0006, "roughness": 0.3, "halvings": 2, "seed": 49 },
         "pinholes": { "color": [0.24, 0.1, 0.06], "dark": [0.24, 0.1, 0.06], "opacity": 0.8, "size": 0.0016, "share": 0.0041, "relief": -0.25, "raggedness": 0.12, "grading": 0.25, "roughness": 0.6, "halvings": 2, "seed": 55 }
     },
+    "material_fracture_filling": { "crackle_stain": { "base": "iron_stain", "alteration_scaling": 0.8 }, "smoked_crackle": { "base": "crackle_stain", "body": { "color": [0.012, 0.011, 0.01] }, "alteration": [0.2, 0.18, 0.16], "alteration_strength": 0.6, "alteration_reach": 0.0008 } },
     "material_glaze": {
-        "clear": { "melt": { "film": { "thickness": 0.0003, "leveling": 0.006, "cling": 0.35, "unevenness": 0.08, "reach": 0.03, "batch": 0.06, "drainage": 0.002, "gathering": 0.15, "roughness": 0.05, "ior": 1.52 }, "seed": 41 }, "flux": 0.75 },
-        "celadon": {
-            "melt": { "film": { "colorants": [{ "pigment": { "color": [0.21, 0.36, 0.27], "scattering": 900.0 }, "share": 1.0 }], "thickness": 0.0008, "leveling": 0.012, "cling": 0.2, "unevenness": 0.16, "reach": 0.05, "batch": 0.18, "drainage": 0.0045, "gathering": 0.35, "roughness": 0.07, "ior": 1.52 }, "seed": 43 }
-        },
-        "turquoise": {
-            "melt": {
-                "film": {
-                    "colorants": [
-                        { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.04 },
-                        { "name": "cobalt_turquoise", "pigment": "pigment_cobalt_turquoise", "share": 0.0157 },
-                        { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.0287 }
-                    ],
-                    "thickness": 6e-5,
-                    "leveling": 0.006,
-                    "cling": 0.4,
-                    "unevenness": 0.25,
-                    "reach": 0.09,
-                    "batch": 0.12,
-                    "drainage": 0.003,
-                    "gathering": 0.3,
-                    "roughness": 0.12,
-                    "ior": 1.52
-                },
-                "seed": 45
-            }
-        },
-        "turquoise_brushed": { "base": "turquoise", "melt": { "film": { "leveling": 0.0012, "mottling": 0.48, "roughness_spread": 0.055, "mottle_size": 0.026 }, "strokes": { "base": "brush", "stipple": [0.004, 0.005], "relief": 3.5e-5, "persistence": 0.574, "peaking": 0.3 } }, "heat": -0.26, "flux": 0.75 },
-        "tenmoku_oil_spot": {
-            "melt": {
-                "film": { "colorants": [{ "pigment": { "color": [0.022, 0.0065, 0.004], "scattering": 1500.0 }, "share": 1.0 }], "thickness": 0.0011, "leveling": 0.012, "cling": 0.12, "unevenness": 0.15, "reach": 0.04, "batch": 0.1, "drainage": 0.005, "gathering": 0.3, "roughness": 0.08, "ior": 1.56 },
-                "seed": 46
+        "clear": {
+            "film": { "thickness": 0.0003, "leveling": 0.006, "cling": 0.35, "batch": 0.06, "drainage": 0.002, "gathering": 0.15, "roughness": 0.05, "hardness": 0.6, "ior": 1.52 },
+            "load": {
+                "field": { "stage": "material_patches", "share": 0.5, "size": 0.045, "hurst": 1.0, "border": 0.018 },
+                "knots": [
+                    [0.0, 0.92],
+                    [1.0, 1.08]
+                ]
             },
-            "spots": "oil"
+            "flow": [
+                [-135.0, -3.0],
+                [0.0, 0.0],
+                [90.0, 2.0]
+            ],
+            "maturity": 1573.0,
+            "seed": 41
         },
-        "tenmoku_running": { "base": "tenmoku_oil_spot", "melt": { "runs": "drips", "blisters": { "spacing": 0.03, "share": 0.12, "radius": 0.003, "rise": 0.0009, "spread": 3.0, "mouth": 0.8, "burst": 0.2 } }, "heat": 0.48, "flux": 1.2 },
-        "hare_fur": {
-            "melt": { "film": { "colorants": [{ "pigment": { "color": [0.03, 0.009, 0.005], "scattering": 1500.0 }, "share": 1.0 }], "thickness": 0.001, "leveling": 0.012, "cling": 0.12, "unevenness": 0.2, "reach": 0.05, "batch": 0.1, "drainage": 0.006, "gathering": 0.4, "roughness": 0.1, "ior": 1.56 }, "seed": 48 },
-            "spots": "hare_fur"
+        "celadon": {
+            "base": "clear",
+            "source": "Plum-green Longquan glazes 1.04 to 1.10 mm thick, https://www.nature.com/articles/s40494-025-01630-0",
+            "recipe": { "oxides": [{ "base": "iron", "name": "iron", "share": 0.02 }], "grains": [{ "name": "bubbles", "pigment": "glaze_bubbles", "share": 0.004 }] },
+            "film": { "thickness": 0.00104, "leveling": 0.012, "cling": 0.2, "batch": 0.1, "drainage": 0.0045, "gathering": 0.35, "roughness": 0.07 },
+            "load": {
+                "knots": [
+                    [0.0, 0.84],
+                    [1.0, 1.16]
+                ]
+            },
+            "reduction": 0.55,
+            "stray": 0.1,
+            "maturity": 1513.0,
+            "seed": 43
         },
         "crackle": {
-            "melt": {
-                "film": { "colorants": [{ "pigment": { "color": [0.6, 0.62, 0.52], "scattering": 1500.0 }, "share": 1.0 }], "thickness": 0.0009, "leveling": 0.012, "cling": 0.3, "unevenness": 0.1, "reach": 0.05, "batch": 0.08, "drainage": 0.003, "gathering": 0.25, "roughness": 0.09, "ior": 1.52 },
-                "cracks": "stained_crazing",
-                "loss": { "cut": 0.0007 },
-                "seed": 51
-            }
-        },
-        "crackle_mineralized": { "base": "crackle", "melt": { "cracks": { "filling": "banded_calcite" } } },
-        "crackle_weathered": { "base": "crackle", "melt": { "cracks": "weathered_crazing", "loss": { "fronts": "damp_plaster", "dose": 0.9, "breakage": 0.18, "scatter": 0.008, "crazing": 0.035, "refuge": 0.35 } } },
-        "crawled": {
-            "melt": {
-                "film": { "colorants": [{ "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.02 }], "thickness": 0.0009, "leveling": 0.01, "cling": 0.5, "unevenness": 0.1, "reach": 0.03, "drainage": 0.002, "roughness": 0.38, "ior": 1.5 },
-                "loss": { "fronts": { "preference": { "seam": 0.6, "reach": 0.01, "clustering": 0.5, "cluster": 0.05 }, "sites": { "spacing": 0.009, "delay": 1.5, "speed": 0.0016, "speed_spread": 1.0, "raggedness": 0.25 }, "grain": 0.008, "seed": 52 }, "dose": 2.2, "rolling": 0.0012 },
-                "seed": 53
-            }
-        },
-        "zellige": {
-            "melt": {
-                "film": {
-                    "colorants": [
-                        { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.01 },
-                        { "name": "viridian", "pigment": "pigment_viridian", "share": 0.6 },
-                        { "name": "cobalt_turquoise", "pigment": "pigment_cobalt_turquoise", "share": 0.02 }
-                    ],
-                    "thickness": 0.00016,
-                    "leveling": 0.008,
-                    "cling": 0.2,
-                    "unevenness": 0.45,
-                    "reach": 0.045,
-                    "batch": 0.4,
-                    "drainage": 0.0025,
-                    "gathering": 0.4,
-                    "roughness": 0.07,
-                    "ior": 1.54
-                },
-                "loss": { "chipping": 1.0 },
-                "seed": 54
+            "base": "celadon",
+            "recipe": { "oxides": { "iron": { "share": 0.009 } }, "grains": { "bubbles": { "share": 0.03 } } },
+            "film": { "thickness": 0.0009, "cling": 0.3, "drainage": 0.003, "gathering": 0.25, "roughness": 0.09 },
+            "load": {
+                "knots": [
+                    [0.0, 0.9],
+                    [1.0, 1.1]
+                ]
             },
-            "pinholes": "pinholes",
-            "flux": 1.2
-        }
-    },
-    "material_glazed_tile": {
-        "clear": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "clear", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
-        "celadon": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "celadon", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
-        "turquoise": { "clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "turquoise", "units": "finger_tile", "joint": "finger_tile", "grout": "grout_pale" },
-        "turquoise_brushed": { "base": "turquoise", "glaze": "turquoise_brushed", "units": "fan_setts", "joint": "wall_tile" },
-        "tenmoku": { "clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "tenmoku_oil_spot", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
-        "tenmoku_running": { "base": "tenmoku", "glaze": "tenmoku_running" },
-        "hare_fur": { "clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "hare_fur", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
-        "crackle": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "crackle", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
-        "crackle_weathered": { "base": "crackle", "glaze": "crackle_weathered" },
-        "crawled": { "clay": "clay_stoneware", "forming": "pressed_tile", "glaze": "crawled", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
-        "zellige": { "clay": "clay_terracotta", "forming": "chiseled", "firing": { "base": "buff_clamp", "shrinkage": [0.0004, 0.0005], "bow": [0.0008, -0.00044] }, "glaze": "zellige", "units": "zellige", "joint": "zellige", "grout": "grout_pale" },
-        "terracotta": { "clay": "clay_terracotta", "forming": "pressed_tile", "firing": "buff_clamp", "units": "wall_tile", "joint": "wall_tile", "grout": "grout_pale" },
-        "terracotta_paver": { "base": "terracotta", "forming": { "base": "sandfaced", "pores": "fired_pores" }, "units": { "tolerance": "molded", "edge": "handled", "joint": [0.01, 0.01] }, "joint": "concave", "grout": { "grit": "pebbles" } },
-        "bannai": {
-            "source": "https://www.iranicaonline.org/articles/emamzada-ii/",
-            "clay": "clay_buff",
-            "forming": "pressed_tile",
-            "firing": "buff_clamp",
-            "glaze": "turquoise",
-            "units": { "base": "wall_tile", "cell": "bannai_step", "size": [0.058, 0.051], "joint": [0.004, 0.004], "turns": 1 },
-            "joint": "wall_tile",
-            "grout": "grout_pale",
-            "unglazed": [1, 0, 1, 1]
+            "cracks": { "base": "stained_crazing", "network": { "closing": 0.5 }, "filling": "crackle_stain" },
+            "crazing": [
+                [0.0003, 0.03],
+                [0.0009, 0.09],
+                [0.0018, 0.18]
+            ],
+            "cracks_depth": 0.0007,
+            "reduction": 0.4,
+            "seed": 51
         },
-        "fishscale": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "clear", "units": "fishscale_tile", "joint": "wall_tile", "grout": "grout_pale" },
-        "penny": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "celadon", "units": "penny_tile", "joint": "wall_tile", "grout": "grout_pale" },
-        "roundel": { "clay": "clay_porcelain", "forming": "pressed_tile", "glaze": "clear", "units": "roundel_tile", "joint": "wall_tile", "grout": "clay_terracotta" },
-        "talavera_marigold": {
+        "crackle_mineralized": { "base": "crackle", "cracks": { "filling": "banded_calcite" } },
+        "crackle_weathered": {
+            "base": "crackle",
+            "cracks": { "base": "weathered_crazing", "network": { "closing": 0.5 }, "filling": { "open": 0.3 }, "chips": { "base": "crumbled_lip", "size": 0.0015, "gathering": 0.0005 } },
+            "loss": { "fronts": "damp_plaster", "age": 0.9, "breakage": 0.18, "scatter": 0.008, "crazing": 0.035, "refuge": 0.35 }
+        },
+        "smoked_crackle": {
+            "base": "crackle",
+            "recipe": { "oxides": { "iron": { "share": 0.002 } }, "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.02 }] },
+            "film": { "thickness": 0.0004, "cling": 0.35 },
+            "cracks": { "filling": "smoked_crackle" },
+            "cracks_depth": 0.0,
+            "temperature": 1253.0,
+            "spread": 25.0,
+            "reduction": 0.0,
+            "maturity": 1253.0,
+            "seed": 56
+        },
+        "copper_red": {
             "base": "clear",
-            "clay": { "base": "clay_porcelain", "body": { "color": [0.41, 0.335, 0.25] } },
-            "motif": "marigold",
-            "units": { "base": "wall_tile", "size": [0.17, 0.17], "joint": [0.0065, 0.0065], "edge": { "width": 0.002, "depth": 0.001, "fullness": 2.0, "corner": 0.006 } },
-            "grout": { "base": "grout_pale", "body": { "color": [0.33, 0.29, 0.25] } }
+            "recipe": { "oxides": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.004 }] },
+            "film": { "thickness": 0.0005, "leveling": 0.012, "cling": 0.15, "batch": 0.12, "drainage": 0.004, "gathering": 0.4 },
+            "load": {
+                "knots": [
+                    [0.0, 0.8],
+                    [1.0, 1.2]
+                ]
+            },
+            "reduction": 1.0,
+            "reoxidized": 0.00035,
+            "stray": 0.15,
+            "maturity": 1553.0,
+            "seed": 57
         },
-        "talavera_azulejo": { "base": "clear", "clay": { "base": "clay_porcelain", "body": { "color": [0.68, 0.585, 0.44] } }, "motif": "azulejo", "units": { "base": "wall_tile", "size": [0.152, 0.152], "joint": [0.0015, 0.0015] } },
-        "talavera_interlace": { "base": "talavera_azulejo", "motif": "stepped_interlace", "units": { "turns": 1 } }
-    },
-    "material_motif": {
-        "stepped_interlace": {
-            "strokes": [
-                { "start": [-1.15, -0.52], "end": [-0.44, -0.52], "width": 0.22, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
-                { "start": [-0.44, -0.52], "end": [-0.44, 0.52], "width": 0.22, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
-                { "start": [-0.44, 0.52], "end": [0.44, 0.52], "width": 0.22, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
-                { "start": [0.44, 0.52], "end": [0.44, -0.52], "width": 0.22, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
-                { "start": [0.44, -0.52], "end": [1.15, -0.52], "width": 0.22, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
-                { "start": [0.52, -1.15], "end": [0.52, -0.44], "width": 0.18, "color": [0.032, 0.095, 0.26], "opacity": 1, "layer": "underglaze" },
-                { "start": [0.52, -0.44], "end": [-0.52, -0.44], "width": 0.18, "color": [0.032, 0.095, 0.26], "opacity": 1, "layer": "underglaze" },
-                { "start": [-0.52, -0.44], "end": [-0.52, 0.44], "width": 0.18, "color": [0.032, 0.095, 0.26], "opacity": 1, "layer": "underglaze" },
-                { "start": [-0.52, 0.44], "end": [0.52, 0.44], "width": 0.18, "color": [0.032, 0.095, 0.26], "opacity": 1, "layer": "underglaze" },
-                { "start": [0.52, 0.44], "end": [0.52, 1.15], "width": 0.18, "color": [0.032, 0.095, 0.26], "opacity": 1, "layer": "underglaze" },
-                { "start": [-0.44, 0.29], "end": [-0.44, 0.52], "width": 0.2, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" },
-                { "start": [0.44, -0.52], "end": [0.44, -0.28], "width": 0.2, "color": [0.016, 0.039, 0.14], "opacity": 1, "layer": "underglaze" }
-            ],
-            "ink": [0.01, 0.024, 0.085],
-            "outline": 0.018,
-            "wander": 0.00031,
-            "rise": 0.000018,
-            "reach": 0.014,
-            "seed": 73
+        "oil_spot": {
+            "base": "clear",
+            "recipe": { "grains": [{ "name": "iron", "pigment": "glaze_iron", "share": 1.0 }] },
+            "film": { "thickness": 0.0011, "leveling": 0.012, "cling": 0.12, "batch": 0.1, "drainage": 0.005, "gathering": 0.3, "roughness": 0.08, "ior": 1.56 },
+            "load": {
+                "knots": [
+                    [0.0, 0.85],
+                    [1.0, 1.15]
+                ]
+            },
+            "crystals": "oil",
+            "maturity": 1553.0,
+            "seed": 46
         },
-        "marigold": {
-            "rosettes": [
-                { "color": [0.19, 0.032, 0.006], "opacity": 1.0, "place": [0, 0], "radius": 0, "length": 0.09 },
-                { "color": [0.19, 0.032, 0.006], "opacity": 1.0, "place": [0, 0], "radius": 0.23, "length": 0.24, "width": 0.12, "taper": 0.55, "petals": 8 },
-                { "color": [0.19, 0.032, 0.006], "opacity": 1.0, "place": [0, 0], "radius": 0.5, "length": 0.26, "width": 0.12, "taper": 0.5, "petals": 16, "turn": 0.5 },
-                { "color": [0.19, 0.032, 0.006], "opacity": 1.0, "place": [1, 1], "radius": 0.62, "length": 0.24, "width": 0.085, "taper": 0.35, "petals": 24, "turn": 0.5 },
-                { "color": [0.19, 0.032, 0.006], "opacity": 1.0, "place": [1, 1], "radius": 0.44, "length": 0.1 },
-                { "color": [0.19, 0.032, 0.006], "opacity": 1.0, "place": [1, 1], "radius": 0.2, "length": 0.3, "width": 0.17, "taper": 0.4, "petals": 8, "turn": 0.5 },
-                { "color": [0.19, 0.032, 0.006], "opacity": 1.0, "place": [1, 0], "radius": 0.17, "length": 0.17, "width": 0.17, "taper": 0.0, "petals": 8, "turn": 0.5 },
-                { "color": [0.19, 0.032, 0.006], "opacity": 1.0, "place": [1, 0], "radius": 0, "length": 0.1 }
-            ],
-            "ink": [0.012, 0.006, 0.004],
-            "outline": 0.018,
-            "rise": 0.0003,
-            "wander": 0.0003,
-            "reach": 0.012,
-            "seed": 71
+        "running_tenmoku": { "base": "oil_spot", "runs": { "base": "drips", "hold": 0.0009 }, "blisters": { "spacing": 0.03, "share": 0.12, "radius": 0.003, "rise": 0.0009, "spread": 3.0, "mouth": 0.8, "burst": 0.2 }, "maturity": 1500.0 },
+        "hare_fur": {
+            "base": "oil_spot",
+            "source": "Jian glaze about 1 mm thick with 8.35 percent iron oxide in the fur, fired at 1250 to 1300 °C, https://www.mdpi.com/2073-4352/12/3/367",
+            "recipe": { "grains": { "iron": { "pigment": { "color": [0.03, 0.009, 0.005] } } } },
+            "film": { "thickness": 0.001, "drainage": 0.006, "gathering": 0.4, "roughness": 0.1 },
+            "load": {
+                "knots": [
+                    [0.0, 0.8],
+                    [1.0, 1.2]
+                ]
+            },
+            "crystals": "hare_fur",
+            "seed": 48
         },
-        "azulejo": {
-            "rosettes": [
-                { "color": [0.006, 0.014, 0.13], "opacity": 1.0, "place": [0, 0], "radius": 1.12, "length": 0.24 },
-                { "color": [0.006, 0.014, 0.13], "opacity": 1.0, "place": [0, 0], "radius": 0.9, "length": 0.022 },
-                { "color": [0.006, 0.014, 0.13], "opacity": 1.0, "place": [1, 1], "radius": 0.34, "length": 0.3, "width": 0.24, "taper": 0.45, "petals": 8, "turn": 0.5 },
-                { "color": [0.006, 0.014, 0.13], "opacity": 1.0, "place": [1, 1], "radius": 0.14, "length": 0.022 },
-                { "color": [0.006, 0.014, 0.13], "opacity": 1.0, "place": [1, 1], "radius": 0.075, "length": 0.1, "width": 0.06, "taper": 0.4, "petals": 8 },
-                { "color": [0.006, 0.014, 0.13], "opacity": 1.0, "place": [0, 0], "radius": 0.17, "length": 0.24, "width": 0.13, "taper": 0.5, "petals": 8, "turn": 0.5 },
-                { "color": [0.006, 0.014, 0.13], "opacity": 1.0, "place": [1, 0], "radius": 0.3, "length": 0.34, "width": 0.2, "taper": 0.35, "petals": 8, "turn": 0.5 },
-                { "color": [0.72, 0.62, 0.47], "opacity": 1.0, "place": [1, 1], "radius": 0.34, "length": 0.09, "width": 0.07, "taper": 0, "petals": 8, "turn": 0.5 }
-            ],
-            "ink": [0.006, 0.014, 0.13],
-            "wander": 0.0004,
-            "reach": 0.02,
-            "seed": 72
+        "turquoise": {
+            "base": "clear",
+            "source": "Persian and Central Asian tile glazes 0.1 to 0.5 mm thick with about 12 percent soda, https://www.mdpi.com/2075-163X/13/7/977",
+            "recipe": { "oxides": [{ "base": "copper_in_alkali", "name": "copper", "share": 0.025 }], "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }] },
+            "film": { "thickness": 0.0003, "cling": 0.3, "batch": 0.12, "drainage": 0.003, "gathering": 0.3, "roughness": 0.08, "ior": 1.55 },
+            "load": {
+                "field": { "stage": "material_patches", "share": 0.5, "size": 0.09, "hurst": 1.0, "border": 0.054 },
+                "knots": [
+                    [0.0, 0.75],
+                    [1.0, 1.25]
+                ]
+            },
+            "temperature": 1223.0,
+            "spread": 15.0,
+            "stray": 0.2,
+            "maturity": 1223.0,
+            "seed": 45
+        },
+        "cobalt_blue": {
+            "base": "turquoise",
+            "recipe": {
+                "oxides": [
+                    { "base": "cobalt", "name": "cobalt", "share": 0.005 },
+                    { "base": "iron", "name": "iron", "share": 0.01 }
+                ]
+            },
+            "seed": 58
+        },
+        "aubergine": { "base": "turquoise", "recipe": { "oxides": [{ "base": "manganese", "name": "manganese", "share": 0.03 }] }, "seed": 59 },
+        "brushed_turquoise": { "base": "turquoise", "film": { "leveling": 0.0012 }, "strokes": { "base": "brush", "stipple": [0.004, 0.005], "relief": 3.5e-5, "persistence": 0.574, "peaking": 0.3 }, "temperature": 1187.0, "seed": 60 },
+        "zellige_green": {
+            "base": "clear",
+            "source": "Glazes of the Dar el Beida palace in Meknès, 0.15 to 0.3 mm thick, https://www.researchgate.net/publication/245334100_Zelliges_from_Dar-El_Beida_Palace_in_Meknes_Morocco_Optical_Absorption_and_Raman_Spectrometry",
+            "recipe": { "oxides": [{ "base": "copper_in_lime", "name": "copper", "share": 0.018 }], "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.004 }] },
+            "film": { "thickness": 0.00022, "leveling": 0.008, "cling": 0.2, "batch": 0.4, "drainage": 0.0025, "gathering": 0.4, "roughness": 0.07, "ior": 1.65 },
+            "load": {
+                "knots": [
+                    [0.0, 0.55],
+                    [1.0, 1.45]
+                ]
+            },
+            "loss": { "chipping": 1.0 },
+            "pinholes": "pinholes",
+            "temperature": 1223.0,
+            "spread": 25.0,
+            "stray": 0.3,
+            "maturity": 1210.0,
+            "seed": 54
+        },
+        "tin_white": {
+            "base": "clear",
+            "source": "Tin glazes 0.35 to 0.4 mm thick on Italian maiolica tiles, https://www.researchgate.net/publication/222914910_The_production_technology_of_Italian_maiolica_a_reassessment",
+            "recipe": { "oxides": [{ "base": "iron", "name": "iron", "share": 0.005 }], "grains": [{ "name": "tin", "pigment": "tin_oxide", "share": 0.035 }] },
+            "film": { "thickness": 0.00035, "leveling": 0.008, "cling": 0.3, "batch": 0.08, "gathering": 0.2, "roughness": 0.08, "ior": 1.6 },
+            "load": {
+                "knots": [
+                    [0.0, 0.88],
+                    [1.0, 1.12]
+                ]
+            },
+            "temperature": 1223.0,
+            "spread": 12.0,
+            "stray": 0.1,
+            "maturity": 1223.0,
+            "seed": 61
+        },
+        "crawled": {
+            "base": "tin_white",
+            "recipe": { "grains": [{ "name": "zircon", "pigment": "zircon", "share": 0.05 }] },
+            "film": { "thickness": 0.0009, "leveling": 0.01, "cling": 0.5, "roughness": 0.38, "ior": 1.5 },
+            "load": {
+                "knots": [
+                    [0.0, 0.9],
+                    [1.0, 1.1]
+                ]
+            },
+            "crawling": { "preference": { "seam": 0.6, "reach": 0.01, "clustering": 0.5, "cluster": 0.05 }, "sites": { "spacing": 0.009, "delay": 0.68, "speed": 0.0035, "speed_spread": 1.0, "raggedness": 0.25 }, "grain": 0.008, "seed": 52 },
+            "loss": { "edge": 1.3 },
+            "seed": 53
         }
     }
 }

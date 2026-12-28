@@ -12,18 +12,19 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
         PipelineCache.Scoped<(Type, MPSImageEdgeMode, object), MPSUnaryImageKernel>(32);
 
     internal Unit Encode<T, TParameters>(
-        CommandStream buffer, MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination,
-        Seq<MTLRegion> regions, long taps) where T : MPSUnaryImageKernel where TParameters : notnull {
+        CommandStream buffer, WorkKey work, MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination)
+        where T : MPSUnaryImageKernel where TParameters : notnull {
         using Lifetime<MPSUnaryImageKernel> template = _kernels.ScopedGetOrAdd((typeof(T), edge, parameters), static (key, factory) => {
             MPSUnaryImageKernel made = factory.Create(factory.Device, factory.Parameters);
             made.EdgeMode = key.Edge;
             return new Scoped<MPSUnaryImageKernel>(made);
         }, (Create: create, Device: device, Parameters: parameters));
         using MPSUnaryImageKernel kernel = (MPSUnaryImageKernel)template.Value.Copy(zone: null);
-        return Encoded(kernel, buffer, source, destination, regions, taps);
+        return Encoded(kernel, buffer, work, source, destination);
     }
 
-    internal static Unit Encoded(MPSUnaryImageKernel kernel, CommandStream buffer, MPSImage source, MPSImage destination, Seq<MTLRegion> regions, long taps) {
+    internal static Unit Encoded(MPSUnaryImageKernel kernel, CommandStream buffer, WorkKey work, MPSImage source, MPSImage destination) {
+        Seq<MTLRegion> regions = buffer.Regions(work, destination.Width, destination.Height, new MTLSize(1, 1, 1));
         return regions.Count <= 1 || kernel is MPSImageIntegral or MPSImageIntegralOfSquares or MPSImageTranspose or MPSImageScale or MPSImageReduceUnary
             ? Encode((nint)destination.Width, (nint)destination.Height) : Tiled();
 
@@ -42,7 +43,7 @@ internal sealed class MpsKernelCache(IMTLDevice device) : IDisposable {
         }
 
         Unit Encode(nint width, nint height) {
-            buffer.Spent(kernel.GetType().Name, long.CreateSaturating((Int128)width * height * taps));
+            buffer.Spent(work, (double)width * height);
             kernel.EncodeToCommandBuffer(buffer, source, destination);
             return unit;
         }

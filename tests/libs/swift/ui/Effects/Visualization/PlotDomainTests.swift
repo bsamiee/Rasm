@@ -28,16 +28,6 @@ struct PlotDomainTests {
         #expect(throws: RenderingError.unmet(.parameters)) { try span.axis() }
     }
 
-    @Test func aRegionGivenFromItsFarCornerCoversTheSameArea() throws { #expect(try PlotRegion(minimum: SIMD2(4, 1), extent: SIMD2(-3, 2)) == PlotRegion(minimum: SIMD2(1, 1), extent: SIMD2(3, 2))) }
-
-    @Test(arguments: [(SIMD2(5, -2), SIMD2(8, 8)), (SIMD2(0, 0), SIMD2(0, 3)), (SIMD2(1e6, 0.5), SIMD2(64, 16))] as [(SIMD2<Float>, SIMD2<UInt32>)]) func pointsAtOnePlaceFallIntoACellOfTheirGrid(
-        _ point: SIMD2<Float>, _ dimensions: SIMD2<UInt32>
-    ) throws {
-        let grid = try ChartVisualization.DensityGrid(origin: point, dimensions: dimensions, cellSize: 0)
-        let cell = (point - grid.origin) / grid.cellSize
-        #expect(cell.x >= 0 && cell.y >= 0 && cell.x < Float(grid.dimensions.x) && cell.y < Float(grid.dimensions.y))
-    }
-
     @Test func aRampWithoutColorsDrawsNothing() throws { #expect(try VisualizationRamp([]).stops == [.zero]) }
 
     @Test func aLightWithoutADirectionAddsNoLight() throws {

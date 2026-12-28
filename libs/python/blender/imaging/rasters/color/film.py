@@ -1,4 +1,4 @@
-"""Negative and print-stock development into a display-linear film formation with OCIO `GroupTransform` and `Lut3DTransform` export."""
+"""Development of a negative and its print into a display-linear film formation, with OCIO `GroupTransform` and `Lut3DTransform` export."""
 
 from functools import partial
 import math
@@ -24,17 +24,17 @@ type Share = Annotated[float, msgspec.Meta(ge=sys.float_info.min, lt=1.0)]
 type Rotation = Annotated[float, msgspec.Meta(gt=-math.pi / 6.0, lt=math.pi / 6.0)]
 
 
-class FilmStock(msgspec.Struct, frozen=True, kw_only=True):
-    """Photographic stock's exposure and maximum density in stops."""
+class Development(msgspec.Struct, frozen=True, kw_only=True):
+    """Exposure and maximum density of a negative or its print, both in stops."""
 
     exposure: Finite = 6.0
     density: Positive = 5.0
 
 
 class Film(msgspec.Struct, frozen=True, kw_only=True):
-    """Editable negative and print stocks sampled into an OCIO formation.
+    """Editable negative and print sampled into an OCIO formation.
 
-    Each primary's sensitivity is a reciprocal saturation scale, hue rotation, and photographic gain, and both stocks share one characteristic: a logarithmic
+    Each primary's sensitivity is a reciprocal saturation scale, hue rotation, and photographic gain, and negative and print share one characteristic: a logarithmic
     exposure window from `low` over `span` stops with a tangent-continuous toe at (`toe_x`, `toe_y`) and a shoulder `across` and `up` the rest of the window.
     """
 
@@ -50,9 +50,9 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
     toe_y: Share = 0.28
     across: Share = (0.591 - toe_x) / (1.0 - toe_x)
     up: Share = (0.779 - toe_y) / (1.0 - toe_y)
-    negative: FilmStock = FilmStock()
+    negative: Development = Development()
     backlight: tuple[Positive, Positive, Positive] = (1.0, 1.0, 1.0)
-    positive: FilmStock = FilmStock(density=27.5)
+    positive: Development = Development(density=27.5)
     black_point: Annotated[float, msgspec.Meta(ge=-sys.float_info.max, lt=1.0)] | None = None
     post_filter: tuple[Unit, Unit, Unit] = (1.0, 1.0, 1.0)
     saturation: NonNegative = 1.02
@@ -92,9 +92,9 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
             exponent = logarithm + numpy.log(magnitude, out=numpy.full_like(magnitude, -numpy.inf), where=magnitude > 0.0)
             return numpy.asarray(numpy.exp(-numpy.exp(exponent, out=numpy.full_like(exponent, numpy.inf), where=exponent < log_maximum)), dtype=numpy.float64)
 
-        def density(light: NDArray[numpy.float64], stock: FilmStock) -> NDArray[numpy.float64]:
+        def density(light: NDArray[numpy.float64], stage: Development) -> NDArray[numpy.float64]:
             """Develops logarithmic light into the shared characteristic's density fraction."""
-            u = numpy.clip(numpy.logaddexp2(light + stock.exposure, self.low) - self.low, 0.0, self.span) / self.span
+            u = numpy.clip(numpy.logaddexp2(light + stage.exposure, self.low) - self.low, 0.0, self.span) / self.span
             relative = numpy.maximum(u - self.toe_x, 0.0) / (1.0 - self.toe_x)
             toe = self.toe_y * powered(numpy.minimum(u, self.toe_x) / self.toe_x, log_toe)
             line = self.up * (numpy.minimum(relative, self.across) / self.across)
@@ -152,4 +152,4 @@ class Film(msgspec.Struct, frozen=True, kw_only=True):
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Film", "FilmStock"]
+__all__ = ["Development", "Film"]

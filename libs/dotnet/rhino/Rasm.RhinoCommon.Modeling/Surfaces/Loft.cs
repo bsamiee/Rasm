@@ -140,7 +140,7 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
             }))
             let fit = CurveRebuild.Settings(lofted.Fit)
             from array in use(static () => new SimpleArrayGeometryPointer())
-            from breps in Shapes<Brep>.Created(() => Native.Value<byte>(nameof(Sections), _ => {
+            from breps in Shapes<Brep>.Created(() => Operations.Refusing(refused => Native.Value<byte>(nameof(Sections), _ => {
                 rhino_loft loft = new() {
                     start = ends[0],
                     end = ends[1],
@@ -155,7 +155,7 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                     splits_at_tangents = lofted.SplitsAtTangents,
                 };
                 fixed (rhino_loft_section* first = rows.AsSpan())
-                    return ModelingNative.rhino_loft_create(&loft, first, (nuint)rows.Count, (void*)array.NonConstPointer());
-            }, [.. sections, .. lofted.Guides.Map(static trim => trim.Brep)]), array.ToNonConstArray)
+                    return ModelingNative.rhino_loft_create(&loft, first, (nuint)rows.Count, (void*)array.NonConstPointer(), refused);
+            }, [.. sections, .. lofted.Guides.Map(static trim => trim.Brep)])), array.ToNonConstArray)
             select breps).Bracket();
 }

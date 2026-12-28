@@ -32,20 +32,21 @@ constexpr float pitch = 2.0F;
 constexpr float efficiency = 0.5F;
 constexpr double daylight_photons = 10821.0;
 
-auto quiet(sensor_filter filter, NSUInteger rows) -> Sensor_capture {
-    auto sensor = sensor_full_frame;
-    sensor.filter = filter;
-    sensor.pitch = pitch;
-    sensor.efficiency = efficiency;
-    sensor.well = 1.0e+9F;
-    sensor.speed = 1.0e+6F;
-    sensor.bits = 24.0F;
-    sensor.read = sensor.conversion = sensor.dark = sensor.warm = sensor.unequal = sensor.offset = sensor.columns = sensor.rows = 0.0F;
+auto quiet(imaging_sensor_filter filter, NSUInteger rows) -> imaging_sensor_capture {
     return {
-        .sensor = sensor,
+        .sensor =
+            {.response = {{0.2388F, 0.0844F, 0.0575F, 0.0F}, {0.0523F, 0.7338F, 0.2139F, 0.0F}, {0.0108F, 0.1294F, 0.5805F, 0.0F}},
+                .filter = filter,
+                .pitch = pitch,
+                .efficiency = efficiency,
+                .well = 1.0e+9F,
+                .speed = 1.0e+6F,
+                .bits = 24.0F,
+                .excess = 1.0F,
+                .doubling = 10.0F},
         .flicker = {},
-        .development = sensor_development_camera,
-        .exposure = {.seconds = 0.01F, .sensitivity = 0.001F, .transmission = 1.0F},
+        .development = {.detail = 0.65F, .screen = {1.0F, 1.0F, 1.0F}},
+        .exposure = {.shutter = {.seconds = 0.01F, .opening = 0.0F, .closing = 0.0F, .phase = 0.0F, .readout = {}}, .sensitivity = 0.001F, .transmission = 1.0F},
         .height = 1.0e-6F * pitch * static_cast<float>(rows),
         .bias = 0.0F,
         .temperature = 293.0F,
@@ -56,11 +57,11 @@ auto quiet(sensor_filter filter, NSUInteger rows) -> Sensor_capture {
     };
 }
 
-auto passes(const Sensor_capture& capture, std::uint64_t held) -> std::vector<std::string> {
+auto passes(const imaging_sensor_capture& capture, std::uint64_t held) -> std::vector<std::string> {
     const scheduling_request request{.width = 96U, .height = 64U, .held = held};
     std::vector<std::max_align_t> storage(imaging_sensor_plan(&capture, &request, nullptr, 0U, nullptr) / sizeof(std::max_align_t) + 1U);
     REQUIRE(imaging_sensor_plan(&capture, &request, storage.data(), storage.size() * sizeof(std::max_align_t), nullptr) > 0U);
-    const auto& plan = *static_cast<const scheduling_plan*>(static_cast<const void*>(storage.data()));
+    const auto& plan = *static_cast<const scheduling_plan*>(__builtin_assume_aligned(storage.data(), alignof(scheduling_plan)));
     return graphics::scheduling::listed(plan.passes, plan.pass_count)
            | std::views::transform([](const scheduling_pass& pass) static { return std::string{pass.function}; })
            | std::ranges::to<std::vector>();
@@ -76,7 +77,7 @@ TEST_CASE("An even card varies from sensel to sensel by its photons and by the n
     constexpr NSUInteger width = 128;
     constexpr NSUInteger height = 96;
     with_image(width, height, [&](const Image& image) {
-        auto capture = quiet(sensor_filter_none, height);
+        auto capture = quiet(imaging_sensor_filter_none, height);
         capture.sensor.response[1] = {0.2F, 0.7F, 0.1F, 0.0F};
         capture.sensor.well = 1.0e+5F;
         capture.sensor.read = read;
@@ -100,11 +101,10 @@ TEST_CASE("Rows read in turn band under a flashing lamp, and not where the shutt
     constexpr double cycles = 100.0;
     constexpr double line = 1.0e-4;
     with_image(1, rows, [&](const Image& image) {
-        auto capture = quiet(sensor_filter_none, rows);
+        auto capture = quiet(imaging_sensor_filter_none, rows);
         capture.sensor.response[1] = {0.2F, 0.7F, 0.1F, 0.0F};
-        capture.sensor.line = static_cast<float>(line);
-        capture.exposure.seconds = seconds;
-        capture.flicker = {.depth = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .frequency = static_cast<float>(cycles), .duty = 0.0F, .start = 0.0F};
+        capture.exposure.shutter = {.seconds = seconds, .opening = 0.0F, .closing = 0.0F, .phase = 0.5F, .readout = {0.0F, static_cast<float>(line * rows)}};
+        capture.flicker = {.depth = {.x = 1.0F, .y = 1.0F, .z = 1.0F}, .frequency = static_cast<float>(cycles), .duty = 0.0F, .start = static_cast<float>(line * (rows - 1U) / 2.0)};
         const auto scene = image.solid({0.18F, 0.18F, 0.18F, 1.0F}, 1U, rows);
         const auto lit = image.pass("imaging_sensor_expose", {scene}, {image.uniform(capture)});
         capture.flicker.depth = {};
@@ -120,7 +120,7 @@ TEST_CASE("Rows read in turn band under a flashing lamp, and not where the shutt
 }
 
 TEST_CASE("An even color comes back from every filter array as it was", "[gpu][camera]") {
-    const auto filter = GENERATE(sensor_filter_bayer, sensor_filter_quad_bayer, sensor_filter_x_trans, sensor_filter_layered);
+    const auto filter = GENERATE(imaging_sensor_filter_bayer, imaging_sensor_filter_quad_bayer, imaging_sensor_filter_x_trans, imaging_sensor_filter_layered);
     const auto detail = GENERATE(0.0F, 1.0F);
     CAPTURE(int(filter), detail);
     constexpr NSUInteger side = 18;
@@ -138,9 +138,9 @@ TEST_CASE("An even color comes back from every filter array as it was", "[gpu][c
 }
 
 TEST_CASE("A raw picture a maker supplies is developed without an exposure", "[camera]") {
-    const auto capture = quiet(sensor_filter_bayer, 64U);
-    CHECK(passes(capture, 1ULL << sensor_role_scene) == std::vector<std::string>{"imaging_sensor_expose", "imaging_sensor_develop"});
-    CHECK(passes(capture, 1ULL << sensor_role_raw) == std::vector<std::string>{"imaging_sensor_develop"});
+    const auto capture = quiet(imaging_sensor_filter_bayer, 64U);
+    CHECK(passes(capture, 1ULL << imaging_sensor_role_scene) == std::vector<std::string>{"imaging_sensor_expose", "imaging_sensor_develop"});
+    CHECK(passes(capture, 1ULL << imaging_sensor_role_raw) == std::vector<std::string>{"imaging_sensor_develop"});
 }
 
 }

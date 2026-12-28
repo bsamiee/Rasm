@@ -5,13 +5,13 @@
 #include <bit>
 #include <cstdint>
 
+#include "rhino/arguments.hpp"
+#include "rhino/boundary.hpp"
 #include "rhino/document/documents.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/boundary.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/identities.h"
+#include "rhino/errors.h"
+#include "rhino/identities.h"
 
-namespace rhino::widgets::hosts {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

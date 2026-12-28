@@ -7,9 +7,12 @@ version = "0.1.0"
 dependencies = [
     "expression",
     "materialx",
+    "msgspec",
     "numpy",
+    "openimageio",
     "pytest",
     "rasm-rasters",
+    "rasm-records",
     "rasm-testing",
     "rasm-textures[materialx,metal]",
 ]

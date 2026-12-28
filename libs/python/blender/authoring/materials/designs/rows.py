@@ -7,21 +7,19 @@ from typing import Final, TYPE_CHECKING
 from bl_ui.node_add_menu import NodeMenu
 from bl_ui.space_node import NODE_MT_add, NODE_MT_swap
 import bpy
-from expression import Ok, Some
+from expression import Ok
 from expression.collections import seq
 import msgspec
 
-from rasm.addons.commands.operators import Command
-from rasm.addons.commands.placements import Placement
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
+from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.menus import Append, Menu
+from rasm.addons.operators.calls import OperatorCall
+from rasm.addons.operators.operator import Draw, OperatorType
+from rasm.addons.panels import EditorRegion, Panel
+from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.datablocks.operators import OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.editors.elements.menus import Append, Menu, Submenus
-from rasm.editors.elements.panels import EditorRegion, Panel
-from rasm.editors.layout.buttons import operator_button
-from rasm.editors.layout.rows import RowDraw
-from rasm.editors.layout.sections import Section
 from rasm.materials.designs.baking import active_design, bake_material_design, export_material_atlas, export_material_textures, import_material_atlas, LIBRARY, MaterialDesign, receiving_maps
 from rasm.materials.designs.files import edit_material_design, open_material_design, save_material_design
 from rasm.materials.designs.nodes import ControlSocket, draw_stage, OutputNode, StageNode
@@ -47,7 +45,7 @@ class DesignRows(msgspec.Struct, frozen=True):
         """Property each material keeps its design under."""
         return (MaterialDesign.attachment,)
 
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
+    def declarations(self, addon: Addon, /) -> Declarations:
         """Registers the design tree with its nodes and menus, and every command the rows press."""
         commands = (
             add_design_stage,
@@ -64,12 +62,12 @@ class DesignRows(msgspec.Struct, frozen=True):
             export_material_atlas,
             import_material_atlas,
         )
-        return (*design_classes(identity, self.listing), *acquired_rows((LIBRARY, *commands, *_menus(identity, self.listing))))
+        return (*design_classes(addon, self.listing), LIBRARY, *commands, *_menus(addon, self.listing))
 
     @staticmethod
-    def drawn(identity: Identity, /) -> Outcome[RowDraw]:
+    def drawn(_addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
         """Binds the rows to the extension that owns the designs."""
-        return Ok(partial(_drawn, identity))
+        return Ok(_drawn)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -77,9 +75,9 @@ class DesignRows(msgspec.Struct, frozen=True):
 # --- [PANEL]
 
 
-def _drawn(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context, /) -> None:
-    def press(under: bpy.types.UILayout, command: Command, title: str = "", /, icon: "rna_enums.IconItems | None" = None, **values: OperatorValue) -> None:
-        identity.telemetry.faulted(operator_button(under, identity, Placement(command, values), {"text": title, "icon": icon or command.icon.default_value("NONE")}))
+def _drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, addon: Addon, /) -> None:
+    def press(under: bpy.types.UILayout, command: OperatorType, title: str = "", /, icon: "rna_enums.IconItems | None" = None, **values: OperatorValue) -> None:
+        Button(OperatorCall(command, values), text=title, icon=icon).draw(under, context, addon)
 
     def connect(node: StageNode, row: bpy.types.UILayout, socket: ControlSocket, /) -> None:
         if socket.is_linked:
@@ -119,7 +117,7 @@ def _drawn(identity: Identity, layout: bpy.types.UILayout, _holder: BpyStruct, c
         press(row, bake_material_design, "Next Sample", advance=True)
         seq.iter(lambda pair: press(layout, *pair))(((save_material_design, "Save Design"), (export_material_textures, "Export Texture Set"), (export_material_atlas, "Export Baked Planes")))
 
-    match active_design(identity, context):
+    match active_design(addon, context):
         case Ok((_, design)):
             layout.template_ID(design, "tree", text="Design")
             row = layout.row(align=True)
@@ -150,19 +148,19 @@ def _bake_settings(layout: bpy.types.UILayout, context: bpy.types.Context, desig
 # --- [MENUS]
 
 
-def _menus(identity: Identity, listing: Callable[[], Outcome[Listing]], /) -> tuple[Append | Menu, ...]:
+def _menus(addon: Addon, listing: Callable[[], Outcome[Listing]], /) -> tuple[Append | Menu, ...]:
     """Lists every stage and field under its role in the menus that add a node and swap one for another."""
-    tree, kind = identity.name(bpy.types.NodeTree, "material_design"), identity.name(bpy.types.Node, "design_stage")
-    output = identity.name(bpy.types.Node, "design_output")
+    tree, kind = addon.name(bpy.types.NodeTree, "material_design"), addon.name(bpy.types.Node, "design_stage")
+    output = addon.name(bpy.types.Node, "design_output")
 
-    def entry(menu: type[NodeMenu], stage: Stage, /) -> RowDraw:
+    def entry(menu: type[NodeMenu], stage: Stage, /) -> Draw[BpyStruct]:
         def placed(layout: bpy.types.UILayout, title: str, settings: dict[str, str], /) -> None:
             operator = menu.node_operator(layout, kind, label=title, translate=False)
             for name, value in settings.items():
                 setting = operator.settings.add()
                 setting.name, setting.value = name, repr(value)
 
-        def drawn(layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+        def drawn(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, _addon: Addon) -> None:
             title = label(stage.name)
             placed(layout, title, {"stage": stage.name})
             if getattr(context, "is_menu_search", False):
@@ -172,24 +170,22 @@ def _menus(identity: Identity, listing: Callable[[], Outcome[Listing]], /) -> tu
 
     def listed(key: str, menu: type[NodeMenu], /) -> tuple[Append, Menu]:
         stages = sorted(listing().map(lambda held: tuple(held.stages.values())).default_value(()), key=lambda stage: (stage.role, stage.name))
-        held = Menu(
-            key=key, description="Stages and fields of a material design", title=Some("Material"), body=Submenus(entries=tuple((stage.role.value, entry(menu, stage)) for stage in stages), search=True)
-        )
+        held = Menu.grouped(tuple((stage.role.value, entry(menu, stage)) for stage in stages), key=key, description="Stages and fields of a material design", title="Material", search=True)
 
-        def shown(layout: bpy.types.UILayout, _holder: BpyStruct, context: bpy.types.Context) -> None:
+        def shown(layout: bpy.types.UILayout, context: bpy.types.Context, _holder: BpyStruct, _addon: Addon) -> None:
             space = context.space_data
             if isinstance(space, bpy.types.SpaceNodeEditor) and space.tree_type == tree:
-                layout.menu(identity.name(bpy.types.Menu, key))
+                layout.menu(addon.name(bpy.types.Menu, key))
                 menu.node_operator(layout, output)
 
-        return Append(target=menu, rows=(shown,)), held
+        return Append(target=menu, items=(shown,)), held
 
     return tuple(item for pair in (listed("add_design_node", NODE_MT_add), listed("swap_design_node", NODE_MT_swap)) for item in pair)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-MATERIAL_PANEL: Final = Panel(section=Section(key="material_design", title=Some("Design"), rows=(DesignRows(),), opened=True), at=EditorRegion(space="PROPERTIES", region="WINDOW", context="material"))
+MATERIAL_PANEL: Final = Panel(key="material_design", title="Design", items=(DesignRows(),), at=(EditorRegion(space="PROPERTIES", region="WINDOW", context="material"),))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 

@@ -7,28 +7,24 @@ description       = "Blender shader authoring, surface materials, baking and USD
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.materials"]
 import-namespaces = ["rasm"]
-requires-python   = "==3.13.*"
+requires-python   = ">=3.13"
 
 dependencies = [
-    "expression>=7.0",
-    "msgspec>=0.23.0",
+    "expression",
+    "materialx",
+    "msgspec",
     "numpy",
     "opencolorio",
     "openimageio",
-    "rasm-addons",
+    "rasm-blender-addons",
     "rasm-blender-datablocks",
     "rasm-blender-image-data",
     "rasm-blender-nodes",
-    "rasm-editors",
     "rasm-rasters",
     "rasm-records",
-    "rasm-scene-editing",
     "rasm-textures[bake,materialx]",
     "scipy",
 ]
-
-[project.optional-dependencies]
-materialx = ["materialx>=1.39.6"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

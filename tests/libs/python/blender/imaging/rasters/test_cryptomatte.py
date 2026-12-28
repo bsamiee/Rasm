@@ -20,7 +20,7 @@ from rasm.testing.outcomes import refused, settled
 
 
 def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_refuses_bad_manifests(tmp_path: pathlib.Path) -> None:
-    """Cryptomatte clamps exponents to [1, 254], splits per-part views, measures areas/fills, and refuses invalid inputs."""
+    """Cryptomatte clamps exponents to [1, 254], splits per-part views, cuts each object to its rectangle, and refuses invalid inputs."""
     clamped_zero, clamped_max = 0x00923456, 0xFF654321
     manifest = '{"floor": "00123456", "hero": "ffe54321"}'
 
@@ -60,11 +60,14 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
     expected_left = numpy.array([[0.5, 0, 0], [0, 0, 0]])
     expected_right = numpy.array([[0.25, 0, 0], [0, 0, 0.625]])
     names = frozenset({"floor", "unknown"})
-    numpy.testing.assert_array_equal(settled(left.coverage(names)), expected_left)
-    numpy.testing.assert_array_equal(settled(right.coverage(names)), expected_right)
-    assert settled(left.areas()) == pytest.approx({"floor": 0.5 / 6, "hero": 0.875 / 6})
-    fill = settled(left.filled(names, numpy.array([1.0, 0.5, 0.25])))
-    numpy.testing.assert_array_equal(fill, expected_left[..., None] * [1.0, 0.5, 0.25, 1.0])
+    left_ranks, right_ranks = settled(left.read()), settled(right.read())
+    numpy.testing.assert_array_equal(left_ranks.coverage(names), expected_left)
+    numpy.testing.assert_array_equal(right_ranks.coverage(names), expected_right)
+    assert left_ranks.areas() == pytest.approx({"floor": 0.5 / 6, "hero": 0.875 / 6})
+    floor, hero = left_ranks.shown()
+    assert (floor.name, floor.origin, hero.name, hero.origin) == ("floor", (0, 0), "hero", (0, 0))
+    numpy.testing.assert_array_equal(floor.coverage, [[0.5]])
+    numpy.testing.assert_array_equal(hero.coverage, [[0.25, 0, 0], [0, 0, 0.625]])
 
     bad_header = OpenImageIO.ImageSpec(multi.parts[0])
     bad_header.attribute("cryptomatte/abc1234/manifest", '{"bad": "not8hex!"}')

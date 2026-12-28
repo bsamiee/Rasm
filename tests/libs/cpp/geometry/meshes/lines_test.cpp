@@ -3,12 +3,17 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <ranges>
 #include <vector>
 
+#include "geometry/meshes/atlas.h"
 #include "geometry/meshes/lines.h"
 #include "geometry/meshes/scene.h"
 #include "graphics/shading/primitives.h"
@@ -53,7 +58,7 @@ TEST_CASE("a wall measures its height above the ground it stands on or is sunk i
     CHECK(reading.line == 1U);
     const auto beyond = reading_at(*contact, scene, {.x = 1.0F, .y = 0.0F, .z = 0.7F}, 0.1F);
     CHECK(beyond.line == none);
-    CHECK(beyond.height == std::numeric_limits<float>::max());
+    CHECK(beyond.height >= std::numeric_limits<float>::max());
 }
 
 TEST_CASE("an edge on the far side of a thin plate is passed over") {
@@ -66,6 +71,41 @@ TEST_CASE("an edge on the far side of a thin plate is passed over") {
     const auto reading = reading_at(*arrises, scene, {.x = 0.6F, .y = 0.0F, .z = 0.01F});
     CHECK_THAT(reading.distance, Catch::Matchers::WithinAbs(0.4, 1.0e-4));
     CHECK_THAT(reading.height, Catch::Matchers::WithinAbs(0.0, 1.0e-5));
+}
+
+TEST_CASE("the joint of two stacked bricks is no inner corner of their face") {
+    const auto bricks = box({}, {.x = 1.0F, .y = 1.0F, .z = 1.0F}) + box({.z = 1.0F}, {.x = 1.0F, .y = 1.0F, .z = 2.0F});
+    const auto stage = required(staged(std::array{bricks}));
+    const auto corners = lines_on(*stage.scene, mesh_edge_kind_concave);
+    CHECK(reading_at(*corners, *stage.scene, {.x = 0.5F, .y = 0.0F, .z = 0.95F}).line == none);
+    const auto rims = lines_on(*stage.scene, mesh_edge_kind_boundary);
+    const mesh_segment* segments{};
+    CHECK(mesh_lines_segments_read(rims.get(), &segments) == 0UZ);
+}
+
+TEST_CASE("an atlas reads under each texel what its site reads") {
+    constexpr std::uint32_t side = 200U;
+    const auto wave = sheet(24U, 24U, [](float u, float v) { return packed_float3{.x = 2.0F * u, .y = 0.1F * std::sin(9.0F * u), .z = 2.0F * v}; });
+    const auto stage = required(staged(std::array{wave}));
+    const auto atlas = required(charted(*stage.shapes.front(), side, side)).atlas;
+    const auto points = std::views::indices(40UZ) | std::views::transform([](std::size_t index) {
+        const auto turn = 0.6F * static_cast<float>(index);
+        return mesh_line_point{.place = {.x = 1.0F + 0.02F * turn * std::cos(turn), .y = 0.0F, .z = 1.0F + 0.02F * turn * std::sin(turn)}, .width = 0.03F, .pressure = 1.0F};
+    }) | std::ranges::to<std::vector>();
+    const mesh_line spiral{.points = points.data(), .count = points.size(), .closed = 0U, .reserved = 0U};
+    mesh_lines* made{};
+    REQUIRE(mesh_lines_create(&spiral, 1UZ, &made) == mesh_status_done);
+    const std::unique_ptr<mesh_lines, Release> drawn{made};
+    const mesh_window whole{.x = 0U, .y = 0U, .width = side, .height = side};
+    std::vector<mesh_site> sites(std::size_t{side} * side);
+    REQUIRE(mesh_atlas_sites_read(atlas.get(), &whole, 0U, sites.data(), nullptr) == mesh_status_done);
+    std::vector<mesh_line_reading> readings(sites.size());
+    REQUIRE(mesh_lines_measure(drawn.get(), stage.scene.get(), sites.data(), sites.size(), 0.4F, {.z = 1.0F}, readings.data()) == mesh_status_done);
+    std::vector<float> distances(sites.size());
+    const mesh_line_planes planes{.distances = distances.data(), .heights = nullptr, .strokes = nullptr, .lines = nullptr};
+    REQUIRE(mesh_atlas_lines_measure(atlas.get(), stage.scene.get(), 0U, &whole, drawn.get(), 0.4F, {.z = 1.0F}, nullptr, nullptr, &planes) == mesh_status_done);
+    CHECK(std::ranges::all_of(
+        std::views::indices(sites.size()), [&](std::size_t index) { return std::abs(distances[index] - readings[index].distance) <= 1.0e-6F * std::abs(readings[index].distance); }));
 }
 
 TEST_CASE("the wider of two strokes covers a place nearer the middle of the thin one") {

@@ -1,12 +1,12 @@
 using System.Numerics;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Profiles;
 using Arches.Viewport.Drawing;
+using Rasm.Editing.Quantities;
 using Rasm.Geometry.Statics;
+using Rasm.Masonry.Arches;
+using Rasm.Masonry.Stability;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Details;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Skia.Editing.Quantities;
 using Rhino.Geometry.Intersect;
 
 namespace Arches.Viewport.Inspection;
@@ -15,19 +15,19 @@ namespace Arches.Viewport.Inspection;
 
 internal static class ThrustDetail {
     internal static Seq<DetailMark> At(Arch arch, Func<Complex, Point2d> face, Joint bed, string label, double radius,
-        ColorBinding paper, Option<(Standing Solution, Standing.Bed Bed)> selected = default) {
+        ColorBinding paper, Option<(RingStability Solution, BedThrust Bed)> selected = default) {
         (Point2d a, Point2d b) = (face(bed.Intrados), face(bed.Extrados));
         double thickness = Complex.Abs(bed.Span) * arch.Length;
         double margin = 0.58d * radius;
-        Option<Fin<Standing>> solution = selected.Map(static held => Fin.Succ(held.Solution)) | Standing.Known(arch);
+        Option<Fin<RingStability>> solution = selected.Map(static held => Fin.Succ(held.Solution)) | ThrustSolutions.Known(arch);
         return a.DistanceTo(b) >= 1d ? solution.Map(result => result.Match(Succ: Traced, Fail: error => Seq<DetailMark>(
-                new DetailMark.Label(new Point2d(0d, -margin), Standing.Unavailable(arch, error), ThrustDrawing.Ink(BedPressure.Departure), 10.5d))))
+                new DetailMark.Label(new Point2d(0d, -margin), ThrustSolutions.Unavailable(arch, error), ThrustDrawing.Ink(BedPressure.Departure), 10.5d))))
             .IfNone(() => Seq<DetailMark>(ArchDetail.Lettered(new Point2d(0d, -margin), "Calculating thrust", 10.5d)))
             .Add(ArchDetail.Measured(a, b, 14d, Readout.Of($"{label}  {Readout.Length(thickness)}"), active: selected.IsNone) with { CaptionAngle = 0d })
             : [];
 
-        Seq<DetailMark> Traced(Standing standing) {
-            Seq<DetailMark> bands = standing.Bands.Map<DetailMark>(band => {
+        Seq<DetailMark> Traced(RingStability standing) {
+            Seq<DetailMark> bands = standing.Thirds.Map<DetailMark>(band => {
                 ColorBinding ink = ThrustDrawing.Ink(band.Pressure);
                 return new DetailMark.Path((band.Inside + band.Outside.Rev()).Map(face), ink, 0.65d) {
                     Closed = true, Fill = GuideDrawing.Faded(ink, 0.16d), Hatch = (7d, 0.55d, GuideDrawing.Faded(ink, 0.36d)),
@@ -69,7 +69,7 @@ internal static class ThrustDetail {
         }
     }
 
-    private static Option<(double At, BedPressure Pressure, Option<JointThrust> Exact)> Crossing(Standing standing, Joint bed) {
+    private static Option<(double At, BedPressure Pressure, Option<JointThrust> Exact)> Crossing(RingStability standing, Joint bed) {
         static Point3d Point(Complex point) => new(point.Real, point.Imaginary, 0d);
         Line bedLine = new(Point(bed.Intrados), Point(bed.Extrados));
         return standing.Traces.Bind(span => span.Points.Zip(span.Points.Tail)

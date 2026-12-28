@@ -1,11 +1,12 @@
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Values;
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Commands;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Controls.Images;
-using Rasm.Skia.Accessibility;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
@@ -65,12 +66,12 @@ public sealed partial record CollectionView<T> where T : notnull {
             let plane = new PlotPlane.Track(PhysicalAxis.Vertical, new Axis.Linear(range))
             let length = layout.Sized.Find(key)
             select (View)new Flex(PhysicalAxis.Vertical,
-                length.Bind(static held => Metric.Points.Validated(held).ToOption())
+                length.Bind(static held => StyleLength.Validated(held).ToOption())
                     .Map(held => list with { BoxSizing = list.BoxSizing with { Height = new Sizing.Fixed(held) } }).IfNone(list),
                 (Form.Resizer(Form.Sized(key, layout, Relaid), key, Items.Name, length.IfNone(full), Some(full), plane) with {
                     Face = static (_, _) => new Layers { Style = StyleRole.Grip }.Stretched(PhysicalAxis.Horizontal),
                 }).Drawn(plane) with {
-                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Icons(1f))),
+                    BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new StyleLength { Icons = 1f })),
                 }) {
                 BoxSizing = list.BoxSizing,
             }).IfNone(list);
@@ -114,7 +115,7 @@ public sealed partial record CollectionView<T> where T : notnull {
     }
 
     private Seq<View> Trailing(Key key, Item<T> face, Snapshot<T> held)
-        => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq()
+        => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Kind = ControlKind.Gauge }).ToSeq()
             + face.Value.Map(value => Form.Control(value, held).LabelledBy(key.Caption())).ToSeq()
             + (Arrangement is Arrangement.List { ExpandSelection: true } ? [] : Actioned(face.Actions, held));
 
@@ -159,8 +160,8 @@ public sealed partial record CollectionView<T> where T : notnull {
 
     private static Option<View> Edge(Progress progress)
         => progress switch {
-            Progress.Running running => running.Share.Map(static share => Reading.Track(share, None, [], PhysicalAxis.Horizontal)),
-            Progress.Failed => Some(Reading.Track(Fraction.MaxValue, None, [StyleState.Refused], PhysicalAxis.Horizontal)),
+            Progress.Running running => running.Share.Map(static share => Readout.Track(share, None, [], PhysicalAxis.Horizontal)),
+            Progress.Failed => Some(Readout.Track(Fraction.MaxValue, None, [StyleState.Refused], PhysicalAxis.Horizontal)),
             Progress.Waiting or Progress.Done => None,
         };
 
@@ -182,5 +183,5 @@ public sealed partial record CollectionView<T> where T : notnull {
     private static Seq<View> Actioned(Seq<Command<T>> actions, Snapshot<T> held)
         => actions.IsEmpty
             ? []
-            : [new View.Layers(Strip<T>.Horizontal(actions, held)) { Style = StyleRole.Actions }];
+            : [new View.Layers(Toolbar<T>.Horizontal(actions, held)) { Style = StyleRole.Actions }];
 }

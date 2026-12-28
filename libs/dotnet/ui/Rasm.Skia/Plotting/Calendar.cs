@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using NodaTime;
 using NodaTime.Text;
 using NodaTime.TimeZones;
-using Rasm.Skia.Editing.Quantities;
+using Rasm.Editing.Quantities;
 
 namespace Rasm.Skia.Plotting;
 

@@ -72,8 +72,8 @@ static inline float surface_sheen_fuzz(const float roughness) { return __builtin
 
 static inline float surface_sheet_pass(const float thin_wall, const float subsurface, const float forward) { return thin_wall * subsurface * (0.5F + 0.5F * forward); }
 
-static inline float surface_body_reflect(const float base, const float scattered, const float subsurface, const float passed) {
-    return passed < 1.0F ? ((1.0F - subsurface) * base + (subsurface - passed) * scattered) / (1.0F - passed) : scattered;
+static inline float surface_body_reflect(const float matte, const float scattered, const float subsurface, const float passed) {
+    return passed < 1.0F ? ((1.0F - subsurface) * matte + (subsurface - passed) * scattered) / (1.0F - passed) : scattered;
 }
 
 // --- [COAT]

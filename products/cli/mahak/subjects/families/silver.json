@@ -1,11 +1,12 @@
 [
     {
         "name": "cast",
-        "title": "Cast Silver Metal_13363_Poliigon",
+        "reference": "Cast Silver Metal_13363_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "silver" },
-            { "stage": "material_finish", "base": "cast" }
+            { "stage": "material_metal_finish", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 190, "name": "skin" },
+            { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" }
         ]
     }
 ]

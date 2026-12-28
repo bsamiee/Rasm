@@ -10,10 +10,10 @@ internal static class BundledNativeLibrary {
     public static void Register(Assembly assembly, string library, bool shared = false) {
         Lazy<nint> bundled = new(() => assembly.Location switch {
             "" => 0,
-            var location when OperatingSystem.IsMacOS()
-                && $"lib{library}.dylib" is var file
-                && Path.Join(Path.GetDirectoryName(location.AsSpan()), file) is var beside
-                && File.Exists(beside) => shared && NativeLibrary.TryLoad($"@rpath/{file}", out nint image) ? image : NativeLibrary.Load(beside),
+            var location when Path.GetDirectoryName(location) is var folder
+                && (OperatingSystem.IsMacOS() ? $"lib{library}.dylib" : OperatingSystem.IsWindows() ? $"{library}.dll" : $"lib{library}.so") is var file
+                && Array.Find([Path.Join(folder, file), Path.Join(folder, "runtimes", RuntimeInformation.RuntimeIdentifier, "native", file)], File.Exists) is { } found
+                => shared && OperatingSystem.IsMacOS() && NativeLibrary.TryLoad($"@rpath/{file}", out nint image) ? image : NativeLibrary.Load(found),
             var location when AppContext.GetData("APP_CONTEXT_DEPS_FILES") is not null
                 && new AssemblyDependencyResolver(location).ResolveUnmanagedDllToPath(library) is { } component => NativeLibrary.Load(component),
             _ => 0,

@@ -171,10 +171,14 @@ public sealed class DepthReading {
 
     public static IO<T> Read<T>(DepthSource.Computed source, Func<DepthReading, IO<T>> body) => source.Render().Bind(body).Bracket();
 
-    public static unsafe IO<Option<double>> AtClient(RhinoViewport viewport, System.Drawing.Point pixel)
-        => IO.lift(() => Native.Value<float>(pixel,
-            depth => HostNative.rhino_depth_client_read((void*)Interop.NativeNonConstPointer(viewport), pixel, depth), viewport)
-            .Map(static depth => Conversions.Present(DrawnHit(depth), (double)depth))).OnMainThread;
+    public static IO<Option<double>> AtClient(RhinoViewport viewport, System.Drawing.Point pixel) => Hit(viewport, pixel).Map(static hit => hit.Map(static found => found.Depth));
+
+    public static IO<Option<Point3d>> PointAtClient(RhinoViewport viewport, System.Drawing.Point pixel) => Hit(viewport, pixel).Map(static hit => hit.Map(static found => found.World));
+
+    private static unsafe IO<Option<(double Depth, Point3d World)>> Hit(RhinoViewport viewport, System.Drawing.Point pixel)
+        => IO.lift(() => Native.Value<rhino_depth_hit>(pixel,
+            hit => HostNative.rhino_depth_client_read((void*)Interop.NativeNonConstPointer(viewport), pixel, hit), viewport)
+            .Map(static hit => Conversions.Present(DrawnHit(hit.depth), (Depth: (double)hit.depth, World: hit.world)))).OnMainThread;
 
     internal static bool DrawnHit(double depth) => depth is >= 0d and < 1d;
 

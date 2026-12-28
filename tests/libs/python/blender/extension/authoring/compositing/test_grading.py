@@ -4,22 +4,21 @@ from collections.abc import Callable
 
 import bpy
 from colour.models import eotf_inverse_ST2084, eotf_ST2084
-from expression import Some
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.blender_host.pixels import assert_pixels_close
-from rasm.nodes.expressions.terms import Expr, rgba, xyz
-from rasm.nodes.geometry.fields import column
 
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
+from rasm.blender_host.pixels import assert_pixels_close
 from rasm.compositing.color import grading, luts, transforms
 from rasm.compositing.color.luts import curved
 from rasm.compositing.color.transforms import from_ycc, hsy, logarithmic, matrixed, nonnegative, preserved, ycc
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.records import Mix
-from rasm.nodes.geometry.sampling import sampled
+from rasm.nodes.expressions.values import combine_color, combine_xyz, Expr
+from rasm.nodes.geometry.attributes import named_attribute
+from rasm.nodes.geometry.evaluation import evaluate_fields
 from rasm.rasters.color.lattices import Lattice
 from rasm.rasters.color.processors import lin_to_log
 from rasm.records.faults import Outcome
@@ -37,17 +36,17 @@ def _ocio_rgb(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, 
 # --- [TESTS] ----------------------------------------------------------------------------
 
 
-def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -> None:
+def test_ycc_nonnegative_preserved_and_matrixed_invariants(addon: Addon) -> None:
     """Check one-way luma and chroma, channel order, and an OpenColorIO matrix."""
     weights = (0.2126, 0.7152, 0.0722)
     rgb = numpy.array([[0.18, 0.42, 0.75], [0.9, 0.1, 0.3], [0.05, 0.85, 0.2], [0.5, 0.5, 0.5]], dtype=numpy.float32)
     neg_rgb = numpy.array([[0.6, -0.2, 0.2], [0.4, 0.3, 0.2], [-0.1, -0.2, -0.3], [0.2, 0.2, 0.2]], dtype=numpy.float32)
     shaped = numpy.power(rgb, 1.4).astype(numpy.float32)
 
-    c = column("c", bpy.types.NodeSocketVector)
-    neg = column("neg", bpy.types.NodeSocketVector)
-    sh = column("sh", bpy.types.NodeSocketVector)
-    hue = column("hue")
+    c = named_attribute("c", bpy.types.NodeSocketVector)
+    neg = named_attribute("neg", bpy.types.NodeSocketVector)
+    sh = named_attribute("sh", bpy.types.NodeSocketVector)
+    hue = named_attribute("hue")
 
     y, cb, cr = ycc(c, weights)
     ycc_rt = from_ycc(y, cb, cr, weights)
@@ -57,11 +56,11 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
     mat_tx = PyOpenColorIO.MatrixTransform([1.1, 0.1, -0.05, 0.0, -0.05, 0.95, 0.1, 0.0, 0.02, -0.08, 1.08, 0.0, 0.0, 0.0, 0.0, 1.0], [0.02, -0.01, 0.03, 0.0])
     config = PyOpenColorIO.Config.CreateRaw()
     m_vals = settled(transforms.matrix_values(config, mat_tx))
-    red, green, blue, offset = (xyz(*msgspec.convert(m_vals[channel], tuple[float, float, float])) for channel in ("red", "green", "blue", "offset"))
+    red, green, blue, offset = (combine_xyz(*msgspec.convert(m_vals[channel], tuple[float, float, float])) for channel in ("red", "green", "blue", "offset"))
     mat_out = matrixed(c, (red, green, blue), offset)
 
     luma, blue_difference, red_difference, out_ycc, out_nn, out_pres, out_mat = settled(
-        sampled(identity.manifest.id, {"c": rgb, "neg": neg_rgb, "sh": shaped, "hue": numpy.ones(len(rgb), dtype=numpy.float32)}, y, cb, cr, ycc_rt, nn, pres, mat_out)
+        evaluate_fields(addon.manifest.id, {"c": rgb, "neg": neg_rgb, "sh": shaped, "hue": numpy.ones(len(rgb), dtype=numpy.float32)}, y, cb, cr, ycc_rt, nn, pres, mat_out)
     )
 
     expected_luma = rgb @ numpy.asarray(weights)
@@ -83,26 +82,46 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
     numpy.testing.assert_allclose(out_mat, _ocio_rgb(config, mat_tx, rgb), atol=1e-5)
 
 
-def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(identity: Identity) -> None:
+def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(addon: Addon) -> None:
     """Compare native grading and HDR transfer with OpenColorIO and Colour."""
     config = PyOpenColorIO.Config.CreateRaw()
     rgb = numpy.array([[0.05, 0.18, 0.6], [0.8, 0.2, 0.05], [1.4, -0.15, 0.3], [0.18, 0.18, 0.18]], dtype=numpy.float32)
     pos_rgb = numpy.array([[0.01, 0.1, 0.5], [0.001, 0.18, 1.0], [0.25, 0.75, 0.95], [0.0, 0.0, 0.0]], dtype=numpy.float32)
 
-    c = column("c", bpy.types.NodeSocketVector)
-    col_c = rgba(c["X"], c["Y"], c["Z"])
-    p = column("p", bpy.types.NodeSocketVector)
+    c = named_attribute("c", bpy.types.NodeSocketVector)
+    col_c = combine_color(c["X"], c["Y"], c["Z"])
+    p = named_attribute("p", bpy.types.NodeSocketVector)
 
-    cdl_expr = transforms.cdl(c, xyz(1.2, 0.9, 1.05), xyz(0.03, -0.02, 0.01), xyz(1.1, 0.95, 1.02), 1.15)
-    prim_expr = transforms.primary(c, offset=(0.02, -0.01, 0.01), exposure=(0.4, -0.2, 0.1), contrast=(1.2, 1.0, 0.85), pivot=Some(0.25), saturation=1.1)
-    rgc_expr = transforms.gamut_compression(col_c, limits=(xyz(1.147)["X"], xyz(1.264)["X"], xyz(1.312)["X"]), thresholds=(xyz(0.815)["X"], xyz(0.803)["X"], xyz(0.880)["X"]), power=xyz(1.2)["X"])
+    cdl_expr = transforms.cdl(c, combine_xyz(1.2, 0.9, 1.05), combine_xyz(0.03, -0.02, 0.01), combine_xyz(1.1, 0.95, 1.02), 1.15)
+    linear = grading.Linear(
+        offset=grading.Shift(color=(1.02, 0.99, 1.01)), gain=grading.Gain(color=(2.0**0.4, 2.0**-0.2, 2.0**0.1)), contrast=grading.Contrast(color=(1.2, 1.0, 0.85), pivot=0.25), saturation=1.1
+    )
+    log = grading.Log(
+        brightness=grading.Shift(color=(1.02, 0.99, 1.01), master=0.03),
+        contrast=grading.Contrast(color=(1.1, 0.9, 1.05), master=1.2),
+        gamma=grading.Strength(color=(1.1, 0.8, 1.2), master=1.1),
+        saturation=1.3,
+    )
+    lift_gamma_gain = grading.LiftGammaGain(
+        lift=grading.Shift(color=(1.02, 0.97, 1.01), master=0.02),
+        gamma=grading.Strength(color=(1.1, 0.8, 1.2), master=1.1),
+        gain=grading.Strength(color=(1.1, 0.9, 1.2), master=1.05),
+        offset=grading.Shift(color=(1.01, 1.02, 0.97), master=0.01),
+        saturation=0.7,
+    )
+    rgc_expr = transforms.gamut_compression(
+        col_c,
+        limits=(combine_xyz(1.147)["X"], combine_xyz(1.264)["X"], combine_xyz(1.312)["X"]),
+        thresholds=(combine_xyz(0.815)["X"], combine_xyz(0.803)["X"], combine_xyz(0.880)["X"]),
+        power=combine_xyz(1.2)["X"],
+    )
     pq_fwd = transforms.st2084(p, PyOpenColorIO.TRANSFORM_DIR_FORWARD)
     codes = numpy.asarray(eotf_inverse_ST2084(pos_rgb * 10000.0), dtype=numpy.float32)
-    pq_inverse = transforms.st2084(column("encoded", bpy.types.NodeSocketVector), PyOpenColorIO.TRANSFORM_DIR_INVERSE)
-    eetf_out = transforms.eetf(column("encoded", bpy.types.NodeSocketVector), source=4000.0, target=1000.0)
+    pq_inverse = transforms.st2084(named_attribute("encoded", bpy.types.NodeSocketVector), PyOpenColorIO.TRANSFORM_DIR_INVERSE)
+    eetf_out = transforms.eetf(named_attribute("encoded", bpy.types.NodeSocketVector), source=4000.0, target=1000.0)
 
-    out_cdl, out_prim, out_rgc, out_pq_fwd, out_pq_inverse, out_eetf = settled(
-        sampled(identity.manifest.id, {"c": rgb, "p": pos_rgb, "encoded": codes}, cdl_expr, prim_expr, rgc_expr, pq_fwd, pq_inverse, eetf_out)
+    out_cdl, out_linear, out_log, out_video, out_rgc, out_pq_fwd, out_pq_inverse, out_eetf = settled(
+        evaluate_fields(addon.manifest.id, {"c": rgb, "p": pos_rgb, "encoded": codes}, cdl_expr, linear(c), log(c, 0.4), lift_gamma_gain(c), rgc_expr, pq_fwd, pq_inverse, eetf_out)
     )
 
     cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.2, 0.9, 1.05], offset=[0.03, -0.02, 0.01], power=[1.1, 0.95, 1.02], sat=1.15)
@@ -116,7 +135,24 @@ def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(
     prim_val.pivot = 0.25
     prim_val.saturation = 1.1
     prim_tx = PyOpenColorIO.GradingPrimaryTransform(prim_val, PyOpenColorIO.GRADING_LIN)
-    numpy.testing.assert_allclose(out_prim, _ocio_rgb(config, prim_tx, rgb), atol=2e-4)
+    numpy.testing.assert_allclose(out_linear, _ocio_rgb(config, prim_tx, rgb), atol=2e-4)
+
+    log_val = PyOpenColorIO.GradingPrimary(PyOpenColorIO.GRADING_LOG)
+    brightness_unit = 1023.0 / 6.25
+    log_val.brightness = PyOpenColorIO.GradingRGBM(0.02 * brightness_unit, -0.01 * brightness_unit, 0.01 * brightness_unit, 0.03 * brightness_unit)
+    log_val.contrast = PyOpenColorIO.GradingRGBM(1.1, 0.9, 1.05, 1.2)
+    log_val.gamma = PyOpenColorIO.GradingRGBM(1.1, 0.8, 1.2, 1.1)
+    log_val.pivot = -0.2
+    log_val.saturation = 1.3
+    numpy.testing.assert_allclose(out_log, _ocio_rgb(config, PyOpenColorIO.GradingPrimaryTransform(log_val, PyOpenColorIO.GRADING_LOG), rgb), atol=3e-4)
+
+    video_val = PyOpenColorIO.GradingPrimary(PyOpenColorIO.GRADING_VIDEO)
+    video_val.lift = PyOpenColorIO.GradingRGBM(0.02, -0.03, 0.01, 0.02)
+    video_val.gamma = PyOpenColorIO.GradingRGBM(1.1, 0.8, 1.2, 1.1)
+    video_val.gain = PyOpenColorIO.GradingRGBM(1.1, 0.9, 1.2, 1.05)
+    video_val.offset = PyOpenColorIO.GradingRGBM(0.01, 0.02, -0.03, 0.01)
+    video_val.saturation = 0.7
+    numpy.testing.assert_allclose(out_video, _ocio_rgb(config, PyOpenColorIO.GradingPrimaryTransform(video_val, PyOpenColorIO.GRADING_VIDEO), rgb), atol=3e-4)
 
     rgc_tx = PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_ACES_GAMUT_COMP_13, [1.147, 1.264, 1.312, 0.815, 0.803, 0.880, 1.2])
     numpy.testing.assert_allclose(out_rgc[:, :3], _ocio_rgb(config, rgc_tx, rgb), atol=2e-4)
@@ -160,8 +196,10 @@ def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(
     opaque = numpy.concatenate([plane[..., :3], numpy.ones((*plane.shape[:2], 1), dtype=numpy.float32)], axis=-1)
 
     def zone(rgb: tuple[float, float, float], master: float, start: float, width: float) -> grading.Zone:
-        red, green, blue, gain, onset, span = (xyz(value)["X"] for value in (*rgb, master, start, width))
-        return grading.Zone(rgb=(red, green, blue), master=gain, start=onset, width=span)
+        reach = grading.Zone.reach
+        red, green, blue = ((value - 1.0 + reach) / reach for value in rgb)
+        gain, onset, span = (combine_xyz(value)["X"] for value in (master, start, width))
+        return grading.Zone(color=(red, green, blue), master=gain, start=onset, width=span)
 
     def tone(shell: GraphInputs) -> Outcome[Expr]:
         return grading.tone(
@@ -171,7 +209,7 @@ def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(
             midtones=zone((1.1, 0.96, 1.02), 1.08, 0.0, 4.0),
             highlights=zone((0.92, 1.04, 1.0), 0.94, -2.0, 9.0),
             whites=zone((1.0, 1.05, 0.95), 0.96, 0.0, 8.0),
-            contrast=xyz(1.15)["X"],
+            contrast=combine_xyz(1.15)["X"],
         )
 
     tone_out = eval_graph(tone, opaque, Mix.REPLACE)

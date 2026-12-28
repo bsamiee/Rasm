@@ -2,12 +2,12 @@ using Grasshopper2.Components;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Display;
 using Grasshopper2.Doc;
+using Rasm.Editing;
 using Rasm.Grasshopper.Components;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.Skia.Editing;
 using Rasm.Traversals;
 using Rhino;
 
@@ -96,7 +96,7 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
            let model = next.Model.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))
            let holds = drawing.Holds
            from opened in Calls.Each(model.ToSeq().Bind(document => holds
-               .Filter(row => !_held.Value.Find(row.Index).Exists(active => ReferenceEquals(active.Value, row.Solve)))
+               .Filter(row => !_held.Value.Find(row.Index).Exists(active => active.Value.Preview is Func<RhinoDoc, IO<Unit>> held && held == row.Hold))
                .Map(row => Scopes.Replace(_held, row.Index, row.Hold(document).Map(_ => row.Solve)))))
            from receipt in model.Filter(_ => drawing.HasWidgets).Traverse(Mounted).As()
            from retired in Cleared(_mounts, serial => receipt.IsNone || next.Model != Some(serial))
@@ -108,7 +108,7 @@ internal sealed class SolvedPreview(Component owner) : WidgetInstances(owner) {
         => _mounts.Value.Find(model.RuntimeSerialNumber).Match(
             Some: static mount => mount.Value.Refresh(),
             None: () => Scopes.Replace(_mounts, model.RuntimeSerialNumber, s_definition.Show(new WidgetSource<Drawing>.State(
-                new StateSource<Drawing>(_drawing.ValueIO.Map(static held => held.ToSeq()), Source.empty<Unit>(), static _ => unitIO),
+                StateSource.Of(_drawing.ValueIO.Map(static held => held.ToSeq()), Source.empty<Unit>(), static _ => unitIO),
                 new WidgetHost.Overlay { Document = Some(model), Owner = Some(Owner.InstanceId) }) {
                 Presence = _drawing.ValueIO.Map(static held => WidgetPresence.Shown with { Project = widget => held.Map(drawing => drawing.Projected(widget)).IfNone(widget) }),
                 Playback = _drawing.ValueIO.Map(static held => held.Bind(static drawing => drawing.Rows.Choose(static row => row.Solve.Playback).Head)),

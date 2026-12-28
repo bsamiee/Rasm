@@ -1,39 +1,39 @@
 [
-    { "name": "polyhaven-mud-cracked-dry-03", "title": "Mud Cracked Dry 03_Poly Haven", "formed": [{ "stage": "material_soil", "base": "dried_mud" }] },
+    { "name": "polyhaven-mud-cracked-dry-03", "reference": "Mud Cracked Dry 03_Poly Haven", "formed": [{ "stage": "material_bed", "base": "dried_mud" }] },
     {
         "name": "polyhaven-brown-mud-leaves-01",
-        "title": "Brown Mud Leaves 01_Poly Haven",
+        "reference": "Brown Mud Leaves 01_Poly Haven",
         "formed": [
-            { "stage": "material_soil", "base": "laterite" },
+            { "stage": "material_bed", "base": "laterite" },
             { "stage": "material_litter", "base": "straw" },
             { "stage": "material_litter", "base": "seedlings" }
         ]
     },
     {
         "name": "polyhaven-forest-leaves-02",
-        "title": "Forest Leaves 02_Poly Haven",
+        "reference": "Forest Leaves 02_Poly Haven",
         "width": 3.0009725093841553,
         "formed": [
-            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.2, 0.14, 0.02] }, "aged": { "color": [0.11, 0.075, 0.014] } } },
-            { "stage": "material_litter", "base": "dry_leaves", "share": 0.18 },
-            { "stage": "material_litter", "base": "twigs", "share": 0.18 }
+            { "stage": "material_litter", "base": "dry_leaves", "leaves": { "oak": { "heap": { "share": 0.1 } }, "beech": { "heap": { "share": 0.08 } } } },
+            { "stage": "material_litter", "base": "twigs", "debris": { "twig": { "heap": { "share": 0.18 } } } }
         ]
     },
     {
         "name": "ambientcg-scattered-leaves-008",
-        "title": "Scattered Leaves 008_ambientCG",
+        "reference": "Scattered Leaves 008_ambientCG",
         "width": 2.3,
         "formed": [
-            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_litter", "base": "autumn_leaves" }
         ]
     },
     {
         "name": "polyhaven-forrest-ground-01",
-        "title": "Forrest Ground 01_Poly Haven",
+        "reference": "Forrest Ground 01_Poly Haven",
         "formed": [
-            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_litter", "base": "sparse_grass" },
             { "stage": "material_litter", "base": "dry_leaves" },
             { "stage": "material_litter", "base": "twigs" }
@@ -41,10 +41,10 @@
     },
     {
         "name": "forest-floor",
-        "title": "Ground Forest_Textures",
+        "reference": "Ground Forest_Textures",
         "width": 2.0,
         "formed": [
-            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_growth", "base": "moss", "matter": { "fresh": { "color": [0.1, 0.105, 0.014] }, "aged": { "color": [0.05, 0.052, 0.012] } } },
             { "stage": "material_litter", "base": "needles" },
             { "stage": "material_litter", "base": "dry_leaves" }
@@ -52,49 +52,49 @@
     },
     {
         "name": "polyhaven-leafy-grass",
-        "title": "Leafy Grass_Poly Haven",
+        "reference": "Leafy Grass_Poly Haven",
         "formed": [
-            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_litter", "base": "straw" },
             { "stage": "material_litter", "base": "sparse_grass" },
             { "stage": "material_litter", "base": "dry_leaves" }
         ]
     },
-    { "name": "polyhaven-ganges-river-pebbles", "title": "Ganges River Pebbles_Poly Haven", "formed": [{ "stage": "material_granular", "base": "river_pebbles" }] },
+    { "name": "polyhaven-ganges-river-pebbles", "reference": "Ganges River Pebbles_Poly Haven", "formed": [{ "stage": "material_bed", "base": "river_pebbles" }] },
     {
         "name": "ambientcg-moss-001",
-        "title": "Moss 001_ambientCG",
+        "reference": "Moss 001_ambientCG",
         "formed": [
-            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_litter", "base": "moss_shoots" },
             { "stage": "material_litter", "base": "dry_leaves" }
         ]
     },
-    { "name": "polyhaven-moon-dusted-01", "title": "Moon Dusted 01_Poly Haven", "formed": [{ "stage": "material_granular", "base": "regolith" }] },
+    { "name": "polyhaven-moon-dusted-01", "reference": "Moon Dusted 01_Poly Haven", "formed": [{ "stage": "material_bed", "base": "regolith" }] },
     {
         "name": "substance-moon-surface",
-        "title": "Moon Surface_Substance",
+        "reference": "Moon Surface_Substance",
         "formed": [
-            { "stage": "material_granular", "base": "regolith" },
+            { "stage": "material_bed", "base": "regolith" },
             { "stage": "material_spots", "base": "craters" }
         ]
     },
-    { "name": "polyhaven-sand-01", "title": "Sand 01_Poly Haven", "formed": [{ "stage": "material_soil", "base": "trodden_clay" }] },
+    { "name": "polyhaven-sand-01", "reference": "Sand 01_Poly Haven", "formed": [{ "stage": "material_bed", "base": "trodden_clay" }] },
     {
         "name": "ambientcg-wood-chips-002",
-        "title": "Wood Chips 002_ambientCG",
+        "reference": "Wood Chips 002_ambientCG",
         "width": 1.8,
         "formed": [
-            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_litter", "base": "wood_chips" }
         ]
     },
     {
         "name": "polyhaven-wood-chips",
-        "title": "Wood Chips_Poly Haven",
+        "reference": "Wood Chips_Poly Haven",
         "width": 2.0,
         "formed": [
-            { "stage": "material_soil", "base": "loose_earth" },
+            { "stage": "material_bed", "base": "loose_earth" },
             { "stage": "material_litter", "base": "bark_mulch" }
         ]
     }

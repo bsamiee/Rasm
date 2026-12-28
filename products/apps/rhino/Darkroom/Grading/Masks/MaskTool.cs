@@ -1,20 +1,21 @@
 using System.Globalization;
 using Darkroom.Pictures;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Color.Grading;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Grade;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Render.Frames;
-using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.RhinoCommon.Widgets.Pictures;
-using Rasm.RhinoCommon.Widgets;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
 using Rhino.UI;
 
 namespace Darkroom.Grading.Masks;
@@ -82,7 +83,7 @@ internal static class MaskTool {
             distance: static state => (from range in state.Frame.DepthRange
                                        let start = (range.Near + range.Far) / 2d
                                        let layer = DistanceLayer(state.Effect.Where, state.Tool, start)
-                                       select state.Depth(CoverageControls.FloorLines(state.Frame, state.Room.Of(PartDistance(state.Quantities.Culture, state.Tool, start)),
+                                       select state.Depth(CoverageControls.Distances(state.Frame, state.Room.Of(PartDistance(state.Quantities.Culture, state.Tool, start)),
                                            (at, _) => PartDistanceText(state.Quantities, layer, at)))).IfNone(() => state.Show(Widget.Empty)),
             hue: static state => Coloring(state.Room, state.Frame, state.Tool, state.Effect),
             gradient: static state => state.Show(PartGradient(state.Room, state.Frame.Camera.Sheet, state.Tool, state.Effect)))

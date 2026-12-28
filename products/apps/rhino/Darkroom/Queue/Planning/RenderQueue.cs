@@ -3,6 +3,7 @@ using System.Text.Json.Serialization;
 using Darkroom.Grading;
 using Darkroom.Output;
 using NodaTime;
+using Rasm.Editing;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -14,7 +15,6 @@ using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -50,8 +50,8 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
     // --- [DOCUMENTS]
 
     public static StateSource<RenderQueue> Of(RhinoDoc doc)
-        => new(
-            Read(doc).Map(static queue => Seq(queue)),
+        => StateSource.Of(
+            Read(doc),
             Marks.Choose(serial => Conversions.Present(serial == doc.RuntimeSerialNumber, unit)).Feed,
             commit =>
                 from held in Read(doc)

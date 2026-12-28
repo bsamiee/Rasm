@@ -1,243 +1,308 @@
 {
-    "material_paste": { "gray_cement": { "cement": { "color": [0.545, 0.535, 0.512], "roughness": 0.86, "ior": 1.52 }, "shade": [0.4, 0.365, 0.325], "shaded": 0.33, "cloud": 0.7, "stretch": 1.8, "contrast": 0.35, "flour": 0.04, "grain": 0.0006, "relief": 2e-5, "laitance": 0.25, "seed": 1 } },
-    "material_lifts": { "cast_in_place": { "height": 0.8, "variation": 0.3, "slump": 0.05, "reach": 0.7, "tone": 0.025, "bleed": -0.05, "depth": 0.05, "seed": 2 } },
-    "material_concrete_form": {
-        "steel": {
-            "panels": { "cell": "stack", "tolerance": { "thickness": 0.0003, "wander": 0.0002, "reach": 0.05, "span": 1.0 }, "edge": "square", "size": [2.3988001, 1.1988001], "joint": [0.0012, 0.0012], "depth": 0.0006, "cut": [20.0, 20.0, 1.0], "turns": 1, "seed": 4 },
-            "joint": "fin",
-            "fin": { "color": [0.5, 0.49, 0.47], "roughness": 0.9, "ior": 1.52 },
-            "fin_share": 0.5,
-            "batch": 0.02,
-            "leakage": 0.008,
-            "leak": -0.08,
-            "release": 0.2,
-            "film": 0.000025,
-            "spread": [0.05, 0.14]
-        },
-        "plywood": {
-            "panels": { "cell": "stack", "tolerance": { "thickness": 0.0005, "wander": 0.0002, "reach": 0.05, "span": 1.0 }, "edge": "square", "size": [0.89849997, 1.7985], "joint": [0.0015, 0.0015], "depth": 0.0006, "cut": [20.0, 20.0, 1.0], "turns": 1, "seed": 4 },
-            "joint": "fin",
-            "fin": { "color": [0.36, 0.06, 0.027], "roughness": 0.9, "ior": 1.52 },
-            "fin_share": 0.6,
-            "sawing": "crown_slip",
-            "lumber": { "wood": "birch", "stem": "broadleaf", "grain": "straight", "trees": 4, "seed": 7 },
-            "tooling": "sanded",
-            "transfer": 0.08,
-            "thirst": 0.03,
-            "batch": 0.05,
-            "leakage": 0.012,
-            "leak": -0.15,
-            "release": 0.18
-        },
-        "sawn_boards": {
-            "panels": {
-                "cell": "running",
-                "tolerance": { "thickness": 0.0011, "wander": 0.0002, "reach": 0.05, "span": 1.0 },
-                "edge": { "base": "square", "breaks": { "share": 0.16, "size": 0.018, "slope": 0.35, "jag": 0.35, "raggedness": 0.62, "halvings": 3 } },
-                "size": [3.5974998, 0.1975],
-                "joint": [0.0025, 0.0025],
-                "depth": 0.0006,
-                "cut": [20.0, 20.0, 1.0],
-                "turns": 1,
-                "seed": 4
-            },
-            "joint": "fin",
-            "fin": { "color": [0.364, 0.294, 0.234], "roughness": 0.95, "ior": 1.52 },
-            "fin_share": 0.6,
-            "sawing": "plain",
-            "lumber": { "wood": "pine", "stem": { "base": "conifer", "branches": { "spacing": 1.1, "count": 2 } }, "grain": "straight", "trees": 12, "seed": 9 },
-            "tooling": { "base": "bandsawn", "feed": { "depth": 7e-5 }, "erosion": 0.00017 },
-            "transfer": 0.53,
-            "thirst": -0.045,
-            "batch": 0.07,
-            "leakage": 0.012,
-            "leak": -0.16
-        },
-        "rough_boards": {
-            "base": "sawn_boards",
-            "panels": {
-                "cell": "stack",
-                "size": [3.597, 0.175],
-                "joint": [0.003, 0.003],
-                "scatter": [0.0, 0.16],
-                "tolerance": { "thickness": 0.00072, "wander": 0.00048, "reach": 0.035, "raggedness": 0.48 },
-                "edge": { "breaks": { "share": 0.36, "size": 0.024, "slope": 0.24, "jag": 0.38, "raggedness": 0.52 } },
-                "crown": { "rise": [0.0, -0.00062], "fullness": 2.0, "share": 1.0, "rolls": 1 }
-            },
-            "joint": { "recess": -0.00145, "feather": 1.2 },
-            "fin": { "roughness": 0.83 },
-            "fin_share": 0.68,
-            "lumber": { "wood": { "ring": 0.0058, "latewood": 0.24 }, "grain": { "fibers": { "bundle": 0.0014, "length": 0.063, "persistence": 0.45, "fray": 0.00025 } } },
-            "tooling": {
-                "feed": { "length": 0.23, "width": 0.004, "depth": 0.00012 },
-                "scratches": { "length": 0.115, "length_spread": 1.1, "width": 0.0055, "width_spread": 0.85, "depth": -0.00045, "depth_spread": 0.8, "curvature_spread": 0.65, "orientation_spread": 0.035, "density": 0.32, "density_spread": 1.2, "taper": 0.9, "displaced": 0.26, "seed": 23 },
-                "erosion": 0.00062
-            },
-            "folds": {
-                "length": 0.14,
-                "length_spread": 1.2,
-                "width": 0.032,
-                "width_spread": 1.1,
-                "depth": -0.0023,
-                "depth_spread": 0.85,
-                "curvature_spread": 4.0,
-                "orientation": 0.96,
-                "orientation_spread": 0.7,
-                "density": 0.34,
-                "density_spread": 2.7,
-                "taper": 0.88,
-                "displaced": 0.7,
-                "asymmetry": 0.64,
-                "effaced": 0.55,
-                "seed": 24
-            },
-            "transfer": 0.78,
-            "thirst": -0.125,
-            "batch": 0.03,
-            "leakage": 0.003,
-            "leak": -0.17
-        },
-        "splintered_oak": { "base": "sawn_boards", "lumber": "knotty_oak", "tooling": "scraped", "retained_fiber_share": 0.05 }
-    },
-    "material_dressing": {
-        "air_entrained": { "air": { "base": "air", "volume": 0.004, "seed": 8 }, "pitch": 0.025, "persistence": 0.6, "patch": 0.12 },
-        "washed_sand": { "base": "air_entrained", "aggregate": "sand", "exposure": { "recess": 0.0009, "fillet": 0.0001, "hold": 0.2, "hold_spread": 0.08 }, "air": { "volume": 0.008 }, "pitch": 0.012, "share": 0.18, "patch": 0.18, "fray": 0.5, "tearing": 0.6, "roughness": 0.85, "seed": 25, "scour": 0.3 },
-        "stripped": { "base": "air_entrained", "aggregate": "concrete", "exposure": { "recess": 0.0008, "fillet": 0.0002 }, "air": { "volume": 0.007 }, "depth": 0.003, "relief": 0.003, "share": 0.05, "fray": 0.55, "roughness": 0.8, "tearing": 0.8, "draw": 0.55, "seed": 25 },
-        "spalled": {
-            "base": "stripped",
-            "aggregate": {
-                "packing": { "shape": "crushed", "volume": 0.32, "patch": 0.13, "segregation": 0.45 },
-                "parts": [
-                    { "name": "limestone", "kind": "limestone", "share": 0.52 },
-                    { "name": "quartz", "share": 0.22 },
-                    { "name": "sandstone", "share": 0.17 },
-                    { "name": "granite", "share": 0.09 }
+    "material_packing": {
+        "air_on_steel": {
+            "source": "studies/evidence/masonry/cement.md, Voids: size and count: 2.1 mm across with a deviation of 0.7, 4.7 at most, 0.31% of the face after 7 s of vibration, which leaves 0.70 of what was trapped. Their gathering is an estimate",
+            "grading": {
+                "sieves": [
+                    { "opening": 0.0047, "passing": 1.0 },
+                    { "opening": 0.0032, "passing": 0.7 },
+                    { "opening": 0.0022, "passing": 0.3 },
+                    { "opening": 0.0015, "passing": 0.08 },
+                    { "opening": 0.001, "passing": 0.0 }
                 ]
             },
-            "exposure": { "recess": 0.00016, "fillet": 0.00012, "hold": 0.06, "hold_spread": 0.045 },
-            "air": { "volume": 0.006, "patch": 0.14 },
-            "depth": 0.00145,
-            "relief": 0.001,
-            "pitch": 0.022,
-            "persistence": 0.43,
-            "bruise": 0.065,
-            "share": 0.255,
-            "patch": 0.165,
-            "fray": 0.59,
-            "roughness": 0.81,
-            "tearing": 0.52,
-            "direction": 0.93,
-            "draw": 0.055
+            "shape": "bubble",
+            "volume": 0.0044,
+            "patch": 0.25,
+            "segregation": 0.8,
+            "seed": 8
         },
-        "polished": { "base": "air_entrained", "air": { "volume": 0.0012 }, "share": 1.0, "polish": 0.35 },
-        "ground": { "base": "air_entrained", "aggregate": "sand", "air": { "volume": 0.006 }, "depth": 0.0015, "relief": 4e-5, "pitch": 0.004, "share": 1.0, "roughness": 0.6, "polish": 0.1, "seed": 14 },
-        "worn": { "base": "air_entrained", "aggregate": "concrete", "exposure": { "recess": 0.0003, "fillet": 0.0002, "hold": 0.02, "hold_spread": 0.06 }, "air": { "volume": 0.008 }, "depth": 0.004, "relief": 0.00012, "pitch": 0.01, "persistence": 0.65, "share": 1.0, "roughness": 0.72, "seed": 18 },
-        "washed": {
-            "base": "washed_gravel",
-            "aggregate": {
-                "packing": {
-                    "grading": {
-                        "sieves": [
-                            { "opening": 0.026, "passing": 1.0 },
-                            { "opening": 0.018, "passing": 0.5 },
-                            { "opening": 0.011, "passing": 0.1 },
-                            { "opening": 0.005, "passing": 0.03 }
-                        ],
-                        "finest": 0.002
-                    },
-                    "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 },
-                    "volume": 0.52,
-                    "patch": 0.22,
-                    "segregation": 0.8
-                },
-                "parts": { "limestone": { "share": 0.5 }, "granite": { "kind": { "body": { "color": [0.38, 0.385, 0.32] } }, "share": 0.28 }, "breccia": { "share": 0.2 } }
+        "air_on_timber": {
+            "base": "air_on_steel",
+            "source": "studies/evidence/masonry/cement.md, Voids: size and count: 4.9 mm across with a deviation of 3.1, 12.9 at most, 0.35% of the face after 7 s of vibration",
+            "grading": {
+                "sieves": [
+                    { "opening": 0.0129, "passing": 1.0 },
+                    { "opening": 0.008, "passing": 0.6 },
+                    { "opening": 0.005, "passing": 0.25 },
+                    { "opening": 0.0025, "passing": 0.06 },
+                    { "opening": 0.0012, "passing": 0.0 }
+                ]
             },
-            "exposure": { "recess": 0.008, "hold": 0.28 },
-            "scour": 0.15,
-            "direction": 1.5707963,
-            "draw": 0.25
+            "volume": 0.005,
+            "seed": 9
+        },
+        "air_on_film": {
+            "base": "air_on_steel",
+            "source": "studies/evidence/masonry/cement.md, Voids: size and count: oiled wood holds voids of 4.2 mm, 11.2 at most, over 1.1% of the face, and plastic 0.14%. A film over wood is taken between the two",
+            "grading": {
+                "sieves": [
+                    { "opening": 0.0112, "passing": 1.0 },
+                    { "opening": 0.0065, "passing": 0.7 },
+                    { "opening": 0.0042, "passing": 0.35 },
+                    { "opening": 0.002, "passing": 0.08 },
+                    { "opening": 0.001, "passing": 0.0 }
+                ]
+            },
+            "volume": 0.0055,
+            "seed": 10
+        }
+    },
+    "material_matrix": {
+        "cast_paste": {
+            "base": "cement_paste",
+            "source": "docs/metal/Surfaces.md, Diffuse albedo: construction concrete of ECOSTRESS. studies/evidence/masonry/cement.md, Skin at the form: paste of 0.1 mm over sand. The relief of a torn face and the tone between its crumbs are estimates",
+            "skin": "cast",
+            "mottle": 0.035,
+            "patch": 0.5,
+            "speckle": 0.06,
+            "pitch": 0.03,
+            "relief": 0.0006,
+            "hurst": 0.7,
+            "seed": 11
+        },
+        "white_paste": { "base": "cast_paste", "source": "White cement over pale sand. Colors are estimates", "body": { "color": [0.68, 0.66, 0.61] } }
+    },
+    "material_cement": {
+        "cured": {
+            "source": "Four fifths of the cement set at half its weight of water, as after a week under wet cover. Dry places and their size are estimates",
+            "water": 0.5,
+            "hydration": 0.8,
+            "dryness": 0.05,
+            "drying": { "share": 0.4, "size": 0.7, "hurst": 0.5, "border": 0.12, "stretch": 1.4, "direction": 1.5708, "seed": 51 }
+        },
+        "lean": {
+            "base": "cured",
+            "source": "Water worked in to ease the placing, rising as pale weak fines. Estimates within the ratios of the void series in studies/evidence/masonry/cement.md, Voids: share of the face",
+            "water": 0.62,
+            "hydration": 0.68,
+            "dryness": 0.1,
+            "laitance": 0.22,
+            "rising": { "share": 0.3, "size": 0.4, "hurst": 0.45, "border": 0.06, "seed": 52 }
+        },
+        "rich": { "base": "cured", "source": "The lowest ratio of the void series in studies/evidence/masonry/cement.md, Voids: share of the face. How much set is an estimate", "water": 0.4, "hydration": 0.75, "dryness": 0.03 }
+    },
+    "material_aggregate": {
+        "against_form": { "base": "concrete", "source": "studies/evidence/masonry/cement.md, Skin at the form: 5 mm of mortar behind the paste and the mix of the body from 30 mm on. An exponential rise over 10 mm reaches 0.95 of it there", "packing": { "rolled": { "content": 0.05, "reach": 0.01 } } },
+        "washed_stone": {
+            "source": "Broken limestone and granite of 16 to 32 mm for a coarse wash. Shares are estimates",
+            "packing": {
+                "grading": {
+                    "sieves": [
+                        { "opening": 0.032, "passing": 1.0 },
+                        { "opening": 0.022, "passing": 0.55 },
+                        { "opening": 0.016, "passing": 0.12 },
+                        { "opening": 0.006, "passing": 0.04 },
+                        { "opening": 0.002, "passing": 0.0 }
+                    ]
+                },
+                "shape": { "base": "crushed", "facets": 0.36, "breakage": 0.88 },
+                "volume": 0.56,
+                "film": 0.0005,
+                "patch": 0.3,
+                "segregation": 0.35,
+                "seed": 20
+            },
+            "parts": [
+                { "name": "limestone", "kind": "limestone", "share": 0.5 },
+                { "name": "granite", "kind": "granite", "share": 0.28 },
+                { "name": "breccia", "kind": "breccia", "share": 0.22 }
+            ]
+        },
+        "pea_gravel": {
+            "source": "River gravel of 4 to 8 mm for a fine wash. Shares are estimates",
+            "packing": {
+                "grading": {
+                    "sieves": [
+                        { "opening": 0.0095, "passing": 1.0 },
+                        { "opening": 0.0067, "passing": 0.6 },
+                        { "opening": 0.0048, "passing": 0.12 },
+                        { "opening": 0.002, "passing": 0.05 },
+                        { "opening": 0.0012, "passing": 0.0 }
+                    ]
+                },
+                "shape": "river",
+                "volume": 0.58,
+                "film": 0.0003,
+                "patch": 0.2,
+                "segregation": 0.2,
+                "seed": 21
+            },
+            "parts": [
+                { "name": "limestone", "kind": "limestone", "share": 0.5 },
+                { "name": "quartz", "kind": "quartz", "share": 0.22 },
+                { "name": "sandstone", "kind": "sandstone", "share": 0.18 },
+                { "name": "basalt", "kind": "basalt", "share": 0.1 }
+            ]
+        }
+    },
+    "material_sawn_joints": { "slab": { "source": "Cuts a quarter through a slab of 150 mm, 30 times its depth apart. Every number is an estimate", "spacing": [4.5, 4.5], "width": 0.004, "depth": 0.038, "raveling": 0.0005, "seed": 61 } },
+    "material_concrete": {
+        "poured": {
+            "source": "Gray concrete of 19 mm stone against a smooth face with no joint in it. Time of vibration, stones a tear runs around and their film are estimates",
+            "matrix": "cast_paste",
+            "cement": "cured",
+            "aggregate": "against_form",
+            "vibration": 15.0,
+            "air": "air_on_steel",
+            "voids_spread": 0.6,
+            "residue": 0.85,
+            "exposure": { "hold": 0.3, "hold_spread": 0.08, "debonding": 0.55 },
+            "seed": 1
+        },
+        "steel_formed": { "base": "poured", "source": "A wall in lifts against framed steel panels. Every tie hole filled", "lifts": "cast_in_place", "form": "steel", "ties": "plugged", "seed": 2 },
+        "smooth_cast": {
+            "base": "steel_formed",
+            "source": "A mix that flows and needs no vibration, in one pour against oiled steel. studies/evidence/masonry/cement.md, Voids: size and count: a mix with a flow of 525 mm keeps 108 voids of 2 to 5 mm in a square meter and none larger",
+            "cement": "rich",
+            "vibration": 0.0,
+            "air": { "volume": 0.0008, "seed": 18 },
+            "lifts": { "height": 0.0 },
+            "form": { "opened": 0.04, "gloss": 0.5, "pools": { "share": 0.05 } },
+            "ties": { "radius": 0.0 },
+            "seed": 3
+        },
+        "blowholed": { "base": "steel_formed", "source": "The same wall placed without vibration. studies/evidence/masonry/cement.md, Voids: share of the face: 4.6 to 5.5% on a wall judged to have large voids", "vibration": 0.0, "air": { "base": "air_on_film", "volume": 0.05 }, "voids_spread": 0.4, "seed": 4 },
+        "plywood_formed": {
+            "base": "poured",
+            "source": "Film-faced panels of 900 by 1800 mm with cones 450 by 600 mm apart. Water ratio and void share are estimates",
+            "cement": { "base": "cured", "water": 0.45, "dryness": 0.07, "drying": { "size": 0.9, "stretch": 1.8 } },
+            "air": "air_on_film",
+            "lifts": "cast_in_place",
+            "form": "plywood",
+            "ties": { "base": "sleeved", "fixings": { "margin": [0.225, 0.3] } },
+            "seed": 5
+        },
+        "bare_plywood_formed": { "base": "plywood_formed", "source": "Birch panels without a film, whose grain and thirst the wall takes", "form": "bare_plywood", "seed": 6 },
+        "climbing_formed": { "base": "plywood_formed", "source": "A core wall climbed 3 m a pour with long waits between lifts. Estimates", "cement": "lean", "lifts": "cold_jointed", "form": "climbing", "ties": { "base": "sleeved", "fixings": { "spacing": [1.25, 1.25], "margin": [0.625, 0.4] } }, "seed": 7 },
+        "board_marked": {
+            "base": "poured",
+            "source": "A wall against new sawn softwood. studies/evidence/masonry/cement.md, Skin at the form and Voids: size and count. The share torn off with the boards is an estimate",
+            "air": "air_on_timber",
+            "voids_spread": 1.0,
+            "lifts": "cast_in_place",
+            "form": "sawn_boards",
+            "ties": "plugged",
+            "skin": { "share": 0.02, "size": [0.09, 0.015], "raggedness": 0.62, "seed": 71 },
+            "depth": 0.0014,
+            "seed": 8
+        },
+        "planed_board_marked": { "base": "board_marked", "source": "Planed boards on their fifth pour, tight at the joints", "form": "planed_boards", "skin": { "share": 0.006 }, "seed": 9 },
+        "torn_board_marked": {
+            "base": "board_marked",
+            "source": "Boards on their last pour, pulled off after half a day, each taking its own share of the skin. Shares and depth are estimates",
+            "cement": "lean",
+            "form": "worn_boards",
+            "ties": { "radius": 0.0 },
+            "skin": { "share": 0.08, "size": [0.15, 0.025], "raggedness": 0.66 },
+            "depth": 0.0032,
+            "seed": 10
+        },
+        "splintered_oak": { "base": "board_marked", "source": "Rough oak whose tannin and splinters stay in the wall. Estimates", "form": "splintered_oak", "ties": "sleeved", "seed": 11 },
+        "fabric_formed": {
+            "base": "poured",
+            "source": "Concrete hung in woven polypropylene, whose weave drains the skin and lets the air out. Void share is an estimate",
+            "air": { "volume": 0.0006 },
+            "form": "fabric",
+            "ties": { "base": "plugged", "fixings": { "margin": [0.0, 0.0] }, "plugged": 0.0, "depth": 0.02 },
+            "seed": 12
+        },
+        "ribbed": { "base": "poured", "source": "Ribs of 25 mm at 51 mm from a liner of rubber, ready for a hammer", "form": "ribbed", "air": { "volume": 0.003 }, "seed": 13 },
+        "white_panels": {
+            "base": "smooth_cast",
+            "source": "Precast panels of white cement from three batches. Tints are estimates",
+            "matrix": "white_paste",
+            "batches": [
+                { "name": "first", "tint": [1.0, 1.0, 1.0], "share": 0.5 },
+                { "name": "second", "tint": [0.95, 0.94, 0.92], "share": 0.3 },
+                { "name": "third", "tint": [0.9, 0.9, 0.9], "share": 0.2 }
+            ],
+            "form": { "panels": { "size": [2.99, 1.49], "joint": [0.01, 0.01], "seed": 44 }, "joint": { "recess": 0.012, "fullness": 2.0, "feather": 4.0 }, "opened": 1.0, "leak": 0.05 },
+            "seed": 14
+        },
+        "red_pigmented": {
+            "base": "plywood_formed",
+            "source": "Iron oxide at 5% of the cement. Its color is an estimate, and the lifts keep the batches apart",
+            "matrix": { "base": "cast_paste", "body": { "color": [0.34, 0.11, 0.062] } },
+            "batches": [
+                { "name": "first", "tint": [1.0, 1.0, 1.0], "share": 0.6 },
+                { "name": "second", "tint": [0.92, 0.86, 0.84], "share": 0.4 }
+            ],
+            "seed": 15
+        },
+        "washed": {
+            "base": "poured",
+            "source": "studies/evidence/masonry/cement.md, Faces cut after casting: stone of 16 to 32 mm washed 5 to 8 mm. The stones that fell out and the film left on them are estimates",
+            "aggregate": "washed_stone",
+            "exposure": { "recess": 0.0065, "fillet": 0.0012, "gap": 0.0002, "hold": 0.28, "hold_spread": 0.08, "loosening": 0.08 },
+            "washing": { "share": 1.0, "size": 0.4 },
+            "residue": 0.12,
+            "air": { "volume": 0.002 },
+            "seed": 16
         },
         "washed_gravel": {
-            "aggregate": {
-                "packing": { "grading": { "sieves": [{ "opening": 0.0159, "passing": 1.0 }, { "opening": 0.0095, "passing": 0.5 }, { "opening": 0.0048, "passing": 0.08 }, { "opening": 0.002 }], "finest": 0.0012 }, "shape": "weathered", "volume": 0.56, "film": 0.0003, "patch": 0.2, "segregation": 0.2, "seed": 20 },
-                "parts": [
-                    { "name": "limestone", "kind": "limestone", "share": 0.64 },
-                    { "name": "breccia", "kind": "breccia", "share": 0.22 },
-                    { "name": "granite", "kind": "granite", "share": 0.12 },
-                    { "name": "basalt", "kind": "basalt", "share": 0.02 }
-                ]
-            },
-            "exposure": { "recess": 0.0028, "fillet": 0.0009, "gap": 0.0002, "hold": 0.3, "hold_spread": 0.08, "loosening": 0.1 },
-            "share": 1.0,
-            "roughness": 0.62,
-            "seed": 21,
-            "pitch": 0.025,
-            "persistence": 0.6,
-            "patch": 0.12
+            "base": "washed",
+            "source": "studies/evidence/masonry/cement.md, Faces cut after casting: stone of 4 to 8 mm washed 2 mm. A tenth of the face missed the retarder, an estimate",
+            "aggregate": "pea_gravel",
+            "exposure": { "recess": 0.002, "fillet": 0.0005, "gap": 0.0001 },
+            "washing": { "share": 0.9, "size": 0.35, "hurst": 0.5, "border": 0.01, "seed": 81 },
+            "residue": 0.2,
+            "seed": 17
         },
-        "bush_hammered": { "aggregate": "concrete", "exposure": { "recess": 0.0004, "fillet": 0.0002, "hold": 0.12, "hold_spread": 0.1 }, "depth": 0.004, "relief": 0.0011, "pitch": 0.012, "persistence": 0.6, "bruise": 0.22, "share": 1.0, "roughness": 0.82, "seed": 24, "patch": 0.12 }
-    },
-    "material_trowel": {
-        "burnished": {
-            "passes": {
-                "marks": { "length": 0.16, "length_spread": 1.5, "width": 0.0015, "width_spread": 1.5, "depth": -2e-5, "depth_spread": 1.5, "orientation_spread": 0.04, "density": 0.2, "density_spread": 1.5, "taper": 0.9, "displaced": 0.4, "seed": 12 },
-                "pass": [0.42, 0.21],
-                "overlap": 0.35,
-                "missed": 0.12,
-                "swing": 3.1416,
-                "bow": 2.2,
-                "feather": 0.05,
-                "bead": 2e-5,
-                "load": 0.7,
-                "spending": 0.6,
-                "seed": 13
-            },
-            "burnish": -0.16,
-            "gloss": 0.35
-        },
-        "sponge_floated": { "passes": "sponge_float", "burnish": -0.03, "gloss": 0.05 }
-    },
-    "material_constituent": { "red_cement": { "color": [0.49, 0.094, 0.041], "roughness": 0.86, "ior": 1.52 } },
-    "material_joint": { "fin": { "recess": -0.0006, "fullness": 2.0, "feather": 1.0 } },
-    "material_packing": { "air": { "grading": "trapped_air", "shape": "bubble", "patch": 0.25, "segregation": 0.8 } },
-    "material_ties": {
-        "plugged": { "plug": { "color": [0.42, 0.41, 0.39], "roughness": 0.8, "ior": 1.52, "relief": -0.004 }, "spacing": [0.6, 0.6], "origin": [0.3, 0.3], "radius": 0.014, "taper": 0.85, "depth": 0.02, "halo": 0.01, "tone": -0.12, "tolerance": 0.001, "plugged": 0.95, "seed": 7 },
-        "sleeved": { "breaks": { "share": 0.2, "size": 0.006, "slope": 0.3, "jag": 0.2, "raggedness": 0.6, "halvings": 1 }, "spacing": [0.45, 0.6], "radius": 0.0125, "taper": 0.8, "depth": 0.012, "halo": 0.012, "tone": -0.2, "tolerance": 0.001, "sleeve": 0.65, "sleeve_depth": 0.02, "plug": "red_cement", "seed": 7 }
-    },
-    "material_concrete": {
-        "steel_formed": { "base": "smooth_cast", "paste": { "shaded": 0.45, "cloud": 0.35, "stretch": 1.3, "contrast": 0.5, "flour": 0.065, "grain": 0.0008, "relief": 0.00004, "laitance": 0.08 }, "dressing": "washed_sand" },
-        "smooth_cast": { "paste": { "base": "gray_cement", "cement": { "color": [0.2517, 0.2317, 0.2114] }, "shade": [0.1484, 0.139, 0.1281] }, "lifts": "cast_in_place", "form": "steel", "dressing": "air_entrained" },
-        "plywood_formed": {
-            "paste": { "cement": "red_cement", "shade": [0.35, 0.058, 0.025], "shaded": 0.3, "cloud": 0.9, "stretch": 1.6, "contrast": 0.3, "flour": 0.04, "grain": 0.0006, "relief": 2e-5, "laitance": 0.08, "seed": 5 },
-            "lifts": { "height": 0.9, "variation": 0.3, "slump": 0.06, "reach": 0.8, "tone": 0.02, "bleed": -0.06, "depth": 0.05, "seed": 6 },
-            "form": "plywood",
-            "ties": { "base": "sleeved", "origin": [0.225, 0.3] },
-            "dressing": { "base": "air_entrained", "air": { "volume": 0.002 } }
-        },
-        "board_marked": {
-            "paste": { "cement": { "color": [0.556, 0.456, 0.377], "roughness": 0.86, "ior": 1.52 }, "shade": [0.485, 0.398, 0.325], "shaded": 0.32, "cloud": 0.4, "stretch": 0.55, "contrast": 0.3, "flour": 0.11, "grain": 0.0009, "relief": 0.00013, "laitance": 0.12, "seed": 9 },
-            "lifts": { "height": 0.5, "variation": 0.4, "slump": 0.03, "reach": 0.8, "tone": 0.04, "bleed": -0.08, "depth": 0.04, "seed": 10 },
-            "form": "sawn_boards",
-            "dressing": "stripped"
-        },
-        "spalled": {
-            "base": "board_marked",
-            "paste": { "cement": { "roughness": 0.82 }, "shaded": 0.16, "cloud": 0.16, "stretch": 0.84, "contrast": 0.24, "flour": 0.105, "grain": 0.0014, "relief": 0.00012, "laitance": 0.045 },
-            "lifts": { "height": 0.73, "slump": 0.065, "reach": 0.56, "tone": 0.012, "bleed": -0.03 },
-            "form": "rough_boards",
-            "dressing": "spalled"
-        },
-        "splintered_oak": { "base": "board_marked", "form": "splintered_oak", "ties": "sleeved" },
+        "washed_sand": { "base": "poured", "source": "studies/evidence/masonry/cement.md, Faces cut after casting: sand of 0 to 3 mm washed 0.2 mm, past a skin of 0.1 mm", "exposure": { "recess": 0.0003 }, "seed": 18 },
         "trowelled": {
-            "paste": { "cement": { "color": [0.3318, 0.2692, 0.2131], "roughness": 0.86, "ior": 1.52 }, "shade": [0.2754, 0.2235, 0.1769], "shaded": 0.4, "cloud": 0.8, "stretch": 1.0, "contrast": 0.2, "flour": 0.1, "grain": 0.001, "relief": 2e-5, "laitance": 0.05, "seed": 11 },
-            "trowel": { "base": "burnished", "burnish": -0.03, "gloss": 0.05 },
-            "dressing": "polished"
+            "base": "poured",
+            "source": "A slab closed by the blade, sawn the next day and cracked as it dried. studies/evidence/masonry/cement.md, Skin at the form: a dense layer of 0.1 to 0.2 mm. Fines that rose are an estimate",
+            "matrix": { "base": "cast_paste", "skin": "trowelled", "mottle": 0.07, "patch": 0.9 },
+            "cement": { "base": "lean", "water": 0.55, "laitance": 0.12 },
+            "air": { "volume": 0.0002 },
+            "aggregate": { "base": "against_form", "packing": { "film": 0.003 } },
+            "cracks": { "base": "hairlines", "network": { "spacing": 0.9, "length": 0.9, "aperture": 0.0003, "share": 0.35 } },
+            "joints": "slab",
+            "seed": 19
+        }
+    },
+    "chains": {
+        "sandblasted_concrete_wall": {
+            "source": "studies/evidence/masonry/cement.md, Blasted, hammered and ribbed faces",
+            "width": 1.5,
+            "stages": [
+                { "stage": "material_concrete", "base": "steel_formed" },
+                { "stage": "material_abrasion", "base": "sandblasted" }
+            ]
         },
-        "sponge_floated": { "base": "trowelled", "trowel": "sponge_floated", "dressing": "air_entrained" },
-        "ground": { "paste": { "cement": { "color": [0.1845, 0.0386, 0.0005], "roughness": 0.86, "ior": 1.52 }, "shade": [0.1533, 0.0332, 0.0005], "shaded": 0.35, "cloud": 0.5, "stretch": 1.0, "contrast": 0.1, "flour": 0.04, "grain": 0.0006, "relief": 2e-5, "seed": 13 }, "dressing": "ground" },
-        "worn": { "paste": { "cement": { "color": [0.176, 0.138, 0.102], "roughness": 0.86, "ior": 1.52 }, "shade": [0.14, 0.107, 0.077], "shaded": 0.35, "cloud": 0.4, "stretch": 1.0, "contrast": 0.1, "flour": 0.04, "grain": 0.0006, "relief": 2e-5, "seed": 15 }, "dressing": "worn" },
-        "washed": { "base": "washed_gravel", "paste": { "flour": 0.3, "grain": 0.0014, "relief": 0.0004 }, "dressing": "washed" },
-        "washed_gravel": { "paste": { "cement": { "color": [0.27, 0.235, 0.168], "roughness": 0.86, "ior": 1.52 }, "shade": [0.2, 0.17, 0.12], "shaded": 0.4, "cloud": 0.3, "stretch": 1.0, "contrast": 0.1, "flour": 0.22, "grain": 0.0009, "relief": 0.00022, "seed": 19 }, "dressing": "washed_gravel" },
-        "bush_hammered": { "paste": { "cement": { "color": [0.33, 0.31, 0.27], "roughness": 0.86, "ior": 1.52 }, "shade": [0.26, 0.24, 0.205], "shaded": 0.35, "cloud": 0.4, "stretch": 1.0, "contrast": 0.1, "flour": 0.12, "grain": 0.0008, "relief": 0.0001, "seed": 22 }, "dressing": "bush_hammered" }
+        "acid_etched_concrete_panels": {
+            "source": "White panels etched to bare their sand",
+            "width": 3.0,
+            "stages": [
+                { "stage": "material_concrete", "base": "white_panels" },
+                { "stage": "material_abrasion", "base": "acid_etched" }
+            ]
+        },
+        "polished_concrete_floor": {
+            "source": "studies/evidence/masonry/cement.md, Faces cut after casting: class B of the Concrete Polishing Council, 1.6 mm cut to show the fine aggregate",
+            "width": 2.0,
+            "synonyms": ["ground concrete", "burnished concrete floor"],
+            "stages": [
+                { "stage": "material_concrete", "base": "trowelled" },
+                { "stage": "material_abrasion", "passes": [{ "base": "first_grind", "removal": 0.0016 }, "second_grind", "honed", "fine_honed", "polished"], "load": 1.0 }
+            ]
+        },
+        "trowelled_concrete_floor": {
+            "source": "A slab with the arcs of the last pass of a hand trowel. Estimates",
+            "width": 2.0,
+            "stages": [
+                { "stage": "material_concrete", "base": "trowelled" },
+                { "stage": "material_application", "base": "trowel" }
+            ]
+        },
+        "worn_concrete_floor": {
+            "source": "The same slab under 25 years of feet",
+            "width": 2.0,
+            "stages": [
+                { "stage": "material_concrete", "base": "trowelled" },
+                { "stage": "material_abrasion", "base": "trodden" }
+            ]
+        }
     }
 }

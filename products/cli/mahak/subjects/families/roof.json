@@ -1,35 +1,33 @@
 [
     {
         "name": "polyhaven-clay-roof-tiles-02",
-        "title": "Clay Roof Tiles 02_Poly Haven",
+        "reference": "Clay Roof Tiles 02_Poly Haven",
         "width": 4.5,
         "formed": [
-            { "stage": "material_units", "base": "barrel_tiles", "size": [0.163, 0.36] },
-            { "stage": "material_matrix", "base": "clay_terracotta", "body": { "color": [0.33, 0.1, 0.036] } },
-            { "stage": "material_firing", "base": "clamp", "kiln": { "spread": 0.4 } },
+            { "stage": "material_fired_clay", "base": "barrel_tile", "clays": { "red": { "color": [0.24, 0.075, 0.034] } }, "kiln": { "lots": { "red": { "spread": 40.0 } } } },
             { "stage": "material_growth", "base": "soot" }
         ]
     },
     {
         "name": "polyhaven-grey-roof-tiles",
-        "title": "Grey Roof Tiles_Poly Haven",
-        "width": 3.4,
+        "reference": "Grey Roof Tiles_Poly Haven",
+        "width": 3.0,
         "formed": [
-            { "stage": "material_units", "base": "pantiles", "size": [0.21, 0.34] },
-            { "stage": "material_concrete", "base": "worn", "paste": { "cement": { "color": [0.125, 0.115, 0.09] } } },
+            { "stage": "material_units", "base": "pantiles", "size": [0.185, 0.3] },
+            { "stage": "material_concrete", "base": "washed_sand", "matrix": { "body": { "color": [0.125, 0.115, 0.09] } } },
             { "stage": "material_growth", "base": "lichen" },
             { "stage": "material_growth", "base": "moss" }
         ]
     },
     {
         "name": "polyhaven-reed-roof-04",
-        "title": "Reed Roof 04_Poly Haven",
-        "width": 3,
+        "reference": "Reed Roof 04_Poly Haven",
+        "width": 2.5,
         "formed": [
             {
                 "stage": "material_units",
                 "base": "barrel_tiles",
-                "size": [0.006, 0.22],
+                "size": [0.005, 0.183],
                 "joint": [0.0004, 0],
                 "depth": 0.006,
                 "cell": "third",
@@ -39,8 +37,8 @@
                 "crown": { "rise": [0.0026, 0], "fullness": 2, "share": 1, "rolls": 1 },
                 "lap": [0, 0.045]
             },
-            { "stage": "material_matrix", "base": "clay_buff", "body": { "color": [0.37, 0.27, 0.155], "roughness": 0.85 }, "porosity": 0.3, "relief": 4e-5, "mottle": 0.12, "sand": { "share": 0 }, "grit": { "share": 0 } },
-            { "stage": "material_unit_variety", "base": "slight", "density": [0.3, 0.32, 0.36], "roughness": 0.05, "rise": 0.001 }
+            { "stage": "material_mix", "base": "clay_buff", "matrix": { "body": { "color": [0.37, 0.27, 0.155], "roughness": 0.85 }, "porosity": 0.3, "relief": 4e-5, "mottle": 0.12 }, "aggregate": { "packing": { "volume": 0.0 } } },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.3, 0.32, 0.36], "roughness": 0.05 } } }
         ]
     }
 ]

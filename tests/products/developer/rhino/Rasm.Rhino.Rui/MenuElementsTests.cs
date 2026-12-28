@@ -1,7 +1,7 @@
 using System.Xml.Linq;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Toolbars;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Testing;
 using Xunit;
 
@@ -59,7 +59,7 @@ public sealed class MenuElementsTests {
 
     [Fact]
     public void TheLastCommandOfAChainedMacroMustAlsoBeRegistered() {
-        CommandDefinition missing = new("Publish", new CommandInput.Document(static _ => unitIO));
+        CommandDefinition missing = new("Publish", static _ => unitIO);
         CommandItem<Macro>.Run chain = new("Output", new Macro("Save", []) { Then = Some(Macro.Of(missing)) });
         RuiFile file = new() { Menus = [new("Files", [[chain]])] };
 
@@ -69,7 +69,7 @@ public sealed class MenuElementsTests {
     [Fact]
     public void AnOldMacroCannotAssignAnOptionRemovedFromTheRegisteredCommand() {
         Property<Placement, bool> centered = Property.Of(static (Placement state) => state.Centered);
-        CommandDefinition registered = new("Place", new CommandInput.Document(static _ => unitIO));
+        CommandDefinition registered = new("Place", static _ => unitIO);
         CommandDefinition previous = registered with {
             Input = registered.Input with { Properties = CommandProperties.Of(Some(new Placement(DayOfWeek.Friday, Centered: false)), centered) },
         };

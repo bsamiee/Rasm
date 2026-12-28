@@ -2,7 +2,6 @@ module ReconstructionLayout {
     use SchedulingLayout
     use ShadingLayout
     umbrella "."
-    exclude header "denoised_scaling.hpp"
     exclude header "frames.h"
     export *
 }

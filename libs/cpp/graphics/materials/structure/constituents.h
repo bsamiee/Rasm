@@ -13,6 +13,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant float opaque_extinction = 0x1p16F;
+constexpr constant float clearest_extinction = 1.0e-3F;
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -23,7 +24,8 @@ typedef struct material_constituent {
     float transmission_depth PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Length of that way, 0 where nobody measured one") USUAL(0.001F, 0.05F);
     packed_float3 free_path PARAMETER(parameter_unit_meter, 0.0F, 1000.0F, "Mean distance light goes before it is absorbed or turned aside, per channel, 0 where nobody measured one")
         USUAL(0.0F, 0.005F);
-    packed_float3 absorption PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light the body absorbs, per channel, 0 throughout where it follows from the other measurements") USUAL(0.0F, 200.0F);
+    packed_float3 absorption PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light the body absorbs, per channel, 0 throughout where it follows from the other measurements")
+        USUAL(0.0F, 200.0F);
     packed_float3 scattering PARAMETER(parameter_unit_per_meter, 0.0F, 1000000.0F, "Light the body turns aside, per channel, 0 throughout where it follows from the other measurements")
         USUAL(0.0F, 5000.0F);
     float asymmetry PARAMETER(parameter_unit_one, -0.99F, 0.99F, "Mean cosine of that turn, 0 for a scattering given as reduced");
@@ -32,13 +34,15 @@ typedef struct material_constituent {
     float metalness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the constituent that conducts");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its own face at the finest polish it takes");
     float hardness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Mohs over 10, 0 keeping the hardness of the surface beneath") USUAL(0.15F, 0.75F);
-    float relief PARAMETER(parameter_unit_meter, -0.1F, 0.1F, "Height it stands above its host, negative where it is lost");
 #ifdef __METAL_VERSION__
     static auto of(const metal_surface_properties surface) -> material_constituent;
 
     auto stated() const -> bool { return ior > 0.0F || metal::any(float3(color) + float3(transmission) + float3(absorption) + float3(scattering) > 0.0F); }
 
+    auto index() const -> float { return ior > 0.0F ? ior : float(metal_surface_properties_dielectric.ior); }
+
     auto solved() const -> material_constituent;
+    auto attenuating(const float3 absorbed, const float3 scattered, const float forward) const -> material_constituent;
     auto extinction() const -> float3;
     auto transmitted(const float distance) const -> float4;
     auto filling(const metal_surface_properties host, const float thickness) const -> metal_surface_properties;
@@ -48,11 +52,27 @@ typedef struct material_constituent {
 #endif
 } material_constituent;
 
-static_assert(sizeof(material_constituent) == 92U && alignof(material_constituent) == 4U);
+static_assert(sizeof(material_constituent) == 88U && alignof(material_constituent) == 4U);
 
 #ifdef __METAL_VERSION__
 
 enum class Mixing : uint { areal, intimate };
+
+struct Constituent_mixture {
+    float3 returned = 0.0F;
+    float3 traveled MEANING("Free path by the light that comes back from it") = 0.0F;
+    float3 path = 0.0F;
+    float3 absorbed = 0.0F;
+    float3 turned = 0.0F;
+    float forward = 0.0F;
+    float3 bulk MEANING("Index, dispersion and metalness") = 0.0F;
+    float variance MEANING("Fourth power of roughness") = 0.0F;
+    float2 firm MEANING("Hardness, and the share that states one") = 0.0F;
+    float share MEANING("Settled at a segregation of 0 the parts lie finer than light travels, at 1 as patches that each send their own light back") = 0.0F;
+
+    auto joined(const material_constituent part, const float amount) const -> Constituent_mixture;
+    auto settled(const float segregation) const -> material_constituent;
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -60,6 +80,7 @@ enum class Mixing : uint { areal, intimate };
 
 [[gnu::always_inline]] inline auto material_constituent::solved() const -> material_constituent {
     constexpr float whitest = 1.0F - 0x1p-10F;
+    constexpr float resolution = 1.0F + 0x1p-20F;
     const float3 returned(color);
     const float3 absorbed(absorption);
     const float3 scattered(scattering);
@@ -73,7 +94,7 @@ enum class Mixing : uint { areal, intimate };
     const float3 lost = transmission_depth > 0.0F ? shading::Scattering_body::through(body, float3(transmission), transmission_depth, asymmetry).extinction
                         : walked                  ? safe_div(float3(1.0F), path, float3(opaque_extinction))
                                                   : float3(seen ? opaque_extinction : 0.0F);
-    const auto remaining = [&](const float3 known) { return metal::max(lost - known, 0.0F); };
+    const auto remaining = [&](const float3 known) { return metal::max(lost - resolution * metal::max(known, clearest_extinction), 0.0F); };
     const float3 taken = absorbing ? absorbed : !turning ? lost * (1.0F - albedo) : seen ? safe_div(scattered * (1.0F - albedo), albedo, float3(opaque_extinction)) : remaining(scattered);
     const float3 turned = turning ? scattered : !absorbing ? lost * albedo : seen ? absorbed * albedo / metal::max(1.0F - albedo, 1.0F - whitest) : remaining(absorbed);
     const float3 whole = taken + turned;
@@ -83,8 +104,16 @@ enum class Mixing : uint { areal, intimate };
         &material_constituent::free_path,
         &material_constituent::absorption,
         &material_constituent::scattering,
-        &material_constituent::ior>(
-        *this, seen ? returned : deep(), 0.0F, walked ? path : safe_div(float3(1.0F), whole), taken, turned, ior > 0.0F ? ior : float(metal_surface_properties_dielectric.ior));
+        &material_constituent::ior>(*this, seen ? returned : deep(), 0.0F, walked ? path : 1.0F / metal::max(whole, clearest_extinction), taken, turned, index());
+}
+
+inline auto material_constituent::attenuating(const float3 absorbed, const float3 scattered, const float forward) const -> material_constituent {
+    return with<&material_constituent::color,
+        &material_constituent::transmission_depth,
+        &material_constituent::free_path,
+        &material_constituent::absorption,
+        &material_constituent::scattering,
+        &material_constituent::asymmetry>(*this, float3(0.0F), 0.0F, float3(0.0F), absorbed, scattered, forward);
 }
 
 inline auto material_constituent::extinction() const -> float3 {
@@ -97,7 +126,7 @@ inline auto material_constituent::transmitted(const float distance) const -> flo
     return metal::exp(-distance * float4(float3(body.absorption), (1.0F - asymmetry) * metal::dot(float3(body.scattering), float3(1.0F / 3.0F))));
 }
 
-inline auto material_constituent::of(const metal_surface_properties surface) -> material_constituent {
+[[gnu::always_inline]] inline auto material_constituent::of(const metal_surface_properties surface) -> material_constituent {
     const bool clear = surface.transmission.a > 0.0F;
     const float3 lost = clear ? safe_div(-metal::log(metal::max(surface.transmission.rgb, FLT_MIN)), float3(surface.transmission_depth)) : float3(0.0F);
     const float3 body = metal::mix(surface.base.rgb * surface.base.a, surface.subsurface.rgb, surface.subsurface.a);
@@ -116,31 +145,50 @@ inline auto material_constituent::of(const metal_surface_properties surface) -> 
 
 // --- [MIXTURES]
 
+[[gnu::always_inline]] inline auto Constituent_mixture::joined(const material_constituent part, const float amount) const -> Constituent_mixture {
+    const material_constituent body = part.solved();
+    const float3 seen = amount * float3(body.color);
+    const float3 scattered = amount * float3(body.scattering);
+    return {
+        .returned = returned + seen,
+        .traveled = traveled + seen * float3(body.free_path),
+        .path = path + amount * float3(body.free_path),
+        .absorbed = absorbed + amount * float3(body.absorption),
+        .turned = turned + scattered,
+        .forward = forward + body.asymmetry * metal::dot(scattered, float3(1.0F)),
+        .bulk = bulk + amount * float3(body.ior, body.dispersion, body.metalness),
+        .variance = variance + amount * roughness_variance(body.roughness),
+        .firm = firm + (body.hardness > 0.0F ? amount : 0.0F) * float2(body.hardness, 1.0F),
+        .share = share + amount
+    };
+}
+
+[[gnu::always_inline]] inline auto Constituent_mixture::settled(const float segregation) const -> material_constituent {
+    const bool even = segregation <= 0.0F;
+    const float scale = safe_div(1.0F, share);
+    const float3 taken = scale * absorbed;
+    const float3 scattered = scale * turned;
+    const float3 whole = taken + scattered;
+    const float asymmetry = safe_div(forward, metal::dot(turned, float3(1.0F)));
+    const float3 mean = scale * bulk;
+    const auto between = [&](const float3 fine, const float3 apart) { return even ? fine : metal::mix(fine, apart, segregation); };
+    return {
+        .color = between(shading::Scattering_body{whole, safe_div(scattered, whole), asymmetry}.color(), scale * returned),
+        .free_path = between(1.0F / metal::max(whole, clearest_extinction), safe_div(traveled, returned, scale * path)),
+        .absorption = even ? taken : float3(0.0F),
+        .scattering = even ? scattered : float3(0.0F),
+        .asymmetry = asymmetry,
+        .ior = mean.x,
+        .dispersion = mean.y,
+        .metalness = mean.z,
+        .roughness = variance_roughness(scale * variance),
+        .hardness = safe_div(firm.x, firm.y)
+    };
+}
+
 template <Mixing Kind = Mixing::areal>
 [[gnu::always_inline]] static inline auto mixed(const material_constituent first, const material_constituent second, const float share) -> material_constituent {
-    const auto blended = [&] {
-        constexpr bool areal = Kind == Mixing::areal;
-        const material_constituent a = first.solved();
-        const material_constituent b = second.solved();
-        const auto between = [&](const auto one, const auto other) { return metal::mix(one, other, share); };
-        const metal::float2x3 colors(float3(a.color), float3(b.color));
-        const metal::float2x3 paths(float3(a.free_path), float3(b.free_path));
-        const float3 returned = between(colors[0], colors[1]);
-        const float2 turned = float2(1.0F - share, share) * float2(metal::dot(float3(a.scattering), float3(1.0F)), metal::dot(float3(b.scattering), float3(1.0F)));
-        return material_constituent{
-            .color = areal ? returned : float3(0.0F),
-            .free_path = areal ? safe_div(between(colors[0] * paths[0], colors[1] * paths[1]), returned, between(paths[0], paths[1])) : float3(0.0F),
-            .absorption = areal ? float3(0.0F) : between(float3(a.absorption), float3(b.absorption)),
-            .scattering = areal ? float3(0.0F) : between(float3(a.scattering), float3(b.scattering)),
-            .asymmetry = safe_div(metal::dot(turned, float2(a.asymmetry, b.asymmetry)), turned.x + turned.y),
-            .ior = between(a.ior, b.ior),
-            .dispersion = between(a.dispersion, b.dispersion),
-            .metalness = between(a.metalness, b.metalness),
-            .roughness = mixed_roughness(a.roughness, b.roughness, share),
-            .hardness = between(a.hardness > 0.0F ? a.hardness : b.hardness, b.hardness > 0.0F ? b.hardness : a.hardness),
-            .relief = between(a.relief, b.relief)
-        };
-    };
+    const auto blended = [&] { return Constituent_mixture{}.joined(first, 1.0F - share).joined(second, share).settled(float(Kind == Mixing::areal)); };
     return share <= 0.0F ? first : share >= 1.0F ? second : blended();
 }
 
@@ -179,7 +227,7 @@ template <typename Below>
 
 // --- [SURFACES]
 
-inline auto material_constituent::filling(const metal_surface_properties host, const float thickness) const -> metal_surface_properties {
+[[gnu::always_inline]] inline auto material_constituent::filling(const metal_surface_properties host, const float thickness) const -> metal_surface_properties {
     const material_constituent body = solved();
     const float3 scattered(body.scattering);
     const float3 lost = float3(body.absorption) + scattered;
@@ -195,6 +243,7 @@ inline auto material_constituent::filling(const metal_surface_properties host, c
         &metal_surface_properties::subsurface_radius,
         &metal_surface_properties::ior,
         &metal_surface_properties::dispersion,
+        &metal_surface_properties::metamerism,
         &metal_surface_properties::thickness>(host,
         float4(float3(body.color), 1.0F),
         float4(float3(body.color), metalness),
@@ -205,14 +254,15 @@ inline auto material_constituent::filling(const metal_surface_properties host, c
         float4(float3(body.free_path), asymmetry),
         body.ior,
         dispersion,
+        float4(0.0F),
         thickness);
 }
 
-inline auto material_constituent::surface(const metal_surface_properties host) const -> metal_surface_properties {
+[[gnu::always_inline]] inline auto material_constituent::surface(const metal_surface_properties host) const -> metal_surface_properties {
     return with<&metal_surface_properties::roughness>(filling(host, host.thickness), roughness);
 }
 
-static inline auto recolored(const metal_surface_properties surface, const float3 color, const float smoothing = 0.0F) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto recolored(const metal_surface_properties surface, const float3 color, const float smoothing = 0.0F) -> metal_surface_properties {
     const float3 kept = metal::saturate(color);
     return with<&metal_surface_properties::base, &metal_surface_properties::subsurface, &metal_surface_properties::roughness>(
         surface, float4(kept, surface.base.a), float4(kept, surface.subsurface.a), metal::saturate(surface.roughness * (1.0F - smoothing)));
@@ -224,12 +274,15 @@ static inline auto tinted(const float3 color, const float3 tint) -> float3 {
     return kubelka_munk_reflectance(kubelka_munk_ratio(held) * metal::powr(tint, (held + 1.0F) / (held - 1.0F)), float3(1.0F));
 }
 
-static inline auto beneath(const metal_surface_properties host, const float3 color) -> metal_surface_properties {
-    return with<&metal_surface_properties::base, &metal_surface_properties::conductor, &metal_surface_properties::transmission, &metal_surface_properties::subsurface>(
-        host, float4(color, 1.0F), float4(host.conductor.rgb, 0.0F), float4(host.transmission.rgb, 0.0F), float4(host.subsurface.rgb, 0.0F));
+[[gnu::always_inline]] static inline auto beneath(const metal_surface_properties host, const float3 color) -> metal_surface_properties {
+    return with<&metal_surface_properties::base,
+        &metal_surface_properties::conductor,
+        &metal_surface_properties::transmission,
+        &metal_surface_properties::subsurface,
+        &metal_surface_properties::metamerism>(host, float4(color, 1.0F), float4(host.conductor.rgb, 0.0F), float4(host.transmission.rgb, 0.0F), float4(host.subsurface.rgb, 0.0F), float4(0.0F));
 }
 
-static inline auto overlaid(const metal_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto overlaid(const metal_surface_properties bed, const float3 passed, const float index, const float roughness, const float depth) -> metal_surface_properties {
     const float4 seen(passed * metal::mix(float3(1.0F), bed.coat.rgb, bed.coat.a), 1.0F);
     return with<&metal_surface_properties::coat,
         &metal_surface_properties::coat_ior,
@@ -239,7 +292,7 @@ static inline auto overlaid(const metal_surface_properties bed, const float3 pas
         &metal_surface_properties::coat_thickness>(bed, seen, index, roughness, float2(0.0F), 1.0F, depth);
 }
 
-static inline auto metallic_beneath(const metal_surface_properties host, const float3 reflectance, const float roughness, const float depth) -> metal_surface_properties {
+[[gnu::always_inline]] static inline auto metallic_beneath(const metal_surface_properties host, const float3 reflectance, const float roughness, const float depth) -> metal_surface_properties {
     const auto conducting = with<&metal_surface_properties::conductor, &metal_surface_properties::edge, &metal_surface_properties::roughness>(
         beneath(host, float3(1.0F)), float4(reflectance, 1.0F), float3(1.0F), roughness);
     return depth > 0.0F ? overlaid(conducting, material_constituent::of(host).transmitted(2.0F * depth * host.thickness).rgb, host.ior, host.roughness, 0.0F) : conducting;

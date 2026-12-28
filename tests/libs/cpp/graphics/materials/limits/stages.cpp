@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/materials/program.h"
+#include "graphics/materials/forming.h"
 #include "subject.hpp"
 
 namespace limits {
@@ -39,13 +39,9 @@ auto texel_lanes() -> std::size_t { return sizeof(material_texel) / sizeof(float
 // --- [TABLES] --------------------------------------------------------------------------
 
 #undef MATERIAL_STAGE
-#undef MATERIAL_JOIN
-#undef MATERIAL_WEAR
-#undef MATERIAL_BREAK
-#define MATERIAL_STAGE(stage) static_assert(sizeof(stage) > 0U)
-#define MATERIAL_JOIN(stage) static_assert(sizeof(stage) > 0U)
-#define MATERIAL_WEAR(stage) static_assert(sizeof(stage) > 0U)
-#define MATERIAL_BREAK(stage) static_assert(sizeof(stage) > 0U)
+#undef MATERIAL_LOSS
+#define MATERIAL_STAGE(stage, ...) static_assert(sizeof(stage) > 0U)
+#define MATERIAL_LOSS(stage, ...) static_assert(sizeof(stage) > 0U)
 
 #include ROWS
 

@@ -26,7 +26,7 @@ public sealed class DocumentSaveTests(Fixtures fixtures) {
         (Guid added, string target) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
             from picture in IO.lift(() => doc.Objects.AddPictureFrame(Plane.WorldXY, texture, asMesh: false,
                 image.Width, image.Height, selfIllumination: false, embedBitmap: false))
-            from written in doc.Write(new DocumentFile(path, ModelFormat.Default with { Textures = textures }) { UpdateDocumentPath = true })
+            from written in doc.Write([new DocumentFile(path, ModelFormat.Default with { Textures = textures }) { UpdateDocumentPath = true }])
             select (picture, doc.Path))));
 
         using File3dm saved = Assert.IsType<File3dm>(File3dm.Read(path));
@@ -43,7 +43,7 @@ public sealed class DocumentSaveTests(Fixtures fixtures) {
         FilePath path = FilePath.From(await fixtures.PathAsync("unwritten.3dm")).ThrowIfFail();
         Fin<Seq<DocumentSave>> result = await RhinoHost.RunSafeAsync(RhinoHost.Headless(doc =>
             IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
-                .Bind(_ => doc.Write(new DocumentFile(path, ModelFormat.Default with { Textures = textures }) { UpdateDocumentPath = true }))));
+                .Bind(_ => doc.Write([new DocumentFile(path, ModelFormat.Default with { Textures = textures }) { UpdateDocumentPath = true }]))));
 
         _ = Expect.FailedReason(result, RhinoReason.Unavailable);
         Assert.False(File.Exists(path));
@@ -57,7 +57,7 @@ public sealed class DocumentSaveTests(Fixtures fixtures) {
         (string? previous, string? current) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from added in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             let previous = doc.Path
-            from saved in doc.Write(new DocumentFile(path, ModelFormat.Default with { Version = Some(OlderVersion) }))
+            from saved in doc.Write([new DocumentFile(path, ModelFormat.Default with { Version = Some(OlderVersion) })])
             select (previous, doc.Path)));
 
         Assert.Equal(previous, current);

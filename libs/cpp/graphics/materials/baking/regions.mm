@@ -1,11 +1,17 @@
 #include "regions.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
-#include <vector>
+#include <cstdint>
 
-using graphics::scheduling::Argument;
-using graphics::scheduling::bytes;
+#include "graphics/imaging/relief/measurement.h"
+#include "graphics/materials/layouts/unit_list.h"
+#include "graphics/scheduling/operations.hpp"
+#include "graphics/scheduling/plan.hpp"
+
+using graphics::scheduling::Bound;
+using graphics::scheduling::planner_of;
 using graphics::scheduling::Range;
 
 namespace graphics::materials {
@@ -21,48 +27,38 @@ constexpr auto texels_per_region = 16UZ;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto label_regions(Recorder& recorder, id<MTLTexture> values, Region_rule rule) -> Region_labels {
-    const auto raster = recorder.domain.raster;
-    const auto texels = raster.width * raster.height;
+    const auto width = static_cast<std::uint32_t>(recorder.domain.raster.width);
+    const auto height = static_cast<std::uint32_t>(recorder.domain.raster.height);
+    const auto bit = [](imaging_region_role role) static { return std::uint64_t{1U} << role; };
     rule.step = rule.step > 0.0F ? rule.step : INFINITY;
-    rule.capacity = 1U + static_cast<std::uint32_t>(std::min(texels, rule.capacity > 0U ? std::size_t{rule.capacity} : texels / texels_per_region + 1U));
-    const auto lines = std::max(raster.width, raster.height);
-    auto& storing = recorder.storing;
-    const Region_labels made{
-        .labels = storing.image({.format = MTLPixelFormatR32Uint, .extent = raster, .usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageShaderAtomic}),
-        .pieces = storing.room<Region_piece>(rule.capacity),
-        .regions = storing.room<Region>(rule.capacity)
+    rule.capacity = rule.capacity > 0U ? std::min(rule.capacity, width * height) + 1U : 0U;
+    const imaging_region_search search{.domain = recorder.domain.relief, .rule = rule, .stock = {}};
+    std::array<Bound, imaging_region_role_regions + 1U> bound{};
+    bound[imaging_region_role_values].resource = values;
+    recorder.run(
+        {.planner = planner_of(imaging_regions_plan),
+            .record = &search,
+            .request = {.width = width, .height = height, .wanted = bit(imaging_region_role_labels) | bit(imaging_region_role_pieces) | bit(imaging_region_role_regions)},
+            .resources = bound});
+    return {
+        .labels = static_cast<id<MTLTexture>>(bound[imaging_region_role_labels].resource),
+        .pieces = static_cast<id<MTLBuffer>>(bound[imaging_region_role_pieces].resource),
+        .regions = static_cast<id<MTLBuffer>>(bound[imaging_region_role_regions].resource)
     };
-    const std::vector<Argument> arguments{
-        {.slot = 0U, .value = bytes(rule)},
-        {.slot = 2U, .value = Range{.buffer = storing.room<std::uint32_t>(raster.height + 1U)}},
-        {.slot = 3U, .value = Range{.buffer = made.pieces}},
-        {.slot = 4U, .value = Range{.buffer = storing.room<Region_link>(lines * region_seam_lines)}},
-        {.slot = 5U, .value = Range{.buffer = made.regions}}
-    };
-    const auto rows = MTLSizeMake(raster.height, 1U, 1U);
-    const auto entries = MTLSizeMake(rule.capacity, 1U, 1U);
-    const auto run = [&](const char* kernel, MTLSize grid, double weight = 1.0) { recorder.dispatch(kernel, grid, {values, nil, made.labels}, arguments, weight); };
-    const auto across = static_cast<double>(raster.width);
-    run("region_runs", rows, across);
-    run("region_joins", raster);
-    run("region_roots", raster);
-    run("region_offsets", MTLSizeMake(1U, 1U, 1U), static_cast<double>(raster.height));
-    run("region_numbers", rows, across);
-    run("region_seams", MTLSizeMake(lines, rule.diagonal != 0U ? std::size_t{region_seam_lines} : 2UZ, 1U));
-    run("region_places", entries);
-    run("region_measures", rows, across);
-    run("region_shapes", entries);
-    return made;
 }
 
-auto number_regions(Recorder& recorder, const Region_labels& groups, const Region_stock& stock, id<MTLTexture> _Nullable cut_from, id<MTLTexture> _Nullable lifts) -> id<MTLTexture> {
+auto number_regions(Recorder& recorder, const Region_labels& groups, MTLPixelFormat format) -> id<MTLTexture> {
     const auto raster = recorder.domain.raster;
-    const id<MTLTexture> numbers = recorder.image(cut_from != nil ? MTLPixelFormatRG32Uint : MTLPixelFormatR32Uint, raster);
-    recorder.dispatch("region_frames",
-        raster,
-        {numbers, nil, groups.labels, cut_from, lifts},
-        {{.slot = 0U, .value = bytes(stock)}, {.slot = 3U, .value = Range{.buffer = groups.pieces}}, {.slot = 5U, .value = Range{.buffer = groups.regions}}});
+    const id<MTLTexture> numbers = recorder.image(format, raster);
+    recorder.dispatch("imaging_region_texels", raster, {numbers, nil, groups.labels}, {{.slot = 3U, .value = Range{.buffer = groups.pieces}}});
     return numbers;
+}
+
+auto lay_regions(Recorder& recorder, const Region_labels& groups) -> id<MTLBuffer> {
+    const auto capacity = groups.regions.length / sizeof(Region);
+    const id<MTLBuffer> units = recorder.storing.room<material_set_unit>(capacity);
+    recorder.dispatch("material_region_units", MTLSizeMake(capacity, 1U, 1U), {}, {{.slot = 0U, .value = Range{.buffer = groups.regions}}, {.slot = 3U, .value = Range{.buffer = units}}});
+    return units;
 }
 
 auto region_bytes() -> double { return static_cast<double>(sizeof(Region_piece) + sizeof(Region)) / static_cast<double>(texels_per_region); }

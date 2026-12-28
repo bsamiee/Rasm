@@ -16,20 +16,21 @@ extension ComputeEffect {
         let device = source.device
         let output = try device.output(texels, source.width, source.height)
         _ = try await FrameRing(device: device, depth: .double).submit { graph throws(RenderingError) in
-            try encode(source: source, destination: output, context: context, budget: budget, session: ComputeEffectSession(device: device), into: &graph)
+            try encode(
+                EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output, context: context, budget: budget), into: &graph)
         }.completion()
         return try output.raster(texels)
     }
 }
 
-extension PairedTransition {
+extension RenderedTransition {
     func drawn<Value>(
-        from source: any MTLTexture, to destination: (any MTLTexture)? = nil, at progress: CGFloat, as texels: Texels<Value>,
+        from source: any MTLTexture, to destination: (any MTLTexture)? = nil, at progress: Double, as texels: Texels<Value>, reading maps: TransitionMaps = TransitionMaps(),
         pixels: (source: metal_pixel_encoding?, destination: metal_pixel_encoding?, output: metal_pixel_encoding?) = (nil, nil, nil), budget: EffectBudget = .full
     ) async throws -> Raster<Value> {
         let output = try source.device.output(texels, source.width, source.height)
         _ = try await FrameRing(device: source.device, depth: .double).submit { graph throws(RenderingError) in
-            try encode(from: source, progress: progress, into: output, graph: &graph, to: destination, pixels: pixels, budget: budget)
+            try encode(from: source, progress: progress, into: output, graph: &graph, to: destination, reading: maps, pixels: pixels, in: EffectFrame(covering: output, budget: budget))
         }.completion()
         return try output.raster(texels)
     }

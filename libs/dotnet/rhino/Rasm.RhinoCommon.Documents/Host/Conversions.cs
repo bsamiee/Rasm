@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Documents.Host;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public interface IDefined<TDefinition> {
+public interface IDefined<out TDefinition> {
     public static abstract TDefinition Definition { get; }
 }
 

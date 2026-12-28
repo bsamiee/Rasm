@@ -42,13 +42,12 @@ public enum ImagePyramid: Sendable {
             reduction: reduction.code, reading: reading, restraint: restraint, ceiling: holdsHalves ? Float(Float16.greatestFiniteMagnitude) : 0,
             origin: .init(x: UInt32(origin.x), y: UInt32(origin.y)), extent: .init(x: width, y: height))
         let bindings = Pass.bindings(buffers: [kernel.map { $0.settings } ?? .value(record), nil, .buffer(scratch)]).merging([
-            .texture(0): .textures(levels + repeatElement(nil, count: slots - levels.count)), .texture(slots): .texture(source),
-            .threadgroupMemory(0): .threadgroupMemory(Int(pyramid_tile_bytes()))
+            .texture(0): .textures(levels + repeatElement(nil, count: slots - levels.count)), .texture(slots): .texture(source), .threadgroupMemory(0): .threadgroupMemory(Int(pyramid_tile_bytes()))
         ]) { _, bound in bound }
         return [
             Pass.fill(scratch, range: 0..<MemoryLayout<Pyramid_scratch>.stride, value: 0),
             Pass(
-                kernel?.name ?? "imaging_pyramid", bindings: bindings, library: kernel?.library ?? .rendering,
+                kernel?.name ?? "imaging_pyramid", bindings: bindings, library: kernel?.library ?? .imaging,
                 grid: .threadgroups(tiles, threadsPerThreadgroup: MTLSize(width: threads, height: threads, depth: 1)))
         ]
     }

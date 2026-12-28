@@ -16,16 +16,16 @@
 
 #include "model.hpp"
 #include "projections.hpp"
-#include "rhino/values/arguments.hpp"
-#include "rhino/values/enumerations.hpp"
-#include "rhino/values/errors.hpp"
-#include "rhino/values/identities.h"
-#include "rhino/values/pixels.h"
+#include "rhino/arguments.hpp"
+#include "rhino/enumerations.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/identities.h"
+#include "rhino/pixels.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -128,7 +128,8 @@ auto region_of(const ON_4fRect& rectangle) -> rhino_region {
     return {.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()};
 }
 
-auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, std::optional<double> spread, const Look& look, std::optional<ON_Color> fill = std::nullopt) -> void {
+auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, std::optional<double> spread, const Resolved_style& look, std::optional<ON_Color> fill = std::nullopt)
+    -> void {
     struct Paint {
         std::optional<ON_Color> border;
         std::optional<ON_Color> face{};
@@ -160,7 +161,7 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& re
 
 }
 
-auto blit(const Rows& rows, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
+auto blit(const Rows& rows, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Resolved_style& look) -> void {
     const bool rendered = rows.drawing(image.image).transform([&](viewport::Drawing& drawing) { return viewport::draw(drawing, pipeline, region_of(rectangle)).has_value(); }).value_or(false);
     draw_rounded_rectangle(pipeline, rectangle, rendered ? std::nullopt : std::optional{look.inner}, look);
 }
@@ -180,7 +181,7 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& r
     return {.at = at, .angle = angle, .box = placed(plate_of(run, row, dpi)), .fields = std::ranges::to<std::vector>(fields)};
 }
 
-auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Look& look, std::optional<const Rows&> rows) -> void {
+auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Resolved_style& look, std::optional<const Rows&> rows) -> void {
     const auto fill = painted(look.fill, look.opacity);
     const rhino_shadow& shadow = look.row.get().shadow;
     const auto cast = [&](viewport::Drawing& held) -> std::optional<values::Rhino_error> {
@@ -197,7 +198,7 @@ auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Loo
     draw_rounded_rectangle(pipeline, box, 0.0, look, fill);
 }
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<const Rows&> rows) -> void {
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Resolved_style& look, bool focused, std::optional<const Rows&> rows) -> void {
     const ON_4fRect box = rectangle_of(anchor.box);
     draw_panel(pipeline, box, look, rows);
     draw_rounded_rectangle(pipeline, box, focused ? std::optional{look.inner} : std::nullopt, look);

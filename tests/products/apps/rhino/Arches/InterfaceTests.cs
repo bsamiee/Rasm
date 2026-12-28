@@ -1,12 +1,15 @@
 using Arches.Commands;
-using Arches.Modeling.Masonry;
-using Arches.Modeling.Placement;
-using Arches.Modeling.Profiles;
+using Arches.Placement;
 using Arches.Viewport;
 using Arches.Viewport.Controls;
 using Arches.Viewport.Drawing;
 using CsCheck;
+using Rasm.Editing;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
 using Rasm.Geometry.Curves;
+using Rasm.Masonry;
+using Rasm.Masonry.Arches;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
@@ -14,9 +17,6 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interaction;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
 using Rhino;
 using Xunit;
 
@@ -44,7 +44,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
                     (state, row) => menu.Swap(_ => draw(state, row))),
             }
             from shown in author.Show(new WidgetSource<ArchState>.State(source, new WidgetHost.Overlay {
-                Document = Some(doc), View = new ViewScope.One(new ViewportTarget.Id(view.ActiveViewportID)),
+                Document = Some(doc), In = new ViewportTarget.Id(view.ActiveViewportID),
             }))
             let owner = Assert.Single(menu.Value.Parts, static part => part.FocusKey == Some(ArchParameters.Ring.Key) && part.Input is PartInput.Press)
             from pressed in Assert.IsType<PartInput.Press>(owner.Input).Run.Ran([], arch.Top)
@@ -54,42 +54,41 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         Assert.True(changed.Menu.IsNone);
     }
 
-    public static TheoryData<string, double, double, IFaultReason> Limits
+    public static TheoryData<string, double, double, MasonryReason> Limits
         => new() {
-            { nameof(ArchType.Segmental), 5d, 5.001, ArchReason.HalfCirclePassed },
-            { nameof(ArchType.Segmental), -5d, -5.001, ArchReason.HalfCirclePassed },
-            { nameof(ArchType.Segmental), 0.2, 0d, ArchReason.Sunk },
-            { nameof(ArchType.Segmental), -0.2, -0.199, ArchReason.Sunk },
-            { nameof(ArchType.Horseshoe), 5d, 4.999, ArchReason.HalfCircleMissed },
-            { nameof(ArchType.PointedHorseshoe), double.Sqrt(125d / 3d), 6.45, ArchReason.NothingReturns },
-            { nameof(ArchType.LobedHorseshoe), 5d, 4.999, ArchReason.LobeUnfooted },
-            { nameof(ArchType.Drop), 5d, 4.999, ArchReason.HalfCircleMissed },
-            { nameof(ArchType.ThreeCenteredOgee), 5d, 4.999, ArchReason.HaunchSinks },
-            { nameof(ArchType.FourCenteredOgee), 5d / double.TanPi(1d / 8d), 12.072, ArchReason.HaunchStraightens },
-            { nameof(ArchType.FourCenteredOgee), 5d, 4.999, ArchReason.HaunchSinks },
-            { nameof(ArchType.ThreeCenteredOgee), 5d / double.TanPi(1d / 8d), 12.072, ArchReason.HaunchStraightens },
-            { nameof(ArchType.Depressed), 5d, 5.001, ArchReason.HalfEllipse },
-            { nameof(ArchType.ReverseOgee), 0.4, 0.399, ArchReason.Sunk },
-            { nameof(ArchType.ReverseOgee), 5d, 5.001, ArchReason.HaunchFolds },
-            { nameof(ArchType.Depressed), 0.4, 0.399, ArchReason.Sunk },
-            { nameof(ArchType.PseudoElliptical), 5d, 5.001, ArchReason.HalfEllipse },
-            { nameof(ArchType.Tudor), 2.5, 2.499, ArchReason.CrownLevel },
-            { nameof(ArchType.Tudor), 10d * (double.Sqrt(4.25 - 2d * double.Sqrt(2d)) - double.Sqrt(0.5)), 4.853, ArchReason.PersianPassed },
-            { nameof(ArchType.Catenary), 0.5, 0.499, ArchReason.Sunk },
-            { nameof(ArchType.Parabolic), 0.5, 0.499, ArchReason.Sunk },
-            { nameof(ArchType.Elliptical), 0.5, 0.499, ArchReason.Sunk },
-            { nameof(ArchType.CamberedJack), 10d / 12d, 0.834, ArchReason.CamberPassed },
+            { nameof(ArchType.Segmental), 5d, 5.001, MasonryReason.HalfCirclePassed },
+            { nameof(ArchType.Segmental), -5d, -5.001, MasonryReason.HalfCirclePassed },
+            { nameof(ArchType.Segmental), 0.2, 0d, MasonryReason.Sunk },
+            { nameof(ArchType.Segmental), -0.2, -0.199, MasonryReason.Sunk },
+            { nameof(ArchType.Horseshoe), 5d, 4.999, MasonryReason.HalfCircleMissed },
+            { nameof(ArchType.PointedHorseshoe), double.Sqrt(125d / 3d), 6.45, MasonryReason.NothingReturns },
+            { nameof(ArchType.LobedHorseshoe), 5d, 4.999, MasonryReason.LobeUnfooted },
+            { nameof(ArchType.Drop), 5d, 4.999, MasonryReason.HalfCircleMissed },
+            { nameof(ArchType.ThreeCenteredOgee), 5d, 4.999, MasonryReason.HaunchSinks },
+            { nameof(ArchType.FourCenteredOgee), 5d / double.TanPi(1d / 8d), 12.072, MasonryReason.HaunchStraightens },
+            { nameof(ArchType.FourCenteredOgee), 5d, 4.999, MasonryReason.HaunchSinks },
+            { nameof(ArchType.ThreeCenteredOgee), 5d / double.TanPi(1d / 8d), 12.072, MasonryReason.HaunchStraightens },
+            { nameof(ArchType.Depressed), 5d, 5.001, MasonryReason.HalfEllipse },
+            { nameof(ArchType.ReverseOgee), 0.4, 0.399, MasonryReason.Sunk },
+            { nameof(ArchType.ReverseOgee), 5d, 5.001, MasonryReason.HaunchFolds },
+            { nameof(ArchType.Depressed), 0.4, 0.399, MasonryReason.Sunk },
+            { nameof(ArchType.PseudoElliptical), 5d, 5.001, MasonryReason.HalfEllipse },
+            { nameof(ArchType.Tudor), 2.5, 2.499, MasonryReason.CrownLevel },
+            { nameof(ArchType.Tudor), 10d * (double.Sqrt(4.25 - 2d * double.Sqrt(2d)) - double.Sqrt(0.5)), 4.853, MasonryReason.PersianPassed },
+            { nameof(ArchType.Catenary), 0.5, 0.499, MasonryReason.Sunk },
+            { nameof(ArchType.Parabolic), 0.5, 0.499, MasonryReason.Sunk },
+            { nameof(ArchType.Elliptical), 0.5, 0.499, MasonryReason.Sunk },
+            { nameof(ArchType.CamberedJack), 10d / 12d, 0.834, MasonryReason.CamberPassed },
         };
 
     [Theory]
     [MemberData(nameof(Limits), DisableDiscoveryEnumeration = true)]
-    public void TheCrownStopsAtTheLastConstructibleRiseAndTypingPastItExplainsWhy(string type, double limit, double past, IFaultReason reason) {
+    public void TheCrownStopsAtTheLastConstructibleRiseAndTypingPastItExplainsWhy(string type, double limit, double past, MasonryReason reason) {
         ArchState state = new(new Arch(ArchShape.First(ArchType.Get(type)), Springings.Span), [], 1d);
-        ArchReason expected = Assert.IsType<ArchReason>(reason);
-        Expect.FailedReason(ArchParameters.Rise.Written(state, past), expected);
+        Expect.FailedReason(ArchParameters.Rise.Written(state, past), reason);
         (double stop, Option<Error> refused) = ArchParameters.Rise.Domain(state).Nearest(past);
         Assert.Equal(limit, stop, 1e-9);
-        Assert.Equal(expected, refused.ToFin().ThrowIfFail().Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
+        Assert.Equal(reason, refused.ToFin().ThrowIfFail().Single<Fault<MasonryReason>>().Reason.ToFin().ThrowIfFail());
         Arch reached = ArchParameters.Rise.Written(state, limit).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(0d, limit, 0d), reached.At(reached.Shape.Profile.Line.At(1d)), 1e-8);
     }
@@ -100,7 +99,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         Arch last = ArchParameters.Rise.Written(state, 1.4).ThrowIfFail().Arch;
         Assert.Equal(3, last.Shape.Profile.Line.Arcs.Count);
         RhinoHost.PointsClose(new(0d, 1.4, 0d), last.At(last.Shape.Profile.Line.At(1d)), 1e-8);
-        Expect.FailedReason(ArchParameters.Rise.Written(state, 1.399), ArchReason.CentersMiss);
+        Expect.FailedReason(ArchParameters.Rise.Written(state, 1.399), MasonryReason.CentersMiss);
     }
 
     [Fact]
@@ -114,7 +113,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         PlacementSession spanned = stage.Reached(across).ThrowIfFail();
         ArchState named = spanned.Risen(spanned.AtSpan.ToFin().ThrowIfFail());
         double fifth = double.Sqrt(55d);
-        Expect.FailedReason(ArchParameters.Rise.Written(named, fifth), ArchReason.ShortOfEquilateral);
+        Expect.FailedReason(ArchParameters.Rise.Written(named, fifth), MasonryReason.ShortOfEquilateral);
         double equilateral = 5d * double.Sqrt(3d);
         Assert.Equal(equilateral, ArchParameters.Rise.Domain(named).Nearest(fifth).At, 1e-9);
         Assert.Equal(ArchType.Lancet, ArchParameters.Rise.Written(named, equilateral).ThrowIfFail().Type);
@@ -152,8 +151,8 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState state = new(new Arch(ArchShape.First(ArchType.Flat), Springings.Span) {
             Ring = new ArchRing(1d, 2d) { Count = 5, Joint = 0.5, Keystone = true, KeyWidth = 2d },
         }, [], 1d);
-        Expect.FailedReason(ArchParameters.Count.Written(state, 8), ArchReason.StonesThin);
-        Expect.FailedReason(ArchParameters.Count.Written(state, 1), ArchReason.KeystoneAlone);
+        Expect.FailedReason(ArchParameters.Count.Written(state, 8), MasonryReason.StonesThin);
+        Expect.FailedReason(ArchParameters.Count.Written(state, 1), MasonryReason.KeystoneAlone);
         RingSection section = state.Arch.Section.ToFin().ThrowIfFail();
         Scale scale = Assert.IsType<Domain<int>.Measured>(ArchParameters.Count.Domain(state)).Scale;
         Seq<(int Index, Rail Rail, Line Bed)> guides = ArchGuides.JointGuides(state.Arch, section, scale);
@@ -164,8 +163,8 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     [Fact]
     public void AKeelRefusesAnOffsetThatWouldEraseItsHollowQuarterCircle() {
         ArchState state = new(new Arch(ArchShape.First(ArchType.Keel), Springings.Span) { Ring = new ArchRing(1d, 2d) }, [], 1d);
-        Expect.FailedReason(ArchParameters.Ring.Written(state, 2.5), ArchReason.HollowPassed);
-        Expect.FailedReason(ArchParameters.Foot.Written(state, 2.5), ArchReason.HollowPassed);
+        Expect.FailedReason(ArchParameters.Ring.Written(state, 2.5), MasonryReason.HollowPassed);
+        Expect.FailedReason(ArchParameters.Foot.Written(state, 2.5), MasonryReason.HollowPassed);
     }
 
     [Fact]
@@ -173,7 +172,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState state = new(new Arch(ArchShape.First(ArchType.ThreeCenteredOgee), Springings.Span) {
             Ring = new ArchRing(4d, 2d) { Count = 13, Keystone = true },
         }, [], 1d);
-        Expect.FailedReason(ArchParameters.KeyProjection.Written(state, 1.5), ArchReason.HollowPassed);
+        Expect.FailedReason(ArchParameters.KeyProjection.Written(state, 1.5), MasonryReason.HollowPassed);
     }
 
     [Fact]
@@ -201,14 +200,14 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             { ArchParameters.Span.Key, 0.3, 0.299, ArchReason.SpanClosed },
             { Property.Of(static (ArchState state) => state.Arch.Stilt).Key, 0d, -0.01, ArchReason.SpringingSunk },
             { ArchParameters.Ring.Key, 0d, -0.01, ArchReason.NoStones },
-            { ArchParameters.Foot.Key, 0.25, 0.249, ArchReason.FootBreaks },
+            { ArchParameters.Foot.Key, 0.25, 0.249, MasonryReason.FootBreaks },
             { ArchParameters.Depth.Key, -0.05, -0.049, ArchReason.DepthClosed },
-            { ArchParameters.Joint.Key, double.Tau / 9d, 0.70, ArchReason.JointsWide },
+            { ArchParameters.Joint.Key, double.Tau / 9d, 0.70, MasonryReason.JointsWide },
             { Property.Of(static (ArchState state) => state.Pier).Key, 2d, 1.999, ArchReason.RingsOverlap },
             { Property.Of(static (ArchState state) => state.Tilt).Key, double.Pi, 3.15, ArchReason.FlatOnFloor },
-            { ArchParameters.KeyWidth.Key, 0.5, 0.49, ArchReason.KeystoneNarrow },
-            { ArchParameters.KeyWidth.Key, 2d, 2.01, ArchReason.KeystoneWide },
-            { ArchParameters.KeyProjection.Key, 0d, -0.01, ArchReason.KeystoneSunk },
+            { ArchParameters.KeyWidth.Key, 0.5, 0.49, MasonryReason.KeystoneNarrow },
+            { ArchParameters.KeyWidth.Key, 2d, 2.01, MasonryReason.KeystoneWide },
+            { ArchParameters.KeyProjection.Key, 0d, -0.01, MasonryReason.KeystoneSunk },
             { Property.Of(static (ArchState state) => state.Arch.Ring, static ring => ring.LeftJamb).Key, double.Pi / 3d, 1.05, ArchReason.JambLevel },
             { Property.Of(static (ArchState state) => state.Arch.Ring, static ring => ring.RightJamb).Key, double.Atan(-0.99), -0.8, ArchReason.JambsCross },
         };
@@ -219,10 +218,10 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 10d) { Count = 9, Keystone = true }, Row = new Arcade(2) }, [], 1d);
         Property<ArchState, double> part = Assert.Single(ArchParts.All.OfType<Handle<ArchState, double>>(),
             handle => handle.Offered(state) && handle.Value.Key == key).Member;
-        Expect.FailedReason(part.Written(state, beyond), Assert.IsType<ArchReason>(reason));
+        Assert.Equal(reason, Assert.Single(part.Written(state, beyond).RequireFailure().Reasons<IFaultReason>()));
         (double stopped, Option<Error> why) = part.Domain(state).Nearest(beyond);
         Assert.Equal(limit, stopped, 1e-9);
-        Assert.Equal(reason, why.ToFin().ThrowIfFail().Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
+        Assert.Equal(reason, Assert.Single(why.ToFin().ThrowIfFail().Reasons<IFaultReason>()));
         _ = part.Written(state, stopped).ThrowIfFail();
     }
 
@@ -285,8 +284,8 @@ public sealed class InterfaceTests(Fixtures fixtures) {
         Seq<Handle<ArchState>> offered = ArchParts.All.Filter(handle => handle.Offered(jack));
         Assert.DoesNotContain(offered, static handle => handle.Value.Key == ArchParameters.Foot.Key);
         Assert.Contains(offered, static handle => handle.Value.Key == ArchParameters.Slope.Key);
-        Expect.FailedReason(ArchParameters.Slope.Written(jack, double.DegreesToRadians(44d)), ArchReason.AbutmentFlat);
-        Expect.FailedReason(ArchParameters.Slope.Written(jack, double.DegreesToRadians(86d)), ArchReason.AbutmentSteep);
+        Expect.FailedReason(ArchParameters.Slope.Written(jack, double.DegreesToRadians(44d)), MasonryReason.AbutmentFlat);
+        Expect.FailedReason(ArchParameters.Slope.Written(jack, double.DegreesToRadians(86d)), MasonryReason.AbutmentSteep);
     }
 
     [Fact]

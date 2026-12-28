@@ -61,7 +61,7 @@ public sealed class MediaTests(RasterFixture raster) {
             }
             """, lengths: HashMap(("bandWidth", LengthProperty.Stroke)), nativeChildren: HashMap<string, SKRuntimeEffectChild>((nameof(grade), grade))).ThrowIfFail();
         View banded = new View.Layers {
-            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(band), Lengths = [(LengthProperty.Stroke, new Metric.Points(11f))] }),
+            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(band), Lengths = [(LengthProperty.Stroke, new StyleLength(11f))] }),
         }.Grown();
         using SKImage image = raster.Composed(banded, SKRect.Create(40f, 24f)).Image(raster.Format, 2f).Run();
         using SKPixmap pixels = image.PeekPixels();

@@ -8,19 +8,19 @@
 #include <ranges>
 #include <span>
 
-#include "rhino/values/geometry.hpp"
+#include "rhino/geometry.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"
 #include "rhino/widgets/lists.h"
 
-namespace rhino::widgets::interaction {
+namespace rhino::widgets {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("Inverting a drag preserves its active axes when the solved components are placed", "[rhino][input][motion]") {
     ON::Begin();
-    const auto rows = std::make_shared<drawing::Rows>();
+    const auto rows = std::make_shared<Rows>();
     auto& part = rows->parts.emplace_back();
     part.frame = values::plane_record(ON_Plane::World_xy);
     part.input.kind = rhino_input_kind_hold;
@@ -32,7 +32,7 @@ TEST_CASE("Inverting a drag preserves its active axes when the solved components
     drag.base.snapshot.rows = rows;
     drag.start = ON_3dPoint{1.0, 2.0, 3.0};
     drag.geared = drag.start;
-    const drawing::Reader reader{drag.base.snapshot, drag.base.evaluation, 0U};
+    const Reader reader{drag.base.snapshot, drag.base.evaluation, 0U};
     const auto placed = [&](rhino_motion_kind kind, std::uint32_t axes, std::span<const double> initial, const Sample& sample, double increment = 0.0) {
         motion.kind = kind;
         motion.axes = axes;
@@ -43,8 +43,8 @@ TEST_CASE("Inverting a drag preserves its active axes when the solved components
         auto requested = drag.initials;
         std::array<std::optional<Rail_position>, 1> rail_candidates{};
         REQUIRE(invert(reader, drag, sample, drag.initials, requested, {{motion.components.first, increment}}, rail_candidates).has_value());
-        drag.base.snapshot.values.assign_range(requested | std::views::transform([](double value) static { return drawing::Value{}.rested(value); }));
-        return drawing::part_frame_of(reader, {}).xform;
+        drag.base.snapshot.values.assign_range(requested | std::views::transform([](double value) static { return Value{}.rested(value); }));
+        return part_frame_of(reader, {}).xform;
     };
     const auto turn = [](double angle, const ON_3dVector& axis) static { return ON_Xform::RotationTransformationFromAngleRadians(angle, axis, ON_3dPoint::Origin); };
     const auto pose = [](const ON_3dPoint& origin) static {
@@ -81,7 +81,7 @@ TEST_CASE("Inverting a drag preserves its active axes when the solved components
 
 TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchors when any input they read changes", "[rhino][input][magnet]") {
     ON::Begin();
-    const auto rows = std::make_shared<drawing::Rows>();
+    const auto rows = std::make_shared<Rows>();
     rows->styles.emplace_back().pickbox_radius = 2.0;
     rows->parts.emplace_back().motions.count = 1U;
     rows->components.resize(2U);
@@ -96,7 +96,7 @@ TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchor
     ruler.component.count = 1U;
     ruler.flags = rhino_ruler_flags_snaps;
     rows->rulers = {0U, 1U};
-    rows->primitives.assign(rows->rulers.size(), drawing::Primitive{.shape = ruler});
+    rows->primitives.assign(rows->rulers.size(), Primitive{.shape = ruler});
     rows->owners.resize(rows->primitives.size());
     Drag drag{};
     drag.inverse = ON_Xform::IdentityTransformation;
@@ -106,7 +106,7 @@ TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchor
     evaluation.screen = ON_Xform::IdentityTransformation;
     evaluation.placements.emplace_back().frame.sized = ON_Xform::IdentityTransformation;
     evaluation.built.resize(rows->primitives.size());
-    const drawing::Reader reader{drag.base.snapshot, evaluation, 0U};
+    const Reader reader{drag.base.snapshot, evaluation, 0U};
     auto& first = reader.cache(0U).marks;
     auto& second = reader.cache(1U).marks;
     first.key.emplace().ruler = reader.cache(0U).key;
@@ -157,7 +157,7 @@ TEST_CASE("A magnet snaps to the nearest offered value and recomputes its anchor
 
     SECTION("Revised rows replace the cached anchors") {
         REQUIRE(snap(19.0) == landmark);
-        const auto revised = std::make_shared<drawing::Rows>(*rows);
+        const auto revised = std::make_shared<Rows>(*rows);
         revised->landmarks.front().at = 19.0;
         drag.base.snapshot.rows = revised;
         CHECK(snap(19.0) == Magnet{.rows = revised, .landmark = 0U, .ruler = {}, .component = 0U, .value = 19.0});

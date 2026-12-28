@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <format>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -88,12 +89,13 @@ struct Texture_binding {
 };
 
 struct Threadgroup_memory {
-    static constexpr NSUInteger alignment = 16U;
-
     NSUInteger index{};
     NSUInteger length{};
 
-    constexpr auto blocks() const noexcept -> NSUInteger { return length / alignment + (length % alignment == 0U ? 0U : 1U); }
+    constexpr auto bytes() const noexcept -> NSUInteger {
+        constexpr NSUInteger alignment = 16U;
+        return (length + alignment - 1U) / alignment * alignment;
+    }
 };
 
 struct Texture_layout {
@@ -211,6 +213,7 @@ struct Render_pass {
 
 struct Kernel {
     id<MTLComputePipelineState> _Nonnull pipeline;
+    MTL4ComputePipelineDescriptor* _Nonnull descriptor;
     MTLSize group{};
     std::optional<MTLSize> threadgroups{};
     Dispatch dispatch;
@@ -218,7 +221,7 @@ struct Kernel {
 
 struct Compiled_draw {
     id<MTLRenderPipelineState> _Nonnull pipeline;
-    std::vector<MTLPixelFormat> color_formats;
+    MTL4RenderPipelineDescriptor* _Nonnull descriptor;
     Render_draw draw;
 };
 
@@ -303,12 +306,11 @@ public:
 
 private:
     friend class Compute_harness;
-    struct Report;
 
-    Gpu_commit(std::shared_ptr<Report> report, double encode_ns, std::function<std::chrono::steady_clock::time_point()> clock) noexcept
-        : report_{std::move(report)}, encode_ns_{encode_ns}, clock_{std::move(clock)} {}
+    Gpu_commit(std::shared_future<std::expected<Commit_timing, Compute_error>> landed, double encode_ns, std::function<std::chrono::steady_clock::time_point()> clock) noexcept
+        : landed_{std::move(landed)}, encode_ns_{encode_ns}, clock_{std::move(clock)} {}
 
-    std::shared_ptr<Report> report_;
+    std::shared_future<std::expected<Commit_timing, Compute_error>> landed_;
     double encode_ns_;
     std::function<std::chrono::steady_clock::time_point()> clock_;
 };
@@ -347,14 +349,12 @@ auto contain(std::invocable auto work, std::string_view context) noexcept -> std
         }
     }
 } catch (...) {
-    return std::unexpected{Compute_error{.kind = Compute_failure::command, .detail = {}}};
+    return std::unexpected{Compute_error{.kind = Compute_failure::command, .detail = "Out of memory"}};
 }
 
-auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options = nil)
-    -> std::expected<id<MTLComputePipelineState>, Compute_error>;
+auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor) -> std::expected<id<MTLComputePipelineState>, Compute_error>;
 
-auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4RenderPipelineDescriptor* _Nonnull descriptor, MTL4CompilerTaskOptions* _Nullable options = nil)
-    -> std::expected<id<MTLRenderPipelineState>, Compute_error>;
+auto compile_pipeline(id<MTL4Compiler> _Nonnull compiler, MTL4RenderPipelineDescriptor* _Nonnull descriptor) -> std::expected<id<MTLRenderPipelineState>, Compute_error>;
 
 auto companion_library() -> std::filesystem::path;
 
@@ -362,9 +362,12 @@ auto companion_layout() -> std::string;
 
 class Compute_harness {
 public:
-    static auto open(const std::filesystem::path& library_path = companion_library(), id<MTLDevice> _Nullable owner = nil) -> std::expected<Compute_harness, Compute_error>;
+    static auto open(const std::filesystem::path& library_path = companion_library(),
+        id<MTLDevice> _Nullable owner = nil,
+        std::function<std::chrono::steady_clock::time_point()> clock = std::chrono::steady_clock::now) -> std::expected<Compute_harness, Compute_error>;
 
     auto device() const noexcept -> id<MTLDevice> _Nonnull;
+    auto now() const -> std::chrono::steady_clock::time_point;
 
     // --- [RESOURCES]
 
@@ -392,18 +395,11 @@ public:
     // --- [SUBMISSION]
 
     auto compile(std::span<const Step> steps) const -> std::expected<std::vector<Compiled_command>, Compute_error>;
-    auto commit(std::span<const Compiled_command> commands,
-        const Residency_scope& residency,
-        Commit_mode mode = Commit_mode::unmeasured,
-        const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const -> std::expected<Gpu_commit, Compute_error>;
-    auto commit(std::span<const Compiled_command> cycle,
-        std::size_t start,
-        std::size_t count,
-        const Residency_scope& residency,
-        Commit_mode mode = Commit_mode::unmeasured,
-        const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const -> std::expected<Gpu_commit, Compute_error>;
-    auto run(std::span<const Step> steps, Commit_mode mode = Commit_mode::unmeasured, const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const
-        -> std::expected<Commit_timing, Compute_error>;
+    auto commit(std::span<const Compiled_command> commands, const Residency_scope& residency, Commit_mode mode = Commit_mode::unmeasured) const -> std::expected<Gpu_commit, Compute_error>;
+    auto commit(std::span<const Compiled_command> cycle, std::size_t start, std::size_t count, const Residency_scope& residency, Commit_mode mode = Commit_mode::unmeasured) const
+        -> std::expected<Gpu_commit, Compute_error>;
+    auto run(std::span<const Compiled_command> commands, const Residency_scope& residency, Commit_mode mode = Commit_mode::unmeasured) const -> std::expected<Commit_timing, Compute_error>;
+    auto run(std::span<const Step> steps, Commit_mode mode = Commit_mode::unmeasured) const -> std::expected<Commit_timing, Compute_error>;
     auto dispatch(std::string_view entry, MTLSize grid, std::span<const Buffer_binding> bindings, std::optional<MTLSize> threadgroup = {}, std::span<const Texture_binding> textures = {}) const
         -> std::expected<void, Compute_error>;
 
@@ -435,12 +431,7 @@ public:
     }
 
 private:
-    friend class Pipeline_inspector;
     struct State;
-
-    auto descriptor(const Kernel& kernel) const -> std::expected<MTL4ComputePipelineDescriptor*, Compute_error>;
-
-    auto descriptor(const Compiled_draw& draw) const -> std::expected<MTL4RenderPipelineDescriptor*, Compute_error>;
 
     template <Readback T>
     static auto readback(std::size_t byte_count, std::invocable<std::span<std::byte>> auto copy) -> std::expected<std::vector<T>, Compute_error> {

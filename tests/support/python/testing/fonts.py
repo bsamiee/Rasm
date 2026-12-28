@@ -2,11 +2,8 @@
 
 from collections.abc import Collection, Iterable, Mapping
 from functools import lru_cache
-from hashlib import blake2s
 from io import BytesIO, StringIO
-from itertools import chain, groupby
-import re
-from unicodedata import normalize
+from itertools import groupby
 
 from expression.collections import seq
 from fontTools import agl
@@ -43,7 +40,6 @@ _ARABIC_LETTERS: tuple[tuple[int, tuple[str, str]], ...] = (
     (0x06AF, ("D", "GAF")),
     (0x06CC, ("D", "FARSI YEH")),
 )
-_LETTER_CODES = frozenset(code for code, _ in _ARABIC_LETTERS)
 _POSITIONS = ("isol", "init", "medi", "fina")
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -54,40 +50,25 @@ type _Drawing = tuple[int, tuple[_Contour, ...]]
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _validate_scalars(codes: Iterable[int], /) -> None:
-    match sorted(code for code in codes if not 0 <= code <= 0x10FFFF or 0xD800 <= code <= 0xDFFF):
-        case []:
-            return
-        case invalid:
-            raise ValueError(f"Expected Unicode scalar values, got {', '.join(f'{code:#x}' for code in invalid)}")
-
-
-def _drawn(
-    glyphs: tuple[tuple[str, _Drawing], ...],
-    cmap: tuple[tuple[int, str], ...] | None,
-    variations: tuple[tuple[tuple[int, int], str | None], ...],
-    features: str,
-    family: str,
-    style: str,
-    ascent: int,
-    descent: int,
-    /,
-) -> bytes:
+@lru_cache
+def _drawn(glyphs: tuple[tuple[str, _Drawing], ...], cmap: tuple[tuple[int, str], ...] | None, features: str, family: str, style: str, ascent: int, descent: int, /) -> bytes:
     drawings: dict[str, _Drawing] = {".notdef": (500, ()), **dict(glyphs)}
-    encoding, uvs = _character_map(drawings.keys(), cmap, variations)
+    encoding = dict(cmap) if cmap is not None else {ord(code): name for name in drawings if "." not in name and len(code := agl.toUnicode(name)) == 1}
+    if missing := set(encoding.values()).difference(drawings):
+        raise ValueError(f"Character map names glyphs nobody drew: {', '.join(sorted(missing))}")
     outlines = {name: _pen(contours).glyph() for name, (_, contours) in drawings.items()}
     words = style.casefold().split()
     bold, italic = "bold" in words, "italic" in words
     builder = FontBuilder(1000, isTTF=True)
     epoch = timestampSinceEpoch(0)
-    revision = 1.0
-    builder.updateHead(created=epoch, modified=epoch, macStyle=bold | (italic << 1), fontRevision=revision)
+    builder.updateHead(created=epoch, modified=epoch, macStyle=bold | (italic << 1), fontRevision=1.0)
     builder.setupGlyphOrder(list(drawings))
-    builder.setupCharacterMap(encoding, uvs=uvs)
+    builder.setupCharacterMap(encoding)
     builder.setupGlyf(outlines)
     builder.setupHorizontalMetrics({name: (advance, outlines[name].xMin) for name, (advance, _) in drawings.items()})
     builder.setupHorizontalHeader(ascent=ascent, descent=descent)
-    builder.setupNameTable(_names(family, style, revision))
+    postscript = f"{family}-{style}".replace(" ", "")
+    builder.setupNameTable({"familyName": family, "styleName": style, "uniqueFontIdentifier": postscript, "fullName": f"{family} {style}", "version": "Version 1.000", "psName": postscript})
     builder.setupOS2(
         sTypoAscender=ascent, sTypoDescender=descent, usWinAscent=ascent, usWinDescent=-descent, usWeightClass=700 if bold else 400, fsSelection=italic | (bold << 5) | ((not (bold or italic)) << 6)
     )
@@ -119,14 +100,6 @@ def _polygon(contour: _Contour, /) -> tuple[tuple[int, int], ...]:
     return () if len(points) < 2 else points[:-1] if points[0] == points[-1] else points
 
 
-def _names(family: str, style: str, revision: float, /) -> dict[str, str]:
-    full_name = f"{family} {style}"
-    family_part, style_part = (re.sub(r"[^a-zA-Z0-9-]", "", normalize("NFKD", part)) for part in (family, style))
-    candidate = f"{family_part}-{style_part}"
-    postscript = candidate if family_part and style_part and len(candidate) <= 63 else f"{family_part[:50] or 'Probe'}-{blake2s(full_name.encode(), digest_size=6).hexdigest()}"
-    return {"familyName": family, "styleName": style, "uniqueFontIdentifier": postscript, "fullName": full_name, "version": f"Version {revision:.3f}", "psName": postscript}
-
-
 def _layout(builder: FontBuilder, names: Collection[str], features: str, /) -> None:
     positions = sorted(((tag, base, glyph) for glyph in names for base, _, tag in (glyph.rpartition("."),) if tag in _POSITIONS and base in names), key=lambda row: row[0])
     forms = {tag: _form(tag, tuple((base, glyph) for _, base, glyph in glyphs)) for tag, glyphs in groupby(positions, key=lambda row: row[0])}
@@ -148,62 +121,19 @@ def _form(tag: str, pairs: tuple[tuple[str, str], ...], /) -> FeatureBlock:
     return feature
 
 
-def _character_map(
-    names: Collection[str], cmap: tuple[tuple[int, str], ...] | None, variations: tuple[tuple[tuple[int, int], str | None], ...], /
-) -> tuple[dict[int, str], list[tuple[int, int, str | None]] | None]:
-    encoding = dict(cmap) if cmap is not None else {ord(code): name for name in names if "." not in name and len(code := agl.toUnicode(name)) == 1}
-    _validate_scalars(chain(encoding, (code for (code, _), _ in variations)))
-    missing = {*encoding.values(), *(name for _, name in variations if name is not None)}.difference(names)
-    selectors = {selector for (_, selector), _ in variations if not _variation_selector(selector)}
-    bases = {code for (code, _), name in variations if name is None} - encoding.keys()
-    faults = tuple(
-        f"{problem} {values}"
-        for problem, values in (
-            ("Character map references missing glyphs", ", ".join(sorted(missing))),
-            ("Invalid Unicode variation selectors", ", ".join(f"{code:#x}" for code in sorted(selectors))),
-            ("Default Unicode variations require cmap entries for", ", ".join(f"U+{code:04X}" for code in sorted(bases))),
-        )
-        if values
-    )
-    match faults:
-        case ():
-            return encoding, [(code, selector, name) for (code, selector), name in variations] or None
-        case _:
-            raise ValueError("\n".join(faults))
-
-
-def _variation_selector(code: int, /) -> bool:
-    return code in {0x180B, 0x180C, 0x180D, 0x180F} or 0xFE00 <= code <= 0xFE0F or 0xE0100 <= code <= 0xE01EF
-
-
-_cached_font = lru_cache()(_drawn)
-
-
 def draw_ttf(
-    glyphs: Mapping[str, _Drawing],
-    /,
-    *,
-    cmap: Mapping[int, str] | None = None,
-    variations: Mapping[tuple[int, int], str | None] | None = None,
-    features: str = "",
-    family: str = "Probe",
-    style: str = "Regular",
-    ascent: int = 800,
-    descent: int = -300,
+    glyphs: Mapping[str, _Drawing], /, *, cmap: Mapping[int, str] | None = None, features: str = "", family: str = "Probe", style: str = "Regular", ascent: int = 800, descent: int = -300
 ) -> bytes:
     """Draws a TrueType font from advances, rectangles or polygons, and OpenType feature code.
 
-    Glyph IDs follow drawing order after `.notdef`. An omitted `cmap` derives character mappings from unsuffixed Adobe Glyph List names. Variation keys are `(base, selector)` pairs, with `None` selecting the base mapping.
+    Glyph IDs follow drawing order after `.notdef`. An omitted `cmap` derives character mappings from unsuffixed Adobe Glyph List names.
 
     Drawn `.isol`, `.init`, `.medi`, and `.fina` glyphs substitute their drawn base under the declared language systems before custom features.
 
     Returns:
         Compiled TrueType bytes.
     """
-    compile_font = _drawn if re.search(r"include\s*\(", features) else _cached_font
-    encoding = None if cmap is None else tuple(sorted(cmap.items()))
-    selectors = () if variations is None else tuple(sorted(variations.items()))
-    return compile_font(tuple(glyphs.items()), encoding, selectors, features, family, style, ascent, descent)
+    return _drawn(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), features, family, style, ascent, descent)
 
 
 def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[int] = ()) -> tuple[bytes, dict[int, tuple[str, str]], tuple[int, ...]]:
@@ -212,17 +142,12 @@ def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[
     Required letters come first in repertoire order and can exceed `letter_count`. Additional letters fill the count up to the available repertoire.
 
     Raises:
-        ValueError: The count is negative or a required codepoint is outside the repertoire.
+        ValueError: A required letter is outside the repertoire.
     """
     wanted = frozenset(required)
-    _validate_scalars(wanted)
-    match letter_count, sorted(wanted - _LETTER_CODES):
-        case count, _ if count < 0:
-            raise ValueError(f"Letter count must be nonnegative, got {count}")
-        case _, [first, *rest]:
-            raise ValueError(f"Unsupported required letters {', '.join(f'U+{code:04X}' for code in (first, *rest))}")
-        case _:
-            chosen = sorted(_ARABIC_LETTERS, key=lambda row: row[0] not in wanted)[: max(letter_count, len(wanted))]
+    if unknown := wanted.difference(code for code, _ in _ARABIC_LETTERS):
+        raise ValueError(f"The repertoire holds no {', '.join(f'U+{code:04X}' for code in sorted(unknown))}")
+    chosen = sorted(_ARABIC_LETTERS, key=lambda row: row[0] not in wanted)[: max(letter_count, len(wanted))]
     joinings = {0x0640: ("C", "No_Joining_Group"), **dict(chosen)}
     forms: dict[str, _Drawing] = {
         f"uni{code:04X}{suffix}": (advance, ((left_bearing, 0, advance - right_bearing, top), *dot))

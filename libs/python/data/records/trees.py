@@ -1,8 +1,8 @@
 """Trees of keyed nodes holding named values, the edits between two of them, and the changes that undo an edit."""
 
+from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Callable, Collection, Hashable, Iterable, Mapping
-from difflib import SequenceMatcher
+from collections.abc import Callable, Collection, Hashable, Iterable, Iterator, Mapping
 from functools import cached_property, reduce
 from itertools import chain, filterfalse
 from operator import eq
@@ -12,7 +12,7 @@ from typing import final, Self
 from expression import NOTHING, Option, Some
 import msgspec
 
-from rasm.records.traversal import grouped
+from rasm.records.mappings import grouped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -106,16 +106,10 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
     # --- [EDITS]
 
     def diff(self, after: Self, /, *, equal: Callable[[V, V], bool] = eq) -> tuple[Edit[V, K, N], ...]:
-        """Returns the edits turning this tree into `after`: deletions, changed values, then moves and insertions in the order of `after`."""
+        """Returns the edits turning this tree into `after`: deletions, changed values, then the fewest moves with the insertions in the order of `after`."""
         was, now = self.positions(), after.positions()
         old, new = self.nodes, after.nodes
-        kept = frozenset(
-            key
-            for parent, siblings in _siblings(after)
-            for target in (tuple(key for key in siblings if key in was and was[key].parent == parent),)
-            for _, start, size in SequenceMatcher(None, sorted(target, key=lambda key: was[key].index), target, autojunk=False).get_matching_blocks()
-            for key in target[start : start + size]
-        )
+        kept = frozenset(chain.from_iterable(_rising({key: was[key].index for key in siblings if key in was and was[key].parent == parent}) for parent, siblings in _siblings(after)))
         return (
             *(Deleted(key=key, position=was[key], rows=node.rows) for key, node in old.items() if key not in new),
             *(edit for key, node in new.items() if key in old for edit in _changed(key, old[key].values, node.values, equal=equal)),
@@ -168,6 +162,22 @@ class Tree[V, K: Hashable, N: Hashable](msgspec.Struct, frozen=True, kw_only=Tru
 
 def _siblings[V, K: Hashable, N: Hashable](tree: Tree[V, K, N], /) -> Iterable[tuple[Option[K], tuple[K, ...]]]:
     return chain(((NOTHING, tree.roots),), ((Some(key), node.children) for key, node in tree.nodes.items()))
+
+
+def _rising[K](indexes: Mapping[K, int], /) -> Iterator[K]:
+    """Yields the longest run of keys whose indexes rise, last key first, by patience sorting."""
+    keys = tuple(indexes)
+    ends: list[int] = []
+    last: list[int] = []
+    prior: list[int] = []
+    for at, index in enumerate(indexes.values()):
+        length = bisect_left(ends, index)
+        prior.append(last[length - 1] if length else -1)
+        ends[length : length + 1], last[length : length + 1] = (index,), (at,)
+    at = last[-1] if last else -1
+    while at >= 0:
+        yield keys[at]
+        at = prior[at]
 
 
 def _changed[V, K: Hashable, N: Hashable](key: K, before: Mapping[N, V], after: Mapping[N, V], /, *, equal: Callable[[V, V], bool], names: Collection[N] | None = None) -> tuple[Changed[V, K, N], ...]:

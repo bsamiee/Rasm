@@ -41,25 +41,7 @@ public static class Fonts {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
     internal static extern nint FontConstPointer(Font font);
 
-    // --- [QUERIES]
-
-    public static IO<Seq<FontQuartet>> Quartets() => IO.lift(static () => Conversions.Rows(Font.InstalledFontsAsQuartets())).OnMainThread;
-
-    public static IO<Font> FromQuartet(string quartetName, bool bold = false, bool italic = false)
-        => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(quartetName), RhinoReason.Unqualified, quartetName))
-            .Bind(_ => Calls.Of(() => Font.FromQuartetProperties(quartetName, bold, italic))).OnMainThread;
-
-    public static IO<Font> FromRichText(string richTextFontName, bool bold = false, bool italic = false, bool underlined = false, bool strikethrough = false)
-        => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(richTextFontName), RhinoReason.Unqualified, richTextFontName))
-            .Bind(_ => Calls.Of(() => Font.FromRichTextProperties(richTextFontName, bold, italic, underlined, strikethrough))).OnMainThread;
-
-    public static IO<Option<Font>> Substitute(Font font) => IO.lift(() => Optional(font.GetSubstituteFont())).OnMainThread;
-
-    public static bool IsSingleStroke(Font font) => font.IsSingleStrokeFont;
-
-    public static bool IsEngraving(Font font) => font.IsEngravingFont;
-
-    public static bool IsSimulated(Font font) => font.IsSimulated;
+    // --- [METRICS]
 
     public static unsafe IO<FontMetrics> Metrics(Font font)
         => unitIO.Bind(_ => Native.Available
@@ -98,12 +80,9 @@ public static class Fonts {
 
     // --- [MESHES]
 
-    public static IO<TextMesh> Mesh(Font font, string text, double height, Tolerances tolerances)
-        => Mesh(font, text, height, tolerances, new TextMeshOptions());
-
-    public static IO<TextMesh> Mesh(Font font, string text, double height, Tolerances tolerances, TextMeshOptions options)
+    public static IO<TextMesh> Mesh(Font font, string text, double height, Tolerances tolerances, Option<TextMeshOptions> options = default)
         => unitIO.Bind(_ => Native.Available
-            ? Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => MeshInto(mesh, font, text, height, tolerances, options)))
+            ? Scopes.Transfer(static () => new Mesh(), mesh => IO.lift(() => MeshInto(mesh, font, text, height, tolerances, options.IfNone(static () => new TextMeshOptions()))))
             : IO.fail<TextMesh>(Native.Unavailable)).OnMainThread;
 
     private static unsafe Fin<TextMesh> MeshInto(Mesh mesh, Font font, string text, double height, Tolerances tolerances, TextMeshOptions options)

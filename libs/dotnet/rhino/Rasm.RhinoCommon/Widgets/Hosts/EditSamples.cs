@@ -1,7 +1,7 @@
+using Rasm.Editing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets.Drawing;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 

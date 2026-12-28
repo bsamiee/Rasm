@@ -13,8 +13,8 @@
 
 #include "bench/results.hpp"
 #include "bench/runner.hpp"
-#include "rhino/values/geometry.h"
-#include "rhino/values/identities.h"
+#include "rhino/geometry.h"
+#include "rhino/identities.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
 #include "rhino/widgets/interaction/solvers.hpp"
@@ -70,18 +70,18 @@ struct Attract_probe {
     }};
     fixture.drags.front().motions = fixture.parts[part].motions = {.first = 0U, .count = static_cast<std::uint32_t>(fixture.motions.size())};
 
-    with_scene_list(state, fixture, [&](rhino::widgets::drawing::List& held) {
-        auto& evaluation = rhino::widgets::drawing::viewless(held, rhino::widgets::drawing::Clock::time_point{});
+    with_scene_list(state, fixture, [&](rhino::widgets::List& held) {
+        auto& evaluation = rhino::widgets::viewless(held, rhino::widgets::Clock::time_point{});
         evaluation.screen = ON_Xform::DiagonalTransformation(pixels_per_unit, pixels_per_unit, 1.0);
-        const rhino::widgets::drawing::Reader reader{held, evaluation, part};
-        const auto motions = rhino::widgets::interaction::carriers_of(reader.rows(), part);
-        auto drag = rhino::widgets::interaction::Drag{};
-        drag.base = rhino::widgets::drawing::base_of(held, evaluation);
-        drag.inverse = rhino::widgets::interaction::placement_of(reader, motions, fixture.values).Inverse();
+        const rhino::widgets::Reader reader{held, evaluation, part};
+        const auto motions = rhino::widgets::carriers_of(reader.rows(), part);
+        auto drag = rhino::widgets::Drag{};
+        drag.base = rhino::widgets::base_of(held, evaluation);
+        drag.inverse = rhino::widgets::motion_xform_of(reader, motions, fixture.values).Inverse();
         drag.start = reader.placement().frame.origin;
         drag.part = part;
         drag.primary = component;
-        const rhino::widgets::drawing::Reader base{drag.base.snapshot, drag.base.evaluation, drag.part};
+        const rhino::widgets::Reader base{drag.base.snapshot, drag.base.evaluation, drag.part};
         const ON_3dPoint anchor = drag.inverse * drag.start;
 
         std::array<Attract_probe, samples> probes{};
@@ -97,9 +97,7 @@ struct Attract_probe {
         const auto snap = [&](const Attract_probe& probe) {
             auto trial = probe.trial;
             drag.sampled = probe.pointer;
-            return rhino::widgets::interaction::attract(reader, base, drag, component, std::span{trial}.first(component_count), limit)
-                .and_then(&rhino::widgets::interaction::Magnet::landmark)
-                .value_or(count);
+            return rhino::widgets::attract(reader, base, drag, component, std::span{trial}.first(component_count), limit).and_then(&rhino::widgets::Magnet::landmark).value_or(count);
         };
         const auto& warm = probes.back();
         verify(state, warm.landmark, snap(warm));

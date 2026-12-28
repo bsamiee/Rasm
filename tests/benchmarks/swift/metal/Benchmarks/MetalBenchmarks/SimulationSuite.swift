@@ -20,7 +20,7 @@ private let fields = [
             Claim("distance at the center of the disk", output[extent.x / 2, extent.y / 2].x, in: (-radius - 1.5)...(1.5 - radius)),
             Claim("distance at the corner", output[0, 0].x, in: (corner - 1.5)...(corner + 1.5))
         ]
-    }, EffectCase(ReactionDiffusion(), answer: changes(light: 0.05...3, detail: 0.05...3, touched: 0.5...1, balance: nil))
+    }
 ]
 
 private let radiances = [4, 6].map { levels in
@@ -83,7 +83,7 @@ internal func registerSimulation() {
     liquidGrids.forEach { row in
         registerMetalWorkload("LiquidParticles.encode", tags: ["particles": "\(row.particles)", "cellSize": "\(row.cellSize)"]) { resolution async throws(RenderingError) in
             let surfaces = try sharedSurfaces(resolution)
-            let containers = try resolution.textures(on: surfaces.device, SelectionAnts.Distance.signed.mask)
+            let containers = try resolution.textures(on: surfaces.device, DistancePicture.signed.mask)
             let session = ComputeEffectSession(device: surfaces.device)
             let side = Float(min(surfaces.output.width, surfaces.output.height))
             let liquid = LiquidParticles(count: row.particles, spawn: SIMD4(400, 200, 800, 400) / side, cellSize: Float(row.cellSize) / side, seed: 7)

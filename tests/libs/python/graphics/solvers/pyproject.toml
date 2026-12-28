@@ -1,0 +1,13 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-solvers-tests"
+version = "0.1.0"
+
+dependencies = [
+    "msgspec",
+    "pytest",
+    "rasm-bindings",
+    "rasm-solvers",
+    "rasm-testing",
+]

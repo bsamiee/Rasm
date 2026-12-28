@@ -3,6 +3,9 @@ using Darkroom.Looks;
 using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime.Text;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -10,9 +13,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.UI;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Interfaces;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -27,9 +27,9 @@ internal static class QueueCommands {
         public Option<RunAct> Act { get; init; }
     }
 
-    public static CommandDefinition Queue { get; } = new("DarkroomQueue", new CommandInput.Document(static run => Queued(run.Document)));
+    public static CommandDefinition Queue { get; } = new("DarkroomQueue", static run => Queued(run.Document));
 
-    public static CommandDefinition RenderJob { get; } = new("DarkroomRenderJob", new CommandInput.Document(QueueRun.Job));
+    public static CommandDefinition RenderJob { get; } = new("DarkroomRenderJob", QueueRun.Job);
 
     public static Seq<CommandDefinition> All { get; } = [Queue, RenderJob];
 
@@ -42,10 +42,7 @@ internal static class QueueCommands {
            from quality in RenderQuality.Of(doc)
            from environments in Contents.Rows(doc, RenderContentKind.Environment)
            from act in new Stages<Menu, RunAct>(menu, static _ =>
-                   Prompt.Of(Wording.Write(LocalText.Culture, "Queue.Prompt"), new ValueRequest<Unit>(new Domain<Unit>.Any()),
-                       static _ => IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled)) with {
-                       Accepts = new() { Nothing = Some(new NothingEntry<StageStep<Menu, RunAct>>(None, IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled))) },
-                   }) {
+                   Prompt.Choose(Wording.Write(LocalText.Culture, "Queue.Prompt"), IO.fail<StageStep<Menu, RunAct>>(Errors.Cancelled))) {
                Properties = [
                    Property.Of(static (Menu menu) => menu.Draft.Label,
                        static (menu, label) => menu with { Draft = menu.Draft with { Name = Conversions.Present(label) } }) with {

@@ -32,7 +32,7 @@ public readonly union ObjectSectionStyle(ObjectSectionAttributesSource, Componen
             (custom.Map<ObjectSectionStyle>(static style => style)
                 || Conversions.Present(attributes.SectionStyleIndex)
                     .Filter(_ => attributes.SectionAttributesSource is ObjectSectionAttributesSource.FromObject)
-                    .Map<ObjectSectionStyle>(static index => new ComponentRef<SectionStyle>.ByIndex(index)))
+                    .Map<ObjectSectionStyle>(static index => new ComponentRef<SectionStyle>(index)))
             .IfNone(() => attributes.SectionAttributesSource));
 
     internal IO<Unit> Apply(RhinoDoc doc, ObjectAttributes staged) {
@@ -55,7 +55,7 @@ public readonly union ObjectMaterial(ObjectMaterialSource, ComponentRef<Material
         => IO.lift(ObjectMaterial () => owner.Attributes.MaterialSource switch {
             ObjectMaterialSource.MaterialFromObject =>
                 (Optional(owner.RenderMaterial).Map<ObjectMaterial>(static material => material.Id)
-                    || Conversions.Present(owner.Attributes.MaterialIndex).Map<ObjectMaterial>(static index => new ComponentRef<Material>.ByIndex(index)))
+                    || Conversions.Present(owner.Attributes.MaterialIndex).Map<ObjectMaterial>(static index => new ComponentRef<Material>(index)))
                 .IfNone(static () => ObjectMaterialSource.MaterialFromObject),
             ObjectMaterialSource.MaterialFromLayer or ObjectMaterialSource.MaterialFromParent => owner.Attributes.MaterialSource,
         }).OnMainThread;

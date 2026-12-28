@@ -1,3 +1,5 @@
+using System.Drawing;
+using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -9,7 +11,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
-using Rasm.Skia.Editing.Properties;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -27,6 +29,11 @@ namespace Rasm.RhinoCommon.Render;
 public enum CheckGrade { Refusal, Caution }
 
 public sealed record RenderPlan(RhinoDoc Document, Seq<RenderJob> Jobs, Seq<FileOutput> Outputs) {
+    public ViewportSet Views { get; init; } = new ViewportTarget.Active();
+    public long Reserve { get; init; } = 256L << 20;
+    public long Required { get; init; }
+    public double MemoryShare { get; init; } = 0.8d;
+
     private Func<RhinoDoc, IO<LinkClosure>> ReadLinks { get; init; } = OpenLinks;
     private Func<RhinoDoc, IO<DefinitionGraph>> ReadDefinitions { get; init; } = DefinitionGraph.Read;
 
@@ -66,85 +73,71 @@ public sealed record RenderFindings(Seq<RenderFinding> Found) {
         };
 
     public static IO<RenderFindings> Of(RenderPlan plan, Option<Seq<RenderCheck>> checks = default)
-        => IO.lift(plan.Preflight).Bind(scope => checks.IfNone(static () => RenderCheck.Standard()).MapM(check => check.Find(scope)))
+        => IO.lift(plan.Preflight).Bind(scope => checks.IfNone(static () => RenderCheck.Standard).MapM(check => check.Find(scope)))
             .Map(static found => new RenderFindings(found.Flatten()));
 }
 
 public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) {
-    public static Seq<RenderCheck> Standard(long reserve = StandardCheck.DefaultReserve, double share = StandardCheck.DefaultShare, params Seq<StandardCheck> without)
-        => toSeq(StandardCheck.Items).Filter(kind => !without.Exists(held => held == kind)).Map(kind => kind.Check(reserve, share));
-}
-
-[SmartEnum]
-public sealed partial class StandardCheck {
-    internal const long DefaultReserve = 256L << 20;
-    internal const double DefaultShare = 0.8d;
-
-    private StandardCheck(RenderCheck check) : this((_, _, _) => check) { }
-
-    [UseDelegateFromConstructor]
-    public partial RenderCheck Check(long reserve = DefaultReserve, double share = DefaultShare, long required = 0L);
 
     // --- [JOBS]
 
-    public static readonly StandardCheck RendererInstalled = new(Each(static (_, job, index) => job.Renderer.Id.Map(id => Conversions.Present(
+    public static RenderCheck RendererInstalled { get; } = Each(static (_, job, index) => job.Renderer.Id.Map(id => Conversions.Present(
         !PlugIn.PlugInExists(id, out bool _, out bool _),
         Found(CheckGrade.Refusal, RhinoReason.Missing, id, index) with {
             Remedy = job.Renderer switch {
                 Renderer.Current => Some(new Remedy(LocalText.Of("Render with Rhino Render").Local, CyclesSettings.PlugInId.Bind(static plugIn => Renderer.Chosen.Write(plugIn)))),
                 Renderer.Installed or Renderer.Own => Option<Remedy>.None,
             },
-        }).ToSeq())));
+        }).ToSeq()));
 
-    public static readonly StandardCheck ViewExists = new(Each(static (doc, job, index) => job.View.Match(
-        Some: view => view.Exists(doc).Map(exists => Conversions.Present(!exists, Found(CheckGrade.Refusal, RhinoReason.Missing, view, index)).ToSeq()),
-        None: static () => IO.pure(Seq<RenderFinding>()))));
+    public static RenderCheck ViewExists { get; } = Each(static (plan, job, index) => job.View.Match(
+        Some: view => view.Exists(plan.Document).Map(exists => Conversions.Present(!exists, Found(CheckGrade.Refusal, RhinoReason.Missing, view, index)).ToSeq()),
+        None: static () => IO.pure(Seq<RenderFinding>())));
 
-    public static readonly StandardCheck OverscanPossible = new(Each(static (_, job, index) => IO.pure(Conversions.Present(
+    public static RenderCheck OverscanPossible { get; } = Each(static (_, job, index) => IO.pure(Conversions.Present(
         job.Overscan > 0d && job.View.Exists(static view => view is RenderView.Snapshot),
-        Found(CheckGrade.Refusal, RhinoReason.Unsupported, (job.View, job.Overscan), index)).ToSeq())));
+        Found(CheckGrade.Refusal, RhinoReason.Unsupported, (job.View, job.Overscan), index)).ToSeq()));
 
-    public static readonly StandardCheck SizeValid = new(Each(static (doc, job, index) => job.Extent(doc)
+    public static RenderCheck SizeValid { get; } = Each(static (plan, job, index) => job.Extent(plan.Document)
         .Map(size => Conversions.Present(size is not { Width: > 0, Height: > 0 }, Found(CheckGrade.Refusal, RhinoReason.OutOfRange, size, index)).ToSeq())
-        | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(Seq(Found(CheckGrade.Refusal, RhinoReason.OutOfRange, job.Start, index, error))))));
+        | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(Seq(Found(CheckGrade.Refusal, RhinoReason.OutOfRange, job.Start, index, error)))));
 
     // --- [OUTPUTS]
 
-    public static readonly StandardCheck OutputWritable = new(Outputs(static rows => rows.Bind(static row => row.Folder.Match(
+    public static RenderCheck OutputWritable { get; } = Outputs(static (_, rows) => rows.Bind(static row => row.Folder.Match(
         Succ: folder => row.Nearest.Exists(static existing => !existing.Attributes.HasFlag(FileAttributes.ReadOnly)) switch {
             true => Seq<RenderFinding>(),
             false => Seq(Found(CheckGrade.Refusal, RhinoReason.Unwritable, folder)),
         },
-        Fail: error => Seq(Found(CheckGrade.Refusal, RhinoReason.Unwritable, row.Output.Folder, None, error))))));
+        Fail: error => Seq(Found(CheckGrade.Refusal, RhinoReason.Unwritable, row.Output.Folder, None, error)))));
 
-    public static readonly StandardCheck RhinoIdle = new(Each(static (_, job, index) => RenderSession.Latest(job.Renderer)
+    public static RenderCheck RhinoIdle { get; } = Each(static (_, job, index) => RenderSession.Latest(job.Renderer)
         .Bind(static found => found.Traverse(static session => session.State).As())
         .Map(state => state
             .Filter(static held => held.Status is RenderStatus.Initializing or RenderStatus.Rendering or RenderStatus.Paused or RenderStatus.Waiting)
             .Map(held => Found(CheckGrade.Refusal, RhinoReason.Taken, (job.Renderer, held.Status), index))
-            .ToSeq())));
+            .ToSeq()));
 
-    public static readonly StandardCheck Space = new(static (reserve, _, required) =>
-        Outputs(rows => rows.Choose(row =>
-            from folder in row.Folder.ToOption()
-            from existing in row.Nearest
-            from free in Try.lift(() => new DriveInfo(existing.FullName).AvailableFreeSpace).Run().ToOption()
-            let total = long.CreateSaturating((Int128)reserve + required)
-            where reserve < 0 || required < 0 || (Int128)free < (Int128)reserve + required
-            select Found(CheckGrade.Refusal, RhinoReason.Unwritable, (folder, free, required: total)))));
+    public static RenderCheck Space { get; } = Outputs(static (plan, rows) => rows.Choose(row =>
+        from folder in row.Folder.ToOption()
+        from existing in row.Nearest
+        from free in Try.lift(() => new DriveInfo(existing.FullName).AvailableFreeSpace).Run().ToOption()
+        let required = long.CreateSaturating((Int128)plan.Reserve + plan.Required)
+        where plan.Reserve < 0 || plan.Required < 0 || free < required
+        select Found(CheckGrade.Refusal, RhinoReason.Unwritable, (folder, free, required))));
 
     // --- [LINKS]
 
-    public static readonly StandardCheck LinksReadable = new(Linked(static (doc, links, graph) =>
+    public static RenderCheck LinksReadable { get; } = Linked(static (doc, links, graph) =>
         links.Broken.Map(broken => Linked(doc, links, graph, broken.Link,
             Found(CheckGrade.Refusal, RhinoReason.Unreadable, (broken.Link.Name, Stored(broken.Link.Target)), None, broken.Error)))
         + links.Graph.Components.Cyclic.Map(cycle => {
             RenderFinding failure = Found(CheckGrade.Refusal, RhinoReason.Unreadable, cycle.Choose(Stored));
             return cycle.Head.Bind(model => toSeq(links.Graph.InEdges(model)).Find(edge => cycle.Exists(source => source == edge.Source)))
                 .Map(edge => Linked(doc, links, graph, edge, failure)).IfNone(failure);
-        })));
+        }));
 
-    public static readonly StandardCheck LinksCurrent = new(Linked(static (doc, links, graph) =>
+    public static RenderCheck LinksCurrent { get; } = Linked(static (doc, links, graph) =>
         links.Stale.Map(stale => Linked(doc, links, graph, stale, Found(CheckGrade.Caution, RhinoReason.Mismatched, (stale.Name, Stored(stale.Target)))))
         + links.Mismatched.Map(row => Linked(doc, links, graph, row.Link,
             Found(CheckGrade.Caution, RhinoReason.Mismatched, (row.Link.Name, row.Link.UnitSystem, Stored(row.Link.Target), row.FileUnit))))
@@ -153,47 +146,80 @@ public sealed partial class StandardCheck {
             Found(CheckGrade.Caution, RhinoReason.Declined, LinkedInstanceDefinitionUpdateStyle.Prompt) with {
                 Remedy = Some(new Remedy(LocalText.Of("Update linked blocks without asking").Local,
                     IO.lift(() => ignore(doc.LinkedInstanceDefinitionUpdate = LinkedInstanceDefinitionUpdateStyle.AlwaysUpdate)))),
-            }).ToSeq()));
+            }).ToSeq());
 
     // --- [CONTENT]
 
-    public static readonly StandardCheck TexturesFound = new(new RenderCheck(static plan =>
-        IO.lift(() => Missing(plan.Document, Surfaces(plan.Document))).OnMainThread));
+    public static RenderCheck TexturesFound { get; } = new(static plan =>
+        IO.lift(() => Missing(plan.Document, Surfaces(plan.Document))).OnMainThread);
 
-    public static readonly StandardCheck SurroundingsFound = new(Each(static (doc, job, index) =>
-        job.Inspect(doc, (_, settings) => use(() => settings.GroundPlane).Bind(ground => IO.lift(() =>
-            (RenderEnvironments.ForRendering(doc, settings).Choose(static row => row.Environment.Map<RenderContent>(identity))
-                + Conversions.Present(ground.Enabled, ground.MaterialInstanceId).Bind(id => Optional<RenderContent>(doc.RenderMaterials.Find(id))).ToSeq())
-            .Distinct().Bind(static content => Files(content).Map(asset => (asset.Path, asset.Texture, Objects: Seq<Guid>(), Owner: Conversions.Present(content.Name)))).Strict())).Map(assets => Missing(doc, assets, Some(index))))
-            | @catch(static error => error.Only(RhinoReason.Invalid, RhinoReason.OutOfRange, RhinoReason.Missing, RhinoReason.Unsupported), static _ => IO.pure(Seq<RenderFinding>()))));
+    public static RenderCheck SurroundingsFound { get; } = Framed(static (plan, _, index, _, settings) =>
+        use(() => settings.GroundPlane).Bind(ground => IO.lift(() =>
+            (RenderEnvironments.ForRendering(plan.Document, settings).Choose(static row => row.Environment.Map<RenderContent>(identity))
+                + Conversions.Present(ground.Enabled, ground.MaterialInstanceId).Bind(id => Optional<RenderContent>(plan.Document.RenderMaterials.Find(id))).ToSeq())
+            .Distinct().Bind(static content => Files(content).Map(asset => (asset.Path, asset.Texture, Objects: Seq<Guid>(), Owner: Conversions.Present(content.Name)))).Strict()))
+            .Map(assets => Missing(plan.Document, assets, Some(index))));
 
-    public static readonly StandardCheck FontsFound = new(new RenderCheck(static plan => Fonts.Missing(plan.Document).Map(static fonts =>
+    public static RenderCheck FontsFound { get; } = new(static plan => Fonts.Missing(plan.Document).Map(static fonts =>
         fonts.RhinoCount.Filter(static count => count > 0u).Map(static count => Found(CheckGrade.Caution, RhinoReason.Missing, count)).ToSeq()
-        + fonts.CandidateNames.Map(static name => Found(CheckGrade.Caution, RhinoReason.Missing, name)))));
+        + fonts.CandidateNames.Map(static name => Found(CheckGrade.Caution, RhinoReason.Missing, name))));
+
+    // --- [VIEWS]
+
+    public static RenderCheck ViewsMatch { get; } = new(static plan =>
+        (from views in ViewLighting.Read(plan.Document, plan.Views)
+         from model in PictureLighting.Of(plan.Document)
+         from found in plan.Jobs.IsEmpty
+             ? IO.pure(Unlike(plan, views, model, model, None))
+             : Framed((_, job, index, _, settings) => PictureLighting.Of(plan.Document, new RenderSettingsSource.Detached(settings), job.Renderer)
+                 .Map(rendered => Unlike(plan, views, model, rendered, Some((job, index))))).Find(plan)
+         select found) | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Seq<RenderFinding>())));
 
     // --- [RESOURCES]
 
-    public static readonly StandardCheck GpuAvailable = new(Each(static (_, job, index) =>
+    public static RenderCheck GpuAvailable { get; } = Each(static (_, job, index) =>
         from id in job.Renderer.Id
         from cycles in CyclesSettings.PlugInId
         let safe = RhinoApp.IsSafeModeEnabled
-        select Conversions.Present(safe && id == cycles, Found(CheckGrade.Caution, RhinoReason.Unavailable, (id, nameof(RhinoApp.IsSafeModeEnabled)), index)).ToSeq()));
+        select Conversions.Present(safe && id == cycles, Found(CheckGrade.Caution, RhinoReason.Unavailable, (id, nameof(RhinoApp.IsSafeModeEnabled)), index)).ToSeq());
 
-    public static readonly StandardCheck Memory = new(static (_, share, _) =>
-        Each((doc, job, index) => job.Inspect(doc, (size, settings) => ChannelRequest.Read(settings).Map(request => {
-            long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
-            long bytes = long.CreateSaturating((Int128)size.Width * size.Height * request.PixelBytes);
-            return Conversions.Present(!double.IsFinite(share) || bytes > share * available,
-                Found(CheckGrade.Caution, RhinoReason.OutOfMemory, (bytes, available, share), index)).ToSeq();
-        })) | @catch(static error => error.Only(RhinoReason.Invalid, RhinoReason.OutOfRange, RhinoReason.Missing, RhinoReason.Unsupported), static _ => IO.pure(Seq<RenderFinding>()))));
+    public static RenderCheck Memory { get; } = Framed(static (plan, _, index, size, settings) => ChannelRequest.Read(settings).Map(request => {
+        long available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
+        long bytes = long.CreateSaturating((Int128)size.Width * size.Height * request.PixelBytes);
+        return Conversions.Present(!double.IsFinite(plan.MemoryShare) || bytes > plan.MemoryShare * available,
+            Found(CheckGrade.Caution, RhinoReason.OutOfMemory, (bytes, available, plan.MemoryShare), index)).ToSeq();
+    }));
 
-    public static readonly StandardCheck AutoSaveOff = new(new RenderCheck(static _ => IO.lift(static () => Conversions.Present(
+    public static RenderCheck AutoSaveOff { get; } = new(static _ => IO.lift(static () => Conversions.Present(
         SupportOptions.AutoSaveRenderings(),
         Found(CheckGrade.Caution, RhinoReason.Repeated, nameof(SupportOptions.AutoSaveRenderings)) with {
             Remedy = Some(new Remedy(LocalText.Of("Stop Rhino saving renderings").Local, IO.lift(static () => SupportOptions.SetAutoSaveRenderings(b: false)))),
-        }).ToSeq())));
+        }).ToSeq()));
+
+    // --- [ROWS]
+
+    public static Seq<RenderCheck> Standard { get; } = [
+        RendererInstalled, ViewExists, OverscanPossible, SizeValid, OutputWritable, RhinoIdle, Space,
+        LinksReadable, LinksCurrent, TexturesFound, SurroundingsFound, FontsFound, ViewsMatch, GpuAvailable, Memory, AutoSaveOff,
+    ];
 
     // --- [FINDINGS]
+
+    private static Seq<RenderFinding> Unlike(RenderPlan plan, Seq<ViewLighting> views, PictureLighting model, PictureLighting rendered, Option<(RenderJob Job, int Index)> asked)
+        => views.Bind(view => view.Differences(model, rendered).Map(difference =>
+            new RenderFinding(CheckGrade.Caution, Error.New(difference.Statement, Fault.Of(RhinoReason.Mismatched, difference))) {
+                Owner = Some(view.Mode.Name),
+                Job = asked.Map(static held => held.Index),
+                Remedy = asked.Filter(_ => difference.Aspect.Compare(view.Name, view.Shows(model), model).IsNone).Match(
+                    Some: held => difference.Aspect.Copy.Map(copy => Lit(plan.Document, held.Job, copy)),
+                    None: () => Some(view.Matching(plan.Document, difference.Aspect, model))),
+            })).Strict();
+
+    private static Remedy Lit(RhinoDoc doc, RenderJob job, Func<RenderSettings, RenderSettings, IO<Unit>> copy) {
+        string caption = LocalText.Of("Light the model as this render").Local;
+        return new Remedy(caption, Commits.Commit(doc, caption, job.Inspect(doc, (_, settings) =>
+            RenderSettingsSource.Edit(doc, Step.Write<RenderSettings>(held => copy(settings, held))))));
+    }
 
     private static RenderFinding Linked(RhinoDoc doc, LinkClosure links, DefinitionGraph graph, DefinitionLink link, RenderFinding finding) {
         static Seq<T> Reach<T>(Seq<T> roots, Func<T, Seq<T>> parents) where T : notnull
@@ -245,7 +271,7 @@ public sealed partial class StandardCheck {
                             return Conversions.Present(texture.FileName).Map(static path => (Path: path, Texture: Option<Guid>.None));
                     }).Strict());
 
-        return FrameLayers.Members(FrameLayers.Objects(doc)).Bind(row => Assets(row.Item).Map(asset => (asset.Path, asset.Texture, row.Objects, Owner: row.Name)));
+        return SceneMember.Of(SceneMember.Placed(doc)).Bind(row => Assets(row.Item).Map(asset => (asset.Path, asset.Texture, row.Objects, Owner: row.Name)));
     }
 
     private static Seq<RenderFinding> Missing(
@@ -303,11 +329,15 @@ public sealed partial class StandardCheck {
     private static RenderFinding Found(CheckGrade grade, RhinoReason reason, object subject, Option<int> job = default, Option<Error> inner = default)
         => new(grade, Fault.Of(reason, subject, job, inner)) { Job = job };
 
-    private static RenderCheck Each(Func<RhinoDoc, RenderJob, int, IO<Seq<RenderFinding>>> find)
-        => new(plan => plan.Jobs.Map((job, index) => (Job: job, Index: index)).MapM(row => find(plan.Document, row.Job, row.Index)).Map(static found => found.Flatten()));
+    private static RenderCheck Each(Func<RenderPlan, RenderJob, int, IO<Seq<RenderFinding>>> find)
+        => new(plan => plan.Jobs.Map((job, index) => (Job: job, Index: index)).MapM(row => find(plan, row.Job, row.Index)).Map(static found => found.Flatten()));
 
-    private static RenderCheck Outputs(Func<Seq<(FileOutput Output, Fin<FolderPath> Folder, Option<DirectoryInfo> Nearest)>, Seq<RenderFinding>> find)
-        => new(plan => IO.lift(() => find(plan.Outputs
+    private static RenderCheck Framed(Func<RenderPlan, RenderJob, int, Size, RenderSettings, IO<Seq<RenderFinding>>> find)
+        => Each((plan, job, index) => job.Inspect(plan.Document, (size, settings) => find(plan, job, index, size, settings))
+            | @catch(static error => error.Only(RhinoReason.Invalid, RhinoReason.OutOfRange, RhinoReason.Missing, RhinoReason.Unsupported), static _ => IO.pure(Seq<RenderFinding>())));
+
+    private static RenderCheck Outputs(Func<RenderPlan, Seq<(FileOutput Output, Fin<FolderPath> Folder, Option<DirectoryInfo> Nearest)>, Seq<RenderFinding>> find)
+        => new(plan => IO.lift(() => find(plan, plan.Outputs
             .Map(output => (Output: output, Folder: output.Folder.Of(Conversions.Present(plan.Document.Path).Bind(static path => FilePath.From(path).ToOption()))))
             .Map(static row => (row.Output, row.Folder, Nearest: row.Folder.ToOption().Bind(static folder =>
                 toSeq(LanguageExt.List.unfold(Some(new DirectoryInfo(folder.To())), static current => current.Map(static held => (held, Optional(held.Parent)))))

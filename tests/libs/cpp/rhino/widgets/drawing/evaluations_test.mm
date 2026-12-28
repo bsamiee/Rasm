@@ -23,7 +23,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/registrations.hpp"
+#include "rhino/registrations.hpp"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/formats.hpp"
 #include "rhino/widgets/drawing/model.hpp"
@@ -34,7 +34,7 @@
 #include "testing/string_makers.hpp"
 #include "testing/tolerance.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 namespace {
 

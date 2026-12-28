@@ -5,10 +5,10 @@ using AppKit;
 using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
+using Rasm.Editing.Fields;
 using Rasm.Eto.Panes;
 using Rasm.Skia.Input;
-using Rasm.Skia.Interfaces;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Eto.Input;

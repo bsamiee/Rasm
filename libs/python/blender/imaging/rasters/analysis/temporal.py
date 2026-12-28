@@ -9,8 +9,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
-from rasm.rasters.errors import RasterReason
 
+from rasm.rasters.errors import RasterReason
 from rasm.rasters.files.buffers import checked, pixels, unassociated
 from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.records.fields import NonNegative

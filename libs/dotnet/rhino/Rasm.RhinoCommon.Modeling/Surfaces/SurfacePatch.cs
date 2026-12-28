@@ -47,7 +47,9 @@ public readonly union BlendCenter(Point3d, (Point3d Point, Vector3d Normal), Ble
 }
 
 public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
-    public sealed record Planar : SurfacePatch;
+    public sealed record Planar : SurfacePatch {
+        public Option<Plane> Frame { get; init; }
+    }
 
     public sealed record Edges : SurfacePatch;
 
@@ -99,9 +101,11 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
             Variational patch => [.. patch.Inner, .. patch.Initial.ToSeq()],
             Planar or Edges or Blend => Seq<GeometryBase>(),
         }], this switch {
-            Planar => IO.lift(() => Shapes<Curve>.Typed(boundary))
-                .Bind(curves => Shapes<Brep>.Mapped(() => (Brep.CreatePlanarBrepsWithIndexMap(curves, conditions.Tolerances.Absolute, out int[][] sources), sources), minimum: 1)
-                    .Map(made => made with { Findings = made.Unused(curves.Count) })),
+            Planar { Frame: var frame } => IO.lift(() => Shapes<Curve>.Typed(boundary)).Bind(curves => frame.Match(
+                Some: plane => Calls.Of(() => Brep.CreateTrimmedPlane(plane, curves))
+                    .Map(brep => new Shapes<Brep>(brep) { Sources = [toSeq(Range(0, curves.Count))] }),
+                None: () => Shapes<Brep>.Mapped(() => (Brep.CreatePlanarBrepsWithIndexMap(curves, conditions.Tolerances.Absolute, out int[][] sources), sources), minimum: 1)
+                    .Map(made => made with { Findings = made.Unused(curves.Count) }))),
             Edges => IO.lift(() => Shapes<Curve>.Typed(boundary)).Bind(curves => curves.Count switch {
                 >= 2 and <= 4 => Calls.Of(() => Brep.CreateEdgeSurface(curves)).Map(static brep => new Shapes<Brep>(brep)),
                 var count => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Mismatched, (nameof(Edges), count))),

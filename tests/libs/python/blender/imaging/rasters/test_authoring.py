@@ -4,6 +4,7 @@ import pathlib
 
 import numpy
 import PyOpenColorIO
+
 from rasm.rasters.color.authoring import ConfigBuild
 from rasm.testing.outcomes import settled
 

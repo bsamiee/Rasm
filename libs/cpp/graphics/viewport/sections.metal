@@ -10,6 +10,8 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool notched [[function_constant(viewport_section_constant_notched)]];
+constant bool colored [[function_constant(viewport_section_constant_colored)]];
+constant bool writes_color = is_function_constant_defined(colored) && colored;
 
 constexpr constant uint section_ways = viewport_section_curve_vertices / 3U;
 constexpr constant float4 out_of_sight(2.0F, 2.0F, 2.0F, 1.0F);
@@ -34,6 +36,7 @@ struct Surface_vertex {
     float planes [[clip_distance]][viewport_section_most_planes];
     float3 world [[user(world)]];
     float3 normal [[user(normal)]];
+    float4 color [[user(color)]];
     uint body [[flat, user(body)]];
 };
 
@@ -41,6 +44,7 @@ struct Surface_varying {
     float4 position [[position]];
     float3 world [[user(world)]];
     float3 normal [[user(normal)]];
+    float4 color [[user(color)]];
     uint body [[flat, user(body)]];
 };
 
@@ -52,12 +56,14 @@ struct Surface_planes {
     float4 position [[color(0)]];
     float4 normal [[color(1)]];
     uint2 identity [[color(2)]];
+    float4 color [[color(4), function_constant(writes_color)]];
 };
 
 struct Filled_planes {
     float4 position [[color(0)]];
     float4 normal [[color(1)]];
     uint2 identity [[color(2)]];
+    float4 color [[color(4), function_constant(writes_color)]];
     float depth [[depth(any)]];
 };
 
@@ -124,6 +130,8 @@ static inline auto counted(const uint4 held, const uint body, const uint way, co
     return uint4(same ? held.x : filling_body(held, bodies), own, as_type<uint>(uchar4(as_type<uchar4>(same ? held.z : 0U) + turn)), held.w);
 }
 
+static inline auto shown_body(const device uint* const shown, const uint instance) -> uint { return shown != nullptr ? shown[instance] : instance; }
+
 static inline auto unclipped(const viewport::View view, const float4 place) -> float4 {
     const float4 clip = view.projection * place;
     return float4(clip.xy, 0.5F * clip.w, clip.w);
@@ -137,14 +145,18 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
     return {uint4(0U, 0U, 0U, opened_plane(section, viewport::View::from(section.camera).ray(pixel.xy)))};
 }
 
-[[vertex]] Counted_vertex viewport_section_count_vertex(
-    const uint vertex_number [[vertex_id]], const uint number [[instance_id]], constant viewport_section& section [[buffer(0)]], const device viewport_body* const bodies [[buffer(1)]]) {
+[[vertex]] Counted_vertex viewport_section_count_vertex(const uint vertex_number [[vertex_id]],
+    const uint instance [[instance_id]],
+    constant viewport_section& section [[buffer(0)]],
+    const device viewport_body* const bodies [[buffer(1)]],
+    const device uint* const shown [[buffer(2)]]) {
+    const uint number = shown_body(shown, instance);
     const device viewport_body& body = bodies[number];
     const auto placed = [&] {
         const float3 world = viewport::Placement::of(body).point(float3(body.positions[body.triangles[vertex_number]]));
         return Counted_vertex{unclipped(viewport::View::from(section.camera), float4(world, 1.0F)), world, number};
     };
-    return body.fill == viewport_fill_solid ? placed() : Counted_vertex{out_of_sight, float3(0.0F), number};
+    return body.fill == viewport_fill_solid && viewport::draws(body, vertex_number / 3U) ? placed() : Counted_vertex{out_of_sight, float3(0.0F), number};
 }
 
 [[fragment]] Section_count viewport_section_count(const Counted_vertex in [[stage_in]],
@@ -156,18 +168,21 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
     return {behind ? counted(held, in.body, 0U, clockwise, bodies) : held};
 }
 
-[[vertex]] Curve_vertex viewport_section_curve_vertex(
-    const uint vertex_number [[vertex_id]], const uint instance [[instance_id]], constant viewport_section& section [[buffer(0)]], const device viewport_body* const bodies [[buffer(1)]]) {
-    const uint number = instance / section.count;
+[[vertex]] Curve_vertex viewport_section_curve_vertex(const uint vertex_number [[vertex_id]],
+    const uint instance [[instance_id]],
+    constant viewport_section& section [[buffer(0)]],
+    const device viewport_body* const bodies [[buffer(1)]],
+    const device uint* const shown [[buffer(2)]]) {
+    const uint number = shown_body(shown, instance / section.count);
     const uint index = instance % section.count;
+    const uint triangle = vertex_number / viewport_section_curve_vertices;
     const uint way = vertex_number / 3U % section_ways;
     const uint corner = vertex_number % 3U;
     const device viewport_body& body = bodies[number];
     const viewport_plane plane = section.planes[index];
     const auto placed = [&] {
         const viewport::Placement placement = viewport::Placement::of(body);
-        const uint first = vertex_number / viewport_section_curve_vertices * 3U;
-        const auto point = [&](const uint at) { return placement.point(float3(body.positions[body.triangles[first + at]])); };
+        const auto point = [&](const uint at) { return placement.point(float3(body.positions[body.triangles[3U * triangle + at]])); };
         const metal::float3x3 corners(point(0U), point(1U), point(2U));
         const auto height = [&](const uint at) { return viewport::beyond(plane, corners[at]) + section.tolerance; };
         const Section_curve curve = Section_curve::of(corners, float3(height(0U), height(1U), height(2U)));
@@ -176,7 +191,7 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
         return curve.found ? unclipped(viewport::View::from(section.camera), place) : out_of_sight;
     };
     const uint ways = body.fill == viewport_fill_enclosed ? section_ways : uint(body.fill == viewport_fill_below);
-    return {way < ways ? placed() : out_of_sight, number, index, way};
+    return {way < ways && viewport::draws(body, triangle) ? placed() : out_of_sight, number, index, way};
 }
 
 [[fragment]] Section_count viewport_section_curve(
@@ -194,33 +209,34 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
         const float3 point = ray.origin + plane.hit(ray) * ray.direction;
         const float4 clip = view.projection * float4(point, 1.0F);
         const device viewport_body& body = bodies[filling - 1U];
-        return {float4(point, 1.0F), float4(plane.normal(), 0.0F), viewport_identity_packed({body.object, body.cut_material, held.w}), clip.z / clip.w};
+        return {float4(point, 1.0F), float4(plane.normal(), 0.0F), viewport_identity_packed({body.object, body.cut_material, held.w}), float4(1.0F), clip.z / clip.w};
     };
-    return filling > 0U ? filled() : Filled_planes{float4(0.0F), float4(0.0F), uint2(0U), section.camera.depth.empty};
+    return filling > 0U ? filled() : Filled_planes{float4(0.0F), float4(0.0F), uint2(0U), float4(0.0F), section.camera.depth.empty};
 }
 
 // --- [SURFACES]
 
-[[vertex]] Surface_vertex viewport_surface_vertex(
-    const uint vertex_number [[vertex_id]], const uint number [[instance_id]], constant viewport_section& section [[buffer(0)]], const device viewport_body* const bodies [[buffer(1)]]) {
+[[vertex]] Surface_vertex viewport_surface_vertex(const uint vertex_number [[vertex_id]],
+    const uint instance [[instance_id]],
+    constant viewport_section& section [[buffer(0)]],
+    const device viewport_body* const bodies [[buffer(1)]],
+    const device uint* const shown [[buffer(2)]]) {
+    const uint number = shown_body(shown, instance);
     const device viewport_body& body = bodies[number];
-    const viewport::Placement placement = viewport::Placement::of(body);
-    const auto corner = [&](const uint at) { return float3(body.positions[body.triangles[at]]); };
-    const float3 world = placement.point(corner(vertex_number));
-    const float3 stored = body.normals != nullptr ? float3(body.normals[vertex_number]) : float3(0.0F);
-    const auto flat = [&] {
-        const uint first = vertex_number / 3U * 3U;
-        const float3 origin = corner(first);
-        return metal::cross(corner(first + 1U) - origin, corner(first + 2U) - origin);
+    const auto placed = [&]() -> Surface_vertex {
+        const viewport::Placement placement = viewport::Placement::of(body);
+        const float3 world = placement.point(float3(body.positions[body.triangles[vertex_number]]));
+        const auto clearance = [&](const uint index) { return !notched && index < section.count ? -viewport::beyond(section.planes[index], world) - section.tolerance : 1.0F; };
+        return {
+            viewport::View::from(section.camera).projection * float4(world, 1.0F),
+            {clearance(0U), clearance(1U), clearance(2U), clearance(3U), clearance(4U), clearance(5U), clearance(6U), clearance(7U)},
+            world,
+            safe_normalize(placement.facing * viewport::corner_normal(body, vertex_number)),
+            viewport::corner_color(body, vertex_number),
+            number
+        };
     };
-    const auto clearance = [&](const uint index) { return !notched && index < section.count ? -viewport::beyond(section.planes[index], world) - section.tolerance : 1.0F; };
-    return {
-        viewport::View::from(section.camera).projection * float4(world, 1.0F),
-        {clearance(0U), clearance(1U), clearance(2U), clearance(3U), clearance(4U), clearance(5U), clearance(6U), clearance(7U)},
-        world,
-        safe_normalize(placement.facing * (metal::any(stored != 0.0F) ? stored : flat())),
-        number
-    };
+    return viewport::draws(body, vertex_number / 3U) ? placed() : Surface_vertex{out_of_sight, {}, float3(0.0F), float3(0.0F), float4(0.0F), number};
 }
 
 [[fragment]] Surface_planes viewport_surface_fragment(const Surface_varying in [[stage_in]],
@@ -228,12 +244,7 @@ static inline auto unclipped(const viewport::View view, const float4 place) -> f
     const bool clockwise [[front_facing]],
     constant viewport_section& section [[buffer(0)]],
     const device viewport_body* const bodies [[buffer(1)]]) {
-    const auto removed = [&] {
-        return fold(Steps<viewport_section_most_planes>(section.count), section.count > 0U, [&](const uint index, const bool held) {
-            return held && viewport::beyond(section.planes[index], in.world) > -section.tolerance;
-        });
-    };
-    const bool taken = notched && removed();
-    taken ? metal::discard_fragment() : void();
-    return {float4(in.world, 1.0F), float4((clockwise ? -1.0F : 1.0F) * safe_normalize(in.normal), 0.0F), viewport_identity_packed(viewport::identity_of(bodies[in.body], triangle))};
+    const bool removed = notched && viewport::taken(section, in.world, notched);
+    removed ? metal::discard_fragment() : void();
+    return {float4(in.world, 1.0F), float4((clockwise ? -1.0F : 1.0F) * safe_normalize(in.normal), 0.0F), viewport_identity_packed(viewport::identity_of(bodies[in.body], triangle)), in.color};
 }

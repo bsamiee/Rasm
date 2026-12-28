@@ -1,227 +1,271 @@
-"""Light shafts and lens flares generated about a frame position or a bound scene object seen through the camera."""
+"""Light of a source in the picture: rays through gaps in front of it, and the flare it draws in a lens."""
 
 from collections.abc import Callable
-from enum import auto, Enum
+from enum import auto
 from functools import partial
-from itertools import starmap
 from math import tau
 from typing import Annotated, Final, override
 
 import bpy
-from expression import Ok, Option, Some
+from expression import Error, Ok, Option, Some
 import msgspec
 
-from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.addon import Addon
 from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import captured, chosen, entry_input, path_key, valued
+from rasm.compositing.effects.inputs import captured, valued
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
 from rasm.compositing.effects.records import CompositorRecord
-from rasm.compositing.operations.coordinates import dimensions
-from rasm.compositing.operations.emission import Emission, emission, emitted, emitter, Gradient, Tint
-from rasm.compositing.operations.filters import glare, highlight, HIGHLIGHTS
-from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, SEED
-from rasm.compositing.operations.optics import Sighted
-from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
+from rasm.compositing.operations.coordinates import dimensions, uv_mapped
+from rasm.compositing.operations.emission import Emission, Gradient, SpectrumKind, Tint
+from rasm.compositing.operations.filters import blurred, glare, Highlights, statistic
+from rasm.compositing.operations.motion import Clock, hashed
+from rasm.compositing.operations.optics import Iris, ProjectedPoint
+from rasm.compositing.operations.procedural import Perlin, TextureBasis
 from rasm.compositing.operations.shapes import coverage
-from rasm.datablocks.rna.conditions import Present
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.nodes.controls.ramps import Ramp, Stop
-from rasm.nodes.expressions.array_api import EXPRESSIONS
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.regions import repeat_zone
-from rasm.nodes.expressions.terms import Expr, math, mixed, rotated, Scalar, vector, xyz
+from rasm.datablocks.ids.references import IdName
+from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.textures import Noise
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.menus import MenuItem, MenuItems
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.stock import StockInput
-from rasm.rasters.geometry.apertures import Aperture
-from rasm.rasters.geometry.lenses import fringed
-from rasm.rasters.sampling.noise import stream
-from rasm.records.faults import accumulated, combined, Outcome
-from rasm.records.fields import Identifier
-from rasm.render_outputs.view_layers.passes import PassRequest
-from rasm.scene_editing.cameras.settings import camera_type
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-# --- [SOURCES]
-
-LIGHT: Final[Identifier] = "emission"
-STREAKS: Final[Identifier] = "basis"
-POSITION: Final = Socket(key="position", kind=bpy.types.NodeSocketVector2D, description="Source in frame fractions", default_value=(0.3, 0.6))
-BOUND: Final = Socket(key="object", kind=bpy.types.NodeSocketObject, description="Bound scene object")
-OCCLUSION: Final = Socket(key="occlusion", kind=bpy.types.NodeSocketBool, description="Nearer surfaces hide source", default_value=True)
-
-# --- [RAYS]
-
-THRESHOLD, SMOOTHNESS = HIGHLIGHTS.inputs
-LENGTH: Final = Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Longest march over greater frame side", min_value=0.0, default_value=0.5)
-JITTER: Final = Socket(key="jitter", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Jitter"))
-COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Scene-linear shaft tint and strength", default_value=(1.0, 1.0, 1.0, 1.0))
-
-# --- [FLARE]
-
-RADIUS: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Source disc radius over greater frame side", min_value=0.0, default_value=0.01)
-EDGE: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Edge ramp past one pixel over greater frame side", min_value=0.0, default_value=0.01)
-STREAK_LENGTH: Final = Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Streak reach over greater frame side", min_value=0.0, default_value=0.25)
-STREAK_DENSITY: Final = Socket(key="density", kind=bpy.types.NodeSocketFloat, description="Noise cells around source", min_value=0.0, default_value=24.0)
-SHARPNESS: Final = Socket(key="sharpness", kind=bpy.types.NodeSocketFloat, description="Exponent narrowing each streak", min_value=1.0, default_value=3.0)
-BAR_LENGTH: Final = Socket(key="length", kind=bpy.types.NodeSocketFloat, description="Bar half length over greater frame side", min_value=0.0, default_value=0.6)
-THICKNESS: Final = Socket(key="thickness", kind=bpy.types.NodeSocketFloat, description="Bar width over greater frame side", min_value=0.0, default_value=0.004)
-SQUEEZE_ANGLE: Final = Socket(key="angle", kind=bpy.types.NodeSocketFloatAngle, description="Counterclockwise squeeze axis turn")
-MAGNIFICATION: Final = Socket(key="magnification", kind=bpy.types.NodeSocketFloat, description="Ring offset from frame center over source offset", default_value=-0.4)
-RING_RADIUS: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Ring radius over greater frame side", min_value=0.0, default_value=0.2)
-RING_WIDTH: Final = Socket(key="width", kind=bpy.types.NodeSocketFloat, description="Ring width over greater frame side", min_value=0.0, default_value=0.02)
-RING_EDGE: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloat, description="Edge ramp past one pixel over greater frame side", min_value=0.0, default_value=0.02)
-SQUEEZE: Final = Socket(key="squeeze", kind=bpy.types.NodeSocketFloat, description="Horizontal aperture image compression", min_value=0.0, default_value=1.0)
-FRINGE: Final = Socket(key="fringe", kind=bpy.types.NodeSocketFloat, description="Channel radius shift, toward blue above zero", min_value=-1.0, max_value=1.0)
-FIRST: Final = Socket(key="first", kind=bpy.types.NodeSocketFloat, description="First ghost magnification", default_value=0.6)
-LAST: Final = Socket(key="last", kind=bpy.types.NodeSocketFloat, description="Last ghost magnification", default_value=-1.0)
-GHOST_RADIUS: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Largest ghost radius over greater frame side", min_value=0.0, default_value=0.03)
-VARIATION: Final = Socket(key="variation", kind=bpy.types.NodeSocketFloatFactor, description="Size and position jitter within slots", default_value=0.5)
-GHOST_EDGE: Final = Socket(key="softness", kind=bpy.types.NodeSocketFloatFactor, description="Edge ramp over ghost radius", default_value=0.3)
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, mix, vector_math, vector_rotate
+from rasm.nodes.expressions.zones import repeat_zone
+from rasm.nodes.interfaces.controls import decode_controls
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.sockets import NodeInput, PanelToggle
+from rasm.nodes.settings.ramps import ColorRamp, ColorStop
+from rasm.rasters.sampling.noise import Seed, stream
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import NonNegative, Unit
+from rasm.render.cameras.settings import camera_type
+from rasm.render.view_layers.passes import PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-
-class Grading(Enum):
-    """Ghost color sampled per aperture image or continuously along axis."""
-
-    INSTANCE = auto()
-    AXIS = auto()
+# --- [SOURCE]
 
 
-class Kind(Enum):
-    """Source at a frame position, needing no camera or depth, or at a bound scene object."""
+class SourceKind(DescribedEnum):
+    """What the light comes from."""
 
-    FRAME_POSITION = auto()
-    OBJECT = auto()
-
-
-KIND: Final = Socket(key="kind", kind=bpy.types.NodeSocketMenu, description="Frame position or bound scene object", default_value=MenuItem.of(Kind.FRAME_POSITION).name, items=MenuItems.of(Kind).items)
+    FRAME_POSITION = auto(), "A point of the frame, set by hand or keyed"
+    OBJECT = auto(), "An object of the scene, followed through the scene camera"
+    SUN = auto(), "A light too far away to move past, shining from where an object's Z axis points, as a sun lamp does"
 
 
-class Reading(Enum):
-    """Bound object read as a location, or as the direction toward a light at infinity."""
+class LightSource(msgspec.Struct, frozen=True, kw_only=True):
+    """Where the light comes from."""
 
-    POSITION = auto()
-    DIRECTION = auto()
+    kind: Annotated[Input[SourceKind], msgspec.Meta(description="What the light comes from")] = SourceKind.FRAME_POSITION
+    position: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Place in the frame, in frame fractions")] = (0.3, 0.6)
+    object: Annotated[Input[IdName | None], bpy.types.NodeSocketObject, msgspec.Meta(description="Object the light follows, or whose Z axis points to the sun")] = None
+    occlusion: Annotated[Input[bool], msgspec.Meta(description="Hide the light of an object behind surfaces nearer to the camera")] = True
+
+    def located(self, inputs: GraphInputs) -> tuple[Expr, Expr, Expr]:
+        """Returns the source's frame fractions, whether it lies ahead of the camera, and the pixels with a surface in front of it."""
+        kinds = menu_switch(self.kind, dict.fromkeys(SourceKind, 0.0))
+        placed, distant = (kinds.at(MenuItem.of(kind).name, bpy.types.NodeSocketBool) for kind in (SourceKind.FRAME_POSITION, SourceKind.SUN))
+        sighted = ProjectedPoint.of(self.object, distant)
+        occluded = switch(placed, (inputs.layer("Depth", bpy.types.NodeSocketFloat) < sighted.depth) * self.occlusion, 0.0)
+        return switch(placed, sighted.position, self.position), switch(placed, sighted.ahead, 1.0), occluded
+
+    def checked(self, scene: bpy.types.Scene) -> Outcome[None]:
+        """Refuses a source without its object, and a camera that cannot see it."""
+        match self.kind, self.object:
+            case SourceKind.FRAME_POSITION, _:
+                return Ok(None)
+            case _, None:
+                return Error(Fault.of(Reason.ABSENT, "Source", member="object"))
+            case kind, _:
+                return camera_type(*(("PERSP",) if kind is SourceKind.SUN else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene))
 
 
-READING: Final = Socket(
-    key="reading", kind=bpy.types.NodeSocketMenu, description="Location or local +Z toward distant light", default_value=MenuItem.of(Reading.POSITION).name, items=MenuItems.of(Reading).items
-)
+# --- [RAYS]
 
 
 class LightRays(CompositorRecord, frozen=True, kw_only=True):
-    """Highlight shafts marched toward a source through gaps in nearer surfaces."""
+    """Rays fanning out from a light through the gaps between nearer surfaces, as sunlight does through trees."""
+
+    length: Annotated[Input[NonNegative], msgspec.Meta(description="Reach of the rays over greater frame side", extra={"usual": (0.2, 0.8)})] = 0.5
+    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color and strength of the rays")] = (1.0, 1.0, 1.0, 1.0)
+    jitter: Annotated[Input[Unit], NodeInput(node=bpy.types.CompositorNodeGlare, input="Jitter")] = 0.0
+    source: LightSource = LightSource()
+    highlights: Highlights = Highlights()
 
     @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Adds highlight shafts marched toward the source through its depth gaps."""
-        key = highlight(shell.color, shell.input(THRESHOLD), shell.input(SMOOTHNESS))
-        position, front, occluded = located(shell)
-        rays = glare(
-            vector("SCALE", key, 1.0 - occluded),
-            "Sun Beams",
-            inputs={"Sun Position": shell.space.sampled(position), "Size": shell.input(LENGTH) * shell.space.greater / vector("LENGTH", dimensions(shell.color)), "Jitter": shell.input(JITTER)},
-        )
-        return Ok(mixed(1.0, shell.color, vector("SCALE", vector("MULTIPLY", rays, shell.input(COLOR)), front), blend="ADD"))
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Adds the highlights that nothing hides, smeared away from the light."""
+        frame, source = inputs.space, inputs.color
+        position, ahead, occluded = self.source.located(inputs)
+        light = vector_math("SCALE", self.highlights.isolated(source), 1.0 - occluded)
+        size = frame.pixels(self.length) / vector_math("LENGTH", dimensions(source))
+        rays = glare(light, "Sun Beams", inputs={"Sun Position": frame.sampled(position), "Size": size, "Jitter": self.jitter})
+        return Ok(mix(1.0, source, vector_math("SCALE", vector_math("MULTIPLY", rays, self.color), ahead), blend="ADD"))
 
     @staticmethod
     @override
     def requested(layer: str) -> Outcome[PassRequest]:
-        """Requests depth for source occlusion."""
-        return Ok(PassRequest.depth(layer, precise=False))
+        """Requests the depth that hides an object's light."""
+        return Ok(PassRequest(layer=layer, passes=frozenset({"use_pass_z"})))
+
+
+# --- [FLARE]
+
+
+class Hotspot(msgspec.Struct, frozen=True, kw_only=True):
+    """The light itself, as a bright disc."""
+
+    use: PanelToggle = True
+    softness: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the disc's soft edge over greater frame side")] = 0.01
+    light: Annotated[Emission, msgspec.Meta(description="Light from the middle of the disc to its rim")] = Emission(
+        kind=SpectrumKind.TINT, tint=Tint(start=(1.0, 0.9, 0.8, 1.0), end=(1.0, 0.9, 0.8, 1.0)), intensity=3.0
+    )
+
+
+class Starburst(msgspec.Struct, frozen=True, kw_only=True):
+    """Fine streaks standing around the light."""
+
+    use: PanelToggle = True
+    length: Annotated[Input[NonNegative], msgspec.Meta(description="Reach of the streaks over greater frame side")] = 0.25
+    streaks: Annotated[Input[NonNegative], msgspec.Meta(description="How many streaks fit around the light, about", extra={"usual": (6.0, 60.0)})] = 24.0
+    sharpness: Annotated[Input[float], msgspec.Meta(ge=1.0, description="Narrowness of each streak", extra={"usual": (1.0, 10.0)})] = 3.0
+    light: Annotated[Emission, msgspec.Meta(description="Light from the root of a streak to its tip")] = Emission(
+        kind=SpectrumKind.TINT, tint=Tint(start=(1.0, 0.9, 0.8, 1.0), end=(1.0, 0.9, 0.8, 1.0)), intensity=0.0
+    )
+    texture: Annotated[TextureBasis, msgspec.Meta(description="Texture the streaks are drawn from")] = TextureBasis(perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=1.0, roughness=0.563)))
+    clock: Clock = Clock(speed=0.0)
+
+
+class AnamorphicStreak(msgspec.Struct, frozen=True, kw_only=True):
+    """Long line through the light, as an anamorphic lens draws it."""
+
+    use: PanelToggle = False
+    length: Annotated[Input[NonNegative], msgspec.Meta(description="Reach of each half over greater frame side")] = 0.6
+    thickness: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the line over greater frame side")] = 0.004
+    angle: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn from horizontal", extra={"unit": "rad"})] = 0.0
+    light: Annotated[Emission, msgspec.Meta(description="Light from the middle of the line to its ends")] = Emission(
+        kind=SpectrumKind.TINT, tint=Tint(start=(0.04, 0.34, 1.0, 1.0), end=(0.04, 0.34, 1.0, 1.0)), intensity=0.0
+    )
+
+
+class Halo(msgspec.Struct, frozen=True, kw_only=True):
+    """Ring of light reflected inside the lens."""
+
+    use: PanelToggle = True
+    magnification: Annotated[Input[float], msgspec.Meta(description="Place on the line from the light through the frame center, the light at 1 and the center at 0")] = -0.4
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of the ring over greater frame side")] = 0.2
+    width: Annotated[Input[NonNegative], msgspec.Meta(description="Width of the ring over greater frame side")] = 0.02
+    softness: Annotated[Input[NonNegative], msgspec.Meta(description="Width of its soft edges over greater frame side")] = 0.02
+    light: Annotated[Emission, msgspec.Meta(description="Light from the inner edge of the ring to the outer")] = Emission(
+        kind=SpectrumKind.TINT, tint=Tint(start=(0.124, 0.009, 0.194, 1.0), end=(0.124, 0.009, 0.194, 1.0)), intensity=0.0
+    )
+
+
+class GhostColoring(DescribedEnum):
+    """What decides the color of a ghost."""
+
+    EACH = auto(), "One color for each ghost, by its place in the row"
+    ALONG = auto(), "Color changing along the line of ghosts, across each one as well"
+
+
+class GhostRow(msgspec.Struct, frozen=True, kw_only=True):
+    """Images of the iris strung along the line from the light through the frame center."""
+
+    use: PanelToggle = True
+    count: Annotated[Input[int], msgspec.Meta(ge=1, description="Ghosts in the row", extra={"usual": (3, 15)})] = 5
+    first: Annotated[Input[float], msgspec.Meta(description="Place of the first ghost, the light at 1 and the frame center at 0")] = 0.6
+    last: Annotated[Input[float], msgspec.Meta(description="Place of the last ghost")] = -1.0
+    radius: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of the largest ghost over greater frame side")] = 0.03
+    variation: Annotated[Input[Unit], msgspec.Meta(description="How much ghosts differ in size and stray from even spacing")] = 0.5
+    softness: Annotated[Input[Unit], msgspec.Meta(description="Width of each ghost's soft edge over its radius")] = 0.3
+    fringe: Annotated[Input[float], msgspec.Meta(ge=-1.0, le=1.0, description="Color at the rim of each ghost, toward blue above zero")] = 0.0
+    coloring: Annotated[Input[GhostColoring], msgspec.Meta(description="What decides the color of a ghost")] = GhostColoring.EACH
+    light: Annotated[Emission, msgspec.Meta(description="Light from the first ghost to the last")] = Emission(
+        kind=SpectrumKind.GRADIENT,
+        gradient=Gradient(ramp=ColorRamp(stops=(ColorStop(position=0.0, color=(0.12, 0.02, 0.2)), ColorStop(position=0.5, color=(0.02, 0.1, 0.08)), ColorStop(position=1.0, color=(0.2, 0.08, 0.02))))),
+        intensity=0.0,
+    )
+    iris: Iris = Iris()
+
+    def lit(self, axis: Expr, offset: Expr, seed: Input[Seed], emit: Callable[[Expr], Expr]) -> Expr:
+        """Sums the light of the row.
+
+        Args:
+            axis: The light's place about the frame center.
+            offset: Each pixel's place about the frame center.
+            seed: Number selecting sizes and spacing.
+            emit: Light of a tone.
+
+        Returns:
+            Scene-linear light, the smaller ghosts brighter as they gather the same light on less area.
+        """
+        point = self.iris.image(self.fringe)
+        soft = blurred(point, math("MULTIPLY", self.softness, 256.0), extend_bounds=True)
+        margin = vector_math("DIVIDE", dimensions(point), dimensions(soft))
+        along = vector_math("DOT_PRODUCT", offset, axis) / vector_math("DOT_PRODUCT", axis, axis)
+        graded = math("DIVIDE", along - self.first, math("SUBTRACT", self.last, self.first), clamp=True)
+
+        def reflected(index: Expr, held: Expr) -> Expr:
+            drawn = hashed(seed, float(stream(GhostRow)), instance=index)
+            shrink = 1.0 - drawn["X"] * self.variation
+            slot = math("MULTIPLY_ADD", drawn["Y"] - 0.5, self.variation, index + 0.5) / self.count
+            place = mix(slot, self.first, self.last)
+            flipped = vector_math("SCALE", offset - vector_math("SCALE", axis, place), math("MULTIPLY_ADD", place < 0.0, -2.0, 1.0)) / (shrink * self.radius)
+            uv = vector_math("MULTIPLY_ADD", flipped, vector_math("MULTIPLY", margin, (0.5, 0.5, 0.0)), (0.5, 0.5, 1.0))
+            ghost = vector_math("SCALE", uv_mapped(soft, uv, interpolation="Anisotropic"), 1.0 / (shrink * shrink))
+            return held + vector_math("MULTIPLY", ghost, emit(menu_switch(self.coloring, {GhostColoring.EACH: slot, GhostColoring.ALONG: graded})))
+
+        return repeat_zone(self.count, combine_xyz(), reflected, key=Some("ghosts"))
 
 
 class LensFlare(CompositorRecord, frozen=True, kw_only=True):
-    """Source disc, radial streaks, anamorphic bar, halo, and ghosts generated as light, each section's emission and the streak basis holding their cases, the ghosts their iris, grading, and count."""
+    """Flare of one light in a lens, drawn from its parts: the light, streaks, an anamorphic line, a ring and ghosts."""
 
-    hotspot_emission: Emission = Emission(spectrum=Tint(start=(1.0, 0.9, 0.8, 1.0), end=(1.0, 0.9, 0.8, 1.0)), intensity=3.0)
-    starburst_emission: Emission = Emission(spectrum=Tint(start=(1.0, 0.9, 0.8, 1.0), end=(1.0, 0.9, 0.8, 1.0)), intensity=0.0)
-    starburst_basis: Basis = Perlin(texture=Noise(noise_dimensions="4D", scale=1.0, roughness=0.563))
-    anamorphic_emission: Emission = Emission(spectrum=Tint(start=(0.04, 0.34, 1.0, 1.0), end=(0.04, 0.34, 1.0, 1.0)), intensity=0.0)
-    halo_emission: Emission = Emission(spectrum=Tint(start=(0.124, 0.009, 0.194, 1.0), end=(0.124, 0.009, 0.194, 1.0)), intensity=0.0)
-    ghosts_emission: Emission = Emission(
-        spectrum=Gradient(ramp=Ramp(stops=(Stop(position=0.0, color=(0.12, 0.02, 0.2)), Stop(position=0.5, color=(0.02, 0.1, 0.08)), Stop(position=1.0, color=(0.2, 0.08, 0.02))))), intensity=0.0
-    )
-    iris: Annotated[Aperture, msgspec.Meta(description="Ghost outline")] = Aperture()
-    grading: Annotated[Grading, msgspec.Meta(description="Ghost color per aperture image or along axis")] = Grading.INSTANCE
-    count: Annotated[int, msgspec.Meta(ge=1, description="Aperture images along source axis")] = 5
+    size: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of the light over greater frame side", extra={"usual": (0.005, 0.03)})] = 0.01
+    source: LightSource = LightSource()
+    hotspot: Hotspot = Hotspot()
+    starburst: Starburst = Starburst()
+    anamorphic_streak: AnamorphicStreak = AnamorphicStreak()
+    halo: Halo = Halo()
+    ghosts: GhostRow = GhostRow()
+    seed: Input[Seed] = 0
 
     @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Adds the source-centered flare sections to the stage input under finite-disc visibility."""
-        read, frame = shell.input, shell.space
-        center = frame.extent * 0.5
-        seed = read(SEED)
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Adds every part in use, dimmed by the share of the light that nearer surfaces hide."""
+        frame, burst, line, ring = inputs.space, self.starburst, self.anamorphic_streak, self.halo
+        center, pixel = frame.extent * 0.5, 1.0 / frame.greater
+        position, ahead, occluded = self.source.located(inputs)
+        axis, offset = position * frame.extent - center, frame.point - position * frame.extent
+        distance = vector_math("LENGTH", offset)
 
-        def ramped(distance: Expr, length: Scalar) -> tuple[Expr, Expr]:
-            remaining = math("MAXIMUM", math("SUBTRACT", length, distance), 0.0) / length
-            return math("MINIMUM", distance / length, 1.0), remaining * remaining
+        def fading(reach: Input, length: Input[float]) -> tuple[Expr, Expr]:
+            """Share of the way to the end, and the square of what is left."""
+            left = math("MAXIMUM", math("SUBTRACT", length, reach), 0.0) / length
+            return math("MINIMUM", math("DIVIDE", reach, length), 1.0), left * left
 
-        position, front, occluded = located(shell)
-        source = position * frame.extent
-        axis, offset = source - center, frame.point - source
-        rho, pixel, radius = vector("LENGTH", offset), 1.0 / frame.greater, read(RADIUS)
-        edge, diameter = rho - radius, Some(radius * 2.0)
+        edge, diameter = distance - self.size, Some(math("MULTIPLY", self.size, 2.0))
         disc = coverage(edge, diameter, 0.0, pixel)
-        hidden, shown = (Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", image), ("Channel", "Red")), socket="Mean") for image in (disc * occluded, disc))
-        visible = front * (1.0 - hidden / shown)
-        time = clocked(read, STARBURST.panel(CLOCK.key))
-        spoke = vector("SCALE", vector("NORMALIZE", offset), read(STARBURST, STREAK_DENSITY) / tau)
-        ((streak, _),) = textured(shell, STARBURST.panel(STREAKS), self.starburst_basis, spoke, time, seed, streams=(stream(LensFlare.starburst_basis),))
-        disc_tone, _ = ramped(rho, radius)
-        star_tone, star_falloff = ramped(rho, read(STARBURST, STREAK_LENGTH))
-        turned = rotated(offset, read(ANAMORPHIC, SQUEEZE_ANGLE), inverted=True)
-        bar_tone, bar_falloff = ramped(abs(turned["X"]), read(ANAMORPHIC, BAR_LENGTH))
-        delta = vector("LENGTH", frame.point - vector("MULTIPLY_ADD", axis, read(HALO, MAGNIFICATION), center)) - read(HALO, RING_RADIUS)
-        width, thickness = read(HALO, RING_WIDTH), read(ANAMORPHIC, THICKNESS)
-        sections = (
-            (HOTSPOT, self.hotspot_emission, coverage(edge, diameter, read(HOTSPOT, EDGE), pixel), disc_tone),
-            (STARBURST, self.starburst_emission, math("MAXIMUM", math("MULTIPLY_ADD", streak, 2.0, -1.0), 0.0) ** read(STARBURST, SHARPNESS) * star_falloff, star_tone),
-            (ANAMORPHIC, self.anamorphic_emission, coverage(math("MULTIPLY_ADD", thickness, -0.5, abs(turned["Y"])), Some(thickness), 0.0, pixel) * bar_falloff, bar_tone),
-            (HALO, self.halo_emission, coverage(math("MULTIPLY_ADD", width, -0.5, abs(delta)), Some(width), read(HALO, RING_EDGE), pixel), math("ADD", delta / width, 0.5, clamp=True)),
+        visible = ahead * (1.0 - statistic(disc * occluded, "Mean") / statistic(disc, "Mean"))
+
+        around = vector_math("SCALE", vector_math("NORMALIZE", offset), math("DIVIDE", burst.streaks, tau))
+        streak, _ = burst.texture.sampled(around, burst.clock.time(), self.seed, stream=stream(Starburst))
+        burst_tone, burst_left = fading(distance, burst.length)
+        turned = vector_rotate(offset, line.angle, inverted=True)
+        line_tone, line_left = fading(abs(turned["X"]), line.length)
+        across = vector_math("LENGTH", offset + vector_math("SCALE", axis, math("SUBTRACT", 1.0, ring.magnification))) - ring.radius
+        drawn = (
+            (self.hotspot, coverage(edge, diameter, self.hotspot.softness, pixel), fading(distance, self.size)[0]),
+            (burst, math("MAXIMUM", math("MULTIPLY_ADD", streak, 2.0, -1.0), 0.0) ** burst.sharpness * burst_left, burst_tone),
+            (line, coverage(math("MULTIPLY_ADD", line.thickness, -0.5, abs(turned["Y"])), Some(line.thickness), 0.0, pixel) * line_left, line_tone),
+            (ring, coverage(math("MULTIPLY_ADD", ring.width, -0.5, abs(across)), Some(ring.width), ring.softness, pixel), math("ADD", across / ring.width, 0.5, clamp=True)),
         )
-        first, last, variation = read(GHOSTS, FIRST), read(GHOSTS, LAST), read(GHOSTS, VARIATION)
-        along = vector("DOT_PRODUCT", frame.point - center, axis) / vector("DOT_PRODUCT", axis, axis)
-        graded = math("DIVIDE", along - first, last - first, clamp=True)
 
-        def reflected(evaluate: Callable[[tuple[Scalar, *tuple[Scalar, ...]]], tuple[Expr, ...]], index: Expr, light_sum: Expr) -> Expr:
-            drawn = hashed(seed, float(stream(LensFlare.ghosts_emission)), instance=index)
-            shrink = 1.0 - variation * drawn["X"]
-            slot = math("MULTIPLY_ADD", drawn["Y"] - 0.5, variation, index + 0.5) / self.count
-            magnification = mixed(slot, first, last)
-            flipped = vector("SCALE", frame.point - vector("MULTIPLY_ADD", axis, magnification, center), math("MULTIPLY_ADD", magnification < 0.0, -2.0, 1.0))
-            point = xyz(flipped["X"] * read(GHOSTS, SQUEEZE), -flipped["Y"])
-            bearing, reach = math("ARCTAN2", point["Y"], point["X"]), vector("LENGTH", point)
-            outer, inner = self.iris.radial(bearing, EXPRESSIONS), self.iris.radial(bearing, EXPRESSIONS, self.iris.obstruction)
-            size = read(GHOSTS, GHOST_RADIUS) * shrink
-            ramp = read(GHOSTS, GHOST_EDGE) * size + pixel
+        def summed(emitters: tuple[Callable[[Expr], Expr], ...]) -> Expr:
+            *emits, ghost = emitters
+            first, *rest = (switch(part.use, (0.0, 0.0, 0.0), vector_math("SCALE", emit(tone), weight)) for (part, weight, tone), emit in zip(drawn, emits, strict=True))
+            ghosts = switch(self.ghosts.use, (0.0, 0.0, 0.0), self.ghosts.lit(axis, frame.point - center, self.seed, ghost))
+            return mix(1.0, inputs.color, vector_math("SCALE", sum(rest, first) + ghosts, visible), blend="ADD")
 
-            def channel(factor: Expr) -> Expr:
-                extent = size * factor
-                kept = math("SUBTRACT", 0.5, (reach - extent * outer) / ramp, clamp=True)
-                held = math("MINIMUM", kept, math("ADD", 1.0, (reach - extent * inner) / ramp, clamp=True)) if self.iris.obstruction > 0.0 else kept
-                return switched(extent > 0.0, 0.0, held)
-
-            channels = xyz(*map(channel, fringed(read(GHOSTS, FRINGE), EXPRESSIONS)))
-            mask = vector("SCALE", channels, 1.0 / (shrink * shrink)) if self.iris.obstruction < 1.0 else xyz()
-            light = evaluate((slot if self.grading is Grading.INSTANCE else graded,))[0]
-            return light_sum + vector("MULTIPLY", mask, light)
-
-        def lit(panel: InterfacePanel, light: Emission, weight: Expr, tone: Expr) -> Outcome[Expr]:
-            return emitted(shell, panel.panel(LIGHT), light, (tone,)).map(lambda colors: switched(read(panel), (0.0, 0.0, 0.0), vector("SCALE", colors[0], weight)))
-
-        def summed(section_lights: tuple[Expr, ...], ghost_lights: Expr) -> Expr:
-            first, *rest = section_lights
-            total = sum(rest, first) + switched(read(GHOSTS), (0.0, 0.0, 0.0), ghost_lights)
-            return mixed(1.0, shell.color, vector("SCALE", total, visible), blend="ADD")
-
-        ghosts = emitter(shell, GHOSTS.panel(LIGHT), self.ghosts_emission).map(lambda evaluate: repeat_zone(self.count, xyz(), partial(reflected, evaluate), key=Some(GHOSTS.key)))
-        return combined(accumulated(starmap(lit, sections)), ghosts).map(summed)
+        return accumulated(part.light.emitter(inputs.config) for part in (self.hotspot, burst, line, ring, self.ghosts)).map(summed)
 
     requested = staticmethod(depth_precise)
 
@@ -229,96 +273,24 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def located(shell: GraphInputs) -> tuple[Expr, Expr, Expr]:
-    """Returns the source's frame fractions, its ahead gate, and its depth-pass occlusion, zero unless a bound object occludes."""
-    direction = shell.menu(SOURCE, READING, cases={MenuItem.of(Reading.POSITION): False, MenuItem.of(Reading.DIRECTION): True})
-    bound = shell.menu(SOURCE, KIND, cases={MenuItem.of(Kind.FRAME_POSITION): False, MenuItem.of(Kind.OBJECT): True})
-    sighted = Sighted.of(shell.input(SOURCE, BOUND), direction)
-    return (switched(bound, shell.input(SOURCE, POSITION), sighted.position), switched(bound, 1.0, sighted.ahead), (shell.layer("Depth") < sighted.depth) * shell.input(SOURCE, OCCLUSION) * bound)
+def source_checked(field: object, addon: Addon, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
+    """Checks the source an entry holds in a field of its record."""
 
+    def checked(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
+        return captured(addon, held).map(valued).bind(lambda values: decode_controls(LightSource(), values, field)).bind(lambda source: source.checked(scene))
 
-def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.SceneCompositorEffect]) -> Outcome[None]:
-    """Refuses a bound object source without an object or under a camera that cannot project it."""
-
-    def bound(held: bpy.types.SceneCompositorEffect, kind: Kind, reading: Reading) -> Outcome[None]:
-        match kind:
-            case Kind.FRAME_POSITION:
-                return Ok(None)
-            case Kind.OBJECT:
-                return combined(
-                    entry_input(identity, held, SOURCE, BOUND).bind(
-                        lambda socket: Descriptor.resolve(socket, ("value",), bpy.types.PointerProperty).bind(lambda descriptor: Present(descriptor=descriptor).check(bpy.context, Some(socket)))
-                    ),
-                    camera_type(*(("PERSP",) if reading is Reading.DIRECTION else ("PERSP", "ORTHO"))).check(bpy.context, Some(scene)),
-                ).map(lambda *_: None)
-
-    def read(held: bpy.types.SceneCompositorEffect) -> Outcome[None]:
-        return (
-            captured(identity, held)
-            .map(valued)
-            .bind(lambda values: combined(chosen(values, Kind, SOURCE, KIND), chosen(values, Reading, SOURCE, READING)).outcome)
-            .bind(lambda pair: bound(held, *pair))
-        )
-
-    return entry.map(read).default_value(Ok(None))
+    return entry.map(checked).default_value(Ok(None))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-SOURCE: Final = InterfacePanel.of("source", Interface(inputs=(KIND, POSITION, BOUND, READING, OCCLUSION)), description="Frame position or bound scene object the light comes from")
-DEFAULTS: Final = LensFlare()
-HOTSPOT: Final = InterfacePanel.of(
-    "hotspot", Interface(inputs=(EDGE,), panels=(emission(LIGHT, DEFAULTS.hotspot_emission, "Light from disc center to rim"),)), description="Source disc", toggle=Some(True)
-)
-STARBURST: Final = InterfacePanel.of(
-    "starburst",
-    Interface(
-        inputs=(STREAK_LENGTH, STREAK_DENSITY, SHARPNESS),
-        panels=(
-            emission(LIGHT, DEFAULTS.starburst_emission, "Light from streak root to tip"),
-            bases(STREAKS, DEFAULTS.starburst_basis, "Texture forming streaks"),
-            InterfacePanel.of(CLOCK.key, Clock(speed=0.0)),
-        ),
-    ),
-    description="Radial streaks about source",
-    toggle=Some(True),
-)
-ANAMORPHIC: Final = InterfacePanel.of(
-    "anamorphic",
-    Interface(inputs=(BAR_LENGTH, THICKNESS, SQUEEZE_ANGLE), panels=(emission(LIGHT, DEFAULTS.anamorphic_emission, "Light from bar center to ends"),)),
-    name="Anamorphic Bar",
-    description="Line through source along squeeze axis",
-    toggle=Some(False),
-)
-HALO: Final = InterfacePanel.of(
-    "halo",
-    Interface(inputs=(MAGNIFICATION, RING_RADIUS, RING_WIDTH, RING_EDGE), panels=(emission(LIGHT, DEFAULTS.halo_emission, "Light from inner to outer ring edge"),)),
-    description="Ring centered along source axis",
-    toggle=Some(True),
-)
-GHOSTS: Final = InterfacePanel.of(
-    "ghosts",
-    Interface(inputs=(SQUEEZE, FRINGE, FIRST, LAST, GHOST_RADIUS, VARIATION, GHOST_EDGE), panels=(emission(LIGHT, DEFAULTS.ghosts_emission, "Light from first ghost to last"),)),
-    description="Aperture images along source axis",
-    toggle=Some(True),
-)
 light_rays: Final = CompositorEffect(
-    LightRays,
-    interface=Interface(inputs=(THRESHOLD, SMOOTHNESS, LENGTH, JITTER, COLOR), panels=(SOURCE,)),
-    synonyms=("light rays", "god rays", "sun beams", "sunbeams", "light shafts", "crepuscular rays", "volumetric light"),
-    main=path_key(LENGTH),
-    usual=(0.2, 0.8),
-    check=Some(source_checked),
+    LightRays, category="Camera & Lens", synonyms=("god rays", "sun beams", "sunbeams", "light shafts", "crepuscular rays", "volumetric light"), check=Some(partial(source_checked, LightRays.source))
 )
 lens_flare: Final = CompositorEffect(
-    LensFlare,
-    interface=Interface(inputs=(RADIUS, SEED), panels=(SOURCE, HOTSPOT, STARBURST, ANAMORPHIC, HALO, GHOSTS)),
-    synonyms=("lens flare", "flare", "starburst", "halo", "ghosts", "anamorphic", "streak", "sun flare"),
-    main=path_key(RADIUS),
-    usual=(0.005, 0.03),
-    check=Some(source_checked),
+    LensFlare, category="Camera & Lens", synonyms=("flare", "starburst", "halo", "ghosts", "anamorphic", "streak", "sun flare", "optical flare"), check=Some(partial(source_checked, LensFlare.source))
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Grading", "lens_flare", "light_rays"]
+__all__ = ["GhostColoring", "LensFlare", "LightRays", "SourceKind", "lens_flare", "light_rays"]

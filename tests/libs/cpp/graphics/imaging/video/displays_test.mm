@@ -6,38 +6,28 @@
 #include <algorithm>
 #include <array>
 #include <ranges>
-#include <span>
 #include <vector>
 
-#include "graphics/imaging/relief/passes.hpp"
-#include "metal/image.hpp"
+#include "graphics/imaging/video/frames.h"
+#include "metal/operation.hpp"
 #include "testing/tolerance.hpp"
-
-extern "C" {
-#include "graphics/imaging/video/tubes.h"
-}
 
 namespace imaging {
 
 namespace {
 
+using test::metal::Operation_stage;
+
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-auto mean_light(const Image& image, const Display_tube& tube, const Display_view& view, id<MTLTexture> picture) -> std::array<float, 3> {
-    const Relief_passes passes{image};
-    const test::metal::Buffer_binding record{.index = 0U, .buffer = image.uniform(tube)};
-    const auto beams = passes.target(MTLSizeMake(image.extent.width, 2UZ * tube.lines, 1U), MTLPixelFormatRGBA16Float);
-    const auto halo = passes.target(MTLSizeMake(1U, 1U, 1U), MTLPixelFormatRGBA16Float);
-    const auto output = passes.target();
-    const auto pixels = image.read(output,
-        std::array{
-            step("tube_beam", MTLSizeMake(image.extent.width, 2UZ * tube.lines, 1U), {{.index = 0U, .texture = beams}, {.index = 1U, .texture = picture}}, {record}),
-            step("display_halo_across", MTLSizeMake(1U, 1U, 1U), {{.index = 0U, .texture = halo}, {.index = 1U, .texture = picture}}, {{.index = 0U, .buffer = image.uniform(tube.screen.face)}}),
-            step("tube_face",
-                image.extent,
-                {{.index = 0U, .texture = output}, {.index = 1U, .texture = beams}, {.index = 2U, .texture = halo}, {.index = 3U, .texture = nil}, {.index = 4U, .texture = nil}},
-                {record, {.index = 1U, .buffer = image.uniform(view)}})
-        });
+auto seen(const Operation_stage& stage, const Display_tube& tube, const Display_view& view, std::array<float, 4> color) -> std::vector<std::array<float, 4>> {
+    const Display_tube_showing showing{.display = tube, .frame = {.view = view, .width = 1U, .height = 1U}};
+    const auto even = stage.plane({.width = 1U, .height = 1U}, [&](std::uint32_t, std::uint32_t) { return color; });
+    return stage.picture(imaging_tube_plan, showing, display_role_seen, {{display_role_picture, even}});
+}
+
+auto mean_light(const Operation_stage& stage, const Display_tube& tube, const Display_view& view, std::array<float, 4> color) -> std::array<float, 3> {
+    const auto pixels = seen(stage, tube, view, color);
     const auto summed = std::ranges::fold_left(pixels, std::array<double, 3>{}, [](std::array<double, 3> held, const auto& pixel) static {
         return std::array{held[0] + double(pixel[0]), held[1] + double(pixel[1]), held[2] + double(pixel[2])};
     });
@@ -52,10 +42,12 @@ auto close_tube() -> Display_tube {
     tube.lines = 96U;
     tube.backscatter = 0.0F;
     tube.haze = 0.0F;
+    tube.swelling = 0.0F;
+    tube.loosening = 0.0F;
     return tube;
 }
 
-auto close_view(const float headroom) -> Display_view {
+auto close_view(float headroom) -> Display_view {
     auto view = display_view_front;
     view.photosite = 1.0F;
     view.zoom = 1.6F;
@@ -71,30 +63,46 @@ TEST_CASE("A tube shows the same mean light whatever the headroom of the output"
     const float level = GENERATE(0.1F, 0.4F, 1.0F);
     const float headroom = GENERATE(1.0F, 2.0F, 40.0F);
     CAPTURE(level, headroom);
-    with_image(320U, 240U, [&](const Image& image) {
-        const auto light = mean_light(image, close_tube(), close_view(headroom), image.solid({level, level, level, 1.0F}));
+    @autoreleasepool {
+        const auto light = mean_light({320U, 240U}, close_tube(), close_view(headroom), {level, level, level, 1.0F});
         CHECK_THAT(light[1], Catch::Matchers::WithinRel(level, 0.02F));
-    });
+    }
 }
 
 TEST_CASE("Slices of a refresh add up to the light an eye sees", "[gpu][media]") {
     constexpr int slices = 4;
     constexpr float refresh = 1.0F / 60.0F;
-    with_image(320U, 240U, [&](const Image& image) {
-        const auto picture = image.solid({0.6F, 0.3F, 0.8F, 1.0F});
+    @autoreleasepool {
+        const Operation_stage stage{320U, 240U};
+        constexpr std::array color{0.6F, 0.3F, 0.8F, 1.0F};
         auto tube = close_tube();
         tube.screen.rate = 1.0F / refresh;
         auto view = close_view(4.0F);
-        const auto steady = mean_light(image, tube, view, picture);
+        const auto steady = mean_light(stage, tube, view, color);
         view.shutter = refresh / slices;
         const auto total = std::ranges::fold_left(std::views::indices(slices), std::array<float, 3>{}, [&](std::array<float, 3> held, int slice) {
             auto opened = view;
             opened.opening = static_cast<float>(slice) * view.shutter;
-            std::ranges::transform(held, mean_light(image, tube, opened, picture), held.begin(), [](float sum, float shown) static { return sum + shown / slices; });
+            std::ranges::transform(held, mean_light(stage, tube, opened, color), held.begin(), [](float sum, float shown) static { return sum + shown / slices; });
             return held;
         });
         CHECK_THAT(total, Catch::Matchers::RangeEquals(steady, test::Tolerance{0, 0.005}));
-    });
+    }
+}
+
+TEST_CASE("A mask finer than the pixels of the view leaves an even field even", "[gpu][media]") {
+    const float pixels_in_a_tile = GENERATE(0.7F, 1.1F, 1.45F);
+    CAPTURE(pixels_in_a_tile);
+    @autoreleasepool {
+        auto tube = close_tube();
+        auto view = close_view(4.0F);
+        view.photosite = 1.5F;
+        tube.lines = 480U;
+        tube.screen.pitch = pixels_in_a_tile * tube.screen.face.size.y / (view.zoom * 240.0F);
+        const auto pixels = seen({320U, 240U}, tube, view, {0.5F, 0.5F, 0.5F, 1.0F});
+        const auto [least, most] = std::ranges::minmax(pixels | std::views::transform([](const auto& pixel) static { return pixel[1]; }));
+        CHECK(most - least < 0.02F * most);
+    }
 }
 
 }

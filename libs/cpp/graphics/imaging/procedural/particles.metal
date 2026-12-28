@@ -9,7 +9,6 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
-#include "graphics/shading/varying.h"
 #include "particles.h"
 
 namespace {

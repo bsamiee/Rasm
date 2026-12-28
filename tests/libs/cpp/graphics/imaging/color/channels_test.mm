@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/shading/parameter.h"
 #include "metal/image.hpp"
 #include "testing/tolerance.hpp"
 

@@ -1,0 +1,69 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Numerics;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Pixels;
+using UnitsNet;
+using Wacton.Unicolour;
+
+namespace Rasm.Imaging.Patterns;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("Thin pieces of one outline scattered over the picture, each turned and tilted by itself")]
+public sealed record Flakes(
+    [property: Description("Outline of a flake, sized by the elements. None draws discs")] Option<ShapePrimitive> Outline,
+    Scatter Elements,
+    [property: Description("Colors flakes draw from")] ColorRamp Colors) : IEffect<Flakes>, IDomains<Flakes> {
+    public static Seq<DomainRule<Flakes>> Domains { get; } = [
+        DomainRule.Of(static (Flakes state) => state.Elements.Density.Value, static _ => Scale.Percent with { Usual = Some((0d, 1d)) }),
+    ];
+
+    public static Flakes Default { get; } = new(None, new Scatter(ShortSideLength.Create(0.06f), ShortSideLength.Create(0.012f)) {
+        Sizes = new Distribution.LogNormal(1f, 0.2f) { Least = 0.5f, Most = 1.6f },
+        Attitude = new() { Spread = new Vector3(float.Pi, 0.6f, 0f) },
+    }, Ramps.White);
+
+    public static Flakes Petals { get; } = Default with {
+        Outline = ShapePrimitive.Default with { Width = ShortSideLength.Create(0.36f) },
+        Colors = Ramps.Between(new Unicolour(ColourSpace.RgbLinear, 0.92d, 0.58d, 0.66d), new Unicolour(ColourSpace.RgbLinear, 0.98d, 0.87d, 0.89d)),
+    };
+
+    public Option<Clustering> Clusters { get; init; }
+
+    [Description("Thickness of a flake over its width, the least a tilted one narrows to")]
+    public Fraction Thinness { get; init; } = Fraction.Clamped(0.04f);
+
+    [Description("Share of a disc's radius over which its rim fades")]
+    [Range(0d, 1d)]
+    public float Softness { get; init; }
+
+    [Description("0 covers what is behind, 1 adds light to it")]
+    [Range(0d, 1d)]
+    public float Additivity { get; init; }
+
+    [Description("Flakes of a level one pixel holds before it takes their mean, and 0 draws every flake")]
+    public float Crowding { get; init; } = 4f;
+
+    public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public EffectNeeds Needs
+        => Elements.IsEmpty ? EffectNeeds.None : Elements.Timed(Clock) + Clusters.Map(held => held.Places.Timed(Clock)).IfNone(EffectNeeds.None);
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => Elements.IsEmpty ? Option<EffectResult>.None
+            : from look in Fault.Unless(Softness is >= 0f and <= 1f && Additivity is >= 0f and <= 1f && Crowding >= 0f, ImagingReason.Range, (Softness, Additivity, Crowding))
+              from outline in Outline.Traverse(shape => {
+                  Vector2 center = DistanceField.Point(context.Canvas, shape.Placement.Center);
+                  return shape.Field(context.Canvas).Map(field => (Field: (DistanceField)new DistanceField.Placed(field, -center, Angle.Zero), Radius: shape.Reach(context.Canvas, center)));
+              }).As()
+              from colors in context.Ramp(Colors)
+              from placed in context.Populated(input, Elements, Clusters, Clock.At(context).Held)
+              select Some(context.Layer(new ProceduralField.PopulationLayer(
+                  placed, context.Frame(Placement), context.Shares(Placement), colors, context.Encoding, outline.Map(static held => held.Field),
+                  outline.Map(static held => held.Radius).IfNone(1f), Softness, (float)Thinness, Additivity, Crowding)));
+}

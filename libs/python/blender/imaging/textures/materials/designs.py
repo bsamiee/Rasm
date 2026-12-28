@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator, Mapping
 import ctypes
-from functools import cache, cached_property, reduce
+from functools import cache, cached_property, partial, reduce
 from itertools import chain, starmap
 from os.path import relpath
 from pathlib import Path
@@ -10,7 +10,7 @@ import re
 from types import MappingProxyType
 from typing import Self
 
-from expression import Error, Ok, Some
+from expression import Ok, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -20,11 +20,12 @@ import PyOpenColorIO
 from rasm.rasters.color.processors import space_processor
 from rasm.rasters.files.formats import Storage
 from rasm.rasters.files.images import ImageFile, read_file
-from rasm.records.faults import completed, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write
-from rasm.records.hashes import content_hash
-from rasm.textures.materials.library import MaterialLibrary, Texture
-from rasm.textures.materials.listing import Control, Plane, Role, Stage, Value
+from rasm.records.hashes import content_hash, ContentHash, file_hash
+from rasm.textures.materials.devices import Texture
+from rasm.textures.materials.library import MaterialLibrary
+from rasm.textures.materials.listing import Control, named, Plane, Role, Stage, Value
 from rasm.textures.materials.programs import Program
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -120,7 +121,7 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     @cached_property
     def standard(self) -> Mapping[str, Value]:
         """Every control as the preset of the stage gives it, by the paths of `values` and `varying`."""
-        whole = self.stage.standard(self.base)
+        whole = self.stage.standard(None if self.base is None else self.stage.bases[self.base])
 
         def lane(path: str, /) -> Value:
             control, _, index = path.removesuffix("]").rpartition("[")
@@ -137,17 +138,6 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         """Paths of the controls that differ from the preset."""
         return frozenset({*self.varying, *(path for path, value in self.values.items() if value != self.standard[path])})
 
-    @cached_property
-    def position(self) -> tuple[str, int]:
-        """Enclosing chain and index within it, independent of the order of evaluation."""
-        chain, _, index = self.place.removesuffix("]").rpartition("[")
-        return chain, int(index)
-
-    @property
-    def top_level(self) -> bool:
-        """Whether this stage belongs to the final surface and can end the relief pass."""
-        return "." not in self.place
-
 
 # --- [DESIGNS]
 
@@ -163,7 +153,8 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """A material as a document that states every value, so tuning a preset leaves it as it is.
 
     The library alone reads and changes `text`, which `document` holds as mappings and lists. Images are paths relative to `folder`, or the names
-    of `planes` supplied in their place. Relief is measured after the first `formation` steps.
+    of `planes` supplied in their place. Relief is measured after the first `formation` steps, and `gathers` tells whether a texel reads the
+    surface around it.
     """
 
     library: MaterialLibrary
@@ -172,6 +163,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     folder: Path
     steps: tuple[Step, ...]
     formation: int
+    gathers: bool
     images: tuple[Picture, ...]
     planes: Mapping[str, Plane]
     handle: "ctypes._Pointer[ctypes.Structure]"
@@ -207,26 +199,38 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return tuple(step.stage for step in self.steps)
 
     @cached_property
-    def substance(self) -> Stage:
-        """The last stage that forms a substance."""
-        stages = self.stages
-        return next((stage for stage in reversed(stages) if stage.role is Role.SUBSTANCE), stages[-1])
+    def substance(self) -> Stage | None:
+        """The last stage that forms a substance, the last of any kind without one, none for a design without stages."""
+        return next((stage for stage in reversed(self.stages) if stage.role is Role.SUBSTANCE), next(reversed(self.stages), None))
+
+    @property
+    def width(self) -> float:
+        """Meters across which a picture shows the material, one for a design without stages."""
+        return 1.0 if self.substance is None else self.substance.width
 
     @cached_property
     def pictures(self) -> Mapping[str, Plane]:
         """Supplied planes by the places of the images they stand for."""
-        return {place: self.planes[held] for place, held in _places(self.document) if isinstance(held, str) and held in self.planes}
+        return {place: self.planes[path] for place, path in _pictured(self.document) if path in self.planes}
 
     def value(self, place: str, /) -> object:
-        """Reads what the document states at an edit place, including named and indexed members."""
+        """Reads what the document states at an edit place, including named and indexed members, `None` where it states nothing."""
         return _descended(self.document, place)
 
-    def names_before(self, place: str, /) -> tuple[str, ...]:
-        """Named results available before a stage or when appending to its chain."""
-        stop = next((index for index, step in enumerate(self.steps) if step.place == place), None)
-        if stop is None:
-            stop = max((index + 1 for index, step in enumerate(self.steps) if step.position[0] == place), default=self.formation)
-        return tuple(step.name for step in self.steps[:stop] if step.name is not None)
+    def names_before(self, place: str, /) -> Outcome[tuple[str, ...]]:
+        """Finds the named results a stage at a place can take, or one appended to the list there.
+
+        Returns:
+            Names in the order they are made, or a fault for a place that holds neither a stage nor a list of them.
+        """
+        ends = {**{step.place.rpartition("[")[0]: index for index, step in enumerate(self.steps, 1)}, **{step.place: index for index, step in enumerate(self.steps)}}
+        places = {"formed": self.formation, "weathered": len(self.steps), **ends}
+        return named(places, place, "design").map(lambda stop: tuple(step.name for step in self.steps[:stop] if step.name is not None))
+
+    def identity(self) -> Outcome[ContentHash]:
+        """Hashes what decides the texels of a bake: the text, the content of every image it names and the library that forms it."""
+        files = dict.fromkeys(self.folder / image.path for image in self.images if image.path not in self.planes)
+        return combined(self.library.identity, accumulated(map(file_hash, files))).map(lambda library, pictures: content_hash(Design, self.text, library, *pictures))
 
     # --- [EDITS]
 
@@ -240,65 +244,76 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         Returns:
             The edited design or a fault at the first refused change.
         """
+        native = self.library.native
+        texts = {place: (None, {}) if value is None else _encoded(value) for place, value in changes.items()}
 
-        def edit(design: Self, place: str, /) -> Outcome[Self]:
-            text, planes = (None, {}) if changes[place] is None else _encoded(changes[place])
-            return design._made(design.library, design.folder, {**design.planes, **planes}, "design_edit", design.handle, place.encode(), text)
+        def edit(handle: "Outcome[ctypes._Pointer[ctypes.Structure]]", place: str, /) -> "Outcome[ctypes._Pointer[ctypes.Structure]]":
+            return handle.bind(lambda held: native.made("material_design", "design_edit", "design", held, place.encode(), texts[place][0]))
 
-        return reduce(lambda held, place: held.bind(lambda design: edit(design, place)), changes, Ok(self))
+        planes = {**self.planes, **{name: plane for _, named in texts.values() for name, plane in named.items()}}
+        return reduce(edit, texts, Ok(self.handle)).map(partial(self._opened, self.library, self.folder, planes))
 
     def moved(self, place: str, offset: int, /) -> Outcome[Self]:
-        """Moves a stage within its chain, preserving the relative order of its siblings."""
-        step = next((step for step in self.steps if step.place == place), None)
-        if step is None:
-            return Error(Fault.of(Reason.ABSENT, place, member="stage"))
-        chain, index = step.position
-        siblings = self.value(chain)
-        if not isinstance(siblings, list):
-            return Error(Fault.of(Reason.ABSENT, place, member="stage chain"))
-        others = siblings[:index] + siblings[index + 1 :]
-        target = min(max(index + offset, 0), len(others))
-        return self.edited({chain: (*others[:target], siblings[index], *others[target:])})
+        """Moves a stage within its list, preserving the relative order of its siblings."""
+
+        def reordered(step: Step, /) -> Outcome[Self]:
+            siblings, _, index = step.place.removesuffix("]").rpartition("[")
+            stages = msgspec.convert(self.value(siblings), list[object])
+            stage = stages.pop(int(index))
+            stages.insert(max(int(index) + offset, 0), stage)
+            return self.edited({siblings: stages})
+
+        return named({step.place: step for step in self.steps}, place, "design").bind(reordered)
 
     def measured_after(self, place: str, /) -> Outcome[Self]:
-        """Measures relief after a stage on the final surface, retaining nested chains and image bindings."""
-        order = tuple(step.place for step in self.steps if step.top_level)
-        if place not in order:
-            return Error(Fault.of(Reason.OUTSIDE, place, member="a stage on the final surface"))
-        boundary = order.index(place) + 1
-        stages = tuple(self.value(held) for held in order)
-        return self._restated({**self.document, "formed": stages[:boundary], "weathered": stages[boundary:]}, self.folder)
+        """Measures relief after a stage of the final surface, which later ones wear."""
+        lists = tuple((name, msgspec.convert(self.document.get(name, []), list[object])) for name in ("formed", "weathered"))
+        order = tuple((f"{name}[{index}]", stage) for name, stages in lists for index, stage in enumerate(stages))
+
+        def divided(boundary: int, /) -> Outcome[Self]:
+            stages = tuple(stage for _, stage in order)
+            return self._restated({**self.document, "formed": stages[:boundary], "weathered": stages[boundary:]}, self.folder)
+
+        return named({name: index for index, (name, _) in enumerate(order, 1)}, place, "design").bind(divided)
 
     # --- [USES]
 
     def program(self) -> Outcome[Program]:
-        """Reads the images of the design and compiles it for the device."""
+        """Compiles the design with its images, each read once for as long as a program that shows it lives."""
 
-        @cache
         def texture(image: Picture, /) -> Outcome[Texture]:
-            plane = self.planes.get(image.path)
-            pixels = Ok(plane) if plane is not None else _pixels(self.folder / image.path, color=image.color)
-            return pixels.map(self.library.uploaded)
+            path, plane = self.folder / image.path, self.planes.get(image.path)
+            if plane is not None:
+                return self.library.picture(image.path, lambda: Ok(plane))
+            written = catch(Path.stat, exception=OSError)(path).map_error(partial(Fault.of, Reason.UNREADABLE, path))
+            return written.bind(lambda file: self.library.picture((path.resolve(), file.st_mtime_ns, file.st_size, image.color), lambda: _pixels(path, color=image.color)))
 
-        def compiled(textures: tuple[Texture, ...], /) -> Outcome[Program]:
-            addresses = (ctypes.c_void_p * len(textures))(*(texture.address for texture in textures))
-            made = self.library.native.made("material_program", "design_compile", self.substance.name, self.handle, addresses, len(addresses), None)
-            return made.map(lambda handle: Program(library=self.library, substance=self.substance, worn=0 < self.formation < len(self.steps), handle=handle))
+        def compiled(pictures: tuple[Texture, ...], /) -> Outcome[Program]:
+            name = "design" if self.substance is None else self.substance.name
+            addresses = (ctypes.c_void_p * len(pictures))(*(picture.address for picture in pictures))
+            made = self.library.native.made("material_program", "design_compile", name, self.handle, addresses, len(addresses), None)
+            worn = 0 < self.formation < len(self.steps)
+            return made.map(lambda handle: Program(library=self.library, name=name, width=self.width, worn=worn, gathers=worn or self.gathers, pictures=pictures, handle=handle))
 
         return completed(map(texture, self.images)).bind(compiled)
 
     def written(self, path: Path, /) -> Outcome[Path]:
-        """Writes the design, rebasing file references and saving supplied image planes beside it."""
-        colors = frozenset(image.path for image in self.images if image.color)
+        """Writes the design for any machine, its image paths relative to the new folder and supplied planes saved in `textures` there.
+
+        A plane is named by its content, so designs in one folder share the file of a plane they share.
+
+        Returns:
+            Path, or the fault of the first plane or file that could not be written.
+        """
 
         def saved(name: str, /) -> Outcome[tuple[str, str]]:
-            pixels = self.planes[name]
+            pixels, target = self.planes[name], path.parent / "textures" / name
             rows, columns = pixels.shape[:2]
             lanes = pixels.size // (rows * columns)
-            target = Path(f"{path.stem}.textures", name)
             header = OpenImageIO.ImageSpec(columns, rows, lanes, OpenImageIO.FLOAT)
-            image = ImageFile(pixels=pixels.reshape(rows, columns, lanes), colorspace="lin_rec709" if name in colors else PyOpenColorIO.ROLE_DATA, header=header)
-            return image.written(path.parent / target, Storage(), {}, _color_config(), straight=True).map(lambda _: (name, target.as_posix()))
+            image = ImageFile(pixels=pixels.reshape(rows, columns, lanes), colorspace="lin_rec709", header=header)
+            stored = Ok(target) if target.is_file() else image.written(target, Storage(), {}, _color_config(), straight=True)
+            return stored.map(lambda _: (name, f"textures/{name}"))
 
         def rebased(files: tuple[tuple[str, str], ...], /) -> Outcome[Self]:
             relocated = dict(files)
@@ -306,7 +321,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
             def rebase(value: object, /) -> object:
                 match value:
                     case {"kind": "image", "image": str(image)}:
-                        return {**value, "image": relocated.get(image) or (image if Path(image).is_absolute() else relpath(self.folder / image, path.parent))}
+                        return {**value, "image": relocated.get(image) or _between(self.folder / image, path.parent)}
                     case dict():
                         return {key: rebase(held) for key, held in value.items()}
                     case list():
@@ -325,46 +340,47 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     @classmethod
     def _read(cls, library: MaterialLibrary, text: bytes, folder: Path, planes: Mapping[str, Plane] = MappingProxyType({}), /) -> Outcome[Self]:
-        return cls._made(library, folder, planes, "design_read", library.handle, text, len(text))
+        return library.native.made("material_design", "design_read", "design", library.handle, text, len(text)).map(partial(cls._opened, library, folder, planes))
 
     @classmethod
-    def _made(cls, library: MaterialLibrary, folder: Path, planes: Mapping[str, Plane], operation: str, /, *arguments: object) -> Outcome[Self]:
-        """Opens the immutable design a native call makes, without reading its image files."""
+    def _opened(cls, library: MaterialLibrary, folder: Path, planes: Mapping[str, Plane], handle: "ctypes._Pointer[ctypes.Structure]", /) -> Self:
+        """Reads what an immutable native design holds, and none of its image files."""
         native, stages = library.native, library.listing.stages
+        graph = native.table.design_graph_read(handle).contents
+        nodes = graph.nodes[: graph.count]
+        text = native.table.design_text_read(handle).decode()
+        document = msgspec.json.decode(text, type=dict[str, object])
+        images = ctypes.POINTER(native.structure("material_image"))()
+        count = native.table.design_images_read(handle, ctypes.byref(images))
+        kinds = library.listing.interface.cases["material_field_kind"]
+        measured = {kinds["cavity"], kinds["curvature"]}
 
-        def opened(handle: "ctypes._Pointer[ctypes.Structure]", /) -> Self:
-            graph = native.table.design_graph_read(handle).contents
-            nodes = graph.nodes[: graph.count]
-            text = native.table.design_text_read(handle).decode()
-            document = msgspec.json.decode(text, type=dict[str, object])
-            images = ctypes.POINTER(native.structure("material_image"))()
-            count = native.table.design_images_read(handle, ctypes.byref(images))
+        def step(index: int, node: ctypes.Structure, /) -> Step:
+            place = native.table.design_place_read(handle, index).decode()
+            stated = msgspec.convert(_descended(document, place), dict[str, object])
+            return Step(place=place, stage=stages[node.stage.decode()], document=stated, before=node.before - 1 if node.before else None, second=node.second - 1 if node.second else None)
 
-            def step(index: int, node: ctypes.Structure, /) -> Step:
-                place = native.table.design_place_read(handle, index).decode()
-                stated = msgspec.convert(_descended(document, place), dict[str, object])
-                return Step(place=place, stage=stages[node.stage.decode()], document=stated, before=node.before - 1 if node.before else None, second=node.second - 1 if node.second else None)
+        def picture(image: ctypes.Structure, /) -> Picture:
+            """A color is what drives one of the first three lanes of a color control. Its fourth lane is data."""
+            node = nodes[image.node]
+            driven = node.varying[image.varying].offset
+            controls = stages[node.stage.decode()].controls
+            return Picture(image.path.decode(), any(control.color and 0 <= driven - control.offset < 3 * numpy.dtype(control.scalar).itemsize for control in controls))
 
-            def picture(image: ctypes.Structure, /) -> Picture:
-                """A color is what drives one of the first three lanes of a color control. Its fourth lane is data."""
-                node = nodes[image.node]
-                driven = node.varying[image.varying].offset
-                controls = stages[node.stage.decode()].controls
-                return Picture(image.path.decode(), any(control.color and 0 <= driven - control.offset < 3 * numpy.dtype(control.scalar).itemsize for control in controls))
-
-            return cls(
-                library=library,
-                text=text,
-                document=document,
-                folder=folder,
-                steps=tuple(starmap(step, enumerate(nodes))),
-                formation=graph.formed,
-                images=tuple(picture(images[index]) for index in range(count)),
-                planes=MappingProxyType({name: plane for name, plane in planes.items() if name in text}),
-                handle=handle,
-            )
-
-        return native.made("material_design", operation, "design", *arguments).map(opened)
+        steps = tuple(starmap(step, enumerate(nodes)))
+        return cls(
+            library=library,
+            text=text,
+            document=document,
+            folder=folder,
+            steps=steps,
+            formation=graph.formed,
+            gathers=any(step.stage.role is Role.WEAR or step.stage.neighbors for step in steps)
+            or any(varying.field.kind in measured for node in nodes for varying in node.varying[: node.varying_count]),
+            images=tuple(map(picture, images[:count])),
+            planes=MappingProxyType({name: plane for name, plane in planes.items() if name in text}),
+            handle=handle,
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -390,15 +406,17 @@ def _descended(document: object, place: str, /) -> object:
     return reduce(entered, re.findall(r"[^.\[\]]+|\[\d+\]", place), document)
 
 
-def _places(held: object, place: str = "", /) -> Iterator[tuple[str, object]]:
-    """Walks the values of a document with the place of each."""
+def _pictured(held: object, place: str = "", /) -> Iterator[tuple[str, str]]:
+    """Walks the images a document names, each with its place."""
     match held:
+        case {"kind": "image", "image": str(image)}:
+            yield f"{place}.image", image
         case Mapping():
-            yield from chain.from_iterable(_places(value, f"{place}.{name}" if place else name) for name, value in held.items())
+            yield from chain.from_iterable(_pictured(value, f"{place}.{name}" if place else name) for name, value in held.items())
         case list():
-            yield from chain.from_iterable(_places(value, f"{place}[{index}]") for index, value in enumerate(held))
+            yield from chain.from_iterable(_pictured(value, f"{place}[{index}]") for index, value in enumerate(held))
         case _:
-            yield place, held
+            return
 
 
 def _encoded(value: object, /) -> tuple[bytes, Mapping[str, Plane]]:
@@ -413,6 +431,8 @@ def _encoded(value: object, /) -> tuple[bytes, Mapping[str, Plane]]:
                 return name
             case numpy.generic():
                 return held.item()
+            case Path():
+                return held.as_posix()
             case _:
                 raise NotImplementedError(type(held))
 
@@ -420,6 +440,14 @@ def _encoded(value: object, /) -> tuple[bytes, Mapping[str, Plane]]:
 
 
 # --- [IMAGES]
+
+
+def _between(target: Path, folder: Path, /) -> str:
+    """Returns the path to a file from a folder as every machine reads it, whole where they lie on two Windows drives."""
+    try:
+        return Path(relpath(target, folder)).as_posix()
+    except ValueError:
+        return target.resolve().as_posix()
 
 
 @cache

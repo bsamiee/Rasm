@@ -1,1 +1,1 @@
-"""Asset metadata, catalogs, import and publication."""
+"""Asset libraries, catalogs, metadata, publishing and import."""

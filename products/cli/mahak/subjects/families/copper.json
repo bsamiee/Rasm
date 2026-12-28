@@ -1,23 +1,70 @@
 [
-    { "name": "brushed-satin", "title": "Brushed Satin Copper Metal_13322_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "satin_copper" }] },
-    { "name": "crosshatched", "title": "Crosshatched Copper Metal_13326_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "crosshatched_copper" }] },
     {
-        "name": "cast-pitted",
-        "title": "Pitted Cast Copper Metal_13325_Poliigon",
+        "name": "brushed-satin",
+        "reference": "Brushed Satin Copper Metal_13322_Poliigon",
         "width": 0.3,
         "formed": [
             { "stage": "material_alloy", "base": "copper" },
-            { "stage": "material_finish", "base": "cast" }
+            { "stage": "material_metal_finish", "base": "belt_120", "waves": ["sheet"], "seed": 130, "name": "coarse" },
+            { "stage": "material_metal_finish", "base": "belt_180", "seed": 131, "name": "fine" },
+            { "stage": "material_scratches", "base": "ticks" },
+            { "stage": "material_tarnish", "base": "fresh" },
+            { "stage": "material_fingerprints", "base": "carried" }
         ]
     },
-    { "name": "polished", "title": "Polished Copper Metal_13327_Poliigon", "width": 0.3, "formed": [{ "stage": "material_metal", "base": "polished_copper" }] },
+    {
+        "name": "crosshatched",
+        "reference": "Crosshatched Copper Metal_13326_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "copper" },
+            {
+                "stage": "material_metal_finish",
+                "base": "crosshatch",
+                "waves": [
+                    { "amplitude": 1.2e-5, "wavelength": 0.0025, "stretch": 8.0 },
+                    { "amplitude": 1e-5, "wavelength": 0.02, "stretch": 0.125 },
+                    { "amplitude": 4e-6, "wavelength": 0.025, "stretch": 2.0 }
+                ],
+                "seed": 160,
+                "name": "first"
+            },
+            { "stage": "material_metal_finish", "base": "crosshatch_back", "seed": 161, "name": "second" },
+            { "stage": "material_scratches", "base": "ticks" },
+            { "stage": "material_tarnish", "base": "fresh" },
+            { "stage": "material_fingerprints", "base": "carried" }
+        ]
+    },
+    {
+        "name": "cast-pitted",
+        "reference": "Pitted Cast Copper Metal_13325_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "copper" },
+            { "stage": "material_metal_finish", "base": "sand_skin", "waves": [{ "amplitude": 0.0006, "wavelength": 0.12, "stretch": 1.0 }, "uneven", { "amplitude": 5e-5, "wavelength": 0.006, "stretch": 1.0 }], "seed": 190, "name": "skin" },
+            { "stage": "material_metal_finish", "base": "gas_pores", "seed": 191, "name": "pores" },
+            { "stage": "material_tarnish", "base": "fresh" }
+        ]
+    },
+    {
+        "name": "polished",
+        "reference": "Polished Copper Metal_13327_Poliigon",
+        "width": 0.3,
+        "formed": [
+            { "stage": "material_alloy", "base": "copper" },
+            { "stage": "material_metal_finish", "base": "buff", "waves": ["sheet", "buffed"], "seed": 110 },
+            { "stage": "material_scratches", "base": "ticks" },
+            { "stage": "material_tarnish", "base": "fresh" },
+            { "stage": "material_fingerprints", "base": "carried" }
+        ]
+    },
     {
         "name": "patina-panels",
-        "title": "Weathered Oxidized Copper Metal WallTexture_11588_Poliigon",
+        "reference": "Weathered Oxidized Copper Metal WallTexture_11588_Poliigon",
         "width": 2.5,
         "formed": [
             { "stage": "material_alloy", "base": "copper" },
-            { "stage": "material_finish", "base": "rolled" },
+            { "stage": "material_metal_finish", "base": "roll_ground", "seed": 120, "name": "roll" },
             { "stage": "material_profile", "base": "standing_seam", "pitch": 0.278, "sheet_width": 0.278, "sheet_length": 1.0, "end_lap": 0.02 },
             { "stage": "material_corrosion", "base": "green_copper", "age": 80, "climate": "marine" }
         ]

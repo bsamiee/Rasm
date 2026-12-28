@@ -2,17 +2,14 @@ project(rasm-materials-baking-tests LANGUAGES CXX OBJCXX)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-add_metal_executable(${PROJECT_NAME} SOURCES "*_test.mm" LIBRARIES rasm-materials rasm-test-materials LISTING material_listing)
-discover_metal_cases(${PROJECT_NAME} SPEC "[refusals]" FIXTURES_SETUP refusals TIMEOUT 1800)
-discover_metal_cases(
+add_metal_suite(
     ${PROJECT_NAME}
-    SPEC "[ends]"
-    FIXTURES_SETUP
-    ends
-    FIXTURES_REQUIRED
-    refusals
-    TIMEOUT
-    1800
+    LIBRARIES
+    rasm-materials
+    rasm-test-materials
+    rasm-vector
+    LISTING
+    material_listing
+    TIMEOUT 7200
 )
-discover_metal_cases(${PROJECT_NAME} SPEC "[sweep]" FIXTURES_REQUIRED ends TIMEOUT 7200)
-discover_metal_cases(${PROJECT_NAME} SPEC "~[refusals]~[ends]~[sweep]" FIXTURES_REQUIRED ends TIMEOUT 1800)
+test_package(rasm-materials)

@@ -4,13 +4,15 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
+#include "graphics/shading/surfaces/location.h"
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_tire_tread {
+typedef struct material_tread {
     float depth PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of the gaps when new, 0 for a plain face") USUAL(0.001F, 0.04F);
     float worn PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth the road took off, which leaves the gaps shallower") USUAL(0.0F, 0.007F);
     float draft PARAMETER(parameter_unit_meter, 0.00001F, 0.05F, "Width of the sloping side of a gap");
@@ -31,7 +33,7 @@ typedef struct material_tire_tread {
 
     auto operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2>;
 #endif
-} material_tire_tread;
+} material_tread;
 
 #ifdef __METAL_VERSION__
 
@@ -55,7 +57,7 @@ struct Zigzag {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-inline auto material_tire_tread::cut(const Dual<2> along, const Dual<2> across) const -> Tread_gap {
+inline auto material_tread::cut(const Dual<2> along, const Dual<2> across) const -> Tread_gap {
     const float pixel = metal::max(metal::length(along.slope), metal::length(across.slope));
     const auto grooved = [&]() -> Tread_gap {
         const Zigzag bend = swing > 0.0F ? Zigzag::at(along, period) : Zigzag{1.0F, 1.0F};
@@ -70,7 +72,7 @@ inline auto material_tire_tread::cut(const Dual<2> along, const Dual<2> across) 
         return {notch > 0.0F ? min(edge, slot) : edge, mean};
     };
     const auto barred = [&]() -> Tread_gap {
-        const Dual<2> trailing = (along + abs(across) * metal::tan(lean)) / pitch + coverage(across) * stagger;
+        const Dual<2> trailing = (along + abs(across) * metal::tan(lean)) / pitch + shape_coverage(across) * stagger;
         const Dual<2> from = abs(trailing - metal::floor(trailing.value) - 0.5F) - 0.5F * (1.0F - land);
         return {from * (pitch * metal::cos(lean)), 1.0F - land};
     };
@@ -79,9 +81,16 @@ inline auto material_tire_tread::cut(const Dual<2> along, const Dual<2> across) 
     const Dual<2> beside = min(lengthwise.beside, crosswise.beside);
     const float finest = metal::min(spacing > 0.0F ? spacing : FLT_MAX, pitch > 0.0F ? pitch : FLT_MAX);
     const Dual<2> mean = 1.0F - (1.0F - lengthwise.share) * (1.0F - crosswise.share);
-    return {beside, mix(mean, coverage(beside, draft), frequency_clamp(pixel / finest))};
+    return {beside, mix(mean, shape_coverage(beside, draft), frequency_clamp(pixel / finest))};
 }
 
-inline auto material_tire_tread::operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2> { return depth > worn ? cut(along, across).share * left() : Dual<2>(); }
+inline auto material_tread::operator()(const Dual<2> along, const Dual<2> across) const -> Dual<2> {
+    const float deep = left();
+    const auto unseen = [&](const Dual<2>& crossed, const float distance) {
+        const float walls = 2.0F * deep * deep / (draft * distance);
+        return distance > 0.0F ? hidden(crossed, walls, frequency_clamp(metal::length(crossed.slope) / distance)) : Dual<2>();
+    };
+    return deep > 0.0F ? cut(along, across).share * deep + unseen(along, pitch) + unseen(across, spacing) : Dual<2>();
+}
 
 #endif

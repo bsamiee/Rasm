@@ -7,22 +7,23 @@ description       = "Texture synthesis, material maps, MaterialX documents and M
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.textures"]
 import-namespaces = ["rasm"]
-requires-python   = "==3.13.*"
+requires-python   = ">=3.13"
 
 dependencies = [
-    "expression>=7.0",
-    "msgspec>=0.23.0",
+    "expression",
+    "msgspec",
     "numpy",
     "opencolorio",
     "openimageio",
     "rasm-rasters",
     "rasm-records",
     "scipy",
+    "typing-extensions",
 ]
 
 [project.optional-dependencies]
 materialx = ["materialx>=1.39.6"]
-metal     = ["materialx>=1.39.6; sys_platform == 'darwin'", "rasm-textures[bake]"]
+metal     = ["rasm-textures[bake,materialx]"]
 bake      = [
     "pyobjc-core>=13.1; sys_platform == 'darwin'",
     "pyobjc-framework-Cocoa>=13.1; sys_platform == 'darwin'",
@@ -30,12 +31,12 @@ bake      = [
 ]
 
 [dependency-groups]
-build = ["hatchling"]
+build = ["hatchling", "packaging"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
 [build-system]
-requires      = ["hatchling"]
+requires      = ["hatchling", "packaging"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build]

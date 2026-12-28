@@ -4,6 +4,10 @@
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum { material_community_layers = 4, material_lobe_splits = 12 };
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_tone {
@@ -31,6 +35,7 @@ typedef struct material_deposit {
     uint32_t reserved;
 #ifdef __METAL_VERSION__
     auto hemmed(const material_tone margin, const float share) const -> material_deposit;
+    auto tone(const struct Deposit layer) const -> material_tone;
 #endif
 } material_deposit;
 
@@ -72,36 +77,44 @@ typedef struct ROLE(wear, 0.5F) material_growth {
     float banding PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its thickness missing between two of those rings") USUAL(0.1F, 0.7F);
     float lifetime PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time after which the oldest part falls away and leaves a ring, 0 for never");
     float remains PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Depth of loose dead matter where it fell away, which later growth can feed on") USUAL(0.00002F, 0.002F);
-    float etching PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Depth it eats into the ground as it builds up, seen once it falls away") USUAL(0.00002F, 0.0005F);
+    float etching PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Depth it eats into the ground in a year of its life, seen once it falls away") USUAL(0.0F, 0.00001F);
     float bleed PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance it soaks past the front");
     float stain PARAMETER(parameter_unit_meter, 0.0F, 0.001F, "Thickness of what it leaves at the front, thinning out over that distance");
     float soaking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pores behind the front that fill with liquid");
     float fading PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the pigment behind the front that light destroys");
+    float overgrowth PARAMETER(parameter_unit_year, -1000.0F, 1000.0F, "Years it can arrive after another cover of its community and still grow over it, 0 for whichever came first")
+        USUAL(0.0F, 20.0F);
+    float regrowth PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the ground it covers again once its oldest part has fallen, as new leaves take the place of old. 0 where the middle stays bare")
+        USUAL(0.0F, 0.95F);
 #ifdef __METAL_VERSION__
-    auto over(const Surface_state held, const Dual<2> height) const -> Surface_state;
+    auto living(const Surface_state held, const Dual<2> since) const -> Dual<2>;
+    auto laid(const Surface_state held, const Front reached, const uint name, const struct Cover_territory territory) const -> Surface_state;
 #endif
     STAGE
 } material_growth;
 
-static_assert(sizeof(material_deposit) == 104U && sizeof(material_crust) == 52U && sizeof(material_growth) == 352U);
+ROWS(material_growth);
+
+typedef struct ROLE(wear, 0.5F) material_community {
+    material_growth_rows covers MEANING("Covers that share the ground. A place belongs to the one that reached it first, and two that meet stop at a seam");
+    STAGE
+} material_community;
+
+static_assert(sizeof(material_deposit) == 104U && sizeof(material_crust) == 52U && sizeof(material_growth) == 576U && sizeof(material_community) == 16U);
 
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
-
-struct Deposit_variation {
-    float ageing;
-    float drying;
-    float closing;
-};
 
 struct Deposit {
     Dual<2> depth;
     float age;
-    Deposit_variation mottle;
+    float3 mottle MEANING("How far this place is ahead in ageing, in drying out and in closing, the first in logarithms of time and the others in deviations");
     float mound;
 
     auto hiding(const material_deposit matter) const -> float { return -expm1(-depth.value * matter.scattering); }
@@ -112,10 +125,10 @@ struct Deposit {
     }
 
     auto laid(const Surface_state held, const material_deposit matter, const Dual<2> area) const -> Surface_state {
-        const Dual<2> hidden = area * saturated_share(depth * matter.scattering);
+        const Dual<2> hidden = area * shading::removed_share(depth * matter.scattering);
         return held.raised(depth * area)
-            .with<&Surface_state::deposit, &Surface_state::pores, &Surface_state::glint_density>(
-                held.deposit + (1.0F - held.deposit) * hidden.value, mix(held.pores, matter.porosity, hidden), held.glint_density * (1.0F - hidden.value));
+            .with<&Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes>(
+                held.deposit + (1.0F - held.deposit) * hidden.value, mix(held.pores, matter.porosity, hidden), held.flakes.thinned(1.0F - hidden.value));
     }
 };
 
@@ -128,6 +141,11 @@ struct Lobed_margin {
     Dual<2> covered;
     Dual<2> section;
     Dual<2> inside;
+};
+
+struct Cover_territory {
+    Dual<2> share = 1.0F;
+    Dual<2> seam MEANING("Meters to the nearest neighbor") = INFINITY;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -164,24 +182,25 @@ static inline auto phase_progress(const float years, const float time, const flo
     return time > 0.0F ? normal_survival(-normal_quantile(share) * metal::sqrt(1.0F + separation * separation) - separation * place) : 0.0F;
 }
 
-static inline auto grow_crust(const material_crust crust, const material_fronts fronts, const Surface_state held, const Dual<2> age, const Deposit under) -> Deposit {
+[[gnu::always_inline]] static inline auto grow_crust(const material_crust crust, const material_fronts fronts, const Surface_state held, const Dual<2> age, const Deposit under) -> Deposit {
+    const float2 period = held.period.length;
     const Front site = fronts.within(crust.sites, 3U)(held, age);
     const Front_extent mound = sample_front_extent(site, 0.5F * site.size);
     const Dual<2> inside = domed(mound.inward);
     const Dual<2> dome = saturating_growth(mound.extent * crust.relief, under.depth * crust.gathering) * inside;
-    const Dual<2> crumb = crust.crystal > 0.0F ? unit_fields(held.site, crust.crystal, growth_hurst, branch(fronts.seed, 4U))[0] * frequency_clamp(held.site.footprint() / crust.crystal) : Dual<2>();
-    const Unit_fields places = crust.patch > 0.0F ? unit_fields<8U>(held.site, crust.patch, 0.0F, branch(fronts.seed, 6U)) : Unit_fields{};
-    const Dual<2> richness = places[0] * (crust.variation * M_SQRT1_2_F);
+    const Dual<2> crumb = crust.crystal > 0.0F ? ground_noise(held.site, period, crust.crystal, growth_hurst, branch(fronts.seed, 4U)) : Dual<2>();
+    const auto place = [&](const uint lane) { return crust.patch > 0.0F ? ground_noise(held.site, period, crust.patch, 0.0F, branch(fronts.seed, 26U + lane), 8.0F) : Dual<2>(); };
+    const Dual<2> richness = place(0U) * (crust.variation * M_SQRT1_2_F);
     const float skin = crust.renewal > 0.0F ? saturating_growth(under.age, crust.renewal).value : under.age;
     const float drawn = crust.variation * M_SQRT1_2_F * normal_quantile(metal::mix(0.5F, site.draws.z, inside.value));
     const Dual<2> thinned = saturating_growth(under.depth, crust.crystal * crust.crumble) * (exp(richness) - 1.0F);
     const Dual<2> depth = max(under.depth + dome + thinned + saturating_growth(under.depth, crust.crystal) * crumb * crust.crumble, 0.0F);
-    return {depth, metal::mix(skin, metal::max(site.since, 0.0F), inside.value), {richness.value + drawn, places[1].value, places[2].value - crumb.value}, dome.value};
+    return {depth, metal::mix(skin, metal::max(site.since, 0.0F), inside.value), {richness.value + drawn, place(1U).value, place(2U).value - crumb.value}, dome.value};
 }
 
 // --- [LOBES]
 
-inline auto material_lobes::operator()(const Front front, const uint seed) const -> Lobed_margin {
+[[gnu::always_inline]] inline auto material_lobes::operator()(const Front front, const uint seed) const -> Lobed_margin {
     struct Arc {
         float low;
         float high;
@@ -195,7 +214,7 @@ inline auto material_lobes::operator()(const Front front, const uint seed) const
         const float half_width = 0.5F * width;
         const Dual<2> round = away * math_tau;
         const float doublings = metal::log2(round.value / width);
-        const Steps<nucleation_generations> splits(metal::max(doublings, 0.0F));
+        const Steps<material_lobe_splits> splits(metal::max(doublings, 0.0F));
         const float opened = metal::saturate(doublings + 1.0F);
         const float opening = metal::saturate(doublings - float(splits.count));
         const Dual<2> heading = turn(front.offset[0], front.offset[1]).without_unresolved_variance() + unit_draws(front.parent, seed).x;
@@ -216,7 +235,7 @@ inline auto material_lobes::operator()(const Front front, const uint seed) const
         const Dual<2> edge = half_width - length(max(half_width - inward, 0.0F), max(half_width - depth, 0.0F));
         const float seen = frequency_clamp(metal::length(away.slope) / width);
         const Dual<2> mean = 1.0F - apart * gap;
-        return {front.covered * mix(mean, coverage(-edge), seen), mix(Dual<2>(1.0F), domed(edge * (1.0F / half_width)), seen), mix(plain.inside, min(edge, front.seam), seen)};
+        return {front.covered * mix(mean, shape_coverage(-edge), seen), mix(Dual<2>(1.0F), domed(edge * (1.0F / half_width)), seen), mix(plain.inside, min(edge, front.seam), seen)};
     };
     return metal::min(width, reach) > 0.0F && away.value > 0.0F && front.covered.value > 0.0F ? parted() : plain;
 }
@@ -228,16 +247,20 @@ inline auto material_deposit::hemmed(const material_tone margin, const float sha
         *this, fresh.turned(margin, share), aged.turned(margin, share), dried.turned(margin, share), sealed.turned(margin, share));
 }
 
+inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
+    const float years = layer.age * metal::exp(layer.mottle.x);
+    const float turned = -expm1(-safe_div(metal::max(years, 0.0F), turning));
+    const float dry = turned * phase_progress(years, drying, layer.mottle.y, separation);
+    const float closed = 1.0F - (1.0F - phase_progress(years, sealing, layer.mottle.z, separation)) * metal::exp(-safe_div(layer.mound, burial));
+    return fresh.turned(aged, turned).turned(dried, dry).turned(sealed, closed);
+}
+
 static inline auto shade_deposit(const metal_surface_properties host, const material_deposit matter, const Deposit layer, const Band_spectrum reflected = 1.0F) -> metal_surface_properties {
     constexpr float air = 1.0F;
     constexpr float micrometers = 1.0e+6F;
     const float depth = layer.depth.value;
     const auto covered = [&] {
-        const float years = layer.age * metal::exp(layer.mottle.ageing);
-        const float turned = -expm1(-safe_div(metal::max(years, 0.0F), matter.turning));
-        const float dried = turned * phase_progress(years, matter.drying, layer.mottle.drying, matter.separation);
-        const float closed = 1.0F - (1.0F - phase_progress(years, matter.sealing, layer.mottle.closing, matter.separation)) * metal::exp(-safe_div(layer.mound, matter.burial));
-        const material_tone tone = matter.fresh.turned(matter.aged, turned).turned(matter.dried, dried).turned(matter.sealed, closed);
+        const material_tone tone = matter.tone(layer);
         const Pigment film = Pigment::from(float3(tone.color), matter.scattering) * depth;
         const float3 through = metal::max((film * 2.0F).direct().color(reflected), 0.0F);
         const float shown = metal::max3(through.x, through.y, through.z);
@@ -265,48 +288,100 @@ static inline auto stained(const Surface_state held, const material_deposit matt
 
 // --- [GROWTH]
 
-inline auto material_growth::operator()(const Surface_state held) const -> Surface_state { return over(held, held.height); }
-
-inline auto material_growth::over(const Surface_state held, const Dual<2> height) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_growth::operator()(const Surface_state held) const -> Surface_state {
     const float years = metal::min(age, held.age);
-    const auto grown = [&] {
-        const Front front = fronts(held.with<&Surface_state::height>(height), years);
-        const Lobed_margin body = lobes(front, branch(fronts.seed, 7U));
-        const Dual<2> since = max(front.age, 0.0F);
-        const Dual<2> progress = building > 0.0F ? saturating_growth(since, building) * (1.0F / building) : Dual<2>(1.0F);
-        const Dual<2> edge = width > 0.0F ? saturate(1.0F - max(front.depth, 0.0F) * (1.0F / width)) : Dual<2>();
-        const Dual<2> left = lifetime > 0.0F ? exp(-max(since * (1.0F / lifetime) - 1.0F, 0.0F)) : Dual<2>(1.0F);
-        const auto ringed = [&] {
-            const Dual<2> rings = since.without_unresolved_variance() * (1.0F / season);
-            return 1.0F - (1.0F - cospi(rings * 2.0F) * frequency_clamp(metal::length(rings.slope))) * (0.5F * banding);
-        };
-        const Dual<2> zoned = season * banding > 0.0F ? ringed() : Dual<2>(1.0F);
-        const Deposit even{progress * left * zoned * body.section * (1.0F + edge * edge * rim) * thickness, since.value, {}, 0.0F};
-        const Deposit skin = thickness > 0.0F ? grow_crust(crust, fronts, held, since, even) : even;
-        const material_deposit toned = hem > 0.0F ? matter.hemmed(margin, coverage(body.inside - hem).value) : matter;
-        const float wet = soaking * progress.value;
-        const auto bleached = [&] {
-            return with<&metal_surface_properties::base>(held.surface, float4(reflectance_scaled(held.surface.base.rgb, float3(1.0F - fading * progress.value)), held.surface.base.a));
-        };
-        const metal_surface_properties dry = fading > 0.0F ? bleached() : held.surface;
-        const metal_surface_properties host = wet * held.pores.value > 0.0F ? wetted(dry, held.pores.value, wet, matter.ior) : dry;
-        const Deposit seen = skin.worn(held.surroundings.worn);
-        const Surface_state eaten = etching > 0.0F ? held.raised(progress * body.covered * -etching) : held;
-        const Surface_state stained_host = stained(eaten, matter, front.beyond(bleed) * stain);
-        const Surface_state coated = stained_host.replaced(shade_deposit(host, toned, seen), body.covered, held.constituent + 1U);
-        const float covered_years = body.covered.value * seen.hiding(matter) > 0.5F ? metal::min(held.age, since.value) : held.age;
-        const Surface_state laid =
-            seen.laid(coated, matter, body.covered).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * body.covered), covered_years);
-        const auto shed = [&] {
-            const Dual<2> fallen = (1.0F - left) * body.covered * remains;
-            const Dual<2> loose = held.surroundings.loose + fallen;
-            const float3 mixed = metal::mix(held.surroundings.matter, float3(matter.dried.color), safe_div(fallen.value, loose.value));
-            return laid.with<&Surface_state::surroundings, &Surface_state::coat>(
-                with<&Surface_surroundings::loose, &Surface_surroundings::matter>(laid.surroundings, loose, mixed), laid.coat + fallen);
-        };
-        return remains > 0.0F ? shed() : laid;
+    return years > 0.0F ? laid(held, fronts(held, years), held.constituent + 1U, {}) : held;
+}
+
+[[gnu::always_inline]] inline auto material_growth::living(const Surface_state held, const Dual<2> since) const -> Dual<2> {
+    const Dual<2> left = lifetime > 0.0F ? exp(-max(since * (1.0F / lifetime) - 1.0F, 0.0F)) : Dual<2>(1.0F);
+    const auto renewed = [&] {
+        const float size = crust.patch > 0.0F ? crust.patch : fronts.grain > 0.0F ? fronts.grain : fronts.sites.spacing;
+        return mix(patches(ground_noise(held.site, held.period.length, size, growth_hurst, branch(fronts.seed, 8U)), regrowth), 1.0F, left);
     };
-    return years > 0.0F ? grown() : held;
+    return regrowth > 0.0F && left.value < 1.0F ? renewed() : left;
+}
+
+[[gnu::always_inline]] inline auto material_growth::laid(const Surface_state held, const Front reached, const uint name, const Cover_territory territory) const -> Surface_state {
+    const Front front = with<&Front::seam>(reached, min(reached.seam, territory.seam));
+    const Lobed_margin margins = lobes(front, branch(fronts.seed, 7U));
+    const Lobed_margin body = with<&Lobed_margin::covered>(margins, margins.covered * territory.share);
+    const Dual<2> since = max(front.age, 0.0F);
+    const Dual<2> progress = building > 0.0F ? saturating_growth(since, building) * (1.0F / building) : Dual<2>(1.0F);
+    const Dual<2> edge = width > 0.0F ? saturate(1.0F - max(front.depth, 0.0F) * (1.0F / width)) : Dual<2>();
+    const float fallen_by = lifetime > 0.0F ? lifetime * (1.0F + M_LN2_F) : INFINITY;
+    const Dual<2> left = living(held, since);
+    const auto ringed = [&] {
+        const Dual<2> rings = since.without_unresolved_variance() * (1.0F / season);
+        return 1.0F - (1.0F - cospi(rings * 2.0F) * frequency_clamp(metal::length(rings.slope))) * (0.5F * banding);
+    };
+    const Dual<2> zoned = season * banding > 0.0F ? ringed() : Dual<2>(1.0F);
+    const float years = regrowth > 0.0F ? metal::min(since.value, fallen_by) : since.value;
+    const Deposit even{progress * left * zoned * body.section * (1.0F + edge * edge * rim) * thickness, years, {}, 0.0F};
+    const Deposit skin = thickness > 0.0F ? grow_crust(crust, fronts, held, since, even) : even;
+    const material_deposit toned = hem > 0.0F ? matter.hemmed(margin, shape_coverage(body.inside - hem).value) : matter;
+    const float4 base = held.surface.base;
+    const auto host = with<&metal_surface_properties::base>(held.surface, float4(reflectance_scaled(base.rgb, float3(1.0F - fading * progress.value)), base.a));
+    const Deposit seen = skin.worn(held.surroundings.worn);
+    const Surface_state eaten = etching > 0.0F ? held.raised(min(since, fallen_by) * body.covered * -etching) : held;
+    const Surface_state stained_host = stained(eaten, matter, front.beyond(bleed) * territory.share * stain);
+    const Surface_state coated = stained_host.replaced(shade_deposit(host, toned, seen), body.covered, name, stained_host.pores);
+    const float opened = body.covered.value <= 0.5F ? INFINITY : left.value < 0.5F ? since.value - fallen_by : seen.hiding(matter) > 0.5F ? since.value : INFINITY;
+    const Surface_state grown =
+        seen.laid(coated, matter, body.covered).with<&Surface_state::moisture, &Surface_state::age>(max(held.moisture.field(), soaking * progress * body.covered), metal::min(held.age, opened));
+    const auto shed = [&] {
+        const Dual<2> fallen = (1.0F - left) * body.covered * remains;
+        const Dual<2> loose = held.surroundings.loose + fallen;
+        const float3 mixed = metal::mix(held.surroundings.matter, float3(matter.dried.color), safe_div(fallen.value, loose.value));
+        const auto crumbs = with<&metal_surface_properties::diffuse_roughness>(dielectric_surface(float3(matter.dried.color), 1.0F), 1.0F);
+        return grown.replaced(crumbs, shading::removed_share(fallen * matter.scattering), grown.constituent, matter.porosity)
+            .with<&Surface_state::surroundings, &Surface_state::coat>(with<&Surface_surroundings::loose, &Surface_surroundings::matter>(grown.surroundings, loose, mixed), grown.coat + fallen);
+    };
+    return remains > 0.0F ? shed() : grown;
+}
+
+// --- [COMMUNITY]
+
+[[gnu::always_inline]] inline auto material_community::operator()(const Surface_state held) const -> Surface_state {
+    struct Claim {
+        Dual<2> years = -0x1p40F;
+        Dual<2> living;
+        float slowness;
+        uint cover;
+    };
+
+    constexpr float faded = 8.0F;
+    constexpr uint layers = material_community_layers;
+    const auto claims = fold(Steps<field_rows_limit>(covers.count), metal::array<Claim, layers>{}, [&](const uint index, const metal::array<Claim, layers> before) {
+        const material_growth cover = covers.first[index];
+        const Front front = cover.fronts(held, metal::min(cover.age, held.age));
+        const Dual<2> since = max(front.age, 0.0F);
+        const Claim next{since + cover.overgrowth, front.covered * cover.living(held, since), metal::length(metric_relief(held.site, since.without_unresolved_variance()).slope), index};
+        const uint place = fold(Steps<layers>(), 0U, [&](const uint rank, const uint ahead) { return ahead + uint(before[rank].years.value >= next.years.value); });
+        const bool present = front.covered.value > 0.0F || (cover.bleed > 0.0F && front.depth.value > -faded * cover.bleed);
+        return present ? collected<layers>([&](const uint rank) { return rank < place ? before[rank] : rank == place ? next : before[rank - 1U]; }) : before;
+    });
+    const auto grounds = collected<layers>([&](const uint index) {
+        const Claim own = claims[index];
+        return fold(Steps<layers>(), Cover_territory{}, [&](const uint other, const Cover_territory left) {
+            const Claim rival = claims[other];
+            const auto parted = [&]() -> Cover_territory {
+                const Dual<2> sooner = own.years - rival.years;
+                return {left.share * (1.0F - rival.living * positive_share(-sooner)), min(left.seam, sooner * safe_div(1.0F, own.slowness + rival.slowness, 1.0F / FLT_EPSILON))};
+            };
+            return other != index && rival.living.value > 0.0F ? parted() : left;
+        });
+    });
+    return fold(Steps<layers>(covers.count), held, [&](const uint index, const Surface_state ground) {
+        const Claim own = claims[index];
+        const auto grown = [&] {
+            const material_growth cover = covers.first[own.cover];
+            const Dual<2> above = fold(Steps<layers>(), Dual<2>(), [&](const uint other, const Dual<2> sum) { return other > index ? sum + grounds[other].share * claims[other].living : sum; });
+            const Dual<2> share = min(grounds[index].share / max(1.0F - above, FLT_EPSILON), 1.0F);
+            return cover.laid(ground, cover.fronts(held, metal::min(cover.age, held.age)), held.constituent + 1U + own.cover, {share, grounds[index].seam});
+        };
+        return own.years.value > -0x1p39F && grounds[index].share.value > 0.0F ? grown() : ground;
+    });
 }
 
 #endif

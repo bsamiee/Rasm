@@ -88,11 +88,11 @@ public sealed class ComputeSessionTests {
         ComputeCapabilities caps = (await Expect.RunSafeAsync(
             ComputeSession.Use(address, clock, static session => session.Probe(ComputeProbe.None)))).ThrowIfFail();
 
-        Assert.True(caps.Proxy.Healthy);
-        Assert.False(caps.Proxy.KeyAccepted);
-        Assert.Equal(Some(0), caps.Proxy.ActiveChildren);
-        Assert.Equal(Some(NodaTime.Duration.FromSeconds(3600d)), caps.Proxy.IdleSpan);
-        Assert.True(caps.Proxy.AcceptsGzip);
+        Assert.True(caps.Healthy);
+        Assert.False(caps.KeyAccepted);
+        Assert.Equal(Some(0), caps.ActiveChildren);
+        Assert.Equal(Some(NodaTime.Duration.FromSeconds(3600d)), caps.IdleSpan);
+        Assert.True(caps.AcceptsGzip);
         Assert.True(caps.Version.IsNone);
     }
 
@@ -122,14 +122,12 @@ public sealed class ComputeSessionTests {
         Assert.False(caps.Scripting.Exists(static runtime => runtime.Supports(ScriptLanguage.Python3)));
         Assert.All(handler.Requests, static recorded => Assert.Equal(Some("secret-key"), recorded.ApiKey));
 
-        Seq<ComputeRequirement> unmet = [
-            new ComputeRequirement.Healthy(),
-            new ComputeRequirement.RhinoRelease(new Version(10, 0), None),
-            new ComputeRequirement.Language(ScriptLanguage.Python3),
-            new ComputeRequirement.RhinoPlugIn("MissingRhinoPlugIn"),
-            new ComputeRequirement.GrasshopperPlugIn("MissingGhPlugIn"),
-        ];
-        Error failure = caps.Supports(unmet).RequireFailure();
+        Error failure = caps.Meets(new ComputeRequirements {
+            RhinoMinimum = Some(new Version(10, 0)),
+            Languages = [ScriptLanguage.Python3],
+            RhinoPlugIns = ["MissingRhinoPlugIn"],
+            GrasshopperPlugIns = ["MissingGhPlugIn"],
+        }).RequireFailure();
         Seq<Fault<RhinoReason>> faults = failure.Failures<Fault<RhinoReason>>();
         Assert.Equal(4, faults.Count);
         Assert.Contains(faults, static fault => fault.Reason == Some(RhinoReason.Unsupported));
@@ -149,12 +147,12 @@ public sealed class ComputeSessionTests {
         });
         using HttpClient borrowed = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(borrowed) };
-        GeometryCall hang = GeometryCall.Of("hang", []).ThrowIfFail();
+        GeometryCall hang = new("hang");
         await using ComputeSession session = (await Expect.RunSafeAsync(ComputeSession.Open(address, clock))).ThrowIfFail();
 
         using (CancellationTokenSource callerCancel = CancellationTokenSource.CreateLinkedTokenSource(testCancellation)) {
             using EnvIO scope = EnvIO.New(token: callerCancel.Token);
-            Task<OperationCanceledException> cancelled = Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.Invoke(hang).RunSafeAsync(scope).AsTask());
+            Task<OperationCanceledException> cancelled = Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.Invoke<JsonElement>(hang).RunSafeAsync(scope).AsTask());
             CancellationToken transport = await entered.Task.WaitAsync(testCancellation);
             await callerCancel.CancelAsync();
             _ = await cancelled;
@@ -162,8 +160,8 @@ public sealed class ComputeSessionTests {
         }
 
         entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        RequestIdentity shortTimeout = RequestIdentity.From(Guid.CreateVersion7(clock.GetUtcNow()), timeout: Some(NodaTime.Duration.FromSeconds(2))).ThrowIfFail();
-        Task<Fin<Seq<JsonElement>>> timedCall = Expect.RunSafeAsync(session.Invoke(hang, Some(shortTimeout)));
+        RequestOptions shortTimeout = RequestOptions.From(Guid.CreateVersion7(clock.GetUtcNow()), timeout: Some(NodaTime.Duration.FromSeconds(2))).ThrowIfFail();
+        Task<Fin<JsonElement>> timedCall = Expect.RunSafeAsync(session.Invoke<JsonElement>(hang, Some(shortTimeout)));
         CancellationToken timedTransport = await entered.Task.WaitAsync(testCancellation);
         clock.Advance(TimeSpan.FromSeconds(1));
         Assert.False(timedTransport.IsCancellationRequested);
@@ -172,7 +170,7 @@ public sealed class ComputeSessionTests {
         Assert.True(Errors.TimedOut.Is(timeoutError));
 
         entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<Fin<Seq<JsonElement>>> inFlight = Expect.RunSafeAsync(session.Invoke(hang));
+        Task<Fin<JsonElement>> inFlight = Expect.RunSafeAsync(session.Invoke<JsonElement>(hang));
         CancellationToken closingTransport = await entered.Task.WaitAsync(testCancellation);
         Task<Fin<Unit>> close1 = Expect.RunSafeAsync(session.Close);
         Task<Fin<Unit>> close2 = Expect.RunSafeAsync(session.Close);
@@ -235,25 +233,20 @@ public sealed class ComputeSessionTests {
         using HttpClient client = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint, compressAbove: Some(0)).ThrowIfFail() with { Client = Some(client) };
 
-        ReturnProjection projection = ReturnProjection.From("Point3d", "X", "Z").ThrowIfFail();
-        GeometryCall singleCall = GeometryCall.Of("/rhino/geometry/point3d/add", [ComputeJson.Element(new Point3d(1, 2, 3)).ThrowIfFail()], Some(projection)).ThrowIfFail();
-        GeometryCall oneItemBatch = GeometryCall.From("rhino/geometry/curve/getlength", [[ComputeJson.Element(1).ThrowIfFail()]]).ThrowIfFail();
-        GeometryCall twoItemBatch = GeometryCall.From("rhino/geometry/curve/getlength", [[ComputeJson.Element(1).ThrowIfFail()], [ComputeJson.Element(2).ThrowIfFail()]]).ThrowIfFail();
-        GeometryCall emptyCall = GeometryCall.Of("empty/route", []).ThrowIfFail();
-        GeometryCall largeCall = GeometryCall.Of("compressed/echo", [ComputeJson.Element(new string('z', 2048)).ThrowIfFail()]).ThrowIfFail();
+        const string Length = "rhino/geometry/curve/getlength";
+        GeometryCall projected = new GeometryCall("/rhino/geometry/point3d/add", new Point3d(1, 2, 3)).Returning<Point3d>(static point => point.X, static point => point.Z).ThrowIfFail();
 
         _ = (await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session =>
-            from single in session.Invoke(singleCall)
-            from singleBatch in session.Invoke(oneItemBatch)
-            from multiBatch in session.Invoke(twoItemBatch)
-            from compressedReply in session.Invoke(largeCall)
-            from emptyFault in IO.liftAsync(() => Expect.FailReasonAsync(session.Invoke(emptyCall), RhinoReason.Unfinished))
+            from single in session.Invoke<JsonElement>(projected)
+            from singleBatch in session.Invoke<JsonElement>([new GeometryCall(Length, 1)])
+            from multiBatch in session.Invoke<int>([new GeometryCall(Length, 1), new GeometryCall(Length, 2)])
+            from compressedReply in session.Invoke<JsonElement>(new GeometryCall("compressed/echo", new string('z', 2048)))
+            from emptyFault in IO.liftAsync(() => Expect.FailReasonAsync(session.Invoke<JsonElement>(new GeometryCall("empty/route")), RhinoReason.Unfinished))
             select IO.lift(() => {
-                Assert.Equal(1, single[0].GetProperty("X").GetInt32());
+                Assert.Equal(1, single.GetProperty("X").GetInt32());
                 Assert.Single(singleBatch);
-                Assert.Equal(2, multiBatch.Count);
-                Assert.Equal(20, multiBatch[1].GetInt32());
-                Assert.True(compressedReply[0].GetProperty("ok").GetBoolean());
+                Assert.Equal([10, 20], multiBatch);
+                Assert.True(compressedReply.GetProperty("ok").GetBoolean());
                 return unit;
             })).Bind(static inner => inner))).ThrowIfFail();
 
@@ -261,6 +254,30 @@ public sealed class ComputeSessionTests {
         Assert.Contains(queries, static query => query is "/rhino/geometry/point3d/add?return.Point3d=X%2CZ");
         Assert.Contains(queries, static query => query is "/rhino/geometry/curve/getlength");
         Assert.Contains(queries, static query => query is "/rhino/geometry/curve/getlength?multiple=true");
+    }
+
+    [Fact]
+    public async Task ABatchNamesTheOneCallTheServerRefusesAndKeepsWhatFinishedBeforeIt() {
+        FakeTimeProvider clock = new();
+        StubHandler handler = new(static async (request, token) => {
+            Assert.NotNull(request.Content);
+            JsonElement body = JsonElement.Parse(await request.Content.ReadAsStringAsync(token));
+            bool batch = request.RequestUri?.Query.Contains("multiple=true", StringComparison.Ordinal) ?? false;
+            int[] sent = [.. (batch ? body.EnumerateArray().Select(static row => row[0]) : [body[0]]).Select(static value => value.GetInt32())];
+            return sent.Contains(5)
+                ? TextResponse(HttpStatusCode.BadRequest, "The arguments don't fit GetLength")
+                : JsonResponse(HttpStatusCode.OK, batch ? JsonSerializer.Serialize(sent) : JsonSerializer.Serialize(sent[0]));
+        });
+        using HttpClient client = new(handler);
+        ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
+        Seq<GeometryCall> calls = toSeq(Enumerable.Range(0, 8)).Map(static value => new GeometryCall("rhino/geometry/curve/getlength", value)).Strict();
+        Atom<Seq<int>> finished = Atom(Seq<int>());
+
+        Fin<Seq<int>> refused = await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session => session.Invoke<int>(calls, callsPerRequest: 4,
+            finished: answers => finished.SwapIO(held => held + answers.Map(static answer => answer.Index)).Map(unit))));
+
+        Assert.Equal(Some(5), Expect.FailedReason(refused, RhinoReason.Invalid).Index);
+        Assert.Equal([0, 1, 2, 3], finished.Value);
     }
 
     [Fact]
@@ -338,26 +355,20 @@ public sealed class ComputeSessionTests {
         });
         using HttpClient client = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
-        SolveContext context = SolveContext.From(UnitSystem.Meters, s_tolerances, dataVersion: 8, dataFormat: GrasshopperDataFormat.Resthopper).ThrowIfFail();
-        byte[] definitionBytes = Encoding.UTF8.GetBytes("<ghx/>");
-        RequestIdentity identity = RequestIdentity.Create(clock);
+        SolveContext context = new(UnitSystem.Meters, s_tolerances) { DataVersion = 8, DataFormat = GrasshopperDataFormat.Resthopper };
+        GrasshopperDefinition panel = new((ReadOnlyMemory<byte>)Encoding.UTF8.GetBytes("<ghx/>"), "panel.ghx");
+        RequestOptions options = RequestOptions.Create(clock);
 
-        DefinitionSolveResult solved = (await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session =>
-            from contract in session.InspectDefinition(new DefinitionSource.Inline(definitionBytes, Some("panel.ghx")), Some(identity))
+        DefinitionResult solved = (await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session =>
+            from rejected in session.Solve(panel, context, Map(("bogus", GrasshopperTree.Of<object>())), Some(options)).Try().Run().As()
             from rejectedUnknown in IO.lift(() => {
-                Error bad = contract.ValidateInputs(Map(("bogus", GrasshopperTree.Empty<GrasshopperItem>()))).RequireFailure();
+                Error bad = rejected.RequireFailure();
                 Seq<Fault<RhinoReason>> faults = bad.Failures<Fault<RhinoReason>>();
                 Assert.Contains(faults, static fault => fault.Reason == Some(RhinoReason.Unknown));
                 Assert.Contains(faults, static fault => fault.Reason == Some(RhinoReason.Missing));
                 return unit;
             })
-            from encodedWidth in IO.lift(GrasshopperCodecs.EncodeTree(GrasshopperTree.OfItem(4.5d), GrasshopperCodecs.Number))
-            from cacheKey in IO.lift(Conversions.Required(contract.CacheKey))
-            from result in session.SolveDefinition(
-                new DefinitionSolveRequest(new DefinitionSource.Cached(cacheKey, definitionBytes, Some("panel.ghx")), context, Map(("width", encodedWidth))) {
-                    Contract = Some(contract),
-                },
-                Some(identity))
+            from result in session.Solve(panel, context, Map(("width", GrasshopperTree.Of<object>(4.5d))), Some(options))
             select result))).ThrowIfFail();
 
         Assert.Equal(Some(UnitSystem.Millimeters), solved.ReportedUnits);
@@ -365,7 +376,7 @@ public sealed class ComputeSessionTests {
         Assert.Equal(nativePayload, solved.NativeArchive.IfNone(static () => throw new InvalidOperationException()).Inflate(nativePayload.Length).ThrowIfFail().ToArray());
         Assert.Equal(Some(NodaTime.Duration.FromMilliseconds(48d)), solved.Timings.Bind(static t => t.Solve));
 
-        GrasshopperTree<Point3d> points = solved.Output("pts", GrasshopperCodecs.Point).ThrowIfFail();
+        GrasshopperTree<Point3d> points = solved.Output<Point3d>("pts").ThrowIfFail();
         Assert.True(points.Branch(GrasshopperPath.From(0, 0).ThrowIfFail()).Exists(static b => b.IsEmpty));
         Assert.True(points.Item(GrasshopperPath.From(0, 1).ThrowIfFail(), 0).IsNone);
         Assert.Equal(Some(new Point3d(10d, 20d, 30d)), points.Item(GrasshopperPath.From(0, 1).ThrowIfFail(), 1));
@@ -379,26 +390,23 @@ public sealed class ComputeSessionTests {
     [Fact]
     public async Task GrasshopperSolveSurfacesComponentErrorsOnBothHttp200AndHttp500() {
         FakeTimeProvider clock = new();
-        int step = 0;
-        StubHandler handler = new((_, _) => {
-            int current = Interlocked.Increment(ref step);
-            return Task.FromResult(JsonResponse(
-                current is 1 ? HttpStatusCode.OK : HttpStatusCode.InternalServerError,
+        int solves = 0;
+        StubHandler handler = StubHandler.Synchronous(request => request.RequestUri?.AbsolutePath is "/io"
+            ? JsonResponse(HttpStatusCode.OK, "{\"Inputs\":[],\"Outputs\":[]}")
+            : JsonResponse(Interlocked.Increment(ref solves) is 1 ? HttpStatusCode.OK : HttpStatusCode.InternalServerError,
                 "{\"errors\":[\"component failed\"],\"warnings\":[],\"values\":[]}"));
-        });
         using HttpClient client = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
-        SolveContext context = SolveContext.From(UnitSystem.Millimeters, s_tolerances).ThrowIfFail();
-        byte[] definition = [1, 2, 3];
-        DefinitionSolveRequest request = new(new DefinitionSource.Inline(definition), context, []);
+        SolveContext context = new(UnitSystem.Millimeters, s_tolerances);
+        GrasshopperDefinition definition = new((ReadOnlyMemory<byte>)new byte[] { 1, 2, 3 });
 
         _ = (await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session =>
-            from first in session.SolveDefinition(request)
+            from first in session.Solve(definition, context)
             from checkedFirst in IO.lift(() => {
                 _ = Expect.FailedReason(first.Succeeded, RhinoReason.Raised);
                 return unit;
             })
-            from checkedSecond in IO.liftAsync(() => Expect.FailReasonAsync(session.SolveDefinition(request), RhinoReason.Raised))
+            from checkedSecond in IO.liftAsync(() => Expect.FailReasonAsync(session.Solve(definition, context), RhinoReason.Raised))
             select unit))).ThrowIfFail();
     }
 
@@ -423,8 +431,7 @@ public sealed class ComputeSessionTests {
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
 
         _ = (await Expect.RunSafeAsync(ComputeSession.Use(address, clock, session =>
-            from request in IO.lift(ScriptEvaluationRequest.From(ScriptLanguage.Python3, "area = 12.5", outputs: ["area"]))
-            from ok in session.EvaluateScript(request)
+            from ok in session.Evaluate(new ScriptCall(ScriptLanguage.Python3, "area = 12.5") { Outputs = ["area"] })
             from area in IO.lift(ok.Output<double>("area"))
             from verifiedOk in IO.lift(() => {
                 Assert.Equal(12.5d, area);
@@ -433,10 +440,10 @@ public sealed class ComputeSessionTests {
                 return unit;
             })
             from disabled in IO.liftAsync(() => Expect.FailReasonAsync(
-                session.EvaluateScript(ScriptEvaluationRequest.From(ScriptLanguage.Python3, "disabled").ThrowIfFail()),
+                session.Evaluate(new ScriptCall(ScriptLanguage.Python3, "disabled")),
                 RhinoReason.Unsupported))
             from scriptFail in IO.liftAsync(() => Expect.FailReasonAsync(
-                session.EvaluateScript(ScriptEvaluationRequest.From(ScriptLanguage.Python3, "raise ValueError()").ThrowIfFail()),
+                session.Evaluate(new ScriptCall(ScriptLanguage.Python3, "raise ValueError()")),
                 RhinoReason.Raised))
             from verifiedFail in IO.lift(() => {
                 ScriptFailure detail = Assert.IsType<ScriptFailure>(scriptFail.Subject);
@@ -444,9 +451,9 @@ public sealed class ComputeSessionTests {
                 Assert.Equal(Some("line 1"), detail.Traceback);
                 return unit;
             })
-            from conflictPort in IO.liftAsync(() => Expect.FailReasonAsync(session.Children(new ChildPoolAction.Launch(Some(6005))), RhinoReason.Taken))
-            from launched in session.Children(new ChildPoolAction.Launch(Some(6006)))
-            from recycled in session.Children(new ChildPoolAction.Recycle())
+            from conflictPort in IO.liftAsync(() => Expect.FailReasonAsync(session.Children(ChildPoolAction.Launch, 6005), RhinoReason.Taken))
+            from launched in session.Children(ChildPoolAction.Launch, 6006)
+            from recycled in session.Children(ChildPoolAction.Recycle)
             from purged in session.PurgeCache()
             select IO.lift(() => {
                 Assert.Equal([6006], launched.Spawned);

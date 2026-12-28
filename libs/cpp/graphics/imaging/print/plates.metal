@@ -64,8 +64,11 @@ inline auto marks_edge(const Plate_marks marks, const float2 half_trim, const fl
     const bool reversed = (uint(setter.flags) & uint(setter_flags_reversed)) != 0U;
 
     const auto screened = [&](const float2 point, const auto tone) {
-        const Screen_bend bend = screen_bend(bends, size, point);
-        return exposed_edge(plate, thresholds, index, tone, point, pitch, chance, {bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, size, point)}) < 0.0F;
+        const float2 within = point - float2(process.place);
+        const Screen_bend bend = screen_bend(bends, size, within);
+        return exposed_edge(
+                   plate, thresholds, index, tone, point, pitch, chance, {bend.shift, bend.rates, screen_rows(plate.screen, stripes, waves, size, within)}, process.separation.gain_compensation)
+               < 0.0F;
     };
     const auto pictured = [&](const float2 point) {
         const float2 uv = picture_place(process, point);

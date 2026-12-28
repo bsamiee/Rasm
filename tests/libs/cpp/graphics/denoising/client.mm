@@ -1,3 +1,4 @@
+#import <Foundation/Foundation.h>
 #import <Metal/MTLCommandQueue.h>
 #import <Metal/MTLDevice.h>
 
@@ -8,7 +9,7 @@
 #include <print>
 #include <utility>
 
-#include "graphics/denoising/denoiser.h"
+#include "graphics/denoising/denoising.h"
 #include "graphics/denoising/interface_digest.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -21,12 +22,14 @@ auto fail(std::format_string<Args...> message, Args&&... args) -> int {
     return EXIT_FAILURE;
 }
 
-auto open_device(const metal_denoiser_interface& api, id<MTLCommandQueue> queue) -> int {
-    std::unique_ptr<metal_denoiser, decltype(api.destroy)> denoiser{nullptr, api.destroy};
-    std::unique_ptr<const metal_error, decltype(api.error_destroy)> error{nullptr, api.error_destroy};
-    const auto opened = api.create(denoising_interface_digest, (__bridge void*)queue, std::out_ptr(denoiser), std::out_ptr(error));
-    const bool loaded = opened == metal_status_done ? denoiser != nullptr && error == nullptr : opened == metal_status_unsupported && denoiser == nullptr && error != nullptr;
-    return loaded ? EXIT_SUCCESS : fail("Installed OIDN on {} returned {} {}", queue.device.name.UTF8String, std::to_underlying(opened), api.error_message_read(error.get()));
+auto open_filter(const denoising_interface& api, id<MTLCommandQueue> queue) -> int {
+    std::unique_ptr<denoising_filter, decltype(api.filter_destroy)> filter{nullptr, api.filter_destroy};
+    void* error = nullptr;
+    const auto opened = api.filter_create(queue, std::out_ptr(filter), &error);
+    const NSError* const reason = (__bridge_transfer NSError*)error;
+    const bool loaded = opened == scheduling_status_done ? filter != nullptr && reason == nil : opened == scheduling_status_unsupported && filter == nullptr && reason != nil;
+    return loaded ? EXIT_SUCCESS
+                  : fail("Installed OIDN on {} returned {} {}", queue.device.name.UTF8String, std::to_underlying(opened), reason != nil ? reason.localizedDescription.UTF8String : "without a reason");
 }
 
 }
@@ -35,8 +38,8 @@ auto open_device(const metal_denoiser_interface& api, id<MTLCommandQueue> queue)
 
 auto main() -> int {
     @autoreleasepool {
-        const auto* api = metal_denoiser_interface_resolve(denoising_interface_digest);
+        const auto* api = denoising_interface_resolve(denoising_interface_digest);
         const id<MTLCommandQueue> queue = [MTLCreateSystemDefaultDevice() newCommandQueue];
-        return api == nullptr ? fail("Installed library rejected the imported definition {:#x}", denoising_interface_digest) : queue == nil ? fail("No Metal command queue") : open_device(*api, queue);
+        return api == nullptr ? fail("Installed library rejected the imported definition {:#x}", denoising_interface_digest) : queue == nil ? fail("No Metal command queue") : open_filter(*api, queue);
     }
 }

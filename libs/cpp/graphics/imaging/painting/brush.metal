@@ -1,12 +1,12 @@
 #include <metal_stdlib>
 
-#include "brush.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/kernel.h"
+#include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "paint.h"
 
@@ -18,6 +18,7 @@ constexpr constant float micrometers = 1.0e+6F;
 constexpr constant float bristle_run = 24.0F;
 constexpr constant float2 clear_form(0.05F, 0.4F);
 constexpr constant uint stroke_planes = 2U;
+constexpr constant uint stroke_side = 2U * imaging_paint_limit_reach + 1U;
 
 constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear, metal::mip_filter::linear, metal::address::clamp_to_edge);
 
@@ -43,9 +44,9 @@ struct Paint_layer {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto stroke_order(const uint turn) -> int2 {
-    constexpr uint cells = imaging_paint_brush_limit_side * imaging_paint_brush_limit_side;
+    constexpr uint cells = stroke_side * stroke_side;
     const uint place = (turn * 17U + 5U) % cells;
-    return int2(int(place % imaging_paint_brush_limit_side), int(place / imaging_paint_brush_limit_side));
+    return int2(int(place % stroke_side), int(place / stroke_side));
 }
 
 }
@@ -66,7 +67,7 @@ inline auto stroke_order(const uint turn) -> int2 {
     const constant imaging_paint_palette& palette [[buffer(2)]],
     const constant float& pitch [[buffer(3)]]) {
     const uint2 position = grid_position();
-    const int2 cell = int2(position) - int(imaging_paint_brush_limit_margin);
+    const int2 cell = int2(position) - int(imaging_paint_limit_margin);
     const uint planes = paint_planes(painting);
     const Paints paints{table, planes};
     const float2 extent = float2(texture_extent(painting)) * sheet.pixel;
@@ -75,12 +76,8 @@ inline auto stroke_order(const uint turn) -> int2 {
     const float2 center = (float2(cell) + draws.xy) * pitch;
 
     const auto wanted = [&](const float2 place, const float radius) {
-        constexpr uint taps = 7U;
-        const float texel = radius / (2.0F * sheet.pixel);
-        const float4 sum = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
-            return held + picture.sample(smooth, (place + radius * fibonacci_point(tap, taps).disc()) / extent, metal::level(metal::log2(metal::max(texel, 1.0F))));
-        });
-        return rgb_to_oklab(unpremultiply_translucent(sum / float(taps)).rgb);
+        const auto level = metal::level(metal::log2(metal::max(2.0F * radius / sheet.pixel, 1.0F)));
+        return rgb_to_oklab(unpremultiply(picture.sample(smooth, place / extent, level)).rgb);
     };
     const auto seen = [&](const float2 place, const float radius) {
         constexpr uint taps = 5U;
@@ -92,18 +89,8 @@ inline auto stroke_order(const uint turn) -> int2 {
         });
         return rgb_to_oklab(sum / float(taps));
     };
-    const auto measured = [&](const float2 place) {
-        constexpr uint taps = 8U;
-        const float step = 0.25F * brush.width;
-        const auto level = metal::level(metal::log2(metal::max(step / sheet.pixel, 1.0F)));
-        return fold(Steps<taps>(), float3(0.0F), [&](const uint tap, const float3 held) {
-            const float2 beside = place + brush.width * fibonacci_point(tap, taps).disc();
-            const auto slope = [&](const float2 axis) { return picture.sample(smooth, (beside + axis) / extent, level).rgb - picture.sample(smooth, (beside - axis) / extent, level).rgb; };
-            return held + structure_tensor(slope(float2(step, 0.0F)), slope(float2(0.0F, step)));
-        });
-    };
     const auto directed = [&](const float2 place) {
-        const float2 turn = Orientation::doubled(metal::is_null_texture(form) ? measured(place) : form.sample(smooth, place / extent, metal::level(0.0F)).xyz);
+        const float2 turn = Orientation::doubled(form.sample(smooth, place / extent, metal::level(0.0F)).xyz);
         const float coherence = metal::length(turn);
         const float share = brush.following * metal::smoothstep(clear_form.x, clear_form.y, coherence);
         return Orientation::of(metal::mix(bearing(2.0F * brush.angle), safe_div(turn, float2(coherence)), share)).along;
@@ -208,7 +195,7 @@ inline auto stroke_order(const uint turn) -> int2 {
         const float pickup = metal::mix(brush.pickup[0], brush.pickup[1], pressed);
         const float mingling = metal::mix(brush.mingling[0], brush.mingling[1], pressed);
         const Taken carried = pickup * mingling > 0.0F ? taken() : Taken{{}, 0.0F};
-        const float returned = pickup * mingling * (1.0F - metal::exp(-mark.along / brush.carrying)) * ploughed;
+        const float returned = pickup * mingling * -expm1(-mark.along / brush.carrying) * ploughed;
         const float kept = 1.0F - pickup * touching;
         const float buried = brush.stacking * touching;
         const Paint_film above = held.paint.floating * kept;
@@ -234,10 +221,10 @@ inline auto stroke_order(const uint turn) -> int2 {
         return left.w > 0.0F ? marked(start, mark, pigment) : start;
     };
     const auto painted = [&](const Paint_layer start) {
-        constexpr int side = int(imaging_paint_brush_limit_side);
-        const int2 first = int2(metal::floor(point / pitch)) + int(imaging_paint_brush_limit_margin) - int(imaging_paint_brush_limit_reach);
+        constexpr int side = int(stroke_side);
+        const int2 first = int2(metal::floor(point / pitch)) + int(imaging_paint_limit_margin) - int(imaging_paint_limit_reach);
         const int2 count(texture_extent(strokes));
-        return fold(Steps<imaging_paint_brush_limit_side * imaging_paint_brush_limit_side>(), start, [&](const uint turn, const thread Paint_layer& held) {
+        return fold(Steps<stroke_side * stroke_side>(), start, [&](const uint turn, const thread Paint_layer& held) {
             const int2 cell = first + (stroke_order(turn) - first % side + side) % side;
             const auto crossed = [&] {
                 const float4 placed = strokes.read(uint2(cell), 0U);

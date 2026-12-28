@@ -33,7 +33,7 @@ extension ViewportGaussian {
 extension ViewportGeometryBuffer where Element == ViewportGaussian {
     public func splats(
         colored harmonics: ViewportGaussian.Harmonics, supportSigma: Float = 3, minimumPixelVariance: Float = 0.3, crop: ViewportGaussian.Crop = .init(), behind depth: any MTLTexture,
-        camera: ViewportCamera, into target: any MTLTexture, load: MTLLoadAction = .load, in graph: inout PassGraph
+        camera: Camera, into target: any MTLTexture, load: MTLLoadAction = .load, in graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         try target.requireExtent(of: [depth])
         try RenderingError.require(harmonics.coefficients.count / harmonics.degree.coefficients >= count, .parameters)

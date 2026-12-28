@@ -21,10 +21,12 @@ public sealed class CaptureTests(Fixtures fixtures) {
         FileOutput files = new(OutputFolder.Validated(folder.FullName).ThrowIfFail(), Stem.Validated("proof").ThrowIfFail());
         Atom<Seq<int>> seen = Atom(Seq<int>());
         PictureSource pictures = new PictureSource.Made([.. Seq(3, 5, 7).Map(static width => IO.lift(() => new Bitmap(width, 2)))]);
-        CaptureOutput output = new CaptureOutput.Pictures(IterableNE.singleton(pictures), FileExtension.Create(".png"), (bitmap, _, stream) =>
-            IO.lift(() => bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png))
-                >> seen.SwapIO(prior => prior.Add(bitmap.Width)).Map(static _ => unit)
-                >> IO.lift(Fault.Unless(bitmap.Width is not 5, RhinoReason.Unwritable, bitmap.Width)).Map(static _ => unit));
+        CaptureOutput output = new CaptureOutput.Pictures(IterableNE.singleton(pictures), FileExtension.Create(".png")) {
+            Encode = Some<Func<Bitmap, Option<double>, Stream, IO<Unit>>>((bitmap, _, stream) =>
+                IO.lift(() => bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png))
+                    >> seen.SwapIO(prior => prior.Add(bitmap.Width)).Map(static _ => unit)
+                    >> IO.lift(Fault.Unless(bitmap.Width is not 5, RhinoReason.Unwritable, bitmap.Width)).Map(static _ => unit)),
+        };
         await Expect.FailReasonAsync(RhinoHost.Headless(doc => Captures.Save(doc, output, new CaptureDestination.Files(files))), RhinoReason.Unwritable);
         Assert.Equal(Seq(3, 5), seen.Value);
         Assert.Empty(folder.EnumerateFileSystemInfos());
@@ -38,8 +40,10 @@ public sealed class CaptureTests(Fixtures fixtures) {
         Atom<Seq<int>> opened = Atom(Seq<int>());
         PictureSource pictures = new PictureSource.Made(Seq(3, 5, 7).Map(static width => IO.lift(() => new Bitmap(width, 1))));
         CaptureDestination.Streams target = new(index => opened.SwapIO(prior => prior.Add(index)).Map<Stream>(_ => streams[index]));
-        CaptureOutput output = new CaptureOutput.Pictures(IterableNE.singleton(pictures), FileExtension.Create(".png"), (bitmap, _, stream) =>
-            bitmap.Width is 5 ? IO.fail<Unit>(Errors.Cancelled) : IO.lift(() => bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png)));
+        CaptureOutput output = new CaptureOutput.Pictures(IterableNE.singleton(pictures), FileExtension.Create(".png")) {
+            Encode = Some<Func<Bitmap, Option<double>, Stream, IO<Unit>>>((bitmap, _, stream) =>
+                bitmap.Width is 5 ? IO.fail<Unit>(Errors.Cancelled) : IO.lift(() => bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png))),
+        };
 
         Error failure = await RhinoHost.Headless(doc => Captures.Save(doc, output, target)).RequireFailureAsync();
 

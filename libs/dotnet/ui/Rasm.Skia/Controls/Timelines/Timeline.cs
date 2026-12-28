@@ -1,13 +1,15 @@
 using System.Globalization;
 using System.Numerics;
+using Rasm.Editing;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.Editing.Quantities;
+using Rasm.Editing.Values;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Controls.Collections;
 using Rasm.Skia.Controls.Fields;
-using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Editing.Values;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
@@ -105,7 +107,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         get => _guides.IfNone(() => [new Guide(Plane.Along)]);
         init => _guides = Some(value);
     }
-    public Option<Metric> TrackHeight { get; init; }
+    public Option<StyleLength> TrackHeight { get; init; }
     public bool IncludeTouchingClips { get; init; } = true;
     public float Overscan { get; init; } = 0.25f;
     public bool SnapToCues { get; init; }
@@ -137,7 +139,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
         HashSet<Key> selected = toHashSet(Selection.Of(Chosen).Ordered);
         Seq<Lane<T>> lanes = Lanes.Value.IfNone([]);
         Seq<OutlineRow<Lane<T>>> rows = OutlineRow<Lane<T>>.Flatten(lanes, static lane => lane.Children, static lane => lane.Key, static (lane, _) => !lane.Collapsed).Strict();
-        Metric extent = TrackHeight.IfNone(() => new Metric.Points(context.Theme.Control));
+        StyleLength extent = TrackHeight.IfNone(() => new StyleLength(context.Theme.Control));
         Tracks columns = new(Sizing.Content, Sizing.Fill) { Shared = Key.Map(s_tracks.Under).IfNone(s_tracks) };
         View ruler = Ruler(display, navigate, domain, total, SnapToCues && Playhead.Exists(static head => head.Settable)
             ? rows.Bind(row => Visible(Indexed(row.Item), low, high, []).Bind(entry => entry.Item.Cue.Handles(display.Axis.Domain)))
@@ -362,9 +364,9 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
 
         Toggle Flag(string message, StyleRole glyph, bool inactive, Func<Lane<T>, bool> read, Func<Lane<T>, bool, Fin<Lane<T>>> write) {
             Key key = new Key.Named(message).Under(new Key.Path(row.Path));
-            return new(Focused(row, key, Reading.Words.Write(culture, message, ("lane", name)), read, write)) {
+            return new(Focused(row, key, Readout.Words.Write(culture, message, ("lane", name)), read, write)) {
                 Key = key,
-                Form = ControlForm.Button,
+                Kind = ControlKind.Button,
                 Content = [new Layers { Style = new(glyph) { States = inactive ? [StyleState.Disabled] : [] } }],
             };
         }

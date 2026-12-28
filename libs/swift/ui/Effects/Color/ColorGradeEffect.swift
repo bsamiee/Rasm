@@ -117,6 +117,8 @@ public enum ColorGradeEffect: Sendable {
                 white: Float = 11.2, shoulderStrength: Float = 0.15, linearStrength: Float = 0.5, linearAngle: Float = 0.1, toeStrength: Float = 0.2, toeNumerator: Float = 0.02,
                 toeDenominator: Float = 0.3, preserveHue: Float = 0, exposureEV: Float = 1)
             case bt2390(sourceNits: Float = 1_000, peakNits: Float = 203, whiteNits: Float = 203, black: Float = 0, knee: Float = 0.5)
+
+            fileprivate var isMirrored: Bool { if case .reinhard = self { true } else { false } }
         }
 
         public enum DynamicRange: Equatable, Sendable {
@@ -130,6 +132,7 @@ public enum ColorGradeEffect: Sendable {
         public var input: DynamicRange = .display
         public var bias: Float = 0
         public var inverted: Bool = false
+        public var peak: Float = 1
 
         public func drawing(in _: EffectFrame) -> ColorDrawing {
             switch input {
@@ -141,10 +144,10 @@ public enum ColorGradeEffect: Sendable {
         private func drawn(in space: shader_working_space) -> ColorDrawing {
             let formed = { (step: ColorDrawing.Step, name: String, stops: Float) in
                 let gain = exp2(held(exposureEV, -24...24) + stops)
-                let range = Range_parameters(gain: gain, offset: bias * gain, low: -.infinity, high: .infinity)
-                return ColorDrawing("range_\(name)", in: space, share: held(mixAmount, 0...1), steps: [.init(range), step])
+                let range = Range_parameters(gain: inverted ? 1 / gain : gain, offset: inverted ? -bias : bias * gain, low: -.infinity, high: .infinity)
+                return ColorDrawing(inverted ? "\(name)_range" : "range_\(name)", in: space, share: held(mixAmount, 0...1), steps: inverted ? [step, .init(range)] : [.init(range), step])
             }
-            let toned = { (hue: Float) in Tone_curve_parameters(preserve_hue: min(max(hue, 0), 1), inverted: inverted ? 1 : 0) }
+            let toned = { (hue: Float) in Tone_curve_parameters(preserveHue: min(max(hue, 0), 1), peak: max(peak, .ulpOfOne), isMirrored: curve.isMirrored, isInverted: inverted) }
             switch curve {
             case .aces(let hue): return formed(.init(tone_curve_aces_fitted(toned(hue))), Tone_curve_rational_parameters.function, 0)
             case .pbrNeutral: return formed(.init(toned(0)), Tone_curve_parameters.function, 0)
@@ -154,12 +157,12 @@ public enum ColorGradeEffect: Sendable {
                 return formed(.init(record), Tone_curve_rational_parameters.function, stops)
             case .bt2390(let source, let peak, let white, let black, let knee):
                 let record = Eetf_parameters(source: source, peak: peak, black: min(max(black, 0), 1), knee_offset: knee, signal: Dynamic_range_parameters(white: white, peak: peak))
-                return source > 0 && peak > 0 && white > 0 ? formed(.init(record), Eetf_parameters.function, 0) : .unchanged
+                return !inverted && source > 0 && peak > 0 && white > 0 ? formed(.init(record), Eetf_parameters.function, 0) : .unchanged
             }
         }
     }
 
-    @MemberwiseInit(.public) public struct Clarity: DrawnEffect {
+    @MemberwiseInit(.public) public struct Clarity: RenderedEffect {
         public var radius: CGFloat = 8
         public var clarity: CGFloat = 0.4
         public var edge: Float = 0.75
@@ -287,11 +290,11 @@ public enum ColorGradeEffect: Sendable {
             let diagonal = Float(hypot(frame.bounds.size.width, frame.bounds.size.height)) / 2
             let window = SIMD2(Float(frame.bounds.size.width), Float(frame.bounds.size.height) * held(roundness, 0.25...2)) / max(diagonal, .leastNormalMagnitude)
             let lens = Lens(
-                projection: metal_projection_parameters(
-                    kind: .rectilinear, upright: 1, width: UInt32(max(1, frame.bounds.size.width / frame.context.pixelLength)),
-                    height: UInt32(max(1, frame.bounds.size.height / frame.context.pixelLength)), across: .clamp, down: .clamp,
-                    center: SIMD2((0.5 - Float(center.x)) * window.x, (Float(center.y) - 0.5) * window.y), size: window, has_distortion: 0, distortion: .init(), sweep: 0, focal_ratio: 0,
-                    panini: .zero, alpha: 0), focus: .init(),
+                projection: shading_camera_lens(
+                    kind: .rectilinear, width: UInt32(max(1, frame.bounds.size.width / frame.context.pixelLength)),
+                    height: UInt32(max(1, frame.bounds.size.height / frame.context.pixelLength)),
+                    center: SIMD2((0.5 - Float(center.x)) * window.x, (Float(center.y) - 0.5) * window.y), size: window, factor: 0, sweep: 0, panini: .zero,
+                    distortion: .init()), focus: .init(),
                 pupil: Lens_pupil(iris: Aperture(roundness: 1).record, axial_color: 0, spherical: 0, coma: 0, astigmatism: 0, barrel: held(barrel, 0...1), swirl: 0), exposure: .init())
             let record = Lens_vignette(color: .init(), lens: lens, opacity: held(strength, 0...1) * light.w, strength: Float(max(0, reach)), highlights: held(highlights, 0...1))
             let table = ColorDrawing.Table([[SIMD4(light.x, light.y, light.z, 1)]])
@@ -325,7 +328,7 @@ public enum ColorGradeEffect: Sendable {
         }
     }
 
-    @MemberwiseInit(.public) public struct Threshold: DrawnEffect {
+    @MemberwiseInit(.public) public struct Threshold: RenderedEffect {
         public enum Mode: CaseIterable, Sendable {
             case threshold
             case edgeContour
@@ -340,14 +343,14 @@ public enum ColorGradeEffect: Sendable {
 
         public var authoredColors: Set<Color> { .stated(foreground, background) }
 
-        private func matte(in context: EffectContext) -> Threshold_matte {
+        private func matte(in context: EffectContext, for space: PixelColorSpace = .extendedLinearSRGB) -> Threshold_matte {
             let light = { (color: SIMD4<Float>) in
-                let linear = EffectContext.convertLinearDisplayP3(color, to: .extendedLinearSRGB)
+                let linear = EffectContext.convertLinearDisplayP3(color, to: space)
                 return SIMD4(linear.x * linear.w, linear.y * linear.w, linear.z * linear.w, linear.w)
             }
             return Threshold_matte(
                 foreground: light(context.resolveColor(foreground, fallback: \.primaryInk)), background: background.map { color in light(context.resolveRGBA(color)) } ?? .zero,
-                threshold: held(threshold, 0...1), softness: held(softness, 0...1), luminance: .init(Gamut.sRGB.luminanceWeights))
+                threshold: held(threshold, 0...1), softness: held(softness, 0...1), luminance: .init(space.gamut.luminanceWeights))
         }
 
         private var radius: Float { Float(contourRadius).isFinite ? Float(max(0, contourRadius)) : 0 }
@@ -364,15 +367,14 @@ public enum ColorGradeEffect: Sendable {
 
         public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
             let source = try textures.content()
-            let matte = matte(in: frame.context)
             switch mode {
             case .threshold:
-                try ColorDrawing(Threshold_matte.function, in: .linear, steps: [.init(matte)]).encode(
+                try ColorDrawing(Threshold_matte.function, in: .linear, steps: [.init(matte(in: frame.context))]).encode(
                     source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph)
             case .edgeContour:
-                let edges = Edge_matte(matte: matte, reach: radius)
+                let edges = Edge_matte(matte: matte(in: frame.context, for: frame.context.destination.stored(in: source.pixelFormat).linear), reach: radius)
                 try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
-                    [Pass("edge_matte", bindings: Pass.bindings([output, input], buffers: [.value(edges)]), library: .rendering)]
+                    [Pass("imaging_edge_matte", bindings: Pass.bindings([output, input], buffers: [.value(edges)]), library: .imaging)]
                 }
             }
         }

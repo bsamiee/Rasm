@@ -1,7 +1,8 @@
-"""The views of every medium, each with its scale, camera, lights, settings, count and cadence, and the attributes it grades first."""
+"""The views a producer without a picture to follow takes of every medium, each with its scale, camera, lights, settings, count and cadence, and the attributes it shows."""
 
 from enum import auto, StrEnum
 from itertools import product
+import math
 from typing import Final, Self
 
 import msgspec
@@ -12,7 +13,9 @@ from rasm.mahak.views.lights import Light, Rig
 # --- [VALUES] ---------------------------------------------------------------------------
 
 STILL: Final = 3840
+WHOLE: Final = 1920
 CROP: Final = 960
+SPAN: Final = math.sqrt(10.0)
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -33,15 +36,14 @@ class Channel(StrEnum):
 
 
 class Shot(msgspec.Struct, frozen=True, kw_only=True):
-    """What one view shows of a thing and what a complete study holds of it.
+    """What one view shows of a thing and how it is taken where no picture stands opposite.
 
     `across` is the meters it spans, `whole` how often it spans the thing's own size in their place, and neither
     leaves the scale to whoever frames it. `elevation` is the camera's height above the plane in degrees, None for
-    a camera of its own. A study holds one picture for each of its `conditions`, the lights, maps or settings a view
-    is shown in, at `places` places. A view with a `rate` is a clip of at least that many frames a second and `seconds` long, that closes in
-    to `closes` meters across or turns its lamps by `turn` degrees. `mirrored` stands the first lamp where the plane
-    mirrors it into the camera. `pixels` are the columns and rows drawn where nothing stands opposite, and `least`
-    those of the source below which it supports no grade.
+    a camera of its own. `conditions` are the lights, maps or settings it is taken in, once each at `places` places.
+    A view with a `rate` is a clip of that many pictures a second and `seconds` long, that closes in to `closes`
+    meters across or turns its lamps by `turn` degrees. `mirrored` stands the first lamp where the plane mirrors it
+    into the camera, and `pixels` are its columns and rows.
     """
 
     attributes: tuple[Attribute, ...]
@@ -57,25 +59,27 @@ class Shot(msgspec.Struct, frozen=True, kw_only=True):
     turn: float = 0.0
     mirrored: bool = False
     pixels: tuple[int, int] = (STILL, STILL)
-    least: tuple[int, int] = (CROP, CROP)
+
+    @property
+    def lights(self) -> tuple[Light, ...]:
+        """The lights it is taken in, none where it shows maps or brings settings of its own."""
+        return tuple(condition for condition in self.conditions if isinstance(condition, Light))
 
     def asked(self, thickness: float | None, /) -> tuple[Light | Channel | str | None, ...]:
-        """The conditions a complete study shows, light behind a flat panel only where its thickness is stated."""
+        """The conditions it is taken in, light behind a flat panel only where its thickness is stated."""
         opaque = self.form is Form.PANEL and thickness is None
         return tuple(condition for condition in self.conditions if not (opaque and condition is Light.TRANSMITTED)) or (None,)
 
-    def lighting(self, light: Light, time: float = 0.0, /) -> Rig:
-        """The rig of a light where this view stands or turns its lamps at a moment."""
-        rig = light.rig.mirrored(self.elevation) if self.mirrored and self.elevation is not None else light.rig
-        return rig.turned(self.turn * time / self.seconds) if self.turn else rig
+    def lighting(self, light: Light, share: float = 0.0, /, *, elevation: float | None = None) -> Rig:
+        """The rig of a light where this view or a camera of another elevation stands, its lamps turned as far as a share of its clip has passed."""
+        height = self.elevation if elevation is None else elevation
+        rig = light.rig.mirrored(height) if self.mirrored and height is not None else light.rig
+        return rig.turned(self.turn * share) if self.turn else rig
 
-    def closing(self, time: float, /) -> float:
-        """Share of its first width a view that closes in still spans at a moment, by equal steps of scale."""
-        match self:
-            case Shot(across=float(across), closes=float(closes), rate=float(rate)):
-                return (closes / across) ** min(time / (self.seconds - 1.0 / rate), 1.0)
-            case _:
-                return 1.0
+    def closing(self, share: float, end: float | None = None, /) -> float:
+        """Share of its first width a clip still spans once a share of it has passed, by equal steps of scale down to a stated `end` or that of the view."""
+        last = end if end is not None else self.closes / self.across if self.closes is not None and self.across is not None else 1.0
+        return math.pow(last, share)
 
 
 class View(StrEnum):
@@ -151,11 +155,8 @@ class View(StrEnum):
 
     # --- [CLIPS]
 
-    TAKE = (
-        "take",
-        Shot(elevation=None, form=None, conditions=("skin", "gray-ramp", "point-light", "moving-edge"), seconds=8.0, rate=24.0, pixels=(STILL, 2160), least=(STILL, 2160), attributes=tuple(Attribute)),
-    )
-    RUN = "run", Shot(elevation=None, form=None, conditions=("black", "gray", "white", "plate"), rate=60.0, pixels=(STILL, 2160), least=(STILL, 2160), attributes=tuple(Attribute))
+    TAKE = ("take", Shot(elevation=None, form=None, conditions=("skin", "gray-ramp", "point-light", "moving-edge"), seconds=8.0, rate=24.0, pixels=(STILL, 2160), attributes=tuple(Attribute)))
+    RUN = "run", Shot(elevation=None, form=None, conditions=("black", "gray", "white", "plate"), rate=60.0, pixels=(STILL, 2160), attributes=tuple(Attribute))
     STATES = (
         "states",
         Shot(
@@ -163,7 +164,6 @@ class View(StrEnum):
             form=None,
             conditions=tuple(f"{appearance}-{ground}-{scale}x" for appearance, ground, scale in product(("light", "dark"), ("plain", "busy"), (1, 2, 3))),
             rate=60.0,
-            least=(1, 1),
             attributes=tuple(Attribute),
         ),
     )
@@ -175,3 +175,8 @@ class View(StrEnum):
         member = str.__new__(cls, name)
         member._value_, member.shot = name, shot
         return member
+
+
+# --- [COMPOSITION] ----------------------------------------------------------------------
+
+SURFACES: Final = tuple(view for view in View if view.shot.lights and view.shot.across is not None and view.shot.rate is None and view.shot.elevation == 90.0)

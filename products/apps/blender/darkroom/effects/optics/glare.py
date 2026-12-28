@@ -1,7 +1,7 @@
-"""Bloom, lens dirt, veiling glare, diffraction stars, reflection ghosts, and film halation."""
+"""Light scattered inside a lens: bloom, veiling glare, streaks, aperture diffraction and ghosts."""
 
 from functools import partial
-from math import cos, hypot, sin, tau
+from math import cos, hypot, pi, sin, tau
 from typing import Annotated, ClassVar, Final, override
 
 import bpy
@@ -11,173 +11,232 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
-from rasm.editors.drawing.rectangles import Rect
-from rasm.editors.images.views import framed
-from rasm.image_data.color.views import working_space
-from rasm.image_data.sources.tags import Tag
 import scipy
 
-from rasm.addons.input.gestures import Travel
-from rasm.addons.lifecycle.identity import Identity
-from rasm.addons.registration.declarations import Acquisitions
+from rasm.addons.addon import Addon
+from rasm.addons.gizmos import Drag, Gizmo, GizmoGroup, GizmoShape
+from rasm.addons.image_editor.viewers import image_rect
+from rasm.addons.operators.gestures import Travel
+from rasm.addons.rectangles import Rect
 from rasm.compositing.effects.graph_inputs import GraphInputs
-from rasm.compositing.effects.inputs import entered, entry_value, path_key
+from rasm.compositing.effects.inputs import entered, entry_value
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.records import CompositorRecord, Prepared, Stage, StagedEffect
 from rasm.compositing.operations import filters
-from rasm.compositing.operations.coordinates import dimensions, shorter, uv_mapped
-from rasm.compositing.operations.filters import blurred, convolved, highlight, HIGHLIGHTS
+from rasm.compositing.operations.coordinates import dimensions, uv_mapped
+from rasm.compositing.operations.filters import bloomed, convolved, Highlights, iris_convolved, streaked
+from rasm.compositing.operations.optics import Iris
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
-from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
-from rasm.editors.elements.gizmos.shapes import Drag, Shape
-from rasm.nodes.controls.images import Generated
-from rasm.nodes.expressions.choices import switched
-from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
-from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
-from rasm.nodes.interfaces.ports import Socket
-from rasm.nodes.interfaces.stock import StockInput
-from rasm.rasters.geometry.apertures import Pupil
-from rasm.rasters.geometry.frames import Raster
+from rasm.image_data.color.management import working_space
+from rasm.image_data.generated import GeneratedImage
+from rasm.image_data.settings import ImageSettings
+from rasm.nodes.expressions.conditions import switch, where
+from rasm.nodes.expressions.values import combine_xyz, Component, Expr, Input, math, mix, vector_math
+from rasm.nodes.expressions.zones import repeat_zone
+from rasm.nodes.interfaces.controls import item_key
+from rasm.nodes.interfaces.sockets import Fixed, PanelToggle, Socket
+from rasm.nodes.settings.images import image_texture
+from rasm.nodes.settings.ramps import ColorRamp, ColorStop
+from rasm.rasters.camera.apertures import Pupil
+from rasm.rasters.frames import Raster
 from rasm.rasters.sampling.noise import Specks
 from rasm.records.faults import Outcome, typed
-from rasm.records.fields import Identifier
+from rasm.records.fields import NonNegative, Unit
 from rasm.records.hashes import content_hash
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
 KERNELS: Final = Ownership(kind=bpy.types.Image, key="pupil_kernel", persistence=Persistence.USED)
 DIRT_FIELDS: Final = Ownership(kind=bpy.types.Image, key="lens_dirt", persistence=Persistence.USED)
-THRESHOLD, SMOOTHNESS = HIGHLIGHTS.inputs
-SCATTER: Final = Socket(key="scatter", kind=bpy.types.NodeSocketFloatFactor, description="Share of scene light spread into bloom", default_value=0.7 * 0.15**1.5)
-SIZE: Final = Socket(key="size", kind=bpy.types.NodeSocketFloatFactor, description="Widest bloom level over greater frame side", default_value=0.28125)
-DIRT_STRENGTH: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloat, description="Dirt light multiple of bloom", min_value=0.0, max_value=5.0, default_value=1.0)
-LENS_DIRT: Final = InterfacePanel.of("lens_dirt", Interface(inputs=(DIRT_STRENGTH,)), description="Bloom-lit front-element dirt", toggle=Some(False))
-APERTURE: Final = Socket(key="aperture", kind=bpy.types.NodeSocketBool, description="Iris spectral diffraction")
-VEIL_SIZE: Final = Socket(key="size", kind=bpy.types.NodeSocketFloatFactor, description="Spread over greater frame side, from a frame spanning 180 to 10 degrees", default_value=0.5)
-VEIL: Final = InterfacePanel.of("veil", Interface(inputs=(VEIL_SIZE,)), description="Spencer photopic veiling glare", toggle=Some(True))
-STAR_STRENGTH: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloat, description="Diffraction star multiple of highlights", min_value=0.0, default_value=1.0)
-STAR_RECOVERY: Final = Socket(key="recovery", kind=bpy.types.NodeSocketFloat, description="Stops clipped highlights regain before spreading", min_value=0.0, default_value=0.0)
-STAR_HIGHLIGHTS: Final = InterfacePanel.of("highlights", HIGHLIGHTS.defaulted({THRESHOLD.key: 1.0, SMOOTHNESS.key: 0.25}), description="Light forming diffraction stars")
-STRENGTH: Final = Socket(key="strength", kind=bpy.types.NodeSocketFloat, description="Ghost light multiple of highlights", min_value=0.0, default_value=1.0)
-GHOST_HIGHLIGHTS: Final = InterfacePanel.of("highlights", HIGHLIGHTS, description="Light forming ghosts")
-RADIUS: Final = Socket(key="radius", kind=bpy.types.NodeSocketFloat, description="Halo blur radius over greater frame side", min_value=0.0, default_value=0.0067)
-COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Film re-exposure per channel", default_value=(1.0, 0.1, 0.0, 1.0))
-HALO_HIGHLIGHTS: Final = InterfacePanel.of("highlights", HIGHLIGHTS.defaulted({THRESHOLD.key: 2.0, SMOOTHNESS.key: 1.0}), description="Light reaching film base")
-RING_SEGMENTS: Final = 64
-RING_VERTICES: Final = tuple((cos(tau * step / RING_SEGMENTS), sin(tau * step / RING_SEGMENTS)) for step in range(RING_SEGMENTS + 1))
-ACTIVE_NODE_GIZMO: Final = Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["show_gizmo_active_node"]), accepted=(True,))
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+# --- [BLOOM]
+
+
+class BloomHighlights(Highlights, frozen=True, kw_only=True):
+    """Bloom from bright parts alone, in place of the whole picture."""
+
+    use: PanelToggle = False
+
+
+class LensDirt(msgspec.Struct, frozen=True, kw_only=True):
+    """Dirt on the front element, lit by the bloom."""
+
+    use: PanelToggle = False
+    strength: Annotated[Input[float], msgspec.Meta(ge=0.0, le=5.0, description="Light on the dirt as a multiple of the bloom")] = 1.0
+    specks: Annotated[Specks, Fixed, msgspec.Meta(description="Size, coverage and pattern of the dirt")] = Specks()
+
 
 class Bloom(CompositorRecord, frozen=True, kw_only=True):
-    """Whole-frame scatter toward a mip-chain mean, lighting lens dirt."""
+    """Soft glow around light, spread from the picture without adding to its light."""
 
-    specks: Annotated[Specks, msgspec.Meta(description="Lens dirt coverage")] = Specks()
+    scatter: Annotated[Input[Unit], msgspec.Meta(description="Share of the light that spreads, as measured in a frame 1920 pixels wide", extra={"usual": (0.0, 0.25)})] = 0.04
+    size: Annotated[Input[Unit], msgspec.Meta(description="Reach of the glow over greater frame side")] = 0.28125
+    tint: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color multiplying the glow")] = (1.0, 1.0, 1.0, 1.0)
+    highlights: BloomHighlights = BloomHighlights()
+    lens_dirt: LensDirt = LensDirt()
 
     @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Scatters toward the mip mean and lights camera-space lens dirt from a coverage field generated at camera resolution."""
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Moves a share of the light from where it falls to the average of its blurred copies.
 
-        def built(camera: Raster) -> Expr:
-            content = content_hash(Specks, self.specks, camera.shape, providers=(numpy,))
+        Returns:
+            The same glow in a preview, a final frame and a print. A larger picture averages in more small blurs, so the share grows with their number.
+        """
+        frame, color, dirt = inputs.space, inputs.color, self.lens_dirt
+        octaves, reference = (math("LOGARITHM", math("MAXIMUM", width, 2.0), 2.0) for width in (frame.pixels(self.size), math("MULTIPLY", self.size, 1920.0)))
+        share = math("DIVIDE", math("MULTIPLY", self.scatter, octaves), reference, clamp=True)
+        light = switch(self.highlights.use, color, self.highlights.isolated(color))
+        glow = vector_math("MULTIPLY", bloomed(light, frame.pixels(self.size)), self.tint)
+        clean = vector_math("SCALE", glow, share) + vector_math("MULTIPLY_ADD", light, -share, color)
 
-            def plane() -> Outcome[Option[NDArray[numpy.float32]]]:
-                return Ok(Some(numpy.broadcast_to((coverage := self.specks.field(camera.shape))[..., None], (*coverage.shape, 3))))
+        def dirtied(camera: Raster) -> Expr:
+            field = GeneratedImage(
+                ownership=DIRT_FIELDS,
+                content=content_hash(Specks, dirt.specks, camera.shape, providers=(numpy,)),
+                name="Lens Dirt",
+                pixels=lambda: Ok(Some(numpy.broadcast_to((coverage := dirt.specks.field(camera.shape))[..., None], (*coverage.shape, 3)))),
+                settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA),
+            )
+            covered = uv_mapped(image_texture(field), combine_xyz(frame.fraction["X"], frame.fraction["Y"], 1.0))
+            return switch(dirt.use, clean, clean + vector_math("SCALE", vector_math("MULTIPLY", glow, covered), share * dirt.strength))
 
-            field = Expr(
-                kind=bpy.types.CompositorNodeImage,
-                content=Some(Generated(ownership=DIRT_FIELDS, content=content, name="Lens Dirt", plane=plane, tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)))),
-                socket="Image",
-                socket_type=bpy.types.NodeSocketColor,
-            ).keyed(DIRT_FIELDS.key)
-            fraction = shell.space.fraction
-            dirt = uv_mapped(field, xyz(fraction["X"], fraction["Y"], 1.0))
-            mean = filters.glare(shell.color, "Bloom", inputs={"Size": spread(shell, shell.input(SIZE))})
-            scatter = shell.input(SCATTER)
-            clean = mixed(scatter, shell.color, mean)
-            return switched(shell.input(LENS_DIRT), clean, vector("ADD", clean, vector("SCALE", vector("MULTIPLY", mean, dirt), scatter * shell.input(LENS_DIRT, DIRT_STRENGTH))))
-
-        return shell.camera().map(built)
+        return inputs.camera().map(dirtied)
 
 
-class BloomRingGizmoGroup(msgspec.Struct, frozen=True, kw_only=True):
-    """Image Editor radius handle for the active Bloom entry."""
+# --- [LENS]
 
-    key: Identifier = "bloom_ring"
 
-    def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Returns the gizmo group binding one circular drag ring to the active Bloom entry."""
-        ring = Shape(key=self.key, primitive="LINE_STRIP", vertices=RING_VERTICES, drag=Some(partial(drag_bloom_ring, identity)))
-        handle = Gizmo(kind=ring, place=place_bloom_ring, properties={"use_draw_scale": False, "use_draw_modal": True})
-        return (GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=partial(read_bloom_ring, identity), condition=Some(ACTIVE_NODE_GIZMO)),)
+class Veil(msgspec.Struct, frozen=True, kw_only=True):
+    """Light scattered inside the eye or lens, after Spencer and others."""
+
+    use: PanelToggle = True
+    view_angle: Annotated[Input[float], msgspec.Meta(ge=pi / 18.0, le=pi, description="Angle the frame spans for its viewer. A narrower one spreads the glare further", extra={"unit": "rad"})] = (
+        pi / 4.0
+    )
 
 
 class Glare(StagedEffect, frozen=True, kw_only=True):
-    """Whole-frame point spread from photopic veiling glare and 31-band aperture diffraction."""
+    """Haze of light over the whole picture, with the spectral diffraction of an iris when asked for."""
 
-    pupil: Annotated[Pupil, msgspec.Meta(description="Iris spectral diffraction")] = Pupil()
-    prepared_when: ClassVar[Socket | None] = APERTURE
-
-    @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Spread scene light into a photopic veil and optional aperture diffraction."""
-        veil = switched(shell.input(VEIL), shell.color, filters.glare(shell.color, "Fog Glow", inputs={"Size": spread(shell, shell.input(VEIL, VEIL_SIZE))}))
-        return Ok(shell.rasters.map(lambda rasters: switched(shell.input(APERTURE), veil, convolved(veil, pupil_kernel(self.pupil, shell.config, rasters)))).default_value(veil))
+    prepared_when: ClassVar[Socket | None] = Socket(key="diffraction", kind=bpy.types.NodeSocketBool)
+    veil: Veil = Veil()
+    diffraction: Annotated[Input[bool], msgspec.Meta(description="Diffract the whole picture through the iris")] = False
+    pupil: Annotated[Pupil, Fixed, msgspec.Meta(description="Iris that diffracts")] = Pupil()
 
     @override
-    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
-        """Builds the pupil from the evaluated input geometry without rewriting its pixels."""
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Scatters the picture through the Fog Glow kernel, which spans an angle over the greater side of the stored picture."""
+        sides = dimensions(inputs.color)
+        spanned = math("MULTIPLY", self.veil.view_angle, math("MAXIMUM", sides["X"], sides["Y"]) / inputs.space.greater)
+        size = math("DIVIDE", pi - spanned, pi * 17.0 / 18.0, clamp=True) ** 3.0
+        veiled = switch(self.veil.use, inputs.color, filters.glare(inputs.color, "Fog Glow", inputs={"Size": size}))
+        return Ok(inputs.rasters.map(lambda rasters: switch(self.diffraction, veiled, convolved(veiled, pupil_kernel(self.pupil, inputs.config, rasters)))).default_value(veiled))
+
+    @override
+    def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
+        """Fixes the pixel geometry the diffraction kernel is computed for."""
         return Ok(Some(stage.rasters))
 
 
-class StarGlare(StagedEffect, frozen=True, kw_only=True):
-    """Diffraction stars around bright highlights."""
+class ApertureDiffraction(StagedEffect, frozen=True, kw_only=True):
+    """Stars that the blades of an iris draw around bright points, computed over the visible spectrum."""
 
-    pupil: Annotated[Pupil, msgspec.Meta(description="Iris spectral diffraction")] = Pupil()
-
-    @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Spread the selected highlights through the spectral diffraction kernel."""
-
-        def built(rasters: tuple[Raster, Raster]) -> Expr:
-            kernel = pupil_kernel(self.pupil, shell.config, rasters)
-            kernel_image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(KERNELS.key)
-            strength = shell.input(STAR_STRENGTH) * math("POWER", 2.0, shell.input(STAR_RECOVERY))
-            stars = filters.glare(shell.color, "Kernel", inputs={**shell.stock(STAR_HIGHLIGHTS), "Strength": strength, "Kernel Data Type": "Color", "Color Kernel": kernel_image}).keyed("star_glare")
-            return mixed(1.0, shell.color, stars, blend="ADD")
-
-        return Ok(shell.rasters.map(built).default_value(shell.color))
+    strength: Annotated[Input[NonNegative], msgspec.Meta(description="Light of the stars as a multiple of the highlights", extra={"usual": (0.0, 2.0)})] = 1.0
+    recovery: Annotated[Input[NonNegative], msgspec.Meta(description="Stops clipped highlights regain before they spread")] = 0.0
+    highlights: Highlights = Highlights(smoothness=0.25)
+    pupil: Annotated[Pupil, Fixed, msgspec.Meta(description="Iris that diffracts")] = Pupil()
 
     @override
-    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
-        """Builds the spectral diffraction pupil from the evaluated input geometry without rewriting its pixels."""
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Adds the highlights convolved with the diffraction pattern."""
+
+        def starred(rasters: tuple[Raster, Raster]) -> Expr:
+            controls = {
+                "Highlights Threshold": self.highlights.threshold,
+                "Highlights Smoothness": self.highlights.smoothness,
+                "Strength": self.strength * math("POWER", 2.0, self.recovery),
+                "Kernel Data Type": "Color",
+                "Color Kernel": image_texture(pupil_kernel(self.pupil, inputs.config, rasters)),
+            }
+            return mix(1.0, inputs.color, filters.glare(inputs.color, "Kernel", inputs=controls), blend="ADD")
+
+        return Ok(inputs.rasters.map(starred).default_value(inputs.color))
+
+    @override
+    def prepare(self, stage: Stage, /) -> Outcome[Option[Prepared]]:
+        """Fixes the pixel geometry the diffraction kernel is computed for."""
         return Ok(Some(stage.rasters))
+
+
+class Streaks(CompositorRecord, frozen=True, kw_only=True):
+    """Lines of light through bright points: one across an anamorphic lens, several through a star filter."""
+
+    strength: Annotated[Input[NonNegative], msgspec.Meta(description="Light of the streaks as a multiple of the highlights", extra={"usual": (0.0, 4.0)})] = 1.0
+    lines: Annotated[Input[int], msgspec.Meta(ge=1, description="Lines through each point, each with two arms", extra={"usual": (1, 4)})] = 1
+    length: Annotated[Input[Unit], msgspec.Meta(description="Reach of each arm over greater frame side", extra={"usual": (0.05, 0.8)})] = 0.4
+    angle: Annotated[Input[float], msgspec.Meta(description="Counterclockwise turn of the first line from horizontal", extra={"unit": "rad"})] = 0.0
+    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear color multiplying the streaks")] = (0.25, 0.5, 1.0, 1.0)
+    highlights: Highlights = Highlights(smoothness=0.25)
+
+    @override
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Adds the highlights smeared along each line, the lines spread evenly over half a turn."""
+        light = self.highlights.isolated(inputs.color)
+        length = inputs.space.pixels(self.length)
+
+        def lined(index: Expr, held: Expr) -> Expr:
+            return held + streaked(light, length, math("ADD", self.angle, index * pi / self.lines))
+
+        spread = repeat_zone(self.lines, combine_xyz(), lined, key=Some("lines"))
+        return Ok(mix(1.0, inputs.color, vector_math("SCALE", vector_math("MULTIPLY", spread, self.color), self.strength), blend="ADD"))
 
 
 class Ghosts(CompositorRecord, frozen=True, kw_only=True):
-    """Internal-reflection highlight ghosts at signed scales through frame center."""
+    """Out-of-focus images of bright points, reflected between the elements of a lens and strung through the frame center."""
+
+    strength: Annotated[Input[NonNegative], msgspec.Meta(description="Light of each ghost as a multiple of the highlights", extra={"usual": (0.0, 1.0)})] = 0.2
+    count: Annotated[Input[int], msgspec.Meta(ge=1, description="Reflections, each an image of every bright point", extra={"usual": (2, 12)})] = 6
+    first: Annotated[Input[float], msgspec.Meta(description="Magnification of the first ghost, below zero across the frame center")] = 0.6
+    last: Annotated[Input[float], msgspec.Meta(description="Magnification of the last ghost")] = -1.5
+    size: Annotated[Input[NonNegative], msgspec.Meta(description="Radius of a ghost at magnification 1, over greater frame side", extra={"usual": (0.002, 0.05)})] = 0.015
+    dispersion: Annotated[Input[Unit], msgspec.Meta(description="Difference in magnification between red and blue")] = 0.02
+    coating: Annotated[ColorRamp, msgspec.Meta(description="Color the lens coatings give each ghost, from first to last")] = ColorRamp(
+        stops=(ColorStop(position=0.0, color=(0.55, 0.35, 1.0)), ColorStop(position=0.5, color=(0.3, 1.0, 0.75)), ColorStop(position=1.0, color=(1.0, 0.6, 0.3)))
+    )
+    iris: Iris = Iris()
+    highlights: Highlights = Highlights(smoothness=0.25)
 
     @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Adds recursive highlight ghosts to scene light."""
-        reflected = filters.glare(shell.color, "Ghosts", inputs={**shell.stock(GHOST_HIGHLIGHTS, ghosts.interface), "Strength": shell.input(STRENGTH)}).keyed("ghosts")
-        return Ok(mixed(1.0, shell.color, reflected, blend="ADD"))
+    def graph(self, inputs: GraphInputs, /) -> Outcome[Expr]:
+        """Images the highlights through the iris, then lays that picture over the frame at each magnification.
 
+        Returns:
+            The picture with its ghosts, each fading as its source nears the corner, so none disappears at once when a light leaves the frame.
+        """
+        frame = inputs.space
+        spots = iris_convolved(self.highlights.isolated(inputs.color), self.iris.image(), frame.pixels(self.size))
+        offset, corner = frame.point - frame.extent * 0.5, vector_math("LENGTH", frame.extent) * 0.5
 
-class Halation(CompositorRecord, frozen=True, kw_only=True):
-    """Red-weighted highlight re-exposure reflected by a film base."""
+        def reflected(index: Expr, held: Expr) -> Expr:
+            position = math("DIVIDE", index + 0.5, self.count)
+            magnification = mix(position, self.first, self.last)
 
-    @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Adds the Gaussian highlight halo under per-channel film response."""
-        key = highlight(shell.color, shell.input(HALO_HIGHLIGHTS, THRESHOLD), shell.input(HALO_HIGHLIGHTS, SMOOTHNESS)).keyed("key")
-        halo = blurred(key, shell.space.pixel_size(shell.input(RADIUS)))
-        return Ok(mixed(1.0, shell.color, vector("MULTIPLY", halo, shell.input(COLOR)), blend="ADD"))
+            def channel(name: Component, shift: float) -> Expr:
+                source = offset / math("MULTIPLY", magnification, math("MULTIPLY_ADD", self.dispersion, shift, 1.0))
+                fade = math("SUBTRACT", 1.0, (vector_math("LENGTH", source) / corner) ** 2.0, clamp=True)
+                return uv_mapped(spots, frame.sampled((source + frame.extent * 0.5) / frame.extent))[name] * fade
+
+            light = combine_xyz(channel("Red", -0.5), channel("Green", 0.0), channel("Blue", 0.5))
+            return held + where(abs(magnification) > 1e-3, vector_math("MULTIPLY", light, self.coating.node(position)), (0.0, 0.0, 0.0))
+
+        ghosts = repeat_zone(self.count, combine_xyz(), reflected, key=Some("ghosts"))
+        return Ok(mix(1.0, inputs.color, vector_math("SCALE", ghosts, self.strength), blend="ADD"))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -185,31 +244,30 @@ class Halation(CompositorRecord, frozen=True, kw_only=True):
 # --- [KERNELS]
 
 
-def spread(shell: GraphInputs, size: Scalar) -> Expr:
-    """Glare node size of a spread over the greater frame side, which the node reads over the shorter side of the overscanned image."""
-    return shell.space.pixels(size) / shorter(dimensions(shell.color))
-
-
-def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Raster, Raster]) -> Generated:
-    """Shares aperture diffraction weights between effects in the file's working RGB space."""
+def pupil_kernel(pupil: Pupil, config: PyOpenColorIO.Config, rasters: tuple[Raster, Raster]) -> GeneratedImage:
+    """Diffraction pattern of a pupil in the file's working RGB space, one image shared by the effects that ask for it."""
     data, camera = rasters
     working = working_space()
     content = content_hash(Pupil, pupil, config.getCacheID(), working, rasters, providers=(numpy, scipy, PyOpenColorIO))
-    return Generated(ownership=KERNELS, content=content, name="Spectral Pupil", plane=partial(pupil.kernel, config, data, camera=camera, working=working), tag=Tag(space=Some(PyOpenColorIO.ROLE_DATA)))
+
+    def plane() -> Outcome[Option[NDArray[numpy.float32]]]:
+        return pupil.kernel(config, data, camera=camera, working=working)
+
+    return GeneratedImage(ownership=KERNELS, content=content, name="Spectral Pupil", pixels=plane, settings=ImageSettings(colorspace=PyOpenColorIO.ROLE_DATA))
 
 
 # --- [GIZMO]
 
 
-def read_bloom_ring(identity: Identity, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Scene, bpy.types.SceneCompositorEffect, float, Rect]]]:
+def read_bloom_ring(addon: Addon, context: bpy.types.Context) -> Outcome[Option[tuple[bpy.types.Scene, bpy.types.SceneCompositorEffect, float, Rect]]]:
     """Reads the active Bloom entry's size and the displayed Image Editor frame rectangle."""
     match context_member(context, bpy.types.Scene).to_option(), context_member(context, bpy.types.Region).to_option():
-        case Some(scene), Some(region) if (frame := framed(region)).width > 0.0 and frame.height > 0.0:
+        case Some(scene), Some(region) if (frame := image_rect(region)).width > 0.0 and frame.height > 0.0:
             return (
                 option
                 .of_optional(scene.compositor_effects.active)
-                .bind(lambda active: bloom.named(identity, scene, active.name).to_option())
-                .map(lambda entry: entry_value(identity, entry, SIZE).bind(partial(typed, float, SIZE.key)).map(lambda size: Some((scene, entry, size, frame))))
+                .bind(lambda active: bloom.named(addon, scene, active.name).to_option())
+                .map(lambda entry: entry_value(addon, entry, item_key(Bloom.size)).bind(partial(typed, float, Bloom.size)).map(lambda size: Some((scene, entry, size, frame))))
                 .default_value(Ok(NOTHING))
             )
         case _:
@@ -223,7 +281,7 @@ def place_bloom_ring(state: tuple[bpy.types.Scene, bpy.types.SceneCompositorEffe
     return Ok(Some(Matrix.Translation((*frame.center, 0.0)) @ Matrix.Diagonal((radius, radius, 1.0, 1.0))))
 
 
-def drag_bloom_ring(identity: Identity, _gizmo: bpy.types.Gizmo, context: bpy.types.Context) -> Outcome[Option[Drag]]:
+def drag_bloom_ring(addon: Addon, _gizmo: bpy.types.Gizmo, context: bpy.types.Context) -> Outcome[Option[Drag]]:
     """Captures the Bloom entry and maps radial travel from the press to its size."""
 
     def bound(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, initial: float, frame: Rect) -> Drag:
@@ -235,10 +293,10 @@ def drag_bloom_ring(identity: Identity, _gizmo: bpy.types.Gizmo, context: bpy.ty
             return (
                 owner
                 .resolve()
-                .bind(lambda live: bloom.named(identity, live, name))
+                .bind(lambda live: bloom.named(addon, live, name))
                 .to_option()
                 .filter(lambda live: live.as_pointer() == address)
-                .map(lambda live: entered(identity, live, {SIZE.key: value}).map(lambda _: None))
+                .map(lambda live: entered(addon, live, {item_key(Bloom.size): value}).map(lambda _: None))
                 .default_value(Ok(None))
             )
 
@@ -250,53 +308,39 @@ def drag_bloom_ring(identity: Identity, _gizmo: bpy.types.Gizmo, context: bpy.ty
 
         return Drag(move=move, cancel=lambda: write(initial))
 
-    return read_bloom_ring(identity, context).map(lambda snapshot: snapshot.starmap(bound))
+    return read_bloom_ring(addon, context).map(lambda snapshot: snapshot.starmap(bound))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 bloom: Final = CompositorEffect(
     Bloom,
-    interface=Interface(inputs=(SCATTER, SIZE), panels=(LENS_DIRT,)),
-    synonyms=("glow", "glare", "soft light", "diffusion"),
-    main=path_key(SCATTER),
-    usual=(0.0, 0.25),
-    registers=(DIRT_FIELDS, BloomRingGizmoGroup()),
-)
-glare: Final = CompositorEffect(
-    Glare,
-    interface=Interface(inputs=(APERTURE,), panels=(VEIL,)),
-    synonyms=("glare", "veiling", "scatter", "wash", "haze", "diffraction"),
-    main=path_key(VEIL, VEIL_SIZE),
-    usual=(0.0, 1.0),
-    registers=(KERNELS,),
-)
-star_glare: Final = CompositorEffect(
-    StarGlare,
-    interface=Interface(inputs=(STAR_STRENGTH, STAR_RECOVERY), panels=(STAR_HIGHLIGHTS,)),
-    synonyms=("starburst", "diffraction", "sunstar", "star glare", "glare"),
-    main=path_key(STAR_STRENGTH),
-    usual=(0.0, 2.0),
-    registers=(KERNELS,),
-)
-ghosts: Final = CompositorEffect(
-    Ghosts,
-    interface=Interface(
-        inputs=(
-            STRENGTH,
-            Socket(key="iterations", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Iterations")),
-            Socket(key="color_modulation", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Color Modulation")),
+    category="Camera & Lens",
+    synonyms=("glow", "glare", "soft light", "diffusion", "pro-mist", "lens dirt"),
+    registers=(
+        DIRT_FIELDS,
+        GizmoGroup(
+            key="bloom_ring",
+            space="IMAGE_EDITOR",
+            gizmos=(
+                Gizmo(
+                    kind=GizmoShape(key="bloom_ring", primitive="LINE_STRIP", vertices=tuple((cos(tau * step / 64), sin(tau * step / 64)) for step in range(65)), drag=drag_bloom_ring),
+                    matrix=place_bloom_ring,
+                    properties={"use_draw_scale": False, "use_draw_modal": True},
+                ),
+            ),
+            read=read_bloom_ring,
+            condition=Equals(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["show_gizmo_active_node"]), accepted=(True,)),
         ),
-        panels=(GHOST_HIGHLIGHTS,),
     ),
-    synonyms=("lens ghosts", "reflections", "flare"),
-    main=path_key(STRENGTH),
-    usual=(0.0, 2.0),
 )
-halation: Final = CompositorEffect(
-    Halation, interface=Interface(inputs=(RADIUS, COLOR), panels=(HALO_HIGHLIGHTS,)), synonyms=("film glow", "red fringe", "cinestill"), main=path_key(RADIUS), usual=(0.002, 0.02)
+glare: Final = CompositorEffect(Glare, category="Camera & Lens", synonyms=("glare", "veiling", "fog glow", "scatter", "wash", "haze", "diffraction"), registers=(KERNELS,))
+aperture_diffraction: Final = CompositorEffect(
+    ApertureDiffraction, category="Camera & Lens", synonyms=("starburst", "sunstar", "star glare", "diffraction spikes", "iris", "glare"), registers=(KERNELS,)
 )
+streaks: Final = CompositorEffect(Streaks, category="Camera & Lens", synonyms=("anamorphic", "star filter", "cross screen", "starlight", "flare", "glint", "sparkle"))
+ghosts: Final = CompositorEffect(Ghosts, category="Camera & Lens", synonyms=("lens ghosts", "reflections", "flare", "internal reflection"))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SCATTER", "SIZE", "BloomRingGizmoGroup", "bloom", "ghosts", "glare", "halation", "star_glare"]
+__all__ = ["ApertureDiffraction", "Bloom", "Ghosts", "Glare", "Streaks", "aperture_diffraction", "bloom", "ghosts", "glare", "streaks"]

@@ -3,6 +3,8 @@
 #include <optional>
 #include <ranges>
 
+#include "graphics/shading/kernel.h"
+
 namespace graphics::materials {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -44,7 +46,19 @@ auto Seams::form(const Tile& tile, std::size_t count) -> id<MTLBuffer> {
     return blended(tile, 1U, 0U, [&](const Tile& strip, std::uint32_t row) { return across(strip, row, count); });
 }
 
-auto Seams::find(std::uint32_t axis, metal_grid_origin cut) -> void {
+auto Seams::find(std::uint32_t axis, metal_grid_origin cut) -> void { cuts_[axis] = finer != nullptr ? coarsened(*finer, axis, cut) : searched(axis, cut); }
+
+auto Seams::coarsened(const Seams& first, std::uint32_t axis, metal_grid_origin cut) -> Tile_seam {
+    const auto& [path, extent] = first.cuts_[axis];
+    const id<MTLBuffer> made = recorder.storing.room<float>(cut.y);
+    auto settings = recorder.domain.region({}, stages.side);
+    settings.extent.y = extent.y;
+    settings.words = static_cast<std::uint32_t>(first.recorder.domain.extent.x / recorder.domain.extent.x);
+    recorder.enqueue(Recorder::pass({.name = "material_cut_coarsened"}, {.width = cut.y, .height = 1U}, {}, {{0U, made}, {3U, path}}, settings));
+    return {.path = made, .extent = cut};
+}
+
+auto Seams::searched(std::uint32_t axis, metal_grid_origin cut) -> Tile_seam {
     auto& storing = recorder.storing;
     const auto count = std::size_t{cut.x} * cut.y;
     const Texels strip{.x = axis == 0U ? cut.x : cut.y, .y = axis == 0U ? cut.y : cut.x};
@@ -71,13 +85,13 @@ auto Seams::find(std::uint32_t axis, metal_grid_origin cut) -> void {
             window.extent.y = std::min<std::uint32_t>(material_cut_rows, cut.y - window.first.y);
             auto traced = Recorder::pass({.name = kernel}, {.width = threads, .height = 1U}, {}, {{0U, path}, {3U, held}, {4U, moves}, {5U, costs}}, window);
             traced.group = MTLSizeMake(threads, 1U, 1U);
-            traced.partition = scheduling::Collective{};
+            traced.cut = scheduling_axis_flags_none;
             recorder.enqueue(traced);
         });
     };
     stepped("material_cut", cut.x, storing.room<float>(2UZ * cut.x));
     stepped("material_cut_traced", 1U, storing.room<std::uint32_t>(1U));
-    cuts_[axis] = {.path = path, .extent = cut};
+    return {.path = path, .extent = cut};
 }
 
 }

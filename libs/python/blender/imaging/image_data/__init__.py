@@ -1,1 +1,1 @@
-"""Blender images, pixels and color management."""
+"""Pixels, files and color management of Blender images."""

@@ -1,11 +1,15 @@
 using System.Linq.Expressions;
+using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
+using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Skia;
-using Rasm.Skia.Editing.Properties;
-using Rasm.Skia.Interfaces;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rhino;
 using Rhino.Render;
 using SkiaSharp;
@@ -18,9 +22,8 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Bro
     public override View Drawn(Context context) => Picker.Drawn(Value, static picked => picked.Name, Chosen);
 
     public static Field<TState, Picked<Guid>> Of<TState>(Expression<Func<TState, Picked<Guid>>> member, ContentBrowser browser) where TState : notnull
-        => Row.Of(member) with {
-            Control = new FieldForm<Picked<Guid>>.Drawn(bound => new ContentPicker(bound, browser)),
-            Face = static (_, picked) => new Item<Picked<Guid>>(picked.Name) { Picture = Some<ItemPicture>(ItemPicture.Live.Of(picked.Value, size => Icon(picked.Value, size))) },
+        => Row.Of(member).Drawn(bound => new ContentPicker(bound, browser)) with {
+            Face = static (_, picked) => new Item<Picked<Guid>>(picked.Name).Styled(picture: Some<ItemPicture>(ItemPicture.Live.Of(picked.Value, size => Icon(picked.Value, size)))),
         };
 
     private IO<Picked<Guid>> Chosen(RhinoDoc doc)
@@ -43,6 +46,6 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Bro
             from bitmap in use(IO.lift(() => Conversions.Present(
                 content.DynamicIcon(new System.Drawing.Size(size.Width, size.Height), out System.Drawing.Bitmap drawn, DynamicIconUsage.General), drawn)
                 .ToFin(Fault.Of(RhinoReason.Declined, id))))
-            from picture in Icons.Pixels(bitmap)
+            from picture in BitmapImages.Of(bitmap)
             select picture).Bracket();
 }

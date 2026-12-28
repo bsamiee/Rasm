@@ -12,8 +12,10 @@ using graphics::scheduling::Failure;
 using graphics::scheduling::Pass;
 using graphics::scheduling::Range;
 using graphics::scheduling::reported;
+using graphics::scheduling::Schedule;
 using graphics::scheduling::viewed;
 using graphics::simulation::bounded;
+using graphics::simulation::Fluid;
 using graphics::simulation::Shapes;
 using graphics::simulation::shapes;
 using graphics::simulation::valid;
@@ -37,50 +39,58 @@ auto simulation_particles_create(simulation_library* library, uint32_t capacity,
     });
 }
 
-auto simulation_particles_advance(
-    simulation_particles* particles, const particle_step* step, const fluid_source* source, float births, const simulation_fluid* _Nullable air, scheduling_pace pace, void** error) noexcept
-    -> scheduling_status {
+auto simulation_particles_advance(simulation_particles* particles,
+    const particle_step* step,
+    const simulation_fluid_source* source,
+    float births,
+    const simulation_fluid* _Nullable air,
+    const simulation_frame* _Nullable frame,
+    scheduling_pace pace,
+    void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
         auto& [library, capacity, first, buffers, drafts, owed, ready, path] = *particles;
         const auto& [grains, alive, count] = drafts;
         auto placed = *step;
-        placed.domain = air != nullptr ? air->domain : step->domain;
+        placed.domain = air != nullptr ? air->held.track->solver().domain() : step->domain;
+        const auto flow = [&] {
+            constexpr auto pictured = [](const Fluid::State& state) static { return std::vector<id<MTLTexture> _Nullable>{state.velocity, state.enclosure.faces, state.enclosure.walls}; };
+            return air != nullptr ? air->held.state(*frame).transform(pictured) : std::expected<std::vector<id<MTLTexture> _Nullable>, Failure>{};
+        };
         return valid({
                          bounded(placed.domain),
                          {.holds = births >= 0.0F && std::isfinite(births), .reason = "births are a finite number above or at zero"},
-                         {.holds = air == nullptr || air->scene != nullptr, .reason = "a fluid carries particles after it advanced"},
+                         {.holds = air == nullptr || frame != nullptr, .reason = "a fluid carries particles at a frame of its world"},
                      })
-            .and_then([&] { return shapes(viewed(source, 1U)); })
-            .and_then([&](const Shapes& fed) {
-                auto schedule = library.schedule(pace);
+            .and_then(flow)
+            .and_then([&](const std::vector<id<MTLTexture> _Nullable>& carrying) { return shapes(viewed(source, 1U)).transform([&](Shapes fed) { return std::pair{carrying, std::move(fed)}; }); })
+            .and_then([&](const auto& given) {
+                const auto& [carrying, fed] = given;
                 const auto due = owed + static_cast<double>(births);
                 const auto born = static_cast<std::uint32_t>(std::min(due, static_cast<double>(capacity)));
-                const auto flow = [](const simulation_fluid& fluid) static {
-                    const auto faces = fluid.open(0U);
-                    return std::vector<id<MTLTexture> _Nullable>{fluid.velocity, faces, faces != nil ? fluid.walls : nil};
-                };
                 placed.capacity = capacity;
                 placed.first = first;
                 placed.born = born;
-                return schedule
-                    .finish([&] {
-                        return schedule.fill(Range{.buffer = count}).and_then([&] {
-                            return schedule.run(Pass{
-                                .kernel = {.name = "particle_motion"},
-                                .grid = {.width = capacity, .height = 1U, .depth = 1U},
-                                .textures = air != nullptr ? flow(*air) : std::vector<id<MTLTexture> _Nullable>{},
-                                .arguments =
-                                    {{.slot = 0U, .value = Range{.buffer = grains}},
-                                        {.slot = 1U, .value = bytes(placed)},
-                                        {.slot = 2U, .value = fed.records},
-                                        {.slot = 3U, .value = Range{.buffer = alive}},
-                                        {.slot = 4U, .value = Range{.buffer = count}},
-                                        {.slot = 5U, .value = Range{.buffer = buffers[0]}},
-                                        {.slot = 6U, .value = bytes(static_cast<std::uint32_t>(ready))}},
-                                .reached = fed.fields
+                return library.queue()
+                    .submit(
+                        [&](Schedule& schedule) {
+                            return schedule.fill(Range{.buffer = count}).and_then([&] {
+                                return schedule.run(Pass{
+                                    .kernel = {.name = "particle_motion"},
+                                    .grid = {.width = capacity, .height = 1U, .depth = 1U},
+                                    .textures = carrying,
+                                    .arguments =
+                                        {{.slot = 0U, .value = Range{.buffer = grains}},
+                                            {.slot = 1U, .value = bytes(placed)},
+                                            {.slot = 2U, .value = fed.records},
+                                            {.slot = 3U, .value = Range{.buffer = alive}},
+                                            {.slot = 4U, .value = Range{.buffer = count}},
+                                            {.slot = 5U, .value = Range{.buffer = buffers[0]}},
+                                            {.slot = 6U, .value = bytes(static_cast<std::uint32_t>(ready))}},
+                                    .reached = fed.fields
+                                });
                             });
-                        });
-                    })
+                        },
+                        {.pace = pace})
                     .transform_error([&](Failure cause) {
                         path = {};
                         return cause;

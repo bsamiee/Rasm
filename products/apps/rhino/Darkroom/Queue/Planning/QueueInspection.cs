@@ -60,7 +60,7 @@ internal static class QueueInspection {
                from measured in prior.Measured.Filter(held => held.Job == job && held.Target == target && held.Settings == settings && held.OtherBusy == otherBusy)
                    .Match(Some: IO.pure, None: () =>
                        (from plan in QueuePlan.Inspect(doc, job, settings)
-                        from found in QueueChecks.Measured(plan, job, target, settings, otherBusy ? Seq(StandardCheck.RhinoIdle) : [])
+                        from found in QueueChecks.Measured(plan, job, target, settings, otherBusy ? Seq(RenderCheck.RhinoIdle) : [])
                         select new Reading(job, target, settings, otherBusy, found.Findings, found.RequiredBytes))
                        | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(new Reading(job, target, settings, otherBusy,
                            new RenderFindings([new RenderFinding(CheckGrade.Refusal, error) { Job = error.FoldM(leaf => leaf is Fault<FinishingReason> fault ? fault.Index.ToSeq() : Seq<int>()).As().Head }]), 0L))))

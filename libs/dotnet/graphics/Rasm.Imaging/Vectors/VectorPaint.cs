@@ -1,27 +1,20 @@
 using System.ComponentModel;
 using System.Numerics;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
 using Wacton.Unicolour;
+using Wacton.Unicolour.Datasets;
 
 namespace Rasm.Imaging.Vectors;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum VectorInterpolation { Oklab, Oklch, Encoded }
-
-public sealed record VectorStop(Unicolour Color, float Position);
-
-public sealed record VectorGradient(params Seq<VectorStop> Stops) {
-    public VectorInterpolation Interpolation { get; init; }
-    [Description("Color before the first stop and after the last")] public WrapMode Wrap { get; init; } = WrapMode.Clamp;
-}
-
-public sealed record VectorMeshPoint(Vector2 Position, Unicolour Color) {
-    [Description("Control point of the edge to the point before it in the row")] public Vector2 Leading { get; init; } = Position;
-    [Description("Control point of the edge to the point above")] public Vector2 Top { get; init; } = Position;
-    [Description("Control point of the edge to the point after it in the row")] public Vector2 Trailing { get; init; } = Position;
-    [Description("Control point of the edge to the point below")] public Vector2 Bottom { get; init; } = Position;
+public sealed record VectorMeshPoint(Complex Position, Unicolour Color) {
+    [Description("Control point of the edge to the point before it in the row")] public Complex Leading { get; init; } = Position;
+    [Description("Control point of the edge to the point above")] public Complex Top { get; init; } = Position;
+    [Description("Control point of the edge to the point after it in the row")] public Complex Trailing { get; init; } = Position;
+    [Description("Control point of the edge to the point below")] public Complex Bottom { get; init; } = Position;
 }
 
 public closed record VectorPaint {
@@ -29,32 +22,38 @@ public closed record VectorPaint {
 
     public closed record Pattern : VectorPaint {
         [Description("Units of the pattern to units of the shape")] public Matrix3x2 Transform { get; init; } = Matrix3x2.Identity;
-        [Description("Color multiplied into the pattern, its alpha the pattern's opacity")] public Unicolour Tint { get; init; } = s_white;
+        [Description("Color multiplied into the pattern, its alpha the pattern's opacity")] public Unicolour Tint { get; init; } = Css.White;
     }
 
-    public sealed record Linear(VectorGradient Gradient, Vector2 Start, Vector2 End) : Pattern;
-
-    public sealed record Radial(VectorGradient Gradient, Vector2 Center, float Radius) : Pattern {
-        [Description("Circle of the first stop, a point at the center without one")] public Option<(Vector2 Center, float Radius)> Focus { get; init; }
+    public closed record Gradient(ColorRamp Ramp) : Pattern {
+        [Description("Color before the start of the ramp and after its end")] public WrapMode Wrap { get; init; } = WrapMode.Clamp;
     }
 
-    public sealed record Conic(VectorGradient Gradient, Vector2 Center) : Pattern {
+    public sealed record Linear(ColorRamp Ramp, Complex Start, Complex End) : Gradient(Ramp);
+
+    public sealed record Radial(ColorRamp Ramp, Complex Center, double Radius) : Gradient(Ramp) {
+        [Description("Center of the circle the ramp starts on, that of the outer circle where none is stated")] public Option<Complex> FocalPoint { get; init; }
+        public double FocalRadius { get; init; }
+    }
+
+    public sealed record Conic(ColorRamp Ramp, Complex Center) : Gradient(Ramp) {
         public Angle Start { get; init; }
-        [Description("Share of a turn from the first stop to the last")] public float Sweep { get; init; } = 1f;
+        [Description("Turn from the start of the ramp to its end")] public Angle Sweep { get; init; } = Angle.FromRevolutions(1);
     }
 
     public sealed record Mesh(Seq<VectorMeshPoint> Points, int Columns) : Pattern {
-        [Description("Colors linear between points at 0, with continuous slopes at 1")] public float Smoothness { get; init; }
-        public VectorInterpolation Interpolation { get; init; }
+        [Description("Colors linear between points at 0, with continuous slopes at 1")] public Fraction Smoothness { get; init; }
+        [Description("Mixes colors as the picture stores them in place of Oklab")] public bool Encoded { get; init; }
     }
 
-    [Description("Picture with one pixel to a unit, in the encoding of the view that draws it")]
-    public sealed record Image(PixelPass Picture) : Pattern {
+    [Description("Drawing repeated without end over the lattice of two steps")]
+    public sealed record Repeated(VectorDrawing Cell, Complex Across, Complex Down) : Pattern;
+
+    [Description("Picture with one pixel to a unit")]
+    public sealed record Image(Picture Picture) : Pattern {
         public WrapMode Across { get; init; } = WrapMode.Black;
         public WrapMode Down { get; init; } = WrapMode.Black;
     }
-
-    private static readonly Unicolour s_white = new(ColourSpace.Rgb, 1d, 1d, 1d);
 
     public static implicit operator VectorPaint(Unicolour color) => new Solid(color);
 }

@@ -5,7 +5,7 @@ using System.Windows.Automation.Provider;
 using System.Windows.Automation.Text;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Input;
-using Rasm.Skia.Typography;
+using Rasm.Typography;
 using SkiaSharp;
 
 namespace Rasm.Eto.Accessibility;

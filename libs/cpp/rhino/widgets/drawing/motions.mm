@@ -15,11 +15,11 @@
 
 #include "model.hpp"
 #include "projections.hpp"
-#include "rhino/values/geometry.h"
+#include "rhino/geometry.h"
 #include "rhino/widgets/lists.h"
 #include "rulers.hpp"
 
-namespace rhino::widgets::drawing {
+namespace rhino::widgets {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -77,7 +77,7 @@ auto motion_at(const Reader& reader, const rhino_motion& motion, std::invocable<
         }
         __builtin_verbose_trap("drawing", "motion outside rhino_motion_kind");
     };
-    return moves_plane(motion) ? ON_Xform::RotationTransformation(plane, plane_at(value_at)) : applied();
+    return moves_plane(motion) ? ON_Xform::RotationTransformation(frame_of(motion.plane), plane_at(value_at)) : applied();
 }
 
 }
@@ -161,7 +161,7 @@ auto station_maps(const Reader& reader, const rhino_rail& rail) -> std::vector<R
 auto motion_value_of(const Reader& reader, const rhino_motion& motion, std::size_t index, double value) -> double {
     const std::span<const rhino_scalar> spans = slice(reader.rows().scalars, motion.spans);
     const rhino_component& component = reader.rows().components[motion.components.first + index];
-    return spans.size() >= (2U * index) + 2U ? std::lerp(evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U]), scale_of(component).fraction_of(value)) : value;
+    return spans.size() >= (2U * index) + 2U ? std::lerp(evaluate(reader, spans[2U * index]), evaluate(reader, spans[(2U * index) + 1U]), scale_of(component).bounded().fraction_of(value)) : value;
 }
 
 auto station_of(const Reader& reader, const rhino_motion& motion) -> ON_Plane {

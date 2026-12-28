@@ -1,0 +1,149 @@
+{
+    "material_silhouette": {
+        "boot": {
+            "parts": [
+                { "near": [0.0, -0.38], "far": [0.0, -0.28], "breadth": 0.24, "taper": 1.0, "load": 1.0 },
+                { "near": [0.01, -0.28], "far": [0.02, 0.06], "breadth": 0.2, "taper": 1.5, "load": 0.35 },
+                { "near": [0.02, 0.1], "far": [-0.01, 0.33], "breadth": 0.35, "taper": 0.8, "load": 1.0 }
+            ],
+            "joining": 0.05
+        },
+        "bare_foot": {
+            "parts": [
+                { "near": [0.0, -0.39], "far": [0.0, -0.33], "breadth": 0.24, "taper": 1.0, "load": 0.69 },
+                { "near": [0.05, -0.3], "far": [0.06, 0.05], "breadth": 0.14, "taper": 1.5, "load": 0.45 },
+                { "near": [0.06, 0.14], "far": [-0.07, 0.2], "breadth": 0.21, "taper": 1.0, "load": 0.85 },
+                { "near": [-0.1, 0.37], "far": [-0.1, 0.42], "breadth": 0.11, "taper": 1.0, "load": 1.0 },
+                { "near": [-0.01, 0.39], "far": [0.12, 0.29], "breadth": 0.075, "taper": 0.85, "load": 0.75 }
+            ],
+            "joining": 0.04,
+            "crown": 0.35,
+            "source": "studies/evidence/masonry/ground.md [01]: the big toe sinks 1.3 to 1.6 times as deep as the heel"
+        },
+        "horseshoe": {
+            "parts": [
+                { "near": [-0.33, -0.42], "far": [-0.4, 0.0], "breadth": 0.16, "taper": 1.0, "load": 1.0 },
+                { "near": [-0.4, 0.0], "far": [-0.2, 0.34], "breadth": 0.16, "taper": 1.1, "load": 1.0 },
+                { "near": [-0.2, 0.34], "far": [0.2, 0.34], "breadth": 0.18, "taper": 1.0, "load": 1.0 },
+                { "near": [0.2, 0.34], "far": [0.4, 0.0], "breadth": 0.18, "taper": 0.9, "load": 1.0 },
+                { "near": [0.4, 0.0], "far": [0.33, -0.42], "breadth": 0.16, "taper": 1.0, "load": 1.0 },
+                { "near": [0.0, -0.18], "far": [0.0, 0.08], "breadth": 0.6, "taper": 1.0, "load": 0.5 },
+                { "near": [0.0, -0.42], "far": [0.0, 0.0], "breadth": 0.24, "taper": 0.2, "load": 0.8 }
+            ],
+            "joining": 0.03
+        },
+        "cloven_hoof": {
+            "parts": [
+                { "near": [-0.2, -0.33], "far": [-0.12, 0.36], "breadth": 0.36, "taper": 0.45, "load": 1.0 },
+                { "near": [0.2, -0.33], "far": [0.12, 0.36], "breadth": 0.36, "taper": 0.45, "load": 1.0 }
+            ],
+            "joining": 0.02,
+            "crown": 0.2
+        },
+        "paw": {
+            "parts": [
+                { "near": [-0.12, -0.24], "far": [0.12, -0.24], "breadth": 0.34, "taper": 1.0, "load": 1.0 },
+                { "near": [0.0, -0.14], "far": [0.0, -0.06], "breadth": 0.32, "taper": 0.7, "load": 1.0 },
+                { "near": [-0.32, 0.02], "far": [-0.29, 0.12], "breadth": 0.2, "taper": 0.85, "load": 0.9 },
+                { "near": [-0.12, 0.22], "far": [-0.1, 0.34], "breadth": 0.2, "taper": 0.85, "load": 0.95 },
+                { "near": [0.12, 0.22], "far": [0.1, 0.34], "breadth": 0.2, "taper": 0.85, "load": 0.95 },
+                { "near": [0.32, 0.02], "far": [0.29, 0.12], "breadth": 0.2, "taper": 0.85, "load": 0.9 },
+                { "near": [-0.1, 0.47], "far": [-0.1, 0.5], "breadth": 0.045, "taper": 0.4, "load": 1.0 },
+                { "near": [0.1, 0.47], "far": [0.1, 0.5], "breadth": 0.045, "taper": 0.4, "load": 1.0 }
+            ],
+            "joining": 0.02,
+            "crown": 0.5
+        },
+        "bird_foot": {
+            "parts": [
+                { "near": [0.0, -0.4], "far": [0.0, 0.5], "breadth": 0.07, "taper": 0.6, "load": 1.0 },
+                { "near": [0.0, -0.4], "far": [-0.36, 0.36], "breadth": 0.07, "taper": 0.6, "load": 1.0 },
+                { "near": [0.0, -0.4], "far": [0.36, 0.36], "breadth": 0.07, "taper": 0.6, "load": 1.0 }
+            ],
+            "joining": 0.03,
+            "crown": 0.4
+        },
+        "hand": {
+            "parts": [
+                { "near": [0.0, -0.3], "far": [-0.01, -0.1], "breadth": 0.4, "taper": 1.05, "load": 0.7 },
+                { "near": [-0.2, -0.24], "far": [-0.41, 0.0], "breadth": 0.15, "taper": 0.75, "load": 0.85 },
+                { "near": [-0.16, 0.02], "far": [-0.2, 0.35], "breadth": 0.1, "taper": 0.8, "load": 0.95 },
+                { "near": [-0.05, 0.05], "far": [-0.06, 0.45], "breadth": 0.1, "taper": 0.8, "load": 1.0 },
+                { "near": [0.06, 0.04], "far": [0.08, 0.41], "breadth": 0.095, "taper": 0.8, "load": 0.95 },
+                { "near": [0.16, 0.0], "far": [0.21, 0.27], "breadth": 0.08, "taper": 0.8, "load": 0.85 }
+            ],
+            "joining": 0.05,
+            "crown": 0.5,
+            "source": "Assumed: a right hand pressed palm down, seen from above"
+        },
+        "disc": { "parts": [{ "near": [0.0, 0.0], "far": [0.0, 0.0], "breadth": 1.0, "taper": 1.0, "load": 1.0 }], "source": "A round flat stamp, a pipe or the foot of a post" }
+    },
+    "material_indenter": {
+        "boot": { "outline": "boot", "tread": "sole_bars", "length": 0.3, "pressure": 58000.0, "source": "studies/evidence/masonry/ground.md [01]: a walker of 700 N on a sole of 0.012 m2 presses with 58 kPa" },
+        "bare_foot": { "base": "boot", "outline": "bare_foot", "tread": { "depth": 0.0 }, "length": 0.25 },
+        "cow_hoof": { "outline": "cloven_hoof", "length": 0.115, "pressure": 220000.0, "source": "studies/evidence/masonry/ground.md [02]: a walking cow presses with 220 kPa on 90 cm2" },
+        "shod_hoof": { "outline": "horseshoe", "length": 0.13, "pressure": 260000.0, "source": "studies/evidence/masonry/ground.md [02]: a sole 115 to 132 mm long" },
+        "dog_paw": { "outline": "paw", "length": 0.07, "pressure": 50000.0 },
+        "gull_foot": { "outline": "bird_foot", "length": 0.055, "pressure": 14000.0 },
+        "car_tire": { "tread": "zigzag", "width": 0.2, "pressure": 220000.0 },
+        "tractor_tire": { "tread": "tractor_lugs", "width": 0.65, "pressure": 120000.0, "source": "studies/evidence/masonry/ground.md [02]: tire 650/75 R32 with lugs 39 mm high and 44 mm wide" },
+        "bicycle_tire": { "tread": { "depth": 0.003, "draft": 0.001, "pitch": 0.018, "land": 0.5, "lean": 0.6, "stagger": 0.5 }, "width": 0.045, "pressure": 300000.0 },
+        "cart_wheel": { "width": 0.12, "pressure": 250000.0 },
+        "lorry_tire": { "width": 0.25, "pressure": 700000.0 },
+        "rake_tooth": { "width": 0.022, "pressure": 250000.0, "source": "studies/evidence/masonry/ground.md [01]: a wooden rake of 12 teeth 63 mm apart" },
+        "hand": { "outline": "hand", "length": 0.19, "pressure": 15000.0, "source": "Assumed: 150 N on a palm and fingers of 0.01 m2" },
+        "round_stamp": { "outline": "disc", "length": 0.05, "pressure": 300000.0, "source": "Assumed: a seal 50 mm wide leaned on with 600 N" }
+    },
+    "material_bearing": {
+        "dry_sand": {
+            "pressure": 11000.0,
+            "stiffening": 1.1,
+            "packing": 0.7,
+            "repose": 0.593,
+            "standing": 0.3,
+            "heave": 0.25,
+            "crumb": 0.002,
+            "source": "studies/evidence/masonry/ground.md [01]: play sand takes a heel 41 mm and a toe 52 mm deep, a walker of 700 N on a sole of 0.012 m2 presses with 58 kPa. The exponent is that of dry sand in Bekker tests"
+        },
+        "damp_sand": { "base": "dry_sand", "pressure": 17000.0, "source": "studies/evidence/masonry/ground.md [01]: damp and wet building sand take a heel 27 and 21 mm deep" },
+        "loose_gravel": { "pressure": 60000.0, "stiffening": 1.0, "packing": 1.2, "firm": 0.05, "repose": 0.646, "heave": 0.3, "source": "studies/evidence/masonry/ground.md [03] and [01]: paths 25 to 40 mm deep on a firm base, crushed stone at rest at 37 degrees. The pressure is a choice, not a measurement" },
+        "compacted_gravel": { "base": "loose_gravel", "pressure": 3000000.0, "stiffening": 0.6, "softening": 1.5, "firm": 0.15, "standing": 0.3, "binding": 0.6, "heave": 0.1, "crumb": 0.004 },
+        "clay": { "pressure": 2000000.0, "stiffening": 0.5, "softening": 3.0, "packing": 1.0, "repose": 0.52, "standing": 1.0, "binding": 1.0, "heave": 0.45, "crumb": 0.004, "source": "studies/evidence/masonry/ground.md [02]: a cow at 220 kPa sinks 38 mm into wet clay loam and 60 mm into the wettest" },
+        "dry_clay": { "base": "clay", "softening": 2.0, "heave": 0.1 },
+        "loam": { "base": "clay", "pressure": 700000.0, "stiffening": 0.6, "softening": 2.4, "heave": 0.3, "crumb": 0.006 },
+        "tilled_loam": { "base": "loam", "pressure": 45000.0, "softening": 1.0, "packing": 2.2, "firm": 0.12, "heave": 0.12, "standing": 0.4, "binding": 0.5, "crumb": 0.01 },
+        "asphalt": { "pressure": 100000000.0, "stiffening": 1.0, "repose": 0.6, "standing": 5.0, "binding": 1.0, "heave": 0.5, "source": "studies/evidence/masonry/ground.md [04]: a million wheels at 700 kPa leave a rut near 7 mm, where 6 to 12 mm rates as moderate" },
+        "snow": { "pressure": 3000.0, "stiffening": 1.3, "packing": 2.5, "firm": 0.4, "repose": 0.7, "standing": 1.5, "binding": 0.8, "crumb": 0.006, "source": "studies/evidence/masonry/ground.md [05]: boots sink 400 mm into soft new snow on a firm base" },
+        "fresh_concrete": { "pressure": 30000.0, "stiffening": 0.5, "packing": 0.0, "repose": 0.3, "standing": 0.05, "binding": 1.0, "heave": 0.5, "crumb": 0.002, "source": "Assumed: concrete just floated, which takes a boot at 58 kPa about 35 mm deep" },
+        "set_concrete": { "base": "fresh_concrete", "pressure": 160000.0, "standing": 0.3, "crumb": 0.004, "source": "Assumed: concrete an hour or two old, ready for a trowel, which takes a boot at 58 kPa about 1 mm deep" },
+        "soft_clay": { "pressure": 130000.0, "stiffening": 0.35, "repose": 0.3, "standing": 1.0, "binding": 1.0, "heave": 0.6, "source": "Potter's clay as it is thrown, of 25 kPa undrained strength, 5.14 times which bears a plate in the theory of Prandtl" },
+        "leather_hard_clay": { "base": "soft_clay", "pressure": 770000.0, "stiffening": 0.4, "heave": 0.4, "crumb": 0.0005, "source": "Assumed: 150 kPa undrained strength, 5.14 times which bears a plate" },
+        "packed_snow": { "base": "snow", "pressure": 400000.0, "stiffening": 0.8, "packing": 0.5, "source": "Assumed: snow of 465 kg/m3 as vehicles leave it, studies/evidence/masonry/ground.md [05]" },
+        "rubber": { "pressure": 1000000.0, "stiffening": 1.0, "recovery": 0.97, "repose": 1.2, "standing": 1.0, "binding": 1.0, "source": "Assumed: a sheet of 5 MPa stiffness, which keeps a few hundredths of the depth pressed into it" }
+    },
+    "material_imprints": {
+        "hands_in_concrete": {
+            "marks": [
+                { "name": "left", "indenter": "hand", "place": [-0.13, 0.02], "direction": -1.75, "load": 2.6, "mirrored": 1 },
+                { "name": "right", "indenter": "hand", "place": [0.13, 0.0], "direction": -1.4, "load": 2.6 }
+            ],
+            "strength": "fresh_concrete",
+            "wetness": 0.8,
+            "seed": 1,
+            "source": "Assumed: both hands pressed into a slab just floated"
+        },
+        "seal_in_clay": { "marks": [{ "name": "seal", "indenter": "round_stamp", "place": [0.0, 0.0], "direction": -1.5708, "load": 3.0 }], "strength": "leather_hard_clay", "seed": 2, "source": "Assumed: a round seal leaned on leather-hard clay" },
+        "dog_over_a_rut": {
+            "marks": [
+                { "name": "tire", "indenter": "tractor_tire", "place": [0.0, 0.0], "direction": -1.5708 },
+                { "name": "hind", "indenter": "dog_paw", "place": [0.36, 0.12], "direction": -0.9, "load": 1.2 },
+                { "name": "fore", "indenter": "dog_paw", "place": [0.3, -0.2], "direction": -0.9, "load": 1.4 }
+            ],
+            "strength": "clay",
+            "wetness": 0.95,
+            "seed": 3,
+            "source": "studies/evidence/masonry/ground.md [02]: a tractor tire in wet clay loam, then a dog across the rim it raised"
+        },
+        "tire_over_dry_plates": { "marks": [{ "name": "tire", "indenter": "tractor_tire", "place": [0.25, 0.0], "direction": -1.1 }], "strength": "clay", "breaking": "crushed", "seed": 4, "source": "Assumed: a second tire over plates that had dried" }
+    }
+}

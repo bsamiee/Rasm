@@ -65,6 +65,13 @@
       }
     },
     {
+      "target": {
+        "containerPath": "container:../..",
+        "identifier": "VectorTests",
+        "name": "VectorTests"
+      }
+    },
+    {
       "parallelizable": true,
       "target": {
         "containerPath": "container:../..",
