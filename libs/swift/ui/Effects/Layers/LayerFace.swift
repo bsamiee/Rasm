@@ -27,6 +27,7 @@ public import SwiftUI
     public var fillet: CGFloat = 0
     public var crossing: Float = 0
     public var alternation: Float = 0
+    public var skew: Angle = .zero
 }
 
 @MemberwiseInit(.public) public struct LayerFace: Equatable, Sendable {
@@ -91,6 +92,6 @@ extension LayerRibs {
         let rows = unsafe field_section_corner_rows(first: nil, count: UInt32(corners.count), offset: UInt32(offset))
         return unsafe field_pressing(
             corners: rows, pitch: SIMD2(Float(max(pitch.width, 0)), Float(max(pitch.height, 0))), origin: SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians), depth: Float(depth),
-            fillet: Float(max(fillet, 0)), crossing: min(max(crossing, 0), 1), alternation: min(max(alternation, 0), 1))
+            fillet: Float(max(fillet, 0)), crossing: min(max(crossing, 0), 2), alternation: min(max(alternation, 0), 1), skew: Float(skew.radians), path: 0)
     }
 }

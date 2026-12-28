@@ -70,8 +70,9 @@ typedef struct effect_layer_body {
 
 static_assert(sizeof(effect_layer_light) == 80U && alignof(effect_layer_light) == 4U);
 static_assert(sizeof(effect_layer_backing) == 36U && alignof(effect_layer_backing) == 4U);
-static_assert(sizeof(effect_layer_body) == 864U && alignof(effect_layer_body) == 16U);
-static_assert(__builtin_offsetof(effect_layer_body, light) == 356U && __builtin_offsetof(effect_layer_body, front) == 496U && __builtin_offsetof(effect_layer_body, glints) == 832U);
+static_assert(alignof(effect_layer_body) == 16U && __builtin_offsetof(effect_layer_body, light) == sizeof(metal_surface_properties) + sizeof(effect_layer_backing));
+static_assert(__builtin_offsetof(effect_layer_body, glints) == __builtin_offsetof(effect_layer_body, front) + 2U * sizeof(effect_layer_face)
+              && __builtin_offsetof(effect_layer_body, lines) == __builtin_offsetof(effect_layer_body, glints) + 20U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
