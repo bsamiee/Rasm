@@ -365,6 +365,7 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
             const float hidden = share * (1.0F - open) * solid.hiding(shown);
             const float veiled = hidden + (share - hidden) * film.hiding(inner.matter);
             const Dual<2> pores = held.pores * (1.0F - veiled) + (veiled - hidden) * inner.matter.porosity + hidden * shown.porosity;
+            const Dual<2> drinking = max(pores - held.pores * (1.0F - share), 0.0F) * safe_div(1.0F, share);
             const auto clad = [&](const Surface_state corroded) __attribute__((always_inline)) {
                 const auto each_product = [&](const auto part) { return lanes_of<material_corrosion_products, float>([&](const int row) { return part(outer[row]); }); };
                 const float4 firm = each_product([](const material_corrosion_product& product) { return product.firmness(); });
@@ -377,7 +378,7 @@ static inline auto crust_matter(const material_corrosion_system& system, const f
             };
             const Dual<2> halo = bleed * settling > 0.0F ? started.beyond(bleed) * balanced(around, opened.age).spilled * opened.covered : Dual<2>();
             return clad(stained(held, outer[0].matter, halo)
-                    .replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F))
+                    .replaced(surface, covered, held.constituent + uint(veiled > 0.5F) + uint(hidden > 0.5F), drinking)
                     .raised((film.depth + top.depth + max(made.lifted - worn, 0.0F) - made.loss) * covered)
                     .with<&Surface_state::oxide, &Surface_state::deposit, &Surface_state::pores, &Surface_state::flakes, &Surface_state::age>(
                         metal::max(held.oxide, share * (1.0F - safe_div(surface.conductor.a, held.surface.conductor.a, 1.0F))),

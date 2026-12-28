@@ -429,7 +429,7 @@ template <typename Body>
             &Surface_state::color_ior>(phase_mixed(ground.surface, face, area.value),
             mix(ground.height, bed + depth, opaque) + lifted * area,
             bed + (depth + lifted) * area,
-            ground.soaked_beside(face, hollow.value > 0.0F ? cleared() : shading::Soaked_face{}, area.value),
+            ground.soaked_beside(face, hollow.value > 0.0F ? cleared() : shading::Soaked_face{}, hollow.value > 0.0F ? left.value : 0.0F, left.value, area.value),
             left,
             mix(ground.pore_depth, depth, area),
             ground.pore_light * (1.0F - opaque.value),

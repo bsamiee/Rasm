@@ -196,17 +196,25 @@ static inline auto imbibed_scattering(const float index, const float filled, con
         repigmented(surface, [&](const Pigment dry) { return Pigment{dry.absorption, dry.scattering * remaining}; }), surface.diffuse_roughness * (1.0F - filled));
 }
 
-MEANING("A face whose pores hold that share of a liquid, with what its films hid dry coming into view. Between grains the liquid lines every pore first. Closed cells, by their share of the pores, "
-        "fill one by one") [[gnu::always_inline]] static inline auto
-wetted(const thread shading_surface_properties& surface, const float porosity, const float moisture, const float liquid, const Soaked_face own = {}, const float celled = 0.0F)
-    -> shading_surface_properties {
+MEANING("Share of its pores a liquid closes over, the widest last") static inline auto closed_pores(const float moisture) -> float {
+    constexpr float closing = 11.0F;
+    return metal::powr(metal::saturate(moisture), closing);
+}
+
+MEANING("Share of the light its pores turn aside that a liquid takes away. Between grains it lines every pore first. Closed cells, by their share of the pores, fill one by one") static inline auto
+filled_pores(const float moisture, const float celled = 0.0F) -> float {
     constexpr float lining = 0.23F;
     constexpr float lined = 0.68F;
-    constexpr float closing = 11.0F;
-    const float open = metal::mix(drinking_share(porosity), float(porosity > 0.0F), surface.thin_wall);
     const float held = metal::saturate(moisture);
-    const float closed = metal::powr(held, closing);
-    const float filled = metal::mix(metal::mix(closed, expm1(-held / lining) / expm1(-1.0F / lining), lined), held, celled);
+    return metal::mix(metal::mix(closed_pores(held), expm1(-held / lining) / expm1(-1.0F / lining), lined), held, celled);
+}
+
+MEANING("A face whose pores hold that share of a liquid, with what its films hid dry coming into view") [[gnu::always_inline]] static inline auto wetted(
+    const thread shading_surface_properties& surface, const float porosity, const float moisture, const float liquid, const Soaked_face own = {}, const float celled = 0.0F)
+    -> shading_surface_properties {
+    const float open = metal::mix(drinking_share(porosity), float(porosity > 0.0F), surface.thin_wall);
+    const float closed = closed_pores(moisture);
+    const float filled = filled_pores(moisture, celled);
     const float film = open * closed * (1.0F - surface.coat.a);
     const Mixture coats = Mixture::of(0.5F, {surface.coat.a, film});
     const auto body = imbibed(surface, open * filled, liquid);

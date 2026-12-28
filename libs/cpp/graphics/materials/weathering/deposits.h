@@ -228,7 +228,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
             held.color_ior_beside(1.0F, matter.porosity, hidden.value),
             open,
             held.flakes.thinned(1.0F - hidden.value),
-            held.soaked_beside(cover, depth.value * matter.porosity > 0.0F ? cleared() : veiled(), area.value));
+            held.soaked_beside(cover, depth.value * matter.porosity > 0.0F ? cleared() : veiled(), open.value, open.value, area.value));
     });
 }
 

@@ -435,7 +435,7 @@ MEANING("One property stated without a second surface, an identity by its name")
             Mixture::of(share.value, {first.pores.value * first.pore_depth.value, second.pores.value * second.pore_depth.value}).mean(first.pore_light, second.pore_light),
             first.color_ior_beside(second.color_ior, second.pores.value, share.value),
             Mixture::of(share.value, {first.pores.value * first.moisture.value, second.pores.value * second.moisture.value}).mean(first.moisture_ior, second.moisture_ior),
-            first.soaked_beside(second.surface, second.soaked, share.value),
+            first.soaked_beside(second.surface, second.soaked, second.pores.value, metal::mix(first.pores.value, second.pores.value, share.value), share.value),
             first.body_hardness + second.body_hardness > 0.0F ? solid(borne(first), borne(second)) : 0.0F,
             seen.rind.counted(area(first.taken, second.taken).field() - seen.taken.field()),
             spread_of(first, second, float4(float3(share.value), heated.weights.y), float4(float3(share.variance), heated.weights.x * heated.weights.y)),

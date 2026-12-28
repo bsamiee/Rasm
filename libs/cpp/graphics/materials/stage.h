@@ -445,14 +445,24 @@ struct Surface_state {
         return surface.thin_wall > 0.0F ? wall() : body();
     }
 
-    MEANING("What a place shows soaked that has this face and another, their tints each weighed by the light its dry body sends back") auto soaked_beside(
-        const shading_surface_properties& other, const shading::Soaked_face wet, const float share) const -> shading::Soaked_face {
-        const auto matte = [](const auto& at) { return at.base.rgb * ((1.0F - at.conductor.a) * (1.0F - at.transmission.a) * at.base.a * at.opacity); };
-        const float3 own = matte(surface) * (1.0F - share);
-        const float3 beside = matte(other) * share;
+    MEANING("What a place shows soaked that has this face and another, whose tint holds for that share of open pores: the mean of what each shows at pores of its own, over the whole wetted as one "
+            "body "
+            "with the pores left. It counts at the water held now, or full of it where there is none yet") auto
+    soaked_beside(const shading_surface_properties& other, const shading::Soaked_face wet, const float open, const float left, const float share) const -> shading::Soaked_face {
+        const auto matte = [](const auto& at) { return (1.0F - at.conductor.a) * (1.0F - at.transmission.a) * at.base.a * at.opacity; };
+        const Mixture sides = Mixture::of(share, {matte(surface), matte(other)});
+        const float filled = shading::filled_pores(moisture.value > 0.0F ? moisture.value : 1.0F);
+        const auto drunk = [&](const float3 color, const float index, const float thin, const float hollow) {
+            const float clearing = shading::drinking_share(hollow) * (1.0F - thin) * filled;
+            return kubelka_munk_reflectance(kubelka_munk_ratio(color), float3(shading::imbibed_scattering(index, clearing, moisture_ior)));
+        };
+        const float3 own = drunk(surface.base.rgb, surface.ior, surface.thin_wall, pores.value) * metal::mix(float3(1.0F), soaked.tint, filled);
+        const float3 beside = drunk(other.base.rgb, other.ior, other.thin_wall, open) * metal::mix(float3(1.0F), wet.tint, filled);
+        const float3 alike = drunk(sides.mean(surface.base.rgb, other.base.rgb), sides.mean(surface.ior, other.ior), sides.mean(surface.thin_wall, other.thin_wall), left);
+        const float3 tint = metal::max(1.0F + (safe_div(sides.mean(own, beside), alike, float3(1.0F)) - 1.0F) / filled, 0.0F);
         const float2 view(soaked.view * (1.0F - share), wet.view * share);
         const auto shown = metal::abs(view.y) > metal::abs(view.x) ? wet : soaked;
-        return {safe_div(own * soaked.tint + beside * wet.tint, own + beside, float3(1.0F)), view.x + view.y, shown.roughness, shown.mirror};
+        return {tint, view.x + view.y, shown.roughness, shown.mirror};
     }
 
     auto dominated_by(const shading_surface_properties& other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }
@@ -478,7 +488,7 @@ struct Surface_state {
                 left,
                 cells.field() * kept,
                 pore_light * (1.0F - share.value),
-                soaked_beside(other, {}, share.value));
+                soaked_beside(other, {}, open.value, left.value, share.value));
         });
     }
 
