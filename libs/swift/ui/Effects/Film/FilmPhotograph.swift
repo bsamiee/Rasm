@@ -38,7 +38,20 @@ extension FilmPhotograph: ComputeEffect {
             RunningFilm(scene: try allocator.texture(width: light.width, height: light.height, pixelFormat: .rgba16Float, label: "Effects.Film.Scene"))
         }
         let picture = try graph.effectTexture(like: light, format: .rgba16Float, label: "Effects.Film")
+        let given = try pictures.map { role, picture throws(RenderingError) -> (imaging_film_role, Pass.Plan.Resource?) in
+            let numbers = picture.holding(.data)
+            let held =
+                switch role {
+                case .exposed: try graph.texture(laying: picture, as: encoding, over: textures, in: frame)
+                case .guide, .dodging: try graph.texture(laying: numbers, over: textures, in: frame)
+                case .drawings, .spectrum: try textures.leveled(graph.texture(of: picture, as: encoding, over: textures, in: frame), into: &graph)?.planes()
+                default: try graph.texture(of: numbers, over: textures, in: frame)
+                }
+            return (role, held.map { held in .texture(held) })
+        }
+        let reading = Dictionary(uniqueKeysWithValues: given).merging([.scene: .texture(film.scene)]) { _, scene in scene }
         let photograph = with { film in
+            film.pictures = [:]
             film.seconds += frame.context.time
             film.process.working = encoding.encoding.gamut
         }
@@ -47,7 +60,7 @@ extension FilmPhotograph: ComputeEffect {
         let isHeld = last.map { last in last.scene == scene && last.seconds != seconds } ?? false
         let before = last.flatMap { last in identical(last.process, process) ? last.seconds : nil } ?? .infinity
         try graph.encode(isHeld ? [] : ImagePresentation.copy(light, into: film.scene))
-        try graph.encode(photograph.held.plan(reading: [.scene: .texture(film.scene)], writing: [.picture: .texture(picture)], stream: film.stream, after: before))
+        try graph.encode(photograph.held.plan(reading: reading, writing: [.picture: .texture(picture)], stream: film.stream, after: before))
         graph.onSubmission(of: film) { film.shown.withLock { shown in shown = (process, seconds, scene) } }
         try textures.present(picture, as: encoding, in: frame, into: &graph)
     }

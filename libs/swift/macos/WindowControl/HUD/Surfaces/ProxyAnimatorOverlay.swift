@@ -293,7 +293,8 @@ extension WindowTravel {
     ) -> [RegionGroup] {
         let share = progress.isFinite ? min(max(progress, 0), 1) : 1
         let look = looks.proxy(self, mode, style)
-        let (first, second) = (picture.map(RegionPicture.texture), (arriving ?? picture).map(RegionPicture.texture))
+        let shown = { (picture: any MTLTexture) in RegionPicture.picture(.texture(picture)) }
+        let (first, second) = (picture.map(shown), (arriving ?? picture).map(shown))
         let window = { (frame: CGRect, picture: RegionPicture?, opacity: Double) in
             RegionGroup(SurfaceRegion(frame, radii: cornerRadii.rectangle), style: look.style, picture: picture, opacity: opacity)
         }

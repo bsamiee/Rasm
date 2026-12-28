@@ -1,23 +1,24 @@
 public import CoreGraphics
 internal import EffectsLayout
+internal import Encoding
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
-internal import Rendering
+@unsafe @preconcurrency internal import Metal
+public import Rendering
 internal import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct RegionStyle: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct RegionStyle: Equatable, Sendable {
     public var surface: LayerSurface? = nil
     public var styles: [LayerStyle] = []
 }
 
-@MemberwiseInit(.public) public struct RegionGroup: Equatable, Sendable {
+@DefaultedCodable @MemberwiseInit(.public) public struct RegionGroup: Equatable, Sendable {
     public var frame: CGRect
     public var outline: LayerOutline = .bounds
     public var style: RegionStyle = RegionStyle()
     public var picture: RegionPicture? = nil
-    public var distances: (any MTLTexture)? = nil
+    public var distances: FieldPicture? = nil
     public var opacity: Double = 1
 }
 
@@ -34,11 +35,6 @@ extension RegionGroup {
     public init(_ region: SurfaceRegion, style: RegionStyle, picture: RegionPicture? = nil, opacity: Double = 1) {
         let local = region.offset(by: CGSize(width: -region.frame.minX, height: -region.frame.minY))
         self.init(frame: region.frame, outline: .region(local), style: style, picture: picture, opacity: opacity)
-    }
-
-    public static func == (left: Self, right: Self) -> Bool {
-        left.frame == right.frame && left.outline == right.outline && left.style == right.style && left.opacity == right.opacity && left.picture == right.picture
-            && left.distances === right.distances
     }
 
     public func holding(_ groups: [RegionGroup]) -> Self {
@@ -64,7 +60,7 @@ extension RegionGroup {
         return group
     }
 
-    internal var textures: [any MTLTexture] { [picture?.texture, distances].compactMap(\.self) }
+    internal var textures: [any MTLTexture] { [picture?.held, distances?.held].compactMap(\.self) }
 
     internal var drivers: EffectDriver { body.drivers.union(picture?.drivers ?? []) }
 
