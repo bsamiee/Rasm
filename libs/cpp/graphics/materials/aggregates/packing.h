@@ -719,6 +719,7 @@ struct material_packing::Grade {
     uint index;
     uint field;
     float load MEANING("Volume they would fill in the room coarser ones leave, were none to lie inside another");
+    float filling MEANING("Volume they do fill there");
 
     auto half_length(const float size) const -> float { return 0.5F * size * longest; }
 
@@ -867,7 +868,7 @@ struct material_packing::Window {
         const auto entered = [&] {
             const float girth = metal::powr(slenderness, 1.0F / 3.0F);
             auto next = held.grades;
-            next[index] = {sizes, inverse, pitch, occupancy, rise, girth, longest, coated * sizes.coarse, yields ? 0.3F * pitch : 0.0F, index, branch(seed, index), loads.x};
+            next[index] = {sizes, inverse, pitch, occupancy, rise, girth, longest, coated * sizes.coarse, yields ? 0.3F * pitch : 0.0F, index, branch(seed, index), loads.x, wanted.x};
             return next;
         };
         return Loaded{entered(), held.volume + share, held.surface + safe_div(share, float2(sizes.coarse))};
@@ -1015,6 +1016,8 @@ template <typename Rich, typename... Around>
     constexpr float standing_height = 0.1875F;
     constexpr float deepest_shade = 0.4F;
     constexpr uint sight_layers = 8U;
+    constexpr float jutting = 0.75F;
+    constexpr float standing_out = 1.8F;
     const material_packing bed = laid();
     const material_exposure exposure = wash.settings;
     const float debonding = exposure.debonding;
@@ -1052,11 +1055,6 @@ template <typename Rich, typename... Around>
         float3 clear MEANING("Share that comes down to the binder") = 1.0F;
     };
 
-    struct Crossed {
-        float3 entering MEANING("Outlines a line of sight enters in a meter");
-        float3 solid MEANING("Share of the room they fill");
-    };
-
     struct Reached {
         float3 area;
         float3 depth;
@@ -1082,15 +1080,22 @@ template <typename Rich, typename... Around>
 
     const float3 usual = shape.proportions(0.5F);
     const float lying = metal::mix(bed.alignment, bed.rolled.alignment, bed.rolled.fading(removed.value, 0.0F));
+    const float facing = normal.z * normal.z;
     const float polar = (1.0F + lying * (1.0F + lying)) / 3.0F;
-    const float upright = metal::mix(0.5F * (1.0F - polar), polar, normal.z * normal.z);
+    const float poles = (1.0F + lying * (1.0F + lying * (1.0F + lying * (1.0F + lying)))) / 5.0F;
+    const float upright = metal::mix(0.5F * (1.0F - polar), polar, facing);
+    const float steep = facing * facing * poles + (1.0F - facing) * (3.0F * facing * (polar - poles) + 0.375F * (1.0F - facing) * (1.0F - 2.0F * polar + poles));
     const float thin = usual.y * usual.y;
     const float slender = 1.0F / (usual.x * usual.x);
     const float broad = 0.5F * (1.0F + slender);
     const float tall = metal::sqrt(metal::mix(broad, thin, upright));
     const float shadow = metal::sqrt(metal::mix(thin * broad, slender, upright));
     const float leaning = tall * tall / shadow;
-    const float outlined = 1.5F * shadow * usual.x / usual.y;
+    const auto unlike = [](const float ratio) { return ratio * ratio + 1.0F / (ratio * ratio) - 2.0F; };
+    const float askew = metal::sqrt(1.0F + 0.5F * (upright - steep) * (unlike(usual.x * usual.y) + unlike(usual.y)) + 0.125F * (1.0F - 2.0F * upright + steep) * unlike(usual.x));
+    const float chipped = shape.breakage * shape.facets * shape.facets * (1.0F - usual.z);
+    const float outlined = 1.5F * shadow * usual.x / usual.y * (1.0F + jutting * chipped);
+    const float slowness = (3.0F * askew * (1.0F + standing_out * chipped) - 2.0F) * 1.5F / (tall * outlined);
 
     const float spread = metal::max(exposure.proud, 0.01F);
     const auto sinking = [&](const material_grading::Sizes& sizes) { return drift(sizes.halvings) + exposure.proud * metal::fdim(metal::min(exposure.recess, grading.coarsest()), sizes.coarse); };
@@ -1103,8 +1108,8 @@ template <typename Rich, typename... Around>
         return within + (law(share) - within) / spread;
     };
     const auto sectioned = [](const float3 share) { return metal::smoothstep(float3(0.0F), float3(1.0F), share); };
-    const auto rimmed = [](const float3 share) {
-        const float3 upper = metal::clamp(share, 0.0F, 0.5F);
+    const auto rimmed = [&](const float3 share) {
+        const float3 upper = metal::clamp(share / slowness, 0.0F, 0.5F);
         return 4.0F * upper * (1.0F - upper);
     };
     const auto number = [&](const material_grading::Sizes& sizes, const float3 below) {
@@ -1115,7 +1120,10 @@ template <typename Rich, typename... Around>
         return amount * bedded * gathered * (1.0F + bed.rolled.fading(deep, sizes.halvings) * (bed.rolled.content - 1.0F));
     };
     const auto entering = [&](const Grade& grains, const float3 below) {
-        return staggered(rimmed, portion(grains, below)) * number(grains.sizes, below) * (grains.load * outlined / grains.sizes.diameter());
+        const float3 share = portion(grains, below);
+        const float3 filled = number(grains.sizes, below) * (grains.strayed > 0.0F ? metal::mix(grains.load, grains.filling, exposure.proud) : grains.load);
+        const float3 crowded = filled / metal::max(1.0F - filled * sectioned(share), 1.0F - crowding);
+        return staggered(rimmed, share) * crowded * (outlined / grains.sizes.diameter());
     };
     const auto opening = [&](const Grade& grains) { return staggered(sectioned, portion(grains, float3(0.0F))) * number(grains.sizes, float3(0.0F)) * (bed.volume * grains.sizes.share); };
 
@@ -1124,16 +1132,12 @@ template <typename Rich, typename... Around>
     const float3 thickness = drop / float(sight_layers);
     const auto descended = [&](const uint index, const Sightline& held) __attribute__((always_inline)) {
         const float3 below = thickness * (float(index) + 0.5F);
-        const Crossed crossed = each_grade(Crossed{}, [&](const Grade& grains, const Crossed so) {
-            return Crossed{so.entering + entering(grains, below), so.solid + sectioned(portion(grains, below)) * number(grains.sizes, below) * (bed.volume * grains.sizes.share)};
-        });
-        const float3 between = thickness / metal::max(1.0F - crossed.solid, 1.0F - crowding);
-        const float3 run = crossed.entering * between;
+        const float3 run = each_grade(float3(0.0F), [&](const Grade& grains, const float3 so) { return so + entering(grains, below); }) * thickness;
         const float3 left = metal::exp(-run);
         const float3 mean = exprel(-run, left);
         Sightline next = held;
         next.depths[index] = thickness * (float(index) + metal::select((mean - left) / (run * mean), float3(0.5F), run < 0.001F));
-        next.ended[index] = held.clear * between * mean;
+        next.ended[index] = held.clear * thickness * mean;
         next.clear = held.clear * left;
         return next;
     };
