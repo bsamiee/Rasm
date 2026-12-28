@@ -194,19 +194,7 @@
             "head": { "marks": "inkjet", "errors": "droplets", "sizes": 3 }
         }
     },
-    "imaging_ink_wash": {
-        "even": { "share": 0.0 },
-        "receding": {
-            "source": "Estimated tide lines on a hand wash.",
-            "share": 0.5,
-            "size": 0.08,
-            "layers": 4,
-            "pooling": 0.5,
-            "tide": 6.0,
-            "tide_width": 0.0005,
-            "retreat": 0.004
-        }
-    },
+    "imaging_ink_wash": { "even": { "share": 0.0 }, "receding": { "source": "Estimated tide lines on a hand wash.", "share": 0.5, "size": 0.08, "layers": 4, "pooling": 0.5, "tide": 6.0, "tide_width": 0.0005, "retreat": 0.004 } },
     "imaging_print_press": {
         "dry_brush": {
             "source": "Yueshan Daozong, Cleveland Museum of Art 2003.353, CC0. Five bands over strokes 5 to 10 mm wide. Gap scales estimated from the upper bounds of the medians, film and finish estimated",

@@ -1,7 +1,1 @@
-{
-    "effect_sprites": {},
-    "effect_bokeh": {
-        "disc": { "source": "Unobstructed round iris", "iris": "round" },
-        "hexagonal": { "title": "Six straight blades", "source": "Vertex up, estimated rim gain", "iris": { "blades": 6, "rotation": 1.5707963, "roundness": 0, "squeeze": 1 }, "rim": 0.16666667, "rim_width": 0.125 }
-    }
-}
+{ "effect_sprites": {}, "effect_bokeh": { "disc": { "source": "Unobstructed round iris", "iris": "round" }, "hexagonal": { "title": "Six straight blades", "source": "Vertex up, estimated rim gain", "iris": { "blades": 6, "rotation": 1.5707963, "roundness": 0, "squeeze": 1 }, "rim": 0.16666667, "rim_width": 0.125 } } }

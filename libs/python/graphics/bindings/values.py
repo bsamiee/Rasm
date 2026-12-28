@@ -316,6 +316,7 @@ class Records(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
 
     def canvas(self, kind: str, values: Mapping[str, object], place: str, /) -> Outcome[tuple[ctypes.Structure, ctypes.Structure | None]]:
         """Pairs a drawing record with the field graph its controls follow."""
+
         def attached(record: ctypes.Structure, held: dict[str, object], /) -> Outcome[tuple[ctypes.Structure, ctypes.Structure | None]]:
             if not held:
                 return Ok((record, None))

@@ -194,6 +194,7 @@ class WornFilm(DrawnEffect, frozen=True, kw_only=True):
 
     def _photograph(self, scene: bpy.types.Scene, library: EffectLibrary, /) -> Mapping[str, object]:
         """Place wear on the strip that runs through the gate, including the negative for enlargements."""
+
         def looks(record: str, name: str, /) -> Mapping[str, tuple[float, ...]]:
             values = library.records.listing.descriptions[record].presets[name].values
             return {path: tuple(lane for lane in lanes if lane is not None) for path, lanes in values.items()}

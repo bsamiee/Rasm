@@ -6,14 +6,7 @@
     },
     "simulation_mixture": {
         "single": { "source": "The ambient fluid alone" },
-        "dense_ink": {
-            "source": "Estimated ink properties. Brinkman drag 12ν/h² from Nagel and Gallaire, eqs. 1–3, https://arxiv.org/pdf/1303.5621",
-            "density": 1028.0,
-            "viscosity": 1e-6,
-            "tension": 0.0002,
-            "angle": 1.5707963,
-            "gap": 0.0003
-        },
+        "dense_ink": { "source": "Estimated ink properties. Brinkman drag 12ν/h² from Nagel and Gallaire, eqs. 1–3, https://arxiv.org/pdf/1303.5621", "density": 1028.0, "viscosity": 1e-6, "tension": 0.0002, "angle": 1.5707963, "gap": 0.0003 },
         "oil": { "source": "Estimate for a cooking oil in water on a wall equally wet by both", "density": 920, "viscosity": 0.00007, "tension": 0.03, "angle": 1.5707963 },
         "paint": { "source": "An illustrative pair of paints that thin with shear. Dye at one gram per liter halves the tension", "density": 1100, "viscosity": 0.002, "tension": 0.02, "angle": 1.5707963, "shear": 2, "thinning": 0.6, "second_shear": 5, "second_thinning": 0.4, "saturation": 1 }
     },

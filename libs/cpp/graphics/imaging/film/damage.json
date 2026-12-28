@@ -1,36 +1,10 @@
 {
     "imaging_film_gate": {
         "camera": { "source": "Estimated", "marking": { "amount": 1.0, "defocus": 0.25 }, "opening": [1.0, 1.0], "weave": [2.0, 2.0], "pace": 3.0, "jump": 1.5, "focal_length": 35000.0 },
-        "super8_camera": {
-            "base": "camera",
-            "title": "Super 8 camera",
-            "source": "Estimated unpinned Super 8 cartridge at f/4",
-            "clearance": 50.0,
-            "jump": 4.5
-        },
-        "projector": {
-            "source": "Estimated projector at f/3.3",
-            "marking": { "amount": 1.0, "lamp": [0.6, 0.4], "defocus": 0.3 },
-            "opening": [0.97, 0.97],
-            "corner": 400.0,
-            "clearance": 400.0,
-            "weave": [6.0, 6.0],
-            "pace": 3.0,
-            "jump": 4.0,
-            "breathing": 20.0,
-            "focal_length": 50000.0
-        },
+        "super8_camera": { "base": "camera", "title": "Super 8 camera", "source": "Estimated unpinned Super 8 cartridge at f/4", "clearance": 50.0, "jump": 4.5 },
+        "projector": { "source": "Estimated projector at f/3.3", "marking": { "amount": 1.0, "lamp": [0.6, 0.4], "defocus": 0.3 }, "opening": [0.97, 0.97], "corner": 400.0, "clearance": 400.0, "weave": [6.0, 6.0], "pace": 3.0, "jump": 4.0, "breathing": 20.0, "focal_length": 50000.0 },
         "scanner": { "source": "Estimated", "marking": { "amount": 1.0, "defocus": 0.12 }, "opening": [1.0, 1.0], "weave": [1.5, 1.5], "pace": 3.0, "jump": 1.0, "focal_length": 100000.0 },
-        "filed": {
-            "base": "scanner",
-            "source": "Estimated filed 33 × 21 mm gate on a 36 mm square scan",
-            "opening": [0.9166667, 0.5833333],
-            "corner": 600.0,
-            "clearance": 150.0,
-            "burrs": [30.0, 250.0],
-            "bevel": 90.0,
-            "reflection": 0.5
-        },
+        "filed": { "base": "scanner", "source": "Estimated filed 33 × 21 mm gate on a 36 mm square scan", "opening": [0.9166667, 0.5833333], "corner": 600.0, "clearance": 150.0, "burrs": [30.0, 250.0], "bevel": 90.0, "reflection": 0.5 },
         "sixteen_millimeter_print": {
             "base": "camera",
             "title": "Print on 16 mm",

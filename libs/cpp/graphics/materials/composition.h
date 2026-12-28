@@ -489,7 +489,7 @@ MEANING("One property stated without a second surface, an identity by its name")
             const Dual<2> covering = area * (1.0F - held.surroundings.pierced(second.coat + thickness - held.coat * leveling, blend)) * second.surface.opacity;
             const Dual<2> lift = held.coat * carried + thickness - held.surroundings.worn;
             return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift)
-                                   : covered(held, over.raised(lift), covering, carried);
+                                    : covered(held, over.raised(lift), covering, carried);
         };
         return clearance > 0.0F ? suspended() : bonded();
     });

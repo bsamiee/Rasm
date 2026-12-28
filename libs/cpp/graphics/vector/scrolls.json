@@ -14,16 +14,7 @@
             "ranks": 5,
             "order": "rank"
         },
-        "spandrel": {
-            "base": "islimi",
-            "source": "Diagonal stem for a small panel, dimensions in millimeters.",
-            "width": 0.33333334,
-            "clearance": 0.33333334,
-            "leaf": 5,
-            "axis": [1, 1],
-            "taper": 0.8,
-            "balance": 0
-        },
+        "spandrel": { "base": "islimi", "source": "Diagonal stem for a small panel, dimensions in millimeters.", "width": 0.33333334, "clearance": 0.33333334, "leaf": 5, "axis": [1, 1], "taper": 0.8, "balance": 0 },
         "rinceau": {
             "base": "islimi",
             "source": "A continuous run of alternating volutes on the outside of the previous curl. A construction after the Italian frieze in the ornament study, with a reduction from 3.4 to 1.2 mm over three forks after the Tuscan initial. Turn, joint and spacing are estimates.",
