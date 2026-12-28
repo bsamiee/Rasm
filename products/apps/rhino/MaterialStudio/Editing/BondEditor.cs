@@ -14,6 +14,7 @@ using Rasm.Materials.Designs;
 using Rasm.Materials.Layouts;
 using Rasm.RhinoCommon;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Units;

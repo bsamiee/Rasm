@@ -20,6 +20,7 @@ using Rasm.RhinoCommon.Panels;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Skia;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;

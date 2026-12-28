@@ -130,7 +130,7 @@
             <_YakManifestLine Include="keywords:" />
             <_YakManifestLine Include="@(_YakKeyword->Distinct()->'- %(Identity)')" />
             <_PlugInNative Include="@(_ReferencedNativeAsset->Distinct()->Exists())" Exclude="@(_RuntimeNativeAsset)" />
-            <ResolvedFileToPublish Include="@(_PlugInNative)" RelativePath="runtimes/%(RuntimeIdentifier)/native/%(Filename)%(Extension)" CopyToPublishDirectory="IfDifferent" />
+            <ResolvedFileToPublish Include="@(_PlugInNative)" RelativePath="runtimes/%(_PlugInNative.RuntimeIdentifier)/native/%(_PlugInNative.Filename)%(_PlugInNative.Extension)" CopyToPublishDirectory="IfDifferent" />
             <ResolvedFileToPublish Include="$(_YakManifest)" RelativePath="manifest.yml" CopyToPublishDirectory="IfDifferent" />
             <FileWrites Include="$(_YakManifest)" />
         </ItemGroup>

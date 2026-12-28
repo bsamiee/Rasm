@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Display.Drawing;
 using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Interactions;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
