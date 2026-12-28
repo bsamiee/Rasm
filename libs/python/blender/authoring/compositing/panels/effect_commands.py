@@ -12,6 +12,9 @@ from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.items import Content
+from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.file_browser import OpenFiles
 from rasm.addons.operators.file_handlers import FileHandler
@@ -27,9 +30,6 @@ from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.items import Content
-from rasm.editors.interface.menus import Append, Menu
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.names import words
 

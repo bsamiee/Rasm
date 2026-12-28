@@ -9,7 +9,7 @@ dependencies = [
 
     "expression",                        # Results, options, and collections of every stage and panel
     "msgspec",                           # Records and tagged unions for stage settings, looks, and review results
-    "rasm-addons[telemetry]",
+    "rasm-blender-addons[telemetry]",
     "rasm-blender-blend-files",
     "rasm-blender-compositing",
     "rasm-blender-datablocks",
@@ -19,7 +19,6 @@ dependencies = [
     "rasm-blender-nodes",
     "rasm-blender-render",
     "rasm-blender-review",
-    "rasm-editors",
     "rasm-rasters",
     "rasm-records",                      # Fault model, field domains, and record files
     "rasm-render-jobs",

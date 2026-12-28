@@ -11,20 +11,20 @@ from bl_ui.space_view3d import VIEW3D_PT_shading, VIEW3D_PT_view3d_properties
 import bpy
 from expression import Error
 
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.items import Layout
 from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.menus import Append
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.screens.areas import AreaRef, EditorArea
+from rasm.addons.screens.arrangements import EditorState
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.items import Layout
-from rasm.editors.interface.menus import Append
-from rasm.editors.screens.areas import AreaRef, EditorArea
-from rasm.editors.screens.arrangements import EditorState
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.review.viewport import viewport_camera
 

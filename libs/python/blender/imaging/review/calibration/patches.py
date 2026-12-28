@@ -13,19 +13,19 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.canvas import Canvas
+from rasm.addons.drawing.geometry import Geometry
+from rasm.addons.drawing.overlays import HandlerTrigger, Overlay
+from rasm.addons.image_editor.viewers import image_editors, image_rect, image_shown, RENDER_SHOWN, shown_image
 from rasm.addons.lifecycle.resources import bounded_cache, Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.theme import Metrics
 from rasm.datablocks.ids.ownership import Ownership, Persistence
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.geometry import Geometry
-from rasm.editors.drawing.overlays import HandlerTrigger, Overlay
-from rasm.editors.image_editor.viewers import image_editors, image_rect, image_shown, RENDER_SHOWN, shown_image
-from rasm.editors.theme import Metrics
 from rasm.image_data.color.management import image_editor_view
 from rasm.rasters.camera.panoramas import PanoramaView
 from rasm.rasters.color.calibration import Colors, converted_colors

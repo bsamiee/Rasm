@@ -8,13 +8,13 @@ import msgspec
 import numpy
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Draw
 from rasm.compositing.effects.inputs import entry_input, entry_value
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.rna.structs import BpyStruct, context_member
-from rasm.editors.interface.buttons import Button
 from rasm.nodes.interfaces.controls import item_key
 from rasm.records.faults import Outcome
 from rasm.records.fields import Identifier

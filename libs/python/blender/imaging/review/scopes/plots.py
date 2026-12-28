@@ -8,9 +8,9 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.editors.drawing.geometry import Geometry
-from rasm.editors.drawing.plots import GridLines, Plot, PlotLabel
-from rasm.editors.theme import Color, Metrics
+from rasm.addons.drawing.geometry import Geometry
+from rasm.addons.drawing.plots import GridLines, Plot, PlotLabel
+from rasm.addons.theme import Color, Metrics
 from rasm.rasters.analysis.scopes import Chromaticity, density_trace, StopHistogram, Vectorscope
 from rasm.rasters.color.colorimetry import diagram_extent, spectral_locus
 from rasm.rasters.color.processors import WorkingSpace

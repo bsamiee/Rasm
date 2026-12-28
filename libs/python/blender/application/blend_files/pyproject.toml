@@ -17,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-addon = ["rasm-addons"]
+addon = ["rasm-blender-addons"]
 pack  = ["blender-asset-tracer"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------

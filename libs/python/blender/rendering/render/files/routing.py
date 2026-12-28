@@ -12,17 +12,17 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import Block
 import msgspec
 import numpy
-from rasm.nodes.expressions.values import Expr
-from rasm.nodes.groups.definitions import group_input, NodeGroup
-from rasm.nodes.groups.graphs import Graph, Node
-from rasm.nodes.interfaces.panels import Interface
-from rasm.nodes.trees.keys import KeyedTree
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.items import Content, Layout
+from rasm.addons.layout.presets import PresetList
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached
 from rasm.addons.settings.presets import Preset
@@ -32,12 +32,12 @@ from rasm.datablocks.rna.enums import enum_flag, enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.items import Content, Layout
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.presets import PresetList
+from rasm.nodes.expressions.values import Expr
+from rasm.nodes.groups.definitions import group_input, NodeGroup
+from rasm.nodes.groups.graphs import Graph, Node
+from rasm.nodes.interfaces.panels import Interface
 from rasm.nodes.interfaces.sockets import Socket
+from rasm.nodes.trees.keys import KeyedTree
 from rasm.nodes.trees.reconciliation import reconcile_tree
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.sampling.noise import rng

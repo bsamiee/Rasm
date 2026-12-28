@@ -16,12 +16,19 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.items import Layout
+from rasm.addons.layout.presets import PresetList
 from rasm.addons.lifecycle.callbacks import Startup
+from rasm.addons.menus import Menu
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator, with_service
 from rasm.addons.operators.results import Finished
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.settings.preferences import Preference
 from rasm.addons.settings.presets import Preset
 from rasm.addons.settings.retention import RetentionSettings
 from rasm.datablocks.errors import BlenderReason
@@ -34,13 +41,6 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.datablocks.snapshots.restoration import BeforeAfter
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.items import Layout
-from rasm.editors.interface.menus import Menu
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.preferences import Preference
-from rasm.editors.interface.presets import PresetList
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.hashes import content_hash
 from rasm.records.history import Retention

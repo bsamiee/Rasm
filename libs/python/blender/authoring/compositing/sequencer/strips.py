@@ -15,10 +15,13 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.screens.arrangements import EditorState
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.installation import CompositorEffect
@@ -33,9 +36,6 @@ from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct, owning_id, struct_at
 from rasm.datablocks.rna.writes import written
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.menus import Append, Menu
-from rasm.editors.screens.arrangements import EditorState
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.sockets import Socket

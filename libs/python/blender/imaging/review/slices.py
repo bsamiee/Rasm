@@ -18,12 +18,12 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.editors.drawing.canvas import Canvas, RoundedRect, Widget
-from rasm.editors.drawing.textures import uploaded
-from rasm.editors.image_editor.viewers import image_rect
-from rasm.editors.rectangles import HitMap, Rect
-from rasm.editors.screens.areas import AreaRef, EditorArea
-from rasm.editors.theme import CLEAR, display_color
+from rasm.addons.drawing.canvas import Canvas, RoundedRect, Widget
+from rasm.addons.drawing.textures import uploaded
+from rasm.addons.image_editor.viewers import image_rect
+from rasm.addons.rectangles import HitMap, Rect
+from rasm.addons.screens.areas import AreaRef, EditorArea
+from rasm.addons.theme import CLEAR, display_color
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.review.viewport import camera_frame
 

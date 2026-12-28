@@ -15,11 +15,11 @@ from expression.extra.result import catch
 
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.screens.areas import AreaQuery
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.snapshots.restoration import temporary
-from rasm.editors.screens.areas import AreaQuery
 from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.hashes import ContentHash

@@ -14,7 +14,10 @@ import PyOpenColorIO
 import scipy
 
 from rasm.addons.addon import Addon
+from rasm.addons.gizmos import Drag, Gizmo, GizmoGroup, GizmoShape
+from rasm.addons.image_editor.viewers import image_rect
 from rasm.addons.operators.gestures import Travel
+from rasm.addons.rectangles import Rect
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.inputs import entered, entry_value
 from rasm.compositing.effects.installation import CompositorEffect
@@ -28,9 +31,6 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
-from rasm.editors.image_editor.viewers import image_rect
-from rasm.editors.interface.gizmos import Drag, Gizmo, GizmoGroup, GizmoShape
-from rasm.editors.rectangles import Rect
 from rasm.image_data.color.management import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.settings import ImageSettings

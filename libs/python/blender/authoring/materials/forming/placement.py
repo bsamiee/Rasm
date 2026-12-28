@@ -13,6 +13,8 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
@@ -25,8 +27,6 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.units import length_scale
 from rasm.datablocks.rna.values import Value
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.menus import Append, Menu
 from rasm.materials.forming.aggregates import Aggregate, Fractures, Matrix, Patches, Spots
 from rasm.materials.forming.ceramics import Firing, Forming, Glaze, GlazeSpeckle
 from rasm.materials.forming.concrete import Formwork, Lifts, Paste, Ties, WoodGrain

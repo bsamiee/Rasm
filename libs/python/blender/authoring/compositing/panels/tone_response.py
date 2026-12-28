@@ -16,25 +16,25 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.canvas import Canvas, RoundedRect
+from rasm.addons.drawing.geometry import Geometry
+from rasm.addons.drawing.overlays import Overlay, RedrawSignal
+from rasm.addons.drawing.plots import DrawnPlot, GridLines, Plot, PlotLabel
+from rasm.addons.image_editor.viewers import image_editors, image_shown
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.items import Layout
+from rasm.addons.layout.properties import Property
 from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.menus import Append
+from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.settings.attachments import Attachment
+from rasm.addons.theme import Metrics
 from rasm.compositing.luts.sampling import Sampling
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.structs import context_member
-from rasm.editors.drawing.canvas import Canvas, RoundedRect
-from rasm.editors.drawing.geometry import Geometry
-from rasm.editors.drawing.overlays import Overlay, RedrawSignal
-from rasm.editors.drawing.plots import DrawnPlot, GridLines, Plot, PlotLabel
-from rasm.editors.image_editor.viewers import image_editors, image_shown
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.items import Layout
-from rasm.editors.interface.menus import Append
-from rasm.editors.interface.properties import Property
-from rasm.editors.rectangles import Rect
-from rasm.editors.screens.areas import AreaQuery
-from rasm.editors.theme import Metrics
 from rasm.image_data.color.management import working_space
 from rasm.rasters.color.processors import GRAY, staged
 from rasm.rasters.color.viewing import DisplayView

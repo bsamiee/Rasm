@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-addons      = ["rasm-addons[telemetry]", "rasm-testing"]                                                                                  # Registration of extensions built on rasm.addons
+addons      = ["rasm-blender-addons[telemetry]", "rasm-testing"]                                                                          # Registration of extensions built on rasm.addons
 bench       = ["psutil", "rasm-testing[bench]"]                                                                                           # Counters of measured sessions
 compositing = ["rasm-blender-compositing", "rasm-blender-datablocks", "rasm-blender-host[addons]", "rasm-blender-render", "rasm-records"] # Pixels through compositor effects
 

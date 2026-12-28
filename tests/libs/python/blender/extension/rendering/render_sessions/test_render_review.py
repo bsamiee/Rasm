@@ -10,11 +10,11 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.settings.preferences import PreferencesPage
 from rasm.blender_host.addons import Registered
 from rasm.compositing.panels.tone_response import compositing_log_window, DEFAULT_TONE_WINDOW
 from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.interface.preferences import PreferencesPage
 from rasm.rasters.color.charts import PublishedChart
 from rasm.rasters.files.images import emitted, Subimage
 from rasm.rasters.files.multilayer import Multilayer

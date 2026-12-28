@@ -16,32 +16,32 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.overlays import HandlerTrigger, Overlay, RedrawTrigger
+from rasm.addons.drawing.textures import TextureCache
+from rasm.addons.icons import Icon
+from rasm.addons.image_editor.viewers import draw_masks, image_editors, shown_image
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.items import Layout, separator
+from rasm.addons.layout.properties import icon_view, Property
+from rasm.addons.layout.text import Label
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.panels import Panel
+from rasm.addons.previews import PREVIEWS
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
 from rasm.addons.settings.forms import PropertyCallbacks
+from rasm.addons.theme import Color, display_color, Metrics
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem, items_or_none
 from rasm.datablocks.rna.paths import rna, RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.drawing.overlays import HandlerTrigger, Overlay, RedrawTrigger
-from rasm.editors.drawing.textures import TextureCache
-from rasm.editors.icons import Icon
-from rasm.editors.image_editor.viewers import draw_masks, image_editors, shown_image
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.items import Layout, separator
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.properties import icon_view, Property
-from rasm.editors.interface.text import Label
-from rasm.editors.previews import PREVIEWS
-from rasm.editors.theme import Color, display_color, Metrics
 from rasm.image_data.color.management import display_view, image_editor_view
 from rasm.rasters.analysis.comparison import Comparison, Metric, Severity, Threshold
 from rasm.rasters.color.viewing import DisplayView

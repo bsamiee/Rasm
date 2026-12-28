@@ -15,12 +15,12 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.overlays import RedrawSignal
+from rasm.addons.drawing.textures import uploaded
+from rasm.addons.image_editor.viewers import image_editors, mask_texture
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.datablocks.ids.references import IdReference
-from rasm.editors.drawing.overlays import RedrawSignal
-from rasm.editors.drawing.textures import uploaded
-from rasm.editors.image_editor.viewers import image_editors, mask_texture
 from rasm.image_data.color.management import working_space
 from rasm.rasters.analysis.metering import Samples
 from rasm.rasters.analysis.scopes import Clipping, stop_contours, StopHistogram

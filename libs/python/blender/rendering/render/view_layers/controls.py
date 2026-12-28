@@ -13,9 +13,16 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.items import Layout, separator
+from rasm.addons.layout.properties import properties, Property
+from rasm.addons.layout.tables import SettingsTable, Table, TableRow
+from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks, with_callbacks
@@ -28,13 +35,6 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport, written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.items import Layout, separator
-from rasm.editors.interface.lists import UIList
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.properties import properties, Property
-from rasm.editors.interface.tables import SettingsTable, Table, TableRow
 from rasm.materials.overrides import add_rest_positions, Clay, DataPass, material, ShadingSetup, Utility
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.names import label

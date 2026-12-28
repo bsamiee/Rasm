@@ -10,6 +10,8 @@ from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.items import Content
+from rasm.addons.layout.presets import PresetList
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
 from rasm.compositing.effects.presets import applied, projected, recorded, Valued
@@ -17,8 +19,6 @@ from rasm.compositing.effects.records import CompositorRecord, Entry
 from rasm.compositing.effects.registration import SceneEffects
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.interface.items import Content
-from rasm.editors.interface.presets import PresetList
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier, Name
 from rasm.records.hashes import content_hash

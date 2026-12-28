@@ -13,10 +13,16 @@ import numpy
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.presets import PresetList
+from rasm.addons.layout.properties import Property
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attached
 from rasm.addons.settings.presets import Preset
@@ -28,12 +34,6 @@ from rasm.datablocks.objects.selection import active_object
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.presets import PresetList
-from rasm.editors.interface.properties import Property
 from rasm.image_data.color.management import working_space
 from rasm.image_data.generated import GeneratedImage
 from rasm.image_data.images import read_image

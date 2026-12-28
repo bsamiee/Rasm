@@ -2,7 +2,7 @@
 
 from rasm.addons.lifecycle.telemetry import Telemetry
 from rasm.addons.registration.declarations import Registration
-from rasm.editors.interface.preferences import PreferencesPage
+from rasm.addons.settings.preferences import PreferencesPage
 from rasm.render.execution.slots import RENDER_HISTORY
 
 from . import interchange, sidebar, viewport

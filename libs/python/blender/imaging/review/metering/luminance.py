@@ -11,14 +11,14 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.addons.drawing.canvas import Canvas, GPU_OBJECTS
+from rasm.addons.drawing.framebuffer import pixel_projection, read_pixels
+from rasm.addons.drawing.offscreen import Offscreen, OffscreenPool
+from rasm.addons.drawing.shaders import releasing, Shader
+from rasm.addons.drawing.state import depth_tested
+from rasm.addons.drawing.textures import ensure_gpu
 from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.errors import BlenderReason
-from rasm.editors.drawing.canvas import Canvas, GPU_OBJECTS
-from rasm.editors.drawing.framebuffer import pixel_projection, read_pixels
-from rasm.editors.drawing.offscreen import Offscreen, OffscreenPool
-from rasm.editors.drawing.shaders import releasing, Shader
-from rasm.editors.drawing.state import depth_tested
-from rasm.editors.drawing.textures import ensure_gpu
 from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [VALUES] ---------------------------------------------------------------------------

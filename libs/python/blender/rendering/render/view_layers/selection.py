@@ -12,11 +12,11 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.presets import PresetList
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.structs import context_member, owning_id
 from rasm.datablocks.rna.writes import edited
-from rasm.editors.interface.presets import PresetList
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.transactions import commit
 from rasm.render_jobs.outputs import Fields, NumberKey, OutputName, TextKey

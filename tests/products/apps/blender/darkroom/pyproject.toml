@@ -15,14 +15,13 @@ dependencies = [
     "opencolorio",                    # Configs and transforms of rendered plates
     "openimageio",                    # Readback of rendered EXR passes
     "pytest",                         # Fixtures, parameters, and raised refusals inside Blender
-    "rasm-addons",
+    "rasm-blender-addons",
     "rasm-blender-compositing",
     "rasm-blender-datablocks",
     "rasm-blender-host[compositing]", # Host lifecycle, scene builders, and pixel matchers inside Blender
     "rasm-blender-image-data",
     "rasm-blender-nodes",
     "rasm-blender-render",
-    "rasm-editors",
     "rasm-rasters",
     "rasm-records",                   # Faults of refused operations
     "rasm-render-jobs[supervision]",

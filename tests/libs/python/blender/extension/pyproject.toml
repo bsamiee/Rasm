@@ -12,7 +12,7 @@ dependencies = [
     "opencolorio",                     # Configs and transforms of compositor colors
     "openimageio",                     # Readback of rendered and written images
     "pytest",                          # Fixtures, parameters, and raised refusals inside Blender
-    "rasm-addons[telemetry]",
+    "rasm-blender-addons[telemetry]",
     "rasm-blender-blend-files[addon]",
     "rasm-blender-compositing",
     "rasm-blender-datablocks",
@@ -23,7 +23,6 @@ dependencies = [
     "rasm-blender-nodes",
     "rasm-blender-render",
     "rasm-blender-review",
-    "rasm-editors",
     "rasm-lighting-design",
     "rasm-rasters",
     "rasm-records",                    # Faults and outcomes of refused operations

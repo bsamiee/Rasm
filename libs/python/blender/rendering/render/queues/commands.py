@@ -17,20 +17,20 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.items import Layout
 from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator, with_service
 from rasm.addons.operators.results import Finished
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.registration.registries import CliCommand
+from rasm.addons.settings.preferences import Preference
 from rasm.addons.settings.text import TextRecord
 from rasm.blend_files.session import save_blend
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import assigned
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.items import Layout
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.preferences import Preference
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.files import RecordFile

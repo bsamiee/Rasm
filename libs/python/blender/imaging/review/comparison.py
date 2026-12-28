@@ -11,30 +11,30 @@ import gpu
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.canvas import Canvas
+from rasm.addons.drawing.geometry import Geometry
+from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
+from rasm.addons.drawing.shaders import Shader
+from rasm.addons.drawing.text import Shadow
+from rasm.addons.gizmos import GizmoGroup, point_handle, TargetHandler
+from rasm.addons.icons import Icon
+from rasm.addons.image_editor.quads import HANDLE_SCALE
+from rasm.addons.image_editor.viewers import image_editors, image_rect, image_shown
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.items import Layout, separator
+from rasm.addons.layout.properties import Property
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.theme import display_color, hdr_active, Metrics
 from rasm.datablocks.rna.conditions import Condition
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.paths import RnaPath
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
-from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.geometry import Geometry
-from rasm.editors.drawing.overlays import Overlay, RedrawTrigger
-from rasm.editors.drawing.shaders import Shader
-from rasm.editors.drawing.text import Shadow
-from rasm.editors.icons import Icon
-from rasm.editors.image_editor.quads import HANDLE_SCALE
-from rasm.editors.image_editor.viewers import image_editors, image_rect, image_shown
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.gizmos import GizmoGroup, point_handle, TargetHandler
-from rasm.editors.interface.items import Layout, separator
-from rasm.editors.interface.properties import Property
-from rasm.editors.rectangles import Rect
-from rasm.editors.theme import display_color, hdr_active, Metrics
 from rasm.records.faults import combined, Outcome
 from rasm.records.fields import Identifier
 

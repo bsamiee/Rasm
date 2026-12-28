@@ -11,13 +11,13 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.previews import PreviewKey, PREVIEWS
 from rasm.compositing.effects.records import EffectScale
 from rasm.compositing.operations.motion import rate
 from rasm.compositing.previews.rendering import Tiled, TilePlan, TileRenderer
 from rasm.compositing.previews.sources import effect_preview, EffectPreview, prepare_proxy, Proxy
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.previews import PreviewKey, PREVIEWS
 from rasm.image_data.color.management import display_view
 from rasm.nodes.groups.graphs import Graph
 from rasm.rasters.color.viewing import DisplayView

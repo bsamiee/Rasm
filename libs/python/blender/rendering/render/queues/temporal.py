@@ -13,12 +13,12 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.forms import Form
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.panels import Panel
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.analysis.temporal import TemporalFrame
 from rasm.records.faults import accumulated, Fault, Outcome, Reason

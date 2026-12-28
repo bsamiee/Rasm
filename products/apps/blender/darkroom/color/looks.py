@@ -13,12 +13,18 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.items import Layout
+from rasm.addons.layout.properties import icon_view, Property
+from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.file_browser import OpenFiles, SaveFile
 from rasm.addons.operators.file_handlers import FileHandler
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.panels import Panel, Subpanel
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.compositing.effects.presets import Valued
@@ -31,12 +37,6 @@ from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem, IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.items import Layout
-from rasm.editors.interface.menus import Append
-from rasm.editors.interface.panels import Panel, Subpanel
-from rasm.editors.interface.properties import icon_view, Property
 from rasm.image_data.color.configuration import ConfigView, UserConfig
 from rasm.image_data.color.management import display_view, NO_LOOK, working_space
 from rasm.image_data.registration import ConfigCommands

@@ -8,9 +8,9 @@ from expression import option
 from rasm.addons.operators.file_browser import OpenFiles, SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.screens.areas import AreaQuery
+from rasm.addons.screens.node_editor import NodeEditor
 from rasm.datablocks.rna.units import length_scale
-from rasm.editors.screens.areas import AreaQuery
-from rasm.editors.screens.node_editor import NodeEditor
 from rasm.materials.designs.baking import active_design, designed_material, LIBRARY
 from rasm.materials.designs.trees import DesignTree, new_design_tree
 from rasm.materials.slots import ACTIVE_OBJECT

@@ -9,16 +9,16 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import gpu
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.overlays import Overlay, RedrawTrigger, triggered
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.gestures import Travel
 from rasm.addons.operators.modal import Modal, Tick
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
+from rasm.addons.theme import Metrics
 from rasm.datablocks.errors import BlenderReason
-from rasm.editors.drawing.overlays import Overlay, RedrawTrigger, triggered
-from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
-from rasm.editors.theme import Metrics
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.review.slices import DIGIT_KEYS, SliceComparison, SliceLayout, SlicePicture

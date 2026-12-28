@@ -13,25 +13,25 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.keymaps import Chord, Keymap
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.items import Content, Layout
+from rasm.addons.layout.properties import Property
+from rasm.addons.layout.text import Label, Line
+from rasm.addons.menus import Append
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declaration
+from rasm.addons.screens.areas import EditorArea
+from rasm.addons.screens.arrangements import Arrangement, EditorPlacement, EditorState
 from rasm.compositing.effects.records import Entry
 from rasm.datablocks.rna.conditions import Condition, Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import assigned
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.items import Content, Layout
-from rasm.editors.interface.menus import Append
-from rasm.editors.interface.panels import EditorRegion, Panel
-from rasm.editors.interface.properties import Property
-from rasm.editors.interface.text import Label, Line
-from rasm.editors.screens.areas import EditorArea
-from rasm.editors.screens.arrangements import Arrangement, EditorPlacement, EditorState
 from rasm.lights.sun import SceneSun
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.compositor_effects import Enabled

@@ -6,19 +6,19 @@ from typing import Final
 import bpy
 from expression import option
 
+from rasm.addons.image_editor.quads import PickPoint, rectangle_picker
 from rasm.addons.keymaps import Chord, MouseButton
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.text import Label
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.panels import Panel
+from rasm.addons.rectangles import Rect
+from rasm.addons.tools import Tool, Toolbar
 from rasm.compositing.panels.viewers import READ
 from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import context_member
-from rasm.editors.image_editor.quads import PickPoint, rectangle_picker
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.text import Label
-from rasm.editors.interface.tools import Tool, Toolbar
-from rasm.editors.rectangles import Rect
 from rasm.nodes.interfaces.controls import item_key
 from rasm.records.faults import Fault, Outcome, Reason
 

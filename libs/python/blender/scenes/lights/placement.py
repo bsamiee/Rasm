@@ -18,6 +18,7 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
+from rasm.addons.screens.areas import AreaQuery, EditorArea
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph
 from rasm.datablocks.evaluation.transforms import frame_delta
@@ -32,7 +33,6 @@ from rasm.datablocks.objects.state import ObjectState, StackEntry
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.screens.areas import AreaQuery, EditorArea
 from rasm.lighting_design.rigs.placement import Background, PlacedCard, PlacedLight, PlacedRig, Rig
 from rasm.lights.emitters import light_group
 from rasm.lights.linking import link_light, LINK_SETS, Linked, RECEIVERS, unlink_light

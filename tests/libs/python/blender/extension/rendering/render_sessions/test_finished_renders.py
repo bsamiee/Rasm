@@ -3,10 +3,10 @@
 import bpy
 from expression import Some
 
+from rasm.addons.settings.preferences import PreferencesPage
 from rasm.blender_host.addons import Registered
 from rasm.blender_host.scenes import emission_plane
 from rasm.datablocks.rna.writes import written
-from rasm.editors.interface.preferences import PreferencesPage
 from rasm.render.capture.slots import holds_picture, slots_of
 from rasm.review.history import HISTORY
 from rasm.testing.outcomes import settled

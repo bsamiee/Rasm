@@ -13,8 +13,13 @@ import msgspec
 import numpy
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.forms import Form
+from rasm.addons.menus import Append
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import reconciling
@@ -29,11 +34,6 @@ from rasm.datablocks.rna.limits import storable_floats
 from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.menus import Append
-from rasm.editors.interface.panels import Panel
 from rasm.lights.photometry import TEMPERATURE
 from rasm.lights.surfaces import show_surface
 from rasm.nodes.expressions.values import Expr, mix

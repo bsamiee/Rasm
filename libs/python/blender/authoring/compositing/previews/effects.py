@@ -12,7 +12,9 @@ import PyOpenColorIO
 from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler
 from rasm.addons.operators.operator import Draw
+from rasm.addons.previews import PreviewKey, PREVIEWS
 from rasm.addons.registration.declarations import Declarations
+from rasm.addons.theme import Metrics
 from rasm.compositing.effects.records import EffectScale
 from rasm.compositing.previews.jobs import schedule_tiles
 from rasm.compositing.previews.rendering import Tiled, TileRenderer, TileState
@@ -21,8 +23,6 @@ from rasm.datablocks.evaluation.depsgraph import SceneFrame
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.editors.previews import PreviewKey, PREVIEWS
-from rasm.editors.theme import Metrics
 from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.images import ImageFile
 from rasm.rasters.frames import Raster, Rectangle

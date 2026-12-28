@@ -13,6 +13,7 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.items import Content, Layout
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.compositing.effects.camera_inputs import FRAMING
 from rasm.compositing.effects.entries import marked
@@ -29,7 +30,6 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.editors.interface.items import Content, Layout
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.groups.graphs import End, INPUTS, Link, Node, OUTPUTS
 from rasm.nodes.interfaces.controls import controls, decode_controls, item_key, Part, replace_controls

@@ -8,12 +8,12 @@ from bl_ui.space_image import IMAGE_PT_image_properties
 from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
 
+from rasm.addons.icons import TurnedIcons
+from rasm.addons.layout.buttons import Button
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.panels import EditorRegion
 from rasm.datablocks.rna.structs import context_member
-from rasm.editors.icons import TurnedIcons
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.panels import EditorRegion
 from rasm.records.faults import combined, Outcome
 from rasm.review.calibration.charts import Calibrated, ChartCalibration
 from rasm.review.calibration.editing import ChartEditing

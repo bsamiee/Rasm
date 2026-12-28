@@ -6,10 +6,10 @@ from operator import eq
 
 import bpy
 
+from rasm.addons.drawing.overlays import RedrawSignal
+from rasm.addons.drawing.plots import Plot
+from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.datablocks.rna.structs import context_member
-from rasm.editors.drawing.overlays import RedrawSignal
-from rasm.editors.drawing.plots import Plot
-from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.records.faults import accumulated, Outcome
 from rasm.render.previews.cache import PreviewCache
 from rasm.render.previews.pending import PreviewJob, PreviewPriority

@@ -10,6 +10,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
+from rasm.addons.layout.presets import PresetList
 from rasm.addons.operators.results import Finished
 from rasm.addons.settings.presets import Preset
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -18,7 +19,6 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, values_of
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.interface.presets import PresetList
 from rasm.image_data.color.management import EmulationMode
 from rasm.nodes.trees.traversal import nested
 from rasm.rasters.files.buffers import Depth

@@ -16,11 +16,18 @@ import numpy
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.canvas import Canvas, Widget
+from rasm.addons.drawing.offscreen import Offscreen, OFFSCREENS
+from rasm.addons.drawing.overlays import Overlay, RedrawSignal
+from rasm.addons.image_editor.quads import QuadEdit, QuadHandles
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.lifecycle.scheduler import Scheduler
+from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.screens.areas import AreaQuery, AreaRef, EditorArea
 from rasm.addons.settings.attachments import Attachment
+from rasm.addons.theme import display_color, Metrics, Spacing
 from rasm.compositing.effects.inputs import entered, entry_value
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.registration import SceneEffects
@@ -33,13 +40,6 @@ from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import assigned
-from rasm.editors.drawing.canvas import Canvas, Widget
-from rasm.editors.drawing.offscreen import Offscreen, OFFSCREENS
-from rasm.editors.drawing.overlays import Overlay, RedrawSignal
-from rasm.editors.image_editor.quads import QuadEdit, QuadHandles
-from rasm.editors.rectangles import Rect
-from rasm.editors.screens.areas import AreaQuery, AreaRef, EditorArea
-from rasm.editors.theme import display_color, Metrics, Spacing
 from rasm.image_data.color.management import display_view, working_space
 from rasm.rasters.analysis.metering import Meter, neutral_levels
 from rasm.rasters.color.lattices import Lattice, Logarithmic

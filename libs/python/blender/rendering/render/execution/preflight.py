@@ -10,10 +10,12 @@ from expression.extra.result import catch
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.blend_files.paths import absolute_path, external_files
 from rasm.datablocks.errors import BlenderReason
@@ -22,8 +24,6 @@ from rasm.datablocks.ids.references import node_trees
 from rasm.datablocks.rna import conditions
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member, rna_definition
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.panels import Panel
 from rasm.nodes.trees.traversal import nested
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.render.formats.video import validate_hdr_video

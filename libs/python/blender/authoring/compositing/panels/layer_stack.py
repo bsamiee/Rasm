@@ -14,14 +14,24 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.icons import icon_value
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.items import Content, Layout, separator
+from rasm.addons.layout.presets import PresetList
+from rasm.addons.layout.properties import icon_view, Property
 from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.lists import UIList
+from rasm.addons.menus import Menu
 from rasm.addons.operators.calls import OperatorCall, PopupTarget
 from rasm.addons.operators.operator import Draw, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.panels import Panel, Popover
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks, Update
 from rasm.addons.settings.presets import Preset
+from rasm.addons.theme import CLEAR
 from rasm.compositing.effects.inputs import captured, input_sockets, interface_input
 from rasm.compositing.effects.installation import CompositorEffect
 from rasm.compositing.effects.presets import Valued
@@ -36,16 +46,6 @@ from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id
 from rasm.datablocks.rna.writes import written
-from rasm.editors.icons import icon_value
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.items import Content, Layout, separator
-from rasm.editors.interface.lists import UIList
-from rasm.editors.interface.menus import Menu
-from rasm.editors.interface.panels import Panel, Popover
-from rasm.editors.interface.presets import PresetList
-from rasm.editors.interface.properties import icon_view, Property
-from rasm.editors.theme import CLEAR
 from rasm.image_data.color.management import display_view
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.trees.keys import KeyedTree

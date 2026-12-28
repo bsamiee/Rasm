@@ -11,27 +11,27 @@ import gpu
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.canvas import Canvas, Widget
+from rasm.addons.drawing.overlays import Overlay, RedrawTrigger
+from rasm.addons.drawing.textures import image_texture, TexelEncoding
+from rasm.addons.image_editor.viewers import draw_masks, image_editors, image_shown, RENDER_SHOWN, shown_image
 from rasm.addons.keymaps import Chord, Keymap
+from rasm.addons.layout.items import Layout
+from rasm.addons.layout.properties import properties
+from rasm.addons.layout.text import Label
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.panels import Panel
+from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
+from rasm.addons.theme import Color, Metrics, Spacing
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import assigned
-from rasm.editors.drawing.canvas import Canvas, Widget
-from rasm.editors.drawing.overlays import Overlay, RedrawTrigger
-from rasm.editors.drawing.textures import image_texture, TexelEncoding
-from rasm.editors.image_editor.viewers import draw_masks, image_editors, image_shown, RENDER_SHOWN, shown_image
-from rasm.editors.interface.items import Layout
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.properties import properties
-from rasm.editors.interface.text import Label
-from rasm.editors.rectangles import Rect
-from rasm.editors.theme import Color, Metrics, Spacing
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.render.previews.queue import PreviewQueue
 from rasm.review.scopes.overlay import ScopeKind, ScopeOverlay, ScopeSample

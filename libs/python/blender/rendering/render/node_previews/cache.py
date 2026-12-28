@@ -10,9 +10,9 @@ from expression import Error, Ok, Option
 from expression.extra.result import catch
 import msgspec
 
+from rasm.addons.drawing.textures import TextureCache
 from rasm.addons.lifecycle.resources import Resource
 from rasm.datablocks.ids.references import IdReference
-from rasm.editors.drawing.textures import TextureCache
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.files import remove_file
 from rasm.records.hashes import ContentHash

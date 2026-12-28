@@ -12,6 +12,9 @@ import PyOpenColorIO
 import pytest
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.overlays import RedrawSignal
+from rasm.addons.screens.areas import AreaQuery
+from rasm.addons.theme import Metrics
 from rasm.blender_host.compositing import EffectPlacement, PreviewSampler
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Extension
@@ -23,9 +26,6 @@ from rasm.compositing.operations.blending import blended
 from rasm.datablocks.errors import BlenderReason
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.operators import call_operator
-from rasm.editors.drawing.overlays import RedrawSignal
-from rasm.editors.screens.areas import AreaQuery
-from rasm.editors.theme import Metrics
 from rasm.image_data.color.management import display_view, working_space
 from rasm.rasters.color.calibration import Calibration
 from rasm.rasters.color.charts import PublishedChart

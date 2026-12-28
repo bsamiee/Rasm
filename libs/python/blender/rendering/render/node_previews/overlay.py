@@ -6,10 +6,10 @@ from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
-from rasm.editors.drawing.canvas import Canvas, RoundedRect
-from rasm.editors.drawing.text import TextStyle
-from rasm.editors.rectangles import Rect
-from rasm.editors.theme import display_color, Metrics, Spacing
+from rasm.addons.drawing.canvas import Canvas, RoundedRect
+from rasm.addons.drawing.text import TextStyle
+from rasm.addons.rectangles import Rect
+from rasm.addons.theme import display_color, Metrics, Spacing
 from rasm.records.faults import Outcome
 from rasm.records.mappings import grouped
 from rasm.render.node_previews.cache import Cell, THUMBNAILS

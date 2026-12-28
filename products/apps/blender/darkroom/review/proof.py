@@ -16,21 +16,21 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.canvas import Canvas
+from rasm.addons.drawing.overlays import Overlay
+from rasm.addons.drawing.textures import uploaded
+from rasm.addons.image_editor.viewers import draw_masks, image_editors, mask_texture
+from rasm.addons.layout.items import Layout
+from rasm.addons.layout.properties import properties
+from rasm.addons.layout.text import Label, Line
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.panels import Panel
+from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
+from rasm.addons.theme import Color, Metrics
 from rasm.datablocks.rna.enums import enum_items
-from rasm.editors.drawing.canvas import Canvas
-from rasm.editors.drawing.overlays import Overlay
-from rasm.editors.drawing.textures import uploaded
-from rasm.editors.image_editor.viewers import draw_masks, image_editors, mask_texture
-from rasm.editors.interface.items import Layout
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.properties import properties
-from rasm.editors.interface.text import Label, Line
-from rasm.editors.rectangles import Rect
-from rasm.editors.theme import Color, Metrics
 from rasm.rasters.color.processors import converted
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Depth, premultiplied, rgba, unassociated

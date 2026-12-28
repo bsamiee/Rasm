@@ -7,13 +7,13 @@ from typing import Annotated, Final
 import bpy
 import msgspec
 
+from rasm.addons.rectangles import Rect
+from rasm.addons.screens.areas import AreaQuery
+from rasm.addons.settings.preferences import Preference
+from rasm.addons.theme import Metrics, Spacing
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.editors.interface.preferences import Preference
-from rasm.editors.rectangles import Rect
-from rasm.editors.screens.areas import AreaQuery
-from rasm.editors.theme import Metrics, Spacing
 from rasm.render.node_previews.targets import PreviewScope
 from rasm.render.previews.lighting import Ambient, PreviewLighting, Studio
 from rasm.render.previews.objects import PreviewMesh

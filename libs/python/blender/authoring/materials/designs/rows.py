@@ -12,14 +12,14 @@ from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.menus import Append, Menu
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Draw, OperatorType
+from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.datablocks.operators import OperatorValue
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.menus import Append, Menu
-from rasm.editors.interface.panels import EditorRegion, Panel
 from rasm.materials.designs.baking import active_design, bake_material_design, export_material_atlas, export_material_textures, import_material_atlas, LIBRARY, MaterialDesign, receiving_maps
 from rasm.materials.designs.files import edit_material_design, open_material_design, save_material_design
 from rasm.materials.designs.nodes import ControlSocket, draw_stage, OutputNode, StageNode

@@ -12,25 +12,25 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.overlays import Overlay, RedrawSignal
 from rasm.addons.keymaps import Chord, Keymap
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.items import Content
+from rasm.addons.layout.properties import Property
 from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.menus import Append
 from rasm.addons.operators.file_browser import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.conditions import Condition, Equals, Present
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
-from rasm.editors.drawing.overlays import Overlay, RedrawSignal
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.items import Content
-from rasm.editors.interface.menus import Append
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.properties import Property
 from rasm.image_data.color.management import display_view
 from rasm.image_data.images import load_image
 from rasm.nodes.groups.graphs import Graph

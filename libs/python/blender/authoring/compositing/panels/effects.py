@@ -14,11 +14,17 @@ import msgspec
 import msgspec.inspect
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.items import Content, Layout
+from rasm.addons.layout.properties import properties, Property, value_cell
+from rasm.addons.lists import UIList
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.dialogs import Popup
 from rasm.addons.operators.file_browser import OpenFiles
 from rasm.addons.operators.operator import Call, Draw, Operator, OperatorType
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.panels import EditorRegion, Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks, with_callbacks
@@ -32,12 +38,6 @@ from rasm.compositing.panels.viewers import Viewers
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.paths import rna
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.items import Content, Layout
-from rasm.editors.interface.lists import UIList
-from rasm.editors.interface.panels import EditorRegion, Panel
-from rasm.editors.interface.properties import properties, Property, value_cell
 from rasm.nodes.interfaces.controls import item_key
 from rasm.nodes.interfaces.menus import MenuItem
 from rasm.nodes.interfaces.panels import InterfacePanel

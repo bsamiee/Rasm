@@ -14,9 +14,12 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import Form
 from rasm.addons.lifecycle.callbacks import Handler, Subscription
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.settings.attachments import Attached, Attachment
 from rasm.addons.settings.forms import Update
@@ -31,9 +34,6 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import assigned, edited
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.panels import Panel
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
 from rasm.records.files import nearest_folder, remove_file

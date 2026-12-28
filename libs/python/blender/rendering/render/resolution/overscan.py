@@ -14,7 +14,9 @@ import msgspec
 import numpy
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.text import Label
 from rasm.addons.lifecycle.callbacks import Handler
+from rasm.addons.menus import Append
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
 from rasm.addons.registration.declarations import Declaration, Declarations
@@ -27,8 +29,6 @@ from rasm.datablocks.rna.writes import assigned
 from rasm.datablocks.snapshots.recovery import Recovery
 from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.editors.interface.menus import Append
-from rasm.editors.interface.text import Label
 from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome
 from rasm.records.fields import Identifier

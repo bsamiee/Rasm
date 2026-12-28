@@ -14,10 +14,17 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.items import Content, Layout, separator
+from rasm.addons.layout.properties import Property
 from rasm.addons.operators.file_browser import SaveFile
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult, Report
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.screens.node_editor import NodeEditor
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import PropertyCallbacks
 from rasm.compositing.luts.baking import Baking, extension, Writing
@@ -26,13 +33,6 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.items import Content, Layout, separator
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.properties import Property
-from rasm.editors.screens.node_editor import NodeEditor
 from rasm.materials.surfaces.color import color_matrix
 from rasm.nodes.trees.insertion import insert_group, insert_on_links, select_node
 from rasm.rasters.color.calibration import Calibration, Colors

@@ -15,7 +15,9 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.drawing.overlays import RedrawSignal
 from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.previews import PreviewKey
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.inputs import captured, restored, snapshot, valued
 from rasm.compositing.effects.installation import CompositorEffect
@@ -27,8 +29,6 @@ from rasm.compositing.stacks.layers import LayerStack
 from rasm.compositing.stacks.store import LayerStackService, stacked_by
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.drawing.overlays import RedrawSignal
-from rasm.editors.previews import PreviewKey
 from rasm.image_data.color.management import display_view
 from rasm.nodes.groups.graphs import Graph
 from rasm.rasters.color.viewing import DisplayView

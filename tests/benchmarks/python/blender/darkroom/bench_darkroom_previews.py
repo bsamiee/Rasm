@@ -5,10 +5,10 @@ from functools import partial
 import bpy
 
 from rasm.addons.addon import Addon
+from rasm.addons.previews import PreviewKey
 from rasm.blender_host.plugin import Extension
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.writes import assigned
-from rasm.editors.previews import PreviewKey
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
 

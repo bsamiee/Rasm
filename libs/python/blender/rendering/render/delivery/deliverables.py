@@ -14,10 +14,18 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.data_paths import DataPath
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.items import Content, Layout
+from rasm.addons.layout.properties import properties
 from rasm.addons.lifecycle.resources import Resource
+from rasm.addons.lists import UIList
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
+from rasm.addons.screens.areas import AreaQuery
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
 from rasm.addons.settings.text import TextRecord
@@ -26,14 +34,6 @@ from rasm.datablocks.rna.conditions import JobRunning
 from rasm.datablocks.rna.structs import BpyStruct, context_member, PropertyCollection
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.data_paths import DataPath
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.items import Content, Layout
-from rasm.editors.interface.lists import UIList
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.properties import properties
-from rasm.editors.screens.areas import AreaQuery
 from rasm.image_data.color.management import display_view
 from rasm.rasters.color.viewing import DisplayView
 from rasm.rasters.files.buffers import Coding, Depth

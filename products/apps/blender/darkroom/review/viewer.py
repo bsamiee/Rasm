@@ -13,6 +13,7 @@ from rasm.addons.operators.gestures import Travel
 from rasm.addons.operators.modal import Modal
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.screens.areas import AreaRef, EditorArea
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -21,7 +22,6 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.screens.areas import AreaRef, EditorArea
 from rasm.image_data.color.management import NO_LOOK
 from rasm.records.faults import combined, Fault, Outcome, Reason
 

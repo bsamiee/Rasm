@@ -10,16 +10,16 @@ from expression import NOTHING, Option, Some
 import msgspec
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.items import Content, Layout
 from rasm.addons.operators.calls import OperatorCall
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
+from rasm.addons.panels import Panel
 from rasm.compositing.effects.inputs import input_sockets
 from rasm.datablocks.rna.paths import parsed_path, rna, RnaPath
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.datablocks.snapshots.storage import RecordProperty
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.items import Content, Layout
-from rasm.editors.interface.panels import Panel
 from rasm.nodes.trees.keys import KeyedTree
 from rasm.records.faults import combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier

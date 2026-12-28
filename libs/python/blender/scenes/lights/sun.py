@@ -16,8 +16,12 @@ import numpy
 from numpy.typing import NDArray
 
 from rasm.addons.addon import Addon
+from rasm.addons.layout.buttons import Button
+from rasm.addons.layout.forms import Form
+from rasm.addons.layout.text import Label
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
+from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import reconciling
@@ -35,10 +39,6 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.interface.buttons import Button
-from rasm.editors.interface.forms import Form
-from rasm.editors.interface.panels import Panel
-from rasm.editors.interface.text import Label
 from rasm.lighting_design.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 from rasm.lights.groups import Lobe
 from rasm.lights.solar_studies import sited, SunSetup
