@@ -1,8 +1,4 @@
-if(APPLE)
-    project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "Compute passes on Metal 4 queues, cut to measured commands that leave the display its share of the GPU" LANGUAGES C OBJCXX)
-else()
-    project(rasm-scheduling DESCRIPTION "Budget, GPU share and patience of paced work, for every language that states them" LANGUAGES C)
-endif()
+project(rasm-scheduling VERSION 0.1.0 DESCRIPTION "Budget, GPU share and patience of paced work, and compute passes on Metal 4 queues cut to measured commands" LANGUAGES C)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
