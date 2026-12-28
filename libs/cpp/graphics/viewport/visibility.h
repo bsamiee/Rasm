@@ -115,7 +115,7 @@ static_assert(sizeof(viewport_sun) == 16U && alignof(viewport_sun) == 4U);
 static_assert(sizeof(viewport_exposure) == 216U && alignof(viewport_exposure) == 4U);
 static_assert(__builtin_offsetof(viewport_exposure, reading) == 172U && __builtin_offsetof(viewport_exposure, lift) == 196U);
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [PRESETS]
 
 PRESET viewport_occlusion viewport_occlusion_standard = {
     .occlusion = {.radius = 0.6F, .thickness = 0.15F, .power = 1.2F, .slices = 2U, .steps = 6U}, .filter = {.smoothing = 0.4F, .normal_power = 8.0F, .stride = 2U}

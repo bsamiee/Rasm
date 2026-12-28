@@ -183,7 +183,7 @@ typedef struct material_picture {
         MEANING("Two 32-bit unsigned channels holding the object with its part, the material and the cut of the first surface met, panes too, as viewport_identity_packed lays them out");
 } material_picture;
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [PRESETS]
 
 PRESET material_view material_view_face = {.toward = {0.0F, 0.0F, 1.0F}, .share = 1.0F};
 

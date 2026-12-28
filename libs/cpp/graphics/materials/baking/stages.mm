@@ -102,7 +102,7 @@ auto workload_of(const Catalog& catalog, const Node& node, float texel) -> std::
 
 }
 
-// --- [TILES] ---------------------------------------------------------------------------
+// --- [TILES]
 
 struct Stages::Tile_run {
     Stages& stages;

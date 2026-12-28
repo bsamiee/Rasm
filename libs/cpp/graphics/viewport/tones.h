@@ -85,7 +85,7 @@ typedef struct viewport_toning {
 } viewport_toning;
 #endif
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [VALUES] --------------------------------------------------------------------------
 
 PRESET viewport_tone_table viewport_tone_table_captured = {
     .across = {.tone = viewport_tone_right, .range = {-1.0F, 1.0F}}, .down = {.tone = viewport_tone_up, .range = {1.0F, -1.0F}}, .light = {0.4F, 0.6F, 0.7F}, .material = 1.0F, .shininess = 32.0F

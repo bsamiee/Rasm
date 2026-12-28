@@ -63,7 +63,7 @@ typedef struct SUBJECT(form) viewport_marks {
     uint32_t seed;
 } viewport_marks;
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [PRESETS]
 
 PRESET viewport_marks viewport_marks_drawn = {
     .frame = {.across = {1.0F, 0.0F, 0.0F}, .up = {0.0F, 1.0F, 0.0F}},

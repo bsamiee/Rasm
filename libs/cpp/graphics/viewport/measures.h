@@ -64,7 +64,7 @@ typedef struct viewport_measuring {
 } viewport_measuring;
 #endif
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [PRESETS]
 
 PRESET viewport_measure viewport_measure_standard = {.reading = viewport_reading_angle, .axis = {0.0F, 0.0F, 1.0F}, .north = {0.0F, 1.0F, 0.0F}, .tolerance = 0.005F, .reach = 0.01F, .aspect = 1.0F};
 

@@ -136,7 +136,7 @@ typedef struct simulation_foam_planes {
 
 #endif
 
-// --- [PRESETS] -------------------------------------------------------------------------
+// --- [PRESETS]
 
 PRESET simulation_ocean_sea simulation_ocean_sea_breeze = {
     .wind = {.velocity = {7.0F, 0.0F, 2.5F}, .roughness = 0.0002F},
@@ -166,7 +166,7 @@ static inline simulation_ocean_pulse simulation_ocean_pulse_of(const float wave,
     return pulse;
 }
 
-// --- [ENTRY_POINTS]
+// --- [INTERFACE]
 
 #ifndef __METAL_VERSION__
 

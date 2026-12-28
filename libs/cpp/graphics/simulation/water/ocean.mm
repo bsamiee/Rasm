@@ -98,13 +98,13 @@ using graphics::simulation::Ocean;
 
 namespace graphics::simulation {
 
-// --- [SCENE] ---------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [WAVES]
 
 auto Ocean::scene(const simulation_ocean_sea& sea, double) const -> std::expected<Scene, Failure> {
     return Plan::accepted({.sea = sea, .bands = {}, .side = side_, .time = 0.0}, {}).transform([&] { return Scene{.sea = sea, .bands = simulation_ocean_bands(&sea, side_)}; });
 }
-
-// --- [STEPS] ---------------------------------------------------------------------------
 
 auto Ocean::stepped(Step& step, const Scene& scene, const State&) const -> std::expected<State, Failure> {
     constexpr auto wanted = std::uint64_t{1} << simulation_ocean_role_waves | std::uint64_t{1} << simulation_ocean_role_motion;
@@ -120,7 +120,7 @@ auto Ocean::stepped(Step& step, const Scene& scene, const State&) const -> std::
     });
 }
 
-// --- [FOAM] ----------------------------------------------------------------------------
+// --- [FOAM]
 
 auto Foam::scene(const simulation_foam_scene& stated, double frame) const -> std::expected<Scene, Failure> {
     constexpr auto remembered = (effect_water_foam_gone + 1) / effect_water_foam_half_life;
@@ -145,7 +145,7 @@ auto Foam::stepped(Step& step, const Scene& scene, const State& before) const ->
 
 }
 
-// --- [ENTRY_POINTS] --------------------------------------------------------------------
+// --- [INTERFACE]
 
 auto simulation_ocean_create(simulation_world* world, const simulation_ocean_sea* sea, uint32_t side, simulation_ocean** ocean, void** error) noexcept -> scheduling_status {
     return reported(error, [&] { return created(*world, Ocean{side}, *sea, ocean); });
