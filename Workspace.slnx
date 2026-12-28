@@ -77,7 +77,6 @@
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Materials/Rasm.Materials.Benchmarks.csproj" />
-        <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Materials/Rasm.Materials.Benchmarks.csproj" />
         <Project Path="tests/benchmarks/dotnet/graphics/Rasm.Metal/Rasm.Metal.Benchmarks.csproj" />
     </Folder>
     <Folder Name="/tests/benchmarks/dotnet/observability/">
