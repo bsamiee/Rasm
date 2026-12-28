@@ -48,6 +48,9 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
     private Option<Trace> _traced;
     private Seq<(Picture Paint, Option<ColorEncoding> Page, IMTLTexture Texture)> _paints;
 
+    [Description("Sets of views retained for this picture. Zero keeps the two most recent, so hits can use the whole view between a partial redraw and its blend")]
+    public uint ViewCapacity { get; init; }
+
     // --- [PICTURES]
 
     internal static Fin<Work> Lowered(VectorView view)
@@ -155,10 +158,10 @@ public sealed unsafe class VectorPicture(MetalRenderer renderer) : IDisposable {
             select trace);
     }
 
-    private static Fin<Unit> Prepared(NativeResource picture, vector_view view, vector_picture_role role) {
+    private Fin<Unit> Prepared(NativeResource picture, vector_view view, vector_picture_role role) {
         vector_view* shown = &view;
         return Called(picture, nameof(VectorView), (address, error) => {
-            vector_preparation preparation = new() { picture = address, views = shown, view_count = 1, wanted = 1u << (int)role };
+            vector_preparation preparation = new() { picture = address, views = shown, view_count = 1, capacity = ViewCapacity, wanted = 1u << (int)role };
             return NativeMethods.vector_picture_prepare(&preparation, 1, error);
         });
     }

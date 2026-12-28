@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -92,7 +93,7 @@ struct vector_picture {
     std::shared_ptr<Queue> queue;
     id<MTLBuffer> drawing;
     std::vector<id<MTLTexture>> images;
-    std::optional<Prepared_views> prepared{};
+    std::vector<Prepared_views> prepared{};
     std::vector<std::byte> counts{};
 };
 
@@ -169,7 +170,7 @@ auto planned(const vector_picture& picture, const Prepared_views& views, schedul
 
 MEANING("Plan of a picture into results of one size, stated once for the views prepared last") auto kept_plan(
     vector_picture& picture [[clang::lifetimebound]], const scheduling_request& request, bool blended = false) -> std::expected<std::reference_wrapper<const std::vector<std::byte>>, Failure> {
-    auto& views = *picture.prepared;
+    auto& views = picture.prepared.front();
     const auto alike = [&](const Stated_plan& held) { return held.blended == blended && held.request.wanted == request.wanted; };
     const auto found = std::ranges::find_if(views.plans, alike);
     const auto stated = [&] {
@@ -247,14 +248,14 @@ auto compiled(const Queue& queue, std::span<const vector_preparation> stated) ->
         auto& picture = *given.picture;
         const auto wanted = given.wanted != 0U ? std::uint64_t{given.wanted} : role_bit(block_of(picture.drawing).header().inks == 0U ? vector_picture_role_color : vector_picture_role_inks);
         const auto lowered = [&] {
-            auto resources = picture.prepared->resources;
-            const auto [width, height] = picture.prepared->page();
+            auto resources = picture.prepared.front().resources;
+            const auto [width, height] = picture.prepared.front().page();
             return kept_plan(picture, {.width = width, .height = height, .wanted = wanted}).and_then([&](const std::vector<std::byte>& plan) {
                 const auto operation = operation_of(picture, plan, resources);
                 return queue.prepare(std::span{&operation, 1UZ}).transform([](double) static {});
             });
         };
-        const bool drawn = std::ranges::any_of(picture.prepared->plans, [&](const Stated_plan& held) { return !held.blended && held.request.wanted == wanted; });
+        const bool drawn = std::ranges::any_of(picture.prepared.front().plans, [&](const Stated_plan& held) { return !held.blended && held.request.wanted == wanted; });
         return drawn ? std::expected<void, Failure>{} : lowered();
     });
 }
@@ -268,15 +269,21 @@ auto prepared(std::span<const vector_preparation> stated) -> std::expected<void,
     const auto queue = pictures.front()->queue;
     const bool together = std::ranges::all_of(pictures, [&](const vector_picture* picture) { return picture->queue == queue; });
     const auto traced = [&] {
-        auto preparing = stated
-                         | std::views::filter([](const vector_preparation& given) static { return !given.picture->prepared || !alike(*given.picture->prepared, given); })
-                         | std::views::transform([](const vector_preparation& given) static { return started(*given.picture, given); })
-                         | std::ranges::to<std::vector>();
-        std::ranges::for_each(preparing, [](Preparing& held) static { held.picture.get().prepared.reset(); });
+        std::vector<Preparing> preparing{};
+        std::ranges::for_each(stated, [&](const vector_preparation& given) {
+            auto& kept = given.picture->prepared;
+            const auto found = std::ranges::find_if(kept, [&](const Prepared_views& views) { return alike(views, given); });
+            const bool absent = found == kept.end();
+            const auto capacity = given.capacity > 0U ? given.capacity : 2U;
+            std::ranges::rotate(kept.begin(), found, absent ? found : std::next(found));
+            kept.resize(std::min(kept.size(), std::size_t{capacity} - std::size_t{absent}));
+            preparing.append_range(std::views::repeat(std::cref(given), absent ? 1 : 0) | std::views::transform([](const vector_preparation& entry) static { return started(*entry.picture, entry); }));
+        });
         return iterate(preparing.size(), [&](std::size_t) { return advanced(*queue, preparing); }).transform([&](std::size_t) {
             std::ranges::for_each(preparing, [](Preparing& held) static {
                 held.picture.get().counts = held.views.counts;
-                held.picture.get().prepared = std::move(held.views);
+                auto& kept = held.picture.get().prepared;
+                kept.insert(kept.begin(), std::move(held.views));
             });
         });
     };
@@ -288,8 +295,8 @@ auto prepared(std::span<const vector_preparation> stated) -> std::expected<void,
 }
 
 auto views_of(vector_picture& picture [[clang::lifetimebound]]) -> std::expected<std::reference_wrapper<const Prepared_views>, Failure> {
-    return picture.prepared ? std::expected<std::reference_wrapper<const Prepared_views>, Failure>{std::cref(*picture.prepared)}
-                            : failure(Cause::invalid, "the picture was not prepared since it was made or changed");
+    return !picture.prepared.empty() ? std::expected<std::reference_wrapper<const Prepared_views>, Failure>{std::cref(picture.prepared.front())}
+                                     : failure(Cause::invalid, "the picture was not prepared since it was made or changed");
 }
 
 // --- [RESULTS]
@@ -375,7 +382,7 @@ auto vector_picture_update(vector_picture* picture, const vector_drawing* drawin
         return images_of(*picture->queue, *drawing).and_then([&](std::vector<id<MTLTexture>> images) {
             return copied(*picture->queue, *drawing, picture->drawing, borrowed(changed)).transform([&](id<MTLBuffer> block) {
                 const bool same = std::ranges::equal(block_of(picture->drawing).bytes, block_of(block).bytes);
-                picture->prepared = same ? std::exchange(picture->prepared, std::nullopt) : std::nullopt;
+                picture->prepared.resize(same ? picture->prepared.size() : 0UZ);
                 picture->drawing = same ? picture->drawing : block;
                 picture->images = std::move(images);
             });

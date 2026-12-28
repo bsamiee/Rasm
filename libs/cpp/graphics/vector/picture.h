@@ -24,7 +24,7 @@ typedef struct vector_preparation {
     size_t view_count;
     uint64_t scratch MEANING("Bytes the tiles with the most nodes may take while they composite, in batches where they need more. 0 for 64 megabytes");
     uint32_t wanted MEANING("Results whose pipelines are compiled now, one bit each in the order of vector_results. 0 for color on a page of light or the first four films on a page of inks");
-    uint32_t reserved;
+    uint32_t capacity MEANING("Sets of views to keep, counting the active set. Zero keeps two for alternating between a redraw and a query. The least recently used leaves first");
 } vector_preparation;
 
 typedef struct vector_results {
@@ -53,7 +53,7 @@ vector_picture_create(graphics_session* session, const vector_drawing* drawing, 
 vector_picture_update(vector_picture* picture, const vector_drawing* drawing, vector_change* _Nullable changed, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Traces and sorts pictures of one session for their views, and waits for all of them at once. A picture is named once, with every view it is to be drawn in, and one "
-                         "prepared for the same views takes no time. No image of a paint is read, so an image may be filled later") scheduling_status
+                         "prepared for retained views selects them again. No image of a paint is read, so an image may be filled later") scheduling_status
 vector_picture_prepare(const vector_preparation* _Nullable pictures, size_t count, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] MEANING("Draws the views last prepared, over their backgrounds, into every texture given. All have one size, and shaders can write them. Without commands it waits for the "
