@@ -1,8 +1,11 @@
 public import CoreGraphics
 public import EffectsLayout
 internal import Encoding
+internal import Imaging
+public import ImagingLayout
 public import Interface
 internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 internal import ShadingLayout
 public import SwiftUI
@@ -35,6 +38,29 @@ internal import simd
         }
     }
 
+    @DefaultedCodable @MemberwiseInit(.public) public struct Instrument: Equatable, Sendable {
+        @Init(label: "_") public var look: imaging_diffraction
+        @Init(label: "across") public var field: Angle
+        public var resolution: Int = 256
+
+        public static let refractor = Self(.refractor, across: .degrees(0.2))
+        public static let newtonian = Self(.newtonian, across: .degrees(0.3))
+        public static let hubble = Self(.hubble, across: .degrees(0.04))
+
+        fileprivate func spread(for textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) -> [any MTLTexture] {
+            let side = max(resolution, 16)
+            var star = look
+            (star.scale, star.gamut) = (Float(side), frame.context.destination.stored(in: textures.destination.pixelFormat).linear.displayEncoding.gamut)
+            star.iris.circumradius = imaging_iris_circumradius(star.iris.blades, star.iris.roundness)
+            return try textures.session.prepared(of: Self.self, for: (star.held.version, side), into: &graph) { allocator throws(RenderingError) in
+                [
+                    try allocator.texture(width: side, height: side, pixelFormat: .rgba16Float, label: "Starfield.Instrument"),
+                    try allocator.texture(width: side / 2 + 1, height: 1, pixelFormat: .r32Float, label: "Starfield.Reach")
+                ]
+            } filling: { [star] held, _ throws(RenderingError) in [.plan(star.held.plan(into: held[0], reaching: held[1]))] }
+        }
+    }
+
     private static let stream = "starfield"
 
     public var stars: Scatter = Scatter(spacing: 1.0 / 130, size: 0.0009, brightness: -5.8, levels: 8, growth: 0.12, rise: 4.0 / 3)
@@ -57,6 +83,7 @@ internal import simd
     public var rotation: Angle = .zero
     public var rayWidth: Double = 1
     public var rayLength: Double = 0.006
+    public var instrument: Instrument? = nil
     public var floor: Double = 1e-4
     public var crowding: Double = 4
     public var view: Angle = .degrees(40)
@@ -109,6 +136,7 @@ internal import simd
         (field.spread.halo, field.spread.halo_radius, field.spread.halo_falloff) = (Float(halo), Float(haloRadius), Float(haloFalloff))
         (field.spread.spikes, field.spread.spike_length) = (Float(min(spikes, 1 - halo)), Float(rayLength))
         (field.spread.spike_width, field.spread.spike_count) = (Float(rayWidth), Float(points))
+        field.spread.instrument_radius = instrument.map { instrument in Float(instrument.field.radians / (2 * max(view.radians, .ulpOfOne))) } ?? 0
         (field.spread.spike_angle, field.spread.floor) = (Float(rotation.radians.remainder(dividingBy: 2 * .pi)), Float(floor))
         (field.streak, field.flight, field.shutter, field.crowding) = (drifted(exposure), Float(flight * exposure), Float(shutter), Float(crowding))
         (field.zenith, field.extinction, field.reddening) = (.init(x: 0, y: Float(view.radians), z: Float(zenith.radians)), .init(airOpacity), .init(extinction))
@@ -147,13 +175,23 @@ internal import simd
         return Array(parts.joined())
     }
 
-    public func draw(in frame: EffectFrame) -> EffectDraw {
+    public func draw(in frame: EffectFrame) -> EffectDraw { draw(in: frame, through: []) }
+
+    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let spread = try instrument.map { instrument throws(RenderingError) in try instrument.spread(for: textures, in: frame, into: &graph) } ?? []
+        try encode([draw(in: frame, through: spread)], textures, in: frame, into: &graph)
+    }
+
+    private func draw(in frame: EffectFrame, through spread: [any MTLTexture]) -> EffectDraw {
         let colors = colors(in: frame.context)
-        let field = record(in: frame, colors: colors.count)
+        let field = Pass.attach(record(in: frame, colors: colors.count), [(\.spread.instrument, spread.first), (\.spread.reach, spread.last)])
         var asked = field
         asked.crowding = stars.density.follows == nil ? field.crowding : 0
+        asked.spread.instrument.handle = instrument == nil ? 0 : 1
+        let refusal = frame.refusal(of: asked, by: unsafe effect_star_field_fits)
         return EffectDraw(
-            field, members: members(of: field, in: frame), colors: colors, reach: .zero, dithers: true, refusal: frame.refusal(of: asked, by: unsafe effect_star_field_fits))
+            field, members: members(of: field, in: frame), colors: colors, reach: .zero, reads: spread, dithers: true,
+            refusal: refusal ?? (instrument != nil && spread.isEmpty ? .textureInputs : nil), refusals: instrument?.look.refusals ?? [])
     }
 
     private func placement(in size: CGSize) -> Scatter {
@@ -191,5 +229,8 @@ extension SurfaceEffect where Self == Starfield {
     }
     public static var starFlight: Self { Self(flight: 0.7, shutter: 0.08) }
     public static var nakedEye: Self { Self(stars: .magnitudes(-1.5...6.5), expectedCount: 1350, halo: 0.1, haloRadius: 0.0016, view: .degrees(60)) }
+    public static var deepField: Self {
+        Self(stars: .magnitudes(-2...8, slope: 0.34), expectedCount: 7_000, instrument: .hubble, view: .degrees(0.1))
+    }
     public static var globularCluster: Self { Self(stars: .magnitudes(0...7, slope: 0.36), expectedCount: 700, clusters: .at(.center, radius: 0.8, members: 60_000), halo: 0.08, view: .degrees(0.3)) }
 }
