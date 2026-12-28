@@ -5,14 +5,16 @@
 
 #include <algorithm>
 #include <array>
+#include <expected>
 #include <optional>
 #include <ranges>
 #include <span>
 #include <vector>
 
+#include "rhino/arguments.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/geometry.hpp"
-#include "rhino/widgets/drawing/effects.hpp"
-#include "rhino/widgets/drawing/passes.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/shaders.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
@@ -21,6 +23,7 @@
 #include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/motion/scalars.hpp"
 #include "rhino/widgets/styles/styles.hpp"
+#include "surface_vertices.hpp"
 
 namespace rhino::widgets {
 
@@ -49,58 +52,47 @@ auto clipped_field(std::span<const ON_2dPoint> outline, const ON_Xform& model, c
 
 }
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, const Resolved_style& style, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
+auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, const Resolved_style& style, viewport::Depth_test::Shown shown, const View& view, CRhinoDisplayPipeline& pipeline)
+    -> std::expected<void, values::Rhino_error> {
     const ON_Plane plane = *values::plane_of(field.plane);
     const ON_Xform model = pipeline.ModelTransform();
     const std::array outline{ON_2dPoint{field.left, field.bottom}, ON_2dPoint{field.right, field.bottom}, ON_2dPoint{field.right, field.top}, ON_2dPoint{field.left, field.top}};
     const auto clipping = clip_planes(pipeline);
-    const auto cut = clipping.Count() > 0 ? std::optional{clipped_field(outline, model, plane, std::span{clipping})} : std::nullopt;
-    const auto footprint = cut ? std::span<const ON_2dPoint>{*cut} : std::span<const ON_2dPoint>{outline};
-    const auto draw = [&] {
-        const auto scalars = slice(reader.rows().scalars, field.scalars)
-                             | std::views::transform([&](const rhino_scalar& scalar) { return static_cast<float>(evaluate(reader, scalar)); })
-                             | std::ranges::to<std::vector>();
-        const auto hand = reader.pointer().and_then([&](const ON_2dPoint& at) {
-            ON_Line ray;
-            ON_Plane surface = plane;
-            double parameter{};
-            const bool hit = view.viewport && surface.Transform(model) && view.viewport->GetFrustumLine(at.x, at.y, ray) && ON_Intersect(ray, surface, &parameter);
-            return hit ? std::optional{ray.PointAt(parameter)} : std::nullopt;
-        });
-        const simd_float4 pointer =
-            hand.transform([](const ON_3dPoint& point) static { return simd_float4{static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z), 1.0F}; })
-                .value_or(simd_float4{});
-        const simd_float4 tint = rgba(with_opacity(style.fill, style.opacity));
-        const auto encode = [&](id<MTLRenderCommandEncoder> encoder, const ON_Xform& projection) {
+    const auto footprint = clipped_field(outline, model, plane, std::span{clipping});
+    const auto shade = [&](Shaders& shaders, const viewport::Pass& pass) {
+        const auto encode = [&](const ON_Xform& projection) {
+            const auto scalars = slice(reader.rows().scalars, field.scalars)
+                                 | std::views::transform([&](const rhino_scalar& scalar) { return static_cast<float>(evaluate(reader, scalar)); })
+                                 | std::ranges::to<std::vector>();
+            const auto hand = reader.pointer().and_then([&](const ON_2dPoint& at) {
+                ON_Line ray;
+                ON_Plane surface = plane;
+                double parameter{};
+                const bool hit = view.viewport && surface.Transform(model) && view.viewport->GetFrustumLine(at.x, at.y, ray) && ON_Intersect(ray, surface, &parameter);
+                return hit ? std::optional{ray.PointAt(parameter)} : std::nullopt;
+            });
+            const simd_float4 pointer =
+                hand.transform([](const ON_3dPoint& point) static { return simd_float4{static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z), 1.0F}; })
+                    .value_or(simd_float4{});
+            const simd_float4 tint = rgba(with_opacity(style.fill, style.opacity));
             const auto corner = [&](const ON_2dPoint& at) {
                 const ON_3dPoint world = model * plane.PointAt(at.x, at.y);
-                return Surface_vertex{.clip = clipped(projection * ON_4dPoint{world}), .world = packed(world), .plane = {static_cast<float>(at.x), static_cast<float>(at.y)}};
+                return rhino_widget_surface_vertex{.clip = clipped(projection * ON_4dPoint{world}), .world = packed(world), .plane = {static_cast<float>(at.x), static_cast<float>(at.y)}};
             };
-            const auto quad = [&] {
-                draw_surface(encoder, {corner(outline[0]), corner(outline[1]), corner(outline[3]), corner(outline[2])});
-                return true;
-            };
-            const auto triangles = [&] {
-                const Surface_vertex first = corner(footprint.front());
-                const auto fan = [&](const ON_2dPoint& from, const ON_2dPoint& to) { return std::array{first, corner(from), corner(to)}; };
-                const auto vertices = footprint | std::views::drop(1U) | std::views::pairwise_transform(fan) | std::views::join | std::ranges::to<std::vector>();
-                return draw_surface(encoder, std::span<const Surface_vertex>{vertices});
-            };
-            [encoder setFragmentBytes:&pointer length:sizeof(pointer) atIndex:0U];
-            [encoder setFragmentBytes:&tint length:sizeof(tint) atIndex:2U];
-            return cut ? triangles() : quad();
+            const auto fan = [first = corner(footprint.front()), &corner](const ON_2dPoint& from, const ON_2dPoint& to) { return std::array{first, corner(from), corner(to)}; };
+            const auto vertices = footprint | std::views::drop(1U) | std::views::pairwise_transform(fan) | std::views::join | std::ranges::to<std::vector>();
+            return shaders.pipelines()
+                .bind(pass, shaders.surface((__bridge id<MTLFunction>)field.program), {.shown = shown})
+                .and_then([&] { return scalars.empty() ? values::all() : viewport::bind_bytes(pass.encoder, std::as_bytes(std::span{scalars}), MTLRenderStageFragment, 1U); })
+                .and_then([&] {
+                    [pass.encoder setFragmentBytes:&pointer length:sizeof(pointer) atIndex:0U];
+                    [pass.encoder setFragmentBytes:&tint length:sizeof(tint) atIndex:2U];
+                    return draw_surface(pass.encoder, MTLPrimitiveTypeTriangle, vertices);
+                });
         };
-        return draw_in_pass(state, pipeline, [&](const Render_pass& pass) {
-            return pass.projection()
-                .and_then([&](const ON_Xform& projection) {
-                    return pass.bound((__bridge id<MTLFunction>)field.program, occlusion)
-                        .and_then([&](id<MTLRenderCommandEncoder> encoder) { return bind_rows(encoder, std::as_bytes(std::span{scalars}), 1U); })
-                        .transform([&](id<MTLRenderCommandEncoder> encoder) { return encode(encoder, projection); });
-                })
-                .value_or(false);
-        });
+        return values::present(pass.projection(), values::Rhino_error::invalid).and_then(encode);
     };
-    return footprint.size() < 3U || draw();
+    return footprint.size() < 3U ? values::all() : draw_shaded(state, pipeline, shade);
 }
 
 }

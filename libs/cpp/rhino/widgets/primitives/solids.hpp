@@ -1,13 +1,12 @@
-#pragma once
-
 #include <cstdint>
 #include <memory>
 #include <optional>
 #include <vector>
 
 #include "rhino/identities.h"
-#include "rhino/widgets/drawing/passes.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/lists.h"
+#include "rhino/widgets/styles/styles.hpp"
 
 namespace rhino::widgets {
 
@@ -54,7 +53,7 @@ auto draw_geometry(Scene& state,
     const rhino_geometry_primitive& row,
     std::uint32_t primitive,
     const Resolved_style& style,
-    Occlusion occlusion,
+    viewport::Depth_test::Shown shown,
     const View& view,
     CRhinoDisplayPipeline& pipeline,
     std::optional<const List&> live) -> void;

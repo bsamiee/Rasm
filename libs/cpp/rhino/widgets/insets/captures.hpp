@@ -1,10 +1,8 @@
-#pragma once
-
 #import <Metal/Metal.h>
 
 #include <optional>
 
-#include "rhino/widgets/drawing/effects.hpp"
+#include "inset_uniforms.hpp"
 #include "rhino/widgets/lists.h"
 
 namespace rhino::widgets {
@@ -21,7 +19,7 @@ struct Inset_image {
     id<MTLTexture> overlay{};
     id<MTLBuffer> outline{};
     std::optional<double> scale{};
-    Inset_annotations annotations{inset_annotations_none};
+    rhino_widget_inset_annotations annotations{rhino_widget_inset_annotations_none};
     bool bottom_up{};
 };
 

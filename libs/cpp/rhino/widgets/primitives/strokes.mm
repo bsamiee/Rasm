@@ -9,6 +9,7 @@
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -23,13 +24,14 @@
 #include "data/outcomes/borrowed.hpp"
 #include "fills.hpp"
 #include "layers.hpp"
+#include "rhino/arguments.hpp"
 #include "rhino/enumerations.hpp"
+#include "rhino/errors.hpp"
 #include "rhino/pixels.h"
 #include "rhino/pixels.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
-#include "rhino/widgets/drawing/effects.hpp"
-#include "rhino/widgets/drawing/passes.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/shaders.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
@@ -37,6 +39,7 @@
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
 #include "rhino/widgets/styles/styles.hpp"
+#include "stroke_uniforms.hpp"
 
 using data::outcomes::borrowed;
 
@@ -48,12 +51,12 @@ namespace {
 
 constexpr std::size_t window_margin = 3UZ;
 
-constexpr std::size_t window_segments = inline_buffer_limit / sizeof(Stroke_point) - window_margin;
+constexpr std::size_t window_segments = viewport::inline_bytes / sizeof(rhino_widget_stroke_point) - window_margin;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 struct Stroke_path {
-    std::vector<Piece> pieces;
+    std::vector<Stroke_buffers::Piece> pieces;
     double distance{};
     double phase{};
 };
@@ -294,8 +297,9 @@ auto draw_gradient(CRhinoDisplayPipeline& pipeline, Stroke& stroke, const Shaft_
 
 }
 
-auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const Ink& ink, const Resolved_style& style, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
-    const bool comparative = occlusion == Occlusion::hidden && magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_xray);
+auto draw_outline(
+    Scene& state, Stroke& stroke, const Shaft_span& shaft, const Ink& ink, const Resolved_style& style, viewport::Depth_test::Shown shown, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+    const bool comparative = shown == viewport::Depth_test::Shown::behind && magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_xray);
     const bool additive = magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_add);
     const bool styled = !style.dash.lengths.empty() || !style.dash.previous.empty() || magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_taper);
     const auto host = [&](const ON_Interval& span) {
@@ -311,7 +315,7 @@ auto draw_outline(Scene& state, Stroke& stroke, const Shaft_span& shaft, const I
             .gradient = ink.gradient,
             .halo = haloed ? std::optional{ink.color} : ink.halo.and_then(&Layer::stroke)
         };
-        const bool rendered = !trace.lines.empty() && draw_stroke(state, trace, style, occlusion, view, pipeline);
+        const bool rendered = !trace.lines.empty() && draw_stroke(state, trace, style, shown, view, pipeline).has_value();
         const auto graded = [&] { return !trace.lines.empty() && trace.gradient && !styled && draw_gradient(pipeline, stroke, shaft, ink, trace, style); };
         return rendered || comparative || graded() ? std::nullopt : std::optional{shaft.span};
     };
@@ -332,13 +336,13 @@ auto append_piece(Stroke_path path, const ON_Line& line, const ON_Xform& project
         const ON_4dPoint first = at(frustum.Min());
         const ON_4dPoint last = at(frustum.Max());
         const double span = first.w > 0.0 && last.w > 0.0 ? screen(first).DistanceTo(screen(last)) : 0.0;
-        const auto piece = [&](const ON_Interval& interval) -> std::optional<Piece> {
+        const auto piece = [&](const ON_Interval& interval) -> std::optional<Stroke_buffers::Piece> {
             const auto node = [&](double parameter) {
                 const ON_4dPoint clip = at(parameter);
                 const double phase = path.phase + screen(first).DistanceTo(screen(clip));
-                return Piece::Node{.clip = clipped(clip), .at = point(parameter), .reach = path.distance + parameter * length, .along = static_cast<float>(phase)};
+                return Stroke_buffers::Piece::Node{.clip = clipped(clip), .at = point(parameter), .reach = path.distance + parameter * length, .along = static_cast<float>(phase)};
             };
-            const Piece cut{.head = node(interval.Min()), .tail = node(interval.Max())};
+            const Stroke_buffers::Piece cut{.head = node(interval.Min()), .tail = node(interval.Max())};
             return cut.head.along < cut.tail.along ? std::optional{cut} : std::nullopt;
         };
         const auto stage = [&] {
@@ -353,7 +357,7 @@ auto append_piece(Stroke_path path, const ON_Line& line, const ON_Xform& project
     return path;
 }
 
-auto coord_of(const Trace& trace, const Piece::Node& node, double distance) -> packed_float3 {
+auto coord_of(const Trace& trace, const Stroke_buffers::Piece::Node& node, double distance) -> packed_float3 {
     const auto coord = trace.gradient.transform([&](const Gradient& gradient) {
         return gradient.type == ON_GradientType::Radial && gradient.stops.Count() > 1 ? ON_3dPoint{(node.at - gradient.from) / gradient.from.DistanceTo(gradient.to)}
                                                                                       : ON_3dPoint{trace.fraction.ParameterAt(distance > 0.0 ? node.reach / distance : 0.0), 0.0, 0.0};
@@ -361,7 +365,7 @@ auto coord_of(const Trace& trace, const Piece::Node& node, double distance) -> p
     return packed(coord.value_or(ON_3dPoint::Origin));
 }
 
-auto uniforms_of(const Trace& trace, const Resolved_style& resolved, const ON_2dVector& half, float total, std::span<const Dash_gap> gaps) -> Stroke_uniforms {
+auto uniforms_of(const Trace& trace, const Resolved_style& resolved, const ON_2dVector& half, float total, std::span<const rhino_widget_dash_gap> gaps) -> rhino_widget_stroke_uniforms {
     const rhino_style& style = resolved.row;
     const bool tapered = magic_enum::enum_flags_test(style.flags, rhino_style_flags_taper);
     const float width = pixel_length(resolved, resolved.width);
@@ -381,20 +385,21 @@ auto uniforms_of(const Trace& trace, const Resolved_style& resolved, const ON_2d
         .repeat = trace.gradient ? static_cast<float>(trace.gradient->repeat) : 1.0F,
         .stop_count = trace.gradient ? trace.gradient->stops.UnsignedCount() : 0U,
         .count = 0U,
-        .ends = stroke_ends_joined,
-        .cap = cycle > 0.0F ? stroke_cap_flat : stroke_cap_round,
-        .mode = trace.gradient && trace.gradient->type == ON_GradientType::Radial ? gradient_mode_radial : gradient_mode_linear
+        .ends = rhino_widget_stroke_ends_joined,
+        .cap = cycle > 0.0F ? rhino_widget_stroke_cap_flat : rhino_widget_stroke_cap_round,
+        .gradient = trace.gradient && trace.gradient->type == ON_GradientType::Radial ? rhino_widget_gradient_kind_radial : rhino_widget_gradient_kind_linear
     };
 }
 
-auto draw_windows(id<MTLRenderCommandEncoder> encoder, std::span<const Stroke_point> points, bool closed, Stroke_uniforms uniforms) -> void {
+auto draw_windows(id<MTLRenderCommandEncoder> encoder, std::span<const rhino_widget_stroke_point> points, bool closed, rhino_widget_stroke_uniforms uniforms) -> void {
     const auto segments = points.size() - window_margin;
     std::ranges::for_each(std::views::indices(1U + (segments - 1U) / window_segments), [&](std::size_t index) {
         const auto first = index * window_segments;
         const auto count = std::min(window_segments, segments - first);
         const auto window = points.subspan(first, count + window_margin);
         uniforms.count = static_cast<std::uint32_t>(window.size());
-        uniforms.ends = static_cast<Stroke_ends>((!closed && first == 0U ? stroke_ends_start : stroke_ends_joined) | (!closed && first + count == segments ? stroke_ends_finish : stroke_ends_joined));
+        uniforms.ends = static_cast<rhino_widget_stroke_ends>((!closed && first == 0U ? rhino_widget_stroke_ends_start : rhino_widget_stroke_ends_joined)
+                                                              | (!closed && first + count == segments ? rhino_widget_stroke_ends_finish : rhino_widget_stroke_ends_joined));
         [encoder setVertexBytes:window.data() length:window.size_bytes() atIndex:0U];
         [encoder setVertexBytes:&uniforms length:sizeof(uniforms) atIndex:1U];
         [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
@@ -404,9 +409,10 @@ auto draw_windows(id<MTLRenderCommandEncoder> encoder, std::span<const Stroke_po
 
 }
 
-auto draw_stroke(Scene& state, const Trace& trace, const Resolved_style& style, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
-    const auto stroke = [&](const Render_pass& pass, const ON_Xform& clip, const ON_2dVector& half) {
-        auto& [pieces, points, stops, dashes] = pass.stroke();
+auto draw_stroke(Scene& state, const Trace& trace, const Resolved_style& style, viewport::Depth_test::Shown shown, const View& view, CRhinoDisplayPipeline& pipeline)
+    -> std::expected<void, values::Rhino_error> {
+    const auto stroke = [&](Shaders& shaders, const viewport::Pass& pass, const ON_Xform& clip, const ON_2dVector& half) {
+        auto& [pieces, points, stops, dashes] = shaders.strokes();
         ON_Xform bias;
         const bool biased = view.viewport && view.viewport->GetClipCoordDepthBiasXform(CRhinoDisplayPipeline::RelativeDepthBias(), bias);
         const ON_Xform model = pipeline.ModelTransform();
@@ -417,54 +423,66 @@ auto draw_stroke(Scene& state, const Trace& trace, const Resolved_style& style, 
         auto sampled = std::ranges::fold_left(
             trace.lines, Stroke_path{.pieces = std::move(pieces)}, [&](Stroke_path held, const ON_Line& line) { return append_piece(std::move(held), line, projection, half, std::span{clipping}); });
         pieces = std::move(sampled.pieces);
-        const auto draw_runs = [&](id<MTLRenderCommandEncoder> encoder) {
-            const Stroke_uniforms uniforms = uniforms_of(trace, style, half, static_cast<float>(sampled.phase), dashes);
-            const auto point_of = [&](const Piece::Node& node) {
-                const auto position = biased ? clipped(bias * (projection * ON_4dPoint{node.at})) : node.clip;
-                return Stroke_point{.clip = position, .coord = coord_of(trace, node, sampled.distance), .along = node.along};
-            };
-            std::ranges::for_each(pieces | std::views::chunk_by([](const Piece& left, const Piece& right) static { return left.tail.at == right.head.at; }), [&](const auto& run) {
-                const Piece& first = run.front();
-                const Piece& last = run.back();
-                const bool closed = std::ranges::size(run) > 1U && last.tail.at == first.head.at;
-                points.assign_range(std::views::concat(std::array{point_of(closed ? last.head : first.head), point_of(first.head)},
-                    run | std::views::transform([&](const Piece& piece) { return point_of(piece.tail); }),
-                    std::views::single(point_of(closed ? first.tail : last.tail))));
-                draw_windows(encoder, points, closed, uniforms);
-            });
-            return true;
-        };
-        const auto stage_stops = [&](id<MTLRenderCommandEncoder> encoder) {
-            stops.assign_range(trace.gradient
-                               | std::views::transform([](const Gradient& gradient) static { return std::span{gradient.stops}; })
-                               | std::views::join
-                               | std::views::transform([&style](const ON_ColorStop& stop) {
-                                     return Gradient_stop{.color = rgba(with_opacity(stop.m_color, style.opacity)), .position = static_cast<float>(stop.m_position)};
-                                 }));
-            stops.resize(std::max(stops.size(), 1UZ));
-            const Dash_gap solid{};
-            const std::span<const Dash_gap> pattern = dashes.empty() ? std::span{&solid, 1U} : std::span<const Dash_gap>{dashes};
-            return bind_rows(encoder, std::as_bytes(pattern), 2U).and_then([&](id<MTLRenderCommandEncoder> held) { return bind_rows(held, std::as_bytes(std::span{stops}), 1U); });
-        };
         const auto pattern = style.dash.pixels(style.dpi);
         const auto count = pattern.size();
         dashes.clear();
         dashes.reserve(count / 2U);
-        dashes = std::ranges::fold_left(std::views::indices(count / 2U), std::move(dashes), [&](std::vector<Dash_gap> gaps, std::size_t cell) {
+        dashes = std::ranges::fold_left(std::views::indices(count / 2U), std::move(dashes), [&](std::vector<rhino_widget_dash_gap> gaps, std::size_t cell) {
             const std::size_t dash = 2U * cell;
             const float length = pattern[dash];
             const float start = (gaps.empty() ? 0.0F : gaps.back().ends.y) + length;
-            gaps.push_back(Dash_gap{.ends = {start, start + pattern[dash + 1U]}, .dots = {float(length <= 0.0F), float(pattern[(dash + 2U) % count] <= 0.0F)}});
+            gaps.push_back(rhino_widget_dash_gap{.ends = {start, start + pattern[dash + 1U]}, .dots = {float(length <= 0.0F), float(pattern[(dash + 2U) % count] <= 0.0F)}});
             return gaps;
         });
+        stops.assign_range(trace.gradient
+                           | std::views::transform([](const Gradient& gradient) static { return std::span{gradient.stops}; })
+                           | std::views::join
+                           | std::views::transform([&style](const ON_ColorStop& stop) {
+                                 return rhino_widget_gradient_stop{.color = rgba(with_opacity(stop.m_color, style.opacity)), .position = static_cast<float>(stop.m_position)};
+                             }));
+        const auto bind_patterns = [&] {
+            const rhino_widget_dash_gap solid{};
+            const rhino_widget_gradient_stop plain{};
+            const auto gaps = dashes.empty() ? std::span{&solid, 1UZ} : std::span<const rhino_widget_dash_gap>{dashes};
+            const auto colors = stops.empty() ? std::span{&plain, 1UZ} : std::span<const rhino_widget_gradient_stop>{stops};
+            return viewport::bind_bytes(pass.encoder, std::as_bytes(gaps), MTLRenderStageFragment, 2U).and_then([&] {
+                return viewport::bind_bytes(pass.encoder, std::as_bytes(colors), MTLRenderStageFragment, 1U);
+            });
+        };
+        const auto draw_runs = [&] {
+            const rhino_widget_stroke_uniforms uniforms = uniforms_of(trace, style, half, static_cast<float>(sampled.phase), dashes);
+            const auto point_of = [&](const Stroke_buffers::Piece::Node& node) {
+                const auto position = biased ? clipped(bias * (projection * ON_4dPoint{node.at})) : node.clip;
+                return rhino_widget_stroke_point{.clip = position, .coord = coord_of(trace, node, sampled.distance), .along = node.along};
+            };
+            const auto joined = [](const Stroke_buffers::Piece& left, const Stroke_buffers::Piece& right) static { return left.tail.at == right.head.at; };
+            std::ranges::for_each(pieces | std::views::chunk_by(joined), [&](const auto& run) {
+                const Stroke_buffers::Piece& first = run.front();
+                const Stroke_buffers::Piece& last = run.back();
+                const bool closed = std::ranges::size(run) > 1U && last.tail.at == first.head.at;
+                points.assign_range(std::views::concat(std::array{point_of(closed ? last.head : first.head), point_of(first.head)},
+                    run | std::views::transform([&](const Stroke_buffers::Piece& piece) { return point_of(piece.tail); }),
+                    std::views::single(point_of(closed ? first.tail : last.tail))));
+                draw_windows(pass.encoder, points, closed, uniforms);
+            });
+        };
         const MTLBlendFactor destination = magic_enum::enum_flags_test(style.row.get().flags, rhino_style_flags_add) ? MTLBlendFactorOne : MTLBlendFactorOneMinusSourceAlpha;
-        return pieces.empty() || (dashes.size() <= stroke_most_gaps && pass.bound(Fragment::stroke_fragment, occlusion, destination).and_then(stage_stops).transform(draw_runs).value_or(false));
+        const auto submit = [&] {
+            return values::require(dashes.size() <= rhino_widget_stroke_most_gaps, values::Rhino_error::out_of_range)
+                .and_then([&] { return shaders.pipelines().bind(pass, shaders.stroke(destination), {.shown = shown}); })
+                .and_then(bind_patterns)
+                .transform(draw_runs);
+        };
+        return pieces.empty() ? values::all() : submit();
     };
-    return trace.lines.empty() || draw_in_pass(state, pipeline, [&](const Render_pass& pass) {
+    const auto shade = [&](Shaders& shaders, const viewport::Pass& pass) {
         const rhino_region& port = pass.metadata.get().viewport_port;
         const ON_2dVector half{0.5 * port.width, 0.5 * port.height};
-        return half.x > 0.0 && half.y > 0.0 && pass.projection().transform([&](const ON_Xform& clip) { return stroke(pass, clip, half); }).value_or(false);
-    });
+        return values::present(half.x > 0.0 && half.y > 0.0 ? pass.projection() : std::nullopt, values::Rhino_error::invalid).and_then([&](const ON_Xform& clip) {
+            return stroke(shaders, pass, clip, half);
+        });
+    };
+    return trace.lines.empty() ? values::all() : draw_shaded(state, pipeline, shade);
 }
 
 }

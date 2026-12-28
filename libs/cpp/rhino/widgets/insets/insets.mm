@@ -8,20 +8,25 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <utility>
 
 #include "captures.hpp"
+#include "inset_uniforms.hpp"
 #include "lenses.hpp"
 #include "rhino/enumerations.hpp"
-#include "rhino/widgets/drawing/effects.hpp"
+#include "rhino/errors.hpp"
+#include "rhino/viewport/passes.hpp"
 #include "rhino/widgets/drawing/shaders.hpp"
 #include "rhino/widgets/drawing/views.hpp"
 #include "rhino/widgets/lists.h"
 #include "rhino/widgets/lists/readers.hpp"
 #include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/lists/scenes.hpp"
+#include "rhino/widgets/primitives/surface_vertices.hpp"
 #include "rhino/widgets/styles/styles.hpp"
 #include "rhino/widgets/text/candidates.hpp"
 #include "rhino/widgets/text/formats.hpp"
@@ -76,16 +81,24 @@ auto leader_of(const Lens& lens, const Candidate& candidate, const Resolved_styl
     return style.width * style.dpi > 0.0 ? candidate.origin.and_then(from_origin) : std::nullopt;
 }
 
-auto draw_leader(const ON_Line& leader, const Resolved_style& style, const ON_Color& rim, CRhinoDisplayPipeline& pipeline) -> void {
-    const double width = style.width * style.dpi;
+auto draw_lines(std::span<const ON_Line> lines, const Resolved_style& style, const ON_Color& ink, double width, CRhinoDisplayPipeline& pipeline) -> void {
     const double spread = style.halo_width * style.dpi;
-    const ON_2fPoint from{leader.from};
-    const ON_2fPoint to{leader.to};
-    const auto lead = [&](const ON_Color& color, double thickness) {
-        pipeline.Draw2dLine(from.x, from.y, to.x, to.y, with_opacity(color, style.opacity), static_cast<float>(thickness), RhinoDashStyle::Solid, false);
+    const auto draw = [&](const ON_Color& color, double thickness) {
+        std::ranges::for_each(lines, [&](const ON_Line& line) {
+            const ON_2fPoint from{line.from};
+            const ON_2fPoint to{line.to};
+            pipeline.Draw2dLine(from.x, from.y, to.x, to.y, with_opacity(color, style.opacity), static_cast<float>(thickness), RhinoDashStyle::Solid, false);
+        });
     };
-    std::ranges::for_each(painted(style.halo, spread > 0.0 ? 1.0 : 0.0), [&](const ON_Color& halo) { lead(halo, width + 2.0 * spread); });
-    lead(rim, width);
+    std::ranges::for_each(painted(style.halo, spread > 0.0 ? 1.0 : 0.0), [&](const ON_Color& halo) { draw(halo, width + 2.0 * spread); });
+    draw(ink, width);
+}
+
+auto scale_bar(const Lens& lens, const Calibration& ruler, double dpi) -> std::array<ON_Line, 3> {
+    const ON_2dPoint center = lens.at + ON_2dVector{0.0, ruler.baseline};
+    const auto mark = [&center](const ON_2dVector& from, const ON_2dVector& to) { return ON_Line{ON_3dPoint{center + from}, ON_3dPoint{center + to}}; };
+    const auto tick = [&](double across) { return mark(ON_2dVector{across, -3.0 * dpi}, ON_2dVector{across, 3.0 * dpi}); };
+    return {mark(ON_2dVector{dpi - ruler.half, 0.0}, ON_2dVector{ruler.half - dpi, 0.0}), tick(-ruler.half), tick(ruler.half)};
 }
 
 auto caption_of(const Lens& lens, const Reader& reader, const Calibration& ruler, const Resolved_style& resolved, const View& view) -> std::optional<Scale_caption> {
@@ -119,18 +132,18 @@ auto draw_caption(const Scale_caption& caption, const Resolved_style& style, con
 
 }
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Resolved_style& style, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
+auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Resolved_style& style, const View& view, CRhinoDisplayPipeline& pipeline)
+    -> std::expected<void, values::Rhino_error> {
     const Lens lens = lens_of(reader.rows(), inset, candidate);
     const auto captured = style.opacity > 0.0 ? capture_of(reader, inset, candidate, lens, pipeline) : std::nullopt;
     return captured
         .transform([&](const Inset_image& image) {
             const bool modeled = image.scale.has_value();
             const double zoom = modeled ? 1.0 : candidate.zoom;
-            const auto ruler = image.annotations == inset_annotations_none ? image.scale.and_then([&](double scale) { return calibration_of(lens, style, scale); }) : std::nullopt;
+            const auto ruler = image.annotations == rhino_widget_inset_annotations_none ? image.scale.and_then([&](double scale) { return calibration_of(lens, style, scale); }) : std::nullopt;
             const ON_Color ink = visible(style.ink) ? style.ink : style.stroke;
             const ON_Color rim = visible(style.stroke) ? style.stroke : ink;
-            const Inset_uniforms uniforms{
-                .ink = rgba(ink),
+            const rhino_widget_inset_uniforms uniforms{
                 .rim = rgba(rim),
                 .halo = rgba(style.halo),
                 .wash = rgba(style.fill),
@@ -143,9 +156,6 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
                 .spread = pixel_length(style, style.halo_width),
                 .opacity = static_cast<float>(style.opacity),
                 .nearest = inset.filter == rhino_inset_filter_nearest || (inset.filter == rhino_inset_filter_automatic && zoom > 1.0) ? 1U : 0U,
-                .ruler = static_cast<float>(ruler.transform(&Calibration::half).value_or(0.0)),
-                .baseline = static_cast<float>(ruler.transform(&Calibration::baseline).value_or(0.0)),
-                .weight = static_cast<float>(style.dpi),
                 .clip_count = static_cast<std::uint32_t>(image.outline.length / (3U * sizeof(std::uint32_t))),
                 .associated_alpha = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_associated_alpha) ? 1U : 0U,
                 .opaque = modeled ? 1U : 0U,
@@ -153,25 +163,27 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             };
             const auto corner = [&, edge = lens.radius + 1.0](double across, double down) {
                 const simd_float2 at = clipped(view, lens.at + edge * ON_2dVector{across, down});
-                return Surface_vertex{.clip = {at.x, at.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(edge * across), static_cast<float>(edge * down)}};
+                return rhino_widget_surface_vertex{.clip = {at.x, at.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(edge * across), static_cast<float>(edge * down)}};
             };
-            const auto paint = [&](id<MTLRenderCommandEncoder> encoder) {
-                constexpr std::uint32_t unclipped{};
-                image.outline != nil ? [encoder setFragmentBuffer:image.outline offset:0U atIndex:1U] : [encoder setFragmentBytes:&unclipped length:sizeof(unclipped) atIndex:1U];
-                [encoder setFragmentTexture:image.texture atIndex:0U];
-                [encoder setFragmentTexture:image.overlay atIndex:1U];
-                [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
-                draw_surface(encoder, {corner(-1.0, -1.0), corner(1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0)});
-                return true;
+            const auto paint = [&](Shaders& shaders, const viewport::Pass& pass) {
+                return shaders.pipelines().bind(pass, shaders.inset()).and_then([&] {
+                    constexpr std::uint32_t unclipped{};
+                    image.outline != nil ? [pass.encoder setFragmentBuffer:image.outline offset:0U atIndex:1U] : [pass.encoder setFragmentBytes:&unclipped length:sizeof(unclipped) atIndex:1U];
+                    [pass.encoder setFragmentTexture:image.texture atIndex:0U];
+                    [pass.encoder setFragmentTexture:image.overlay atIndex:1U];
+                    [pass.encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
+                    return draw_surface(pass.encoder, MTLPrimitiveTypeTriangleStrip, std::array{corner(-1.0, -1.0), corner(1.0, -1.0), corner(-1.0, 1.0), corner(1.0, 1.0)});
+                });
             };
-            const bool drawn = draw_in_pass(state, pipeline, [&](const Render_pass& pass) { return pass.bound(Fragment::inset_fragment).transform(paint).value_or(false); });
-            const auto leader = drawn ? leader_of(lens, candidate, style) : std::nullopt;
-            std::ranges::for_each(leader, [&](const ON_Line& line) { draw_leader(line, style, rim, pipeline); });
-            const auto caption = drawn ? ruler.and_then([&](const Calibration& placed) { return caption_of(lens, reader, placed, style, view); }) : std::nullopt;
-            std::ranges::for_each(caption, [&](const Scale_caption& placed) { draw_caption(placed, style, ink, pipeline); });
-            return drawn;
+            return draw_shaded(state, pipeline, paint).transform([&] {
+                std::ranges::for_each(leader_of(lens, candidate, style), [&](const ON_Line& leader) { draw_lines(std::span{&leader, 1UZ}, style, rim, style.width * style.dpi, pipeline); });
+                std::ranges::for_each(ruler, [&](const Calibration& placed) {
+                    draw_lines(scale_bar(lens, placed, style.dpi), style, ink, 2.0 * style.dpi, pipeline);
+                    std::ranges::for_each(caption_of(lens, reader, placed, style, view), [&](const Scale_caption& caption) { draw_caption(caption, style, ink, pipeline); });
+                });
+            });
         })
-        .value_or(false);
+        .value_or(std::unexpected{values::Rhino_error::declined});
 }
 
 }
