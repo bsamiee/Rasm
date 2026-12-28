@@ -1,3 +1,4 @@
+public import Imaging
 @unsafe @preconcurrency public import Metal
 public import Rendering
 

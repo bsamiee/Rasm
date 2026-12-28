@@ -1,6 +1,7 @@
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreImage
 internal import Foundation
+internal import Imaging
 public import ImagingLayout
 public import MaterialsLayout
 internal import MemberwiseInit

@@ -15,14 +15,14 @@ struct Scheduler: Sendable {
     }()
 }
 
-final class GPUAccess: Sendable {
+package final class GPUAccess: Sendable {
     private struct State {
         var refusal: RenderingError?
         var overdue: [ObjectIdentifier: RenderingError] = [:]
         var offenses: [Duration] = []
     }
 
-    static let process = GPUAccess()
+    package static let process = GPUAccess()
 
     let scheduler: Scheduler
     private let tolerance: Int

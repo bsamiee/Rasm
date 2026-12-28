@@ -253,7 +253,6 @@ public final class Renderer: Sendable {
     private let configuration: FrameRing.Configuration
     private let ring: Mutex<FrameRing>
     private let pacer = CommandPacer()
-    let imageContexts = Mutex<[PixelColorSpace: ImageResources]>([:])
     private let libraries = Mutex<[ShaderBundle: (library: PipelineLibrary, archives: PipelineArchives?)]>([:])
     private let pipelineArchive: URL?
 

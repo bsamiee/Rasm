@@ -8,11 +8,12 @@ internal import Desktop
 internal import Encoding
 internal import Foundation
 internal import IdentifiedCollections
+public import Imaging
 internal import MacOSSPI
 internal import MemberwiseInit
 @unsafe @preconcurrency public import Metal
 internal import Processes
-public import Rendering
+internal import Rendering
 @unsafe @preconcurrency public import ScreenCaptureKit
 
 // --- [VALUES] --------------------------------------------------------------------------

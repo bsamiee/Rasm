@@ -5,6 +5,7 @@ public import CoreGraphics
 internal import Desktop
 internal import Encoding
 public import Foundation
+internal import Imaging
 internal import MemberwiseInit
 internal import Rendering
 @unsafe @preconcurrency internal import ScreenCaptureKit
