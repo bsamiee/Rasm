@@ -263,14 +263,14 @@ internal static partial class Layouts {
                 : along == PhysicalAxis.Horizontal || along == fitted.Along.IfNone(PhysicalAxis.Horizontal) ? box.Members.Head : None)
                 || box.Children.Head).Map(Reach).IfNone(0f),
             LayoutNode.Box { View: View.Scroll } box => Widest(Scroller.Panes(box)),
-            LayoutNode.Box { View: View.Glyph } box => box.Style[StyleLength.Icon],
+            LayoutNode.Box { View: View.Glyph } box => box.Style[LengthProperty.Icon],
             LayoutNode.Box { View: View.Image image } => along.Of(image.Rules.NaturalSize(image.Source.Info.Size)),
             LayoutNode.Box { View: View.Layers or View.Component or View.Opening } box => Widest(box.Children),
             LayoutNode.Box { View: View.Plotted or View.Mark or View.Text or View.Native } => 0f,
         };
         float boxed = 2f * layout.Inset + content;
-        return layout.View.Style.Role.IsNone ? boxed : float.Max(layout.Style[StyleLength.Extent],
-            along == PhysicalAxis.Horizontal ? layout.Style.Resolved(StyleLength.Measure).Fold(boxed, float.Min) : boxed);
+        return layout.View.Style.Role.IsNone ? boxed : float.Max(layout.Style[LengthProperty.Extent],
+            along == PhysicalAxis.Horizontal ? layout.Style.Resolved(LengthProperty.Measure).Fold(boxed, float.Min) : boxed);
     }
 
     private static float MinimumWidth(LayoutNode child) {
@@ -298,9 +298,9 @@ internal static partial class Layouts {
 
     internal static float Gap(LayoutNode layout)
         => layout.View.Case<View.Flex>()
-            .Filter(_ => !(layout.View.Style.Role.IsSome && layout.Style.Cascaded.Lengths.ContainsKey(StyleLength.Gap)))
+            .Filter(_ => !(layout.View.Style.Role.IsSome && layout.Style.Cascaded.Lengths.ContainsKey(LengthProperty.Gap)))
             .Map(stack => layout.Cascade.Theme.Points(stack.Gap))
-            .IfNone(() => layout.Style[StyleLength.Gap]);
+            .IfNone(() => layout.Style[LengthProperty.Gap]);
 
     // --- [PLACEMENT]
 

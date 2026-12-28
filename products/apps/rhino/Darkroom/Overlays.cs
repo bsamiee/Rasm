@@ -63,7 +63,7 @@ internal static class Overlays {
         Rules = new([(s_veil, new ViewStyle {
             Backdrop = new Backdrop.Blur(new Metric.Points(40f)) { Saturation = 1.3d },
             Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.8f) })),
-            Lengths = [(StyleLength.Inset, new Metric.Points(34f))],
+            Lengths = [(LengthProperty.Inset, new Metric.Points(34f))],
         })]),
     };
     private static readonly ColorValue s_ink = new ColorValue.Ink(Ink.Strong);
@@ -84,13 +84,13 @@ internal static class Overlays {
     };
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
         Text = StripInk,
-        Lengths = [(StyleLength.Radius, Gap.Cell), (StyleLength.Extent, new Metric.Controls(1f)), (StyleLength.Inset, Gap.Inset)],
+        Lengths = [(LengthProperty.Radius, Gap.Cell), (LengthProperty.Extent, new Metric.Controls(1f)), (LengthProperty.Inset, Gap.Inset)],
     };
     private static readonly StyleSheet s_buttons = new([
         (s_tile, ViewStyle.Unpainted with {
             Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.575f) })),
             Text = s_ink,
-            Lengths = [(StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Stroke, new Metric.Points(1f))],
+            Lengths = [(LengthProperty.Radius, new Metric.Points(4f)), (LengthProperty.Stroke, new Metric.Points(1f))],
             States = [
                 (StyleState.Hovered, s_pointed),
                 (StyleState.Pressed, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())) }),
@@ -103,7 +103,7 @@ internal static class Overlays {
             States = [(StyleState.Hovered, s_pointed), (StyleState.Focused, s_focused with { Opacity = Fraction.MaxValue })],
         }),
         (s_words, Frost with {
-            Lengths = [(StyleLength.Gap, Gap.Cell), (StyleLength.Inset, Gap.Inner), (StyleLength.Radius, Gap.Inset)],
+            Lengths = [(LengthProperty.Gap, Gap.Cell), (LengthProperty.Inset, Gap.Inner), (LengthProperty.Radius, Gap.Inset)],
             Within = [
                 (s_caption, s_action),
                 (StyleRole.Caption, ViewStyle.Unpainted with { Text = StripInk with { Alpha = Fraction.Create(0.76f) } }),
@@ -178,7 +178,7 @@ internal static class Overlays {
     }
 
     private static ViewStyle Traced(float width, ColorValue ink)
-        => ViewStyle.Unpainted with { Shape = new Shape.Capsule(), Lengths = [(StyleLength.Stroke, new Metric.Points(width))], Strokes = Seq(new Stroke(ink)) };
+        => ViewStyle.Unpainted with { Shape = new Shape.Capsule(), Lengths = [(LengthProperty.Stroke, new Metric.Points(width))], Strokes = Seq(new Stroke(ink)) };
 
     public static Pane<Workspace> Words { get; } = Overlay(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
         static (workspace, state, session, theme) => Some<View>(new View.Flex(PhysicalAxis.Horizontal,
@@ -329,7 +329,7 @@ internal static class Overlays {
                 Clip = Clipping.Content,
                 Shape = new Shape.Capsule(),
                 Strokes = Seq(new Stroke(s_ink)),
-                Lengths = [(StyleLength.Stroke, new Metric.Points(1.5f))],
+                Lengths = [(LengthProperty.Stroke, new Metric.Points(1.5f))],
             })]),
             },
             BoxSizing = new BoxSizing(s_lens, s_lens),
@@ -389,7 +389,7 @@ internal static class Overlays {
                 ? Button("Picture", Wording.Write(culture, "Rail.ReturnPicture"), Some(Workspace.Write(workspace.Document,
                     static view => view with { ModelReference = None })), [])
                 : bare) {
-                Style = new(StyleRole.Flex) { Rules = new([(StyleRole.Flex, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Points(separation))] })]) },
+                Style = new(StyleRole.Flex) { Rules = new([(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(separation))] })]) },
                 Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = axis },
             };
     }

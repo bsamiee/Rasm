@@ -221,7 +221,7 @@ public closed partial record Part {
 
         private PlotPlane Rest(PlotPlane current) => Plane.Default.IfNone(current);
 
-        private static float Extent(HitTarget aim) => aim.Owner.Layout.Styled(StyleRole.Handle)[StyleLength.Extent];
+        private static float Extent(HitTarget aim) => aim.Owner.Layout.Styled(StyleRole.Handle)[LengthProperty.Extent];
 
         private Option<(double Least, double Most, Option<AxisRange> Bounds)> Room(PlotPlane start, (PhysicalAxis Along, Axis Axis) held)
             => from rest in Rest(start).Dimension(held.Along)

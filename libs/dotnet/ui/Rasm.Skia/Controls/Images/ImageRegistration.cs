@@ -22,7 +22,7 @@ public sealed record ImageRegistration {
     internal static Entrance Cut { get; } = new Entrance.Cut();
     internal static ViewStyle Viewport { get; } = ViewStyle.Unpainted with {
         Clip = Clipping.Content,
-        Lengths = [(StyleLength.Radius, new Metric.Points(0f))],
+        Lengths = [(LengthProperty.Radius, new Metric.Points(0f))],
     };
 
     internal static Look Clipped { get; } = Look.Styled(new StyleRole(), Viewport);
@@ -227,7 +227,7 @@ public static class ImageBacking {
         }
         """,
         colors: [("light", new ColorValue.Current(ContextColor.Text)), ("dark", new ColorValue.Data())],
-        lengths: [("cell", StyleLength.Spacing)]).ThrowIfFail()];
+        lengths: [("cell", LengthProperty.Spacing)]).ThrowIfFail()];
 
     public static Look Well { get; } = new(StyleRole.Well);
 
@@ -238,7 +238,7 @@ public static class ImageBacking {
             Clip = None,
             Fills = s_checker,
             Text = light.IfNone(s_light),
-            Lengths = ImageRegistration.Viewport.Lengths.Add(StyleLength.Spacing, cell.IfNone(static () => new Metric.Points(8f))),
+            Lengths = ImageRegistration.Viewport.Lengths.Add(LengthProperty.Spacing, cell.IfNone(static () => new Metric.Points(8f))),
         }) with {
             Series = new DataSeries(0u) {
                 Color = dark.IfNone(() => new ColorValue.Mixed(light.IfNone(s_light), new ColorValue.Ink(Ink.Strong), new Fraction(0.14f))),

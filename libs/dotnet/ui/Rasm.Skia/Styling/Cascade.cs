@@ -39,7 +39,7 @@ internal sealed record RoleStyle {
     private PaneColors Beneath { get; }
     private SolvedTheme Solved { get; }
     private Option<Angle> Accent { get; }
-    private HashMap<StyleLength, Metric> Lengths { get; }
+    private HashMap<LengthProperty, Metric> Lengths { get; }
 
     internal Option<ColorValue> Solid { get; }
     internal PaintInputs Inputs { get; }
@@ -77,16 +77,16 @@ internal sealed record RoleStyle {
         Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(Cascaded.Face);
         Type = ((type || Cascaded.Type).Map(theme.Typed) || enclosing.Map(static held => held.Type)).IfNone(() => theme.Typed(TypeRole.Body));
         Solid = ContextColor.Fill.Colors(Cascaded).Head;
-        HalfStroke = Strokes.IsEmpty ? 0f : this[StyleLength.Stroke] / 2f;
+        HalfStroke = Strokes.IsEmpty ? 0f : this[LengthProperty.Stroke] / 2f;
         FilterInputs = PaintInputs.Of(Filters.Map(static filter => filter.Inputs));
         BackdropInputs = PaintInputs.Of(Backdrop.Map(static held => held.Effects).IfNone([]).Map(static filter => filter.Inputs));
         PaintInputs inputs = PaintInputs.Of(Fills.Map(static fill => fill.Inputs)
             + [FilterInputs, BackdropInputs, new(Strokes.Exists(static stroke => stroke.Timed), Pointing: false, [])]);
         Inputs = inputs with { Timed = inputs.Timed && Motion == MotionLevel.Full };
-        StrokeOffset = role == StyleRole.FocusRing ? this[StyleLength.Gap] + HalfStroke : -HalfStroke;
+        StrokeOffset = role == StyleRole.FocusRing ? this[LengthProperty.Gap] + HalfStroke : -HalfStroke;
         Overhang = float.Max(Shadow.Outset(Shadows), Strokes.Map(stroke => {
             using SKPaint paint = new() {
-                Style = SKPaintStyle.Stroke, StrokeWidth = this[StyleLength.Stroke], StrokeCap = stroke.Cap, StrokeJoin = stroke.Join, StrokeMiter = stroke.MiterLimit,
+                Style = SKPaintStyle.Stroke, StrokeWidth = this[LengthProperty.Stroke], StrokeCap = stroke.Cap, StrokeJoin = stroke.Join, StrokeMiter = stroke.MiterLimit,
             };
             return stroke.Patterns.Add([]).Map(pattern => {
                 using SKPathEffect? effect = PathEffect.Compose(pattern, paint.StrokeWidth, clock: 0f).ValueUnsafe();
@@ -137,11 +137,11 @@ internal sealed record RoleStyle {
 
     // --- [LENGTHS]
 
-    internal float this[StyleLength length] => Resolved(length).IfNone(0f);
+    internal float this[LengthProperty length] => Resolved(length).IfNone(0f);
 
-    internal Option<float> Resolved(StyleLength length)
+    internal Option<float> Resolved(LengthProperty length)
         => (Lengths.Find(length)
-            || (length == StyleLength.Extent && Shape.Weighted ? Lengths.Find(StyleLength.Icon) || StyleLength.Icon.Default : None)
+            || (length == LengthProperty.Extent && Shape.Weighted ? Lengths.Find(LengthProperty.Icon) || LengthProperty.Icon.Default : None)
             || length.Default)
             .Map(metric => Solved.Points(metric) * (Phase.Has(StyleState.Compact) && metric is Metric.Gaps or Metric.Controls or Metric.Icons
                 ? (float)Solved.Theme.Metrics.Compact : 1f));

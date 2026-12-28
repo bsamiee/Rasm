@@ -46,7 +46,7 @@ public sealed record SolvedTheme {
         Motion = theme.Motion.Lower(host.Choices.Contains(DisplayChoice.LessMotion) ? MotionLevel.Less : MotionLevel.Full);
         Timing = theme.Timing.At(Motion);
         Sheet = StyleSheet.For(theme.Icons)
-            .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(StyleLength.Inset, Tiered(held).Inset)] })))))
+            .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(LengthProperty.Inset, Tiered(held).Inset)] })))))
             .Combine(theme.Rules);
 
         (Unicolour, HashMap<Ink, Unicolour>) SurfaceOver(Unicolour color, Unicolour ink) {

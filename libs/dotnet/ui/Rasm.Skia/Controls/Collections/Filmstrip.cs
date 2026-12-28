@@ -116,7 +116,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                 BoxSizing = FixedSize(slices.IsSome ? size : new SKSize(total, height)),
                 ExactExtent = Some(Extent),
                 Style = Look.Styled(StyleRole.Flex, ViewStyle.Unpainted with {
-                    Lengths = [(StyleLength.Gap, new Metric.Points(spacing)), (StyleLength.Inset, new Metric.Points(0f))],
+                    Lengths = [(LengthProperty.Gap, new Metric.Points(spacing)), (LengthProperty.Inset, new Metric.Points(0f))],
                 }),
             }) with { Spoken = CollectionSpeech(choose, AccessRole.List, PhysicalAxis.Horizontal) },
                 TrackFor(tracked, lengths, spacing, PhysicalAxis.Horizontal), square ? Sizing.Content : film.Height, Transfers(choose), context, PhysicalAxis.Horizontal);
@@ -137,7 +137,7 @@ public sealed partial record CollectionView<T> where T : notnull {
                 });
                 Look style = Look.Styled(StyleRole.Card, new ViewStyle {
                     Within = caption ? [] : [(StyleRole.OverlayCaption, new ViewStyle { Opacity = Fraction.MinValue })],
-                    Lengths = [(StyleLength.Inset, new Metric.Points(0f))],
+                    Lengths = [(LengthProperty.Inset, new Metric.Points(0f))],
                 }) with {
                     States = Marks(row.Item.Face)
                         .Union(slices.IsSome && hovered ? [StyleState.Hovered] : []),
@@ -220,7 +220,7 @@ public sealed partial record CollectionView<T> where T : notnull {
         }
 
         View curtain = new Flex(along, Layer(before, 0f, split), Layer(after, split, 1f)) {
-            Style = Look.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(StyleLength.Gap, new Metric.Points(0f))] }),
+            Style = Look.Styled(StyleRole.Flex, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] }),
         }.Grown();
         View needle = new Mark(new Figure.Path([along.With(Vector2.Zero, split), along.With(Vector2.One, split)])) { Style = new(StyleRole.Needle) };
         Grips<Fraction> grip = Grips.Fixed(Lens<Fraction, Vector2>.New(
@@ -294,7 +294,7 @@ public sealed partial record CollectionView<T> where T : notnull {
 
     private View FrameSurface(View primary, Option<View> track, Sizing height, Behavior transfers, Context context, PhysicalAxis along) {
         View content = track.Map<View>(beside => new Flex(along.Cross, primary, beside) {
-            Style = Look.Styled(StyleRole.Flex, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Points(0f))] }),
+            Style = Look.Styled(StyleRole.Flex, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] }),
         }).IfNone(primary);
         View scrolled = new Scroll(PhysicalAxis.Horizontal, content) {
             BoxSizing = new BoxSizing(Sizing.Fill, track.IsSome ? Sizing.Content : height),

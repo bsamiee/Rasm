@@ -68,7 +68,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
     public override View Drawn(Context context) {
         Seq<Slot> slots = Expanded(CommandEntry<TState>.Shown(Rows, State)).Map(entry => Prepared(entry.Entry, entry.Separated)).Strict();
         Part.Choose hover = CommandAppearance.Hover(State, slots.Map(static slot => (slot.Entry.Key, slot.Preview)), LivePreview);
-        Look style = Look.Styled(StyleRole.Strip, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Gaps(Gap))] });
+        Look style = Look.Styled(StyleRole.Strip, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Gaps(Gap))] });
         Option<bool> compact = Labels == LabelPresentation.Adaptive ? None : Some(Labels != LabelPresentation.Labeled);
         return (SynchronizedCollapse, Axis == PhysicalAxis.Horizontal) switch {
             (true, true) => Arranged(compact, Seq(Inline(icons: false, wraps: false))),

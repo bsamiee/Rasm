@@ -47,7 +47,7 @@ internal static class EffectRows {
     private static readonly StyleSheet s_openStyle = new([(s_open, ViewStyle.Unpainted with {
         Shape = new Shape.Rounded(),
         Fills = Seq<Paint>(new Paint.Solid(PanelInterface.Inked(Fraction.Create(0.10f)))),
-        Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Radius, new Metric.Points(4f))],
+        Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Radius, new Metric.Points(4f))],
     })]);
 
     internal static Seq<GuideRole> MissingGuides(Workspace workspace, Seq<GuideRole> required)

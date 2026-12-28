@@ -28,7 +28,7 @@ internal sealed class RuntimeEffect<T>(SKRuntimeEffect program, Func<SKRuntimeEf
     internal PaintInputs Inputs { get; } = PaintInputs.Of(uniforms.Map(static uniform => uniform.Inputs) + paints.Values.ToSeq().Map(static paint => paint.Inputs));
 
     internal static Fin<RuntimeEffect<T>> Validated(Compile compile, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, SKMatrix, T?> build,
-        string sksl, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Paint> children,
+        string sksl, HashMap<string, ColorValue> colors, HashMap<string, LengthProperty> lengths, HashMap<string, Paint> children,
         HashMap<string, Func<SKRuntimeEffectUniform>> uniforms, HashMap<string, SKRuntimeEffectChild> nativeChildren)
         => compile(sksl, out string errors) is SKRuntimeEffect program
             ? new RuntimeEffect<T>(program, build, [

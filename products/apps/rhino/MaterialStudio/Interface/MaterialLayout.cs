@@ -32,7 +32,7 @@ internal static class MaterialLayout {
     };
     private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
         Text = s_ink,
-        Lengths = [(StyleLength.Radius, Gap.Inset), (StyleLength.Inset, Gap.Cell)],
+        Lengths = [(LengthProperty.Radius, Gap.Inset), (LengthProperty.Inset, Gap.Cell)],
         States = [
             (StyleState.Hovered, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(s_ink with { Alpha = Fraction.Create(0.12f) })) }),
             (StyleState.Chosen, s_primary), (StyleState.Primary, s_primary),
@@ -44,20 +44,20 @@ internal static class MaterialLayout {
             Backdrop = s_frost,
             Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Ground())),
             Text = s_ink,
-            Lengths = [(StyleLength.Gap, Gap.Inner), (StyleLength.Inset, Gap.Cell), (StyleLength.Radius, Gap.Group)],
+            Lengths = [(LengthProperty.Gap, Gap.Inner), (LengthProperty.Inset, Gap.Cell), (LengthProperty.Radius, Gap.Group)],
             Within = [
                 (StyleRole.Strip, ViewStyle.Unpainted),
                 (StyleRole.Button, s_action with {
-                    Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Extent, new Metric.Controls(1f)), (StyleLength.Radius, Gap.Inset)],
+                    Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Extent, new Metric.Controls(1f)), (LengthProperty.Radius, Gap.Inset)],
                 }),
             ],
         }),
         (StyleRole.Menu, new ViewStyle {
-            Lengths = [(StyleLength.Inset, Gap.Cell), (StyleLength.Radius, Gap.Group)],
+            Lengths = [(LengthProperty.Inset, Gap.Cell), (LengthProperty.Radius, Gap.Group)],
             Within = [(StyleRole.ListRow, s_action)],
         }),
         (StyleRole.TabList, ViewStyle.Unpainted with {
-            Lengths = [(StyleLength.Gap, Gap.Inner)],
+            Lengths = [(LengthProperty.Gap, Gap.Inner)],
             Within = [(StyleRole.Tab, s_action)],
         }),
     ]);
@@ -162,7 +162,7 @@ internal static class MaterialLayout {
             Style = Look.Styled(s_swatch, ViewStyle.Unpainted with {
                 Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Fixed(ValueKind.Unicolour.Made(material.BaseColor)))),
                 Strokes = Seq(new Stroke(s_ink with { Alpha = Fraction.Create(0.18f) })),
-                Lengths = [(StyleLength.Radius, Gap.Inset)],
+                Lengths = [(LengthProperty.Radius, Gap.Inset)],
             }),
             Spoken = Accessible.Derived with { Label = "Base color" },
         });

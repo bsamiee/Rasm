@@ -319,7 +319,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
             Elevated(canvas, pass, ring.Layout, frame, Shadows(style));
             return style.Strokes.Head.Bind(_ => pass.Outlined(ring.Layout, frame, style.StrokeOffset))
                 .Iter(rim => style.Strokes.Iter(stroke => style.Color(stroke.Color)
-                    .Iter(color => rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[StyleLength.Stroke],
+                    .Iter(color => rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[LengthProperty.Stroke],
                         0u, (float)pass.Time(ring.Layout).TotalSeconds, None)))));
         });
 
@@ -368,7 +368,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                 && style.Solid.Bind(value => context.Color(value,
                     layout)).ForAll(solid => solid.Contrast(layout.Cascade.Background) < layout.Cascade.Theme.Theme.Palette.Contrast.Mark)))
             .Iter(held => style.Strokes.Iter(stroke => context.Color(held.Bounding ? s_mark : stroke.Color, layout)
-                .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[StyleLength.Stroke], 0u, (float)pass.Time(layout).TotalSeconds, None)))));
+                .Iter(color => held.Rim.Draw(canvas, pass.Cache.Stroke(pass.Resources, stroke, color, style[LengthProperty.Stroke], 0u, (float)pass.Time(layout).TotalSeconds, None)))));
         return geometricShadow;
     }
 

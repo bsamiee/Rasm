@@ -258,7 +258,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                     .Filter(clause => !hidden.Exists(token => clause.Contains(token, StringComparison.Ordinal)));
             },
             None: () => rows.Map(row => slots[row.Index].Token).Filter(visible.ContainsKey)).Strict();
-        Look look = Look.Styled(StyleRole.Sentence, new ViewStyle { Type = sentence.Role, Lengths = [(StyleLength.Gap, new Metric.Points(0f))] });
+        Look look = Look.Styled(StyleRole.Sentence, new ViewStyle { Type = sentence.Role, Lengths = [(LengthProperty.Gap, new Metric.Points(0f))] });
         Seq<string> slices = (clauses.IsEmpty ? Option<string>.None : end.Fold(string.Join(separator, clauses), static (text, suffix) => text + suffix)).Match(
             Some: text => {
                 Seq<int> boundaries = context.Theme.Host.Shaping.LineBreaks(text, culture).Filter(at => at is 0 || at == text.Length

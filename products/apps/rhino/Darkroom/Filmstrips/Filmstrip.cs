@@ -107,14 +107,14 @@ internal static class Filmstrip {
     private static readonly StyleSheet s_film = new([
             (s_surface, ViewStyle.Unpainted with {
                 Lengths = [
-                    (StyleLength.Radius, new Metric.Points(4f)), (StyleLength.Inset, new Metric.Points(StripLayout.Inset)),
-                    (StyleLength.Gap, new Metric.Points(StripLayout.Inset)),
+                    (LengthProperty.Radius, new Metric.Points(4f)), (LengthProperty.Inset, new Metric.Points(StripLayout.Inset)),
+                    (LengthProperty.Gap, new Metric.Points(StripLayout.Inset)),
                 ],
                 Transition = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(420), Easing.Validated(0.32d, 0.72d, 0.2d, 1d).ThrowIfFail()),
             }),
-            (s_end, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Points(StripLayout.EndGap))] }),
+            (s_end, new ViewStyle { Lengths = [(LengthProperty.Gap, new Metric.Points(StripLayout.EndGap))] }),
             (StyleRole.Button, ViewStyle.Unpainted with {
-                Lengths = [(StyleLength.Inset, new Metric.Points(0f)), (StyleLength.Extent, new Metric.Points(16f))],
+                Lengths = [(LengthProperty.Inset, new Metric.Points(0f)), (LengthProperty.Extent, new Metric.Points(16f))],
                 Text = Overlays.StripInk,
                 Transition = PanelInterface.Move,
                 States = [(StyleState.Chosen, s_lit), (StyleState.Primary, s_lit), (StyleState.Hovered, s_lit)],
@@ -122,22 +122,22 @@ internal static class Filmstrip {
             (StyleRole.Card, ViewStyle.Unpainted with {
                 Transition = PanelInterface.Move,
                 Clip = Clipping.Content,
-                Lengths = [(StyleLength.Radius, new Metric.Points(2f))],
+                Lengths = [(LengthProperty.Radius, new Metric.Points(2f))],
                 States = [
                     (StyleState.Muted, new ViewStyle { Opacity = Fraction.Create(0.28f) }),
                     (StyleState.Refused, new ViewStyle {
                         Strokes = Seq(new Stroke(new ColorValue.Fixed(new Unicolour("#FF6242")))),
-                        Lengths = [(StyleLength.Stroke, new Metric.Points(1.5f))],
+                        Lengths = [(LengthProperty.Stroke, new Metric.Points(1.5f))],
                     }),
                 ],
             }),
             (s_selection, ViewStyle.Unpainted with {
                 Strokes = Seq(new Stroke(Overlays.White with { Alpha = Fraction.Create(0.88f) })),
-                Lengths = [(StyleLength.Stroke, new Metric.Points(1f)), (StyleLength.Radius, new Metric.Points(2f))],
+                Lengths = [(LengthProperty.Stroke, new Metric.Points(1f)), (LengthProperty.Radius, new Metric.Points(2f))],
             }),
             (StyleRole.OverlayCaption, ViewStyle.Unpainted with {
                 Text = Overlays.White,
-                Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
+                Lengths = [(LengthProperty.Inset, new Metric.Points(5f))],
                 Fills = Seq<Paint>(new Paint.Gradient(new ColorRamp.Smooth([
                     new Stop(Overlays.Black with { Alpha = Fraction.MinValue }, Fraction.Create(0.4f)),
                     new Stop(Overlays.Black with { Alpha = Fraction.Create(0.62f) }, Fraction.MaxValue),
@@ -170,7 +170,7 @@ internal static class Filmstrip {
             StripContent.Looks or StripContent.Strengths => Surfaced(layout, snapshot, Looks(workspace, layout, snapshot.Hovered),
                 Modes(new StripContent.Looks()), [Lay(new StripSource.Looks()), Styles], captions: true),
         }) {
-            Style = new(s_margin) { Rules = new([(s_margin, ViewStyle.Unpainted with { Lengths = [(StyleLength.Inset, layout.Margin(theme))] })]) },
+            Style = new(s_margin) { Rules = new([(s_margin, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Inset, layout.Margin(theme))] })]) },
         };
 
     private static View Surfaced<T>(StripLayout layout, Snapshot<Workspace> snapshot, CollectionView<T> collection,

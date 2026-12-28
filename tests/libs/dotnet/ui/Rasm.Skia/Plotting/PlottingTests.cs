@@ -395,7 +395,7 @@ public sealed class PlottingTests(RasterFixture ui) {
 
     private Task<SKImage> RenderedAsync(Figure figure, PlotPlane plane, SKSizeI size, float scale) {
         StyleSheet strokes = new(HashMap((StyleRole.Series, ViewStyle.Unpainted with {
-            Lengths = [(StyleLength.Stroke, new Metric.Points(4f))],
+            Lengths = [(LengthProperty.Stroke, new Metric.Points(4f))],
             Strokes = Seq(new Stroke(new ColorValue.Fixed(Css.Red))),
         })));
         View plot = new View.Plotted(plane, new Pinned(Vector2.Zero, new View.Mark(figure) { Style = new(StyleRole.Series) })) {

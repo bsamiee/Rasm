@@ -178,7 +178,7 @@ public closed partial record Part {
             Gear adjusted = Gear.Adjusting(modifiers);
             Gear gear = toward.Granularity == Granularity.Page && adjusted == Gear.Normal ? Gear.Coarse : adjusted;
             return fractionSign is 0 ? None : Aimed(current, aim).Bind(grip => Stepped(current, start =>
-                toward.Granularity.Distance(Extent(aim, grip.Key), aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing]).Match(
+                toward.Granularity.Distance(Extent(aim, grip.Key), aim.Owner.Layout.Styled(StyleRole.Grid)[LengthProperty.Spacing]).Match(
                     Some: distance => Grips.Incremented.Match(Some: move => move(start.Value, grip.Key, valueSign, gear, modifiers).Map(value => start with { Value = value }),
                         None: () => Some(Moved(start, [grip with { At = frame.Stepped(grip.At, along, fractionSign, distance * (float)adjusted.Factor) }], modifiers))),
                     None: () => (axis.IsSome || Grips.Incremented.IsSome ? Grips.Endpoint : None).Match(
@@ -241,7 +241,7 @@ public closed partial record Part {
             Seq<Grip> read = Grips.Read(grasped).Strict();
             Seq<Key> keys = read.Map(static grip => grip.Key).Strict();
             Seq<Vector2> stops = (Detents + Value.Default.Map(Grips.Read).IfNone([]).Map(static grip => grip.At)).Distinct().Strict();
-            float reach = Style(aim, key)[StyleLength.Reach];
+            float reach = Style(aim, key)[LengthProperty.Reach];
             float extent = Extent(aim, key);
             DragState initial = Origin(current);
             bool wraps = Travel.IsNone && Gearing.IsNone && frame.Plane.Dimensions.Exists(static axis => Periodic(axis.Axis));
@@ -273,7 +273,7 @@ public closed partial record Part {
             HashSet<Key> cohort = start.Selection.Holds(key) ? toHashSet(start.Selection.Ordered) : [key];
             Seq<Grip> moving = read.Filter(grip => cohort.Contains(grip.Key)).Strict();
             bool snap = travel != Vector2.Zero && !press.Bypasses && press.Modifiers.HasFlag(KeyModifiers.Shift) != Snaps;
-            float spacing = snap ? aim.Owner.Layout.Styled(StyleRole.Grid)[StyleLength.Spacing] : 0f;
+            float spacing = snap ? aim.Owner.Layout.Styled(StyleRole.Grid)[LengthProperty.Spacing] : 0f;
             Seq<(PhysicalAxis Along, Axis Axis)> axes = frame.Plane.Dimensions;
             Seq<Grip> targets = moving switch {
                 [var lead] => [lead with { At = Aligned(lead.At + travel) }],
@@ -402,7 +402,7 @@ public closed partial record Part {
 
         private static RoleStyle Style(HitTarget aim, Key key) => aim.Tree.Index.Find(Layer(aim).Add(key)).Map(static node => node.Style).IfNone(() => aim.Owner.Layout.Styled(StyleRole.Handle));
 
-        private static float Extent(HitTarget aim, Key key) => Style(aim, key)[StyleLength.Extent];
+        private static float Extent(HitTarget aim, Key key) => Style(aim, key)[LengthProperty.Extent];
 
         private static Option<Key> HitKey(HitTarget aim) {
             Seq<Key> layer = Layer(aim);

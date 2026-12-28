@@ -38,7 +38,7 @@ public closed record Paint {
         private Effect(RuntimeEffect<SKShader> effect) => _effect = effect;
 
         [MethodShape]
-        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
+        public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, LengthProperty> lengths = default,
             HashMap<string, Paint> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
             HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
             => RuntimeEffect<SKShader>.Validated(SKRuntimeEffect.CreateShader, static (program, values, effects, local) => program.ToShader(values, effects, local),
@@ -195,7 +195,7 @@ public closed record GradientShape {
     }
 }
 
-internal sealed record PaintTarget(SKRect Frame, Func<ColorValue, Option<SKColorF>> Resolve, Func<StyleLength, float> Length, Func<Icon, Option<SKPicture>> Art) {
+internal sealed record PaintTarget(SKRect Frame, Func<ColorValue, Option<SKColorF>> Resolve, Func<LengthProperty, float> Length, Func<Icon, Option<SKPicture>> Art) {
     internal Func<ColorValue, Option<Unicolour>> ResolvePigment { get; init; } = value => Resolve(value).Map(static color => color.ToUnicolour());
     internal Corners Corners { get; init; } = Corners.Square;
     internal float Clock { get; init; }

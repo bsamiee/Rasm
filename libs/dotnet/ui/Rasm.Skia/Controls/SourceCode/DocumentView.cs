@@ -131,7 +131,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
             Rows = StyleRole.Flex,
             Style = Look.Styled(s_prose, ViewStyle.Unpainted with {
                 Face = new TextFace { Direction = Direction is TextDirection.Auto ? None : Some(Direction) },
-                Lengths = [(StyleLength.Inset, Gap.Inset), (StyleLength.Gap, Gap.Inner)],
+                Lengths = [(LengthProperty.Inset, Gap.Inset), (LengthProperty.Gap, Gap.Inner)],
             }),
             Behavior = Behavior.None with { Part = section.Map<Part>(target => new Part.Choose(parsed.Keys) { Anchor = target }) },
         }).Grown();

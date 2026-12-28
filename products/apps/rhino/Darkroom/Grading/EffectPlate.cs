@@ -20,11 +20,11 @@ internal sealed record EffectPlate(View Caption, Option<View> Picture, Factor As
     private static readonly StyleRole s_edge = new(StyleRole.Card);
     private static readonly StyleSheet s_plate = new([(s_edge, ViewStyle.Unpainted with {
         Strokes = Seq(new Stroke(PanelInterface.Inked(Fraction.Create(0.36f)))),
-        Lengths = [(StyleLength.Stroke, new Metric.Stems(1f))],
+        Lengths = [(LengthProperty.Stroke, new Metric.Stems(1f))],
         States = [
             (StyleState.Hovered, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) }),
             (StyleState.Chosen, ViewStyle.Unpainted with { Strokes = Seq(new Stroke(new ColorValue.Hue(PaletteHue.Mark))),
-                Lengths = [(StyleLength.Stroke, new Metric.Stems(2f))] }),
+                Lengths = [(LengthProperty.Stroke, new Metric.Stems(2f))] }),
         ],
     })]);
 

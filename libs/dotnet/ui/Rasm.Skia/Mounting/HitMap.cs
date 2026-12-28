@@ -96,7 +96,7 @@ internal sealed record HitMap {
                from local in place.Local(at).Filter(place.Clip.Contains)
                let clips = ClippingAncestors(tree, mark.Path).Strict()
                where Unclipped(tree, clips, at, inclusive: false)
-               let reach = mark.Style.Resolved(StyleLength.Reach).IfNone(float.PositiveInfinity)
+               let reach = mark.Style.Resolved(LengthProperty.Reach).IfNone(float.PositiveInfinity)
                from datum in figure.Nearest(frame, local, reach: reach, clip: Some<Func<SKPoint, bool>>(point =>
                    place.Clip.IntersectsWithInclusive(SKRect.Create(point, SKSize.Empty))
                    && place.Transform.MapPoint(point) is var displayed && Figure.Placeable(displayed)
@@ -135,12 +135,12 @@ internal sealed record HitMap {
         View view = layout.View;
         bool answers = view.Key.IsSome || view.Behavior != Behavior.None || view.Hovers || view is View.Opening;
         bool pinned = tree.Index.Find(layout.Path.Init).Exists(static parent => parent.View is View.Plotted);
-        float reach = layout.Style[StyleLength.Reach];
+        float reach = layout.Style[LengthProperty.Reach];
         return place.Clip.Contains(local) switch {
             true => layout.TextNode.Bind(text => text.Typeset.PartAt(local - NodePlace.Absolute(layout.Frame, place.Origin).Location - text.Origin))
                 .Map(head => layout.Path.Add(new Key.Position((uint)head)))
                 || Some(layout.Path).Filter(_ => answers && view.Traced.Match(
-                    Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach, halfStroke: layout.Style.HalfStroke, icon: layout.Style[StyleLength.Icon])),
+                    Some: figure => place.Plot.Exists(plot => figure.Hits(plot, local, reach, halfStroke: layout.Style.HalfStroke, icon: layout.Style[LengthProperty.Icon])),
                     None: () => Holds(tree, layout, place, local, pinned || layout.IsHandle ? reach : 0f))),
             false => None,
         };

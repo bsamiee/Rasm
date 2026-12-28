@@ -269,7 +269,7 @@ internal sealed class Ticks(Scale scale, Option<Factor> fine, Option<double> neu
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class FieldGrips {
-    private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(StyleLength.Extent, new Metric.Controls(0f))] })]);
+    private static readonly StyleSheet s_hidden = new([(StyleRole.Handle, ViewStyle.Unpainted with { Lengths = [(LengthProperty.Extent, new Metric.Controls(0f))] })]);
 
     internal static Grips<T> Fixed<T>(Func<T, Seq<Grip>> read, Func<T, Key, Vector2, Gear, Option<T>> place) where T : notnull
         => new(read, (value, targets, modifiers) => (targets.Fold(value, (held, target) =>

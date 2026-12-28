@@ -59,9 +59,9 @@ public sealed class MediaTests(RasterFixture raster) {
             half4 main(float2 p) {
                 return grade.eval(p.x < bandWidth ? half4(1, 0, 0, 1) : half4(0, 0, 1, 1));
             }
-            """, lengths: HashMap(("bandWidth", StyleLength.Stroke)), nativeChildren: HashMap<string, SKRuntimeEffectChild>((nameof(grade), grade))).ThrowIfFail();
+            """, lengths: HashMap(("bandWidth", LengthProperty.Stroke)), nativeChildren: HashMap<string, SKRuntimeEffectChild>((nameof(grade), grade))).ThrowIfFail();
         View banded = new View.Layers {
-            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(band), Lengths = [(StyleLength.Stroke, new Metric.Points(11f))] }),
+            Style = RasterFixture.Styled(ViewStyle.Unpainted with { Fills = Seq<Paint>(band), Lengths = [(LengthProperty.Stroke, new Metric.Points(11f))] }),
         }.Grown();
         using SKImage image = raster.Composed(banded, SKRect.Create(40f, 24f)).Image(raster.Format, 2f).Run();
         using SKPixmap pixels = image.PeekPixels();

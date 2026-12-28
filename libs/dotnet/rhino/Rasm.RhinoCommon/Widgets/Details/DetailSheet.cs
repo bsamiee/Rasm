@@ -89,7 +89,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                            Fills = fill.Map(static color => (Paint)new Paint.Solid(new ColorValue.Fixed(color))).ToSeq()
                                + hatch.Map(held => (Paint)new Paint.Hatch(
                                    new ColorValue.Fixed(held.Ink), (float)double.RadiansToDegrees(path.HatchAngle), (float)(held.Pitch / double.Sqrt(2d)), (float)held.Width)).ToSeq(),
-                           Lengths = [(StyleLength.Stroke, width)],
+                           Lengths = [(LengthProperty.Stroke, width)],
                        }))
                        : None,
             DetailMark.Dot dot when dot.Center.IsValid && dot.Radius is > 0d and < double.PositiveInfinity
@@ -97,7 +97,7 @@ internal sealed record DetailSheet(double Radius, Option<LensOutline> Outline, S
                    from diameter in Metric.Points.Validated((float)(2d * dot.Radius))
                    select Some(Traced(new Figure.Points([At(dot.Center)]), ViewStyle.Unpainted with {
                        Strokes = Seq(new Stroke(new ColorValue.Fixed(color))),
-                       Lengths = [(StyleLength.Stroke, diameter)],
+                       Lengths = [(LengthProperty.Stroke, diameter)],
                    })),
             DetailMark.Path or DetailMark.Dot or DetailMark.Label or DetailMark.Dimension or DetailMark.Angular or DetailMark.Graduated or DetailMark.Grid => Option<Pinned>.None,
         };
