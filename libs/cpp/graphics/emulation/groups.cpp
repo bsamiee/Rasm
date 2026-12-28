@@ -80,7 +80,7 @@ public:
         memory_.clear();
     }
 
-    __attribute__((requires_capability(!guard_))) auto meet(Lane& own, const Meeting& at) -> std::uint64_t {
+    auto meet(Lane& own, const Meeting& at) -> std::uint64_t {
         {
             const std::scoped_lock held{guard_};
             own.at = at;
@@ -91,13 +91,13 @@ public:
         return own.met;
     }
 
-    __attribute__((requires_capability(!guard_))) auto leave(Lane& own) -> void {
+    auto leave(Lane& own) -> void {
         const std::scoped_lock held{guard_};
         own.state = State::finished;
         settle(own);
     }
 
-    __attribute__((requires_capability(!guard_))) auto memory(const void* const key, const std::size_t size) -> void* {
+    auto memory(const void* const key, const std::size_t size) -> void* {
         const std::scoped_lock held{guard_};
         return memory_.try_emplace(key, (size + sizeof(Block) - 1U) / sizeof(Block)).first->second.data();
     }
