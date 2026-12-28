@@ -7,6 +7,7 @@
 #include <expected>
 #include <limits>
 #include <ranges>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -45,7 +46,7 @@ auto axis_of(const imaging_resizing& resizing, const scheduling_resource& output
     const auto first = stored(region.left, region.top);
     const auto count = static_cast<std::uint32_t>(stored(region.right, region.bottom) - first);
     const auto whole = along(resizing.whole.x, resizing.whole.y);
-    const auto pixels = whole != 0U ? whole : output.extent[upright];
+    const auto pixels = whole != 0U ? whole : std::span{output.extent}[upright];
     return {
         .shape = count > pixels   ? resizing.shrinking
                  : count < pixels ? resizing.growing
@@ -93,7 +94,7 @@ auto resized(Plan& plan, Resource picture, const imaging_resizing& resizing, con
     const std::array axes{axis_of(resizing, output, 0U), axis_of(resizing, output, 1U)};
     const auto sides = axes[0].transposed != 0U ? std::array{resizing.rows, resizing.columns} : std::array{resizing.columns, resizing.rows};
     const auto changes = [&](const Resized_axis& axis) {
-        return axis.texels != axis.whole || sides.at(axis.upright) != output.extent[axis.upright] || std::int64_t{axis.first} + axis.origin != 0 || axis.mirrored + axis.transposed != 0U;
+        return axis.texels != axis.whole || sides.at(axis.upright) != std::span{output.extent}[axis.upright] || std::int64_t{axis.first} + axis.origin != 0 || axis.mirrored + axis.transposed != 0U;
     };
     const bool same = std::ranges::none_of(axes, changes);
     const auto steps = axes | std::views::take(same ? 1 : 2) | std::views::filter([&](const Resized_axis& axis) {
