@@ -5,57 +5,55 @@ public import Rendering
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public struct ColorMatch: Sendable {
-    @MemberwiseInit(.public) public struct Fit: Equatable, Sendable {
-        public var rounds: Int = 12
-        public var size: Int = 25
-        public var smoothing: Int = 2
-        public var seed: UInt32 = 0
-        public var adaptation: Float = 0.75
-        public var span: Float = 1.25
-        public var clipping: Float = 0.98
+@MemberwiseInit(.public) public struct ColorMatch: Sendable {
+    @MemberwiseInit(.public) public struct Reference: Sendable {
+        public var picture: any MTLTexture
+        public var matte: (any MTLTexture)? = nil
     }
 
-    public var settings: Color_match
-    public var protection: (any MTLTexture)?
-    private let lattice: any MTLTexture
+    @MemberwiseInit(.public) public struct Region: Sendable {
+        public var references: [Reference]
+        public var change: Color_match = .standard
+        public var anchors: [Imaging_color_move] = []
+        public var matte: (any MTLTexture)? = nil
+        public var table: (any MTLTexture)? = nil
+    }
 
-    // --- [FITTING]
+    public var regions: [Region]
+    public var fit: imaging_match_fit = .standard
+    public var kept: (any MTLTexture)? = nil
 
-    public static func fit(
-        source: any MTLTexture, references: [any MTLTexture], by fit: Fit = Fit(), settings: Color_match = .standard, protection: (any MTLTexture)? = nil
-    ) throws(RenderingError) -> (match: Self, passes: [Pass]) {
-        try RenderingError.requireCompatible(references, source)
-        try RenderingError.require(0...256 ~= fit.rounds, .capacity(fit.rounds, limit: 256))
-        try RenderingError.require(
-            !references.isEmpty && 2...128 ~= fit.size && 0...64 ~= fit.smoothing && 0...1 ~= fit.adaptation && fit.span > 0 && fit.span.isFinite && fit.clipping > 0, .parameters)
-        let tables = try (0..<2).map { _ throws(RenderingError) in try ImageGPU.surface(source, width: fit.size * fit.size, height: fit.size, format: .rgba16Float) }
-        let curve = try ImageGPU.surface(source, width: Int(match_bins), height: 1, format: .r32Float)
-        let whole = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: curve.width, height: 1, depth: 1))
-        let rounds = max(fit.rounds, 1)
-        let matched = (0..<rounds).flatMap { round in
-            let record = Pass.Argument.value(Color_match_round(round: UInt32(round), seed: fit.seed, adaptation: fit.rounds == 0 ? 0 : fit.adaptation, span: fit.span, clipping: fit.clipping))
-            return [
-                ImageGPU.kernel("color_match_curve", into: curve, reading: [source, references[round % references.count], tables[round % 2]], buffers: [record], grid: whole),
-                ImageGPU.kernel("color_match_displaced", into: tables[(round + 1) % 2], reading: [tables[round % 2], curve], buffers: [record])
-            ]
+    // --- [PASSES]
+
+    public func plan(of scene: any MTLTexture, version: UInt64? = nil, returningTables: Bool = false, into picture: any MTLTexture) -> Pass.Plan {
+        let mattes = regions.enumerated().map { index, region in (Self.role(.mattes, index), region.matte) }
+        let tables = regions.enumerated().map { index, region in (Self.role(.changes, index), region.table) }
+        let references = regions.flatMap(\.references).enumerated().flatMap { index, reference in
+            [(Self.role(.references, index), reference.picture), (Self.role(.reference_mattes, index), reference.matte)]
         }
-        let smoothed = (rounds..<rounds + fit.smoothing).map { step in ImageGPU.kernel("color_match_smoothed", into: tables[(step + 1) % 2], reading: [tables[step % 2]]) }
-        return (Self(settings: settings, protection: protection, lattice: tables[(rounds + fit.smoothing) % 2]), matched + smoothed)
+        let bound = ([(.scene, scene), (.kept, kept)] + mattes + tables + references).compactMap { role, texture in role.map { role in (role, texture) } }
+        let reading = Dictionary(bound) { first, _ in first }.mapValues { texture in texture.map { texture in Pass.Plan.Resource.texture(texture, version: version) } }
+        let making = returningTables ? Set(tables.filter { _, table in table == nil }.compactMap(\.0)) : []
+        let rows = regions.map { region in imaging_match_region(change: region.change, references: UInt32(region.references.count), anchors: UInt32(region.anchors.count)) }
+        return Pass.Plan(reading: reading, writing: [.picture: .texture(picture)], making: making, library: .imaging) { [fit, anchors = regions.flatMap(\.anchors)] request, storage, size, refusal in
+            unsafe rows.withUnsafeBufferPointer { rows in
+                unsafe anchors.withUnsafeBufferPointer { anchors in
+                    unsafe withUnsafePointer(to: imaging_match(fit: fit, regions: rows.baseAddress, region_count: rows.count, anchors: anchors.baseAddress, anchor_count: anchors.count)) { match in
+                        unsafe imaging_match_plan(match, request, storage, size, refusal)
+                    }
+                }
+            }
+        }
     }
 
-    // --- [APPLYING]
+    public static func table(of region: Int, in results: Pass.Plan.Results) -> (any MTLTexture)? { role(.changes, region).flatMap { role in results[role] }?.texture }
 
-    public func passes(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let shares = [settings.strength, settings.tone, settings.color, settings.neutral_protection, settings.protection]
-        try ImageGPU.match([source], target, sampling: [lattice] + [protection].compactMap(\.self))
-        try RenderingError.require(
-            shares.allSatisfy { share in 0...1 ~= share } && [settings.limit, settings.neutral_reach, settings.protected_reach].allSatisfy { $0 > 0 && $0.isFinite }, .parameters)
-        return [ImageGPU.kernel("color_match_applied", into: target, reading: [source, lattice, protection], buffers: [.value(settings)])]
-    }
+    private static func role(_ first: imaging_match_role, _ index: Int) -> imaging_match_role? { imaging_match_role(rawValue: first.rawValue + UInt32(index)) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension imaging_match_fit { public static let standard = Self(rounds: 12, side: 25, smoothing: 2, seed: 0, adaptation: 0.75, span: 1.25, clipping: 0.98, peak: 1) }
 
 extension Color_match {
     public static let standard = Self(
