@@ -20,7 +20,7 @@ enum : uint32_t { imaging_deconvolution_most_taps = 255U, imaging_deconvolution_
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum imaging_deconvolution_role : uint32_t {
+typedef enum __attribute__((enum_extensibility(closed))) imaging_deconvolution_role : uint32_t {
     imaging_deconvolution_role_picture MEANING("The blurred picture in linear light, premultiplied"),
     imaging_deconvolution_role_spread MEANING(
         "Where the light of one pixel landed, in red, green and blue: the blur of a lens at that focus, or the path of a shake. Each lane counts by its share of its own sum"),

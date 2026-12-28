@@ -20,8 +20,6 @@ Tags:
     - { Name: Measured_band, EnumKind: CFClosedEnum }
     - { Name: Measured_column, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reduction, EnumKind: CFClosedEnum }
-    - { Name: Repair_evidence, EnumKind: CFClosedEnum }
-    - { Name: Repair_stage, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
     - { Name: Lut_interpolation_code, EnumKind: CFClosedEnum }

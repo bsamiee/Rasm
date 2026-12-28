@@ -8,6 +8,14 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 #endif
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -41,13 +49,36 @@ typedef struct Imaging_guided {
     float radius MEANING("Half width of the window, in whole texels of the reduced picture, or for a view in the units of its place");
 } Imaging_guided;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_guided_role : uint32_t {
+    imaging_guided_role_picture,
+    imaging_guided_role_guide MEANING("Picture whose edges are kept, at any size. The picture itself where absent"),
+    imaging_guided_role_weights MEANING("Say of each place in the averages, in red, at any size"),
+    imaging_guided_role_smoothed
+} imaging_guided_role;
+
+typedef struct imaging_guided_filter {
+    Guide_measure guide;
+    float tolerance PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Step of the guide that counts as an edge") USUAL(0.02F, 0.3F);
+    uint32_t radius PARAMETER("px", 1, 4096, "Half width of the window") USUAL(4, 64);
+    uint32_t reduction MEANING("Pixels along a side of one texel of the averages, 0 to follow the radius");
+    uint32_t scalar MEANING("1 to average the red channel alone");
+} imaging_guided_filter;
+
 static_assert(sizeof(Guide_measure) == 20U && alignof(Guide_measure) == 4U);
 static_assert(sizeof(Imaging_guided) == 28U && alignof(Imaging_guided) == 4U);
+static_assert(sizeof(imaging_guided_filter) == 36U && alignof(imaging_guided_average) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
 static inline uint32_t imaging_guided_reduction(const uint32_t radius) { return radius >= 16U ? 4U : radius >= 8U ? 2U : 1U; }
+
+[[gnu::nothrow]] size_t imaging_guided_filter_plan(
+    const imaging_guided_filter* _Nonnull filter, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
 #else
 namespace guided {
 
