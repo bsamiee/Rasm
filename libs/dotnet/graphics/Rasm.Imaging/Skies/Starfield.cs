@@ -269,7 +269,8 @@ public sealed record Starfield : IEffect<Starfield> {
     public Option<NoiseSource> DustNoise { get; init; }
     public Option<Coverage> NebulaCoverage { get; init; }
     public Option<Coverage> DustCoverage { get; init; }
-    [Usual(0d, 1d)] public Vector2 DustBand { get; init; } = new(0.42f, 0.68f);
+    [Description("Shares of the sky, ordered from its clearest place to its darkest, between which the lanes grow from none to full"), Range(0d, 1d)]
+    public Vector2 DustBand { get; init; } = new(0.17f, 0.98f);
     [Range(0d, double.PositiveInfinity)] public Vector3 Extinction { get; init; } = new(0.8f, 1f, 1.3f);
     [Range(0d, double.PositiveInfinity), Usual(0d, 6d)] public float NebulaPower { get; init; } = 2f;
     [Range(0f, 1f)] public float NebulaAlignment { get; init; } = 1f;
@@ -318,8 +319,10 @@ public sealed record Starfield : IEffect<Starfield> {
                   Elements = placed.Elements with { Travel = placed.Elements.Travel + Velocity * elapsed, Parallax = Parallax, Zoom = Flight is 0f ? Option<float>.None : Flight * elapsed },
               }
               let field = new ProceduralField.Starfield(
-                  this, stars, colors, spread, clouds, nebulaMask.Flatten(), dustMask.Flatten(), context.Encoding, context.Frame(Placement), context.Shares(Placement))
-              select Some(SkyExposure is 0f ? context.Light(field) : context.Layer(field));
+                  this, stars, colors, spread, clouds, nebulaMask.Flatten(), dustMask.Flatten())
+              select Some<EffectResult>(new EffectResult.Layer(context.Field(field).Converted(ColorEncoding.Linear(context.Working), context.Encoding)) {
+                  AddsLight = true, Backdrop = SkyExposure is 0f ? None : Some(input.Exposed(SkyExposure)),
+              });
 
     [Description("Farthest the light of a level's brightest star shows from its place")]
     public double Reach(PointScatter stars, int level, double pixel) {

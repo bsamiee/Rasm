@@ -45,26 +45,7 @@ internal static class ProceduralKernels {
             Printing print => Impressions.Encode(print, generated.Extent),
             Tiling tiles => Tilings.Encode(tiles, generated.Extent),
             DrawnVectors drawn => VectorPicture.Lowered(drawn),
-            ProceduralField.Starfield { Settings: var sky, Stars: var stars } starfield =>
-                from nebula in sky.UsesNebulaNoise ? sky.Nebula.Parameters(stars.Elements.Time) : default(metal_noise_source_parameters)
-                from dust in (sky.Dust > 0f ? sky.DustNoise : default).Traverse(source => source.Parameters(stars.Elements.Time)).As()
-                from visits in Populations.Visits(starfield)
-                let shutter = (float)sky.Shutter.TotalSeconds
-                select (Work)Dispatch(bind => new Starfield_layer {
-                    stars = new metal_star_parameters {
-                        population = stars.Parameters(plane => bind(plane)), instrument = starfield.Instrument.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
-                        instrument_radius = sky.Instrument.Map(held => (float)(held.Field / sky.View)).IfNone(0f), streak = sky.Velocity * shutter, flight = sky.Flight * shutter,
-                        zenith = new Vector3(0f, -(float)sky.View.Radians, (float)sky.Zenith.Radians), extinction = sky.AirOpacity,
-                        halo = sky.Halo, halo_radius = sky.HaloRadius, halo_falloff = sky.HaloFalloff, spikes = sky.Spikes, spike_length = sky.SpikeLength, spike_width = sky.SpikeWidth,
-                        spike_count = sky.Points, spike_angle = (float)double.Ieee754Remainder(sky.SpikeRotation.Radians, double.Tau), twinkle = sky.Twinkle,
-                        twinkle_rate = sky.TwinkleRate, twinkle_color = sky.TwinkleColor, shutter = shutter, floor = sky.Floor, crowding = sky.Crowding,
-                    },
-                    nebula = nebula, frame = starfield.Frame, within = starfield.Shares, star_color_count = (uint)starfield.StarColors.Samples.Length,
-                    nebula_density = sky.NebulaDensity, nebula_gain = Gain(sky.NebulaExposure), dust = sky.Dust, dimming = 1f - float.Exp2(sky.SkyExposure),
-                    dust_noise = dust.IfNone(nebula), nebula_mask = starfield.NebulaMask.Map(plane => bind(plane)).IfNone(default(metal_table_texture)),
-                    dust_mask = starfield.DustMask.Map(plane => bind(plane)).IfNone(default(metal_table_texture)), dust_band = sky.DustBand,
-                    extinction = sky.Extinction, nebula_power = sky.NebulaPower, nebula_alignment = sky.NebulaAlignment, dust_alignment = sky.DustAlignment,
-                }, [ColorKernels.Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)]),
+            ProceduralField.Starfield stars => Starfields.Encode(stars, generated.Extent),
             ProceduralField.InstrumentSpread { Instrument: var pupil } => new Work.Kernel(KernelRecord.Of(new star_instrument {
                 wavelength = pupil.Bands * 1e-9f, bandwidth = pupil.Bandwidth, aperture = (float)pupil.Aperture.Meters, obstruction = pupil.Obstruction,
                 edge_angle = (float)pupil.EdgeAngle.Radians, edges = (uint)pupil.Edges, vanes = (uint)pupil.Vanes, vane_width = (float)pupil.VaneWidth.Meters,

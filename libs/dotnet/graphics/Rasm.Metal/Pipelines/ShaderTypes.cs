@@ -26,7 +26,7 @@ namespace Rasm.Metal.Pipelines;
 
 internal enum ShaderFunction {
     ChartScaledColors, ColorProgram, ColorProgramFragment, CornerColors, DepthMeters, Distance, EffectPrismDelays,
-    EffectPrismPicture, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
+    EffectPrismPicture, EffectStarField, EffectStarFieldVaried, EffectTransitionContainer, EffectTransitionCurtain, EffectTransitionFlat, EffectTransitionGenie, EffectTransitionMelt,
     EffectTransitionMorph, EffectTransitionPage, EffectTransitionPanels, GamutCheck, ImagingAntialiasSignal, ImagingCoherentLines, ImagingColorMoves,
     ImagingCorrelation, ImagingCubicUpsample, ImagingDefectsFound, ImagingDensity, ImagingDepthVeil, ImagingDigest, ImagingEdgeMatte, ImagingEdgeResponse,
     ImagingExtremum, ImagingExtremumRuns, ImagingFilmClouds, ImagingFilmDevelopment, ImagingFilmDyes, ImagingFilmExposure, ImagingFilmFinish, ImagingFilmGrain,
@@ -264,7 +264,7 @@ public static partial class ShaderTypes {
         };
     }
 
-    internal static partial Primary_parameters Parameters(this ColorTransform.Primary source, Vector3 luminance);
+    internal static partial Primary_parameters Parameters(this PrimaryCorrection source, Vector3 luminance);
 
     internal static partial Gain_decode Parameters(this Gain_encode source, float weight, uint channels);
 
