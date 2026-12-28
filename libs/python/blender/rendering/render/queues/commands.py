@@ -1,4 +1,4 @@
-"""Registers queue commands and submits plans for background preparation."""
+"""Commands of the render queue: send a plan, resume, stop and inspect a run, and take part in one from this machine."""
 
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -9,11 +9,8 @@ from pathlib import Path
 from typing import ClassVar, TYPE_CHECKING
 
 import bpy
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
-
 from expression import Error, NOTHING, Ok, Option, option, Some
+from expression.collections import seq
 import msgspec
 
 from rasm.addons.addon import Addon
@@ -28,36 +25,42 @@ from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.registration.registries import CliCommand
 from rasm.addons.settings.attachments import TextRecord
 from rasm.addons.settings.preferences import Preference
+from rasm.blend_files.packing import Pack, pack
 from rasm.blend_files.session import save_blend
+from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.structs import BpyStruct, context_member
 from rasm.datablocks.rna.writes import write
-from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Faults, Outcome, Reason, typed
 from rasm.records.fields import Identifier
-from rasm.records.files import RecordFile
+from rasm.records.files import RecordFile, Update
 from rasm.records.hashes import content_hash
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.execution.preflight import file_audit, Preflight, preflight, templated
 from rasm.render.execution.renderers import NativeRenderer, Renderer
 from rasm.render.files.routing import RoutingRow
-from rasm.render.queues.controls import cancel_shutdown, open_log, pack_blend, post_test_notice, resume, stop
+from rasm.render.paths.templates import OutputPath
 from rasm.render.queues.plans import Dispatch, JobScope, Plan, PLAN_DECODER, ranged, scene_of, usual_frames
 from rasm.render.queues.preferences import Queued, QueuePreferences
-from rasm.render.queues.progress import Observed, QUEUES
+from rasm.render.queues.progress import no_trailing, Observed, PrepareArguments, QUEUES
 from rasm.render.queues.queue import Dispatcher
-from rasm.render.queues.records import PrepareArguments
 from rasm.render.queues.snapshots import prepared
-from rasm.render.queues.supervision import supervised
 from rasm.render.queues.temporal import Temporal
 from rasm.render.queues.worker import commanded, worked
 from rasm.render.resolution.controls import FrameSize
 from rasm.render.sets.controls import RenderSet
 from rasm.render.view_layers.selection import layer_of
-from rasm.render_jobs.queues.files import RunFile, Watched
-from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, RenderFrames
+from rasm.render_jobs.queues.files import QueueFile, RunFile, Watched
+from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, RenderFrames, RenderQueue
+from rasm.render_jobs.queues.notices import due_notice, Failed, Notice, Test
+from rasm.render_jobs.queues.progress import Ending, Progress
 from rasm.render_jobs.workers.commands import Program, RunCommand
-from rasm.render_jobs.workers.supervision import Run
+from rasm.render_jobs.workers.supervision import awake, PowerOff, Run, shutdown, supervise
 from rasm.render_jobs.workers.targets import JobFile, MachinePool, Renderon, Submission
+
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
+
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -289,6 +292,120 @@ def launched(dispatcher: Dispatcher, plan: Plan, preferences: QueuePreferences, 
         return Finished(reports=(("INFO", f"{len(plan.scopes)} jobs preparing, logs in {addon.log.folder}"),))
 
     return arguments.capture.to_result_with(lambda: Fault.of(Reason.ABSENT, bpy.data, member="source blend")).bind(lambda capture: state.cancel().bind(lambda _: captured(capture)))
+
+
+# --- [RUNS]
+
+
+def resume(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
+    """Renders what is left of a queue on its machines, starting those that have left it."""
+
+    def resumed(held: tuple[Submission, QueueFile, Watched]) -> Outcome[Finished]:
+        sent, file, run = held
+        if not run.progress.remaining(run.queue):
+            return Error(Fault.of(Reason.ABSENT, file.path, member="frames left to render"))
+        started = sent.target.resume(file, dispatcher.state.host) if isinstance(sent.target, MachinePool) else file.resume().map(lambda _: sent)
+        return started.map(lambda submission: Finished(reports=(("INFO", submission.file), *(("WARNING", message) for message in submission.away))))
+
+    return dispatcher.current(call.context).bind(resumed).bind(lambda done: dispatcher.watched().map(lambda _: done))
+
+
+def stop(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
+    """Stops the queue on every machine that renders it, or its preparation while that runs."""
+    state = dispatcher.state
+
+    def requested() -> Outcome[Finished]:
+        return dispatcher.current(call.context).bind(lambda held: held[1].stop().map(lambda _: Finished(reports=(("INFO", f"Stop requested for {held[1].key}"),))))
+
+    match state.preparing:
+        case arguments, _:
+
+            def selected(manager: bpy.types.WindowManager) -> Outcome[Finished]:
+                if dispatcher.queued.struct(manager).plan != arguments.plan:
+                    return requested()
+                return state.cancel().bind(lambda stopped: stopped.map(lambda record: Ok(Finished(reports=tuple(("INFO", message) for message in record.messages)))).default_with(requested))
+
+            return context_member(call.context, bpy.types.WindowManager).bind(selected)
+        case None:
+            return requested()
+
+
+def open_log(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
+    """Opens this machine's log of the last sent queue, the folder with those of others where it renders none, or the logs of the `prepare` command its plan ran."""
+
+    def opened(_plan: str) -> Outcome[Finished]:
+        log = (
+            dispatcher.state.observed
+            .bind(lambda held: held.sent)
+            .bind(lambda sent: option.of_optional(sent.queue))
+            .map(lambda file: own if (own := file.log(dispatcher.state.host.machine)).is_file() else file.folder)
+            .default_value(call.addon.log.folder)
+        )
+        return call_operator(bpy.ops.wm.path_open, {"filepath": str(log)}).map(lambda _: Finished())
+
+    return (
+        context_member(call.context, bpy.types.WindowManager)
+        .bind(lambda manager: dispatcher.queued.struct(manager).dispatched.to_result_with(lambda: Fault.of(Reason.ABSENT, dispatcher.queued, member="plan")))
+        .bind(opened)
+    )
+
+
+def cancel_shutdown(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
+    """Calls off the shutdown of the machines that would follow the queue."""
+    return dispatcher.current(call.context).bind(lambda held: held[1].keep_on()).map(lambda _: Finished(reports=(("INFO", "Shutdown canceled"),)))
+
+
+def pack_blend(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
+    """Packs the saved blend file and its dependencies beside the render outputs."""
+    moment = datetime.datetime.now(datetime.UTC).astimezone()
+
+    def started(path: OutputPath) -> Outcome[Finished]:
+        target = path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}"
+
+        def finished(packed: Outcome[Pack]) -> Outcome[None]:
+            def recorded(held: Pack) -> Outcome[None]:
+                call.addon.log.logger.info("Asset pack written", blend=str(held.blend), files=held.transferred)
+                return accumulated(Error((found,)) for found in held.skipped).map(lambda _: None)
+
+            return packed.bind(recorded)
+
+        return pack(target).bind(lambda job: call.addon.scheduler.run(job.then(finished))).map(lambda _: Finished(reports=(("INFO", f"Packing into {target}"),)))
+
+    return context_member(call.context, bpy.types.Scene).bind(lambda scene: dispatcher.routing.pathed.path(scene, moment.date())).bind(started)
+
+
+def post_test_notice(dispatcher: Dispatcher, call: Call) -> Outcome[Finished]:
+    """Posts a test notice to the listener topic."""
+    return dispatcher.preference.read(call.addon).bind(lambda preferences: dispatcher.posted(preferences.listener, Test())).map(lambda _: Finished(reports=(("INFO", "Notice posted"),)))
+
+
+# --- [SUPERVISION]
+
+
+def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, ...]) -> Outcome[int]:
+    """Renders a saved queue on this machine, sleep held off while the preferences keep it awake, posting the notices its own work calls for, or runs another program to its exit."""
+    addon, host = dispatcher.addon, dispatcher.state.host
+
+    def rendered(run: Run, preferences: QueuePreferences) -> Outcome[int]:
+        def posted(notice: Notice) -> None:
+            addon.log.logging_faults(dispatcher.posted)(preferences.listener, notice).to_optional()
+
+        def changed(queue: RenderQueue, update: Update[Progress]) -> None:
+            seq.iter(posted)(due_notice(queue, update.before, update.after, datetime.datetime.now(datetime.UTC)).to_list())
+
+        def refused(faults: Faults) -> Outcome[Progress]:
+            if faults[0].reason is not Reason.LOCKED:
+                posted(Failed(job=host.machine, reason=" ".join(fault.message for fault in faults)))
+            return Error(faults)
+
+        operation = partial(supervise, run, host, changed=changed, power_off=PowerOff(delay=datetime.timedelta(minutes=1), perform=shutdown) if preferences.shutdown else None)
+        return (awake(operation) if preferences.awake else operation()).or_else_with(refused).map(lambda progress: int(progress.ending is Ending.FAILED))
+
+    match run:
+        case Program(log=log, argv=argv):
+            return no_trailing(RunCommand.SUPERVISE, trailing).bind(lambda _: host.run(Path(log), argv)).map(lambda _: 0)
+        case Run():
+            return no_trailing(RunCommand.SUPERVISE, trailing).bind(lambda _: dispatcher.preference.read(addon)).bind(partial(rendered, run))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

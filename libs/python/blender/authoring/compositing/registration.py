@@ -23,7 +23,7 @@ from rasm.compositing.preparation.render import StagedRender
 from rasm.compositing.previews.effects import EffectTiles
 from rasm.compositing.stacks.graph import TermFiltering
 from rasm.compositing.stacks.layers import LayerStack, PINNED
-from rasm.compositing.stacks.registration import LayerStacks
+from rasm.compositing.stacks.store import LayerStacks
 from rasm.compositing.strips import Strips
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Outcome

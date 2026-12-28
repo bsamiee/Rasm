@@ -23,8 +23,8 @@ from rasm.render.files.unfinished import bring_in, write_aside
 from rasm.render.files.written import native_files, node_files, Written
 from rasm.render.paths.templates import today
 from rasm.render.queues.plans import scene_of
+from rasm.render.queues.progress import no_trailing
 from rasm.render.queues.queue import Dispatcher
-from rasm.render.queues.records import no_trailing
 from rasm.render.queues.temporal import Blend, reconstructed
 from rasm.render_jobs.queues.inventory import Job, RenderFrames, Task
 from rasm.render_jobs.workers.batches import Batch, receive_batch

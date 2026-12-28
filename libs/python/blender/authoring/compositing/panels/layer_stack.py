@@ -40,8 +40,7 @@ from rasm.compositing.panels.effects import node_editors
 from rasm.compositing.panels.layer_commands import add_effect_to_layer, add_mask, edit_layer, LAYER_SOURCES, new_stack, operators, select_output, STACK_COMMANDS
 from rasm.compositing.stacks import documents
 from rasm.compositing.stacks.layers import Edit, EFFECTS, LayerStack, OWNERSHIP, StackLayer, StackTarget, TITLE
-from rasm.compositing.stacks.registration import LayerStacks
-from rasm.compositing.stacks.store import LayerStackService, Selection
+from rasm.compositing.stacks.store import LayerStacks, LayerStackService, Selection
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.enums import IconedItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, owning_id

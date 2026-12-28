@@ -16,8 +16,7 @@ from rasm.render.execution.render import render, RenderCall
 from rasm.render.files.written import Written
 from rasm.render.paths.templates import ScenePaths
 from rasm.render.queues.jobs import render_queue
-from rasm.render.queues.plans import JobScope, Plan
-from rasm.render.queues.versions import reserved
+from rasm.render.queues.plans import JobScope, Plan, reserved
 from rasm.render.queues.worker import open_batch, Publish
 from rasm.render_jobs.queues.inventory import Frames, Task
 from rasm.render_jobs.workers.batches import Batch
