@@ -79,8 +79,8 @@ template <typename Layer>
     const bool stepped = record.lines.interval > 0.0F || (record.scale.interval > 0.0F && record.scale.banding > 0.0F);
     const float2 slope = stepped ? float2(steep(float2(1.0F, 0.0F)), steep(float2(0.0F, 1.0F))) : float2(0.0F);
     const float4 color = Value_colors::of(record.scale, shading_texture_table{}, record.colors, site.items<field_knot>()).across(center.x, slope);
-    const float ink = graphics::charts::isoline_ink(record.lines, record.scale, center.x, slope);
-    return site.shown(center.y * source_over(premultiply(color), premultiply(float4(record.lines.ink), ink)));
+    const float4 ink = graphics::charts::isoline_ink(record.lines, record.scale, center.x, slope);
+    return site.shown(center.y * source_over(premultiply(color), premultiply(ink)));
 }
 
 #endif
