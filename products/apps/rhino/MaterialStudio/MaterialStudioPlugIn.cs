@@ -11,6 +11,7 @@ namespace MaterialStudio;
 internal abstract class MaterialStudioPlugIn : IDefined<PlugInDefinition> {
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
+        Logger = PlugInTelemetry.Logger(),
         Views = [StudioPanel.Definition],
         Registered = [DesignMaterial.Registered(TimeProvider.System)],
         Commands = [StudioPanel.Command],

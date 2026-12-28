@@ -38,6 +38,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     public static PlugInDefinition Definition { get; } = new() {
         LoadTime = PlugInLoadTime.AtStartup,
+        Logger = PlugInTelemetry.Logger(),
         Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + ArchIncrements.Definition.Cons(s_actions),
         Load = [
             ArchIncrements.Load,

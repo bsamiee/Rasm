@@ -1,13 +1,12 @@
+using System.Reflection;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns.Licenses;
-using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Views;
@@ -114,7 +113,13 @@ public sealed record DocumentSlot<T>(Guid Key) where T : notnull {
             .Map(static acquired => acquired.Held.Value)).OnMainThread;
 }
 
-public sealed record PlugInDefinition {
+public interface IPlugInDefinition {
+    public PlugInDefinition PlugIn { get; }
+}
+
+public sealed record PlugInDefinition : IPlugInDefinition {
+    PlugInDefinition IPlugInDefinition.PlugIn => this;
+
     public Option<CommandPresentation> Presentation { get; init; }
     public Option<PlugInLoadTime> LoadTime { get; init; }
     public Option<LicenseDefinition> License { get; init; }
@@ -124,10 +129,10 @@ public sealed record PlugInDefinition {
     public Seq<HostView> Views { get; init; }
     public Seq<Registration> Registered { get; init; }
     public Option<RuiFile> Toolbars { get; init; }
-    public Option<DisplayModeSpec> Modes { get; init; }
     public Seq<RhinoTheme> Themes { get; init; }
     public Func<Scheme, SchemeDefinition> Schemes { get; init; } = static _ => new();
-    public Seq<string> Instrumentation { get; init; }
+    public Func<Either<Skin, PlugIn>, Assembly, IO<ILogger>> Logger { get; init; } = static (_, assembly) => CommandWindowLoggerProvider.Logger(assembly);
+    public Seq<IO<Unit>> Startup { get; init; }
     public Seq<IO<Unit>> Load { get; init; }
     public Seq<IO<Unit>> Started { get; init; }
     public Seq<DocumentBinding> Documents { get; init; }
@@ -160,8 +165,7 @@ public sealed record PlugInDefinition {
            from commands in CommandDefinition.Register(session, plugIn, Commands)
            from views in ViewCatalog.Load(new ViewCatalog(Views) { Help = Help })
            from toolbars in Toolbars.Filter(static file => !file.Menus.IsEmpty || !file.Extensions.IsEmpty).Traverse(static file => file.Register).As()
-           from effects in when((registered + Registered).Exists(static registration => registration is Registration.Scan { Scanner: var scanner } && scanner == Scanner.Effects), EffectList.Following).As()
-           from modes in Modes.Traverse(DisplayModes.Declared).As()
+           from startup in Startup.IterM(identity).Scoped()
            from themes in when(!Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
            from scheme in Scheme.Active
            from schemes in Schemes(scheme).Applied(scheme, body)

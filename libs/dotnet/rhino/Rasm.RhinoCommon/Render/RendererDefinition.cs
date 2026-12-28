@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render;
+using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Renderers;
@@ -21,28 +21,26 @@ using Rhino.Render;
 using Rhino.UI;
 using Rhino.UI.Controls;
 
-namespace Rasm.RhinoCommon.PlugIns;
+namespace Rasm.RhinoCommon.Render;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record SaveType(IterableNE<FileExtension> Extensions, string Description, Func<RenderWindow, FilePath, bool, IO<Unit>> Write);
 
-public sealed record RendererDefinition {
+public sealed record RendererDefinition : IPlugInDefinition {
     public required PlugInDefinition PlugIn { get; init; }
     public required RenderEngine Engine { get; init; }
     public Seq<RenderPlugIn.RenderFeature> Features { get; init; } = [RenderPlugIn.RenderFeature.RenderWindow, RenderPlugIn.RenderFeature.RenderInWindow];
     public Seq<SaveType> SaveTypes { get; init; }
     public Func<Seq<Guid>, Seq<Guid>> ContentTypes { get; init; } = identity;
     public Func<Seq<Guid>, Seq<Guid>> RenderSections { get; init; } = identity;
-    public Seq<HostView.Tab> Tabs { get; init; }
-    public Seq<HostView.Pane> Panes { get; init; }
+    public Seq<RenderWindowView.Tab> Tabs { get; init; }
+    public Seq<RenderWindowView.Pane> Panes { get; init; }
     public Seq<HostView.Section> SettingsSections { get; init; }
     public Seq<HostView.Section> SunSections { get; init; }
     public Option<HostView.Page> RenderPage { get; init; }
     public Option<PreviewProvider> Preview { get; init; }
     public bool PreferBasicContent { get; init; }
-
-    internal Seq<HostView> Views => [.. Tabs, .. Panes, .. SettingsSections, .. SunSections];
 }
 
 public sealed class RenderBody {
@@ -143,13 +141,13 @@ public sealed class RenderBody {
 
     // --- [REGISTRATION]
 
-    public void RegisterRenderPanels(RenderPanels panels) => ignore(_owner.Run(ViewCatalog.RenderPanes(panels)));
+    public void RegisterRenderPanels(RenderPanels panels) => ignore(_owner.Run(RenderHosts.Register(panels, _definition.Panes)));
 
-    public void RegisterRenderTabs(RenderTabs tabs) => ignore(_owner.Run(ViewCatalog.RenderTabs(tabs)));
+    public void RegisterRenderTabs(RenderTabs tabs) => ignore(_owner.Run(RenderHosts.Register(tabs, _definition.Tabs)));
 
-    public void RenderSettingsCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(ViewCatalog.Sections(_definition.SettingsSections, sections)));
+    public void RenderSettingsCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(RenderHosts.Mount(_definition.SettingsSections, sections)));
 
-    public void SunCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(ViewCatalog.Sections(_definition.SunSections, sections)));
+    public void SunCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(RenderHosts.Mount(_definition.SunSections, sections)));
 
     public void RegisterCustomRenderSaveFileTypes(CustomRenderSaveFileTypes types)
         => ignore(_owner.Run(_definition.SaveTypes.IterM(type => IO.lift(() => types.RegisterFileType(
@@ -173,12 +171,12 @@ public sealed class RenderBody {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-public static partial class PlugInShell {
+public static class RendererShell {
     public static (PlugInBody PlugIn, RenderBody Render) Render<TDefinition>(RenderPlugIn host, HostMembers members, Seq<Registration> registered)
         where TDefinition : IDefined<RendererDefinition> {
         RendererDefinition definition = TDefinition.Definition;
         host.PerferBasicContent = definition.PreferBasicContent;
-        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition.PlugIn with { Views = definition.PlugIn.Views + definition.Views }, members, registered);
+        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition.PlugIn, members, registered);
         return (plugIn, new RenderBody(definition, plugIn.Owner));
     }
 }

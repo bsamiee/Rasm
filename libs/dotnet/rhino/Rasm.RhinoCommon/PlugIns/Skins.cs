@@ -27,6 +27,7 @@ using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
+using Rhino.PlugIns;
 using Rhino.Runtime;
 using Rhino.UI;
 using static Eto.Drawing.Point;
@@ -69,6 +70,7 @@ public sealed record SkinMembers(Func<bool> HasBootSplash, Action DismissBootSpl
 
 public sealed record SkinDefinition {
     public required TimeProvider Clock { get; init; }
+    public Func<Either<Skin, PlugIn>, Assembly, IO<ILogger>> Logger { get; init; } = static (_, assembly) => CommandWindowLoggerProvider.Logger(assembly);
     public Seq<PlugInReference> PlugIns { get; init; }
     public Option<string> ApplicationName { get; init; }
     public bool ReplaceBootSplash { get; init; }
@@ -100,7 +102,7 @@ public sealed class SkinBody {
         (_assembly, _definition, _members) = (assembly, definition, members);
         ApplicationName = definition.ApplicationName
             .IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? assembly.ManifestModule.Name);
-        _started = new(() => Telemetry.Open(host, assembly, [], owner => HostLifecycle.Closing.Within(_ => owner.Close)));
+        _started = new(() => SessionLogger.Open(host, assembly, definition.Logger(host, assembly), owner => HostLifecycle.Closing.Within(_ => owner.Close)));
     }
 
     private Fin<T> Run<T>(IO<T> work, [CallerMemberName] string operation = "") => _started.Value.Bind(owner => owner.Run(work, operation));

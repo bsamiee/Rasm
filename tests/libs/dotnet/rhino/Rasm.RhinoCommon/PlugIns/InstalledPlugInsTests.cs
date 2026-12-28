@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.Settings;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.PlugIns;

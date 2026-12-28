@@ -60,7 +60,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     public override bool OnActivate(bool active) => _frame.Activated(active);
 
-    public override void OnHelp() => ignore(Session.Run(HelpTopic.Shown(_page.Help)));
+    public override void OnHelp() => ignore(Session.Run(_page.ShowHelp));
 
     public override bool OnApply() => Session.Run(Settled(_held.Accept)).IsSucc;
 
@@ -75,7 +75,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private IO<Unit> Settled(IO<Unit> settle) => settle >> IO.lift(() => { Modified = false; });
 
     private IO<Mounted> Mounting(RowScope scope)
-        => from mounted in HostedView.Opened(_page, scope)
+        => from mounted in _page.Open(scope)
            from discarded in Scopes.Released(_held.Discard.OnMainThread)
            from closed in OperatingSystem.IsMacOS()
                ? HostedView.Loaded(_frame.Control, WindowClosed)

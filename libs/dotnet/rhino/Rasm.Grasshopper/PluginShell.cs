@@ -14,7 +14,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
-using Rhino.FileIO;
 
 namespace Rasm.Grasshopper;
 
@@ -76,26 +75,13 @@ public static class Hosting {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static class PluginShell {
-
-    // --- [KINDS]
-
-    public static PluginMembers Plugin<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<PlugInDefinition> => Members(host, typeof(TDefinition).Assembly, hosted);
-
-    public static PluginMembers Import<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<FileDefinition<FileReadOptions>>
-        => Members(host, typeof(TDefinition).Assembly, hosted);
-
-    public static PluginMembers Export<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<FileDefinition<FileWriteOptions>>
-        => Members(host, typeof(TDefinition).Assembly, hosted);
-
-    public static PluginMembers Render<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<RendererDefinition> => Members(host, typeof(TDefinition).Assembly, hosted);
-
-    public static PluginMembers Digitizer<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<DigitizerDefinition> => Members(host, typeof(TDefinition).Assembly, hosted);
-
-    private static PluginMembers Members(Plugin host, Assembly body, Seq<Hosted> hosted)
-        => Members(host, body, hosted, hosted.Choose(static item => Optional(item as Hosted.Plugin)), () => Session.Run(
+    public static PluginMembers PlugIn<TDefinition>(Plugin host, Seq<Hosted> hosted) where TDefinition : IDefined<IPlugInDefinition> {
+        Assembly body = typeof(TDefinition).Assembly;
+        return Members(host, body, hosted, hosted.Choose(static item => Optional(item as Hosted.Plugin)), () => Session.Run(
             from id in IO.lift(Conversions.Identified(body))
             from loaded in InstalledPlugIns.Load(new PlugInReference.Keyed(id), new LoadOptions())
             select unit));
+    }
 
     internal static PluginMembers Members(Plugin host, Assembly body, Seq<Hosted> hosted, Seq<Hosted.Plugin> plugins, Func<Fin<Unit>> load) {
         Fin<GrasshopperDefinition> declared = plugins switch {

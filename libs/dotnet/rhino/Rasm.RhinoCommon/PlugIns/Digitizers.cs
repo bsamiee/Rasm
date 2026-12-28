@@ -8,7 +8,7 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record DigitizerDefinition {
+public sealed record DigitizerDefinition : IPlugInDefinition {
     public required PlugInDefinition PlugIn { get; init; }
     public required UnitSystem Units { get; init; }
     public required double PointTolerance { get; init; }

@@ -9,7 +9,6 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
-using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
@@ -34,8 +33,6 @@ public sealed partial class HelpTopic {
     public IO<Unit> Show => Calls.Accepted(() => RhinoHelp.Show(_value)).OnMainThread;
 
     internal static Option<HelpTopic> Of(Option<HelpTopic> declared) => declared || ViewCatalog.Current.ToOption().Bind(static catalog => catalog.Help);
-
-    internal static IO<Unit> Shown(Option<HelpTopic> declared) => Of(declared).Traverse(static topic => topic.Show).As().Map(static _ => unit);
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
         => (value, validationError) = value.TrimOrNullify() switch {
@@ -114,21 +111,6 @@ public closed record HostView {
         public Option<int> Index { get; init; }
     }
 
-    public sealed record Tab : HostView {
-        public required EngineScope Scope { get; init; }
-    }
-
-    public sealed record Pane : HostView {
-        public required EngineScope Scope { get; init; }
-        public required bool InitialShow { get; init; }
-        public RenderPanels.ExtraSidePanePosition Position { get; init; } = RenderPanels.ExtraSidePanePosition.Left;
-    }
-
-    public sealed record ContentSection : HostView {
-        public required ContentScope Scope { get; init; }
-        public Seq<CommandItem<IO<Unit>>.Run> Actions { get; init; }
-    }
-
     public required Type Identity { get; init; }
     public required CommandPresentation Presentation { get; init; }
     public Option<HelpTopic> Help { get; init; }
@@ -136,7 +118,30 @@ public closed record HostView {
     public Option<Condition<RowScope>> Visible { get; init; }
     public Seq<Func<RowScope, IO<Mounted>>> Children { get; init; }
 
-    internal LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
+    public LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
+
+    public string HelpUrl => Conversions.Unset(HelpTopic.Of(Help).Map(static string (topic) => topic));
+
+    public IO<Unit> ShowHelp => HelpTopic.Of(Help).Traverse(static topic => topic.Show).As().Map(static _ => unit);
+
+    public IO<Mounted> Open(RowScope scope)
+        => from identified in IO.lift(Conversions.Identified(Identity))
+           from stacked in HostedView.Stacked(Children, scope)
+           let rules = Visible.ToSeq() + Enabled.ToSeq()
+           let evaluated = Evaluated(scope, stacked.Content)
+           from applied in rules.IsEmpty ? unitIO : evaluated
+           select rules.IsEmpty ? stacked : stacked with {
+               Listen = stacked.Listen >> Monoid.combine(rules.Map(rule => rule.Changed(scope))).Within(_ => evaluated),
+               Reread = stacked.Reread >> evaluated,
+           };
+
+    private IO<Unit> Evaluated(RowScope scope, Control content)
+        => from shows in Condition.Applies(Visible, scope)
+           from enables in Condition.Applies(Enabled, scope)
+           from applied in IO.lift(() => {
+               (content.Visible, content.Enabled) = (shows, enables);
+           }).OnMainThread
+           select unit;
 
     public IO<Unit> Show(RhinoDoc doc)
         => (this switch {
@@ -147,7 +152,7 @@ public closed record HostView {
                 Windows.Popped(popover, owner, Some(new RectangleF(owner.PointFromScreen(Mouse.Position), SizeF.Empty)), Some(doc))),
             Page page => page.Kind.Open(doc, page.Presentation.Name),
             PropertiesPage => new HostPanel(PanelIds.ObjectProperties).Show(doc),
-            Section or Tab or Pane or ContentSection => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Identity)),
+            Section => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Identity)),
         }).OnMainThread;
 }
 
@@ -158,6 +163,8 @@ public sealed record Mounted(Control Content) {
     public IO<Unit> Reset { get; init; } = unitIO;
     public HostEvent<Unit> Edited { get; init; } = HostEvent.Empty<Unit>();
     public Func<RhinoDoc, IO<Unit>> Scripted { get; init; } = static _ => unitIO;
+
+    public IO<Mounted> Styled => IO.lift(Content.UseRhinoStyle).Map(_ => this).OnMainThread;
 
     internal static Mounted Joined(Control stack, Seq<Mounted> parts)
         => new(stack) {

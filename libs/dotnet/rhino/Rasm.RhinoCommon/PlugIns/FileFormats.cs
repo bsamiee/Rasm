@@ -49,7 +49,7 @@ public sealed record FileRun<TOptions>(FilePath Path, RhinoDoc Document, TOption
             });
 }
 
-public sealed record FileDefinition<TOptions> where TOptions : class {
+public sealed record FileDefinition<TOptions> : IPlugInDefinition where TOptions : class {
     public required PlugInDefinition PlugIn { get; init; }
     public required IterableNE<FileFormat<TOptions>> Formats { get; init; }
 }

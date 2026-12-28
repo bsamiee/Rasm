@@ -13,7 +13,6 @@ using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Storage.Files;
-using Rhino.FileIO;
 using SuperLinq;
 using UUIDNext;
 
@@ -51,14 +50,6 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
 
     private static readonly XmlWriterSettings s_settings =
         new() { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true, Async = true };
-
-    private static readonly Seq<(Type Contract, Func<object?, Option<PlugInDefinition>> Read)> s_definitions = [
-        Defining<PlugInDefinition>(static definition => definition),
-        Defining<RendererDefinition>(static definition => definition.PlugIn),
-        Defining<FileDefinition<FileReadOptions>>(static definition => definition.PlugIn),
-        Defining<FileDefinition<FileWriteOptions>>(static definition => definition.PlugIn),
-        Defining<DigitizerDefinition>(static definition => definition.PlugIn),
-    ];
 
     internal Guid Id { get; } = plugInId;
     internal Option<IconResource> DefaultIcon { get; } = IconResource.PlugIn(source);
@@ -185,20 +176,17 @@ internal sealed class RuiDocument(Guid plugInId, Assembly source) {
             select (loaded, definition))
         .MapFail(error => Fault.Wrap(error, RuiReason.Unloadable, Path.GetFileName(plugIn.To())));
 
-    private static (Type Contract, Func<object?, Option<PlugInDefinition>> Read) Defining<TDefinition>(Func<TDefinition, PlugInDefinition> plugIn)
-        => (typeof(IDefined<TDefinition>), held => held is TDefinition definition ? Some(plugIn(definition)) : None);
-
     private static Fin<Option<PlugInDefinition>> Declared(Assembly plugIn)
         => (from type in plugIn.GetTypes()
             where !type.IsInterface && !type.ContainsGenericParameters
-            from row in s_definitions
-            where row.Contract.IsAssignableFrom(type)
-            from getter in type.GetInterfaceMap(row.Contract).TargetMethods
-            select (Getter: getter, row.Read)).DistinctBy(static held => (held.Getter.DeclaringType, held.Getter.MetadataToken)).ToArray() switch {
+            from contract in type.GetInterfaces()
+            where contract.IsAssignableTo(typeof(IDefined<IPlugInDefinition>))
+            from getter in type.GetInterfaceMap(contract).TargetMethods
+            select getter).DistinctBy(static getter => (getter.DeclaringType, getter.MetadataToken)).ToArray() switch {
                 [] => Option<PlugInDefinition>.None,
-                [var only] => only.Read(only.Getter.Invoke(obj: null, parameters: null)).ToFin(Fault.Of(RuiReason.Unloadable, only.Getter.DeclaringType)).Map(static definition
-                    => Some(definition)),
-                var getters => Fault.Of(RuiReason.Ambiguous, toSeq(getters).Map(static held => held.Getter.DeclaringType?.FullName)),
+                [var only] => Optional(only.Invoke(obj: null, parameters: null) as IPlugInDefinition).ToFin(Fault.Of(RuiReason.Unloadable, only.DeclaringType))
+                    .Map(static definition => Some(definition.PlugIn)),
+                var getters => Fault.Of(RuiReason.Ambiguous, toSeq(getters).Map(static getter => getter.DeclaringType?.FullName)),
             };
 
     // --- [DOCUMENTS]

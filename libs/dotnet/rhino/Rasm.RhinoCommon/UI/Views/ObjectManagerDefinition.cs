@@ -217,7 +217,7 @@ file sealed class HostedNode(HostedExtension extension, NodeDefinition definitio
     public override void AddUiSections(ICollapsibleSectionHolder holder)
         => (_commands.Closed ? [] : Definition.Sections).Filter(static section => section.Presentation.Platforms.IsCurrent)
             .Iter(section => holder.Add(new DefinedSection(section, _ =>
-                new DocumentSource.Modeless().Use(doc => HostedView.Opened(section, new RowScope(section.Identity, Some(doc), new CommitMode.Immediate()))))));
+                new DocumentSource.Modeless().Use(doc => section.Open(new RowScope(section.Identity, Some(doc), new CommitMode.Immediate()))))));
 
     public override void HighlightInView(DisplayPipeline displayPipeline, uint channel, DisplayPen pen)
         => ignore(Definition.Highlight.Filter(_ => !_commands.Closed).Map(draw => Session.Run(draw(displayPipeline, channel, pen))));

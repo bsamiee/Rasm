@@ -6,8 +6,8 @@ using Foundation;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Settings;
 using Rasm.Storage.Files;
-using Rasm.Telemetry;
 using Rhino;
 using Rhino.PlugIns;
 
@@ -79,7 +79,7 @@ public static class RhinoProcess {
             foreach ((string name, string value) in profile + toSeq(start.Environment.AsIterable()).Map(static pair => (Name: pair.Key, pair.Value)) + packages.ToSeq())
                 target[name] = value;
 
-            return ProcessEnvironment.Inject(target, Session.Activities.Map(static source => source.Name).ToOption());
+            return TraceEnvironment.Inject(target, Session.Activities.Map(static source => source.Name).ToOption());
         });
 
     // --- [PLATFORMS]

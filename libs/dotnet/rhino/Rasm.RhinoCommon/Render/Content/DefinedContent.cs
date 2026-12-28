@@ -97,10 +97,11 @@ public sealed class ContentBinding<TState>(RenderContent content, ContentDefinit
     internal bool Icon(Size size, out Bitmap? bitmap) => (bitmap = Session.Run(Icons.Raster(definition.Icon, size)).ToOption().ValueUnsafe()) is not null;
 
     internal Unit Sections()
-        => ignore(Session.Run(definition.Form.IsEmpty ? Automatic : Calls.Accepted(() => content.AddUserInterfaceSection(new DefinedContentSection(new HostView.ContentSection {
-            Identity = content.GetType(), Presentation = new CommandPresentation(definition.Caption) { Help = definition.Help },
-            Scope = new ContentScope(RenderContentKind.Material | RenderContentKind.Environment | RenderContentKind.Texture) { Types = [content.TypeId] }, Children = definition.Form,
-        })))));
+        => ignore(Session.Run(definition.Form.IsEmpty ? Automatic : Calls.Accepted(() => content.AddUserInterfaceSection(new DefinedContentSection(new ContentSection(
+            new HostView.Section {
+                Identity = content.GetType(), Presentation = new CommandPresentation(definition.Caption) { Help = definition.Help }, Children = definition.Form,
+            },
+            new ContentScope(RenderContentKind.Material | RenderContentKind.Environment | RenderContentKind.Texture) { Types = [content.TypeId] }))))));
 
     private IO<Unit> Automatic
         => Calls.Each(toSeq(definition.Fields.Filter(static row => row.Prompt.IsSome).Map(static row => row.Section).Distinct())

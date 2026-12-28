@@ -211,7 +211,7 @@ public abstract class DefinedPanel<TSelf> : HostedPanel<TSelf, HostView.Panel>, 
     private readonly HostPanel _host = TSelf.Definition.Host;
     private bool _closed;
 
-    protected DefinedPanel(RhinoDoc document) : base(document, static mounted => mounted) {
+    protected DefinedPanel(RhinoDoc document) : base(document) {
         _serial = document.RuntimeSerialNumber;
         TSelf.Definition.MinimumSize.Iter(size => MinimumSize = size);
         ignore(Session.Run(unless(_host.IsApplication, DocumentEvents.Closing.WithHeadless().In(document)
