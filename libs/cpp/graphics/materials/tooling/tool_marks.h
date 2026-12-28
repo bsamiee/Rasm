@@ -343,15 +343,34 @@ struct Tool_contact {
     float breadth MEANING("Width of the grain in meters") = INFINITY;
     bool distinct MEANING("False where the pixel holds many such grains") = true;
     float crest MEANING("Sum of both curvatures of the face over the breadth of a loaded tool, per meter, which bears harder on an arris") = 0.0F;
-    Dual<2> rind MEANING("Meters of that matter before the tool meets another") = 0x1p20F;
+    Dual<2> rind MEANING("Meters of that matter before the tool meets another") = INFINITY;
     Dual<2> core MEANING("Mohs over 10 of the one it meets there") = hardness;
 
     Tool_contact(const Worked_relief met = {})
         : relief(met) {}
 
+    MEANING("Over what a rind left of itself, or on the body it covered") auto clad(const Surface_state held) const -> Tool_contact {
+        const Dual<2> left = held.rind.left(held.taken.field());
+        const bool kept = left.value > 0.0F;
+        const Dual<2> outer = (kept ? held.rind.hardness : held.rind.core).field();
+        return held.rind.stated() && held.surface.coat.a < 0.5F
+                   ? with<&Tool_contact::hardness, &Tool_contact::body, &Tool_contact::rind, &Tool_contact::core>(*this, outer, outer, kept ? left : Dual<2>(INFINITY), held.rind.core.field())
+                   : *this;
+    }
+
     auto whole(const Surface_state held) const -> Tool_contact {
         const Dual<2> even = held.body_hardness > 0.0F ? Dual<2>(held.body_hardness) : held.hardness.without_unresolved_variance();
-        return with<&Tool_contact::hardness, &Tool_contact::body>(*this, even, even);
+        return with<&Tool_contact::hardness, &Tool_contact::body>(*this, even, even).clad(held);
+    }
+
+    MEANING("As a later tool meets it, once so much more was taken") auto after(const Worked_relief met, const Dual<2> taken) const -> Tool_contact {
+        const Dual<2> left = rind - taken;
+        const auto deeper = with<&Tool_contact::relief>(*this, met);
+        const auto lessened = [&] {
+            const bool kept = left.value > 0.0F;
+            return with<&Tool_contact::hardness, &Tool_contact::body, &Tool_contact::rind>(deeper, kept ? hardness : core, kept ? body : core, kept ? left : Dual<2>(INFINITY));
+        };
+        return metal::isfinite(rind.value) ? lessened() : deeper;
     }
 
     auto grained(const Surface_state held) const -> Tool_contact {
@@ -359,14 +378,9 @@ struct Tool_contact {
         const float bare = 1.0F - held.surface.coat.a;
         const bool shown = bare > 0.5F;
         const float wide = shown ? held.constituent_breadth : INFINITY;
-        const bool clad = shown && held.rind.value > 0.0F;
-        return with<&Tool_contact::hardness, &Tool_contact::edge, &Tool_contact::breadth, &Tool_contact::distinct, &Tool_contact::rind, &Tool_contact::core>(even,
-            mix(even.body, held.hardness, bare),
-            shown ? held.constituent_edge : Dual<2>(-FLT_MAX),
-            wide,
-            wide > held.site.footprint(),
-            clad ? held.rind.field() : Dual<2>(0x1p20F),
-            clad ? held.core_hardness.field() : held.hardness);
+        const auto parted = with<&Tool_contact::hardness, &Tool_contact::edge, &Tool_contact::breadth, &Tool_contact::distinct>(
+            even, mix(even.body, held.hardness, bare), shown ? held.constituent_edge : Dual<2>(-FLT_MAX), wide, wide > held.site.footprint());
+        return parted.clad(held);
     }
 
     auto bordered(const float reach) const -> Dual<2> {
@@ -432,8 +446,8 @@ MEANING("Frame a face is worked in, that of its board or block where one is laid
     return held.unit.own.element != 0U ? held.unit.within : held.site;
 }
 
-MEANING("Surface as an event met it, from the one that is left without what it took") [[gnu::always_inline]] static inline auto restored(const Surface_state held, const Dual<2> taken)
-    -> Surface_state {
+MEANING("Surface as an event met it, from the one that is left without what it took. What earlier events took from it stays counted") [[gnu::always_inline]] static inline auto restored(
+    const Surface_state held, const Dual<2> taken) -> Surface_state {
     const auto met = [&](const Dual<2> left, const float shown) -> Dual<2> {
         return {
             left.value + taken.value,
@@ -443,7 +457,7 @@ MEANING("Surface as an event met it, from the one that is left without what it t
             left.slope_covariance - taken.slope_covariance * shown
         };
     };
-    return held.with<&Surface_state::height, &Surface_state::coat>(met(held.height, 1.0F - held.surface.coat.a), met(held.coat, 1.0F));
+    return held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::taken>(met(held.height, 1.0F - held.surface.coat.a), met(held.coat, 1.0F), held.taken.field() - taken);
 }
 
 MEANING("How much more matter gives way than matter of the stated hardness, alike where none is stated") static inline auto yielding(const Dual<2> hardness, const float reference, const float power)
@@ -842,13 +856,14 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
     const Dual<2> own = choosing ? yielded(met.hardness) : Dual<2>(1.0F);
     const Dual<2> whole = choosing ? yielded(met.body) : Dual<2>(1.0F);
     const Dual<2> bearing_down = load * grit.pressed(path) * metal::exp(metal::clamp(0.25F * bridging * met.crest, -sharpest, sharpest));
-    const auto passed = [&](const Dual<2> taken, const Dual<2> rate) {
-        const bool through = choosing && !leveling && taken.value > met.rind.value;
-        return through ? met.rind + (taken - met.rind) * (yielded(met.core) / rate) : taken;
-    };
+    const bool clad = choosing && !leveling && metal::isfinite(met.rind.value);
+    const Dual<2> beneath = clad ? yielded(met.core) : own;
+    const Dual<2> pace = mix(own / whole, 1.0F, met.bordered(bridging));
+    const auto passed = [&](const Dual<2> taken, const Dual<2> slowed) { return clad && taken.value > met.rind.value ? met.rind + (taken - met.rind) * slowed : taken; };
     const Dual<2> given = (leveling ? load : bearing_down * whole / yielded(reference)) * depth();
-    const Dual<2> lowered = passed(given, whole);
-    const Dual<2> sunk = passed(given * mix(own / whole, 1.0F, met.bordered(bridging)), own);
+    const Dual<2> lowered = passed(given, beneath / whole);
+    const Dual<2> sunk = passed(given * pace, beneath / (whole * pace));
+    const bool through = clad && sunk.value > met.rind.value;
     const Dual<2> proud = leveling ? Dual<2>() : max((met.relief.height - met.relief.crest).without_unresolved_variance(), 0.0F);
     const Worked_relief resting = with<&Worked_relief::height>(met.relief, met.relief.height - proud);
     const Dual<2> lowest = sunk - path.level;
@@ -859,7 +874,7 @@ inline auto material_scratch_pattern::landed(const Tool_path path) const -> Dual
         .proud = proud,
         .planed = path.ruled() ? Dual<2>() : max(lowered - ridge(), 0.0F),
         .dished = metal::abs(lowered.value - sunk.value),
-        .sinking = sqrt(max(bearing_down * own, lightest))
+        .sinking = sqrt(max(bearing_down * (through ? beneath : own), lightest))
     };
 }
 
@@ -907,7 +922,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     return fold(Steps<field_rows_limit>(tools.count), met.relief, [&](const uint index, const Worked_relief before) -> Worked_relief {
         const material_tool_marks stated = tools.first[index];
         const auto led = with<&material_tool_marks::lay>(stated, with<&material_lay::direction>(stated.lay, stated.lay.direction + turn));
-        return stated.share > 0.0F ? led.over(with<&Tool_contact::relief>(met, before), led.path(held, frame, branch(seed, index)), frame).relief : before;
+        return stated.share > 0.0F ? led.over(met.after(before, max(met.relief.height - before.height, 0.0F)), led.path(held, frame, branch(seed, index)), frame).relief : before;
     });
 }
 
@@ -996,7 +1011,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
         const material_abrasive pass = passes.first[index];
         const material_tool_marks tool = pass.tool;
         const auto passed = [&]() -> Abraded {
-            const Tool_contact contact = with<&Tool_contact::relief>(met, before.relief);
+            const Tool_contact contact = met.after(before.relief, before.loss);
             const Tool_path path = tool.path(held, held.site, branch(seed, index));
             const material_tool_marks::Reach reach = tool.reached(contact, path, whole, held.site);
             const Dual<2> gone = (before.relief.height - reach.face()).without_unresolved_variance();
@@ -1084,7 +1099,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
 
 [[gnu::always_inline]] inline auto material_abrasion::operator()(const Surface_state held, const Dual<2> taken) const -> Surface_state {
     const Surface_state found = restored(held, taken);
-    const Abraded own = worked(held, met(found).grained(held));
+    const Abraded own = worked(held, met(found).grained(found));
     const float bare = 1.0F - held.surface.coat.a;
     const float solid = 1.0F - held.opened().value * safe_div(held.pore_depth.value, held.pore_depth.value + own.scratch);
     const bool scored = own.scratch * solid > 0.0F && passes.first[own.scratcher].tool.grit.active();

@@ -100,6 +100,20 @@ struct Filtered {
     auto field() const -> Dual<2> { return {value, float2(slope), metal::float2x2(0.0F), variance}; }
 };
 
+struct Surface_rind {
+    Differential hardness MEANING("Mohs over 10 of it, 0 where the body is one matter"){};
+    Differential core MEANING("Mohs over 10 of the body under it"){};
+    Differential end MEANING("Depth taken off the surface, over the whole of its history, at which it gives way to that body"){};
+
+    auto stated() const -> bool { return hardness.value > 0.0F; }
+
+    MEANING("Meters of it left once so much was taken") auto left(const Dual<2> taken) const -> Dual<2> { return max(end.field() - taken, 0.0F); }
+
+    MEANING("The same rind of a surface that counts what was taken from another start") auto counted(const Dual<2> further) const -> Surface_rind {
+        return {hardness, core, Differential(end.field() + further)};
+    }
+};
+
 struct Surface_corner {
     struct Offset {
         Differential distance;
@@ -317,8 +331,7 @@ struct Surface_state {
     Surface_corner corner{};
     float body_hardness MEANING("Mohs over 10, mean over the face the grain in view lies in, 0 where it is all one matter") = 0.0F;
     uint lot MEANING("Name of the lot the piece came from") = 0U;
-    Differential rind MEANING("Meters of matter over the body whose hardness is stated in place of the body's, as charcoal over sound wood, 0 where all is one matter"){};
-    Differential core_hardness MEANING("Mohs over 10 of the body under it"){};
+    Surface_rind rind MEANING("Matter of another hardness that lies over the body, as charcoal over sound wood"){};
     Surface_pieces pieces{};
     Surface_unit unit{};
     Surface_object object{};
@@ -436,9 +449,11 @@ struct Surface_state {
     replaced(const metal_surface_properties other, const Dual<2> share, const uint kind, const Dual<2> open = 0.0F, const float index = 1.0F) const -> Surface_state {
         const Dual<2> left = mix(pores, open, share);
         const float kept = safe_div(metal::min(left.value, pores.value), pores.value, 1.0F);
-        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::color_ior, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked>(
+        const bool covered = dominated_by(other, share.value);
+        return with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::rind, &Surface_state::color_ior, &Surface_state::pores, &Surface_state::cells, &Surface_state::soaked>(
             phase_mixed(surface, other, share.value),
-            dominated_by(other, share.value) ? kind : constituent,
+            covered ? kind : constituent,
+            covered ? Surface_rind{} : rind,
             color_ior_beside(index, open.value, share.value),
             left,
             cells.field() * kept,
