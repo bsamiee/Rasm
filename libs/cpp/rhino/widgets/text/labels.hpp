@@ -46,6 +46,7 @@ struct Candidate {
     Anchor anchor{};
     std::vector<Option> options{};
     std::optional<ON_2dPoint> origin{};
+    ON_2dPoint root{};
     std::optional<std::uint32_t> chosen{};
     double most{std::numeric_limits<double>::infinity()};
     double depth{};
@@ -71,6 +72,7 @@ struct Panel_footprint {
     ON_BoundingBox box;
     std::array<double, 4> corners;
     rhino_handle list;
+    double depth;
     std::uint32_t part;
 
     auto overlaps(ON_BoundingBox other) const -> bool;

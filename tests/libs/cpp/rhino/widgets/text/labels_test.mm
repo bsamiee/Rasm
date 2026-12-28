@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "rhino/widgets/drawing/views.hpp"
+#include "rhino/widgets/lists/rows.hpp"
 #include "rhino/widgets/text/labels.hpp"
 #include "testing/string_makers.hpp"
 
@@ -46,6 +47,20 @@ TEST_CASE("Offscreen labels lose their place and equal priorities keep drawing o
     std::ranges::rotate(board, std::ranges::next(board.begin(), rotation));
     resolve_candidates(board, {}, {}, {.port = ON_4iRect{-10'000, -10'000, 10'000, 10'000}, .dpi = 1.0});
     CHECK_THAT(candidates | std::views::transform(&Candidate::verdict), Catch::Matchers::RangeEquals(expected));
+}
+
+TEST_CASE("Words stand on a plate drawn before them, and give way to one that hides their place or that they only drift over", "[rhino][display]") {
+    constexpr double level = 10.0;
+    const auto [plate, depth, left, expected] = GENERATE(table<std::uint32_t, double, double, Verdict>(
+        {{0U, level, 0.0, Verdict::accepted}, {2U, level, 0.0, Verdict::refused}, {0U, 2.0 * level, 0.0, Verdict::refused}, {0U, level, 45.0, Verdict::refused}}));
+    CAPTURE(plate, depth, left);
+    Rows rows{};
+    rows.facts.resize(3U);
+    Candidate words{.anchor = {.box = ON_BoundingBox{ON_3dPoint{left, 0.0, 0.0}, ON_3dPoint{left + 20.0, 10.0, 0.0}}}, .root = ON_2dPoint{left + 10.0, 5.0}, .depth = depth, .part = 1U};
+    std::array board{Label_slot{.candidate = words, .list = {}, .rows = rows}};
+    const std::array panels{Panel_footprint{.box = ON_BoundingBox{ON_3dPoint{-50.0, -50.0, 0.0}, ON_3dPoint{50.0, 50.0, 0.0}}, .corners = {}, .list = {}, .depth = level, .part = plate}};
+    resolve_candidates(board, {}, panels, {.port = ON_4iRect{-200, -200, 200, 200}, .dpi = 1.0});
+    CHECK(words.verdict == expected);
 }
 
 }
