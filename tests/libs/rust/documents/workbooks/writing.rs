@@ -8,7 +8,7 @@ use proptest::collection::vec;
 use proptest::strategy::Strategy;
 use proptest::{prop_assert, prop_assert_eq, prop_oneof, property_test};
 use rasm_workbooks::cells::Value;
-use rasm_workbooks::{WorkbooksError, writing};
+use rasm_workbooks::{WorkbooksError, xlsx};
 use rstest::rstest;
 use rust_xlsxwriter::{Workbook, XlsxError};
 
@@ -38,7 +38,7 @@ fn writing_block_round_trips_arbitrary_grids_at_arbitrary_origins(
 ) -> proptest::test_runner::TestCaseResult {
     let block = grid((7, 9), rows)?;
     let mut book = Workbook::new();
-    writing::block(book.add_worksheet(), (row_origin, col_origin), &block)?;
+    xlsx::block(book.add_worksheet(), (row_origin, col_origin), &block)?;
     let loaded = xlsx_sheet(book.save_to_buffer()?)?;
     let origin = (row_origin, u32::from(col_origin));
     prop_assert_eq!((loaded.start(), loaded.get_size()), (Some(origin), block.get_size()));
@@ -66,7 +66,7 @@ fn writing_block_round_trips_every_value_kind_including_datetime_at_nonzero_orig
     ]])?;
 
     let mut book = Workbook::new();
-    writing::block(book.add_worksheet(), (3, 2), &block)?;
+    xlsx::block(book.add_worksheet(), (3, 2), &block)?;
 
     let loaded = xlsx_sheet(book.save_to_buffer()?)?;
     let expected = [
@@ -96,7 +96,7 @@ fn writing_block_does_not_commit_earlier_cells_when_later_cell_exceeds_excel_lim
     let mut workbook = Workbook::new();
     let sheet = workbook.add_worksheet();
     sheet.write(origin.0, origin.1, "untouched")?;
-    assert_matches!(writing::block(sheet, origin, &block), Err(WorkbooksError::Write { cell, source: XlsxError::RowColumnLimitError }) if cell == refused);
+    assert_matches!(xlsx::block(sheet, origin, &block), Err(WorkbooksError::Write { cell, source: XlsxError::RowColumnLimitError }) if cell == refused);
 
     assert_eq!(xlsx_sheet(workbook.save_to_buffer()?)?, grid((origin.0, u32::from(origin.1)), [["untouched".into()]])?);
     Ok(())
@@ -110,7 +110,7 @@ fn writing_block_is_atomic_when_a_later_cell_is_not_encodable_in_excel(#[case] u
     let mut workbook = Workbook::new();
     let sheet = workbook.add_worksheet();
     sheet.write(2, 4, "original")?;
-    assert_matches!(writing::block(sheet, (2, 4), &block), Err(WorkbooksError::Write { cell: (3, 4), source }) if expected_error(&source));
+    assert_matches!(xlsx::block(sheet, (2, 4), &block), Err(WorkbooksError::Write { cell: (3, 4), source }) if expected_error(&source));
     assert_eq!(xlsx_sheet(workbook.save_to_buffer()?)?, grid((2, 4), [["original".into()]])?);
     Ok(())
 }
@@ -121,11 +121,11 @@ fn writing_block_refuses_overflowing_coordinates_and_keeps_sheet_unchanged_on_mi
 
     let mut book = Workbook::new();
     let sheet = book.add_worksheet();
-    assert_matches!(writing::block(sheet, (u32::MAX, 0), &overflow_block), Err(WorkbooksError::Coordinate { cell: (4_294_967_296, 0), .. }));
+    assert_matches!(xlsx::block(sheet, (u32::MAX, 0), &overflow_block), Err(WorkbooksError::Coordinate { cell: (4_294_967_296, 0), .. }));
 
     let invalid_block = grid((0, 0), [["should-not-commit".into()], [Data::DateTime(ExcelDateTime::new(60.0, ExcelDateTimeType::DateTime, false))]])?;
     let mut atomic_book = Workbook::new();
-    assert_matches!(writing::block(atomic_book.add_worksheet(), (0, 0), &invalid_block), Err(WorkbooksError::Moment { cell: (1, 0), .. }));
+    assert_matches!(xlsx::block(atomic_book.add_worksheet(), (0, 0), &invalid_block), Err(WorkbooksError::Moment { cell: (1, 0), .. }));
     assert_eq!(xlsx_sheet(atomic_book.save_to_buffer()?)?, Range::empty());
     Ok(())
 }

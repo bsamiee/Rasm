@@ -1,0 +1,368 @@
+use core::cmp::Ordering;
+use core::convert::Infallible;
+use core::iter;
+use core::ops::ControlFlow;
+
+use formualizer_common::LiteralValue;
+use indexmap::{IndexMap, IndexSet};
+use itertools::{Either, Itertools};
+use num_order::NumOrd as _;
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Serialize, Serializer};
+
+use crate::{Content, Field, FieldId, FieldKind, ModelError, Record, RecordId, Relation, SheetId, Workspace};
+
+// --- [MODULES] -------------------------------------------------------------------------
+
+pub mod pivot;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum Filter {
+    All(Vec<Self>),
+    Any(Vec<Self>),
+    Not(Box<Self>),
+    Compare { field: FieldId, comparison: Comparison, value: LiteralValue },
+    Linked { field: FieldId, record: Option<RecordId> },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum Comparison {
+    Equal,
+    NotEqual,
+    Less,
+    LessOrEqual,
+    Greater,
+    GreaterOrEqual,
+    Contains,
+    StartsWith,
+    EndsWith,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sort {
+    pub field: FieldId,
+    #[serde(default)]
+    pub descending: bool,
+    #[serde(default)]
+    pub blanks_first: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GroupBy {
+    Value(FieldId),
+    Members(FieldId),
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct View {
+    pub filter: Filter,
+    pub sort: Vec<Sort>,
+    pub group: Vec<GroupBy>,
+    pub fields: Option<Vec<FieldId>>,
+}
+
+#[derive(Debug)]
+pub struct Selection<'workspace> {
+    pub(super) workspace: &'workspace Workspace,
+    pub mut(self) sheet: SheetId,
+    pub mut(self) fields: Vec<FieldId>,
+    pub mut(self) rows: Vec<RecordId>,
+    pub mut(self) dimensions: Vec<GroupBy>,
+    pub mut(self) groups: IndexMap<Vec<Content<'workspace>>, Vec<RecordId>>,
+}
+
+impl Serialize for Selection<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut selection = serializer.serialize_struct("Selection", 5)?;
+        selection.serialize_field("sheet", &self.sheet)?;
+        selection.serialize_field("fields", &self.fields)?;
+        selection.serialize_field("rows", &self.rows)?;
+        selection.serialize_field("dimensions", &self.dimensions)?;
+        selection.serialize_field("groups", &self.groups.iter().collect::<Vec<_>>())?;
+        selection.end()
+    }
+}
+
+pub(super) struct SortColumn<'schema> {
+    spec: Sort,
+    definition: &'schema Field,
+}
+
+impl Default for Filter {
+    fn default() -> Self { Self::All(Vec::new()) }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [PREDICATES]
+
+impl Filter {
+    pub fn fields(&self) -> impl Iterator<Item = FieldId> + '_ {
+        self.inputs().map(|(field, _)| field).unique()
+    }
+
+    pub(super) fn validate<'schema>(&self, mut binding: impl FnMut(FieldId) -> Result<&'schema Field, ModelError>) -> Result<(), ModelError> {
+        self.inputs().try_for_each(|(field, linked)| match (linked, matches!(binding(field)?.kind, FieldKind::Link { .. })) {
+            (true, false) => Err(ModelError::ExpectedLink(field)),
+            (false, true) => Err(ModelError::Link(field)),
+            _ => Ok(()),
+        })
+    }
+
+    fn inputs(&self) -> impl Iterator<Item = (FieldId, bool)> + '_ {
+        let mut remaining = vec![self];
+        iter::from_fn(move || loop {
+            match remaining.pop()? {
+                Self::All(filters) | Self::Any(filters) => remaining.extend(filters.iter().rev()),
+                Self::Not(filter) => remaining.push(filter),
+                Self::Compare { field, .. } => break Some((*field, false)),
+                Self::Linked { field, .. } => break Some((*field, true)),
+            }
+        })
+    }
+
+    #[must_use]
+    pub fn matches<'value, T>(&self, mut read: impl FnMut(FieldId) -> T) -> bool
+    where T: Into<Content<'value>> {
+        self.try_matches(|field| Ok::<_, Infallible>(read(field))).unwrap_or_else(|never| match never {})
+    }
+
+    pub fn try_matches<'value, T, E>(&self, mut read: impl FnMut(FieldId) -> Result<T, E>) -> Result<bool, E>
+    where T: Into<Content<'value>> {
+        self.evaluate(&mut |field| read(field).map(Into::into))
+    }
+
+    fn evaluate<'value, E>(&self, read: &mut impl FnMut(FieldId) -> Result<Content<'value>, E>) -> Result<bool, E> {
+        match self {
+            Self::Not(filter) => filter.evaluate(read).map(core::ops::Not::not),
+            Self::Compare { field, comparison, value } => read(*field).map(|actual| matches!(actual, Content::Value(actual) if comparison.test(actual, value))),
+            Self::Linked { field, record } => read(*field).map(|actual| match actual {
+                Content::Links(targets) => record.as_ref().map_or_else(|| targets.is_empty(), |record| targets.contains(record)),
+                Content::Value(_) => false,
+            }),
+            Self::All(filters) | Self::Any(filters) => {
+                let identity = matches!(self, Self::All(_));
+                match filters.iter().try_for_each(|filter| match filter.evaluate(read) {
+                    Ok(value) if value == identity => ControlFlow::Continue(()),
+                    settled => ControlFlow::Break(settled),
+                }) {
+                    ControlFlow::Continue(()) => Ok(identity),
+                    ControlFlow::Break(settled) => settled,
+                }
+            }
+        }
+    }
+}
+
+impl Comparison {
+    fn test(self, left: &LiteralValue, right: &LiteralValue) -> bool {
+        match (self, left, right) {
+            (Self::Equal, _, _) => same_value(left, right),
+            (Self::NotEqual, _, _) => !same_value(left, right),
+            (Self::Contains, LiteralValue::Array(values), _) => values.iter().flatten().any(|value| same_value(value, right)),
+            (Self::Contains, LiteralValue::Text(left), LiteralValue::Text(right)) => left.contains(right.as_str()),
+            (Self::StartsWith, LiteralValue::Text(left), LiteralValue::Text(right)) => left.starts_with(right.as_str()),
+            (Self::EndsWith, LiteralValue::Text(left), LiteralValue::Text(right)) => left.ends_with(right.as_str()),
+            (Self::Contains | Self::StartsWith | Self::EndsWith, _, _) => false,
+            (comparison, _, _) => matches!((comparison, scalar_order(left, right)),
+                (Self::Less | Self::LessOrEqual, Some(Ordering::Less))
+                | (Self::Greater | Self::GreaterOrEqual, Some(Ordering::Greater))
+                | (Self::LessOrEqual | Self::GreaterOrEqual, Some(Ordering::Equal))
+            ),
+        }
+    }
+}
+
+fn same_value(left: &LiteralValue, right: &LiteralValue) -> bool {
+    scalar_order(left, right).map_or_else(|| left == right, Ordering::is_eq)
+}
+
+fn scalar_order(left: &LiteralValue, right: &LiteralValue) -> Option<Ordering> {
+    match (left, right) {
+        (LiteralValue::Int(left), LiteralValue::Int(right)) => Some(left.cmp(right)),
+        (LiteralValue::Number(left), LiteralValue::Number(right)) => left.partial_cmp(right),
+        (LiteralValue::Int(left), LiteralValue::Number(right)) => left.num_partial_cmp(right),
+        (LiteralValue::Number(left), LiteralValue::Int(right)) => left.num_partial_cmp(right),
+        (LiteralValue::Text(left), LiteralValue::Text(right)) => Some(left.cmp(right)),
+        (LiteralValue::Boolean(left), LiteralValue::Boolean(right)) => Some(left.cmp(right)),
+        (LiteralValue::Date(left), LiteralValue::Date(right)) => Some(left.cmp(right)),
+        (LiteralValue::DateTime(left), LiteralValue::DateTime(right)) => Some(left.cmp(right)),
+        (LiteralValue::Time(left), LiteralValue::Time(right)) => Some(left.cmp(right)),
+        (LiteralValue::Duration(left), LiteralValue::Duration(right)) => Some(left.cmp(right)),
+        _ => None,
+    }
+}
+
+// --- [SELECTION]
+
+impl View {
+    pub fn select<'workspace>(&self, data: &'workspace Workspace, sheet: SheetId) -> Result<Selection<'workspace>, ModelError> {
+        self.project(data, sheet, data.rows(sheet)?)
+    }
+
+    pub fn select_from<'workspace>(&self, data: &'workspace Workspace, sheet: SheetId, candidates: impl IntoIterator<Item = RecordId>) -> Result<Selection<'workspace>, ModelError> {
+        self.project(data, sheet, candidates.into_iter().unique())
+    }
+
+    pub fn select_related<'workspace>(&self, data: &'workspace Workspace, record: RecordId, relation: &Relation) -> Result<Selection<'workspace>, ModelError> {
+        let (sheet, rows) = data.related_records(record, relation)?;
+        self.project(data, sheet, rows.into_iter())
+    }
+
+    fn project<'workspace>(
+        &self, data: &'workspace Workspace, sheet: SheetId, candidates: impl Iterator<Item = RecordId>,
+    ) -> Result<Selection<'workspace>, ModelError> {
+        let schema = data.sheet(sheet)?;
+        let bind = |field| schema.fields.get(&field).ok_or(ModelError::WrongField { sheet, field });
+        let fields = match &self.fields {
+            Some(fields) => {
+                fields.iter().copied().try_for_each(|field| bind(field).map(drop))?;
+                fields.clone()
+            }
+            None => schema.fields.keys().copied().collect(),
+        };
+        self.filter.validate(bind)?;
+        let dimensions = self.group.iter().copied().map(|group| bind(group.field()).map(|definition| (group, definition))).collect::<Result<Vec<_>, _>>()?;
+        let sort = self.sort.iter().copied().map(|sort| data.scalar(sheet, sort.field).map(|definition| sort.bind(definition))).collect::<Result<Vec<_>, _>>()?;
+        let rows = candidates.map(|id| {
+            let row = data.record(id)?;
+            (row.sheet == sheet).then_some(()).ok_or(ModelError::WrongSheet { record: id, sheet })?;
+            let row = (id, row);
+            Ok(self.filter.matches(|field| data.state.content_from(row, (field, &schema.fields[&field]))).then_some(row))
+        }).filter_map(Result::transpose);
+        let (rows, groups) = match sort.as_slice() {
+            [] => grouped(data, rows, &dimensions)?,
+            _ => {
+                let rows = rows.collect::<Result<Vec<_>, ModelError>>()?;
+                let sorted = ordered(rows.into_iter(), &sort, |row, column| data.state.value_from(row, column));
+                grouped(data, sorted.map(Ok), &dimensions)?
+            }
+        };
+        Ok(Selection { workspace: data, sheet, fields, rows, dimensions: self.group.clone(), groups })
+    }
+}
+
+impl GroupBy {
+    const fn field(self) -> FieldId {
+        match self {
+            Self::Value(field) | Self::Members(field) => field,
+        }
+    }
+
+    fn keys(self, content: Content<'_>) -> impl Iterator<Item = Content<'_>> + Clone {
+        match (self, content) {
+            (Self::Members(_), Content::Value(LiteralValue::Array(values))) if values.iter().any(|row| !row.is_empty()) =>
+                Either::Left(Either::Left(values.iter().flatten().unique().map(Content::Value))),
+            (Self::Members(_), Content::Links(records @ [_, ..])) =>
+                Either::Left(Either::Right(records.iter().map(|record| Content::Links(core::slice::from_ref(record))))),
+            _ => Either::Right(iter::once(content)),
+        }
+    }
+}
+
+fn grouped<'workspace>(
+    data: &'workspace Workspace, rows: impl Iterator<Item = Result<(RecordId, &'workspace Record), ModelError>>, dimensions: &[(GroupBy, &Field)],
+) -> Result<(Vec<RecordId>, IndexMap<Vec<Content<'workspace>>, Vec<RecordId>>), ModelError> {
+    let mut groups = IndexMap::<_, Vec<_>>::new();
+    let rows = match dimensions {
+        [] => rows.map(|row| row.map(|(id, _)| id)).collect::<Result<Vec<_>, ModelError>>(),
+        _ => rows.map(|row| {
+            let row = row?;
+            dimensions.iter().map(|&(group, definition)| group.keys(data.state.content_from(row, (group.field(), definition))))
+                .multi_cartesian_product().for_each(|key| groups.entry(key).or_default().push(row.0));
+            Ok(row.0)
+        }).collect(),
+    }?;
+    Ok((rows, groups))
+}
+
+// --- [ORDERING]
+
+pub(super) fn ordered<'state, Rows, Read>(
+    rows: Rows, sort: &[SortColumn<'_>], read: Read,
+) -> impl Iterator<Item = Rows::Item> + use<Rows, Read>
+where
+    Rows: Iterator,
+    Rows::Item: Copy,
+    Read: Fn(Rows::Item, (FieldId, &Field)) -> &'state LiteralValue,
+{
+    match sort {
+        [] => Either::Left(rows),
+        _ => {
+            let mut rows = rows.enumerate().collect::<Vec<_>>();
+            let read = &read;
+            let keys = rows.iter().flat_map(|&(_, row)| {
+                sort.iter().map(move |column| read(row, (column.spec.field, column.definition)))
+            }).collect::<Vec<_>>();
+            rows.sort_unstable_by(|&(left, _), &(right, _)| {
+                sort.iter().enumerate().map(|(index, column)| column.compare(keys[left * sort.len() + index], keys[right * sort.len() + index]))
+                    .find(|order| order.is_ne()).unwrap_or_else(|| left.cmp(&right))
+            });
+            Either::Right(rows.into_iter().map(|(_, row)| row))
+        }
+    }
+}
+
+impl Sort {
+    pub(super) const fn bind(self, definition: &Field) -> SortColumn<'_> { SortColumn { spec: self, definition } }
+}
+
+impl SortColumn<'_> {
+    fn compare(&self, left: &LiteralValue, right: &LiteralValue) -> Ordering {
+        match (left, right, self.spec.blanks_first) {
+            (LiteralValue::Empty, LiteralValue::Empty, _) => Ordering::Equal,
+            (LiteralValue::Empty, _, true) | (_, LiteralValue::Empty, false) => Ordering::Less,
+            (LiteralValue::Empty, _, false) | (_, LiteralValue::Empty, true) => Ordering::Greater,
+            _ => {
+                let options = match &self.definition.kind {
+                    FieldKind::Select(options) | FieldKind::MultiSelect(options) => Some(options),
+                    _ => None,
+                };
+                let order = total_order(left, right, options);
+                match self.spec.descending {
+                    true => order.reverse(),
+                    false => order,
+                }
+            }
+        }
+    }
+}
+
+fn total_order(left: &LiteralValue, right: &LiteralValue, options: Option<&IndexSet<String>>) -> Ordering {
+    match (left, right) {
+        (LiteralValue::Text(left), LiteralValue::Text(right)) if let Some(options) = options => {
+            let position = |choice: &str| options.get_index_of(choice).unwrap_or(usize::MAX);
+            position(left).cmp(&position(right)).then_with(|| left.cmp(right))
+        }
+        (LiteralValue::Array(left), LiteralValue::Array(right)) => {
+            lexicographic(left, right, |left, right| lexicographic(left, right, |left, right| total_order(left, right, options)))
+        }
+        _ => scalar_order(left, right).unwrap_or_else(|| type_order(left).cmp(&type_order(right))),
+    }
+}
+
+fn lexicographic<T>(left: &[T], right: &[T], compare: impl Fn(&T, &T) -> Ordering) -> Ordering {
+    left.iter().zip(right).map(|(left, right)| compare(left, right))
+        .find(|order| order.is_ne()).unwrap_or_else(|| left.len().cmp(&right.len()))
+}
+
+const fn type_order(value: &LiteralValue) -> u8 {
+    match value {
+        LiteralValue::Int(_) | LiteralValue::Number(_) => 0,
+        LiteralValue::Date(_) => 1,
+        LiteralValue::DateTime(_) => 2,
+        LiteralValue::Time(_) => 3,
+        LiteralValue::Duration(_) => 4,
+        LiteralValue::Text(_) => 5,
+        LiteralValue::Boolean(_) => 6,
+        LiteralValue::Array(_) => 7,
+        LiteralValue::Error(_) => 8,
+        LiteralValue::Pending => 9,
+        LiteralValue::Empty => 10,
+    }
+}

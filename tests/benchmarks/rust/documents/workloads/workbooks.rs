@@ -2,15 +2,16 @@ use core::{array, iter};
 use std::borrow::Cow;
 
 use calamine::{Data, ExcelDateTime, ExcelDateTimeType, Range, Reader as _};
+use formualizer_common::LiteralValue;
 use itertools::{Either, Itertools as _, iproduct};
 use jiff::{SignedDuration, civil};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_workbooks::evaluation::recalculate;
+use rasm_workbooks::xlsx::evaluation::recalculate;
 use rasm_workbooks::reading::{Headers, open, records};
-use rasm_workbooks::templates::fill;
-use rasm_workbooks::writing;
+use rasm_workbooks::xlsx::editing::{Target, replace};
+use rasm_workbooks::{Field, FieldId, FieldKind, Link, RecordId, Sheet, SheetId, Workbook, WorkbookId, Workspace, formulas, xlsx};
 use rust_xlsxwriter::IntoExcelDateTime as _;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -18,6 +19,7 @@ use strum::{IntoStaticStr, VariantArray};
 use umya_spreadsheet::helper::address::join_address;
 use umya_spreadsheet::helper::coordinate::coordinate_from_index_with_lock;
 use umya_spreadsheet::{CellRawValue, DefinedName};
+use uuid::Uuid;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -257,6 +259,73 @@ fn template_address(sheet: &str, width: u32, bottom: u32) -> String {
     join_address(sheet, &format!("{first}:{last}"))
 }
 
+// --- [LINKED RECORDS] ------------------------------------------------------------------
+
+#[derive(Clone)]
+struct Ledger {
+    workspace: Workspace,
+    group_size: u32,
+}
+
+impl Ledger {
+    const AMOUNT: FieldId = FieldId(Uuid::from_u128(1));
+    const TOTAL: FieldId = FieldId(Uuid::from_u128(2));
+    const FIRST: RecordId = RecordId(Uuid::from_u128(1));
+    const PARENT: RecordId = RecordId(Uuid::nil());
+
+    fn new((count, shared): (u32, bool)) -> Self {
+        let group_size = match shared {
+            true => count,
+            false => 16,
+        };
+        let owners = SheetId(Uuid::from_u128(1));
+        let entries = SheetId(Uuid::from_u128(2));
+        let owner = FieldId(Uuid::from_u128(3));
+        let note = FieldId(Uuid::from_u128(4));
+        let sum = formulas::Formula { expression: "=SUM(Amounts)".to_owned(), bindings: [("Amounts".to_owned(), Self::AMOUNT)].into() };
+        let parent = Sheet::new("Accounts", [(Self::TOTAL, Field::new("Balance", FieldKind::Rollup { relation: Link::Reverse(owner).into(), formula: sum }))]);
+        let child = Sheet::new("Entries", [
+            (Self::AMOUNT, Field::new("Amount", FieldKind::Integer)),
+            (owner, Field::new("Account", FieldKind::Link { sheet: owners, many: false })),
+            (note, Field::new("Description", FieldKind::Text)),
+        ]);
+        let mut workspace = must(Workspace::new([
+            (WorkbookId(Uuid::from_u128(1)), Workbook::new("Accounts", [(owners, parent)])),
+            (WorkbookId(Uuid::from_u128(2)), Workbook::new("Ledger", [(entries, child)])),
+        ]));
+        must(workspace.edit(|edit| {
+            (0..count / group_size).try_for_each(|index| {
+                let id = RecordId(Uuid::from_u128(u128::from(index) << 64));
+                edit.insert(owners, id, [])?;
+                (1..=group_size).try_for_each(|offset| {
+                    let row = RecordId(Uuid::from_u128(u128::from(index * group_size + offset)));
+                    edit.insert(entries, row, [(Self::AMOUNT, LiteralValue::Int(1)), (note, LiteralValue::Text(row.to_string()))])?;
+                    edit.link(row, owner, id)
+                })
+            })
+        }));
+        Self { workspace, group_size }
+    }
+
+    fn cases() -> impl Iterator<Item = Case> {
+        Case::mutating(
+            iproduct!([256, 4_096, 65_536], [false, true]),
+            |(count, shared)| Id::new("workbook-edit", match shared { true => "all-related", false => "fixed-fanout" }, Size::new(u64::from(count), "records")),
+            Self::new,
+            |ledger| ledger.workspace.edit(|edit| edit.set(Self::FIRST, Self::AMOUNT, LiteralValue::Int(7))),
+            |ledger, result| {
+                let changed = result.as_ref().or_refuse("edit")?;
+                Refused::equal(changed.cells.len(), 2, "only the edited and rolled-up fields change")?;
+                let rows = changed.cells.get(&Self::TOTAL).or_refuse("rollup changes")?;
+                Refused::unless(rows.len() == 1 && rows.contains(&Self::PARENT), "only related parent changes")?;
+                let total = ledger.workspace.value(Self::PARENT, Self::TOTAL).or_refuse("rolled-up balance")?.as_serial_number().or_refuse("numeric total")?;
+                Refused::equal(total, f64::from(ledger.group_size + 6), "edited sum")?;
+                Ok(digest([total.to_le_bytes()]))
+            },
+        )
+    }
+}
+
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 pub(super) fn cases() -> impl Iterator<Item = Case> {
@@ -285,13 +354,14 @@ pub(super) fn cases() -> impl Iterator<Item = Case> {
     .chain(written::<Opening>())
     .chain(Rows::<Measure>::cases())
     .chain(Rows::<Opening>::cases())
+    .chain(Ledger::cases())
     .chain(Case::per_call(
         [500, 50_000],
         |count| Id::new("workbook-fill", "styled", Size::new(u64::from(count), "cells")),
         Template::new,
         |template| template.book.clone(),
         |template, mut book| {
-            let filled = fill(&mut book, TEMPLATE, &template.block);
+            let filled = replace(&mut book, Target::Name { name: TEMPLATE, sheet: None }, &template.block);
             (book, filled)
         },
         |template, (book, filled)| {
@@ -338,7 +408,7 @@ where R: Generated + Clone + DeserializeOwned + PartialEq + 'static
                 Self { digest: digest(range.used_cells().map(|(_, _, datum)| encoded(datum))), range, expected }
             },
             |rows| rows.range.clone(),
-            |_, range| records::<R, _>(range, Headers::Selected(&R::HEADERS))?.map_ok(|(_, record)| record).collect::<Result<Vec<_>, _>>(),
+            |_, range| records::<R>(range, Headers::Selected(&R::HEADERS))?.map_ok(|(_, record)| record).collect::<Result<Vec<_>, _>>(),
             |rows, decoded| Refused::unless(*decoded.as_ref().or_refuse("records")? == rows.expected, "records equal the generated ones").map(|()| rows.digest),
         )
     }
@@ -352,7 +422,7 @@ where R: Generated {
         |count| tabulated(None, generated::<R>(count).map(R::cells)),
         |_| rust_xlsxwriter::Worksheet::new(),
         |block, mut sheet| {
-            let written = writing::block(&mut sheet, (0, 0), block);
+            let written = xlsx::block(&mut sheet, (0, 0), block);
             (sheet, written)
         },
         |block, (sheet, written)| {

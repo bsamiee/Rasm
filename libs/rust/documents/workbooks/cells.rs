@@ -1,11 +1,19 @@
+#[cfg(any(feature = "xlsx", feature = "ods"))]
 use core::num::TryFromIntError;
+use std::borrow::Cow;
 
-use calamine::{CellErrorType, CellType, DataType, Range};
+use calamine::{CellErrorType, DataType};
+#[cfg(any(feature = "xlsx", feature = "ods"))]
+use calamine::{CellType, Range};
+use formualizer_common::{DateSystem, validate_excel_serial};
 use jiff::tz::TimeZone;
 use jiff::{SignedDuration, Span, SpanRelativeTo, Timestamp, civil};
-use rust_xlsxwriter::{ExcelDateTime, XlsxError};
+#[cfg(feature = "xlsx")]
+use rust_xlsxwriter::{ExcelDateTime, IntoExcelDateTime, XlsxError};
 
 use crate::WorkbooksError;
+#[cfg(feature = "xlsx")]
+use crate::schema::exact_number;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -48,12 +56,24 @@ impl<'cell> Value<'cell> {
             )
             .map_err(|source| WorkbooksError::Moment { cell: at, source })
     }
+
+    #[cfg(feature = "xlsx")]
+    pub(super) fn excel(self) -> Result<Self, XlsxError> {
+        const MAX_TEXT: usize = 32_767;
+        match self {
+            Self::Integer(value) => excel_integer(value).map(Self::Number),
+            Self::Number(value) if !value.is_finite() => Err(XlsxError::ParameterError(format!("Excel cannot represent the number {value}"))),
+            Self::Text(value) if value.len() > MAX_TEXT && value.encode_utf16().nth(MAX_TEXT).is_some() => Err(XlsxError::MaxStringLengthExceeded),
+            _ => Ok(self),
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DECODING]
 
+#[cfg(any(feature = "xlsx", feature = "ods"))]
 pub(super) fn values<C, D>(block: &Range<D>, (row, column): (u32, C)) -> impl Iterator<Item = Result<((u32, C), Value<'_>), WorkbooksError>>
 where
     C: Into<u64> + TryFrom<u64, Error = TryFromIntError>,
@@ -73,23 +93,32 @@ fn serial_date(serial: calamine::ExcelDateTime) -> Result<civil::DateTime, jiff:
     let days = serial.as_f64();
     let kind = calamine::ExcelDateTimeType::DateTime;
     let date1904 = serial == calamine::ExcelDateTime::new(days, kind, true);
-    let end = if date1904 { 2_957_004.0 } else { 2_958_466.0 };
-    (0.0..end).contains(&days).ok_or_else(|| jiff::Error::from_args(format_args!("Excel date serial {days} is out of range")))?;
+    let system = match date1904 {
+        true => DateSystem::Excel1904,
+        false => DateSystem::Excel1900,
+    };
+    validate_excel_serial(system, days).map_err(|_| jiff::Error::from_args(format_args!("Excel date serial {days} is out of range for {system}")))?;
     let (year, month, day, ..) = calamine::ExcelDateTime::new(days.floor(), kind, date1904).to_ymd_hms_milli();
     civil::Date::new(year.cast_signed(), month.cast_signed(), day.cast_signed())?.at(0, 0, 0, 0).checked_add(SignedDuration::try_from_secs_f64(days.fract() * DAY.as_secs_f64())?)
 }
 
 // --- [ENCODING]
 
+#[cfg(feature = "xlsx")]
 pub(super) fn excel_date(datetime: civil::DateTime) -> Result<ExcelDateTime, XlsxError> {
-    ExcelDateTime::from_ymd(datetime.year().cast_unsigned(), datetime.month().cast_unsigned(), datetime.day().cast_unsigned())?.and_hms(
-        u16::from(datetime.hour().cast_unsigned()),
-        datetime.minute().cast_unsigned(),
-        f64::from(datetime.second()) + SignedDuration::from_nanos(i64::from(datetime.subsec_nanosecond())).as_secs_f64(),
-    )
+    ExcelDateTime::from_serial_datetime(datetime.to_excel_serial_date())
 }
 
-pub(super) fn excel_integer(value: i64) -> Result<f64, XlsxError> {
-    let number = value as f64;
-    (number.to_int_checked::<i64>() == Some(value)).then_some(number).ok_or_else(|| XlsxError::ParameterError(format!("integer {value} cannot be represented in an Excel number")))
+pub(super) fn excel_error(error: &CellErrorType) -> Cow<'_, str> {
+    match error {
+        CellErrorType::GettingData => Cow::Borrowed("#GETTING_DATA"),
+        CellErrorType::Other(value) => Cow::Borrowed(value),
+        _ => Cow::Owned(error.to_string()),
+    }
 }
+
+#[cfg(feature = "xlsx")]
+pub(super) fn excel_integer(value: i64) -> Result<f64, XlsxError> {
+    exact_number(value).ok_or_else(|| XlsxError::ParameterError(format!("integer {value} cannot be represented in an Excel number")))
+}
+
