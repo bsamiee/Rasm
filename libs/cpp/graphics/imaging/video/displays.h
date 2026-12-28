@@ -755,12 +755,12 @@ template <typename Display, typename Masked, typename Read, typename Zones>
 
 // --- [PROJECTION]
 
-struct Beamed {
-    Sight sight;
-    float light;
-};
+[[gnu::always_inline]] static inline auto projected(const Display_projection projection, const Display_face face, const float pitch, const Sight seen) {
+    struct Beamed {
+        Sight sight;
+        float light;
+    };
 
-[[gnu::always_inline]] static inline auto projected(const Display_projection projection, const Display_face face, const float pitch, const Sight seen) -> Beamed {
     const metal::float3x3 frame = aimed(float2(projection.aim));
     const float3 ray = float3(seen.point, 0.0F) - projection.distance * frame[2];
     const float3 turned = ray * frame;
@@ -772,7 +772,7 @@ struct Beamed {
     const float outside = metal::max(metal::abs(reach.x), metal::abs(reach.y));
     const float arriving = scale * scale * far * metal::max(-ray.z / far, 0.0F) / metal::max(depth, FLT_EPSILON) * (1.0F - 0.5F * projection.falloff * metal::min(metal::length_squared(reach), 2.0F));
     const float blur = metal::length(float2(scale * seen.blur, projection.softness * pitch));
-    return {Sight{point, scale * seen.step, seen.toward, seen.normal, seen.down, blur}, depth > 0.0F && outside < 1.0F ? arriving : 0.0F};
+    return Beamed{Sight{point, scale * seen.step, seen.toward, seen.normal, seen.down, blur}, depth > 0.0F && outside < 1.0F ? arriving : 0.0F};
 }
 
 // --- [VIEWS]
@@ -805,7 +805,7 @@ template <typename Display, typename Light, typename Glow, typename Surface>
     };
     const auto cast = [&] {
         const Sight sight = sighted(flat, face.size[1], view, center, pixel, output);
-        const Beamed beamed = projected(projection, face, display->screen.pitch, sight);
+        const auto beamed = projected(projection, face, display->screen.pitch, sight);
         const float3 arriving = beamed.light > 0.0F ? beamed.light * light(beamed.sight, wall_face(face, wall, uint2(0U))).rgb : float3(0.0F);
         const float3 returned = float3(projection.wall) * surface(pixel / output) * (view.ambient + projection.gain * arriving);
         return metal::all(metal::isfinite(sight.point)) ? float4(returned, 1.0F) : float4(0.0F);
