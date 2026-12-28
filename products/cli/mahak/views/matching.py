@@ -1,7 +1,9 @@
 """What stands beside what: the pictures of two sides taken in the same conditions, cut to the meters, the pixels and the moments both hold."""
 
-from collections.abc import Callable, Hashable, Iterable, Iterator
-from itertools import chain, starmap
+from collections.abc import Iterable, Iterator, Mapping
+import copy
+from functools import reduce
+from itertools import chain
 import math
 from typing import Final
 
@@ -9,7 +11,7 @@ import msgspec
 import numpy
 
 from rasm.mahak.views.frames import differences, Frame, Side
-from rasm.mahak.views.shots import CROP, Form
+from rasm.mahak.views.shots import CROP
 from rasm.records.iterables import grouped
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -37,57 +39,40 @@ def matched(frames: Iterable[Frame], /) -> Matching:
     """Pairs what both sides show, the reference deciding which moments of a clip are looked at.
 
     Pictures of one name stand together. Where one side names no light it stands beside the other whatever that one
-    says, and a picture without a view stands beside any still or clip that has no partner of its own name.
+    says, and a picture without a view beside any still or clip. Those with most names in common are paired first, then
+    those that agree in most of their conditions, then in the order they come.
 
     Returns:
         Matching, with both pictures of a pair cut to what they share.
     """
     sides = grouped((frame.side, frame) for frame in frames)
     made, real = (tracks(sides.get(side, ())) for side in Side)
-    partners = tuple(
-        _partnered(
-            made,
-            real,
-            (
-                (lambda frame: frame.track, lambda _own, _other: True),
-                (lambda frame: msgspec.structs.replace(frame, light=None).track, lambda own, other: None in {own.light, other.light}),
-                (lambda frame: (frame.moving, frame.channel), lambda own, other: None in {own.view, other.view}),
-            ),
-        )
-    )
-    held = {track[0] for pair in partners for track in pair}
-    met = tuple((own[0], other[0], differences(own[0], other[0]) or (() if shared(own[0], other[0]) else ("scale",))) for own, other in partners)
+
+    def paired(held: Mapping[int, int], row: tuple[int, int, int, int], /) -> Mapping[int, int]:
+        *_, own, other = row
+        return held if own in held or other in held.values() else {**held, own: other}
+
+    ranked = sorted((unlike, len(differences(own[0], other[0])), at, nth) for at, own in enumerate(made) for nth, other in enumerate(real) for unlike in _unlike(own[0], other[0]))
+    partners = reduce(paired, ranked, dict[int, int]())
+    met = tuple((made[own], real[other], differences(made[own][0], real[other][0])) for own, other in partners.items())
     return Matching(
         pairs=tuple(
-            cut
-            for (own, other), (_, _, apart) in zip(partners, met, strict=True)
+            shared(*pair)
+            for own, other, apart in met
             if not apart
             for pair in (timed(own, other) if own[0].moving else ((own[0], other[0]),))
-            if pair[0].source != pair[1].source or not pair[0].source
-            for cut in (shared(*pair),)
-            if cut is not None
+            if (pair[0].source != pair[1].source or not pair[0].source) and not differences(*pair)
         ),
-        apart=tuple(row for row in met if row[2]),
-        alone=tuple(track[0] for track in (*made, *real) if track[0] not in held),
+        apart=tuple((own[0], other[0], apart) for own, other, apart in met if apart),
+        alone=(*(track[0] for at, track in enumerate(made) if at not in partners), *(track[0] for at, track in enumerate(real) if at not in partners.values())),
     )
 
 
-def _partnered(
-    made: tuple[tuple[Frame, ...], ...], real: tuple[tuple[Frame, ...], ...], rules: tuple[tuple[Callable[[Frame], Hashable], Callable[[Frame, Frame], bool]], ...], /
-) -> Iterator[tuple[tuple[Frame, ...], tuple[Frame, ...]]]:
-    """Pairs stills and clips by each rule in turn, those no earlier rule paired in the order they come."""
-    match rules:
-        case ((name, open_), *rest):
-            others = grouped((name(track[0]), track) for track in real)
-            found = tuple(
-                (own, other) for key, owns in grouped((name(track[0]), track) for track in made).items() for own, other in zip(owns, others.get(key, ()), strict=False) if open_(own[0], other[0])
-            )
-            taken = {track[0] for pair in found for track in pair}
-            left, right = (tuple(track for track in side if track[0] not in taken) for side in (made, real))
-            yield from found
-            yield from _partnered(left, right, tuple(rest))
-        case _:
-            return
+def _unlike(own: Frame, other: Frame, /) -> Iterator[int]:
+    """Counts the names two pictures do not share, where they can stand beside each other."""
+    view, light, channel, setting, place, moving, crop = (first != second for first, second in zip(own.track, other.track, strict=True))
+    if not (channel or moving) and (None in {own.view, other.view} or not (view or setting or place or crop or (light and None not in {own.light, other.light}))):
+        yield view + light + setting + place + crop
 
 
 # --- [MOMENTS]
@@ -103,18 +88,13 @@ def watched[T](pictures: tuple[T, ...], /) -> tuple[T, ...]:
     if len(pictures) < RUNS * (RUN + 1):
         return pictures
     starts = (round(float(at)) for at in numpy.linspace(0, len(pictures) - RUN, 2 * RUNS - 1))
-    chosen = {start + step for nth, start in enumerate(starts) for step in range(1 if nth % 2 else RUN)}
-    return tuple(pictures[at] for at in sorted(chosen))
+    return tuple(pictures[at] for at in sorted({start + step for nth, start in enumerate(starts) for step in range(1 if nth % 2 else RUN)}))
 
 
 def timed(own: tuple[Frame, ...], other: tuple[Frame, ...], /) -> Iterator[tuple[Frame, Frame]]:
     """Finds the picture of a made clip at each moment of a recorded one that is looked at, both at the cadence of the slower and as long as the shorter."""
-    slower: float | None
-    match own[0], other[0]:
-        case Frame(rate=float(made), time=float()), Frame(rate=float(real), time=float()):
-            slower, step = min(made, real), max(1, round(real / made))
-        case _:
-            slower, step = None, 1
+    rates = tuple(track[0].rate for track in (own, other) if track[0].time is not None and track[0].rate is not None)
+    slower, step = (min(rates), round(rates[1] / min(rates))) if len(rates) == len(Side) else (None, 1)
 
     def moment(frame: Frame, /) -> float:
         return frame.time * slower if slower is not None and frame.time is not None else float(frame.index or 0)
@@ -122,46 +102,38 @@ def timed(own: tuple[Frame, ...], other: tuple[Frame, ...], /) -> Iterator[tuple
     for frame in watched(tuple(frame for frame in other[::step] if moment(frame) <= moment(own[-1]) + 0.5)):
         near = min(own, key=lambda held: abs(moment(held) - moment(frame)))
         if abs(moment(near) - moment(frame)) <= 0.5:
-            yield msgspec.structs.replace(near, rate=near.rate if slower is None else slower), frame
+            yield copy.replace(near, rate=slower or near.rate), frame
 
 
 # --- [CROPS]
 
 
-def shared(first: Frame, second: Frame, /) -> tuple[Frame, Frame] | None:
+def shared(first: Frame, second: Frame, /) -> tuple[Frame, Frame]:
     """Cuts two pictures to the meters both hold, at the pixel pitch of the coarser.
 
     Returns:
-        Both pictures at one scale and size, or as wholes of one shape and no width where either states none. None where a slanted camera or an object leaves nothing to crop.
+        Both pictures at one scale and size, or as wholes of one shape and no width where either states none.
     """
-    scaled = first.width is not None and second.width is not None
-    pair = tuple(frame if scaled else msgspec.structs.replace(frame, width=None) for frame in (first, second))
-    extents = tuple((width, width * frame.rows / frame.columns) for frame in pair for width in (frame.width or 1.0,))
-    wide, high = (min(lengths) for lengths in zip(*extents, strict=True))
-    regions = tuple((frame.columns * wide / across, frame.rows * high / tall) for frame, (across, tall) in zip(pair, extents, strict=True))
-    columns = max(1, math.floor(min(region[0] for region in regions) + 1e-6))
+    whole = first.width is None or second.width is None
+    own, other = (copy.replace(frame, width=None) if whole else frame for frame in (first, second))
+    pitches = tuple((frame.width or 1.0) / frame.columns for frame in (own, other))
+    wide, high = (min(count * pitch for count, pitch in zip(counts, pitches, strict=True)) for counts in ((own.columns, other.columns), (own.rows, other.rows)))
+    columns = max(1, math.floor(wide / max(pitches) + 1e-6))
     rows = max(1, round(columns * high / wide))
-    fixed = scaled and any(frame.form is Form.OBJECT or frame.slanted for frame in pair)
 
-    def cut(frame: Frame, region: tuple[float, float], /) -> Frame:
-        exact = abs(region[0] / columns - 1.0) < 0.005 and frame.columns >= columns and frame.rows >= rows
-        width, height = (float(columns), float(rows)) if exact else region
-        x, y = (0.5 * (frame.columns - width), 0.5 * (frame.rows - height))
-        corner = (float(math.floor(x)), float(math.floor(y))) if exact else (x, y)
+    def cut(frame: Frame, pitch: float, /) -> Frame:
+        exact = abs(wide / pitch / columns - 1.0) < 0.005 and frame.columns >= columns and frame.rows >= rows
+        width, height = (columns, rows) if exact else (wide / pitch, high / pitch)
+        x, y = ((count - size) / 2.0 for count, size in ((frame.columns, width), (frame.rows, height)))
+        corner = (x // 1.0, y // 1.0) if exact else (x, y)
         return frame if (width, height) == (frame.columns, frame.rows) == (columns, rows) else frame.cut((*corner, width, height), (columns, rows))
 
-    match fixed:
-        case True if not all(math.isclose(*lengths, rel_tol=0.02) for lengths in zip(*extents, strict=True)):
-            return None
-        case _:
-            own, other = starmap(cut, zip(pair, regions, strict=True))
-            return own, other
+    return cut(own, pitches[0]), cut(other, pitches[1])
 
 
 def crops(width: int, height: int, count: int, seed: int, /, *, size: int = CROP) -> Iterator[tuple[int, int, int]]:
     """Samples disjoint squares of a size or the largest that fit, by their left, top and side."""
-    grids = ((columns, math.ceil(count / columns)) for columns in range(1, count + 1))
-    columns, rows = max(grids, key=lambda grid: min(width // grid[0], height // grid[1]))
+    columns, rows = max(((across, math.ceil(count / across)) for across in range(1, count + 1)), key=lambda grid: min(width // grid[0], height // grid[1]))
     wide, high = width // columns, height // rows
     side = min(wide, high, size)
     draw = numpy.random.default_rng([seed, size])

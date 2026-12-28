@@ -1,11 +1,11 @@
 """The media a grade is given in, each with its judges, its views and what the ten attributes ask of it."""
 
 from collections.abc import Iterable, Mapping
-from enum import StrEnum
-from typing import Final, Self
+from typing import Final
 
 from rasm.mahak.rubric.attributes import Attribute, table
 from rasm.mahak.views.shots import View
+from rasm.records.structs import FieldEnum
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ _SHEETS: Final = (View.SHEET, View.HAND, View.LOUPE, View.MICROSCOPE, View.TILTE
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class Medium(StrEnum):
+class Medium(FieldEnum):
     """What a thing is graded as, with the judges a study of it takes, more where people agree less, and the views that make it complete."""
 
     MATERIAL = (
@@ -34,6 +34,7 @@ class Medium(StrEnum):
         2,
         (View.WALL, View.ARM, View.HAND, View.LOUPE, View.MICROSCOPE, View.GRAZING, View.OBJECT, View.MOVING_LIGHT, View.APPROACH, View.SAMPLES, View.MAPS),
         "Judge the material and the processes evident in its shape, reflection, transmission and changes of scale.",
+        {},
     )
     SCENE = (
         "scene",
@@ -115,12 +116,6 @@ class Medium(StrEnum):
     lead: str
     meanings: Mapping[Attribute, str]
 
-    def __new__(cls, name: str, judges: int, views: tuple[View, ...], lead: str, meanings: Mapping[Attribute, str] = {}) -> Self:
-        """Builds a medium that holds its count of judges, its views and what to look at in it."""
-        member = str.__new__(cls, name)
-        member._value_, member.judges, member.views, member.lead, member.meanings = name, judges, views, lead, meanings
-        return member
-
     @property
     def lit(self) -> bool:
         """Whether a lamp and a camera of somebody's choice light and expose the thing, as a surface or a sheet. Films, screens, flames and scenes bring a light of their own, which is graded with them."""
@@ -136,6 +131,8 @@ class Medium(StrEnum):
         asked = tuple(attributes)
         meant = (f"- {attribute.label}: {self.meanings[attribute]}" for attribute in asked if attribute in self.meanings)
         looks = (
-            f"{attribute.label}\n\n{table(('Grade', 'Picture'), ((f'{grade:g}', look) for grade, look in attribute.looks.items()))}" for attribute in asked if self in {Medium.MATERIAL, Medium.SCENE}
+            f"{attribute.label}\n\n{table(('Grade', 'Picture'), ((f'{grade:g}', look) for grade, look in zip((5.0, 8.0, 9.0, 9.3, 9.5, 10.0), attribute.looks, strict=True)))}"
+            for attribute in asked
+            if self in {Medium.MATERIAL, Medium.SCENE}
         )
         return "\n\n".join(filter(None, ("\n".join((self.lead, *meant)), *looks)))

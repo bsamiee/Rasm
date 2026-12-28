@@ -1,7 +1,6 @@
 """The shuffled trials of a comparison: pairs of both sides, the same pairs with sides swapped, and controls whose answer is known."""
 
-from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable
 from enum import auto, StrEnum
 from itertools import combinations, islice
 
@@ -64,8 +63,9 @@ def trials(matched: Iterable[tuple[Frame, Frame]], real: Iterable[Frame], draw: 
     """
     visible = tuple(pair for pair in matched if pair[0].channel is None and pair[0].content != pair[1].content)
     distinct = tuple({pair[0].identity: pair for pair in {pair[1].identity: pair for pair in visible}.values()}.values())
-    shuffled = sorted((distinct[at] for at in draw.permutation(len(distinct))), key=lambda pair: not pair[0].crop or min(frame.resolution or 0 for frame in pair) < CROP)
-    ranks = tuple(map(max, _repeats(own.sample for own, _ in shuffled), _repeats(other.sample for _, other in shuffled)))
+    shuffled = sorted((distinct[at] for at in draw.permutation(len(distinct))), key=lambda pair: not pair[0].crop or min(frame.resolution for frame in pair) < CROP)
+    samples = tuple(tuple(frame.sample for frame in side) for side in zip(*shuffled, strict=True))
+    ranks = tuple(max(side[:at].count(side[at]) for side in samples) for at in range(len(shuffled)))
     chosen = tuple(pair for rank, pair in sorted(zip(ranks, shuffled, strict=True), key=lambda row: row[0]) if repeats or not rank)[:most]
 
     tests = tuple((Role.TEST, own.file, other.file, bool(draw.integers(2)), at) for at, (own, other) in enumerate(chosen))
@@ -114,16 +114,7 @@ def degraded(codes: Codes, /) -> Codes:
     return numpy.asarray(numpy.repeat(numpy.repeat(block, 6, 0), 6, 1)[: codes.shape[0], : codes.shape[1]], dtype=numpy.uint8)
 
 
-def _repeats(samples: Iterable[str], /) -> Iterator[int]:
-    """How often each sample has come before."""
-    held = Counter[str]()
-    for sample in samples:
-        yield held[sample]
-        held[sample] += 1
-
-
 def _level(first: Frame, second: Frame, /) -> bool:
     """Whether two pictures already show the same meters at the same size in one view and light."""
-    alike = (first.view, first.light, first.setting) == (second.view, second.light, second.setting) and not differences(first, second)
-    pair = shared(first, second) if alike else None
-    return pair is not None and all((cut.columns, cut.rows) == (frame.columns, frame.rows) for cut, frame in zip(pair, (first, second), strict=True))
+    sizes = (((cut.columns, cut.rows), (frame.columns, frame.rows)) for frames in ((first, second),) for cut, frame in zip(shared(*frames), frames, strict=True))
+    return first.names == second.names and not differences(first, second) and all(cut == own for cut, own in sizes)

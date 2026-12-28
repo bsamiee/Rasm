@@ -1,8 +1,9 @@
 """Stills and clips as frames read from their headers, the exposure a card in them settles, and the display codes of the parts a judge asks for."""
 
 from collections.abc import Callable, Iterable
+import copy
 from functools import partial
-from itertools import starmap
+from itertools import chain, starmap
 import math
 from pathlib import Path
 
@@ -47,57 +48,33 @@ def acquired(side: Side, captures: Captures, /) -> Outcome[Evidence]:
     """
 
     def framed(capture: Capture, place: int, /) -> Outcome[tuple[tuple[Frame, Path], ...]]:
-        path = Path(capture.file)
-        shot = capture.view.shot if capture.view is not None else None
-        stated = msgspec.convert({**msgspec.structs.asdict(capture), "side": side, "place": place}, Frame)
-        frame = msgspec.structs.replace(
-            stated,
-            specimen=stated.specimen or captures.provenance.specimen,
-            time=stated.index / stated.rate if stated.time is None and stated.index is not None and stated.rate is not None else stated.time,
-            form=stated.form if stated.form is not None or shot is None else shot.form,
-            elevation=stated.elevation if stated.elevation is not None or shot is None else shot.elevation,
-        )
-
-        def lit(held: Frame, /) -> Outcome[Frame]:
-            card = capture.card
-            return Ok(held) if card is None else measured(Path(card.file) if card.file else path, card).map(lambda white: msgspec.structs.replace(held, white=white))
-
-        def still(size: tuple[int, int], /) -> tuple[Frame, ...]:
-            return (msgspec.structs.replace(frame, columns=size[0], rows=size[1], resolution=min(size)),)
+        path, card, stated = Path(capture.file), capture.card, Frame.of(side, capture, place=place)
+        time = stated.index / stated.rate if stated.time is None and stated.index is not None and stated.rate is not None else stated.time
+        frame = copy.replace(stated, specimen=stated.specimen or captures.provenance.specimen, time=time)
 
         def moving(clip: Clip, /) -> tuple[Frame, ...]:
-            start, rate = capture.time or 0.0, clip.rate or capture.rate
+            start, end = capture.time or 0.0, None if capture.closes is None or capture.width is None else capture.closes / capture.width
+            widths = (None if capture.width is None else capture.width * frame.shot.closing(time / (clip.times[-1] or 1.0), end) for time in clip.times)
             return tuple(
-                msgspec.structs.replace(
-                    frame,
-                    content=digest.hex(),
-                    index=index,
-                    time=start + time,
-                    rate=rate,
-                    width=None
-                    if capture.width is None
-                    else capture.width * (1.0 if shot is None else shot.closing(time / (clip.times[-1] or 1.0), capture.closes / capture.width if capture.closes is not None else None)),
-                    columns=clip.size[0],
-                    rows=clip.size[1],
-                    resolution=min(clip.size),
-                )
-                for index, (time, digest) in enumerate(zip(clip.times, clip.hashes, strict=True))
+                copy.replace(frame, content=digest.hex(), index=index, time=start + time, rate=clip.rate or capture.rate, width=width, columns=clip.size[0], rows=clip.size[1])
+                for index, (time, digest, width) in enumerate(zip(clip.times, clip.hashes, widths, strict=True))
             )
 
-        frames = clip_of(path).map(moving) if path.suffix.lower() in Clip.suffixes else display_size(path).map(still)
+        def filed(held: tuple[Frame, ...], white: tuple[float, float, float] | None, digest: bytes, /) -> tuple[tuple[Frame, Path], ...]:
+            return tuple((copy.replace(item, white=white, source=digest.hex(), content=item.content or digest.hex()), path) for item in held)
 
-        def filed(held: tuple[Frame, ...], first: Frame, digest: bytes, /) -> tuple[tuple[Frame, Path], ...]:
-            name = digest.hex()
-            return tuple((msgspec.structs.replace(item, white=first.white, source=name, content=item.content or name), path) for item in held)
+        return combined(
+            clip_of(path).map(moving) if path.suffix.lower() in Clip.suffixes else display_size(path).map(lambda size: (copy.replace(frame, columns=size[0], rows=size[1]),)),
+            Ok(frame.white) if card is None else measured(Path(card.file) if card.file else path, card),
+            file_hash(path),
+        ).map(filed)
 
-        return frames.bind(lambda held: combined(lit(held[0]), file_hash(path)).map(partial(filed, held)))
-
-    alike = grouped(((capture.view, capture.light, capture.channel, capture.setting, capture.index, capture.time), at) for at, capture in enumerate(captures.captures) if capture.place is None)
+    alike = grouped(((capture.names, capture.index, capture.time), at) for at, capture in enumerate(captures.captures) if capture.place is None)
     counted = {at: place for group in alike.values() for place, at in enumerate(group)}
-    return completed(framed(capture, capture.place if capture.place is not None else counted[at]) for at, capture in enumerate(captures.captures)).map(
+    return completed(framed(capture, counted.get(at, capture.place or 0)) for at, capture in enumerate(captures.captures)).map(
         lambda groups: Evidence(
-            frames=tuple(pair for group in groups for pair in group),
-            identity=content_hash(Captures, sorted({frame.source for group in groups for frame, _ in group})).hex(),
+            frames=tuple(chain.from_iterable(groups)),
+            identity=content_hash(Captures, sorted({frame.source for frame, _ in chain.from_iterable(groups)})).hex(),
             provenance=captures.provenance,
             captures=captures.captures,
         )

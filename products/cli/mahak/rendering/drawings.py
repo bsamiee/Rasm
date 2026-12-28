@@ -11,7 +11,8 @@ import msgspec
 
 from rasm.mahak.subjects.captures import Provenance
 from rasm.mahak.subjects.maps import Maps
-from rasm.mahak.views.frames import Frame, Scale
+from rasm.mahak.views.frames import Frame
+from rasm.mahak.views.shots import Scale
 from rasm.mahak.views.windows import Window
 from rasm.records.faults import accumulated, completed, Outcome
 from rasm.records.hashes import content_hash, file_hash
@@ -96,11 +97,11 @@ class Drawing(msgspec.Struct, frozen=True, kw_only=True):
     def shown(self, window: Window, frame: Frame, size: tuple[int, int], white: tuple[float, float, float] | None, /) -> Frame:
         """States a drawn picture by its real size, where on the maps it lies, how many of their texels it holds and the exposure it was taken at."""
         columns, rows = size
-        drawn = msgspec.structs.replace(frame, columns=columns, rows=rows, resolution=min(columns, rows), white=white or frame.white, scale=frame.scale if self.textures is None else self.scale)
+        drawn = msgspec.structs.replace(frame, columns=columns, rows=rows, white=white or frame.white, scale=frame.scale if self.textures is None else self.scale)
         match self.textures:
             case TextureSet(size=(across, down), native=(wide, high), texel=float(texel)) as textures:
                 held = textures.window(_area(window))
-                sharp = msgspec.structs.replace(drawn, resolution=round(min(columns, rows) * min(1.0, window.pitch / texel)))
+                sharp = msgspec.structs.replace(drawn, sampled=round(min(columns, rows) * min(1.0, window.pitch / texel)))
                 width = (frame.width or window.across[0]) * held.width * across / wide / min(window.across[0], across)
                 return sharp if frame.origin is None else msgspec.structs.replace(sharp, origin=(held.left * across / wide, held.top * down / high), width=width)
             case _:

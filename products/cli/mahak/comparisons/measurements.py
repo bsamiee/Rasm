@@ -119,7 +119,7 @@ def measured(comparison: Comparison, /) -> Comparison:
         and pair[0].pitch is not None
         and pair[0].light in {None, Light.OVERCAST, Light.SUN}
         for cut in ((pair,) if pair[0].crop else _squares(pair, comparison.seed))
-        if min(frame.resolution or 0 for frame in cut) >= SMALLEST
+        if min(frame.resolution for frame in cut) >= SMALLEST
     )
 
     def held(frame: Frame, /) -> Outcome[Texture]:

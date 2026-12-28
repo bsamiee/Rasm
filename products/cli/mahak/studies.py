@@ -238,7 +238,7 @@ class Round(msgspec.Struct, frozen=True, kw_only=True):
         """Says what is known of a comparison, what is left to draw of it and what is left to ask."""
         match row:
             case Prepared(candidate=candidate, reference=reference, shown=shown, lacking=lacking):
-                read, beside = candidate.description, "" if reference is None else reference.description
+                read, beside = candidate.source.description, "" if reference is None else reference.source.description
                 captured, drawn = (
                     sum(len(held.frames) for held in row.captured.values()),
                     sum(len(window.frames) for _, windows in row.drawings.values() for window in windows) if self.draws(row) else 0,

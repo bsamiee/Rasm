@@ -54,6 +54,11 @@ class Design(msgspec.Struct, frozen=True, kw_only=True):
     folder: Path = Path()
     library: tuple[Path, ...] = ()
 
+    @property
+    def description(self) -> str:
+        """The stages and finished materials it lays over each other."""
+        return f"design of {' + '.join('/'.join(str(stage[key]) for key in ('stage', 'base', 'chain') if key in stage) for stage in self.document.stages)}"
+
     def picture(self, name: str, /) -> Outcome[Path]:
         """Finds a picture by its path from the folder of the design, or by the title of its folder in the library, `title/picture.tif`."""
         path = Path(name)

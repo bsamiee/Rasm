@@ -1,7 +1,7 @@
 """A comparison: the pictures of both sides beside each other at one scale, crop and exposure, and the trials made of them."""
 
 from collections.abc import Iterator, Mapping
-from functools import cached_property, partial
+from functools import cached_property
 from itertools import chain
 from pathlib import Path
 from typing import Self
@@ -11,7 +11,7 @@ import msgspec
 import numpy
 
 from rasm.mahak.comparisons.pairs import independent, Pair, Role, trials
-from rasm.mahak.comparisons.pictures import Codes, displayed, luminance
+from rasm.mahak.comparisons.pictures import luminance
 from rasm.mahak.rubric.attributes import CONTESTS, TRIALS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Anchor, Evidence, Provenance
@@ -20,7 +20,6 @@ from rasm.mahak.views.frames import Frame, Side
 from rasm.mahak.views.lights import Light
 from rasm.mahak.views.matching import crops, details, matched, Matching, tracks, watched
 from rasm.mahak.views.shots import CROP, View, WHOLE
-from rasm.rasters.files.images import write_codes
 from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.files import RecordFile
 from rasm.records.hashes import content_hash
@@ -235,16 +234,3 @@ def _halves(comparison: Comparison, /) -> Iterator[Frame]:
     cropped = {msgspec.structs.replace(other, crop=0).track for _, other in comparison.matched if other.crop}
     small = tuple(other for _, other in comparison.matched if not other.crop and not other.moving and other.channel is None and other.track not in cropped)
     return (frame.cut((x, y, size, size), (size, size), crop=nth) for frame in small[:2] for nth, (x, y, size) in enumerate(crops(frame.columns, frame.rows, 3, comparison.seed), 1))
-
-
-def marked(comparison: Comparison, frame: Frame, at: tuple[int, int], across: int, target: Path, /) -> Outcome[Path]:
-    """Writes the neighborhood of a position in a displayed picture with a ring around what a judge located there."""
-    (x, y), reach = at, max(across // 2 + 8, 16)
-    left, top, size = frame.region(x, y, max(CROP // 2, 2 * (reach + 8)))
-
-    def ringed(codes: Codes, /) -> Codes:
-        rows, columns = numpy.ogrid[top : top + size, left : left + size]
-        ring = numpy.abs(numpy.hypot(columns - x, rows - y) - reach) < 1.5
-        return numpy.where(ring[..., None], numpy.array((255, 0, 255), numpy.uint8), codes)
-
-    return displayed(frame.cut((left, top, size, size), (size, size)), comparison.source(frame)).map(ringed).bind(partial(write_codes, target))
