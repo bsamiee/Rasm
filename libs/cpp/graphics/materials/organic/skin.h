@@ -356,7 +356,7 @@ MEANING("Mean of a crease over its half width, then the square of its slope over
 }
 
 static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, const float fullness, const Dual<2> pixel) -> Dual<2> {
-    constexpr float faded = 3.8F;
+    constexpr float faded = 3.1F;
     const auto fallen = [&] {
         const Dual<2> span = length(distance, 0.5F * pixel);
         return span.value > 0.0F ? exp(-M_LN2_F * exp(min(fullness * (log(span) - log(reach)), faded))) : Dual<2>(1.0F);
@@ -368,6 +368,7 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
     constexpr float halvings = 12.0F;
     constexpr float sharpest = 0.5F;
     constexpr float opened_up = 0.2F;
+    constexpr float vanishing = 1.0e-9F;
     const material_fracture_network& lines = set.lines;
     const material_fractures cracks{.network = lines};
     const Dual<2> pixel = max(skin.at.pixel(), FLT_MIN);
@@ -380,9 +381,11 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
             const Dual<2> breadth = length(line.opening, 0.5F * pixel);
             const Dual<2> depth = line.presence * line.opening * crease_profile(away, line.opening, set.fullness, pixel);
             const Dual<2> bared = line.presence * (line.opening / breadth) * crease_profile(away, breadth, set.fullness, 0.0F);
-            return Crease_relief{held.depth + squared(squared(depth)), smooth_maximum(held.edge, -away, radius), max(held.openness, bared)};
+            const float deepest = metal::max(held.depth.value, depth.value);
+            const Dual<2> joined = sqrt(sqrt(squared(squared(held.depth / deepest)) + squared(squared(depth / deepest)))) * deepest;
+            return Crease_relief{joined, smooth_maximum(held.edge, -away, radius), max(held.openness, bared)};
         };
-        return metal::isfinite(line.edge.value) && line.presence.value * line.opening.value > 0.0F ? pressed() : held;
+        return metal::isfinite(line.edge.value) && line.presence.value * line.opening.value > vanishing ? pressed() : held;
     };
     const Crease_relief found = frame.fractures(lines, Crease_relief{}, creased).state;
     const auto unseen = [&](const float width, const float apart) { return width > 0.0F ? metal::min(width / apart, 1.0F) * (1.0F - frequency_clamp(pixel.value / width)) : 0.0F; };
@@ -393,7 +396,7 @@ static inline auto crease_profile(const Dual<2>& distance, const Dual<2> reach, 
     const Dual<2> deepened = set.regions(skin);
     const Dual<2> steep = deepened * set.steepness;
     const float lost = 0.5F * crowd * frame.gathered.value * lines.share * steep.value * steep.value * crease_moments(set.fullness).y / (1.0F + lines.taper);
-    return {sqrt(sqrt(found.depth)) * steep + skin.at.hidden(lost), found.edge, found.openness * min(abs(steep) / opened_up, 1.0F)};
+    return {found.depth * steep + skin.at.hidden(lost), found.edge, found.openness * min(abs(steep) / opened_up, 1.0F)};
 }
 
 // --- [CORIUM]
