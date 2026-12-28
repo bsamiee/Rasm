@@ -296,8 +296,8 @@ inline auto material_clefts::over(const Surface_state held, const material_const
         const Fracture_frame frame = framed(cracks, held, reach);
         const float3 pole = -held.stock.normal();
         const Fractured sound{.edge = INFINITY, .stock = held.stock, .gathering = frame.gathering, .gap = frame.gap};
-        const auto veiled = [&](const Fracture_approach near, const auto resolved, const float radius, const Veiled before) {
-            const Fractured found = opened(cracks, frame, near, resolved, radius, before.face);
+        const auto veiled = [&](const Fracture_approach near, const float radius, const Veiled before) {
+            const Fractured found = opened(cracks, frame, near, radius, before.face);
             const Fractured face = before.face.joined(found, radius);
             const float facing = -metal::dot(found.normal, pole);
             const float run = (found.edge.value + found.opening.value) / metal::max(facing, FLT_EPSILON);
@@ -324,10 +324,7 @@ inline auto material_clefts::over(const Surface_state held, const material_const
         return Veiled{displaced(cracks, frame, all.piece, all.state.face), all.state.seen, all.state.cut};
     };
     const Veiled split = active ? cracked() : Veiled{.face = {.stock = held.stock}};
-    const bool parts = active && cracks.network.divides() && !cracks.filling.healed();
-    const auto broken = [&](const Surface_wall wall) { return with<&Surface_wall::roughness>(wall, roughness); };
-    const Surface_pieces opened_up = active && !cracks.filling.healed() ? held.pieces.cracked(broken(split.face.nearest), metal::min(depth, split.face.deep)) : held.pieces;
-    const Surface_pieces pieces = parts ? opened_up.parted(with<&Surface_piece::depth, &Surface_piece::wall>(split.face.shape, depth, broken(split.face.shape.wall))) : opened_up;
+    const Surface_pieces pieces = active ? parted_by(cracks, held.pieces, split.face, depth, roughness) : held.pieces;
     const Surface_state body = older(held.with<&Surface_state::stock, &Surface_state::pieces>(split.face.stock, pieces));
     const auto exposed = [&] {
         const auto& filling = cracks.filling;

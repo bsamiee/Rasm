@@ -126,7 +126,7 @@ template <typename Older>
     const Dual<2> share = reached(held);
     const auto opened = [&] {
         const material_fractures set = cracks();
-        const Fractured crack = split(set, Fracture_ground::on(held), share);
+        const Fractured crack = split(set, Fracture_ground{held, held.site, {.own = held.unit.own}}, share);
         return Surface_loss{filled(set, crack, share).taken, crack.stock};
     };
     return share.value > 0.0F && active() ? opened() : Surface_loss{Dual<2>(), held.site};
@@ -136,7 +136,7 @@ template <typename Older>
     const Dual<2> share = reached(found);
     const auto plated = [&] {
         const material_fractures set = cracks();
-        const Fractured crack = split(set, with<&Fracture_ground::worn>(Fracture_ground::on(found), held.surroundings.worn.value), share);
+        const Fractured crack = split(set, with<&Fracture_ground::worn>(Fracture_ground{found, found.site, {.own = found.unit.own}}, held.surroundings.worn.value), share);
         return bordered(set, crack, set.finished(held, found, crack, share));
     };
     return share.value > 0.0F && active() ? plated() : held;
