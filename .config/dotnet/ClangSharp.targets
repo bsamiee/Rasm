@@ -239,11 +239,14 @@
     </Target>
 
     <Target Name="ListInterfaceHeaders" DependsOnTargets="PrepareBindingSets" Condition="'@(_InterfaceJob)' != ''" Outputs="%(_InterfaceJob.MethodClassName)">
-        <ReadLinesFromFile File="$(_BindingOutputDir)%(_InterfaceJob.Identity).interface">
+        <PropertyGroup>
+            <_InterfaceClass>%(_InterfaceJob.MethodClassName)</_InterfaceClass>
+        </PropertyGroup>
+        <ReadLinesFromFile File="$(_BindingOutputDir)$(_InterfaceClass).interface">
             <Output TaskParameter="Lines" ItemName="_InterfaceLine" />
         </ReadLinesFromFile>
         <ItemGroup>
-            <_InterfaceHeader Include="@(_InterfaceLine)" MethodClassName="%(_InterfaceJob.MethodClassName)" Condition="$([System.IO.Path]::IsPathRooted('%(_InterfaceLine.Identity)'))" KeepDuplicates="false" />
+            <_InterfaceHeader Include="@(_InterfaceLine)" MethodClassName="$(_InterfaceClass)" Condition="$([System.IO.Path]::IsPathRooted('%(_InterfaceLine.Identity)'))" KeepDuplicates="false" />
         </ItemGroup>
     </Target>
 
