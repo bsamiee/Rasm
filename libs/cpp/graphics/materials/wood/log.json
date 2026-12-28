@@ -1,6 +1,6 @@
 {
     "material_log": {
-        "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 12 },
+        "oak": { "wood": "oak", "stem": "broadleaf", "grain": "straight", "trees": 400 },
         "red_oak": { "base": "oak", "wood": "red_oak" },
         "walnut": { "base": "oak", "wood": "walnut" },
         "forked_walnut": { "base": "oak", "source": "One tree that forks where its height is 0, for all that is made from it", "wood": "walnut", "stem": "forked", "grain": "curly", "trees": 0 },
@@ -20,7 +20,7 @@
         "satinwood": { "base": "oak", "wood": "satinwood", "stem": "tropical" },
         "zebrawood": { "base": "oak", "wood": "zebrawood", "stem": "tropical" },
         "padauk": { "base": "oak", "wood": "padauk", "stem": "tropical" },
-        "pine": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 12 },
+        "pine": { "wood": "pine", "stem": "conifer", "grain": "straight", "trees": 400 },
         "southern_pine": { "base": "pine", "wood": "southern_pine" },
         "spruce": { "base": "pine", "wood": "spruce" },
         "larch": { "base": "pine", "wood": "larch" },
@@ -36,7 +36,7 @@
             "extractive": [0.42, 0.24, 0.13],
             "deposit": [0.13, 0.075, 0.04],
             "deposit_share": 0.5,
-            "earlywood_density": 0.61,
+            "earlywood_density": 0.58,
             "latewood_density": 0.79,
             "extractive_share": 0.35,
             "ring": 0.0021,
@@ -46,7 +46,6 @@
             "rows": 2.1,
             "radial_shrinkage": 0.056,
             "tangential_shrinkage": 0.105,
-            "ray_tone": -0.1,
             "chatoyance": 0.86,
             "pith": [0.35, 0.22, 0.13],
             "pith_width": 0.002,
@@ -55,23 +54,24 @@
         },
         "red_oak": {
             "base": "oak",
-            "source": "Quercus rubra and its group. Vessels 332 and 74 um: drewno-wood.pl 192519, the crowding of the wide ones estimated from how much darker the wood between them is on the scans of Hough's plates, that of the narrow ones so that they cover as much as in white oak. Open vessels, rays 3 to 13 mm: wood-database.com. Density: that of oak by 0.56 to 0.60, Wood Handbook table 5-3. Shrinkage: Wood Handbook table 4-3, northern red oak. Color: that of oak by what parts the two in the scans of Hough's plates",
+            "source": "Quercus rubra and its group. Vessels 332 and 74 um: drewno-wood.pl 192519, the crowding of the wide ones from the 0.07 in the logarithm of green by which the wood between them is darker on eight scans of Hough's plates, that of the narrow ones so that they cover as much as in white oak. Ray tone: 526 rays on seven of those plates. Open vessels, rays 3 to 13 mm: wood-database.com. Density: that of oak by 0.56 to 0.60, Wood Handbook table 5-3. Shrinkage: Wood Handbook table 4-3, northern red oak. Color: that of oak by what parts the two in the scans of Hough's plates",
             "heartwood": [0.534, 0.335, 0.229],
             "sapwood": [0.592, 0.427, 0.311],
             "extractive": [0.455, 0.24, 0.144],
             "deposit_share": 0.0,
-            "earlywood_density": 0.57,
+            "earlywood_density": 0.54,
             "latewood_density": 0.74,
             "rows": 1.5,
             "broad_rays": { "height": 0.007 },
             "radial_shrinkage": 0.04,
             "tangential_shrinkage": 0.086,
-            "earlywood_vessels": { "diameter": 0.00033, "crowding": 4.8, "run": 0.0, "plugged": 0.0 },
+            "earlywood_vessels": { "diameter": 0.00033, "crowding": 4.0, "run": 0.0, "plugged": 0.0 },
             "latewood_vessels": { "diameter": 7.4e-5, "crowding": 7.3 },
+            "ray_tone": 0.35,
             "chatoyance": 0.82
         },
         "ash": {
-            "source": "Fraxinus excelsior. Vessels: Annals of Forest Science 67 2010. Rays: Richter and Dallwitz olefr-as. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4, white ash",
+            "source": "Fraxinus americana and excelsior. Wide vessels, their number and rows: five scans of Hough, The American Woods, white ash. Narrow vessels: Annals of Forest Science 67 2010. Rays: Richter and Dallwitz olefr-as. Density: The Wood Database. Shrinkage: Wood Handbook tables 4-3 and 4-4, white ash",
             "fine_rays": { "pitch": 0.00014, "height": 0.0004, "width": 3e-5, "spread": 1.0 },
             "heartwood": [0.7, 0.53, 0.37],
             "deposit": [0.2, 0.12, 0.07],
@@ -83,13 +83,13 @@
             "latewood": 0.65,
             "onset": 0.2,
             "living": 0.12,
-            "rows": 2.5,
+            "rows": 3.0,
             "radial_shrinkage": 0.049,
             "tangential_shrinkage": 0.078,
             "chatoyance": 0.87,
             "pith": [0.72, 0.6, 0.44],
             "pith_width": 0.005,
-            "earlywood_vessels": { "diameter": 0.00029, "crowding": 9.0, "spread": 0.73, "disorder": 0.2, "weave": 0.15, "run": 0.015, "plugged": 0.06 },
+            "earlywood_vessels": { "diameter": 0.0002, "crowding": 13.0, "spread": 0.5, "disorder": 0.2, "weave": 0.15, "run": 0.015, "plugged": 0.06 },
             "latewood_vessels": { "diameter": 5e-5, "crowding": 25.0, "spread": 0.73, "disorder": 0.2, "weave": 0.15 }
         },
         "teak": {
@@ -558,11 +558,12 @@
     },
     "material_years": {
         "even": {
+            "source": "Vigor: oaks of 0.8 to 4.5 mm a year from tree to tree, wood anatomy study",
             "rhythm": { "thickness": 1.0, "variation": 0.55, "correlation": 0.35, "extent": 40.0, "pinching": 0.5, "doublings": 5 },
             "latewood": { "contrast": 0.35, "coherence": 0.2 },
             "extractives": { "contrast": 1.0, "coherence": 0.35 },
             "density": { "contrast": 0.2, "coherence": 0.3 },
-            "vigor": 0.7,
+            "vigor": 1.2,
             "youth": 0.5,
             "youth_reach": 0.06
         },
@@ -599,7 +600,7 @@
     },
     "material_fibers": {
         "clean": {
-            "source": "Luster and unlikeness: chatometry.com/woods, bare wood of 14.7 in the mean and logs of one kind a third apart either way, doubled under a film. Variety and clouding: 21 boards of white oak, red oak and ash on the scans of Hough, whose log of green varies by 0.10 to 0.24 from board to board and by 0.12 over more than 11 mm of one",
+            "source": "Luster and unlikeness: chatometry.com/woods, bare wood of 14.7 in the mean and logs of one kind a third apart either way, doubled under a film. Variety and clouding: 21 boards of white oak, red oak and ash on the scans of Hough, whose log of green varies by 0.10 to 0.12 over more than 8 mm of one, half alike 12 to 15 mm along the grain and 8 to 9 across. Variety and hue: heartwoods and sapwoods of eight white oaks there",
             "bundle": 0.0003,
             "length": 0.03,
             "hurst": 0.51,
@@ -612,11 +613,12 @@
             "light_depth": 8e-5,
             "luster": 0.4,
             "unlikeness": 0.45,
-            "variety": 0.15,
+            "variety": 0.25,
+            "hue": 0.15,
             "soaking": 0.4,
             "clouding": 0.2,
             "cloud": 0.05,
-            "cloud_length": 4.0
+            "cloud_length": 2.0
         }
     },
     "material_log_grain": {

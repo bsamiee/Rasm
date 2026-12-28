@@ -183,13 +183,13 @@ struct Culm_node {
     // --- [COLOR]
 
     const float cloud = fibers.sample_mottle(grain.location(), branch(stalk, 5U));
-    const float2 variety = float2(fibers.variety, fibers.soaking) * triangular_quantile(unit_draws(int4(as_type<int>(held.element), 0, 0, 0), seed).xy);
+    const float3 variety = float3(fibers.variety, fibers.soaking, fibers.hue) * triangular_quantile(unit_draws(int4(as_type<int>(held.element), 0, 0, 0), seed).xyz);
     const float shade = metal::exp(variety.x + cloud + fibers.contrast * bundle.value);
-    const auto toned = [&](const packed_float3 color) { return reflectance_scaled(float3(color), float3(shade)); };
-    const float3 vascular = reflectance_scaled(float3(strand), float3(shade * metal::exp(variety.y)));
-    const float3 tissue = metal::mix(metal::mix(toned(ground), toned(lining), lined.value), toned(nodes.color), metal::max(crossing.value * (1.0F - lined.value), sealed.value));
+    const auto grown = [&](const packed_float3 color) { return toned(float3(color), shade, variety.z); };
+    const float3 vascular = toned(float3(strand), shade * metal::exp(variety.y), variety.z);
+    const float3 tissue = metal::mix(metal::mix(grown(ground), grown(lining), lined.value), grown(nodes.color), metal::max(crossing.value * (1.0F - lined.value), sealed.value));
     const float ridged = safe_div(node.ridge.value, metal::max(nodes.rise, nodes.branched_rise));
-    const float3 bare = metal::mix(metal::mix(toned(skin), toned(nodes.color), ridged), toned(nodes.scar), metal::max(node.rim.value, node.bud.value));
+    const float3 bare = metal::mix(metal::mix(grown(skin), grown(nodes.color), ridged), grown(nodes.scar), metal::max(node.rim.value, node.bud.value));
     const float waxed = node.dust.value * covered.value;
 
     // --- [SURFACE]
@@ -199,7 +199,7 @@ struct Culm_node {
     const uint kind = sealed.value > 0.5F || (lined.value < 0.5F && node.swell.value > 0.5F) ? material_stalk_node : lined.value > 0.5F ? material_stalk_hollow : material_stalk_internode;
     const auto worn = with<&material_fibers::roughness, &material_fibers::diffuse_roughness>(
         fibers, mixed_roughness(mixed_roughness(fibers.roughness, skin_roughness, covered.value), 1.0F, waxed), metal::mix(fibers.diffuse_roughness, 1.0F, waxed));
-    const Surface_state grown = worn.faced(held,
+    const Surface_state stalked = worn.faced(held,
         at,
         heading,
         {kind,
@@ -214,9 +214,9 @@ struct Culm_node {
 
     const auto spotted = [&] {
         const Surface_location unrolled = Surface_location::of({{{stem[0], angle * (math_tau * radius), Dual<2>()}}});
-        return stains.settled(grown.with<&Surface_state::stock>(unrolled), covered).with<&Surface_state::stock>(at);
+        return stains.settled(stalked.with<&Surface_state::stock>(unrolled), covered).with<&Surface_state::stock>(at);
     };
-    return covered.value > 0.0F ? spotted() : grown;
+    return covered.value > 0.0F ? spotted() : stalked;
 }
 
 #endif
