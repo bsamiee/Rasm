@@ -177,29 +177,31 @@ internal sealed class ComponentHost {
     internal Unit Ran(IDataAccess access)
         => Live(access.Solution).Filter(static run => run.Ready).Iter(run => {
             using EnvIO environment = EnvIO.New(token: access.Solution.Token);
-            _ = Ports.Solve(new Solving(this, run, access, environment, new IterationWrites()));
+            _ = Ports.Solve(new Solving(this, run, access, environment));
         });
 
     internal Unit Ran(IDataAccess[] iterations, Action<IDataAccess[], CancellationToken> process, CancellationToken token)
         => toSeq(iterations).Head.Bind(first => Live(first.Solution)).Filter(static run => run.Ready).Iter(run => {
-            _ = run.Prepare(iterations.Length, _kept.Map(kept => kept.Started(iterations.Length, SharedInputs(run, iterations[0]))));
+            _ = run.Prepare(iterations.Length, _kept.Map(kept => kept.Started(iterations.Length, SharedInputs(run, iterations))));
             Unit Process() => Ports.IsWhole ? Whole(run, iterations) : fun(process)(iterations, token);
             _ = Owner.Threading is ThreadingState.UiSingleThreaded && (Ports.IsWhole || iterations.Length is 1)
                 ? Application.Instance.Invoke(Process) : Process();
         });
 
-    private IterationInputs SharedInputs(ComponentRun run, IDataAccess access)
-        => new([
+    private IterationInputs SharedInputs(ComponentRun run, IDataAccess[] iterations) {
+        IDataAccess first = iterations[0];
+        return new([
             run.Units, run.Document.Map(static model => model.RuntimeSerialNumber), run.Frame, Ports.Timed ? run.Animation : None,
             .. Ports.Inputs.Filter(static port => port.Placement is Placement.Panel or Placement.Pinned)
                 .Map<object?>(port => port.Setting(Owner).IfFail(static error => error)),
-            .. toSeq(Enumerable.Range(0, access.CountIn)).Filter(index => access.AccessIn(index) is Access.Tree)
-                .Map<object?>(index => access.GetITree(index, out ITree tree) ? tree : null),
+            .. (toSeq(Enumerable.Range(0, first.CountIn)).Filter(index => first.AccessIn(index) is Access.Tree) + Ports.Common.Bind(port => run.Layout.Inlets(port)))
+                .Map(index => IterationInputs.Held(first, index)),
+            .. Ports.IsWhole && !_definition.KeepsIterations ? toSeq(iterations).Map<object?>(access => IterationInputs.Of(access, Ports.Pins)) : [],
         ]);
+    }
 
     private Unit Whole(ComponentRun run, IDataAccess[] iterations) {
         using EnvIO environment = EnvIO.New(token: iterations[0].Solution.Token);
-        IterationWrites writes = new();
         Seq<(int Index, ITree? NullableItems)> required = run.Layout.Inputs
             .Choose(static (index, parameter) => Conversions.Present(parameter.Requirement is not Requirement.MayBeMissing,
                 (Index: index, NullableItems: parameter.Requirement is Requirement.MayBeNull ? parameter.State?.Data?.Tree() : null)))
@@ -212,8 +214,8 @@ internal sealed class ComponentHost {
                         || (tree is not null && Coverage.IsValidCoverage(access.CoverageIn(input.Index), tree)),
                     _ => false,
                 }))
-            .Map(access => new Solving(this, run, access, environment, writes)).Strict();
-        return peers.Head.Iter(head => Ports.Solve(new Solving(this, run, head.Access, environment, writes) { Iterations = peers }));
+            .Map(access => new Solving(this, run, access, environment)).Strict();
+        return peers.Head.Iter(head => Ports.Solve(new Solving(this, run, head.Access, environment) { Iterations = peers }));
     }
 
     // --- [PHASES]

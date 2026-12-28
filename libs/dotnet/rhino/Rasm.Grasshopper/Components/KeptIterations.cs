@@ -14,12 +14,16 @@ namespace Rasm.Grasshopper.Components;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record IterationInputs(Seq<object?> Values) {
-    internal static IterationInputs Of(Solving at)
-        => new((toSeq(Enumerable.Range(0, at.Access.CountIn)).Map<object?>(index => at.Access.AccessIn(index) switch {
-            Access.Item => at.Access.GetIPear(index, out IPear pear) ? pear : null,
-            Access.Twig => at.Access.GetITwig(index, out ITwig twig) ? twig : null,
-            Access.Tree => null,
-        }) + at.Ports.Pins.Map<object?>(pin => at.Access.GetItem(pin, out object value) ? value : null)).Strict());
+    internal static IterationInputs Of(IDataAccess access, Seq<Guid> pins)
+        => new((toSeq(Enumerable.Range(0, access.CountIn)).Map(index => access.AccessIn(index) is Access.Tree ? null : Held(access, index))
+            + pins.Map<object?>(pin => access.GetItem(pin, out object value) ? value : null)).Strict());
+
+    internal static object? Held(IDataAccess access, int index)
+        => access.AccessIn(index) switch {
+            Access.Item => access.GetIPear(index, out IPear pear) ? pear : null,
+            Access.Twig => access.GetITwig(index, out ITwig twig) ? twig : null,
+            Access.Tree => access.GetITree(index, out ITree tree) ? tree : null,
+        };
 
     // --- [EQUALITY]
 
@@ -51,20 +55,26 @@ internal sealed record IterationInputs(Seq<object?> Values) {
         };
 }
 
-internal sealed class KeptIteration(IterationInputs inputs, IterationResult result) {
-    private readonly Atom<(IterationResult Latest, IterationResult Written, int Steps)> _state = Atom((result, result, 0));
+internal sealed class KeptCall(IterationResult result) {
+    private readonly Atom<(IterationResult Latest, int Steps)> _state = Atom((result, 0));
 
-    internal IterationInputs Inputs { get; } = inputs;
-    internal Option<IO<IterationResult>> Finer => _state.Value.Latest.Finer;
-    internal bool IsNewer => _state.Value is var state && !ReferenceEquals(state.Latest, state.Written);
+    internal IterationResult Latest => _state.Value.Latest;
     internal int Steps => _state.Value.Steps;
 
-    internal Unit Advance(Option<IterationResult> finer)
-        => ignore(_state.Swap(held => held with { Latest = finer.IfNone(() => held.Latest with { Finer = None }), Steps = held.Steps + 1 }));
+    internal Unit Advance(Option<IterationResult> finer) => ignore(_state.Swap(held => (finer.IfNone(() => held.Latest with { Finer = None }), held.Steps + 1)));
 
-    internal Fin<IterationResult> Answer(Solving at)
-        => (at.Finishes ? _state.Value.Latest.Finest.RunSafe(at.Environment).Map(finest => Advance(finest)) : unit)
-            .Map(_ => _state.Swap(static held => held with { Written = held.Latest }).Latest);
+    internal Fin<Unit> Finish(EnvIO environment) => Latest.Finest.RunSafe(environment).Map(finest => Advance(finest));
+}
+
+internal sealed class KeptIteration(IterationInputs inputs, KeptCall call, int place) {
+    private IterationResult? _written;
+
+    internal IterationInputs Inputs { get; } = inputs;
+    internal KeptCall Call { get; } = call;
+    internal bool IsNewer => !ReferenceEquals(_written, Call.Latest);
+
+    internal Fin<Unit> Write(Solving at)
+        => (at.Finishes ? Call.Finish(at.Environment) : unit).Bind(_ => (_written = Call.Latest).Row(place)).Bind(result => result.Write(at));
 }
 
 internal sealed class KeptGeneration {
@@ -72,10 +82,11 @@ internal sealed class KeptGeneration {
     private readonly IterationInputs _shared;
     private readonly ImmutableArray<KeptIteration?> _prior;
     private readonly KeptIteration?[] _entries;
+    private readonly bool[] _answered;
     private readonly Lazy<ILookup<IterationInputs, KeptIteration>> _moved;
 
     internal KeptGeneration(KeptIterations owner, IterationInputs shared, ImmutableArray<KeptIteration?> prior, int count) {
-        (_owner, _shared, _prior) = (owner, shared, prior);
+        (_owner, _shared, _prior, _answered) = (owner, shared, prior, new bool[count]);
         _entries = [.. Enumerable.Range(0, count).Select(index => prior.ElementAtOrDefault(index))];
         _moved = new(() => Conversions.Rows(prior).ToLookup(static entry => entry.Inputs));
     }
@@ -86,35 +97,38 @@ internal sealed class KeptGeneration {
 
     internal bool HasNewer => Conversions.Rows(_entries).Exists(static entry => entry.IsNewer);
 
-    internal Option<(KeptIteration Entry, IO<IterationResult> Finer)> Pending
-        => toSeq(Conversions.Rows(_entries).Choose(static entry => entry.Finer.Map(finer => (Entry: entry, Finer: finer)))
-            .OrderBy(static row => row.Entry.Steps)).Head;
+    internal Option<(KeptCall Call, IO<IterationResult> Finer)> Pending
+        => toSeq(Conversions.Rows(_entries).Choose(static entry => entry.Call.Latest.Finer.Map(finer => (entry.Call, Finer: finer))).OrderBy(static row => row.Call.Steps)).Head;
 
-    internal bool Holds(KeptIteration entry) => System.Array.Exists(_entries, held => ReferenceEquals(held, entry));
+    internal bool Holds(KeptCall call) => System.Array.Exists(_entries, held => ReferenceEquals(held?.Call, call));
 
     // --- [SOLVING]
 
-    internal Fin<IterationResult> Result(Solving at, Func<Fin<IterationResult>> solve) {
-        IterationInputs inputs = IterationInputs.Of(at);
-        Option<KeptIteration> known = Optional(_prior.ElementAtOrDefault(at.Index)).Filter(entry => entry.Inputs == inputs)
-            || Optional(_moved.Value[inputs].FirstOrDefault());
-        _entries[at.Index] = known.ValueUnsafe();
-        return known.Match(
-                Some: static entry => Fin.Succ(entry),
-                None: () => {
-                    _ = _owner.Superseded();
-                    Fin<KeptIteration> solved = solve().Map(result => new KeptIteration(inputs, result));
-                    _entries[at.Index] = solved.ToOption().ValueUnsafe();
-                    return solved;
-                })
-            .Bind(entry => entry.Answer(at));
+    private Unit Hold(int index, KeptIteration? entry) => ignore((_entries[index], _answered[index]) = (entry, true));
+
+    internal KeptGeneration Accepted()
+        => toSeq(_answered.Index()).Filter(static row => !row.Item).Iter(row => _entries[row.Index] = null).Return(this);
+
+    internal Unit Answer(Seq<Solving> rows, Func<Seq<int>, Fin<IterationResult>> solve) {
+        Seq<(Solving At, IterationInputs Inputs)> read = rows.Map(static at => (at, IterationInputs.Of(at.Access, at.Ports.Pins))).Strict();
+        Seq<int> changed = read.Choose((place, row) => {
+            Option<KeptIteration> known = Optional(_prior.ElementAtOrDefault(row.At.Index)).Filter(entry => entry.Inputs == row.Inputs) || Optional(_moved.Value[row.Inputs].FirstOrDefault());
+            return Hold(row.At.Index, known.ValueUnsafe()).Return(Conversions.Present(known.IsNone, place));
+        }).Strict();
+        _ = changed.IsEmpty ? unit : _owner.Superseded().Return(solve(changed)).Match(
+            Succ: result => Added(new KeptCall(result)),
+            Fail: error => Solving.Rejected(changed.Map(place => rows[place]).Strict(), error));
+        return rows.Iter(at => Optional(_entries[at.Index]).Iter(entry => ignore(at.Finished(() => entry.Write(at).MapFail(error => Hold(at.Index, entry: null).Return(error))))));
+
+        Unit Added(KeptCall call)
+            => changed.Map((place, order) => (read[place].At.Index, Entry: new KeptIteration(read[place].Inputs, call, order))).Iter(row => ignore(Hold(row.Index, row.Entry)));
     }
 }
 
 internal sealed class KeptIterations {
     private readonly Component _component;
     private readonly Channel<Unit> _due = Channel.CreateBounded<Unit>(1);
-    private readonly Ref<Option<(KeptIteration Entry, IO<Unit> Cancel)>> _step = Ref(Option<(KeptIteration Entry, IO<Unit> Cancel)>.None);
+    private readonly Ref<Option<(KeptCall Call, IO<Unit> Cancel)>> _step = Ref(Option<(KeptCall Call, IO<Unit> Cancel)>.None);
     private readonly Atom<(KeptGeneration Latest, bool Accepted)> _state;
 
     internal KeptIterations(Component component)
@@ -128,13 +142,14 @@ internal sealed class KeptIterations {
     }
 
     internal Unit Accepted(Option<KeptGeneration> solved) {
-        _ = _state.Swap(held => (solved.IfNone(() => held.Latest.Next(0, new([]))), true));
+        Option<KeptGeneration> settled = solved.Map(static generation => generation.Accepted());
+        _ = _state.Swap(held => (settled.IfNone(() => held.Latest.Next(0, new([]))), true));
         _ = Superseded();
         return Signalled();
     }
 
     internal Unit Superseded() {
-        bool Outdated((KeptIteration Entry, IO<Unit> Cancel) step) => !_state.Value.Latest.Holds(step.Entry);
+        bool Outdated((KeptCall Call, IO<Unit> Cancel) step) => !_state.Value.Latest.Holds(step.Call);
         return _step.Value.Exists(Outdated)
             ? ignore(Session.StartAsync(_step.Exchange(held => held.Filter(step => !Outdated(step)))
                 .Bind(prior => prior.Filter(Outdated).Traverse(static step => step.Cancel).As().Map(static _ => unit))))
@@ -161,16 +176,16 @@ internal sealed class KeptIterations {
             _ = open && idle && latest.HasNewer ? fun(() => DocumentSolutions.Schedule(_component))() : unit;
             return open ? latest.Pending : None;
         })
-            .Bind(pending => pending.Traverse(row => Step(row.Entry, row.Finer)).As()).Map(static _ => unit)
+            .Bind(pending => pending.Traverse(row => Step(row.Call, row.Finer)).As()).Map(static _ => unit)
             | @catch(static error => !SolveNotice.Cancels(error), static error => IO.lift(() => Session.Failed(error)));
 
-    private IO<Unit> Step(KeptIteration entry, IO<IterationResult> finer)
+    private IO<Unit> Step(KeptCall call, IO<IterationResult> finer)
         => (from step in Scopes.Forked(finer)
-            from begun in _step.Exchange(_ => Some((entry, step.Cancel)))
+            from begun in _step.Exchange(_ => Some((call, step.Cancel)))
             from superseded in IO.lift(Superseded)
             from outcome in step.Await.Try().runFin.As()
             from live in _step.Exchange(static _ => None)
-            from advanced in when(live.IsSome, IO.lift(() => entry.Advance(outcome.ToOption()))).As()
+            from advanced in when(live.IsSome, IO.lift(() => call.Advance(outcome.ToOption()))).As()
             from signalled in IO.lift(Signalled)
             select unit).Bracket();
 }

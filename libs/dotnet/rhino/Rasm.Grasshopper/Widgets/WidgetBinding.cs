@@ -39,19 +39,12 @@ internal sealed record WidgetBinding(
            let tree = Optional(parameter.State.Data?.Tree())
            let coverage = solving.Access.CoverageIn(index)
            let covered = tree.Filter(held => Coverage.IsValidCoverage(coverage, held))
-           let actual = Covered(solving.Access, index)
+           let actual = IterationInputs.Held(solving.Access, index)
            from coincident in Fault.Unless(covered.ForAll(held => Coincides(actual, held.GetCoverage(coverage))), RhinoReason.Mismatched, port.Key)
            select new WidgetBinding(parameter, coverage.Access,
                covered.Map(held => coverage.Access is Access.Tree ? FirstSite : new Site(held.Paths[coverage.TwigIndex], int.Max(0, coverage.ItemIndex)))
                    || Conversions.Present(tree.ForAll(static held => held.PathCount is 0), FirstSite),
                persistent, parameter.IsDriven() || !port.Wire.CanInitialize || IsReferenced(actual), Optional((actual as IPear)?.Meta));
-
-    private static object? Covered(IDataAccess access, int index)
-        => access.AccessIn(index) switch {
-            Access.Item => access.GetIPear(index, out IPear pear) ? pear : null,
-            Access.Twig => access.GetITwig(index, out ITwig twig) ? twig : null,
-            Access.Tree => access.GetITree(index, out ITree tree) ? tree : null,
-        };
 
     private static bool Coincides(object? actual, object? held)
         => (actual, held) switch {
