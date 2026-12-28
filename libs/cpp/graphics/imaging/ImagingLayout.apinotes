@@ -62,7 +62,6 @@ Enumerators:
     - { Name: convolution_tap_limit, SwiftName: imaging_correlation.tapLimit }
     - { Name: imaging_blur_most_reads, SwiftName: imaging_blur_frame.mostReads }
 Globals:
-    - { Name: imaging_flow_footage, SwiftName: Imaging_flow.footage }
     - { Name: hatch_layer_engraved, SwiftName: Hatch_layer.engraved }
     - { Name: hatch_layer_engraved_crossing, SwiftName: Hatch_layer.engravedCrossing }
     - { Name: hatch_layer_pen, SwiftName: Hatch_layer.pen }
