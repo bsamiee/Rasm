@@ -37,6 +37,8 @@ private let bodies = [
     EffectCase(LayerBody.organicLiquidGlass, ["variant": "organicLiquidGlass"], answer: changes(light: 0.6...1.8, touched: 0.3...1, balance: 0.4...1.8)),
     EffectCase(LayerBody.orbitingDrops, ["variant": "orbitingDrops"], answer: changes(light: 0.98...1.02, detail: 0.97...1.03, touched: 0.0004...0.02, balance: 0.97...1.03)),
     EffectCase(LayerBody.droplets, ["variant": "droplets"], answer: changes(light: 0.7...1.4, touched: 0.002...0.7)),
+    EffectCase(
+        LayerBody.styles(.shadow(radius: 4), outline: .figures([.beads(LayerBeads())], flow: 1.5)), ["variant": "beads"], answer: changes(light: 0.9...1, detail: 0.9...1.1, touched: 0.0005...0.2)),
     EffectCase(LayerBody.volumetricJelly, ["variant": "volumetricJelly"], answer: changes(light: 0.6...1.8, touched: 0.2...0.95, balance: 0.4...1.8)),
     EffectCase(Caustics(), answer: changes(light: 0.7...1.5, detail: 0.2...2, touched: 0.8...1))
 ]
