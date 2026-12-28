@@ -144,7 +144,7 @@ static inline auto stroke_coord(const Stroke_fragment sample) -> float3 {
     return uniforms.color * (1.0F - smootherstep(uniforms.solid, 1.0F, 2.0F * metal::distance(point, float2(0.5F))));
 }
 
-[[vertex]] auto rhino_widget_surface_vertex(const uint index [[vertex_id]], constant rhino_widget_surface_vertex* const corners [[buffer(0)]]) -> Surface_fragment {
-    const rhino_widget_surface_vertex corner = corners[index];
+[[vertex]] auto rhino_widget_surface_vertex(const uint index [[vertex_id]], constant rhino_widget_surface_corner* const corners [[buffer(0)]]) -> Surface_fragment {
+    const rhino_widget_surface_corner corner = corners[index];
     return Surface_fragment{float4(corner.clip), float2(corner.plane)};
 }

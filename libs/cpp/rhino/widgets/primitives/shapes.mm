@@ -1015,7 +1015,7 @@ auto draw_field(const Draw_pass& target, const Reader& reader, const rhino_field
             const simd_float4 tint = rgba(with_opacity(style.fill, style.opacity));
             const auto corner = [&](const ON_2dPoint& at) {
                 const ON_3dPoint world = model * plane.PointAt(at.x, at.y);
-                return rhino_widget_surface_vertex{.clip = clipped(projection * ON_4dPoint{world}), .world = packed(world), .plane = {static_cast<float>(at.x), static_cast<float>(at.y)}};
+                return rhino_widget_surface_corner{.clip = clipped(projection * ON_4dPoint{world}), .world = packed(world), .plane = {static_cast<float>(at.x), static_cast<float>(at.y)}};
             };
             const auto fan = [first = corner(footprint.front()), &corner](const ON_2dPoint& from, const ON_2dPoint& to) { return std::array{first, corner(from), corner(to)}; };
             const auto vertices = footprint | std::views::drop(1U) | std::views::pairwise_transform(fan) | std::views::join | std::ranges::to<std::vector>();

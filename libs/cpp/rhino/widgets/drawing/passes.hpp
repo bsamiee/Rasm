@@ -90,7 +90,7 @@ private:
 
 auto draw_shaded(const Draw_pass& target, const std::function<std::expected<void, values::Rhino_error>(Shaders&, const viewport::Pass&)>& draw) -> std::expected<void, values::Rhino_error>;
 
-auto draw_surface(id<MTLRenderCommandEncoder> _Nonnull encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_vertex> vertices) -> std::expected<void, values::Rhino_error>;
+auto draw_surface(id<MTLRenderCommandEncoder> _Nonnull encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error>;
 
 auto packed(const ON_3dPoint& point) -> packed_float3;
 

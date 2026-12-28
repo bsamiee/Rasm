@@ -123,7 +123,7 @@ auto draw_shaded(const Draw_pass& target, const std::function<std::expected<void
     });
 }
 
-auto draw_surface(id<MTLRenderCommandEncoder> encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_vertex> vertices) -> std::expected<void, values::Rhino_error> {
+auto draw_surface(id<MTLRenderCommandEncoder> encoder, MTLPrimitiveType type, std::span<const rhino_widget_surface_corner> vertices) -> std::expected<void, values::Rhino_error> {
     return viewport::bind_bytes(encoder, std::as_bytes(vertices), MTLRenderStageVertex, 0U).transform([&] { [encoder drawPrimitives:type vertexStart:0U vertexCount:vertices.size()]; });
 }
 

@@ -803,7 +803,7 @@ auto draw_inset(const Draw_pass& target, const Reader& reader, const rhino_inset
             };
             const auto corner = [&, edge = lens.radius + 1.0](double across, double down) {
                 const simd_float2 at = clipped(view, lens.at + edge * ON_2dVector{across, down});
-                return rhino_widget_surface_vertex{.clip = {at.x, at.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(edge * across), static_cast<float>(edge * down)}};
+                return rhino_widget_surface_corner{.clip = {at.x, at.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(edge * across), static_cast<float>(edge * down)}};
             };
             const auto paint = [&](Shaders& shaders, const viewport::Pass& pass) {
                 return shaders.pipelines().bind(pass, shaders.inset()).and_then([&] {

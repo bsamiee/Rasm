@@ -19,13 +19,13 @@ enum : uint32_t { rhino_widget_inset_most_arcs = 1U << 12U };
 
 // --- [SURFACES]
 
-struct rhino_widget_surface_vertex {
+struct rhino_widget_surface_corner {
     packed_float4 clip;
     packed_float3 world;
     packed_float2 plane;
 };
 
-static_assert(sizeof(rhino_widget_surface_vertex) == 36U && alignof(rhino_widget_surface_vertex) == 4U);
+static_assert(sizeof(rhino_widget_surface_corner) == 36U && alignof(rhino_widget_surface_corner) == 4U);
 
 #ifdef __METAL_VERSION__
 
