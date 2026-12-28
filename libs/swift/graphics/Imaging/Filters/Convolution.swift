@@ -76,8 +76,6 @@ public struct ImageConvolution: Sendable {
         return Self(window: window, origin: corner, across: across, down: down, weights: laid)
     }
 
-    static func halvings(for sigma: Double, in image: any MTLTexture) -> Int { sigma > 4 ? min(max(1, Int(log2(sigma / 3))), max(0, Int(log2(Double(min(image.width, image.height)))) - 5)) : 0 }
-
     public static func restoringDetail(
         of source: any MTLTexture, from reference: any MTLTexture, to estimate: any MTLTexture, into target: any MTLTexture, isDenoised: Bool = false
     ) throws(RenderingError) -> [Pass] {
