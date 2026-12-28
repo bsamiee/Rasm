@@ -8,7 +8,6 @@ from rasm.records.structs import FieldEnum
 # --- [VALUES] ---------------------------------------------------------------------------
 
 HALVES: Final = 9.0
-FEWEST: Final = 5
 TRIALS: Final = 8
 CONTESTS: Final = 16
 
@@ -189,13 +188,6 @@ class Discrimination(FieldEnum):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def scaled(grade: float, defects: Iterable[Severity], /) -> float:
-    """Returns the step of the scale at or below a grade a judge wrote and what the defects found leave."""
-    found = tuple(defects)
-    least = min((grade, *(severity.leaves[min(found.count(severity), len(severity.leaves)) - 1] for severity in set(found))))
-    return max((step for step in STEPS if step <= least + 1e-9), default=STEPS[0])
 
 
 def tables(attributes: Iterable[Attribute] = tuple(Attribute), /) -> str:

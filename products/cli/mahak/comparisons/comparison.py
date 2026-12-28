@@ -13,7 +13,7 @@ from expression import Error, Ok
 import msgspec
 import numpy
 
-from rasm.mahak.rubric.attributes import CONTESTS, FEWEST, TRIALS
+from rasm.mahak.rubric.attributes import CONTESTS, TRIALS
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import displayed, visited
 from rasm.mahak.subjects.sources import Anchor, Evidence, Provenance
@@ -161,7 +161,7 @@ class Comparison(Compared, frozen=True, kw_only=True, dict=True):
     @property
     def claim(self) -> tuple[int, int]:
         """The fewest independent samples a claim takes, and the most test pairs that are shown for it."""
-        return (FEWEST, TRIALS) if self.opposite.route.recorded else (CONTESTS, CONTESTS)
+        return (5, TRIALS) if self.opposite.route.recorded else (CONTESTS, CONTESTS)
 
     @cached_property
     def views(self) -> tuple[tuple[Frame, ...], ...]:

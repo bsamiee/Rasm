@@ -5,7 +5,6 @@ import copy
 from functools import partial
 from itertools import batched, chain, starmap
 from pathlib import Path
-from typing import Final
 
 from anyio import to_thread
 from expression import Error, Ok
@@ -31,11 +30,6 @@ from rasm.mahak.views.windows import planned, Window
 from rasm.rasters.analysis.registration import Registration
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.iterables import grouped
-
-# --- [VALUES] ---------------------------------------------------------------------------
-
-AGREEING: Final = 0.6
-APART: Final = 0.005
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -103,7 +97,7 @@ def framed_alike(comparison: Comparison, recorded: Mapping[Side, Evidence], /) -
         laid = grouped(((own.uncut, other.uncut), Registration.of(*pair)) for (own, other), pair in zip(chosen, batched(planes, 2, strict=True), strict=True))
         middle = {track: numpy.median([(held.scale, *held.shift, held.agreement) for held in found], 0).tolist() for track, found in laid.items()}
         found = {track: Registration(scale=scale, shift=(right, down), agreement=agreement) for track, (scale, right, down, agreement) in middle.items()}
-        framed = {track: held for track, held in found.items() if held.agreement >= AGREEING and max(abs(held.scale - 1.0), *map(abs, held.shift)) > APART}
+        framed = {track: held for track, held in found.items() if held.agreement >= 0.6 and max(abs(held.scale - 1.0), *map(abs, held.shift)) > 0.005}
         kept = dict(chain.from_iterable(parts(tracks[track], held) for track, held in framed.items()))
 
         def shown(side: Side, frame: Frame, /) -> Frame:

@@ -345,6 +345,11 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
         return self.form is Form.PANEL and self.elevation < 90.0
 
     @property
+    def skyline(self) -> float:
+        """Meters above its middle at which a slanted camera looks over the horizon of its picture, without an end for any other."""
+        return math.inf if self.distance is None or not self.slanted else self.distance * math.tan(math.radians(self.elevation)) * (1.0 - 1.0 / self.horizon)
+
+    @property
     def reach(self) -> tuple[float, float, float, float]:
         """Meters of the surface its camera sees left of its middle, beyond, right of and before it, as far as its horizon allows. An object is laid over twice what it spans."""
         across, down = (0.5 * length for length in self.extent)
@@ -355,20 +360,17 @@ class Frame(Setup, frozen=True, kw_only=True, omit_defaults=True):
             case _, float(distance) if self.slanted:
                 turn = math.radians(self.elevation)
                 height, back = distance * math.sin(turn), distance * math.cos(turn)
-                far, near = (height / max(height - edge * math.cos(turn), height / self.horizon) for edge in (down, -down))
-                return far * across, far * (back + down * math.sin(turn)) - back, far * across, back - near * (back - down * math.sin(turn))
+                top = min(down, self.skyline)
+                far, near = (height / (height - edge * math.cos(turn)) for edge in (top, -down))
+                return far * across, far * (back + top * math.sin(turn)) - back, far * across, back - near * (back - down * math.sin(turn))
             case _:
                 return across, down, across, down
 
     @property
     def beyond(self) -> int:
         """Rows from the top of a whole picture that lie past its reach."""
-        match self.distance, self.bounds:
-            case float(distance), None if self.slanted and Factor.WIDTH not in self.unknown:
-                end = distance * math.tan(math.radians(self.elevation)) * (1.0 - 1.0 / self.horizon)
-                return max(0, math.ceil(self.rows * (0.5 - end / self.extent[1])))
-            case _:
-                return 0
+        seen = self.skyline if self.bounds is None and Factor.WIDTH not in self.unknown else math.inf
+        return max(0, math.ceil(self.rows * max(0.5 - seen / self.extent[1], 0.0)))
 
     @property
     def pitch(self) -> float | None:

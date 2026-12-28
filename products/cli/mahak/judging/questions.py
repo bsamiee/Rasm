@@ -1,5 +1,6 @@
 """The questions of a study, one matter to each with the few pictures it needs and the sides hidden until every blind answer is in, and the forms of their answers."""
 
+from bisect import bisect
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 import copy
@@ -13,7 +14,7 @@ import msgspec
 import numpy
 
 from rasm.mahak.comparisons.comparison import Comparison, mixed, Pair, Position, Role
-from rasm.mahak.rubric.attributes import Attribute, Discrimination, scaled, Severity, tables
+from rasm.mahak.rubric.attributes import Attribute, Discrimination, Severity, STEPS, tables
 from rasm.mahak.rubric.media import Medium
 from rasm.mahak.subjects.captures import Codes, visited
 from rasm.mahak.views.frames import Frame, Side
@@ -98,8 +99,10 @@ class Rating(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
 
     @property
     def score(self) -> float | None:
-        """The step of the scale its grade and its defects leave."""
-        return None if self.grade is None else scaled(self.grade, (defect.severity for defect in self.defects))
+        """The step of the scale at or below its grade and what its defects leave of it."""
+        found = Counter(defect.severity for defect in self.defects)
+        leaves = (severity.leaves[min(count, len(severity.leaves)) - 1] for severity, count in found.items())
+        return None if self.grade is None else STEPS[max(bisect(STEPS, min((self.grade, *leaves)) + 1e-9) - 1, 0)]
 
 
 class Assessment(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
