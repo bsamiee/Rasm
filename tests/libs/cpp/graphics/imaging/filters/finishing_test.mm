@@ -10,7 +10,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/imaging/filters/debanding.h"
+#include "graphics/imaging/filters/finishing.h"
 }
 
 namespace imaging {

@@ -1,12 +1,15 @@
 #pragma once
 
 #include "graphics/imaging/color/luminance.h"
+#include "graphics/shading/color/transfers.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "graphics/shading/numerics/special_functions.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #endif
 
@@ -23,11 +26,37 @@ typedef struct Antialias {
     uint32_t encoded MEANING("1 for a picture in display codes, 0 for linear light");
 } Antialias;
 
+typedef struct Deband {
+    float radius MEANING("Pixels over which a step between two codes is spread");
+    float threshold MEANING("Relative contrast above which a step is an edge and stays");
+    float dither MEANING("Grain added in steps of the code, 0 for none");
+    float step MEANING("One step of the code the picture is stored in, as a share of its whole range: 1 / 255 for 8 bits, 1 / 1023 for 10");
+} Deband;
+
+typedef struct imaging_debanding {
+    Deband deband;
+    shading_transfer output MEANING("Curve from light to the code the picture is stored in. Contrast and grain are counted in that code. The linear one is for a picture that holds codes already");
+} imaging_debanding;
+
+typedef struct Adaptive_sharpen_parameters {
+    Light_weights light MEANING("Shares of the channels in the light whose contrast sets the gain");
+    float amount;
+    float radius MEANING("Pixels to the neighbors compared");
+    float onset MEANING("Contrast at which the gain starts to fall");
+    float ceiling MEANING("Contrast that stays as it is");
+} Adaptive_sharpen_parameters;
+
 static_assert(sizeof(Antialias) == 24U && alignof(Antialias) == 4U);
+static_assert(sizeof(Deband) == 16U && alignof(Deband) == 4U);
+static_assert(sizeof(imaging_debanding) == 248U && alignof(imaging_debanding) == 4U);
+static_assert(sizeof(Adaptive_sharpen_parameters) == 28U && alignof(Adaptive_sharpen_parameters) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
+
+// --- [EDGES]
+
 static inline auto edge_signal(const float4 color, const Antialias record) -> float2 {
     const float coverage = association(color.a);
     const float3 straight = color.rgb / coverage;
@@ -115,4 +144,68 @@ static inline auto antialiased(const Signal signal, const Color color, const Pro
     };
     return exposed > 0.0F ? blended() : color(point);
 }
+
+// --- [BANDING]
+
+template <typename Tap>
+static inline auto debanded(const Tap tap, const float2 position, const int2 pixel, const Deband record) -> float4 {
+    const float4 center = tap(position);
+    const bool smooth = record.radius > 0.0F && record.threshold > 0.0F;
+    const auto restored = [&] {
+        const float coverage = association(center.a);
+        const float3 base = center.rgb / coverage;
+        const Sample_sequence draws = sample_sequence(uint2(pixel), 0U, 0U);
+        const Steps<uint(FLT_MANT_DIG)> octaves(metal::max(metal::ceil(metal::log2(record.radius)), 1.0F));
+        const auto leveled = [&](const uint step, const float3 held) {
+            const uint octave = octaves.count - 1U - step;
+            const float2 draw = draws(0U, octave + 1U).square;
+            const float2 offset = record.radius * metal::exp2(-draw.y - float(octave)) * bearing(0.5F * M_PI_F * draw.x);
+            const float2 turned(-offset.y, offset.x);
+            const float4 mean = 0.25F * (tap(position + offset) + tap(position - offset) + tap(position + turned) + tap(position - turned));
+            const float3 color = mean.rgb / metal::max(mean.a, FLT_MIN);
+            const float3 change = metal::abs(color - base);
+            const float contrast = metal::max(metal::max3(change.r, change.g, change.b), metal::abs(mean.a - center.a));
+            return metal::mix(held, color, 1.0F - smootherstep(0.0F, record.threshold, contrast));
+        };
+        const float3 level = smooth ? fold(octaves, base, leveled) : base;
+        const float grain = record.dither != 0.0F ? record.dither * record.step * triangular_quantile(draws(0U).scalar()) : 0.0F;
+        return float4(metal::clamp(level + grain, metal::min(level, 0.0F), metal::max(level, 1.0F)) * coverage, center.a);
+    };
+    return center.a > 0.0F && (smooth || record.dither != 0.0F) ? restored() : center;
+}
+
+// --- [SHARPNESS]
+
+template <typename Read>
+[[gnu::always_inline]] static inline auto sharpened_detail(const float4 center, const Adaptive_sharpen_parameters settings, const Read read) -> float4 {
+    struct Ring {
+        float3 low;
+        float3 high;
+        float3 detail;
+    };
+
+    const auto sharpened = [&] {
+        constexpr float2 isotropic(0.2F, 0.05F);
+        const float3 rgb = unpremultiply(center).rgb;
+        const auto straight = [&](const float2 offset) __attribute__((always_inline)) {
+            const float4 tap = read(offset);
+            return metal::mix(rgb, unpremultiply(tap).rgb, metal::saturate(tap.a / center.a));
+        };
+        const auto ring = [&](const float2 first) {
+            const metal::float4x3 taps(straight(first), straight(-first), straight(float2(-first.y, first.x)), straight(float2(first.y, -first.x)));
+            const float3 low = metal::min(metal::min(taps[0], taps[1]), metal::min(taps[2], taps[3]));
+            const float3 high = metal::max(metal::max(taps[0], taps[1]), metal::max(taps[2], taps[3]));
+            return Ring{metal::min(rgb, low), metal::max(rgb, high), 4.0F * rgb - taps * float4(1.0F)};
+        };
+        const Ring cross = ring(float2(settings.radius, 0.0F));
+        const Ring corners = ring(float2(settings.radius));
+        const float3 low = 0.5F * (cross.low + metal::min(cross.low, corners.low));
+        const float3 high = 0.5F * (cross.high + metal::max(cross.high, corners.high));
+        const float contrast = settings.light(high - low) / metal::max(1.0F, metal::abs(settings.light(rgb)));
+        const float gain = settings.amount * (settings.ceiling > settings.onset ? 1.0F - metal::smoothstep(settings.onset, settings.ceiling, contrast) : float(contrast <= settings.onset));
+        return float4(center.a * metal::clamp(rgb + gain * (isotropic.x * cross.detail + isotropic.y * corners.detail), low, high), center.a);
+    };
+    return center.a > 0.0F && settings.amount != 0.0F && settings.radius > 0.0F ? sharpened() : center;
+}
+
 #endif

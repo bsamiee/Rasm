@@ -9,9 +9,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/color/gain_maps.h"
-#include "graphics/imaging/filters/antialiasing.h"
 #include "graphics/imaging/filters/blur.h"
-#include "graphics/imaging/filters/debanding.h"
+#include "graphics/imaging/filters/finishing.h"
 #include "graphics/imaging/filters/guided.h"
 #include "graphics/imaging/filters/local_tone.h"
 #include "graphics/imaging/painting/hatching.h"

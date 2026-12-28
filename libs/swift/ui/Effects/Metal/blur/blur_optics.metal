@@ -3,7 +3,7 @@
 #include "callable.h"
 #include "graphics/effects/blur.h"
 #include "graphics/imaging/analysis/structure_tensor.h"
-#include "graphics/imaging/filters/sharpening.h"
+#include "graphics/imaging/filters/finishing.h"
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/signed_distance.h"

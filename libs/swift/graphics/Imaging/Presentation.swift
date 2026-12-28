@@ -162,7 +162,7 @@ public enum ImageGuide: Sendable {
     }
 }
 
-@MemberwiseInit(.public) public struct ImageStudioLight: Sendable {
+@MemberwiseInit(.public) public struct ImageStudioLight {
     public var lighting: imaging_reference_lighting
     public var highlights: [imaging_highlight] = []
 
