@@ -1,28 +1,67 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents.Host;
-using Rhino;
-using Rhino.DocObjects;
 using Rhino.FileIO;
 #endif
+using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.Storage.Files;
+using Rhino;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class LinksTests
-#if !WINDOWS
-    (Fixtures fixtures)
-#endif
-{
+public sealed class LinksTests(Fixtures fixtures) {
     [Fact]
     public async Task ALinkWithoutAnArchiveReportsTheMissingDefinition() {
         Guid definition = Guid.NewGuid();
         Fault<RhinoReason> missing = await Expect.FailReasonAsync(Links.Closure(new LinkedModel.Missing(definition)), RhinoReason.Missing);
 
         Assert.Equal(definition, Assert.IsType<Guid>(missing.Subject));
+    }
+
+    [Fact]
+    public async Task WhatAnInstanceKeepsForAPieceInALinkedFileFollowsThePieceThroughAnUpdateFromAMovedFileAndAnUndo() {
+        string drawn = await fixtures.PathAsync("wall.3dm");
+        string moved = await fixtures.PathAsync("moved.3dm");
+        Vector3d raise = new(0, 0, 3);
+        Seq<Point3d> painted = [new Point3d(2, 3, 5), new Point3d(7, 11, 13)];
+        PlacedRecord<Point3d> marks = PlacedRecord.Of(DictionaryCodec.Json<Point3d>("Mark", 1) with {
+            Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, move) => move * point),
+        }, static _ => Point3d.Origin);
+        using LineCurve frame = new(Point3d.Origin, new Point3d(0, 0, 2));
+        using Point handle = new(new Point3d(1, 0, 1));
+        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from window in Definitions.Add(doc, new DefinitionMetadata("Window"), Point3d.Origin, [new GeometryPair(frame, None), new GeometryPair(handle, None)])
+            from placed in Instances.Place(doc, window, [Transform.Translation(4, 0, 0)])
+            from first in RhinoHost.Write(doc, drawn)
+            from raised in ObjectEdits.Transform(doc, new ObjectTarget.Ids(placed), Transform.Translation(raise))
+            from sill in IO.lift(() => doc.Objects.AddLine(Point3d.Origin, new Point3d(9, 0, 0)))
+            from second in RhinoHost.Write(doc, moved)
+            select unit));
+
+        (Seq<Option<Point3d>> updated, Seq<Option<Point3d>> undone) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            IO<Seq<PlacedObject>> Handles(Seq<Guid> walls)
+                => Instances.Placed(walls.Map(id => Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false)).Strict())
+                    .Map(static pieces => pieces.Filter(static piece => piece.Object.Geometry is Point).Strict());
+
+            return from wall in Links.CreateFromFile(doc, new PlannedDefinition.FromFile(new DefinitionMetadata("Wall"), FilePath.From(drawn).ThrowIfFail()))
+                   from walls in Instances.Place(doc, wall, [Transform.Identity, Transform.Translation(20, 0, 0)])
+                   from handles in Handles(walls)
+                   from kept in marks.Edit(doc, handles, row => Some(painted[row.Placed.Owner.Id == walls[0] ? 0 : 1]))
+                   from loaded in Links.Update(doc, wall, FilePath.From(moved).ThrowIfFail())
+                   from after in Handles(walls).Bind(found => marks.Read(found))
+                   from back in IO.lift(() => Assert.True(doc.Undo()))
+                   from before in Handles(walls).Bind(found => marks.Read(found))
+                   select (after.Map(static row => row.Kept).Strict(), before.Map(static row => row.Kept).Strict());
+        }));
+
+        Assert.All(painted.Zip(updated), pair => RhinoHost.PointsClose(pair.First + raise, Assert.Single(pair.Second.ToSeq()), RhinoMath.SqrtEpsilon));
+        Assert.All(painted.Zip(undone), static pair => RhinoHost.PointsClose(pair.First, Assert.Single(pair.Second.ToSeq()), RhinoMath.SqrtEpsilon));
     }
 
 #if !WINDOWS
