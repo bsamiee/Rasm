@@ -1,9 +1,7 @@
 #pragma once
 
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/scatter.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
@@ -51,21 +49,9 @@ typedef struct Shape_layer {
     float roughness_frequency;
 } Shape_layer;
 
-typedef struct Shape_copies {
-    metal_scatter_parameters elements;
-    Shape_layer style;
-    metal_field_program_parameters program;
-    float radius;
-    float turn;
-    float size_spread;
-    float thinness;
-    uint32_t reserved;
-} Shape_copies;
-
 static_assert(sizeof(Bolt_path) == 52U && alignof(Bolt_path) == 4U);
 static_assert(sizeof(Bolt_field) == 32U && alignof(Bolt_field) == 4U);
 static_assert(sizeof(Shape_layer) == 188U && alignof(Shape_layer) == 4U);
-static_assert(sizeof(Shape_copies) == 520U && alignof(Shape_copies) == 8U);
 static_assert(__builtin_offsetof(Bolt_path, depth) == 28U && __builtin_offsetof(Bolt_path, seed) == 32U);
 static_assert(__builtin_offsetof(Shape_layer, gate) == 24U && __builtin_offsetof(Shape_layer, band) == 164U);
 

@@ -7,7 +7,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/textures.h"
 #ifdef __METAL_VERSION__
-#include "coverage.h"
+#include "shapes.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -99,12 +99,6 @@ typedef struct metal_population_visits {
     float members MEANING("Places of members, in every cluster and knot that can overlap there. Fewer members or a wider core lower them");
 } metal_population_visits;
 
-typedef struct metal_scatter_coverage_parameters {
-    metal_scatter_parameters scatter;
-    float softness;
-    uint32_t reserved;
-} metal_scatter_coverage_parameters;
-
 typedef enum __attribute__((enum_extensibility(closed))) field_scatter_reading : uint32_t {
     field_scatter_reading_covered MEANING("Share of the pixel elements cover, each as far as its gain, then the gain, draw and age of the one on top"),
     field_scatter_reading_within MEANING("Place inside the element on top along its own axes, in shares of its radius from its middle, then its draw and its radius, all 0 where none stands")
@@ -127,7 +121,6 @@ static_assert(sizeof(metal_attitude_parameters) == 36U && alignof(metal_attitude
 static_assert(sizeof(metal_scatter_parameters) == 304U && alignof(metal_scatter_parameters) == 8U);
 static_assert(sizeof(metal_cluster_parameters) == 32U && alignof(metal_cluster_parameters) == 4U);
 static_assert(sizeof(metal_population_parameters) == 640U && alignof(metal_population_parameters) == 8U);
-static_assert(sizeof(metal_scatter_coverage_parameters) == 312U && alignof(metal_scatter_coverage_parameters) == 8U);
 static_assert(sizeof(field_scatter) == 352U && alignof(field_scatter) == 8U && __builtin_offsetof(field_scatter, clock) == 332U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

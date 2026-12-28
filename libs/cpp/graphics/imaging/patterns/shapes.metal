@@ -1,10 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/camera/aperture.h"
-#include "graphics/shading/fields/coverage.h"
+#include "graphics/shading/fields/shapes.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/scatter.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/reduction.h"
 #include "graphics/shading/parameter.h"
@@ -22,9 +19,6 @@ constexpr constant uint bolt_trunk_chains = (bolt_trunk_nodes - 1U) / bolt_chain
 constexpr constant uint bolt_max_forks = (1U << bolt_limit_levels) - 1U;
 constexpr constant uint bolt_max_nodes = bolt_trunk_nodes + bolt_max_forks * bolt_fork_nodes;
 constexpr constant uint bolt_max_chains = bolt_trunk_chains + bolt_max_forks;
-constexpr constant uint copies_most = 24U;
-constexpr constant uint copies_taps = 5U;
-constexpr constant uint copies_steps = 4096U;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -32,19 +26,6 @@ struct Bolt_chain {
     float4 bounds;
     float radius;
     bool active;
-};
-
-struct Placed_copy {
-    Scattered element;
-    float2 offset;
-    float scale;
-};
-
-struct Copies {
-    metal::array<Placed_copy, copies_most> latest;
-    metal::array<Shape_sample<float>, copies_most> fields;
-    metal::array<float2, copies_most> slopes;
-    metal::array<float2, copies_most> covers;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -141,94 +122,6 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
     output.write(shape_paint(coverage, fill, colors.read(uint2(0U))), position);
 }
 
-[[kernel]] void shape_copies(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> colors [[texture(1)]], const device uchar* const buffer [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const device Shape_copies& parameters = *reinterpret_cast<const device Shape_copies*>(buffer);
-    const float2 extent = float2(texture_extent(output));
-    const float pixel = 1.0F / metal::min(extent.x, extent.y);
-    const float2 half_frame = 0.5F * extent * pixel;
-    const float2 at = pixel_offset(position, extent) * pixel;
-    const Shape_layer style = parameters.style;
-    const bool inverted = style.inverted != 0U;
-    const float rim = metal::max(0.0F, inverted ? -style.outline_offset : style.outline_offset + style.outline_width) + metal::abs(style.roughness) + 0.5F * style.band;
-    const auto reach = [rim](const float size, const float, const Scatter_lattice) { return size + rim; };
-    const float4 fill = colors.get_width() > 1U ? colors.read(uint2(1U, 0U)) : float4(0.0F);
-    const float4 outline = colors.read(uint2(0U));
-    const uint seed = seeded(style.seed);
-    const device uchar* const instructions = step_after<Shape_copies>(buffer);
-    Copies copies;
-    const auto near = [&](const uint held, const Scattered item, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) -> uint {
-        const float size = item.size * (1.0F - parameters.size_spread * item.draw.y);
-        const float limit = size + rim;
-        const bool seen = size > 0.0F && metal::length_squared(offset) <= limit * limit && metal::all(metal::abs(item.site) + limit <= half_frame);
-        const auto kept = [&] {
-            copies.latest[held % copies_most] = {item, offset, size / parameters.radius};
-            return held + 1U;
-        };
-        return seen ? kept() : held;
-    };
-    const uint found = scatter_fold(parameters.elements, at, reach, pixel, Scatter_frame::across(extent), 0U, near);
-    const uint count = metal::min(found, copies_most);
-    const auto place = [&](const uint age) { return (found - 1U - age) % copies_most; };
-    const auto facing_of = [&](const uint slot) { return Facing(scatter_attitude(parameters.elements, copies.latest[slot].element, float2(0.0F)), parameters.thinness); };
-    const auto placed = [&](const uint slot, const float2 offset) {
-        return rotation(parameters.turn * (2.0F * copies.latest[slot].element.draw.x - 1.0F)) * (facing_of(slot).local(offset) * float2(1.0F, -1.0F));
-    };
-
-    struct Tap {
-        float2 point;
-        uint slot;
-        uint side;
-        uint count;
-    };
-
-    each(Steps<copies_most>(count), [&](const uint slot) { copies.fields[slot] = shape_empty(); });
-    const auto opened = [&](const uint group) {
-        constexpr metal::array<float2, copies_taps> beside{{float2(0.0F), float2(0.5F, 0.0F), float2(-0.5F, 0.0F), float2(0.0F, 0.5F), float2(0.0F, -0.5F)}};
-        const uint slot = place(group / copies_taps);
-        const uint side = group % copies_taps;
-        const bool read = side == 0U || !facing_of(slot).upright();
-        return Tap{placed(slot, copies.latest[slot].offset + pixel * beside[side]) / copies.latest[slot].scale, slot, side, read ? parameters.program.count : 0U};
-    };
-    fold_groups(Steps<copies_steps>(), count * copies_taps, Shape_walk<>{instructions}, opened, [&](const Tap tap, const uint step, const Shape_walk<> held) __attribute__((always_inline)) {
-        const Shape_walk<> walk = (step == 0U ? Shape_walk<>{instructions} : held).stepped(tap.point.x, tap.point.y);
-        const Shape_sample<float> top = walk.stack.samples[0];
-        const auto closed = [&]() __attribute__((always_inline)) {
-            const float scale = copies.latest[tap.slot].scale;
-            const float risen = (tap.side % 2U == 1U ? scale : -scale) * top.distance;
-            copies.fields[tap.slot] = tap.side == 0U ? top.scaled(scale) : copies.fields[tap.slot];
-            copies.slopes[tap.slot] = tap.side == 0U ? float2(0.0F) : copies.slopes[tap.slot] + (tap.side < 3U ? float2(risen, 0.0F) : float2(0.0F, risen));
-            return walk;
-        };
-        return step + 1U == tap.count ? closed() : walk;
-    });
-    const auto styled = [&](const uint slot) __attribute__((always_inline)) {
-        return with<&Shape_layer::band>(style, style.band * (facing_of(slot).upright() ? 1.0F : metal::max(metal::length(copies.slopes[slot]) / pixel, 1.0F)));
-    };
-    const auto oriented = [&](const uint slot) { return inverted ? shape_inverted(copies.fields[slot]) : copies.fields[slot]; };
-    const uint2 rough = fold(Steps<copies_most>(count), uint2(copies_most), [&](const uint rank, const uint2 held) {
-        const uint slot = place(count - 1U - rank);
-        copies.covers[slot] = shape_coverages(styled(slot), oriented(slot), 0.0F);
-        return shape_banded(styled(slot), oriented(slot)) ? uint2(slot, held.x) : held;
-    });
-    each(Steps<2U>(), [&](const uint index) {
-        const uint slot = rough[index];
-        const auto torn = [&] {
-            const Placed_copy copy = copies.latest[slot];
-            copies.covers[slot] = shape_coverages(styled(slot), copies.fields[slot], placed(slot, copy.offset), branch(seed, copy.element.key), pixel);
-        };
-        slot < copies_most ? torn() : void();
-    });
-    const float4 drawn = fold(Steps<copies_most>(count), float4(0.0F), [&](const uint rank, const float4 held) {
-        const uint slot = place(count - 1U - rank);
-        const float2 coverage = copies.covers[slot];
-        const float weight = metal::saturate(copies.latest[slot].element.gain * copies.latest[slot].element.share);
-        return inverted ? metal::max(held, float4(1.0F - coverage.x, coverage.y, 0.0F, 0.0F) * weight) : source_over(held, shape_paint(coverage, fill, outline) * weight);
-    });
-    output.write(inverted ? shape_paint(float2(1.0F - drawn.x, drawn.y), fill, outline) : drawn, position);
-}
-
 [[kernel]] void distance(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_field_program_parameters& program [[buffer(0)]]) {
     const uint2 position = grid_position();
     const auto field = shape_sample(Shape_program{step_after(program), program}, shading::sample_position(position));
@@ -242,22 +135,4 @@ auto box_distance_squared(const float2 point, const float4 box) -> float { retur
                * defocus_fraction(shape_sample(Shape_program{step_after(parameters), parameters.program}, shading::sample_position(position)).distance, parameters.feather, float(parameters.power));
     };
     output.write(float4(float3(parameters.cap > 0.0F ? defocus() : 0.0F), 1.0F), position);
-}
-
-[[kernel]] void scatter_coverage(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant metal_scatter_coverage_parameters& parameters [[buffer(0)]]) {
-    const uint2 position = grid_position();
-    const float2 extent = float2(texture_extent(output));
-    const float pixel = 1.0F / metal::min(extent.x, extent.y);
-    constexpr float resolved_radius = 0.5F;
-    const auto band = [=, softness = parameters.softness](const float radius) { return metal::max(pixel, softness * radius); };
-    const auto reach = [=](const float radius, const float, const Scatter_lattice) { return radius + metal::max(band(radius) * 0.5F, M_SQRT1_2_F * pixel); };
-    const auto paint = [=](const float held, const Scattered site, const float2 offset, const Scatter_lattice) {
-        const float ratio = site.size / pixel;
-        const float resolved = shape_coverage(metal::length(offset) - site.size, band(site.size));
-        const auto integrated = [&] { return iris_disc_mass(ratio, float4(offset / pixel - 0.5F, offset / pixel + 0.5F)); };
-        const float coverage = ratio < resolved_radius ? metal::mix(integrated(), resolved, metal::smoothstep(0.5F * resolved_radius, resolved_radius, ratio)) : resolved;
-        return metal::fma(1.0F - held, metal::saturate(coverage * site.gain * site.share), held);
-    };
-    const float alpha = scatter_fold(parameters.scatter, pixel_offset(position, extent) * pixel, reach, 0.0F, Scatter_frame::across(extent), 0.0F, paint);
-    output.write(float4(float3(alpha), 1.0F), position);
 }
