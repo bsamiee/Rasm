@@ -1,8 +1,10 @@
+internal import ChartsLayout
 internal import CoreGraphics
 internal import Effects
 internal import Foundation
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
+internal import ShadingLayout
 internal import SwiftUI
 internal import Synchronization
 internal import VectorLayout
@@ -71,21 +73,41 @@ private func sampleGlyphOutlines(_ count: Int) -> [GlyphOutline] {
     }
 }
 
-private func sampleTreemapNodes(_ leaves: Int) throws(RenderingError) -> [ChartVisualization.TreemapNode] {
+private func treemapTiles(_ leaves: Int) -> [TreemapTile] {
     let side = max(1, Int(Double(leaves).squareRoot().rounded(.up)))
     let step = 1 / Float(side)
-    let children = try (0..<leaves).map { index throws(RenderingError) -> ChartVisualization.TreemapNode in
-        let col = Float(index % side)
-        let row = Float(index / side)
-        let hue = Float(index % 17) / 17
-        return ChartVisualization.TreemapNode(
-            normalizedRegion: try PlotRegion(minimum: SIMD2(col * step, row * step), extent: SIMD2(step, step)), color: SIMD4(0.2 + 0.7 * hue, 0.4 + 0.5 * (1 - hue), 0.75 - 0.5 * hue, 1))
+    let children = (0..<leaves).map { index in
+        let (across, up, hue) = (Float(index % side) * step, Float(index / side) * step, Float(index % 17) / 17)
+        return TreemapTile(across: across...(across + step), up: up...(up + step), color: SIMD4(0.2 + 0.7 * hue, 0.4 + 0.5 * (1 - hue), 0.75 - 0.5 * hue, 1))
     }
-    return [ChartVisualization.TreemapNode(normalizedRegion: try PlotRegion(minimum: .zero, extent: SIMD2(1, 1)), color: SIMD4(0.15, 0.2, 0.28, 1), children: children)]
+    return [TreemapTile(across: 0...1, up: 0...1, color: SIMD4(0.15, 0.2, 0.28, 1), children: children)]
+}
+
+private let unitFrame = ChartFrame(across: ChartAxis(from: 0, to: 1), up: ChartAxis(from: 0, to: 1))
+
+private func registerChart(
+    _ name: String, tags: [String: String], _ prepare: @escaping @Sendable (any MTLDevice) async throws(RenderingError) -> (frame: ChartFrame, layers: [any ChartLayer], inputs: [any MTLAllocation])
+) {
+    let resolution = Resolution.fullHD
+    registerMetalWorkload(name, tags: tags.merging(["resolution": resolution.label]) { _, newest in newest }) { () async throws(RenderingError) in
+        let output = try resolution.output()
+        let prepared = try await prepare(output.device)
+        let session = ComputeEffectSession(device: output.device)
+        let size = CGSize(width: output.width, height: output.height)
+        return WorkloadDescriptor(label: name, outputTexture: output, inputs: prepared.inputs) { frame, graph throws(RenderingError) in
+            try prepared.frame.encode([prepared.layers[frame]], into: output, size: size, in: .extendedLinearSRGB, session: session.instance(frame), graph: &graph)
+        }
+    }
+}
+
+private func places(_ count: Int, salt: UInt32) -> (across: [Float], up: [Float]) {
+    var random = DeterministicLCG(seed: workloadSeed ^ salt)
+    let points = (0..<count).map { _ in SIMD2(random.nextUnit(), random.nextUnit()) }
+    return (points.map(\.x), points.map(\.y))
 }
 
 private func samplePlotTracks(_ count: Int, resolution: Resolution, frame: Int) -> [PathVisualization.Track] {
-    return (0..<count).map { index in
+    (0..<count).map { index in
         let baseline = Float(resolution.height) * (Float(index) + 0.5) / Float(max(1, count))
         let points = (0..<12).map { step -> PlotStroke.Point in
             let progress = Float(step) / 11
@@ -113,12 +135,12 @@ private func interfaceEffects(_ resolution: Resolution) -> KeyValuePairs<String,
     let joined = LayerOutline.joined([region(0.1, 0.3), region(0.3, 0.3)], flow: 64)
     let rim = LayerStyle.stroke(RegionLine(thickness: 1.5), color: .white)
     return [
-        "joined": LayerBody(outline: joined, surface: nil, styles: [.fill(regions: [.blue, .red]), rim]),
-        "carried": LayerBody(outline: joined, surface: nil, styles: [.fill(carrying: 64), rim]),
-        "pointerLight": InterfaceEffect.PointerLight(pointer: .init(position: center)), "scrim": Scrim(text: .white),
-        "spotlight": InterfaceEffect.Spotlight(regions: [region(0.3, 0.4)]), "voiceOrb": InterfaceEffect.VoiceOrb(activity: VoiceOrbActivity(state: .speaking, level: 0.6)),
-        "pixelLoupe": PixelLoupe(lenses: [.init(center: .at(center), zoom: 8), .init(center: .at(.zero), zoom: 3, outline: .region(region(0.5, 0.4)))]),
-        "liquidLevel": LiquidLevel(level: 0.55), "drawnLevel": LiquidLevel(level: 0.55, vessel: .path(Path(ellipseIn: CGRect(origin: .zero, size: extent))), depth: .round, tilt: .degrees(12)), "holdFill": InterfaceEffect.HoldFill(progress: 0.6, press: center)
+        "joined": LayerBody(outline: joined, surface: nil, styles: [.fill(regions: [.blue, .red]), rim]), "carried": LayerBody(outline: joined, surface: nil, styles: [.fill(carrying: 64), rim]),
+        "pointerLight": InterfaceEffect.PointerLight(pointer: .init(position: center)), "scrim": Scrim(text: .white), "spotlight": InterfaceEffect.Spotlight(regions: [region(0.3, 0.4)]),
+        "voiceOrb": InterfaceEffect.VoiceOrb(activity: VoiceOrbActivity(state: .speaking, level: 0.6)),
+        "pixelLoupe": PixelLoupe(lenses: [.init(center: .at(center), zoom: 8), .init(center: .at(.zero), zoom: 3, outline: .region(region(0.5, 0.4)))]), "liquidLevel": LiquidLevel(level: 0.55),
+        "drawnLevel": LiquidLevel(level: 0.55, vessel: .path(Path(ellipseIn: CGRect(origin: .zero, size: extent))), depth: .round, tilt: .degrees(12)),
+        "holdFill": InterfaceEffect.HoldFill(progress: 0.6, press: center)
     ]
 }
 
@@ -188,48 +210,38 @@ internal enum VisualizationSuite {
             }
         }
 
-        [16_384, 131_072].forEach { pointCount in
-            registerMetalWorkload("ChartVisualization.density", tags: ["points": "\(pointCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                let output = try resolution.output()
-                let ramp = try defaultVisualizationRamp()
-                let points = try (0x9100...0x9101).map { salt throws(RenderingError) in
-                    var random = DeterministicLCG(seed: workloadSeed ^ UInt32(salt))
-                    return try makeBuffer((0..<pointCount).map { _ in SIMD2<Float>(random.nextUnit(), random.nextUnit()) }, device: output.device)
+        [16_384, 131_072].forEach { count in
+            registerChart("BinLayer.passes", tags: ["points": "\(count)"]) { device throws(RenderingError) in
+                let colors = ColorScale(0...16, colors: try defaultVisualizationRamp().stops)
+                let layers = try [UInt32(0x9100), 0x9101].map { salt throws(RenderingError) in
+                    let (across, up) = places(count, salt: salt)
+                    return BinLayer(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), colors: colors, size: 12)
                 }
-                let grid = try ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(128, 128), cellSize: 1 / 128)
-                let viewport = try PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
-                return WorkloadDescriptor(label: "Viz.density", outputTexture: output, inputs: points) { frame, graph throws(RenderingError) in
-                    let passes = try ChartVisualization.density(points[frame], count: pointCount, into: output, grid: grid, viewport: viewport, ramp: ramp, referenceCount: 16, scale: .logarithmic)
-                    try graph.encode(passes)
-                }
+                return (unitFrame, layers, [])
             }
         }
 
-        [1_024, 16_384].forEach { markCount in
-            registerMetalWorkload("ChartVisualization.scatter", tags: ["marks": "\(markCount)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                let output = try resolution.output()
-                let ramp = try defaultVisualizationRamp()
-                let marks = (0x9200...0x9201).map { salt in
-                    var random = DeterministicLCG(seed: workloadSeed ^ UInt32(salt))
-                    return (0..<markCount).map { index in ChartVisualization.ScatterMark(at: SIMD2(random.nextUnit(), random.nextUnit()), radius: 4, category: UInt32(index % 4)) }
+        [1_024, 16_384].forEach { count in
+            registerChart("MarkLayer.passes", tags: ["marks": "\(count)"]) { device throws(RenderingError) in
+                let inks = try defaultVisualizationRamp().stops
+                let layers = try [UInt32(0x9200), 0x9201].map { salt throws(RenderingError) in
+                    let (across, up) = places(count, salt: salt)
+                    let categories = try ChartColumn((0..<count).map { index in UInt8(index % 4) }, on: device)
+                    let rows = MarkLayer.Rows(across: try ChartColumn(across, on: device), up: try ChartColumn(up, on: device), radius: .number(4), color: .colors(categories, of: inks))
+                    return MarkLayer(rows, crowding: MarkLayer.Crowding(.init(handover: .zero, thinning: 0.5), size: 16))
                 }
-                let grid = try ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(64, 64), cellSize: 1 / 64)
-                let viewport = try PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
-                return WorkloadDescriptor(label: "Viz.scatter", outputTexture: output) { frame, graph throws(RenderingError) in
-                    let passes = try ChartVisualization.scatter(marks[frame], into: output, grid: grid, viewport: viewport, palette: ramp, load: .clear)
-                    try graph.encode(passes)
-                }
+                return (unitFrame, layers, [])
             }
         }
 
         [64, 1_024].forEach { leaves in
-            registerMetalWorkload("ChartVisualization.treemap", tags: ["nodes": "\(leaves)", "resolution": resolution.label]) { () async throws(RenderingError) in
-                let output = try resolution.output()
-                let roots = try sampleTreemapNodes(leaves)
-                return WorkloadDescriptor(label: "Viz.treemap", outputTexture: output) { frame, graph throws(RenderingError) in
-                    let light = frame == 0 ? SIMD3<Float>(0.5, 0.6, 1) : SIMD3<Float>(-0.5, 0.4, 1)
-                    try graph.encode(try ChartVisualization.treemap(roots, into: output, height: 0.6, attenuation: 0.75, light: light, inset: 2, load: .clear))
+            registerChart("BarLayer.treemap", tags: ["nodes": "\(leaves)"]) { device throws(RenderingError) in
+                let layers = try [SIMD3<Float>(0.5, 0.6, 1), SIMD3(-0.5, 0.4, 1)].map { light throws(RenderingError) in
+                    var layer = try BarLayer(treemapTiles(leaves), rising: 0.6, light: BarLayer.Cushions([], light: light), on: device)
+                    layer.edge.gap = SIMD2(4, 4)
+                    return layer
                 }
+                return (unitFrame, layers, [])
             }
         }
 
@@ -318,13 +330,12 @@ internal enum VisualizationSuite {
             }
         }
 
-        registerMetalWorkload("RasterVisualization.heatCells", tags: ["resolution": resolution.label]) { () async throws(RenderingError) in
-            let output = try resolution.output()
-            let ramp = try defaultVisualizationRamp()
-            let fields = try Resolution(width: 128, height: 128).textures(on: output.device, scalarR16Texture)
-            return WorkloadDescriptor(label: "Viz.heatCells", outputTexture: output, inputs: fields) { frame, graph throws(RenderingError) in
-                try graph.encode(RasterVisualization.heatCells(fields[frame], into: output, domain: 0...1, ramp: ramp, gap: 1, cornerRadius: 2, smoothing: 0.3, levels: 8))
-            }
+        registerChart("PictureLayer.passes", tags: ["cells": "128"]) { device throws(RenderingError) in
+            let fields = try Resolution(width: 128, height: 128).textures(on: device, scalarR16Texture)
+            var colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
+            (colors.scale, colors.smoothing) = (colors.scale.banded(into: 8), 0.3)
+            let edge = chart_edge(corners: SIMD4(repeating: 2), gap: SIMD2(1, 1), least: .zero)
+            return (unitFrame, fields.map { field in PictureLayer(field, across: 0...1, up: 0...1, colors: colors, edge: edge) }, fields)
         }
 
         registerMetalWorkload("RasterVisualization.hillshade", tags: ["lights": "\(terrainLights.count)", "resolution": resolution.label]) { () async throws(RenderingError) in
@@ -337,25 +348,31 @@ internal enum VisualizationSuite {
             }
         }
 
-        registerMetalWorkload("SpectrogramRing.appendAndResolve", tags: ["bins": "\(spectrogramBins)", "resolution": resolution.label]) { () async throws(RenderingError) in
+        registerMetalWorkload("PictureRing.appendAndDraw", tags: ["bins": "\(spectrogramBins)", "resolution": resolution.label]) { () async throws(RenderingError) in
             let output = try resolution.output()
-            let ramp = try defaultVisualizationRamp()
-            let ring = try SpectrogramRing(device: output.device, timeColumns: 256, frequencyBins: spectrogramBins)
+            let device = output.device
+            let ring = try PictureRing(columns: 256, rows: spectrogramBins, on: device)
             let columns = try [
-                makeBuffer((0..<spectrogramBins).map { index in -60 + 55 * abs(sin(Float(index) * 0.05)) }, device: output.device),
-                makeBuffer((0..<spectrogramBins).map { index in -60 + 55 * abs(cos(Float(index) * 0.07)) }, device: output.device)
+                ChartColumn((0..<spectrogramBins).map { index in -60 + 55 * abs(sin(Float(index) * 0.05)) }, on: device),
+                ChartColumn((0..<spectrogramBins).map { index in -60 + 55 * abs(cos(Float(index) * 0.07)) }, on: device)
             ]
-            let full = try await prepareOnGPU(on: output.device, label: "Spectrogram") { graph throws(RenderingError) in
+            let bins = Double(spectrogramBins)
+            let frame = ChartFrame(across: ChartAxis(from: 0, to: 256), up: ChartAxis(from: 1, to: bins, transfer: .logarithmic))
+            let colors = ColorScale(-80...0, colors: try defaultVisualizationRamp().stops)
+            let session = ComputeEffectSession(device: device)
+            let full = try await prepareOnGPU(on: device, label: "Spectrogram") { graph throws(RenderingError) in
                 try (0..<ring.texture.width).reduce(ring) { current, index throws(RenderingError) in
-                    let appended = try current.appending(columns[index % columns.count], encoding: .decibels)
+                    let appended = try current.appending(columns[index % columns.count])
                     try graph.encode(appended.pass)
                     return appended.next
                 }
             }
             let cursor = Mutex(full)
-            return WorkloadDescriptor(label: "Viz.spectrogram", outputTexture: output, inputs: [ring.texture] + columns) { frame, graph throws(RenderingError) in
-                let appended = try cursor.withLock(\.self).appending(columns[frame], encoding: .decibels)
-                try graph.encode([appended.pass, appended.next.resolve(into: output, decibels: -80...0, frequencies: .logarithmic(1...Float(spectrogramBins)), ramp: ramp)])
+            return WorkloadDescriptor(label: "PictureRing.appendAndDraw", outputTexture: output, inputs: [ring.texture]) { index, graph throws(RenderingError) in
+                let appended = try cursor.withLock(\.self).appending(columns[index])
+                try graph.encode(appended.pass)
+                let layer = PictureLayer(appended.next.texture, across: 0...256, up: -0.5...(bins - 0.5), colors: colors, columns: appended.next.columns)
+                try frame.encode([layer], into: output, size: CGSize(width: output.width, height: output.height), in: .extendedLinearSRGB, session: session, graph: &graph)
                 cursor.withLock { $0 = appended.next }
             }
         }

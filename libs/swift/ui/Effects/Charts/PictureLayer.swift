@@ -24,6 +24,30 @@ public import ShadingLayout
     }
 }
 
+public struct PictureRing: Sendable {
+    public let texture: any MTLTexture
+    public let head: Int
+    public let count: Int
+
+    private init(texture: any MTLTexture, head: Int, count: Int) { (self.texture, self.head, self.count) = (texture, head, count) }
+
+    public init(columns: Int, rows: Int, on device: any MTLDevice) throws(RenderingError) {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r32Float, width: columns, height: rows, mipmapped: false)
+        (descriptor.usage, descriptor.storageMode) = ([.shaderRead, .shaderWrite], .private)
+        self.init(texture: try device.texture(descriptor, label: "Chart.Ring"), head: 0, count: 0)
+    }
+
+    public var columns: Range<Int> { count == texture.width ? head..<(head + count) : 0..<count }
+
+    public func appending(_ column: ChartColumn) throws(RenderingError) -> (next: Self, pass: Pass) {
+        try RenderingError.require(column.count.map { count in count >= texture.height } ?? true, .parameters)
+        let cells = chart_cells(values: column.measured(from: 0), columns: 1, left: UInt32(head), top: 0, reserved: 0)
+        let read = column.buffers.map { buffer in PassResourceUsage(resource: buffer, access: .read(stages: .dispatch)) }
+        let pass = EffectLibrary.pass("chart_cells_stored", textures: [texture], buffers: [.value(cells, accesses: read)], grid: .threads(MTLSize(width: 1, height: texture.height, depth: 1)))
+        return (Self(texture: texture, head: (head + 1) % texture.width, count: min(count + 1, texture.width)), pass)
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension PictureLayer {

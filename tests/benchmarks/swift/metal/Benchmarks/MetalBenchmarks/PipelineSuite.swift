@@ -10,7 +10,7 @@ internal import simd
 
 private struct PassTimingScene: Sendable {
     let renderer: Renderer
-    let density: any MTLTexture
+    let scaled: any MTLTexture
     let hillshade: any MTLTexture
     let frames: [[Pass]]
     let digests: [UInt64]
@@ -19,43 +19,37 @@ private struct PassTimingScene: Sendable {
     init(resolution: Resolution) async throws(any Error) {
         renderer = try Renderer.shared
         let device = renderer.device
-        let density = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
+        let scaled = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
         let hillshade = try makeTexture(device: device, width: resolution.width, height: resolution.height, usage: [.shaderRead, .shaderWrite])
-        let grid = try ChartVisualization.DensityGrid(origin: .zero, dimensions: SIMD2(64, 64), cellSize: 1 / 64)
-        let region = try PlotRegion(minimum: .zero, extent: SIMD2(1, 1))
         let ramp = try defaultVisualizationRamp()
+        let scale = ColorScale(0...1, colors: ramp.stops).contoured(every: 0.1)
         let lights = [try RasterVisualization.TerrainLight(toward: simd_normalize(SIMD3(0.5, 0.5, 1)))]
-        self.density = density
+        self.scaled = scaled
         self.hillshade = hillshade
         let built = try [UInt32(0), 1].map { frame throws(RenderingError) -> (passes: [Pass], terrain: any MTLTexture, bytes: Int) in
-            var lcg = DeterministicLCG(seed: workloadSeed ^ 0xA101 ^ frame)
-            let points = (0..<8_192).map { _ in SIMD2<Float>(lcg.nextUnit(), lcg.nextUnit()) }
-            let pointBuffer = try makeBuffer(points, device: device)
             let terrain = try scalarR16Texture(device: device, width: resolution.width, height: resolution.height, frame: frame)
-            let passes =
-                try ChartVisualization.density(pointBuffer, count: points.count, into: density, grid: grid, viewport: region, ramp: ramp, referenceCount: 8)
-                + RasterVisualization.hillshade(terrain, into: hillshade, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
-            return (passes, terrain, density.allocatedSize + hillshade.allocatedSize + terrain.allocatedSize + pointBuffer.allocatedSize)
+            let passes = try [scale.pass(terrain, into: scaled)] + RasterVisualization.hillshade(terrain, into: hillshade, cellSize: SIMD2(1, 1), exaggeration: 2, lights: lights, ramp: ramp)
+            return (passes, terrain, scaled.allocatedSize + hillshade.allocatedSize + terrain.allocatedSize)
         }
         frames = built.map(\.passes)
-        try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([density, hillshade] + built.map(\.terrain)) }
+        try await prepareOnGPU(on: device, label: "Layout") { graph throws(RenderingError) in try graph.optimizeForGPU([scaled, hillshade] + built.map(\.terrain)) }
         bytes = built.first?.bytes ?? 0
         _ = try await renderer.run(frames[0], bundle: EffectLibrary.bundle)
-        let first = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
+        let first = try await Self.outputDigest(scaled: scaled, hillshade: hillshade, on: renderer)
         _ = try await renderer.run(frames[1], bundle: EffectLibrary.bundle)
-        let second = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
+        let second = try await Self.outputDigest(scaled: scaled, hillshade: hillshade, on: renderer)
         digests = try alternating(first, second, for: "Pipeline.passTimings")
     }
 
     func frame(for benchmark: Benchmark) -> Int { benchmark.currentIteration % frames.count }
 
     func verify(_ benchmark: Benchmark) async throws(any Error) {
-        let actual = try await Self.outputDigest(density: density, hillshade: hillshade, on: renderer)
+        let actual = try await Self.outputDigest(scaled: scaled, hillshade: hillshade, on: renderer)
         try requireWorkload(actual == digests[frame(for: benchmark)], or: .frameChanged(benchmark.name))
     }
 
-    private static func outputDigest(density: any MTLTexture, hillshade: any MTLTexture, on renderer: Renderer) async throws(any Error) -> UInt64 {
-        let first = try await digest(of: .texture(density), for: "Pipeline.passTimings", on: renderer)
+    private static func outputDigest(scaled: any MTLTexture, hillshade: any MTLTexture, on renderer: Renderer) async throws(any Error) -> UInt64 {
+        let first = try await digest(of: .texture(scaled), for: "Pipeline.passTimings", on: renderer)
         let second = try await digest(of: .texture(hillshade), for: "Pipeline.passTimings", on: renderer)
         return foldDigest(first, word: second)
     }
@@ -104,8 +98,8 @@ internal enum PipelineSuite {
         let measurement = Measurement.current
 
         let passMetrics = [
-            "Buffer fill": MetalMetrics.passNs("clear"), "density_accumulate": MetalMetrics.passNs("accumulate"), "density_resolve": MetalMetrics.passNs("resolve"),
-            "viewport_terrain_mapped": MetalMetrics.passNs("terrain"), "viewport_lit": MetalMetrics.passNs("light"), "viewport_toned": MetalMetrics.passNs("tone")
+            "chart_scaled_colors": MetalMetrics.passNs("scale"), "viewport_terrain_mapped": MetalMetrics.passNs("terrain"), "viewport_lit": MetalMetrics.passNs("light"),
+            "viewport_toned": MetalMetrics.passNs("tone")
         ]
         let expectedPasses = Set(passMetrics.keys)
         let metrics = [MetalMetrics.gpuNs, MetalMetrics.gpuBytes, MetalMetrics.gpuPasses] + passMetrics.sorted { left, right in left.key < right.key }.map(\.value)

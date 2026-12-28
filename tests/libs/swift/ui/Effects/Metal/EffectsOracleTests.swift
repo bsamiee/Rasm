@@ -54,25 +54,6 @@ struct EffectsOracleTests {
         await #expect(throws: RenderingError.unmet(.argument(key))) { _ = try await renderer.run([ambiguous]) }
     }
 
-    @Test(.gpu) func drawsWithStageLocalAndSharedBufferSlots() async throws {
-        let device = try GPU.current.device
-        let renderer = try Renderer.shared(for: device)
-        let chart = try device.output(.rgba8, 12, 6)
-        let output = try device.output(.rgba8, chart.width, chart.height)
-        let half = SIMD2<Float>(0.5, 1)
-        let nodes: [ChartVisualization.TreemapNode] = [
-            .init(normalizedRegion: try .init(minimum: .zero, extent: half), color: SIMD4(1, 0, 0, 1)),
-            .init(normalizedRegion: try .init(minimum: SIMD2(0.5, 0), extent: half), color: SIMD4(0, 1, 0, 1))
-        ]
-        let state = RenderState(scissors: [MTLScissorRect(x: 2, y: 1, width: chart.width - 4, height: chart.height - 2)])
-        let draw = try ChartVisualization.treemap(nodes, into: chart, height: 0, attenuation: 1, light: SIMD3(0, 0, 1), load: .clear, state: state)
-        let present = try ImagePresentation().passes(chart, into: output)
-        _ = try await renderer.run([draw] + present)
-        expectNoDifference(try output.raster(.rgba8)[3, 3], SIMD4<UInt8>(255, 0, 0, 255))
-        expectNoDifference(try output.raster(.rgba8)[9, 3], SIMD4<UInt8>(0, 255, 0, 255))
-        expectNoDifference(try output.raster(.rgba8)[1, 3], SIMD4<UInt8>.zero)
-    }
-
     // --- [TRANSITIONS]
 
     @Test(.gpu, arguments: [(CGFloat.zero, SIMD4<Float>(0.1084, 0, 0, 0.502)), (0.5, SIMD4(0.0542, 0, 0.5, 0.751)), (1, SIMD4(0, 0, 1, 1))]) func reducedTransitionBlendsLinearPremultipliedPixels(
