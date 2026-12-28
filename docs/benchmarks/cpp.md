@@ -103,7 +103,7 @@ Each case group names the production change that turns it red:
 - `widgets/display_list_*`: display list edits revalidating, copying, or resolving rows the edit leaves alone (`cpu_ns`)
 - `widgets/resolve_candidates`: label declutter comparing candidates beyond its neighborhood, or allocating per resolve (`cpu_ns`, `alloc_count`)
 - `widgets/pick`, `widgets/attract/*`: picking or attraction testing parts past their bounds, or a list per query (`cpu_ns`)
-- `modeling/{morph_apply,cage_refine}/*`: cage evaluated per point, or control points copied per call (`cpu_ns`, `alloc_bytes`)
+- `modeling/{morph_points,morph_mesh}`: a chain of morphs evaluating a point more than once, or copying a cage or a mesh per call (`cpu_ns`, `alloc_bytes`)
 - `modeling/{mesh_difference,subd_copies}/workers:*`: cuts or edits of separate pieces waiting for each other (`wall_ns` at 4 workers), or a piece copied more than once per call (`cpu_ns`)
 - `render/channel_{read,write}`: channel transfer converting or copying per pixel in place of one span (`cpu_ns`, `alloc_bytes`)
 - `viewport/depth_scene_render`: depth scene rendering rebuilding its meshes or buffers per frame (`wall_ns`, `cpu_ns`, `alloc_bytes`)

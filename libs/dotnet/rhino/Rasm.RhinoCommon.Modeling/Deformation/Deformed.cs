@@ -9,12 +9,14 @@ namespace Rasm.RhinoCommon.Modeling.Deformation;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed record Deformed<T>(Morph Morph) : GeometryEdit<T> where T : GeometryBase {
-    public override IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects) => Morph.Copies(conditions, subjects);
+    public PieceFit Fit { get; init; }
+
+    public override IO<Shapes<T>> Run(Conditions conditions, Seq<T> subjects) => Morph.Copies(conditions, subjects, Fit);
 
     public override Step<T> Stepped(Conditions conditions)
-        => Step.Then<T>(copy => Morph.Prepare(conditions).Bind(prepared => prepared.Edited(copy)).Bracket());
+        => Step.Then<T>(copy => Morph.Prepare(conditions).Bind(prepared => prepared.Stepped<T>(Fit).Run(copy)).Bracket());
 
-    internal override IO<Step<T>> Prepared(Conditions conditions) => Morph.Prepare(conditions).Map(static prepared => prepared.Stepped<T>());
+    internal override IO<Step<T>> Prepared(Conditions conditions) => Morph.Prepare(conditions).Map(prepared => prepared.Stepped<T>(Fit));
 }
 
 public sealed record Transformed<T>(Transform By) : GeometryEdit<T> where T : GeometryBase {

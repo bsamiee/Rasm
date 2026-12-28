@@ -117,7 +117,7 @@ Each case names the production change that turns it red and the metric that show
 - `SolidBoolean`: one difference call per cutter in place of one batched call (`wall_ns`)
 - `SolidBooleanBatch`: a refused brick sends every brick through a call of its own in place of its own alone (`wall_ns`)
 - `CloudEdit` `Normals`: normals compute sequentially in place of `AsParallel` (`wall_ns`)
-- `CageDefinition` `Refine`: `Lower` copies points in place of `MemoryMarshal.Cast` (`alloc_bytes`)
+- `CageLattice` `Drag`: `Edited` rebuilds more than the dragged control, or `At` places points on one thread (`wall_ns`, `alloc_bytes`)
 - `Morph` `Along`: parameter lookup scans linearly in place of `BinarySearch` (`wall_ns`)
 - `MeshClashes`: every item pair tests in place of the RTree-pruned pairs (`wall_ns`)
 - `Search` `Box`: rTree builds per region in place of once (`wall_ns`, `alloc_bytes`)

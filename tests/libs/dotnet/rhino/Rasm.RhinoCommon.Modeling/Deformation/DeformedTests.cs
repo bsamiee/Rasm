@@ -1,8 +1,11 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Modeling.Deformation;
+using Rasm.RhinoCommon.Modeling.Meshes;
 using Rhino.FileIO;
+using Rhino.Render;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
@@ -58,6 +61,33 @@ public sealed class DeformedTests(Fixtures fixtures) {
         using VolumeMassProperties mass = Assert.IsType<VolumeMassProperties>(VolumeMassProperties.Compute(solid));
         RhinoHost.PointsClose(new Point3d(7, 0, 3), mass.Centroid, ModelGrid.Model.Absolute);
         Assert.Equal(double.Pi * 24d, mass.Volume, solid.GetArea() * ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
+    public async Task ADraggedCageCarriesATiledFieldWithEachTileAndItsGlazeUnstretched() {
+        Box field = new(Plane.WorldXY, new BoundingBox(-6, -6, -1, 6, 6, 1));
+        Seq<Point3d> centers = toSeq(from y in Enumerable.Range(-2, 5) from x in Enumerable.Range(-2, 5) select new Point3d(2.2 * x, 2.2 * y, 0)).Strict();
+        Seq<Mesh> tiles = centers.Map(static center => Mesh.CreateFromPlane(new Plane(center, Vector3d.ZAxis), new Interval(-1, 1), new Interval(-1, 1), 2, 2)).Strict();
+        MeshEdit.Texture glaze = new(TextureMapping.CreatePlaneMapping(Plane.WorldXY, new Interval(-6, 6), new Interval(-6, 6), new Interval(-1, 1)));
+        CageLattice rest = CageLattice.Around(field, (2, 3), (2, 3), (1, 2)).ThrowIfFail();
+        using Shapes<Mesh> flat = await RhinoHost.RunAsync(new EditSequence<Mesh>(glaze).Run(ModelGrid.Model, tiles));
+        await Laid(2d);
+        await Laid(6d);
+        Calls.Disposed(tiles);
+
+        async Task Laid(double drag) {
+            CageLattice dome = rest.Edited(((1, 1, 0), drag * Vector3d.ZAxis), ((1, 1, 1), drag * Vector3d.ZAxis)).ThrowIfFail();
+            using Shapes<Mesh> laid = await RhinoHost.RunAsync(
+                new EditSequence<Mesh>(glaze, new Deformed<Mesh>(new Morph.Cage(new CageControl(dome))) { Fit = PieceFit.Rigid }).Run(ModelGrid.Model, tiles));
+            Assert.All(laid.Values.AsEnumerable().Index(), row => {
+                (int index, Mesh tile) = row;
+                Point3d[] corners = tile.Vertices.ToPoint3dArray();
+                RhinoHost.PointsClose(dome.At(centers[index]), corners[4], ModelGrid.Model.Absolute);
+                Assert.Equal(double.Sqrt(8d), corners[0].DistanceTo(corners[8]), ModelGrid.Model.Absolute);
+                Assert.Equal(double.Sqrt(8d), corners[2].DistanceTo(corners[6]), ModelGrid.Model.Absolute);
+                Assert.Equal(flat.Values[index].TextureCoordinates.ToArray(), tile.TextureCoordinates.ToArray());
+            });
+        }
     }
 
     [Fact]

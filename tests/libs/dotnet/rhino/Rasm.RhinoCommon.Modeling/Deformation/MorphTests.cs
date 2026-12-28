@@ -14,6 +14,11 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class MorphTests {
+    private static readonly Morph s_quarterTurn = new Morph.Sequence([
+        new Morph.Function(static point => point + 5d * Vector3d.ZAxis),
+        new Morph.Twist(new Line(Point3d.Origin, new Point3d(0, 0, 10)), double.Pi),
+        new Morph.Function(static point => new Point3d(2d * point.X, point.Y, point.Z)),
+    ]);
 
     // --- [COMPOSITION]
 
@@ -41,6 +46,32 @@ public sealed class MorphTests {
         _ = await Expect.FailReasonAsync(mapping.Points(ModelGrid.Model, [Point3d.Origin, new(2, 1, 0)]), RhinoReason.Invalid);
     }
 
+    [Fact]
+    public async Task AnAuthorsMappingRunsBetweenRhinosMorphsInTheOrderGiven()
+        => RhinoHost.PointsClose(new Point3d(-8, 3, 5), Assert.Single(await RhinoHost.RunAsync(s_quarterTurn.Points(ModelGrid.Model, [new Point3d(3, 4, 0)]))), ModelGrid.Model.Absolute);
+
+    // --- [PIECES]
+
+    [Theory]
+    [InlineData(PieceFit.Stretched, 2.988763)]
+    [InlineData(PieceFit.Sized, 1.996668)]
+    [InlineData(PieceFit.Rigid, 2d)]
+    public async Task ATileOnAStretchedBarrelTakesItsShareKeepsItsSizeOrStaysRigid(PieceFit fit, double chord) {
+        const double radius = 10d;
+        Morph barrel = new Morph.Function(static point => {
+            (double sin, double cos) = double.SinCos(1.5 * point.X / radius);
+            return new Point3d((radius + point.Z) * sin, point.Y, (radius + point.Z) * cos);
+        });
+        using Mesh tile = Mesh.CreateFromPlane(new Plane(new Point3d(4, 1, 0), Vector3d.ZAxis), new Interval(-1, 1), new Interval(-1, 1), 1, 1);
+        using Shapes<Mesh> laid = await RhinoHost.RunAsync(barrel.Copies(ModelGrid.Model, Seq(tile), fit));
+        Mesh placed = Assert.Single(laid.Values);
+        Point3d[] flat = tile.Vertices.ToPoint3dArray();
+        Assert.Equal(chord, Apart(new Point3d(3, 0, 0), new Point3d(5, 0, 0)), ModelGrid.Model.Absolute);
+        Assert.Equal(2d, Apart(new Point3d(3, 0, 0), new Point3d(3, 2, 0)), ModelGrid.Model.Absolute);
+
+        double Apart(Point3d from, Point3d to) => placed.Vertices.Point3dAt(System.Array.IndexOf(flat, from)).DistanceTo(placed.Vertices.Point3dAt(System.Array.IndexOf(flat, to)));
+    }
+
     // --- [RAIL_FLOW]
 
     [Fact]
@@ -64,6 +95,17 @@ public sealed class MorphTests {
     }
 
 #if !WINDOWS
+    [Fact]
+    [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
+    public async Task AChainJoinedInRhinoMatchesTheManagedOneAndReportsTheAuthorsOwnFailure() {
+        FormatException cause = new();
+        Morph failing = new Morph.Sequence([s_quarterTurn, new Morph.Function(point => point.X > 0d ? throw cause : point)]);
+        Seq<Point3d> kept = await RhinoHost.RunAsync(RhinoHost.Bound(failing.Points(ModelGrid.Model, [new Point3d(3, 4, 0)])));
+        RhinoHost.PointsClose(new Point3d(-8, 3, 5), Assert.Single(kept), ModelGrid.Model.Absolute);
+        Fin<Seq<Point3d>> refused = await RhinoHost.RunSafeAsync(RhinoHost.Bound(failing.Points(ModelGrid.Model, [new Point3d(3, 4, 0), new Point3d(3, -4, 0)])));
+        Assert.Same(cause, refused.RequireFailure().ToException());
+    }
+
     [Fact]
     [Trait(nameof(UnsupportedOSPlatformAttribute), nameof(OSPlatform.Linux))]
     public async Task StairlikeFlowCarriesUprightsIntoTheTargetUpDirectionAcrossChangesInSlope() {
