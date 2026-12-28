@@ -88,7 +88,8 @@ def bare: all(.[]; .notes == {});
 def member($records; $enumerations; $scalars; $fields; $held): ($held and ($fields | bare)) as $operands | .name as $name | .notes as $notes | .type as $type | $records[$type] as $record | $enumerations[$type] as $enum | $scalars[$type] as $scalar
     | (if .either then first($fields[] | .name as $choice | $enumerations[.type].cases[]? | select(.name == $name) | {path: $choice, case: $name}) // error("shares its memory, and no choice of the record names it") else null end) as $when
     | {title: ($notes.title[0] // (.name | titled)), meaning: ($notes | meaning), subject: ($notes | subject), count, type, when: $when} + (
-        if $record.notes.slot != null then ($notes | limits(null)) + {
+        if .pointer == 1 then {kind: "rows", part: $type, count: (if .listed then null else 1 end), pointer: true}
+        elif $record.notes.slot != null then ($notes | limits(null)) + {
             kind: $record.notes.slot[0], input: ($notes.follows | if . == null then null else {unit: .[0].value, least: .[1].value, most: .[2].value} end), lanes: (if $record.notes.slot[0] | IN("guide", "response") then if $notes.color != null then 3 else 1 end else null end),
             part: (if $record.notes.slot[0] == "rows" then first($record.fields[] | select(.pointer == 1) | .type) else null end)}
         elif ($record.fields // [] | map(.type)) == ["uint64_t"] then {kind: "picture"}
@@ -130,7 +131,8 @@ def book($given; joined): $given.documents as $documents | {own: ($given.own | p
     documents: (reduce $documents[].content as $document ({}; . * $document) | with_entries(select($records[.key] != null)))
 } | .homes as $homes | .chosen as $chosen | .documents as $documents | .fields = (
     def members($name; $supplied): ($records[$name] // error("\($name) has no complete declaration")) as $record
-        | [$record.fields[] | select(.name != "reserved" and .pointer == 0 and (.type | IN("uint64_t", "size_t", "double") | not)) | (if $supplied then .notes.supplied //= [""] else . end) | . as $field
+        | [$record.fields[] | .name as $field | [$documents[$name] // {} | .[] | objects | .[$field] | select(. != null)] as $stated | .listed = any($stated[]; type == "array")
+            | select(.name != "reserved" and (.type | IN("uint64_t", "size_t", "double") | not) and (.pointer == 0 or (.pointer == 1 and $records[.type] != null and $stated != []))) | (if $supplied then .notes.supplied //= [""] else . end) | . as $field
             | {key: .name, value: (try member($records; $enumerations; $scalars; $record.fields; $documents[$name] == null) catch {refused: "\($homes[$name]):\($field.line): error: \($name).\($field.name) \(.)"})}] | from_entries;
     def reached($name; $supplied): if has($name) then . else members($name; $supplied) as $members
         | .[$name] = $members | reduce (($members[] | select($supplied or (.supplied | not)) | .part // empty), ($documents[$name] // {} | .. | objects | .stage? | strings | select($records[.] != null))) as $part (.; reached($part; $supplied)) end;

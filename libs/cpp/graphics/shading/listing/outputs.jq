@@ -21,7 +21,7 @@ def member($book; $record): .key as $name | .value as $member | $member.scalar a
         usual_least: ($member.usual_least | measured($lane)), usual_most: ($member.usual_most | measured($lane)),
         input: ($member.input | if . == null then null else {unit, code: $book.codes[.unit], least: (.least | measured("float32")), most: (.most | measured("float32"))} | present end),
         when: $member.when, enumeration: $member.enumeration, flags: $member.flags, cases: ($member.cases | if . == null then null else stated_cases end),
-        counts: $member.counts, share: $member.share, seed: $member.seed, per_piece: $member.per_piece, supplied: $member.supplied,
+        pointer: $member.pointer, counts: $member.counts, share: $member.share, seed: $member.seed, per_piece: $member.per_piece, supplied: $member.supplied,
         subject: ($member.subject // (if $member.kind == "color" then "color" elif $member.seed then "variation" else null end)), meaning: (if $member.meaning == "" then null else $member.meaning end)
     } | present;
 
@@ -61,7 +61,8 @@ def followed($member): {type: "object", properties: {
     lane: {enum: ["x", "y", "z", "w", "each", "luminance"]}, knots: answers($member), value: lanes($member), blend: {type: "string"}, measure: {type: "string"}, reach: {type: "string"}, follows: {type: "boolean"}, extent: {type: "array", items: {type: "number"}, minItems: 2, maxItems: 2}}, additionalProperties: false};
 
 def stated($book): . as $member
-    | if .kind == "rows" or (.kind == "part" and .count != null) then list($member; ($book.fields[$member.part] | to_entries | length == 1 and .[0].value.names != null and .[0].value.names != "word"))
+    | if .pointer and .count == 1 then .part | reference
+      elif .kind == "rows" or (.kind == "part" and .count != null) then list($member; ($book.fields[$member.part] | to_entries | length == 1 and .[0].value.names != null and .[0].value.names != "word"))
       elif .kind == "part" then .part | reference
       elif .kind == "field" then {type: "object", properties: {stage: {type: "string"}}}
       elif .kind == "picture" then {anyOf: [{type: "string", description: "Path of the picture"}, (select($book.records[$member.type].notes.slot != null) | followed({lanes: 4}))]}
@@ -82,7 +83,7 @@ def schema: . as $book
         "$defs": ($records | map(. as $record | {enum: (($book.documents[.] // {} | keys_unsorted) + ($book.constants[.] // {} | keys))} as $names | {key: ., value: {
             anyOf: [$names, {
                 type: "object",
-                properties: ({base: $names, name: {type: "string"}, title: {type: "string"}, family: {type: "string"}, synonyms: {type: "array", items: {type: "string"}}, source: {type: "string", description: "Where a measured value comes from"}}
+                properties: ({base: $names, fields: {type: "object", additionalProperties: {type: "object"}}, name: {type: "string"}, title: {type: "string"}, family: {type: "string"}, synonyms: {type: "array", items: {type: "string"}}, source: {type: "string", description: "Where a measured value comes from"}}
                     + ($book.fields[$record] | with_entries(select((.value.supplied | not) and .key != "name")) | map_values(stated($book)))),
                 additionalProperties: false
             }]
@@ -114,8 +115,8 @@ def declared($book; $record; $symbol): [.rows // {} | to_entries[] | (.key | ste
         | reduce $lists[] as $list (.; setpath($list.path; $list.text)) | in_order($book; $record) | braced)};
 
 def shipped(made): (.symbolic = true) as $book | looks($book; .record as $record | .name | IN($book.chosen[$record][]?);
-    .record as $record | "\($record | ascii_downcase)_\(.name)" as $symbol | preset | if [.. | objects | .follows?, .responses?, .pictures? | select(. != null)] == [] then . + {$book, $record, $symbol} | made
-        else "\($symbol) follows a field or holds a picture, so no constant states it\n" | stderr | empty end);
+    .record as $record | "\($record | ascii_downcase)_\(.name)" as $symbol | preset | if [.. | objects | .follows?, .responses?, .pictures? | select(. != null)] == [] and all($book.fields[$record][]; .pointer | not) then . + {$book, $record, $symbol} | made
+        else "\($symbol) follows a field, or holds a picture or a pointer, so no constant states it\n" | stderr | empty end);
 
 def constants: [shipped(.symbol as $symbol | declared(.book; .record; $symbol) + {record, symbol, name, title, source})]
     | (.[] | "PRESET \(.record) \(.symbol) = \(.text);" as $constant | if .before == [] then $constant else "#ifndef __METAL_VERSION__", .before[], $constant, "#endif" end),
