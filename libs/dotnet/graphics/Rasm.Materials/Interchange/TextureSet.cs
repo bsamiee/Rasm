@@ -294,7 +294,7 @@ public sealed record TextureSet([property: Description("Whose way of packing it 
             return takes ? Combined(lit, apart.Fold(lit, static (held, weight) => held.With(weight, material_texel.Unformed.Values(weight))).surface) : lit;
         }
 
-        material_texel Combined(material_texel lit, shading_surface_properties taken) => material_layers_taken(lit, taken, Joins, MaterialLibrary.Daylight(in taken));
+        material_texel Combined(material_texel lit, shading_surface_properties taken) => material_layers_taken(lit, taken, Joins, MaterialLibrary.Daylight(taken));
     }
 
     // --- [READING]
