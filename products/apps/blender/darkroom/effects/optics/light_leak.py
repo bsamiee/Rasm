@@ -9,6 +9,7 @@ import msgspec
 from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord
+from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.procedural import Perlin
 from rasm.nodes.expressions.terms import Expr, Input, math, mixed, vector, xyz
 from rasm.nodes.expressions.textures import MapRange, Noise
@@ -18,7 +19,6 @@ from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
-from ..operations.motion import Clock
 from ..operations.textures import TextureBasis
 
 # --- [TYPES] ----------------------------------------------------------------------------

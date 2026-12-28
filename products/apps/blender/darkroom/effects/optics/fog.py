@@ -13,6 +13,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, depth_precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.filters import blurred
+from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.optics import camera_object, to_camera_space
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.choices import switched, where
@@ -25,7 +26,6 @@ from rasm.records.fields import NonNegative, Unit
 from rasm.render.cameras.settings import camera_type
 
 from ..operations.filters import antialiased
-from ..operations.motion import Clock
 from ..operations.nodes import menu_switch, PanelToggle
 from ..operations.optics import view_ray
 from ..operations.textures import TextureBasis

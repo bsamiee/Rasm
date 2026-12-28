@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.operations.motion import Clock
 from rasm.nodes.expressions.terms import Input
 from rasm.nodes.expressions.textures import Noise, Voronoi
 from rasm.nodes.geometry.fields import column, POSITION
@@ -26,7 +27,6 @@ from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.hashes import content_hash
 
-from ..operations.motion import Clock
 from ..operations.nodes import PanelToggle
 from ..planes import PLANES, sampled_plane
 

@@ -19,7 +19,7 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.operations.coordinates import Border, extended, FrameSpace
 from rasm.compositing.operations.filters import blurred
-from rasm.compositing.operations.motion import origin
+from rasm.compositing.operations.motion import Clock, origin
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.array_api import EXPRESSIONS
 from rasm.nodes.expressions.choices import switched, where
@@ -33,7 +33,6 @@ from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 from rasm.records.fields import Count, NonNegative, Unit
 
-from ..operations.motion import Clock
 from ..operations.nodes import menu_switch, PanelToggle
 
 # --- [VALUES] ---------------------------------------------------------------------------

@@ -10,6 +10,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.emission import Incandescence
+from rasm.compositing.operations.motion import Clock
 from rasm.compositing.operations.procedural import Perlin
 from rasm.compositing.operations.shapes import turned
 from rasm.nodes.expressions.choices import switched
@@ -20,7 +21,6 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative
 
 from ..operations.emission import Emission, OptionalEmission, SpectrumKind
-from ..operations.motion import Clock
 from ..operations.nodes import PanelToggle
 from ..operations.textures import TextureBasis
 

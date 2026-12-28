@@ -14,7 +14,7 @@ from rasm.compositing.effects.graph_inputs import GraphInputs
 from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
 from rasm.compositing.operations.coordinates import PixelGrid, shorter, uv_mapped
-from rasm.compositing.operations.motion import origin
+from rasm.compositing.operations.motion import Clock, origin
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.choices import switched, where
 from rasm.nodes.expressions.terms import clamped, Component, Expr, Input, math, mixed, rgba, rotated, Term, vector
@@ -26,7 +26,6 @@ from rasm.records.fields import Unit
 
 from ..operations.filters import neighbor
 from ..operations.masks import grayscale
-from ..operations.motion import Clock
 from ..operations.nodes import menu_switch
 
 # --- [TYPES] ----------------------------------------------------------------------------

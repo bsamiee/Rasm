@@ -15,7 +15,7 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, Mix
 from rasm.compositing.operations.coordinates import Border, folded, FrameSpace, shorter
 from rasm.compositing.operations.emission import Tint
-from rasm.compositing.operations.motion import hashed
+from rasm.compositing.operations.motion import Clock, hashed
 from rasm.compositing.operations.procedural import Perlin
 from rasm.compositing.operations.shapes import (
     angular,
@@ -52,7 +52,6 @@ from rasm.records.faults import Outcome
 from rasm.records.fields import NonNegative, Unit
 
 from ..operations.emission import OptionalEmission, SpectrumKind
-from ..operations.motion import Clock
 from ..operations.nodes import color_ramp, menu_switch, PanelToggle
 from ..operations.textures import TextureBasis
 

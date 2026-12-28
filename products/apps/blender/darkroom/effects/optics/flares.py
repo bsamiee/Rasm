@@ -18,7 +18,7 @@ from rasm.compositing.effects.records import CompositorRecord
 from rasm.compositing.operations.coordinates import dimensions, uv_mapped
 from rasm.compositing.operations.emission import Gradient, Tint
 from rasm.compositing.operations.filters import blurred, glare, highlight
-from rasm.compositing.operations.motion import hashed
+from rasm.compositing.operations.motion import Clock, hashed
 from rasm.compositing.operations.optics import Sighted
 from rasm.compositing.operations.procedural import Perlin
 from rasm.compositing.operations.shapes import coverage
@@ -40,7 +40,6 @@ from rasm.render.view_layers.passes import PassRequest
 
 from ..operations.emission import Emission, SpectrumKind
 from ..operations.filters import Highlights, statistic
-from ..operations.motion import Clock
 from ..operations.nodes import menu_switch, PanelToggle
 from ..operations.optics import Iris
 from ..operations.textures import TextureBasis

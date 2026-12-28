@@ -12,7 +12,7 @@ from rasm.compositing.effects.installation import CompositorEffect, precise
 from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
 from rasm.compositing.operations.coordinates import uv_mapped
 from rasm.compositing.operations.filters import block_mean
-from rasm.compositing.operations.motion import origin
+from rasm.compositing.operations.motion import Clock, origin
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.terms import Expr, Input, math, vector
@@ -22,7 +22,6 @@ from rasm.nodes.interfaces.stock import StockInput
 from rasm.rasters.sampling.noise import Seed, stream
 from rasm.records.faults import Outcome
 
-from ..operations.motion import Clock
 from ..operations.nodes import menu_switch
 
 # --- [TYPES] ----------------------------------------------------------------------------
