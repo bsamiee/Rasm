@@ -93,7 +93,7 @@ auto shop_of(const Print_proof& proof, const scheduling_request& request) -> Sho
     const auto folds = listed(proof.folds, proof.fold_count);
     const auto curls = listed(proof.curls, proof.curl_count);
     const auto rips = listed(proof.rips, proof.rip_count);
-    const auto points = listed(static_cast<const std::byte*>(static_cast<const void*>(proof.points)), proof.point_count * sizeof(packed_float2));
+    const auto points = std::as_bytes(listed(proof.points, proof.point_count));
     const auto fasteners = listed(proof.fasteners, proof.fastener_count);
     auto sheet = proof.sheet;
     sheet.fold_count = static_cast<std::uint32_t>(folds.size());
