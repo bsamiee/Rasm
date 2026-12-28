@@ -1,10 +1,11 @@
 using CsCheck;
 using Rasm.Geometry.Curves;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
+namespace Rasm.RhinoCommon.Tests.Modeling.Curves;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

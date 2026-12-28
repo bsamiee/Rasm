@@ -6,7 +6,7 @@ using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
+namespace Rasm.RhinoCommon.Tests.Documents.Blocks;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -1,11 +1,12 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rhino;
 using Rhino.FileIO;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
+namespace Rasm.RhinoCommon.Tests.Modeling.Deformation;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

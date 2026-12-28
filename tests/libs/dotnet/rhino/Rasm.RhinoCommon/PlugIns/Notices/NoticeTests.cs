@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.PlugIns.Notices;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.PlugIns.Tests.Notices;
+namespace Rasm.RhinoCommon.Tests.PlugIns.Notices;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -1,13 +1,13 @@
 #if !WINDOWS
-#endif
-
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+#endif
 using CsCheck;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.SubDs;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.SubDs;
+namespace Rasm.RhinoCommon.Tests.Modeling.SubDs;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -83,7 +83,7 @@ public sealed class SubDEditTests {
         Assert.NotNull(shared);
         GeometryEdit.Subdivide divide = new();
         using SubD alone = await RhinoHost.RunAsync(divide.Run<SubD>(ModelGrid.Model, shared));
-        SubD[] together = await Fixtures.TogetherAsync([.. Enumerable.Repeat<Func<Task<SubD>>>(() => RhinoHost.RunAsync(divide.Run<SubD>(ModelGrid.Model, shared)), 8)]);
+        SubD[] together = await Fixtures.TogetherAsync([.. Enumerable.Repeat(() => RhinoHost.RunAsync(divide.Run<SubD>(ModelGrid.Model, shared)), 8)]);
         Assert.All(together, made => {
             using SubD copy = made;
             Assert.Equal(alone.Vertices.Select(static vertex => (vertex.Id, vertex.ControlNetPoint)), copy.Vertices.Select(static vertex => (vertex.Id, vertex.ControlNetPoint)));

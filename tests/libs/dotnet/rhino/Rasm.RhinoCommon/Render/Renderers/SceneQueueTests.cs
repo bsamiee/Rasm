@@ -8,7 +8,7 @@ using Rhino.Render;
 using Rhino.Render.Fields;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Tests.Renderers;
+namespace Rasm.RhinoCommon.Tests.Render.Renderers;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

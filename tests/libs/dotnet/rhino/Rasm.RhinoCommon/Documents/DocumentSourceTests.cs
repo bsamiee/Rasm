@@ -1,12 +1,13 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.Storage.Files;
 using Rhino;
 using Rhino.FileIO;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests;
+namespace Rasm.RhinoCommon.Tests.Documents;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -68,7 +69,7 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
         const int VersionEnd = 32;
         FilePath path = FilePath.From(await fixtures.PathAsync("received.3dm")).ThrowIfFail();
         using File3dm model = new();
-        using PointCloud cloud = new(Enumerable.Range(0, 1000).Select(static at => new Point3d(at, 0, 0)));
+        using PointCloud cloud = [.. Enumerable.Range(0, 1000).Select(static at => new Point3d(at, 0, 0))];
         model.Objects.AddPointCloud(cloud);
         Assert.True(model.Write(path, new File3dmWriteOptions()));
         byte[] whole = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);

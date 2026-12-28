@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
+namespace Rasm.RhinoCommon.Tests.Modeling.Deformation;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

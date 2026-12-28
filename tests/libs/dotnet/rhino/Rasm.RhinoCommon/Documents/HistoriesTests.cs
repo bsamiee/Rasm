@@ -1,7 +1,7 @@
 #if !WINDOWS
-#endif
-
 using System.Runtime.Versioning;
+#endif
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.ApplicationSettings;
@@ -9,7 +9,7 @@ using Rhino.Commands;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests;
+namespace Rasm.RhinoCommon.Tests.Documents;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

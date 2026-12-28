@@ -1,8 +1,9 @@
 using CsCheck;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Curves;
+namespace Rasm.RhinoCommon.Tests.Modeling.Curves;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -3,7 +3,7 @@ using Rasm.Editing;
 using Rasm.RhinoCommon.Documents.Objects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Objects;
+namespace Rasm.RhinoCommon.Tests.Documents.Objects;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

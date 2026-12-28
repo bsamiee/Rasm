@@ -1,6 +1,7 @@
+using Rasm.RhinoCommon.Compute;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Compute.Tests;
+namespace Rasm.RhinoCommon.Tests.Compute;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

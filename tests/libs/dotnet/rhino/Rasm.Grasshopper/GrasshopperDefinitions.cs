@@ -1,10 +1,9 @@
-using Rasm.Grasshopper;
 using Rasm.Grasshopper.Tests.Canvases;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.Grasshopper.Tests.Parameters;
 using Rasm.Grasshopper.Tests.Widgets;
 
-namespace Rasm.RhinoCommon.Host;
+namespace Rasm.Grasshopper.Tests;
 
 // --- [DEFINITIONS] ---------------------------------------------------------------------
 

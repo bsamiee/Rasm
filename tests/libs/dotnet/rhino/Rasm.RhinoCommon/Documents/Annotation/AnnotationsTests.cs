@@ -1,13 +1,12 @@
 #if !WINDOWS
-#endif
-
 using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Tables;
+#endif
+using Rasm.RhinoCommon.Documents.Annotation;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
+namespace Rasm.RhinoCommon.Tests.Documents.Annotation;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

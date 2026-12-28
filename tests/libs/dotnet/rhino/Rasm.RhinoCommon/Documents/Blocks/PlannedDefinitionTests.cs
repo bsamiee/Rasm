@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
+namespace Rasm.RhinoCommon.Tests.Documents.Blocks;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -21,9 +21,9 @@ public sealed class PlannedDefinitionTests {
         select (count, edges, order, basePoint, placement);
 
     private static PlannedDefinition.Embedded Block(string name, params Seq<PlannedMember> members)
-        => new PlannedDefinition.Embedded(new DefinitionMetadata(name), Point3d.Origin, members);
+        => new(new DefinitionMetadata(name), Point3d.Origin, members);
 
-    private static PlannedMember.Instance Holding(string name) => new PlannedMember.Instance(name, Transform.Identity);
+    private static PlannedMember.Instance Holding(string name) => new(name, Transform.Identity);
 
     // --- [DEPENDENCIES]
 

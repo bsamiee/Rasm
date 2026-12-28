@@ -8,7 +8,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Tests.Cameras;
+namespace Rasm.RhinoCommon.Tests.Display.Cameras;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

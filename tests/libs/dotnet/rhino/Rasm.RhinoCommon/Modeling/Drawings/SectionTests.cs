@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Drawings;
+namespace Rasm.RhinoCommon.Tests.Modeling.Drawings;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

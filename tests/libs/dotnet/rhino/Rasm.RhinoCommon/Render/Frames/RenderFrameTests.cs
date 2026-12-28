@@ -8,7 +8,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Tests.Frames;
+namespace Rasm.RhinoCommon.Tests.Render.Frames;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

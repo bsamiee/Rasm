@@ -7,7 +7,7 @@ using Rhino.Render;
 using Rhino.Render.PostEffects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Tests.PostEffects;
+namespace Rasm.RhinoCommon.Tests.Render.PostEffects;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

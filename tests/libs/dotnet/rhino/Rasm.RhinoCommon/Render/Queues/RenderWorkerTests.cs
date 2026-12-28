@@ -2,9 +2,9 @@ using System.Text.Json;
 using NodaTime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
+using Rasm.RhinoCommon.Render;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Queues;
-using Rasm.Storage;
 using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
@@ -12,7 +12,7 @@ using Rasm.Traversals;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Tests.Queues;
+namespace Rasm.RhinoCommon.Tests.Render.Queues;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

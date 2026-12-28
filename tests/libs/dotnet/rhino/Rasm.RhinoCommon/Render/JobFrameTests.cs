@@ -2,9 +2,10 @@ using System.Drawing;
 using NodaTime;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Render;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Tests;
+namespace Rasm.RhinoCommon.Tests.Render;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

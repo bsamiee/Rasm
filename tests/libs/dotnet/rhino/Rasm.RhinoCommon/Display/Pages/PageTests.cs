@@ -18,7 +18,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Tests.Pages;
+namespace Rasm.RhinoCommon.Tests.Display.Pages;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

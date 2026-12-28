@@ -5,7 +5,7 @@ using Rhino;
 using Rhino.Display;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Tests.Viewport;
+namespace Rasm.RhinoCommon.Tests.Display.Viewport;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

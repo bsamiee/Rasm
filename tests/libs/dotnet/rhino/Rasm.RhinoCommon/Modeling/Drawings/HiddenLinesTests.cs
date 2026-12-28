@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.Units;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Drawings;
+namespace Rasm.RhinoCommon.Tests.Modeling.Drawings;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

@@ -5,7 +5,7 @@ using Rasm.RhinoCommon.Units;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Objects;
+namespace Rasm.RhinoCommon.Tests.Documents.Objects;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

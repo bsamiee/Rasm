@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Modeling.Booleans;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Booleans;
+namespace Rasm.RhinoCommon.Tests.Modeling.Booleans;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

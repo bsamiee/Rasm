@@ -1,12 +1,13 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using CsCheck;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
+namespace Rasm.RhinoCommon.Tests.Modeling.Placement;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

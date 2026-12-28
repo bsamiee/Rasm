@@ -9,7 +9,7 @@ using Rasm.RhinoCommon.Widgets.Pictures;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Widgets.Tests;
+namespace Rasm.RhinoCommon.Tests.Widgets;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

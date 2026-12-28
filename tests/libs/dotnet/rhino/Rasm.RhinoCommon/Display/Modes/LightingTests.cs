@@ -8,7 +8,7 @@ using Rhino;
 using Rhino.Display;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Tests.Modes;
+namespace Rasm.RhinoCommon.Tests.Display.Modes;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

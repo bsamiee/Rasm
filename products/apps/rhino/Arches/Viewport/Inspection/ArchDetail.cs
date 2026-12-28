@@ -171,11 +171,11 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Callo
     private Option<CalloutPlacement> Plan(WidgetState<ArchState> widget, Arch bay, double side, bool depthActive)
         => bay.Ring.Bind(ring => {
             (Line face, Line inner) = bay.Footprint();
-            (Line Front, Line Back) outside = bay.Footprint(outsideRing: true);
+            (Line outsideFace, Line outsideInner) = bay.Footprint(outsideRing: true);
             double end = (side + 1d) / 2d;
             Point3d pivot = face.PointAt(end);
             Point2d Project(Point3d at) => new((at - pivot) * bay.Facing.XAxis, (at - pivot) * bay.Inward);
-            (Point2d front, Point2d rear, Point2d far, Point2d square) = (Project(outside.Front.PointAt(end)), Project(inner.PointAt(end)), Project(outside.Back.PointAt(end)), new Point2d(0d, ring.Depth));
+            (Point2d front, Point2d rear, Point2d far, Point2d square) = (Project(outsideFace.PointAt(end)), Project(inner.PointAt(end)), Project(outsideInner.PointAt(end)), new Point2d(0d, ring.Depth));
             return Fitted(widget, inner.PointAt(end), "Jamb plan", Radius - 22d, [Point2d.Origin, front, rear, far, square], (project, scale) => {
                 (Point2d a, Point2d b, Point2d c, Point2d d, Point2d rightAngle) = (project(Point2d.Origin), project(front), project(rear), project(far), project(square));
                 ColorBinding turnInk = depthActive ? GuideDrawing.Ink : GuideDrawing.Active;

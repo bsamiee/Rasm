@@ -5,7 +5,7 @@ using Rhino.Input;
 using Rhino.Input.Custom;
 using Xunit;
 
-namespace Rasm.RhinoCommon.PlugIns.Tests.Input;
+namespace Rasm.RhinoCommon.Tests.PlugIns.Input;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

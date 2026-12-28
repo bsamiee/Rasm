@@ -6,6 +6,7 @@ using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Events;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.RhinoCommon.Widgets.Interactions;
@@ -15,7 +16,7 @@ using Rhino.DocObjects;
 using Wacton.Unicolour;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Widgets.Tests;
+namespace Rasm.RhinoCommon.Tests.Widgets;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

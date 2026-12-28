@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -8,7 +9,7 @@ using Rhino.DocObjects;
 using Rhino.Runtime;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
+namespace Rasm.RhinoCommon.Tests.Documents.Annotation;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

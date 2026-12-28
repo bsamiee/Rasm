@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Storage.Files;
@@ -6,7 +7,7 @@ using Rhino.DocObjects;
 using Rhino.FileIO;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Files;
+namespace Rasm.RhinoCommon.Tests.Documents.Files;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

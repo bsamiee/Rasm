@@ -1,7 +1,8 @@
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
+namespace Rasm.RhinoCommon.Tests.Modeling.Meshes;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

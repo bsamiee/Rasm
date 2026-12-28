@@ -1,5 +1,6 @@
 using System.Text;
 using NodaTime;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
@@ -7,7 +8,7 @@ using Rasm.Storage.Serialization;
 using Rhino.FileIO;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Files;
+namespace Rasm.RhinoCommon.Tests.Documents.Files;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

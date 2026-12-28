@@ -1,10 +1,9 @@
 using CsCheck;
 using Rasm.RhinoCommon.Modeling.Analysis;
-using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
+namespace Rasm.RhinoCommon.Tests.Modeling.Analysis;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

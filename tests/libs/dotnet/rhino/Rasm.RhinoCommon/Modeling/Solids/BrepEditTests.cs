@@ -1,10 +1,11 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
+namespace Rasm.RhinoCommon.Tests.Modeling.Solids;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

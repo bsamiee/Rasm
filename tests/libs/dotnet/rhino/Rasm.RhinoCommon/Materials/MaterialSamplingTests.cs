@@ -3,7 +3,7 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Materials;
 using Rasm.Materials.Maps;
-using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Storage.Files;
@@ -11,7 +11,7 @@ using Rhino.DocObjects;
 using Rhino.Render;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Materials.Tests;
+namespace Rasm.RhinoCommon.Tests.Materials;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

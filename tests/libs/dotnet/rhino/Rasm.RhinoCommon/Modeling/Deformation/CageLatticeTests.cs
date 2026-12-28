@@ -1,16 +1,16 @@
 #if !WINDOWS
-#endif
-
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+#endif
 using CsCheck;
 using Rasm.Geometry.Curves;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Deformation;
+namespace Rasm.RhinoCommon.Tests.Modeling.Deformation;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

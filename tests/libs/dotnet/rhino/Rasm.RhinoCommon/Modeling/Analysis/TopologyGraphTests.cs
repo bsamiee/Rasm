@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
+namespace Rasm.RhinoCommon.Tests.Modeling.Analysis;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

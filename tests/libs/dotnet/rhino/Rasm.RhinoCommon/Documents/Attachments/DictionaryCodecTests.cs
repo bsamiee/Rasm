@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Storage.Serialization;
@@ -9,7 +10,7 @@ using Rhino.FileIO;
 using Rhino.Runtime;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Attachments;
+namespace Rasm.RhinoCommon.Tests.Documents.Attachments;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

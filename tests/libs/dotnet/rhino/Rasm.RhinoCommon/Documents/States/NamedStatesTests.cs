@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Documents.States;
 using Rasm.Traversals;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.States;
+namespace Rasm.RhinoCommon.Tests.Documents.States;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

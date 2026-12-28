@@ -12,7 +12,7 @@ using Rasm.Skia.Sessions;
 using Rasm.Skia.Styling;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Panels.Tests;
+namespace Rasm.RhinoCommon.Tests.Panels;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -2,7 +2,7 @@ using System.Drawing;
 using Rasm.RhinoCommon.Display.Cameras;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Tests.Cameras;
+namespace Rasm.RhinoCommon.Tests.Display.Cameras;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

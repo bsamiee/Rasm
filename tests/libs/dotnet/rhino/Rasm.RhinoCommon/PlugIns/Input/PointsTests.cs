@@ -2,7 +2,7 @@ using Rasm.RhinoCommon.PlugIns.Input;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.PlugIns.Tests.Input;
+namespace Rasm.RhinoCommon.Tests.PlugIns.Input;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

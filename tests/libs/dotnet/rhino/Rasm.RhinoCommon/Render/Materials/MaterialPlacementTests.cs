@@ -5,7 +5,7 @@ using Rhino;
 using Rhino.Render;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Tests.Materials;
+namespace Rasm.RhinoCommon.Tests.Render.Materials;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

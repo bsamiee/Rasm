@@ -1,10 +1,11 @@
 using System.Collections.Concurrent;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Units;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Tests.Modeling;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

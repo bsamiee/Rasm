@@ -2,7 +2,7 @@ using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets.Gumballs;
 using Xunit;
 
-namespace Rasm.RhinoCommon.PlugIns.Tests.Input;
+namespace Rasm.RhinoCommon.Tests.PlugIns.Input;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

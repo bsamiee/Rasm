@@ -9,7 +9,7 @@ using Rhino;
 using Rhino.UI;
 using Xunit;
 
-namespace Rasm.RhinoCommon.PlugIns.Tests.HostViews;
+namespace Rasm.RhinoCommon.Tests.PlugIns.HostViews;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

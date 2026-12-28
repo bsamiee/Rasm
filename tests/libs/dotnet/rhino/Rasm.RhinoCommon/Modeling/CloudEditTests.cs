@@ -1,8 +1,9 @@
 using System.Drawing;
 using CsCheck;
+using Rasm.RhinoCommon.Modeling;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests;
+namespace Rasm.RhinoCommon.Tests.Modeling;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -106,7 +107,7 @@ public sealed class CloudEditTests {
                 double radius = Math.Sqrt(1d - height * height);
                 return placement.PointAt(9d * radius * cos, 7d * radius * sin, 6d * height);
             })];
-            using PointCloud cloud = new(scan);
+            using PointCloud cloud = [.. scan];
             using PointCloud oriented = await RhinoHost.RunAsync(new CloudEdit.Normals(12).Run<PointCloud>(ModelGrid.Model, cloud));
             Assert.Equal(scan, oriented.Select(static item => item.Location));
             Assert.All(oriented, item => {

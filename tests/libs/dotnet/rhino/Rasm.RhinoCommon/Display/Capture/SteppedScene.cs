@@ -5,7 +5,7 @@ using Rhino.Display;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Tests.Capture;
+namespace Rasm.RhinoCommon.Tests.Display.Capture;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

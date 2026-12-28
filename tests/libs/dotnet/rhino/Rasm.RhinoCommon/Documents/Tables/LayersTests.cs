@@ -5,7 +5,7 @@ using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Tables;
+namespace Rasm.RhinoCommon.Tests.Documents.Tables;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

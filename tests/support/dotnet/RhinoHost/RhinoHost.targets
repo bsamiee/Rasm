@@ -107,6 +107,7 @@
         <ProjectCapability Include="RuntimeEnvironmentVariableSupport" />
         <RuntimeHostConfigurationOption Include="RhinoMode" Value="$(RhinoMode)" />
         <Using Include="Rasm.Diagnostics;Rasm.RhinoCommon.Host;Rasm.Testing" />
+        <Using Include="$(RootNamespace)" Condition="@(PackageReference->AnyHaveMetadataValue('Identity', 'Grasshopper2'))" />
     </ItemGroup>
 
     <ItemGroup Label="Test Host" Condition="'$(IsTestApplication)' == 'true'">

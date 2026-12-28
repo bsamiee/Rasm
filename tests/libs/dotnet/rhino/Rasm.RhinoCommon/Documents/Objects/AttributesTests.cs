@@ -6,7 +6,7 @@ using Rhino.DocObjects;
 using Rhino.Render;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Objects;
+namespace Rasm.RhinoCommon.Tests.Documents.Objects;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -53,7 +53,7 @@ public sealed class AttributesTests {
 
     [Fact]
     public async Task RemovingTheWiderDecalByCrcPreservesTheNarrowOneWithTheSameTexture() {
-        (int Crc, Interval Horizontal, Interval Vertical) survivor = Assert.Single(await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+        (_, Interval horizontal, Interval vertical) = Assert.Single(await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from attributes in use(doc.CreateDefaultAttributes)
             let settings = new DecalCreateParams {
                 TextureInstanceId = Guid.NewGuid(),
@@ -79,7 +79,7 @@ public sealed class AttributesTests {
             from left in Swept(doc, id)
             select left)));
 
-        Assert.Equal((new Interval(0, Math.PI / 4), new Interval(-0.5, 0.5)), (survivor.Horizontal, survivor.Vertical));
+        Assert.Equal((new Interval(0, Math.PI / 4), new Interval(-0.5, 0.5)), (horizontal, vertical));
 
         static IO<Seq<(int Crc, Interval Horizontal, Interval Vertical)>> Swept(RhinoDoc doc, Guid id)
             => IO.lift(() => toSeq(Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.Decals).Map(static decal => {

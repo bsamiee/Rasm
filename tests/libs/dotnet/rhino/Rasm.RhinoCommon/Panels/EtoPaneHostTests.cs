@@ -20,7 +20,7 @@ using Rasm.Skia.Styling;
 using SkiaSharp;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Panels.Tests;
+namespace Rasm.RhinoCommon.Tests.Panels;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -102,7 +102,7 @@ public sealed class EtoPaneHostTests {
     [Fact(Timeout = 15000)]
     public async Task ChangingToolsCancelsBothVisibleRendersAndDropsTheQueuedFrame() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        Channel<(Frame Frame, CancellationToken Lifetime)> started = System.Threading.Channels.Channel.CreateUnbounded<(Frame Frame, CancellationToken Lifetime)>();
+        Channel<(Frame Frame, CancellationToken Lifetime)> started = Channel.CreateUnbounded<(Frame Frame, CancellationToken Lifetime)>();
         TaskCompletionSource<SKImage> render = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Interface<Sequence> declared = Film((frame, _) => IO.liftAsync(async env => {
             await started.Writer.WriteAsync((frame, env.Token), env.Token);

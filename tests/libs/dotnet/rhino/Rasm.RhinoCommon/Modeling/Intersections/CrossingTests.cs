@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.Modeling.Intersections;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Intersections;
+namespace Rasm.RhinoCommon.Tests.Modeling.Intersections;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -65,7 +65,7 @@ public sealed class CrossingTests {
         using Brep annulus = Assert.Single(Brep.CreatePlanarBreps([outer, hole], ModelGrid.Model.Absolute));
         using PlaneSurface cutter = new(Plane.WorldYZ, new Interval(-8, 8), new Interval(-3, 3));
         BrepFace face = Assert.Single(annulus.Faces);
-        using CrossingShapes result = await RhinoHost.RunAsync(new Crossing(reverse ? (Operand)face : cutter).Run(ModelGrid.Model, reverse ? (Operand)cutter : face));
+        using CrossingShapes result = await RhinoHost.RunAsync(new Crossing(reverse ? face : cutter).Run(ModelGrid.Model, reverse ? cutter : face));
         Assert.Collection(result.Values.OrderBy(static curve => curve.GetBoundingBox(accurate: true).Min.Y),
             static negative => {
                 Assert.Equal(3d, negative.GetLength(), ModelGrid.Model.Absolute);

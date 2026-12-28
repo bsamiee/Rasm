@@ -4,7 +4,7 @@ using Rhino.ApplicationSettings;
 using Rhino.UI;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Settings;
+namespace Rasm.RhinoCommon.Tests.Documents.Settings;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

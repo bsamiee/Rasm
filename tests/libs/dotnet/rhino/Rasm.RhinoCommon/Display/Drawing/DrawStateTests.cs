@@ -11,7 +11,7 @@ using Rhino;
 using Rhino.Display;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Tests.Drawing;
+namespace Rasm.RhinoCommon.Tests.Display.Drawing;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

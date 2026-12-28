@@ -3,9 +3,10 @@ using System.Runtime.InteropServices;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Editing.Properties;
+using Rasm.RhinoCommon.Panels;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Panels.Tests;
+namespace Rasm.RhinoCommon.Tests.Panels;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -14,13 +14,14 @@ using Rasm.Metal;
 using Rasm.Metal.Reconstruction;
 using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Documents.Views;
+using Rasm.RhinoCommon.Imaging;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.PostEffects;
 using Rasm.Traversals;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Imaging.Tests;
+namespace Rasm.RhinoCommon.Tests.Imaging;
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

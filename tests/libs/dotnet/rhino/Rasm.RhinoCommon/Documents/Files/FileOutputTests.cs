@@ -2,7 +2,7 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.Storage.Files;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Files;
+namespace Rasm.RhinoCommon.Tests.Documents.Files;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

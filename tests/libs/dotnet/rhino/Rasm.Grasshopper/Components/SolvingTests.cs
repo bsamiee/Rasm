@@ -88,7 +88,7 @@ public sealed class SolvingTests {
             Tree<int> stations = Garden.TreeFromArrays([[origin, origin + rise], [origin - fall]]);
             Tree<int> offsets = await RhinoHost.RunAsync(DocumentSolutions.Solve<ThreeOffsets>([stations]).Bind(static solved => IO.lift(solved.Output<int>(cancellationToken: TestContext.Current.CancellationToken))).Bracket());
             Assert.Equal(stations.Paths, offsets.Paths);
-            Assert.Equal<int[]>([[0, rise], [-fall]], offsets.AllTwigs.Select(static twig => twig.NonNullItems.ToArray()));
+            Assert.Equal([[0, rise], [-fall]], offsets.AllTwigs.Select(static twig => twig.NonNullItems.ToArray()));
         });
 
     [Fact]

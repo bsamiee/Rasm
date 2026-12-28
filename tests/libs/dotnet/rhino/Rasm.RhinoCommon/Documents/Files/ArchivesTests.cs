@@ -3,7 +3,7 @@ using Rasm.Storage.Files;
 using Rhino.FileIO;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Files;
+namespace Rasm.RhinoCommon.Tests.Documents.Files;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

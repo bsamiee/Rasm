@@ -1,10 +1,11 @@
 using System.Collections.Generic;
 using CsCheck;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rhino.Geometry.MeshRefinements;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
+namespace Rasm.RhinoCommon.Tests.Modeling.Meshes;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

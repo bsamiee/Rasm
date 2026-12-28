@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Modeling.Placement;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
+namespace Rasm.RhinoCommon.Tests.Modeling.Placement;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

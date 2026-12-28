@@ -5,7 +5,7 @@ using Rasm.Traversals;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Settings;
+namespace Rasm.RhinoCommon.Tests.Documents.Settings;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

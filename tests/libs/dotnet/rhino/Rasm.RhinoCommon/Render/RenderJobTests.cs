@@ -1,10 +1,11 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Display.Viewport;
+using Rasm.RhinoCommon.Render;
 using Rhino.Display;
 using Rhino.Render;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Tests;
+namespace Rasm.RhinoCommon.Tests.Render;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

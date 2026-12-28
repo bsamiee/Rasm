@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.Modeling.Meshes;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
+namespace Rasm.RhinoCommon.Tests.Modeling.Meshes;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

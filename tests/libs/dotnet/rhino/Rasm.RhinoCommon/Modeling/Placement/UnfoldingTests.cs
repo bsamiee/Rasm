@@ -1,7 +1,8 @@
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
+namespace Rasm.RhinoCommon.Tests.Modeling.Placement;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -18,7 +19,7 @@ public sealed class UnfoldingTests {
 
         int[] upright = [.. Enumerable.Range(0, wall.Faces.Count).Where(face => Math.Abs(sheet.Frames[face].ZAxis.Z) < 0.5)];
         Assert.All(upright, face => Assert.Equal(1d, sheet.Frames[face].YAxis.Z, 1e-9));
-        Point3d[] corners = [.. sheet.Seams.Map(edge => wall.TopologyEdges.EdgeLine(edge)).Filter(static edge => Math.Abs(edge.UnitTangent.Z) > 0.5).Map(static edge => edge.From)
+        Point3d[] corners = [.. sheet.Seams.Map(wall.TopologyEdges.EdgeLine).Filter(static edge => Math.Abs(edge.UnitTangent.Z) > 0.5).Map(static edge => edge.From)
             .Filter(static at => at.X is < 1 or > 9999)];
         Assert.NotEmpty(corners);
         Assert.All(corners, static at => Assert.Equal((10_000d, 1_000d), (Math.Round(at.X, 2, MidpointRounding.ToEven), Math.Round(at.Y, 2, MidpointRounding.ToEven))));

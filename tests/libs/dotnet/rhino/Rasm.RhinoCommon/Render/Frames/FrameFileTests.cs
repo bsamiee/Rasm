@@ -9,7 +9,7 @@ using Rhino.Display;
 using Rhino.Render;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Tests.Frames;
+namespace Rasm.RhinoCommon.Tests.Render.Frames;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

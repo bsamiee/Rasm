@@ -8,7 +8,7 @@ using Rhino.DocObjects;
 using Rhino.Render;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Tests.Content;
+namespace Rasm.RhinoCommon.Tests.Render.Content;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

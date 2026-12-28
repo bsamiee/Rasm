@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Modeling.Drawings;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Drawings;
+namespace Rasm.RhinoCommon.Tests.Modeling.Drawings;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

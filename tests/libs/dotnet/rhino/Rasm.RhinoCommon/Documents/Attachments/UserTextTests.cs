@@ -1,5 +1,6 @@
 using LanguageExt.ClassInstances;
 using NodaTime;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.Storage.Documents;
 using Rasm.Storage.Serialization;
@@ -7,7 +8,7 @@ using Rhino.DocObjects;
 using Rhino.FileIO;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Attachments;
+namespace Rasm.RhinoCommon.Tests.Documents.Attachments;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

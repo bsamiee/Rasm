@@ -1,8 +1,9 @@
+using Rasm.RhinoCommon.Render;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Render.Tests;
+namespace Rasm.RhinoCommon.Tests.Render;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

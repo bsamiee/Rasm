@@ -1,10 +1,11 @@
 using CsCheck;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Booleans;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Booleans;
+namespace Rasm.RhinoCommon.Tests.Modeling.Booleans;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -122,7 +123,7 @@ public sealed class GeometryBooleanTests {
         using BooleanShapes<Brep> cut = await RhinoHost.RunAsync(difference.Run<Brep>(ModelGrid.Model, new Operands([left, right], [joint])));
         Brep standing = Assert.Single(cut.From(0));
         Operands changed = new([left, broken], [joint]);
-        await Assert.AllAsync<IO<BooleanShapes<Brep>>>([difference.Run<Brep>(ModelGrid.Model, changed), cut.Updated(ModelGrid.Model, changed)],
+        await Assert.AllAsync([difference.Run<Brep>(ModelGrid.Model, changed), cut.Updated(ModelGrid.Model, changed)],
             static async lost => Assert.Equal(Some(1), (await Expect.FailReasonAsync(lost, RhinoReason.Invalid)).Index));
         Assert.All(cut.Values, static piece => Assert.False(piece.Disposed));
         using BooleanShapes<Brep> rest = await RhinoHost.RunAsync(cut.AttemptUpdated(ModelGrid.Model, changed));

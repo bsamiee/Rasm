@@ -1,13 +1,14 @@
 using Rasm.Materials;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Blocks;
+using Rasm.RhinoCommon.Materials;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Render.Materials;
 using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Materials.Tests;
+namespace Rasm.RhinoCommon.Tests.Materials;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -50,7 +51,7 @@ public sealed class LaidObjectTests {
 
         static int[] Front(Mesh wall) {
             Point3d[] corners = [.. wall.Faces.ToIntArray(asTriangles: true).Select(wall.Vertices.Point3dAt)];
-            return [.. Enumerable.Range(0, corners.Length / 3).Where(face => new Plane(corners[3 * face], corners[(3 * face) + 1], corners[(3 * face) + 2]).Normal * -Vector3d.YAxis > 0.5)];
+            return [.. Enumerable.Range(0, corners.Length / 3).Where(face => new Plane(corners[3 * face], corners[3 * face + 1], corners[3 * face + 2]).Normal * -Vector3d.YAxis > 0.5)];
         }
     }
 }

@@ -1,11 +1,12 @@
 using System.Drawing;
+using Rasm.RhinoCommon.Render;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Render;
 using Xunit;
 using static CsCheck.Gen;
 
-namespace Rasm.RhinoCommon.Render.Tests;
+namespace Rasm.RhinoCommon.Tests.Render;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

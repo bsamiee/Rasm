@@ -1,16 +1,15 @@
 #if !WINDOWS
+using Rasm.RhinoCommon.Display.Cameras;
 #endif
-
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Rasm.RhinoCommon.Display.Cameras;
 using Rasm.RhinoCommon.Display.Capture;
 using Rasm.RhinoCommon.Documents.Views;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Tests.Capture;
+namespace Rasm.RhinoCommon.Tests.Display.Capture;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

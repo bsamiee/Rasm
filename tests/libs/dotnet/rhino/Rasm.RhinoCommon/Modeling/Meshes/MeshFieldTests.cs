@@ -1,11 +1,12 @@
 using CsCheck;
 using Rasm.Geometry;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
+namespace Rasm.RhinoCommon.Tests.Modeling.Meshes;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

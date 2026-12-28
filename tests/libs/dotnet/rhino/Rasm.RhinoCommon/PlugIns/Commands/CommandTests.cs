@@ -4,7 +4,7 @@ using Rhino.Commands;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.PlugIns.Tests.Commands;
+namespace Rasm.RhinoCommon.Tests.PlugIns.Commands;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

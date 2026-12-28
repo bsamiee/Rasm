@@ -6,7 +6,7 @@ using Rasm.Traversals;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Events;
+namespace Rasm.RhinoCommon.Tests.Documents.Events;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

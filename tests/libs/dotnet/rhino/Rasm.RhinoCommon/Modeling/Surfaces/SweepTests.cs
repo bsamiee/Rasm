@@ -1,13 +1,14 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using CsCheck;
+using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
+namespace Rasm.RhinoCommon.Tests.Modeling.Surfaces;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -199,7 +200,7 @@ public sealed class SweepTests {
             (sweep with { Fit = new CurveRebuild.Points(6) }, drawn),
             (sweep with { Slashes = [new Point2d(0.25d, 0.5d)] }, drawn),
             (sweep with { PreserveLastShape = true }, drawn),
-        ], async row => {
+        ], static async row => {
             _ = await Expect.FailReasonAsync(row.Request.Run(ModelGrid.Model, row.Sections), RhinoReason.Unsupported);
         });
     }

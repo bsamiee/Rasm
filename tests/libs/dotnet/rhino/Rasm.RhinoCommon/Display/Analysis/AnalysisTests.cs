@@ -5,7 +5,7 @@ using Rasm.RhinoCommon.Display.Analysis;
 using Wacton.Unicolour.Datasets;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Display.Tests.Analysis;
+namespace Rasm.RhinoCommon.Tests.Display.Analysis;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -86,6 +86,7 @@ public static class DeterministicFixtures {
             };
             layers[index] = Conversions.Required(Conversions.Present(doc.Layers.Add(layer)), index).ThrowIfFail();
         }
+
         return layers;
     }
 

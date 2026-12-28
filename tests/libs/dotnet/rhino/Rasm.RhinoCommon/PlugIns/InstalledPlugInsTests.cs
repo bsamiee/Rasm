@@ -1,10 +1,11 @@
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.InteropServices;
+using Rasm.RhinoCommon.PlugIns;
 using Rhino.PlugIns;
 using Xunit;
 
-namespace Rasm.RhinoCommon.PlugIns.Tests;
+namespace Rasm.RhinoCommon.Tests.PlugIns;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

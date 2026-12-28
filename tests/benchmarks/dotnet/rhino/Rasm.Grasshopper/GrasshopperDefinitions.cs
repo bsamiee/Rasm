@@ -1,8 +1,7 @@
-using Rasm.Grasshopper;
 using Rasm.Grasshopper.Benchmarks.Canvases;
 using Rasm.Grasshopper.Benchmarks.Components;
 
-namespace Rasm.RhinoCommon.Host;
+namespace Rasm.Grasshopper.Benchmarks;
 
 // --- [DEFINITIONS] ---------------------------------------------------------------------
 

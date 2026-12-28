@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.Documents.Annotation;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
+namespace Rasm.RhinoCommon.Tests.Documents.Annotation;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -1,12 +1,13 @@
 using CsCheck;
 using Rasm.RhinoCommon.PlugIns.Input;
+using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Widgets.Tests;
+namespace Rasm.RhinoCommon.Tests.Widgets;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

@@ -6,7 +6,7 @@ using Rhino;
 using Rhino.FileIO;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Settings;
+namespace Rasm.RhinoCommon.Tests.Documents.Settings;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

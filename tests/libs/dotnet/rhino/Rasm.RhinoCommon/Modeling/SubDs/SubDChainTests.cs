@@ -2,7 +2,7 @@ using CsCheck;
 using Rasm.RhinoCommon.Modeling.SubDs;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.SubDs;
+namespace Rasm.RhinoCommon.Tests.Modeling.SubDs;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

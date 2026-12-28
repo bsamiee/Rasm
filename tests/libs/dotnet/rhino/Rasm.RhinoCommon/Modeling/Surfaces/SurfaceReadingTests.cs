@@ -3,7 +3,7 @@ using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Modeling.Tests.Surfaces;
+namespace Rasm.RhinoCommon.Tests.Modeling.Surfaces;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

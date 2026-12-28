@@ -3,7 +3,7 @@ using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
-namespace Rasm.RhinoCommon.Documents.Tests.Units;
+namespace Rasm.RhinoCommon.Tests.Documents.Units;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
