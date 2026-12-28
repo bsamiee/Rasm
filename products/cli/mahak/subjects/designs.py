@@ -35,46 +35,49 @@ class Entry(Stated, frozen=True, kw_only=True):
 
 
 class Material(msgspec.Struct, frozen=True):
-    """A material the library read with its fields, pictures and choice of variant, `stated` as its author wrote it. The lookup finds the pictures it names."""
+    """A material in one piece for each variant its row states, "" naming the only one: what the author wrote of it, and what the library read. The lookup finds the pictures it names."""
 
-    design: Design
-    stated: str
+    pieces: Mapping[str, tuple[str, Design]]
     lookup: Lookup
-
-    @property
-    def stages(self) -> tuple[Mapping[str, object], ...]:
-        """Steps as the author named them, each finished material under its own name."""
-        return tuple(chain.from_iterable(msgspec.convert(self.design.document.get(part, ()), tuple[dict[str, object], ...]) for part in STAGES))
 
     @property
     def synonyms(self) -> frozenset[str]:
         """Names that count as recognizing the finished materials used."""
-        chains = self.design.library.listing.chains
-        names = {str(stage["chain"]) for stage in self.stages if "chain" in stage}
-        return frozenset(word for name in names for word in (name.replace("_", " "), *msgspec.convert(stated(chains.get(name), "synonyms") or (), tuple[str, ...])))
+        chains = {str(stage["chain"]): design.library.listing.chains for _, design in self.pieces.values() for stage in steps(design) if "chain" in stage}
+        return frozenset(word for name, held in chains.items() for word in (name.replace("_", " "), *msgspec.convert(stated(held.get(name), "synonyms") or (), tuple[str, ...])))
 
     def described(self, _medium: Medium, /) -> str:
-        """States the stages and finished materials in order."""
-        stages = " + ".join("/".join(str(stage[key]) for key in ("stage", "base", "chain") if key in stage) for stage in self.stages)
-        return f"design of {stages}"
+        """States the stages and finished materials in order, and the number of variants."""
+        told = dict.fromkeys(" + ".join("/".join(str(stage[key]) for key in ("stage", "base", "chain") if key in stage) for stage in steps(design)) for _, design in self.pieces.values())
+        return f"design of {' or '.join(told)}{f' in {len(self.pieces)} variants' if len(self.pieces) > 1 else ''}"
 
     def shown(self, subject: str, /) -> Outcome[Mapping[str, Drawing]]:
-        """Names a drawing by all a worker forms it from: the text of the design, its pictures and the library."""
-        design, native = self.design, self.design.library.native
-        places = {image.place: image.path for image in design.images if image.path}
+        """Forms each piece."""
+        return keyed((name, self.formed(subject, *piece)) for name, piece in self.pieces.items())
 
-        def named(pictures: Mapping[str, Path], library: tuple[str, Mapping[str, Path]], /) -> Outcome[Mapping[str, Drawing]]:
+    def formed(self, subject: str, written: str, design: Design, /) -> Outcome[Drawing]:
+        """Names a drawing by all a worker forms it from: the text of the design, its pictures and the library."""
+        native, places = design.library.native, {image.place: image.path for image in design.images if image.path}
+
+        def named(pictures: Mapping[str, Path], library: tuple[str, Mapping[str, Path]], /) -> Outcome[Drawing]:
             names = {file: f"pictures/{number}{file.suffix}" for number, file in enumerate(dict.fromkeys(pictures.values()))}
             moved = design.edited({place: {"path": names[pictures[path]]} for place, path in places.items()}) if places else Ok(design)
             revision, files = library
 
-            def drawn(own: Design, content: Mapping[str, bytes], /) -> Mapping[str, Drawing]:
+            def drawn(own: Design, content: Mapping[str, bytes], /) -> Drawing:
                 identity = content_hash(Drawing, own.text, content, revision).hex()
                 route = Route.CPU if native.queue is None else Route.GPU
-                origin = Provenance(route=route, producer=native.files[0].name, revision=revision, specimen=subject, input=self.stated, settings={"design": identity})
-                sent = {**files, **{name: file for file, name in names.items()}, "design.json": own.text.encode()}
-                return {"": Drawing(name=identity, provenance=origin, files=sent)}
+                origin = Provenance(route=route, producer=native.files[0].name, revision=revision, specimen=subject, input=written, settings={"design": identity})
+                return Drawing(name=identity, provenance=origin, files={**files, **{name: file for file, name in names.items()}, "design.json": own.text.encode()})
 
             return combined(moved, keyed((name, file_hash(file)) for file, name in names.items())).map(drawn)
 
         return combined(keyed((path, self.lookup.found(path)) for path in places.values()), packed(design.library)).bind(named)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def steps(design: Design, /) -> tuple[Mapping[str, object], ...]:
+    """Steps as the author named them, each finished material under its own name."""
+    return tuple(chain.from_iterable(msgspec.convert(design.document.get(part, ()), tuple[dict[str, object], ...]) for part in STAGES))

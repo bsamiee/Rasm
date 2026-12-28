@@ -174,7 +174,7 @@ def framed(across: float, stated: Conditions, /, *, pixels: int, thickness: floa
 
 
 def prepared(subject: Subject, /) -> Outcome[tuple[Piece, ...]]:
-    """Forms the surfaces of a subject, one for each sheet of a print, or refuses pictures, which need no drawing."""
+    """Forms the surfaces of a subject, one for each variant its row states, or refuses pictures, which need no drawing."""
 
     def pieces(held: Evidence | Mapping[str, Drawing], /) -> Outcome[tuple[Piece, ...]]:
         match held:

@@ -19,7 +19,7 @@ from rasm.mahak.subjects.captures import Capture, captured, MANIFEST, pictured, 
 from rasm.mahak.subjects.designs import Entry, Material, STAGES
 from rasm.mahak.subjects.maps import mapped, SUPPLIED
 from rasm.mahak.subjects.sources import Lookup, Place, Provenance, spelled, Subject
-from rasm.records.faults import converted_value, Fault, Faults, named, Outcome, Reason
+from rasm.records.faults import converted_value, Fault, Faults, keyed, named, Outcome, Reason
 from rasm.records.files import read_bytes
 from rasm.records.iterables import grouped
 from rasm.records.structs import layered
@@ -159,12 +159,19 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         return self.material(document, place)
 
     def material(self, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:
-        """Reads and selects a design by the same library that forms it."""
-        chosen = {"variant": place.said} if place.said else {}
-        written = document.name if isinstance(document, Path) else msgspec.json.encode({**document, **chosen}).decode()
-        design = self.materials().bind(lambda library: Design.read(library, document, folder=self.folder))
-        held = design.bind(lambda design: design.edited({"": Variant(place.said)})) if chosen else design
-        return held.map(lambda design: Subject(word=place.word, source=Material(design, written, self), medium=Medium.MATERIAL))
+        """Reads a design by the same library that forms it, in the variant a word names or else in every one the row states. Those a preset brings along stay with it."""
+        row = {} if isinstance(document, Path) else document
+        variants = {str(name): edits for name, edits in held.items()} if isinstance(held := row.get("variants"), Mapping) else {}
+
+        def piece(library: MaterialLibrary, name: str, /) -> Outcome[tuple[str, Design]]:
+            own = {**row, "variants": {name: variants[name]}} if name in variants else document
+            written = own.name if isinstance(own, Path) else msgspec.json.encode({**own, **({"variant": name} if name else {})}).decode()
+            read = Design.read(library, own, folder=self.folder)
+            return (read.bind(lambda design: design.edited({"": Variant(name)})) if name else read).map(lambda design: (written, design))
+
+        names = {name: name for name in variants} if variants and not place.said else {"": place.said}
+        pieces = self.materials().bind(lambda library: keyed((title, piece(library, name)) for title, name in names.items()))
+        return pieces.map(lambda held: Subject(word=place.word, source=Material(held, self), medium=Medium.MATERIAL))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
