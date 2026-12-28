@@ -25,11 +25,11 @@ using scheduling::chain_of;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::includes;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::Record;
 using scheduling::storage;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -51,10 +51,8 @@ auto accepted(const effect_population& asked, const scheduling_request& request,
     constexpr double most_pictures = std::numeric_limits<std::uint64_t>::digits - effect_population_role_followed;
     const auto& emission = asked.emission;
     const bool emits = request.wanted == 0U || includes(request.wanted, effect_population_role_elements);
-    return every(within("emission.tile", double{emission.tile}, least_normal, greatest_finite),
+    return every(within_limits(asked, emission.tile, emission.clearance, emission.contact),
         within("emission.tiles", emission.tiles, 1.0, std::floor(std::sqrt(most / deep))),
-        within("emission.clearance", double{emission.clearance}, 0.0, greatest_finite),
-        within("emission.contact", double{emission.contact}, 0.0, 1.0),
         within("fields", chain_of(asked.fields).pictures, 0.0, most_pictures),
         within("capacity", asked.capacity, emits ? 1.0 : 0.0, most));
 }

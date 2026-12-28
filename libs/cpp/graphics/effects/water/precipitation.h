@@ -149,7 +149,7 @@ MEANING("Width of what falls from the width of the water in it. Graupel weighs n
 #ifndef __METAL_VERSION__
 
 typedef struct SUBJECT(form) effect_precipitation_scene {
-    double time PARAMETER(parameter_unit_second, -__DBL_MAX__, __DBL_MAX__, "Moment at the middle of the exposure, from the start of the storm. The same moment gives the same drops");
+    double time PARAMETER(parameter_unit_second, -__FLT_MAX__, __FLT_MAX__, "Moment at the middle of the exposure, from the start of the storm. The same moment gives the same drops");
     const metal_light* _Nullable lamps MEANING("Lamps and suns that light the drops, beside what the picture shows");
     metal_environment surroundings MEANING("Turn and gain of the light past the edges of the picture");
     shading_weather_storm storm;

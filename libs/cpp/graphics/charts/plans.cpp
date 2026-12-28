@@ -30,6 +30,7 @@ using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -76,9 +77,7 @@ auto planned(const chart_scaled_drawing& drawing, const scheduling_request& requ
 auto planned(const chart_bins_drawing& drawing, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
     const auto& lattice = drawing.binning.lattice;
     const auto side = double{UINT16_MAX};
-    return every(within("binning.lattice.columns", lattice.columns, 1.0, side),
-        within("binning.lattice.rows", lattice.rows, 1.0, side),
-        within("binning.categories", drawing.binning.categories, 0.0, chart_most_categories))
+    return every(within("binning.lattice.columns", lattice.columns, 1.0, side), within("binning.lattice.rows", lattice.rows, 1.0, side), within_limits(drawing, drawing.binning.categories))
         .transform([&] {
             Plan plan{request, chart_bins_role_picture};
             const Record settings{drawing.binning};
@@ -155,16 +154,17 @@ auto planned(const chart_flow_drawing& drawing, const scheduling_request& reques
     const auto arrows = chart_flow_arrows_over(flow, static_cast<float>(request.width), static_cast<float>(request.height));
     const auto rows = static_cast<std::uint32_t>(arrows.y);
     flow.columns = static_cast<std::uint32_t>(arrows.x);
-    return every(within("flow.steps", flow.steps, 1.0, chart_flow_most_steps),
+    return every(within_limits(drawing,
+                     drawing.flow.steps,
+                     drawing.flow.reference,
+                     drawing.flow.grain,
+                     drawing.flow.spacing,
+                     drawing.trails.density,
+                     drawing.trails.thickness,
+                     drawing.trails.strength,
+                     drawing.trails.fading),
         within("flow.axes", std::abs(flow.axes.x) + std::abs(flow.axes.y), least_normal, greatest_finite),
-        within("flow.reference", flow.reference, least_normal, greatest_finite),
-        within("flow.grain", flow.grain, 0.5, greatest_finite),
-        within("flow.spacing", flow.spacing, 1.0, greatest_finite),
-        within("trails.stations", drawing.trails.stations, 0.0, chart_trail_most_stations),
-        within("trails.density", drawing.trails.density, 0.0, 1.0),
-        within("trails.thickness", drawing.trails.thickness, 0.0, greatest_finite),
-        within("trails.strength", drawing.trails.strength, 0.0, greatest_finite),
-        within("trails.fading", drawing.trails.fading, 0.0, greatest_finite))
+        within("trails.stations", drawing.trails.stations, 0.0, chart_trail_most_stations))
         .transform([&] {
             Plan plan{request, chart_flow_role_streaks};
             const Record settings{flow};

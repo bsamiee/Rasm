@@ -35,6 +35,7 @@ using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -144,9 +145,7 @@ auto planned(const Photographed_page& photographed, const scheduling_request& re
     const auto& focus = photograph.focus;
     return every(pictured(columns, rows, photograph.size),
         within("photograph.distance", photograph.distance, least_normal, greatest_finite),
-        within("photograph.focus.focal_length", focus.focal_length, least_normal, greatest_finite),
-        within("photograph.focus.f_number", focus.f_number, least_normal, greatest_finite),
-        within("photograph.focus.sensor_height", focus.sensor_height, least_normal, greatest_finite),
+        within_limits(photographed, focus.focal_length, focus.f_number, focus.sensor_height),
         within("photograph.reach", photograph.reach, photograph.rise > 0.0F ? least_normal : 0.0, greatest_finite))
         .transform([&] {
             constexpr float grazing = 0.1F;

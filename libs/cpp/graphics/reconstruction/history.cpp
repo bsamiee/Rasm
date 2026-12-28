@@ -34,8 +34,8 @@ using scheduling::Plan;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::storage;
-using scheduling::unlimited;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -74,9 +74,7 @@ auto reaching_rounds(const Frame_history& history, const scheduling_request& req
 
 auto carried(const Frame_history& history, std::uint32_t rounds) -> std::expected<void, scheduling_refusal> {
     const auto least = rounds == 0U ? 0.0 : double{std::numeric_limits<float>::min()};
-    return every(within("frames", double{history.frames}, 1.0, unlimited), within("settled", double{history.settled}, least, greatest_finite)).and_then([&] {
-        return within("antialiasing", double{history.antialiasing}, 0.0, unlimited);
-    });
+    return every(within_limits(history, history.frames, history.antialiasing), within("settled", double{history.settled}, least, greatest_finite));
 }
 
 auto rests(const Frame_motion& view) -> bool {

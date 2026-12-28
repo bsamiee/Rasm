@@ -37,6 +37,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -220,7 +221,7 @@ auto carried(const imaging_mosaic& work, const scheduling_request& request) -> s
         within("size", measured ? double{work.size} : pixel, pixel, longest),
         within("proportion", measured ? double{work.proportion} : 1.0, 1.0 / proportions, proportions),
         within("rows.finest", cuts ? double{work.rows.finest} : 1.0, 1.0, finest),
-        within("rounds", work.rounds, 0.0, rounds));
+        within_limits(work, work.rounds));
 }
 
 auto planned(const imaging_mosaic& work, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

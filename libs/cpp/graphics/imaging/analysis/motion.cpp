@@ -28,13 +28,12 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::any_size;
 using scheduling::as_role;
-using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::texture;
-using scheduling::within;
+using scheduling::within_limits;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -67,11 +66,7 @@ struct Moving {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto accepted(const Imaging_flow& flow) -> std::expected<void, scheduling_refusal> {
-    return every(within("steps", flow.steps, 1U, imaging_flow_most_steps), within("reach", flow.reach, 0.0F, 16.0F)).and_then([&] {
-        return within("halvings", flow.halvings, 0U, imaging_flow_most_halvings);
-    });
-}
+auto accepted(const Imaging_flow& flow) -> std::expected<void, scheduling_refusal> { return within_limits(flow, flow.steps, flow.reach, flow.halvings); }
 
 // --- [LEVELS]
 
@@ -160,7 +155,7 @@ auto moving(Plan& plan, const Imaging_frame_between& between, const std::array<R
 }
 
 auto planned(const Imaging_frame_between& between, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return accepted(between.flow).and_then([&] { return every(within("moment", between.moment, 0.0F, 1.0F), within("interval", between.interval, 0x1p-20F, 1.0e+6F)); }).transform([&] {
+    return accepted(between.flow).and_then([&] { return within_limits(between, between.moment, between.interval); }).transform([&] {
         Plan plan{request, imaging_flow_role_picture};
         const auto any = plan.picture(scheduling_format_any);
         const std::array pictures{plan.required(imaging_flow_role_first, any), plan.required(imaging_flow_role_second, any)};
@@ -183,7 +178,7 @@ auto planned(const Imaging_frame_between& between, const scheduling_request& req
 // --- [LAYERS]
 
 auto planned(const imaging_motion_stack& stack, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {
-    return within("count", stack.count, 1U, imaging_motion_layer_limit).transform([&] {
+    return within_limits(stack, stack.count).transform([&] {
         Plan plan{request, imaging_motion_role_joined};
         const auto motion = any_size(plan.picture(scheduling_format_any));
         plan.output({.function = "imaging_motion_layers", .weight = static_cast<float>(stack.count)},

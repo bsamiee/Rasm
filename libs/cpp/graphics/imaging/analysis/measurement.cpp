@@ -29,6 +29,7 @@ namespace {
 using data::outcomes::borrowed;
 using data::outcomes::each;
 using scheduling::as_role;
+using scheduling::entry_within_limits;
 using scheduling::every;
 using scheduling::Plan;
 using scheduling::plane;
@@ -189,7 +190,7 @@ auto carried(const imaging_measurement& measurement, const scheduling_request& r
                 return every(within("tiles.columns", tiles.columns, 1.0, longest),
                     within("tiles.rows", tiles.rows, 1.0, longest),
                     within("tiles.high", tiles.high, tiles.low, 1.0),
-                    within("tiles.low", tiles.low, 0.0, 1.0));
+                    entry_within_limits<&imaging_measurement::tiles>(tiles, 0U, tiles.low));
             }))
         .and_then([&] { return asked(measurement.tiles, [&](const imaging_tiles& tiles) { return within("tiles.pixels", tile_pixels(*measurement.rows, tiles), 1.0, imaging_tile_most_pixels); }); });
 }

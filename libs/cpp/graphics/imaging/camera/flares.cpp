@@ -23,14 +23,14 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::entry_within_limits;
 using scheduling::every;
-using scheduling::greatest_finite;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 constexpr auto widest_lamp = 16.0;
 
@@ -44,27 +44,21 @@ auto casts(const imaging_shafts& shafts) -> bool { return std::max({shafts.light
 
 auto accepted(const imaging_flare_scene& scene) -> std::expected<void, scheduling_refusal> {
     const auto element = [](const imaging_flare_element& stated, std::uint32_t row) static {
-        return every(within("elements.copies", stated.copies, 1.0, imaging_flare_copy_limit, row), within("elements.spacing", stated.spacing, least_normal, greatest_finite, row)).and_then([&] {
+        return entry_within_limits<&imaging_flare_scene::elements>(stated, row, stated.copies, stated.spacing).and_then([&] {
             return within("elements.color_count", stated.color_count, 0.0, imaging_flare_color_limit, row);
         });
     };
     const auto traced = [&] {
         const auto& focus = scene.flare.lens.focus;
-        return every(within("glass.count", scene.glass.count, 2.0, lens_face_limit),
-            within("flare.lens.focus.focal_length", focus.focal_length, least_normal, greatest_finite),
-            within("flare.lens.focus.f_number", focus.f_number, least_normal, greatest_finite),
-            within("flare.lens.focus.sensor_height", focus.sensor_height, least_normal, greatest_finite));
+        return every(within("glass.count", scene.glass.count, 2.0, lens_face_limit), within_limits(scene, focus.focal_length, focus.f_number, focus.sensor_height));
     };
-    const auto shaded = [&] {
-        return every(within("shafts.samples", scene.shafts.samples, 1.0, imaging_shafts_sample_limit),
-            within("shafts.falloff", scene.shafts.falloff, 0.0, greatest_finite),
-            within("shafts.lamp.radius", scene.shafts.lamp.radius, 0.0, widest_lamp));
-    };
+    const auto shaded = [&] { return every(within_limits(scene, scene.shafts.samples, scene.shafts.falloff), within("shafts.lamp.radius", scene.shafts.lamp.radius, 0.0, widest_lamp)); };
     const std::expected<void, scheduling_refusal> none{};
     return every(within("lamps.count", scene.lamps.count, scene.ghosts.count > 0U || casts(scene.shafts) ? 0.0 : 1.0, imaging_lamp_limit),
         within("elements.count", scene.elements.count, 0.0, imaging_flare_element_limit),
-        within("ghosts.count", scene.ghosts.count, 0.0, imaging_ghost_limit))
-        .and_then([&] { return each_row(rows_of(scene.lamps), [](const imaging_lamp& lamp, std::uint32_t row) static { return within("lamps.radius", lamp.radius, 0.0, greatest_finite, row); }); })
+        within_limits(scene, scene.ghosts.count))
+        .and_then(
+            [&] { return each_row(rows_of(scene.lamps), [](const imaging_lamp& lamp, std::uint32_t row) static { return entry_within_limits<&imaging_flare_scene::lamps>(lamp, row, lamp.radius); }); })
         .and_then([&] { return each_row(rows_of(scene.elements), element); })
         .and_then([&] { return scene.glass.count > 0U ? traced() : none; })
         .and_then([&] { return casts(scene.shafts) ? shaded() : none; });

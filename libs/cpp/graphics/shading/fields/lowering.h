@@ -85,7 +85,7 @@ typedef struct field_graph {
     size_t measurement_count;
     packed_float2 extent MEANING("Width and height of the picture an effect lies on, in the lengths of its site, 0 where they are not known");
     float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Time of the picture");
-    float shutter PARAMETER(parameter_unit_second, 0.0F, INFINITY, "Time the picture is exposed, over which a moving field is averaged");
+    float shutter PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time the picture is exposed, over which a moving field is averaged");
 } field_graph;
 
 typedef struct field_list {

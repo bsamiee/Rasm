@@ -44,6 +44,7 @@ using scheduling::Record;
 using scheduling::Resource;
 using scheduling::sized;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -160,7 +161,7 @@ auto carried(const Print_proof& proof, const scheduling_request& request, const 
         within("columns", proof.columns, 1.0, grid_longest_side),
         within("rows", proof.rows, 1.0, grid_longest_side),
         within("process.size", std::min(shop.job.process.size.x, shop.job.process.size.y), least_normal, greatest_finite),
-        within("slack", proof.slack, 0.0, 1.0),
+        within_limits(proof, proof.slack),
         within("motion.span", includes(request.held, print_role_motion) ? std::abs(double{proof.motion.span}) : 1.0, least_normal, greatest_finite))
         .and_then([&] { return printable(shop.job.plates, std::max(shop.job.process.size.x, shop.job.process.size.y)); })
         .and_then([&] { return includes(request.wanted, print_role_bits) ? exposable(proof.setter) : accepted; });

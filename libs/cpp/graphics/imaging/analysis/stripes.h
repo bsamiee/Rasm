@@ -48,7 +48,7 @@ typedef struct SUBJECT(pattern) imaging_course {
     float smoothing PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Size of the detail that neither rows nor outlines follow") USUAL(0.001F, 0.02F);
     float faint PARAMETER(parameter_unit_one,
         0.0F,
-        1.0F,
+        __FLT_MAX__,
         "Change for each pixel below which a place shows no direction of its own and takes the one around it. A drawn stroke this many times stronger reaches as many times farther")
         USUAL(0.003F, 0.03F);
     float contrast PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least step of lightness or color, 1 from black to white, taken for an outline where none is supplied. 0 finds none") USUAL(0.03F, 0.2F);
@@ -59,13 +59,14 @@ typedef struct SUBJECT(pattern) imaging_course {
 } imaging_course;
 
 typedef struct Stripes {
-    float spacing PARAMETER(parameter_unit_one, 1.0F, 4096.0F, "Distance between rows in pixels of the picture, and in texels of the solved one for the passes that write it");
-    float pitch PARAMETER(parameter_unit_one, 0.05F, 256.0F, "Distance between marks along a row, in spacings");
+    float spacing PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between rows in pixels of the picture, and in texels of the solved one for the passes that write it")
+        USUAL(1.0F, 4096.0F);
+    float pitch PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Distance between marks along a row, in spacings") USUAL(0.05F, 256.0F);
     float stagger PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Shift of each row along the last, in marks");
     float angle PARAMETER(parameter_unit_radian, -INFINITY, INFINITY, "Direction of the rows from the form, 0 along it and a quarter turn around it") USUAL(-3.1415927F, 3.1415927F);
     packed_float2 crowding MEANING("Share of the tone rows and marks take by moving closer, 0 for an even distance and 1 along a row for dots of one size that slide");
-    float middle PARAMETER(parameter_unit_one, 0.01F, 1.0F, "Darkness at which rows and marks lie at their stated distance");
-    float reach PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Most times that distance shrinks or grows");
+    float middle PARAMETER(parameter_unit_one, 0x1p-126F, 1.0F, "Darkness at which rows and marks lie at their stated distance") USUAL(0.01F, 1.0F);
+    float reach PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Most times that distance shrinks or grows") USUAL(1.0F, 16.0F);
     packed_float4 tone MEANING("Weights of the four lanes of the tone picture whose sum with the ground is its darkness");
     float ground MEANING("Darkness where all four are 0");
     imaging_course course;

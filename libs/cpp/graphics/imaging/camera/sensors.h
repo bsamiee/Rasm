@@ -49,7 +49,7 @@ typedef struct SUBJECT(tone) imaging_sensor {
     imaging_sensor_filter filter;
     imaging_sensor_quantity quantity;
     float pitch PARAMETER(parameter_unit_micrometer, 0x1p-126F, __FLT_MAX__, "Distance between sensels") USUAL(0.8F, 12.0F);
-    float efficiency PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Electrons the most sensitive sensel frees for each visible photon that reaches the sensor, filter included") USUAL(0.05F, 0.4F);
+    float efficiency PARAMETER(parameter_unit_one, 0x1p-126F, 1.0F, "Electrons the most sensitive sensel frees for each visible photon that reaches the sensor, filter included") USUAL(0.05F, 0.4F);
     float well PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "Electrons a sensel holds") USUAL(2000.0F, 1.0e+5F);
     float speed PARAMETER(parameter_unit_one, 0x1p-126F, __FLT_MAX__, "ISO speed at which a full well reaches full scale") USUAL(50.0F, 800.0F);
     float read PARAMETER(parameter_unit_one, 0.0F, 1.0e+7F, "Electrons by which a reading departs, from noise before the amplifier") USUAL(0.5F, 10.0F);

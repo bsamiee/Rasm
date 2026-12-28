@@ -16,14 +16,12 @@ namespace graphics::imaging {
 namespace {
 
 using scheduling::as_role;
-using scheduling::every;
-using scheduling::greatest_finite;
-using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Record;
 using scheduling::Resource;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -33,13 +31,7 @@ auto rows_of(const imaging_sensor_capture& capture, std::uint32_t height) -> dou
 }
 
 auto carried(const imaging_sensor_capture& capture) -> std::expected<void, scheduling_refusal> {
-    return every(within("height", capture.height, least_normal, greatest_finite),
-        within("sensor.pitch", capture.sensor.pitch, least_normal, greatest_finite),
-        within("sensor.well", capture.sensor.well, least_normal, greatest_finite),
-        within("sensor.efficiency", capture.sensor.efficiency, least_normal, 1.0),
-        within("sensor.speed", capture.sensor.speed, least_normal, greatest_finite),
-        within("exposure.sensitivity", capture.exposure.sensitivity, least_normal, greatest_finite),
-        within("rows", capture.rows, 0.0, grid_longest_side));
+    return within_limits(capture, capture.height, capture.sensor.pitch, capture.sensor.well, capture.sensor.speed, capture.exposure.sensitivity, capture.rows, capture.sensor.efficiency);
 }
 
 auto planned(const imaging_sensor_capture& stated, const scheduling_request& request) -> std::expected<Plan, scheduling_refusal> {

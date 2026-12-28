@@ -33,7 +33,7 @@ typedef struct SUBJECT(pattern) imaging_stipple {
         "Exponent on darkness by which dots gather. At 1 darkness is all distance, at 0 dots lie evenly and it is all size, and above 1 they crowd in the shadows. The ink stays as dark as the "
         "picture") USUAL(0.3F, 1.5F);
     float faint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Darkness under which the paper stays bare") USUAL(0.0F, 0.1F);
-    float stretch PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Length of a dot over its width, along the form") USUAL(1.0F, 4.0F);
+    float stretch PARAMETER(parameter_unit_one, 1.0F, __FLT_MAX__, "Length of a dot over its width, along the form") USUAL(1.0F, 4.0F);
     float uniformity PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Distance over which the direction of form is averaged") USUAL(0.001F, 0.02F);
     uint32_t seed SEED("Draw of the places dots start from");
     float interval SUPPLIED("Seconds since the frame before, for dots that stay on what moves");

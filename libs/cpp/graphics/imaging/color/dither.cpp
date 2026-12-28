@@ -18,10 +18,8 @@ namespace {
 using data::outcomes::borrowed;
 using scheduling::as_role;
 using scheduling::every;
-using scheduling::greatest_finite;
 using scheduling::Handle;
 using scheduling::includes;
-using scheduling::least_normal;
 using scheduling::memory;
 using scheduling::Plan;
 using scheduling::plane;
@@ -31,6 +29,7 @@ using scheduling::Resource;
 using scheduling::sized;
 using scheduling::supplies;
 using scheduling::within;
+using scheduling::within_limits;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -77,7 +76,7 @@ auto planned(const imaging_noise_mask& mask, const scheduling_request& request) 
         within("height", request.height, 1.0, noise_mask_limit_texels / request.width),
         within("frames", mask.frames, 1.0, request.height))
         .and_then([&] { return within("height", request.height, request.height / mask.frames * mask.frames, request.height / mask.frames * mask.frames); })
-        .and_then([&] { return every(within("spread", mask.spread, least_normal, greatest_finite), within("persistence", mask.persistence, least_normal, greatest_finite)); })
+        .and_then([&] { return within_limits(mask, mask.spread, mask.persistence); })
         .transform([&] {
             Plan plan{request, imaging_noise_mask_role_mask};
             const auto content = plan.picture(scheduling_format_rgba32_float);
