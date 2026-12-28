@@ -361,20 +361,19 @@ auto sources_in(Held& step, const std::string& place) -> std::vector<Placed_sour
 }
 
 template <typename Held>
-auto steps_in(Held& step, const std::string& place) -> std::vector<Placed_step<Held>> {
-    std::vector<Placed_step<Held>> made{{.place = place, .step = step}};
+auto append_steps(std::vector<Placed_step<Held>>& made, std::type_identity_t<Held>& step, const std::string& place) -> void {
+    made.push_back({.place = place, .step = step});
     const auto branch = [&](auto& input, std::string_view word) {
         std::ranges::for_each(input, [&](auto& held) {
             std::ranges::for_each(numbered(held.steps), [&](const auto& row) -> void {
                 const auto& [index, inner] = row;
-                made.append_range(steps_in(inner, indexed(joined(place, word), index)));
+                append_steps(made, inner, indexed(joined(place, word), index));
             });
         });
     };
-    std::ranges::for_each(sources_in(step, place), [&](const auto& held) { std::ranges::for_each(held.source.get().own, [&](auto& own) { made.append_range(steps_in(own, held.place)); }); });
+    std::ranges::for_each(sources_in(step, place), [&](const auto& held) { std::ranges::for_each(held.source.get().own, [&](auto& own) { append_steps(made, own, held.place); }); });
     branch(step.on, "on");
     branch(step.with, "with");
-    return made;
 }
 
 // --- [COMPARISON]

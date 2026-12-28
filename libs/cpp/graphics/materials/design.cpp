@@ -276,10 +276,10 @@ auto steps_in(Held& document) -> std::vector<Placed_step<std::conditional_t<std:
     const auto listed = [&](auto& rows, const std::string& place) {
         std::ranges::for_each(numbered(rows), [&](const auto& row) -> void {
             const auto& [index, step] = row;
-            made.append_range(steps_in(step, indexed(place, index)));
+            append_steps(made, step, indexed(place, index));
         });
     };
-    const auto named = [&](auto& rows, const std::string& place) { std::ranges::for_each(rows, [&](auto& row) { made.append_range(steps_in(row.second, joined(place, row.first))); }); };
+    const auto named = [&](auto& rows, const std::string& place) { std::ranges::for_each(rows, [&](auto& row) { append_steps(made, row.second, joined(place, row.first)); }); };
     std::ranges::for_each(document.given, [&](auto& row) { listed(row.second, joined("given", row.first)); });
     listed(document.formed, "formed");
     listed(document.weathered, "weathered");
