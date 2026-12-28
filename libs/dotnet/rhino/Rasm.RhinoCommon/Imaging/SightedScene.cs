@@ -102,7 +102,10 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
             { X: var x, Y: var y, Z: var z } => From(LengthUnit.Scale(in LengthUnit.Meters, Unit) * new Point3d(x, y, z)),
         };
 
-        IO<(Camera Camera, Picture Depth)> From(Point3d eye) => Outside(eye).Match(Some: view => Seen(shapes, view), None: () => Around(shapes, eye));
+        IO<(Camera Camera, Picture Depth)> From(Point3d eye) {
+            double far = 1.01d * toSeq(Extent.GetCorners()).Map(corner => eye.DistanceTo(corner)).Max(0d);
+            return Outside(eye, far).Match(Some: view => Seen(shapes, view), None: () => Around(shapes, eye, far));
+        }
     }
 
     private CameraView Along(Vector3d back) {
@@ -113,29 +116,31 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
         return Placed(frame with { Origin = frame.PointAt(0d, 0d, box.Max.Z + 2d * rim) }, new CameraLens.Parallel(window.ShorterHalf), window, Side);
     }
 
-    private Option<CameraView> Outside(Point3d eye) {
+    private Option<CameraView> Outside(Point3d eye, double far) {
         const double Widest = 2d;
         Plane frame = new(eye, eye - Extent.Center);
         Seq<Point3d> corners = Corners(frame);
         BoundingBox slopes = new(corners.Map(static corner => new Point3d(corner.X / -corner.Z, corner.Y / -corner.Z, corner.Z)).AsEnumerable());
         return frame.IsValid && slopes is { Max: { X: < Widest, Y: < Widest, Z: < 0d }, Min: { X: > -Widest, Y: > -Widest } }
-            ? Some(Opened(frame, double.Max(1e-4d * Farthest(eye), -0.99d * slopes.Max.Z), Farthest(eye), (slopes.Min.X - 0.01d, slopes.Max.X + 0.01d), (slopes.Min.Y - 0.01d, slopes.Max.Y + 0.01d), Side))
+            ? Some(Opened(frame, double.Max(1e-4d * far, -0.99d * slopes.Max.Z), far, (slopes.Min.X - 0.01d, slopes.Max.X + 0.01d), (slopes.Min.Y - 0.01d, slopes.Max.Y + 0.01d), Side))
             : None;
     }
 
-    private IO<(Camera Camera, Picture Depth)> Around(Seq<GeometryBase> shapes, Point3d eye) {
+    private IO<(Camera Camera, Picture Depth)> Around(Seq<GeometryBase> shapes, Point3d eye, double far) {
         const int Half = Side / 2;
         const double Open = 1d + 4d / Half;
         float meters = (float)LengthUnit.Scale(Unit, in LengthUnit.Meters);
         return from faces in Seq(Plane.WorldXY, Plane.WorldYZ, Plane.WorldZX).Bind(static side => Seq(side, new Plane(side.Origin, side.XAxis, -side.YAxis)))
-                   .MapM(side => Depths(shapes, Opened(side with { Origin = eye }, 1e-4d * Farthest(eye), Farthest(eye), (-Open, Open), (-Open, Open), Half)).Map(depths => (Side: side, Depths: depths)))
+                   .MapM(side => Depths(shapes, Opened(side with { Origin = eye }, 1e-4d * far, far, (-Open, Open), (-Open, Open), Half)).Map(depths => (Side: side, Depths: depths)))
                let rows = faces.ToArray()
+               let longitude = Enumerable.Range(0, Side).Select(static x => double.SinCos(double.Tau * ((x + 0.5d) / Side - 0.5d))).ToArray()
+               let latitude = Enumerable.Range(0, Half).Select(static y => double.SinCos(double.Pi * (0.5d - (y + 0.5d) / Half))).ToArray()
                from extent in IO.lift(PixelExtent.Validated(Side, Half))
                from picture in IO.lift(() => Metered(extent, meters, (x, y) => {
-                   (double longitude, double latitude) = (double.Tau * ((x + 0.5d) / Side - 0.5d), double.Pi * (0.5d - (y + 0.5d) / Half));
-                   Vector3d way = new(double.Sin(longitude) * double.Cos(latitude), double.Sin(latitude), -double.Cos(longitude) * double.Cos(latitude));
-                   (Plane side, ReadOnlyMemory2D<double> depths) = rows.MaxBy(face => -(way * face.Side.ZAxis));
-                   double ahead = -(way * side.ZAxis);
+                   Vector3d way = new(longitude[x].Sin * latitude[y].Cos, latitude[y].Sin, -longitude[x].Cos * latitude[y].Cos);
+                   double ahead = way.MaximumCoordinate;
+                   int face = double.Abs(way.Z) == ahead ? 0 : double.Abs(way.X) == ahead ? 2 : 4;
+                   (Plane side, ReadOnlyMemory2D<double> depths) = rows[way * rows[face].Side.ZAxis > 0d ? face + 1 : face];
                    return depths.Span[Texel(-(way * side.YAxis) / ahead), Texel(way * side.XAxis / ahead)] / ahead;
                }))
                select (new Camera(System.Numerics.Matrix4x4.CreateTranslation((float)eye.X * meters, (float)eye.Y * meters, (float)eye.Z * meters), new LensProjection.Equirectangular(extent), None), picture);
@@ -145,9 +150,10 @@ file sealed record SightedScene(Seq<(GeometryBase Shape, bool Glass)> Shapes, Bo
 
     // --- [CAMERAS]
 
-    private double Farthest(Point3d eye) => 1.01d * toSeq(Extent.GetCorners()).Map(corner => eye.DistanceTo(corner)).Max(0d);
-
-    private Seq<Point3d> Corners(Plane frame) => toSeq(Extent.GetCorners()).Map(corner => Transform.PlaneToPlane(frame, Plane.WorldXY) * corner).Strict();
+    private Seq<Point3d> Corners(Plane frame) {
+        Transform local = Transform.PlaneToPlane(frame, Plane.WorldXY);
+        return toSeq(Extent.GetCorners()).Map(corner => local * corner).Strict();
+    }
 
     private CameraView Opened(Plane frame, double near, double far, (double Least, double Most) across, (double Least, double Most) up, int side) {
         FrustumWindow window = new(near * across.Least, near * across.Most, near * up.Least, near * up.Most, near, far);
