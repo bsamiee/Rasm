@@ -60,7 +60,7 @@ static_assert(sizeof(Spans_parameters) == 144U && alignof(Spans_parameters) == 4
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-size_t imaging_sort_plan(const Spans_parameters* _Nonnull spans,
+[[gnu::nothrow]] size_t imaging_sort_plan(const Spans_parameters* _Nonnull spans,
     const motion_field* _Nullable motion,
     const metal_varying_parameters* _Nullable share,
     const scheduling_request* _Nonnull request,

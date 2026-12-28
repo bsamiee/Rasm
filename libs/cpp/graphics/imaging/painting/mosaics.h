@@ -147,7 +147,8 @@ static_assert(__builtin_offsetof(imaging_mosaic_laying, fitting) == 32U && __bui
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifndef __METAL_VERSION__
-size_t imaging_mosaic_plan(const imaging_mosaic_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+[[gnu::nothrow]] size_t imaging_mosaic_plan(
+    const imaging_mosaic_work* _Nonnull work, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #ifdef __cplusplus
 }
