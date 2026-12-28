@@ -107,10 +107,12 @@ class _Solve(msgspec.Struct, frozen=True, eq=False):
 
 
 class SmokeAndFire(msgspec.Struct, frozen=True, kw_only=True):
-    """Settings, commands and panel of solved smoke and fire. The panel stands in the Physics tab, and a product places it where else it wants it."""
+    """Settings, commands and panel of solved smoke and fire. The panel stands in the Physics tab and at each further place in `at`."""
+
+    at: tuple[EditorRegion, ...] = ()
 
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
-        """Returns what objects keep, the volumes made and their folders, the commands with their Add menu entry, and the panel in the Physics tab."""
+        """Returns what objects keep, the volumes made and their folders, the commands with their Add menu entry, and the panel at its places."""
 
         def closing(*, recover: bool) -> Outcome[None]:
             JOBS[addon].close()
@@ -141,7 +143,7 @@ class SmokeAndFire(msgspec.Struct, frozen=True, kw_only=True):
                 SOLVERS,
                 *folders,
                 Append(target=menu, items=(Button(smoke_add),)),
-                self.panel.placed(EditorRegion.of(PHYSICS_PT_add)),
+                self.panel.placed(EditorRegion.of(PHYSICS_PT_add), *self.at),
             )
         )
 

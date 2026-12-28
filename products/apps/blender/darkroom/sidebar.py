@@ -148,7 +148,6 @@ EDITORS: Final = (
     EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=COMPOSITOR),
 )
 sky, lights, rig, mesh_lights, light_groups = lighting = (SceneSun(), LightList(), LightRig(), MeshLights(), LightGroups())
-smoke: Final = SmokeAndFire()
 declarations: Final[tuple[Declaration, ...]] = (
     views.placed(*EDITORS, subpanels=(queue.queue,)),
     Panel(
@@ -245,8 +244,7 @@ declarations: Final[tuple[Declaration, ...]] = (
             light_groups.panel,
         ),
     ),
-    smoke,
-    smoke.panel.placed(EDITORS[0]),
+    SmokeAndFire(at=(EDITORS[0],)),
     effect_chain.stack_editor.panel().placed(EditorRegion.of(SCENE_PT_compositor_effects)),
     node_previews,
     msgspec.structs.replace(node_previews.panel(), icon="IMAGE_DATA").placed(EditorRegion(space=NODE_HT_header.bl_space_type, category=CATEGORY, condition=node_previews.condition)),
