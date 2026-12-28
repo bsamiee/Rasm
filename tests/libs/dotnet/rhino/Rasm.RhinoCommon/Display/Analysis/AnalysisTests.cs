@@ -19,11 +19,8 @@ public sealed class AnalysisTests {
     public void AScaleColorsBothSidesOfItsRangeAndLeavesMissingValuesTransparent() {
         Func<double, Color> color = new ColorScale.Continuous(Scale.Free.Within(-3d, 7d), s_ramp).Colors.ThrowIfFail();
 
-        Assert.Equal(Color.Red.ToArgb(), color(-4d).ToArgb());
-        Assert.Equal(Color.Red.ToArgb(), color(1.9d).ToArgb());
-        Assert.Equal(Color.Blue.ToArgb(), color(7d).ToArgb());
-        Assert.Equal(Color.White.ToArgb(), color(7.1d).ToArgb());
-        Assert.Equal(0, color(double.NaN).A);
+        Assert.Equal(Seq(Color.Red, Color.Red, Color.Blue, Color.White, Color.Transparent).Map(static shown => shown.ToArgb()),
+            Seq(-4d, 1.9d, 7d, 7.1d, double.NaN).Map(at => color(at).ToArgb()));
     }
 
     [Fact]

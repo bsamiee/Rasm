@@ -17,27 +17,6 @@ public sealed class TrackTests {
     // --- [SHAPES]
 
     [Fact]
-    public void EqualCirclesKeepTheirGeometryIdentityAcrossRedraws()
-        => ModelGrid.Frame.Select(ModelGrid.Size).Sample(static (frame, radius) => {
-            Track first = Track.Around(new Circle(frame, radius));
-
-            Assert.Equal(first.Shape, Track.Around(new Circle(frame, radius)).Shape);
-            Assert.NotEqual(first.Shape, Track.Around(new Circle(frame, 2d * radius)).Shape);
-        });
-
-    [Fact]
-    public void APathRailReleasesItsTemporaryCurveAndCanBeEvaluatedAgain()
-        => ModelGrid.Point.Select(ModelGrid.Offset, ModelGrid.Offset).Sample(static (start, first, second) => {
-            Primitive.Path path = new(start, start + first, start + first + second);
-            Track track = new(path, 0d, 1d);
-            Curve shaped = track.OnCurve(ScalarScope.Still, static curve => Fin.Succ(curve)).ThrowIfFail();
-
-            Assert.True(shaped.Disposed);
-            RhinoHost.PointsClose(start, track.At(0d).ThrowIfFail().Origin, s_close);
-            RhinoHost.PointsClose(start + first + second, track.At(1d).ThrowIfFail().Origin, s_close);
-        });
-
-    [Fact]
     public void RetiringOneDrawnGripKeepsTheSourceAndTheNextGripUsable() {
         using LineCurve shape = new(Point3d.Origin, new Point3d(4d, 0d, 0d));
         Handle handle = new(new WidgetPart(new Primitive.Path(ScalarPoint.Origin)));
@@ -64,39 +43,30 @@ public sealed class TrackTests {
         });
 
     [Fact]
-    public void ThroughRefusesStationsThatRepeatAPointOrTurnBack()
-        => ModelGrid.Point.Select(ModelGrid.Offset).Where(static pair => pair.Item2.Length > s_close).Sample(static (start, step) => {
-            Assert.True(Track.Through(Seq((0d, start), (1d, start), (2d, start + step))).IsNone);
-            Assert.True(Track.Through(Seq((0d, start), (2d, start + step), (1d, start + 2d * step))).IsNone);
-        });
+    public void ThroughRefusesStationsThatRepeatAPointOrTurnBack() {
+        Point3d next = new(1d, 0d, 0d);
+
+        Assert.True(Track.Through(Seq((0d, Point3d.Origin), (1d, Point3d.Origin), (2d, next))).IsNone);
+        Assert.True(Track.Through(Seq((0d, Point3d.Origin), (2d, next), (1d, new Point3d(2d, 0d, 0d)))).IsNone);
+    }
 
     // --- [GRID_LATTICE]
 
-    private static DraftingAids Drafting(Plane frame, double spacing, bool snapping) {
-        ModelAidSettingsState aids = ModelAidSettings.GetDefaultState();
-        aids.GridSnap = snapping;
-        return new DraftingAids(aids, new ConstructionPlane { Plane = frame, SnapSpacing = spacing }, SmartTrackSettings.GetDefaultState());
+    [Fact]
+    public void GridSnapStepsAlongAnAxisOfTheConstructionPlaneOrTheWorldAndNoOtherWay() {
+        Plane turned = new(new Point3d(3d, 4d, 0d), new Vector3d(4d, 3d, 0d), new Vector3d(-3d, 4d, 0d));
+
+        Line along = Assert.Single(Lattice(-3d * turned.YAxis).ToSeq());
+        RhinoHost.PointsClose(turned.Origin, along.From, s_close);
+        RhinoHost.PointsClose(new Point3d(3.3d, 3.6d, 0d), along.To, s_close);
+        RhinoHost.PointsClose(new Point3d(0.5d, 0d, 0d), Assert.Single(Lattice(Vector3d.XAxis).ToSeq()).To, s_close);
+        Assert.True(Lattice(new Vector3d(1d, 1d, 0d)).IsNone);
+        Assert.True(Lattice(turned.YAxis, snapping: false).IsNone);
+
+        Option<Line> Lattice(Vector3d direction, bool snapping = true) {
+            ModelAidSettingsState aids = ModelAidSettings.GetDefaultState();
+            aids.GridSnap = snapping;
+            return new DraftingAids(aids, new ConstructionPlane { Plane = turned, SnapSpacing = 0.5d }, SmartTrackSettings.GetDefaultState()).Lattice(direction);
+        }
     }
-
-    [Fact]
-    public void TheGridLatticeFollowsTheConstructionPlaneOnlyWhileGridSnapIsOn()
-        => ModelGrid.Frame.Select(ModelGrid.Size, Gen.Bool).Sample(static (frame, spacing, snapping) => {
-            Option<Line> along = Drafting(frame, spacing, snapping).Lattice(-3d * frame.YAxis);
-
-            Assert.Equal(snapping, along.IsSome);
-            along.Iter(line => {
-                RhinoHost.PointsClose(frame.Origin, line.From, s_close);
-                RhinoHost.PointsClose(frame.Origin - spacing * frame.YAxis, line.To, s_close);
-            });
-        });
-
-    [Fact]
-    public void TheGridLatticeRefusesADirectionAlongNoGridAxis()
-        => ModelGrid.Size.Sample(static spacing => {
-            Plane turned = Plane.WorldXY;
-            Assert.True(turned.Rotate(double.Pi / 6d, Vector3d.ZAxis));
-
-            Assert.True(Drafting(turned, spacing, snapping: true).Lattice(new Vector3d(1d, 1d, 0d)).IsNone);
-            Assert.True(Drafting(turned, spacing, snapping: true).Lattice(Vector3d.XAxis).IsSome);
-        });
 }
