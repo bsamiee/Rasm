@@ -343,7 +343,9 @@ MEANING("Spreads each plane by the width of the lamp and by the slopes of ripple
 
             const float tile = water.bands.tile;
             const float cap = metal::smoothstep(look.breaking.x, look.breaking.y, relief.squeeze());
-            const float fresh = look.foam_coverage * metal::max(cap, Water_window{water.window, tile}.foam(foam, origin));
+            const Water_window window{water.window, tile};
+            const float old = metal::is_null_texture(foam) ? 0.0F : window.ring(window.folded(origin)) < water.window.rings ? window.foam(foam, origin) : water.bands.whitecaps;
+            const float fresh = look.foam_coverage * metal::max(cap, old);
             const auto whitened = [&] {
                 constexpr float unlike = 0.8F;
                 const auto place = placed(origin, footprint);

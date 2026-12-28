@@ -21,6 +21,7 @@
 #define SIMULATION_PARTICLE_FORCES(APPLY) \
     APPLY(gravity) \
     APPLY(air) \
+    APPLY(water) \
     APPLY(turbulence) \
     APPLY(attraction) \
     APPLY(flock) \
@@ -137,6 +138,14 @@ typedef struct SUBJECT(motion) simulation_particle_air {
     float strength PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Drag over that of a ball, more for flakes and fibers") USUAL(1.0F, 4.0F);
     FORCE
 } simulation_particle_air;
+
+typedef struct SUBJECT(motion) simulation_particle_water {
+    float level PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "Surface height at the particle, along y");
+    packed_float3 velocity PARAMETER(parameter_unit_meter_per_second, -INFINITY, INFINITY, "Motion of the water there");
+    float density PARAMETER(parameter_unit_kilogram_per_cubic_meter, 1.0F, 20000.0F, "Mass of a cubic meter of the water");
+    float viscosity PARAMETER(parameter_unit_pascal_second, 0.0F, INFINITY, "Resistance to motion through the water");
+    FORCE
+} simulation_particle_water;
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_turbulence_form : uint32_t {
     simulation_turbulence_form_push MEANING("An acceleration in m/s2"),
@@ -285,6 +294,8 @@ PRESET(simulation_medium, water) = {.density = 998.0F, .viscosity = 1.0e-3F};
 
 PRESET(simulation_particle_gravity, earth) = {.acceleration = {0.0F, -9.80665F, 0.0F}};
 
+PRESET(simulation_particle_water, fresh) = {.density = 998.0F, .viscosity = 0.001F};
+
 PRESET(simulation_particle_air, still) = {.strength = 1.0F};
 
 PRESET(simulation_particle_air, coarse_sand) = {.wind = {1.6F, 0.2F, 0.0F}, .rate = 9.80665F / 3.0F};
@@ -379,6 +390,25 @@ inline auto simulation_particle_air::operator()(const Particle_flight held, cons
     const float3 solved = metal::is_null_texture(flow.velocity) ? float3(0.0F) : flow(flow.grid.place(float3(held.particle.position)));
     const float3 air = held.air + solved + float3(wind);
     return with<&Particle_flight::air, &Particle_flight::drag>(held, air, held.drag + (rate > 0.0F ? rate : strength * around.drag(held.particle, air)));
+}
+
+inline auto simulation_particle_water::operator()(const Particle_flight held, const thread Particle_surroundings& around) const -> Particle_flight {
+    const float radius = metal::max(held.particle.radius, FLT_EPSILON);
+    const float depth = level - held.particle.position.y;
+    const float wet = metal::smoothstep(-radius, radius, depth);
+    const float3 flow(velocity);
+    const auto below = [&] {
+        Particle_surroundings water = around;
+        water.medium = {.density = density, .viscosity = viscosity};
+        const float carried = metal::max(held.particle.density, 0.5F * density);
+        const float lift = shading_standard_gravity * density / carried;
+        const float drag = water.drag(with<&simulation_particle::density>(held.particle, carried), flow);
+        const float surface = metal::saturate(1.0F - metal::abs(depth) / radius);
+        const float follow = surface / metal::max(held.interval, FLT_EPSILON);
+        return with<&Particle_flight::air, &Particle_flight::drag, &Particle_flight::acceleration>(
+            held, metal::mix(held.air, flow, wet), metal::mix(held.drag, drag, wet) + follow, held.acceleration + float3(0.0F, wet * lift + follow * follow * depth, 0.0F));
+    };
+    return wet > 0.0F ? below() : held;
 }
 
 inline auto simulation_particle_turbulence::operator()(const Particle_flight held, const thread Particle_surroundings& around) const -> Particle_flight {

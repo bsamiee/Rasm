@@ -1,25 +1,44 @@
 {
     "simulation_ocean_swell": {
-        "far_storm": { "source": "A choice", "height": 2.5, "period": 14.0, "heading": 0.6, "spread": 0.12, "irregularity": 0.05 },
-        "round_the_mole": { "base": "far_storm", "source": "A choice. What is left of a swell behind a breakwater", "height": 0.18, "period": 9.0, "spread": 0.5, "irregularity": 0.1 }
+        "far_storm": { "source": "A choice", "height": 2.5, "period": 14, "heading": 0.6, "spread": 0.12, "irregularity": 0.05 },
+        "round_the_mole": { "base": "far_storm", "source": "A choice. What is left of a swell behind a breakwater", "height": 0.18, "period": 9, "spread": 0.5, "irregularity": 0.1 }
     },
     "simulation_ocean_sea": {
         "breeze": {
             "synonyms": ["open sea", "chop"],
-            "wind": { "velocity": [7.0, 0.0, 2.5], "roughness": 0.0002, "gustiness": 0.15, "gust_length": 25.0, "gust_life": 12.0, "seed": 1 },
-            "fetch": 200000.0,
-            "depth": 80.0,
+            "wind": { "velocity": [7, 0, 2.5], "roughness": 0.0002, "gustiness": 0.15, "gust_length": 25, "gust_life": 12, "seed": 1 },
+            "fetch": 200000,
+            "depth": 80,
             "peak_enhancement": 3.3,
-            "narrowness": 1.0,
-            "opposing": 1.0,
+            "narrowness": 1,
+            "opposing": 1,
             "tension": 0.073,
             "choppiness": 0.9,
             "shortest": 0.05,
             "seed": 1
         },
-        "swell": { "base": "breeze", "synonyms": ["ground swell"], "wind": { "velocity": [3.0, 0.0, 1.0] }, "swells": ["far_storm"] },
-        "harbor": { "base": "breeze", "synonyms": ["port", "marina"], "wind": { "velocity": [4.0, 0.0, 1.5] }, "fetch": 1500.0, "depth": 8.0, "shortest": 0.02, "swells": ["round_the_mole"] },
-        "storm": { "base": "breeze", "synonyms": ["gale"], "wind": { "velocity": [19.0, 0.0, 6.0], "gustiness": 0.3 }, "fetch": 800000.0, "depth": 200.0, "swells": ["far_storm"] }
+        "swell": { "base": "breeze", "synonyms": ["ground swell"], "wind": { "velocity": [3, 0, 1] }, "swells": ["far_storm"] },
+        "harbor": { "base": "breeze", "synonyms": ["port", "marina"], "wind": { "velocity": [4, 0, 1.5] }, "fetch": 1500, "depth": 8, "shortest": 0.02, "swells": ["round_the_mole"] },
+        "storm": { "base": "breeze", "synonyms": ["gale"], "wind": { "velocity": [19, 0, 6], "gustiness": 0.3 }, "fetch": 800000, "depth": 200, "swells": ["far_storm"] }
     },
-    "simulation_foam": { "whitecaps": { "window": { "size": 120.0, "rings": 4 }, "breaking": [0.35, 0.9], "drift": [0.15, 0.05], "half_life": 4.0 } }
+    "simulation_foam": {
+        "whitecaps": {
+            "window": { "size": 120, "rings": 4 },
+            "breaking": [0.35, 0.9],
+            "drift": [0.15, 0.05],
+            "half_life": 4,
+            "fall": [0.3, 0.6],
+            "curl": [0, 0],
+            "impact": [0, 0],
+            "curvature": [0, 0],
+            "speed": [0, 0],
+            "rate": 6,
+            "spreading": 0.004,
+            "streaking": 0.35,
+            "spray": 20,
+            "bubbles": 80,
+            "bubble": 0.002,
+            "capacity": 8192
+        }
+    }
 }

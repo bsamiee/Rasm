@@ -8,6 +8,7 @@
 #include <memory>
 #include <ranges>
 
+#include "foam.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/simulation/bodies.hxx"
@@ -70,6 +71,14 @@ struct Shallows {
 struct simulation_shallow {
     graphics::simulation::Handle<graphics::simulation::Grid_solver<graphics::simulation::Shallows, simulation_shallow_scene, simulation_shallow_plan>> held;
 };
+
+namespace graphics::simulation {
+
+auto surface_of(const simulation_shallow& water) -> Foam_input {
+    return Foam_input::from(water.held, [](const auto& solver, const auto& state) static { return Water{.domain = solver.domain(), .shallow = state.grid.at(simulation_shallow_role_state)}; });
+}
+
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

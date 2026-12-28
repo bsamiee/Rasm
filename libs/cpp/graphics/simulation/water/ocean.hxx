@@ -47,12 +47,15 @@ typedef struct simulation_foam_step {
     effect_water_window window;
     effect_water_window before;
     effect_water_bands bands;
-    packed_float2 breaking;
+    simulation_foam foam;
+    simulation_domain domain;
+    float interval;
+    uint32_t turn;
     packed_float2 drifted MEANING("Meters the foam has gone since the frame before");
     uint32_t aged MEANING("Steps by which it has aged");
 } simulation_foam_step;
 
-static_assert(sizeof(simulation_ocean_system) == 32U && sizeof(simulation_ocean_spectra) == 272U && sizeof(simulation_ocean_moment) == 36U && sizeof(simulation_foam_step) == 192U);
+static_assert(sizeof(simulation_ocean_system) == 32U && sizeof(simulation_ocean_spectra) == 272U && sizeof(simulation_ocean_moment) == 36U && sizeof(simulation_foam_step) == 348U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

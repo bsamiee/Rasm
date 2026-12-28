@@ -130,6 +130,7 @@ extension simulation_particle_grid_source: ShapedRecord {
 }
 extension simulation_particle_child_source: RowRecord { public static var kind: simulation_particle_origin { .child } }
 extension simulation_particle_gravity: RowRecord { public static var kind: simulation_particle_force { .gravity } }
+extension simulation_particle_water: RowRecord { public static var kind: simulation_particle_force { .water } }
 extension simulation_particle_air: RowRecord { public static var kind: simulation_particle_force { .air } }
 extension simulation_particle_turbulence: RowRecord { public static var kind: simulation_particle_force { .turbulence } }
 extension simulation_particle_attraction: RowRecord { public static var kind: simulation_particle_force { .attraction } }

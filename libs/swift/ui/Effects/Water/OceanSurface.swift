@@ -73,7 +73,7 @@ public import SimulationLayout
             let seen = try scene.pictures(beside: light, over: textures, in: frame, into: &graph)
             let foam = try foam.map { foam throws(RenderingError) in try spread(foam, over: bands, to: frame.context.time, session: textures.session, into: &graph) }
             let fields: [effect_water_role: (any MTLTexture)?] = [
-                .scene: light, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .waves: try raised(at: frame.context.time, into: &graph), .foam: foam?.age,
+                .scene: light, .depth: seen.depth, .whole: seen.whole, .whole_depth: seen.wholeDepth, .waves: try raised(at: frame.context.time, into: &graph).waves, .foam: foam?.age,
                 .sunlight: try graph.texture(laying: sunlight?.holding(.data), over: textures, in: frame), .surroundings: seen.surroundings
             ]
             let laid = try laid(of: textures, in: frame, into: &graph)
@@ -84,12 +84,13 @@ public import SimulationLayout
 
     // --- [WAVES]
 
-    private func raised(at time: Double, into graph: inout PassGraph) throws(RenderingError) -> any MTLTexture {
+    private func raised(at time: Double, into graph: inout PassGraph) throws(RenderingError) -> (waves: any MTLTexture, motion: any MTLTexture) {
         let frame = simulation_ocean_frame(sea: sea, side: UInt32(clamping: resolution), time: time)
-        let plan = Pass.Plan(unsafe simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves], library: .bundle(EffectLibrary.bundle))
-        switch try graph.encode(plan)[simulation_ocean_role.waves]?.texture {
-        case let waves?: return waves
-        case nil: throw .unmet(.requiredInput)
+        let plan = Pass.Plan(unsafe simulation_ocean_plan, frame, size: SIMD2(resolution, resolution), making: [simulation_ocean_role.waves, .motion], library: .bundle(EffectLibrary.bundle))
+        let given = try graph.encode(plan)
+        switch (given[simulation_ocean_role.waves]?.texture, given[simulation_ocean_role.motion]?.texture) {
+        case let (waves?, motion?): return (waves, motion)
+        default: throw .unmet(.requiredInput)
         }
     }
 
@@ -108,10 +109,10 @@ public import SimulationLayout
     ) throws(RenderingError) -> (age: any MTLTexture, window: effect_water_window) {
         let side = UInt32(clamping: foamResolution)
         func window(at time: Double) -> effect_water_window { withUnsafePointer(to: foam) { foam in withUnsafePointer(to: bands) { bands in unsafe simulation_foam_window(foam, bands, side, time) } } }
-        func plan(of step: SimulationStep, after before: effect_water_window, on stream: Pass.Plan.Stream, under waves: (any MTLTexture)? = nil) -> Pass.Plan {
-            let frame = simulation_foam_frame(foam: foam, before: before, bands: bands, side: side, interval: Float(step.seconds), time: step.time)
+        func plan(of step: SimulationStep, after before: effect_water_window, on stream: Pass.Plan.Stream, under water: (waves: any MTLTexture, motion: any MTLTexture)? = nil) -> Pass.Plan {
+            let frame = simulation_foam_frame(foam: foam, before: before, bands: bands, side: side, interval: Float(step.seconds), time: step.time, domain: .init())
             return Pass.Plan(
-                unsafe simulation_foam_plan, frame, size: SIMD2(foamResolution, foamResolution), reading: [simulation_foam_role.waves: waves.map { waves in .texture(waves) }], stream: stream,
+                unsafe simulation_foam_plan, frame, size: SIMD2(foamResolution, foamResolution), reading: [simulation_foam_role.waves: water.map { .texture($0.waves) }, .motion: water.map { .texture($0.motion) }], stream: stream,
                 step: step.index, library: .bundle(EffectLibrary.bundle))
         }
         var clock = clock

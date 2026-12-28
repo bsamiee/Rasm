@@ -144,6 +144,8 @@ public:
     Grid_solver(const simulation_domain& domain, float cell)
         : domain_{domain}, cell_{cell}, cells_{resolved(domain, cell)} {}
 
+    auto domain() const -> simulation_domain { return domain_; }
+
     auto scene(const Stated& given, double frame) const -> std::expected<Scene, scheduling::Failure> {
         const auto lists = std::make_shared<Held_lists>();
         const auto divided = scheduling::valid({{.holds = cell_ > 0.0F, .reason = "is above zero", .control = "cell"}});

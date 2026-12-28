@@ -1,1 +1,14 @@
-{ "simulation_medium": {}, "simulation_particle_air": {}, "simulation_particle_turbulence": {}, "simulation_particle_attraction": {}, "simulation_particle_flock": {}, "simulation_particle_limit": {}, "simulation_particle_burning": {}, "simulation_particle_heat": {}, "simulation_particle_move": {}, "simulation_particle_collision": {}, "simulation_particle_end": {} }
+{
+    "simulation_medium": {},
+    "simulation_particle_air": {},
+    "simulation_particle_water": {},
+    "simulation_particle_turbulence": {},
+    "simulation_particle_attraction": {},
+    "simulation_particle_flock": {},
+    "simulation_particle_limit": {},
+    "simulation_particle_burning": {},
+    "simulation_particle_heat": {},
+    "simulation_particle_move": {},
+    "simulation_particle_collision": {},
+    "simulation_particle_end": {}
+}

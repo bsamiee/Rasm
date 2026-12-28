@@ -61,12 +61,12 @@ extension DesignCatalog {
         "particle_system": ParticleSystem.self, "ribbons": Ribbons.self, "trail_agents": TrailAgents.self, "population": Population.self, "reaction": Reaction.self, "fluid": Fluid.self
     ]
 
-    private static let designs: Self = ["outline": PlacedOutline.self, "swirl": Swirl.self, "solved": FieldReading.self, "clip": ClipSource.self, "waves": Waves.self, "pointer_push": PointerPush.self]
+    private static let designs: Self = ["outline": PlacedOutline.self, "swirl": Swirl.self, "solved": FieldReading.self, "clip": ClipSource.self, "shallow_water": ShallowWater.self, "waves": Waves.self, "pointer_push": PointerPush.self]
 
     private static let rows: Self = [
         "simulation_particle_shape_source": simulation_particle_shape_source.self, "simulation_particle_grid_source": simulation_particle_grid_source.self,
         "simulation_particle_child_source": simulation_particle_child_source.self, "simulation_particle_gravity": simulation_particle_gravity.self,
-        "simulation_particle_air": simulation_particle_air.self, "simulation_particle_turbulence": simulation_particle_turbulence.self,
+        "simulation_particle_water": simulation_particle_water.self, "simulation_particle_air": simulation_particle_air.self, "simulation_particle_turbulence": simulation_particle_turbulence.self,
         "simulation_particle_attraction": simulation_particle_attraction.self, "simulation_particle_flock": simulation_particle_flock.self, "simulation_particle_limit": simulation_particle_limit.self,
         "simulation_particle_burning": simulation_particle_burning.self, "simulation_particle_heat": simulation_particle_heat.self, "simulation_particle_move": simulation_particle_move.self,
         "simulation_particle_collision": simulation_particle_collision.self, "simulation_particle_end": simulation_particle_end.self, "simulation_particle_look": simulation_particle_look.self,

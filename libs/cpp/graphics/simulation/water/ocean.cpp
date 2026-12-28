@@ -1,6 +1,7 @@
 #include "ocean.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstddef>
@@ -15,6 +16,7 @@
 
 #include "data/parameters/vectors.h"
 #include "graphics/effects/water/surface.h"
+#include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/simulation/domain.hxx"
@@ -177,6 +179,7 @@ auto sloped(effect_water_bands bands, std::span<const simulation_ocean_system> s
     const Slopes measured{.along = 0.00316F * speed, .across = 0.003F * std::min(speed, 1.0F) + 0.00192F * speed};
     const Slopes left{.along = std::max(measured.along - raised.along, 0.0F), .across = std::max(measured.across - raised.across, 0.0F)};
     const auto windward = std::ranges::find_if(systems, [](const simulation_ocean_system& system) static { return system.gathering > 0.0F; });
+    bands.whitecaps = std::min(1.0F, 3.84e-6F * std::pow(speed, 3.41F));
     bands.finer = windward != systems.end() ? left.turned(windward->heading) : packed_float3{};
     return bands;
 }
@@ -250,7 +253,10 @@ auto advanced(const simulation_foam_frame& frame) -> simulation_foam_step {
         .window = simulation_foam_window(&foam, &frame.bands, frame.side, frame.time),
         .before = frame.before,
         .bands = frame.bands,
-        .breaking = foam.breaking,
+        .foam = foam,
+        .domain = frame.domain,
+        .interval = frame.interval,
+        .turn = std::bit_cast<std::uint32_t>(static_cast<float>(frame.time)),
         .drifted = {frame.interval * foam.drift.x, frame.interval * foam.drift.y},
         .aged = static_cast<std::uint32_t>(foam.half_life > 0.0F ? std::min(steps(frame.time) - steps(frame.time - double{frame.interval}), gone) : gone)
     };
@@ -261,7 +267,7 @@ auto planned(const simulation_foam_frame& frame, const scheduling_request& reque
     return every(within_limits(frame, frame.side, foam.half_life, frame.time, frame.interval),
         within("foam.window.rings", foam.window.rings, 1.0, effect_water_most_rings),
         within("foam.window.size", double{foam.window.size}, least_normal, greatest_finite),
-        within("foam.breaking.y", double{foam.breaking.y}, double{std::nextafter(foam.breaking.x, std::numeric_limits<float>::max())}, greatest_finite))
+        within_limits(frame, foam))
         .and_then([&] { return checked_bands(frame.bands); })
         .transform([&] {
             constexpr auto remembered = (double{effect_water_foam_gone} + 1.0) / double{effect_water_foam_half_life};
@@ -270,12 +276,43 @@ auto planned(const simulation_foam_frame& frame, const scheduling_request& reque
             const scheduling_resource rings{
                 .kind = scheduling_resource_kind_planes, .format = scheduling_format_r16_uint, .role = simulation_foam_role_age, .extent = {frame.side, frame.side, step.window.rings}
             };
-            const auto age = plan.kept(0U, scheduling::forgetting(rings, remembered * double{foam.half_life} / double{frame.interval}));
-            const auto waves = plan.supplied(simulation_foam_role_waves, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U, effect_water_band_planes * frame.bands.count}});
-            plan.update({.function = "simulation_foam_advance", .grid = {frame.side, frame.side, step.window.rings}, .cut = scheduling_axis_flags_all},
-                age.next,
-                {.resources = {age.previous, waves}, .records = {Record{step}}},
-                scheduling_access_written);
+            const auto history = frame.interval > 0.0F ? remembered * double{foam.half_life} / double{frame.interval} : 0.0;
+            const auto kept = [&](simulation_foam_role role, const scheduling_resource& content) { return plan.kept(role, scheduling::forgetting(as_role(role, content), history)); };
+            const auto age = kept(simulation_foam_role_age, rings);
+            const auto bands = [&](simulation_foam_role role, std::uint32_t planes) {
+                return plan.supplied(role, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U, planes * frame.bands.count}});
+            };
+            const std::array cells{frame.side, frame.side, 1U};
+            const auto volume = grid_of(scheduling_format_rgba32_float, cells);
+            const auto current = kept(simulation_foam_role_current, volume);
+            const auto release = kept(simulation_foam_role_release, volume);
+            const Record record{step};
+            const auto contacts = [&] {
+                const auto count = foam.capacity;
+                const auto parcels = kept(simulation_foam_role_particles, scheduling::buffer(std::uint64_t{count} * sizeof(simulation_particle)));
+                const auto pairs = plan.scratch(scheduling::pairs(count));
+                const auto before = parcels.previous != Resource::none ? parcels.previous : plan.scratch(scheduling::buffer(std::uint64_t{count} * sizeof(simulation_particle), true));
+                plan.update({.function = "simulation_foam_flight", .grid = {count, 1U, 1U}, .cut = scheduling_axis_flags_x},
+                    std::array{parcels.next, pairs},
+                    {.resources = {before, current.previous, release.previous}, .records = {record}},
+                    scheduling_access_written);
+                const auto ordered = scheduling::indexed(plan, pairs, {.capacity = count, .buckets = frame.side * frame.side});
+                const auto contact = kept(simulation_foam_role_contacts, volume);
+                run(plan, "simulation_foam_contacts", cells, {contact.next}, {.resources = {ordered.sorted, ordered.starts, parcels.next}, .records = {record}});
+                return contact.next;
+            };
+            const auto landed = foam.capacity > 0U ? contacts() : Resource::none;
+            const auto shallow = plan.supplied(simulation_foam_role_shallow, grid_of(scheduling_format_any, {1U, 1U, 1U}));
+            const auto liquid = plan.supplied(simulation_foam_role_liquid, grid_of(scheduling_format_any, {1U, 1U, 1U}));
+            const auto relief = plan.scratch({.kind = scheduling_resource_kind_planes, .format = scheduling_format_rgba32_float, .extent = {frame.side, frame.side, step.window.rings}});
+            const auto marks = plan.scratch({.kind = scheduling_resource_kind_planes, .format = scheduling_format_rg32_float, .extent = {frame.side, frame.side, step.window.rings}});
+            const std::array all{frame.side, frame.side, step.window.rings};
+            run(plan,
+                "simulation_foam_surface",
+                all,
+                {relief, marks},
+                {.resources = {bands(simulation_foam_role_waves, effect_water_band_planes), bands(simulation_foam_role_motion, 1U), shallow, liquid}, .records = {record}});
+            run(plan, "simulation_foam_advance", all, {age.next, current.next, release.next}, {.resources = {age.previous, relief, marks, landed, current.previous}, .records = {record}});
             return plan;
         });
 }

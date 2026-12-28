@@ -123,24 +123,3 @@ struct Sea_waves {
     Transform{{sea_side, {local.x, lanes.x}}, scratch}(
         local.y, [&](const uint row) { return maps.read(uint2(index.y, row), index.z); }, [&](const uint row, const float4 value) { maps.write(value / sea_gain(), uint2(index.y, row), index.z); });
 }
-
-[[kernel]] void simulation_foam_advance(metal::texture2d_array<uint, metal::access::write> output [[texture(0)]],
-    const metal::texture2d_array<uint, metal::access::read> before [[texture(1)]],
-    const metal::texture2d_array<float> waves [[texture(2)]],
-    constant simulation_foam_step& step [[buffer(0)]]) {
-    constexpr uint gone = effect_water_foam_gone;
-    const uint3 index = grid_index();
-    const uint side = output.get_width();
-    const effect_water_bands bands = step.bands;
-    const Water_window window{step.window, bands.tile};
-    const float2 place = window.place(index.xy, index.z, side);
-    const float squeeze = Water_surface{waves, bands}.relief(place, window.size(index.z) / float(side)).squeeze();
-    const auto kept = [&] {
-        const Water_window earlier{step.before, bands.tile};
-        const float2 left = earlier.folded(place - float2(step.drifted));
-        const uint ring = metal::max(index.z, earlier.ring(left));
-        return ring < earlier.held.rings ? earlier.age(before, int2(metal::rint(earlier.cell(left, ring, before.get_width()))), ring) + step.aged : gone;
-    };
-    const uint old = metal::is_null_texture(before) ? gone : kept();
-    output.write(uint4(metal::min3(effect_water_foam_age(metal::smoothstep(step.breaking.x, step.breaking.y, squeeze)), old, gone)), index.xy, index.z);
-}

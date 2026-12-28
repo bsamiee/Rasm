@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "foam.hxx"
 #include "graphics/scheduling/errors.hxx"
 #include "graphics/scheduling/queue.h"
 #include "graphics/scheduling/queue.hxx"
@@ -51,7 +52,7 @@ struct Ocean {
 struct Foam {
     struct Scene {
         simulation_foam foam;
-        std::shared_ptr<const Track<Ocean>> ocean;
+        Foam_input water;
         Needs needs;
     };
 
@@ -86,17 +87,29 @@ namespace graphics::simulation {
 
 auto Foam::scene(const simulation_foam_scene& stated, double frame) const -> std::expected<Scene, scheduling::Failure> {
     const simulation_foam_frame first{.foam = stated.foam, .before = {}, .bands = {}, .side = side, .interval = static_cast<float>(frame), .time = 0.0};
-    return accepted(operation_of<simulation_foam_plan>(first)).transform([&](std::optional<std::int64_t> memory) {
-        const std::shared_ptr<const Track<Ocean>> ocean = stated.ocean->held.track;
-        return Scene{.foam = stated.foam, .ocean = ocean, .needs = {.followed = {ocean}, .memory = memory}};
-    });
+    return scheduling::valid({{.holds = (stated.ocean != nullptr) + (stated.liquid != nullptr) + (stated.shallow != nullptr) == 1, .reason = "names one sea, sheet or liquid", .control = "water"}})
+        .and_then([&] { return accepted(operation_of<simulation_foam_plan>(first)); })
+        .transform([&](std::optional<std::int64_t> memory) {
+            const auto sea = [&] {
+                return Foam_input::from(stated.ocean->held, [](const Ocean&, const Ocean::State& state) static {
+                    return Water{.bands = state.bands, .waves = state.made.at(simulation_ocean_role_waves), .motion = state.made.at(simulation_ocean_role_motion)};
+                });
+            };
+            const auto water = stated.shallow != nullptr ? surface_of(*stated.shallow) : stated.liquid != nullptr ? surface_of(*stated.liquid) : sea();
+            return Scene{.foam = stated.foam, .water = water, .needs = {.followed = {water.track}, .memory = memory}};
+        });
 }
 
 auto Foam::stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure> {
-    const auto sea = step.state(*scene.ocean).transform([](const Ocean::State& held) static { return held; }).value_or(Ocean::State{});
-    const simulation_foam_frame frame{.foam = scene.foam, .before = before.window, .bands = sea.bands, .side = side, .interval = static_cast<float>(step.moment.interval), .time = step.moment.end()};
-    std::vector<scheduling::Bound> resources(simulation_foam_role_waves + 1U);
-    resources[simulation_foam_role_waves].resource = sea.made.at(simulation_ocean_role_waves);
+    const auto sea = scene.water.read(step);
+    const simulation_foam_frame frame{
+        .foam = scene.foam, .before = before.window, .bands = sea.bands, .side = side, .interval = static_cast<float>(step.moment.interval), .time = step.moment.end(), .domain = sea.domain
+    };
+    std::vector<scheduling::Bound> resources(simulation_foam_role_liquid + 1U);
+    resources[simulation_foam_role_waves].resource = sea.waves;
+    resources[simulation_foam_role_motion].resource = sea.motion;
+    resources[simulation_foam_role_shallow].resource = sea.shallow;
+    resources[simulation_foam_role_liquid].resource = sea.liquid;
     return step.run(operation_of<simulation_foam_plan>(frame, resources), before.made.frames).transform([&](Results made) {
         return State{.made = std::move(made), .window = simulation_foam_window(&frame.foam, &frame.bands, side, frame.time)};
     });
@@ -138,7 +151,18 @@ auto simulation_foams_edit(simulation_foams* foams, const simulation_foam_scene*
 }
 
 auto simulation_foams_planes_read(const simulation_foams* foams, const simulation_frame* frame, simulation_foam_planes* planes, void** error) noexcept -> scheduling_status {
-    return reported(error, [&] { return foams->held.state(*frame).transform([&](const Foam::State& state) { *planes = {.age = state.made.at(simulation_foam_role_age), .window = state.window}; }); });
+    return reported(error, [&] {
+        return foams->held.state(*frame).transform([&](const Foam::State& state) {
+            *planes = {
+                .age = state.made.at(simulation_foam_role_age),
+                .window = state.window,
+                .current = state.made.at(simulation_foam_role_current),
+                .release = state.made.at(simulation_foam_role_release),
+                .contacts = state.made.at(simulation_foam_role_contacts),
+                .particles = state.made.at<id<MTLBuffer>>(simulation_foam_role_particles)
+            };
+        });
+    });
 }
 
 auto simulation_foams_destroy(simulation_foams* _Nullable foams) noexcept -> void { std::default_delete<simulation_foams>{}(foams); }

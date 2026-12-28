@@ -41,6 +41,7 @@ typedef struct effect_water_bands {
     packed_float3 finer MEANING("The same for the waves too short for every band");
     uint32_t count MEANING("Bands in use, 0 where nothing has chosen them");
     float tile MEANING("Side of the square all of them repeat over, in meters, 0 for water that does not");
+    float whitecaps MEANING("Mean share covered by whitecaps beyond the last foam ring");
 } effect_water_bands;
 
 typedef struct SUBJECT(form) effect_water_window {
@@ -129,7 +130,7 @@ typedef struct SUBJECT(light) effect_water_scene {
     shading_color_encoding encoding MEANING("Encoding of the finished picture. The scene is linear");
 } effect_water_scene;
 
-static_assert(sizeof(effect_water_bands) == 140U && alignof(effect_water_bands) == 4U && sizeof(effect_water_window) == 16U && sizeof(effect_water_ripples) == 20U);
+static_assert(sizeof(effect_water_bands) == 144U && alignof(effect_water_bands) == 4U && sizeof(effect_water_window) == 16U && sizeof(effect_water_ripples) == 20U);
 static_assert(sizeof(effect_water_gathering) == 28U && alignof(effect_water_gathering) == 4U && sizeof(effect_water_beam) == 8U);
 static_assert(__builtin_offsetof(effect_water_bands, slopes) == 48U && __builtin_offsetof(effect_water_bands, finer) == 120U);
 static_assert(sizeof(effect_water_look) == 88U && alignof(effect_water_look) == 4U && __builtin_offsetof(effect_water_look, bed) == 36U);

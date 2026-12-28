@@ -116,11 +116,45 @@ public sealed record OceanFoam {
     [Description("Time in which half of it is gone. Zero keeps it on breaking crests alone")]
     public NodaTime.Duration HalfLife { get; init; } = NodaTime.Duration.FromSeconds(4);
 
-    internal simulation_foam Record
-        => new() { window = new effect_water_window { center = Center, size = (float)Size.Meters, rings = Rings }, breaking = Breaking, drift = Drift, half_life = (float)HalfLife.TotalSeconds };
+    [Description("Downward acceleration in units of gravity, from none to full")]
+    public Vector2 Fall { get; init; } = new(0.3f, 0.6f);
 
-    internal unsafe BoundScene Bound
-        => new((ocean, pins) => (nint)pins.Of<simulation_foam_scene>(new[] { new simulation_foam_scene { ocean = (simulation_ocean*)ocean, foam = Record } }));
+    [Description("Spin drawing in air, from none to full")]
+    public Vector2 Curl { get; init; }
+
+    [Description("Closing speed at a collision, from none to full")]
+    public Vector2 Impact { get; init; }
+
+    [Description("Sharpness of a crest, from none to full")]
+    public Vector2 Curvature { get; init; }
+
+    [Description("Speeds between which the other sources count, from none to full")]
+    public Vector2 Speed { get; init; }
+
+    [Description("Share of cover formed each second at full strength. Zero takes the full crest at once")]
+    public float Rate { get; init; } = 6f;
+
+    [Description("Diffusivity of a patch")]
+    public float Spreading { get; init; } = 0.004f;
+
+    [Description("Share of the spread that follows the drift")]
+    public float Streaking { get; init; } = 0.35f;
+
+    [Description("Drops per square meter of new cover")]
+    public float Spray { get; init; } = 20f;
+
+    [Description("Bubbles per square meter of new cover")]
+    public float Bubbles { get; init; } = 80f;
+
+    [Description("Median diameter of a bubble or drop")]
+    public float Bubble { get; init; } = 0.002f;
+
+    [Description("Most drops and bubbles over the innermost window")]
+    public uint Capacity { get; init; } = 8192u;
+
+    internal simulation_foam Record
+        => new() { window = new effect_water_window { center = Center, size = (float)Size.Meters, rings = Rings }, breaking = Breaking, drift = Drift, half_life = (float)HalfLife.TotalSeconds, fall = Fall, curl = Curl, impact = Impact, curvature = Curvature, speed = Speed, rate = Rate, spreading = Spreading, streaking = Streaking, spray = Spray, bubbles = Bubbles, bubble = Bubble, capacity = Capacity };
+
 }
 
 // --- [GROWTH]

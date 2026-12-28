@@ -91,7 +91,16 @@ public sealed unsafe class SimulationWorld : IDisposable {
 
     [Description("White water where the crests of a sea of this world break, kept on rings of this many cells a side")]
     public IO<Solver<OceanFoam>> Foam(Solver<OceanSea> sea, OceanFoam foam, uint side = 512u)
-        => Made(foam, (_, held) => IO.pure(held.Bound with { Followed = sea.Read }), (world, stated, made, error) => NativeMethods.simulation_foams_create(world, (simulation_foam_scene*)stated, side, (simulation_foams**)made, error),
+        => Foaming(sea, foam, side, static water => new() { ocean = (simulation_ocean*)water });
+
+    public IO<Solver<OceanFoam>> Foam(Solver<ShallowWater> water, OceanFoam foam, uint side = 512u)
+        => Foaming(water, foam, side, static source => new() { shallow = (simulation_shallow*)source });
+
+    public IO<Solver<OceanFoam>> Foam(Solver<LiquidScene> liquid, OceanFoam foam, uint side = 512u)
+        => Foaming(liquid, foam, side, static source => new() { liquid = (simulation_liquid*)source });
+
+    private IO<Solver<OceanFoam>> Foaming<T>(Solver<T> water, OceanFoam foam, uint side, Func<nint, simulation_foam_scene> surface)
+        => Made(foam, (_, held) => IO.pure(new BoundScene((source, pins) => (nint)pins.Of<simulation_foam_scene>(new[] { surface(source) with { foam = held.Record } })) { Followed = water.Read }), (world, stated, made, error) => NativeMethods.simulation_foams_create(world, (simulation_foam_scene*)stated, side, (simulation_foams**)made, error),
             static (foams, stated, error) => NativeMethods.simulation_foams_edit((simulation_foams*)foams, (simulation_foam_scene*)stated, error),
             static foams => NativeMethods.simulation_foams_destroy((simulation_foams*)foams), capacity: side);
 
@@ -299,6 +308,17 @@ public sealed unsafe class SimulationFrame : IDisposable {
                static (foams, frame, found, error) => NativeMethods.simulation_foams_planes_read((simulation_foams*)foams, frame, found, error),
                static held => Lent(held.age, typeof(OceanFoam)).Map(ages => (Ages: ages, Region: held.window)))).As()
            select waves with { Foam = white, Ripples = ripples };
+
+    [Description("Surface velocity and height, rates of spray and bubbles, and the pressure, ring height and cover from returning drops")]
+    public IO<(KernelVolume Surface, KernelVolume Emission, Option<KernelVolume> Contacts, Option<KernelRows> Particles)> WhiteWater(Solver<OceanFoam> foam)
+        => Of<OceanFoam, simulation_foam_planes, (KernelVolume Surface, KernelVolume Emission, Option<KernelVolume> Contacts, Option<KernelRows> Particles)>(foam, typeof(simulation_foam_planes),
+            static (solver, frame, found, error) => NativeMethods.simulation_foams_planes_read((simulation_foams*)solver, frame, found, error),
+            static held => from flow in Lent(held.current, typeof(OceanFoam))
+                           from emission in Lent(held.release, typeof(OceanFoam))
+                           from contacts in held.contacts == null ? Fin.Succ(Option<KernelVolume>.None) : Lent(held.contacts, typeof(OceanFoam)).Map(static given => Some(given))
+                           from particles in held.particles == null ? Fin.Succ(Option<KernelRows>.None) : Held<IMTLBuffer>((nint)held.particles, typeof(OceanFoam)).Map(static buffer =>
+                               Some<KernelRows>(new KernelRows.Held(BufferLease.Lent(buffer), (int)(buffer.Length / (nuint)sizeof(simulation_particle)), sizeof(simulation_particle))))
+                           select (flow, emission, contacts, particles));
 
     // --- [PARTICLES]
 

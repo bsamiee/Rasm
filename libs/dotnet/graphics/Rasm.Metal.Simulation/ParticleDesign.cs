@@ -22,10 +22,11 @@ namespace Rasm.Metal.Simulation;
 
 [Description("What moves or changes a particle. Pushes add up until a move applies them")]
 public readonly union ParticleForce(
-    ParticleGravity, ParticleAir, ParticleTurbulence, ParticleAttraction, ParticleFlock, ParticleLimit, ParticleBurning, ParticleHeat, ParticleMove, ParticleCollision, ParticleEnd) {
+    ParticleGravity, ParticleAir, ParticleWater, ParticleTurbulence, ParticleAttraction, ParticleFlock, ParticleLimit, ParticleBurning, ParticleHeat, ParticleMove, ParticleCollision, ParticleEnd) {
     internal FollowingRecord Stated
         => this switch {
             ParticleGravity held => FollowingRecord.Of((uint)simulation_particle_force.gravity, held.Stated()),
+            ParticleWater held => FollowingRecord.Of((uint)simulation_particle_force.water, held.Stated()),
             ParticleAir held => FollowingRecord.Of((uint)simulation_particle_force.air, held.Stated()),
             ParticleTurbulence held => FollowingRecord.Of((uint)simulation_particle_force.turbulence, held.Stated()),
             ParticleAttraction held => FollowingRecord.Of((uint)simulation_particle_force.attraction, held.Stated()),

@@ -5,11 +5,14 @@
 #include "graphics/effects/water/surface.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/weather.h"
+#include "graphics/simulation/domain.h"
 #ifndef __METAL_VERSION__
 #include <stddef.h>
 
 #include "graphics/scheduling/plan.h"
 #include "graphics/simulation/world.h"
+#include "liquid.h"
+#include "shallow_water.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -24,7 +27,14 @@ typedef enum __attribute__((enum_extensibility(closed))) simulation_ocean_role :
 
 typedef enum __attribute__((enum_extensibility(closed))) simulation_foam_role : uint32_t {
     simulation_foam_role_age MEANING("A plane for each ring of the window. Age of the foam where each place of the water rests, which effect_water_foam_share turns into the share it covers"),
-    simulation_foam_role_waves MEANING("Planes of simulation_ocean_role_waves at the end of the frame")
+    simulation_foam_role_waves MEANING("Planes of simulation_ocean_role_waves at the end of the frame"),
+    simulation_foam_role_motion,
+    simulation_foam_role_shallow,
+    simulation_foam_role_liquid,
+    simulation_foam_role_current,
+    simulation_foam_role_release,
+    simulation_foam_role_particles,
+    simulation_foam_role_contacts
 } simulation_foam_role;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -80,6 +90,18 @@ typedef struct SUBJECT(light) simulation_foam {
     packed_float2 breaking PARAMETER(parameter_unit_one, 0.0F, 10.0F, "Squeeze of the surface at which foam starts and is full. 1 is a fold") USUAL(0.2F, 1.0F);
     packed_float2 drift PARAMETER(parameter_unit_meter_per_second, -100.0F, 100.0F, "Way it travels over the water, across x and z") USUAL(-1.0F, 1.0F);
     float half_life PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time in which half of it is gone. 0 keeps it on breaking crests alone") USUAL(1.0F, 20.0F);
+    packed_float2 fall PARAMETER(parameter_unit_one, 0, __FLT_MAX__, "Downward acceleration in units of gravity, from none to full. Equal ends omit it");
+    packed_float2 curl PARAMETER(parameter_unit_per_second, 0, __FLT_MAX__, "Spin drawing in air, from none to full. Equal ends omit it");
+    packed_float2 impact PARAMETER(parameter_unit_meter_per_second, 0, __FLT_MAX__, "Closing speed at a collision, from none to full. Equal ends omit it");
+    packed_float2 curvature PARAMETER(parameter_unit_per_meter, 0, __FLT_MAX__, "Sharpness of a crest, from none to full. Equal ends omit it");
+    packed_float2 speed PARAMETER(parameter_unit_meter_per_second, 0, __FLT_MAX__, "Speeds between which the other sources count, from none to full. Equal ends omit it");
+    float rate PARAMETER(parameter_unit_per_second, 0, __FLT_MAX__, "Share of cover formed each second at full strength. Zero takes the full crest at once");
+    float spreading PARAMETER(parameter_unit_square_meter_per_second, 0, __FLT_MAX__, "Diffusivity of a patch");
+    float streaking PARAMETER(parameter_unit_one, 0, 1.0F, "Share of the spread that follows the drift");
+    float spray PARAMETER(parameter_unit_per_square_meter, 0, __FLT_MAX__, "Drops per square meter of new cover");
+    float bubbles PARAMETER(parameter_unit_per_square_meter, 0, __FLT_MAX__, "Bubbles per square meter of new cover");
+    float bubble PARAMETER(parameter_unit_meter, 0, __FLT_MAX__, "Median diameter of a bubble or drop");
+    uint32_t capacity PARAMETER(parameter_unit_one, 0, INT32_MAX, "Most drops and bubbles over the innermost window");
 } simulation_foam;
 
 #ifndef __METAL_VERSION__
@@ -91,11 +113,12 @@ typedef struct SUBJECT(motion) simulation_foam_frame {
     uint32_t side PARAMETER(parameter_unit_one, 1, 4096, "Cells along a side of each ring") USUAL(256, 1024);
     float interval PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time since the foam before it");
     double time PARAMETER(parameter_unit_second, -1.0e9, 1.0e9, "Moment the frame ends at");
+    simulation_domain domain MEANING("Extent of the supplied shallow water or liquid grid");
 } simulation_foam_frame;
 
 #endif
 
-static_assert(sizeof(simulation_foam) == 36U);
+static_assert(sizeof(simulation_foam) == 104U);
 
 // --- [SPECTRUM]
 
@@ -123,13 +146,19 @@ typedef struct SUBJECT(motion) simulation_ocean_planes {
 typedef struct REFERENCE simulation_foams simulation_foams;
 
 typedef struct simulation_foam_scene {
-    const simulation_ocean* ocean MEANING("Sea it lies on, made earlier in the same world");
+    const simulation_ocean* _Nullable ocean;
+    const simulation_shallow* _Nullable shallow;
+    const simulation_liquid* _Nullable liquid;
     simulation_foam foam;
 } simulation_foam_scene;
 
 typedef struct simulation_foam_planes {
     METAL_OBJECT(MTLTexture) age MEANING("Planes of simulation_foam_role_age, one for each ring");
     effect_water_window window MEANING("Region they lie on");
+    METAL_OBJECT(MTLTexture) current MEANING("Surface velocity then elevation over the innermost ring");
+    METAL_OBJECT(MTLTexture) release MEANING("Drops and bubbles formed per square meter, then diameter and fresh cover");
+    METAL_OBJECT(MTLTexture) _Nullable contacts MEANING("Pressure in Pa where drops land, then ring height, fresh cover and number of contacts");
+    METAL_OBJECT(MTLBuffer) _Nullable particles MEANING("Parcels of spray and bubbles. A life of zero leaves a slot free");
 } simulation_foam_planes;
 
 #pragma clang assume_nonnull end
