@@ -94,7 +94,7 @@ public sealed class EffectTests {
         const float HalfSignal = 0.21404114f;
         Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, static p => p.X >= 32 || p.X % 2 is 1 ? Vector4.One : Vector4.UnitW);
 
-        Vector4[] shown = Drawn(pixels, extent, CodecDamage.Default with { Generations = 0, Coded = Some(ScanLines.Create(4)) });
+        Vector4[] shown = Drawn(pixels, extent, CodecStream.Default with { Saves = 0, Coded = Some(ScanLines.Create(4)) });
 
         Assert.All(shown.Where(static (_, index) => index % 64 < 24), static pixel => Assert.Equal(HalfSignal, pixel.X, 0.002f));
         Assert.All(shown.Where(static (_, index) => index % 64 >= 40), static pixel => Assert.Equal(1f, pixel.X, 0.002f));

@@ -83,6 +83,7 @@ internal static class Filtering {
                 Answered(target, imaging_measurement_role.sums, new imaging_running_sum { upright = (uint)sum.Axis, exclusive = sum.Exclusive.Flag }))),
             ImageFilter.Film film => Pass(target => Films.Photographed(target, film)),
             ImageFilter.FilmGate gate => Pass(target => Films.Gated(target, gate)),
+            ImageFilter.Burned burned => Pass(target => Burns.Burned(target, burned)),
             ImageFilter.Captured captured => Pass(target => Sensors.Captured(target, captured)),
             ImageFilter.NormalScores => Pass(static target => Answered(target, imaging_measurement_role.scores)),
             ImageFilter.Bloom bloom => Pass(target => {

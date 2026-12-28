@@ -5,7 +5,6 @@ using System.Numerics.Tensors;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
 using MathNet.Numerics.Statistics;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Masks;
 using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
@@ -134,7 +133,7 @@ public closed record QuantizationScheme {
         public float Evenness { get; init; }
     }
 
-    public sealed record Jpeg(JpegCodec Codec, int Generations, Option<PixelExtent> Coded, Transfer Encoding) : QuantizationScheme {
+    public sealed record Jpeg(Video.Jpeg Coding, int Generations, Option<PixelExtent> Coded, Transfer Encoding) : QuantizationScheme {
         public Option<PixelExtent> Shown { get; init; }
     }
 }

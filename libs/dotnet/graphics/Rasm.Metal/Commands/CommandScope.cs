@@ -49,6 +49,9 @@ internal sealed class CommandScope {
 
     internal CommandStream Stream { get; }
 
+    [Description("Stream that rests before the picture this scope makes")]
+    internal Option<GraphicsStream> Coding { get; init; }
+
     internal CommandScope(
         MetalRenderer renderer, CommandStream buffer, Option<FrameTextures> frame, PictureGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
         Renderer = renderer;

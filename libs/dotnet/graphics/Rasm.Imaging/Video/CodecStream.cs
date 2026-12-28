@@ -1,0 +1,90 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.IO.Hashing;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Depth;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Filters;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Shading;
+
+namespace Rasm.Imaging.Video;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public sealed partial record CodecStream : IEffect<CodecStream> {
+    [Description("A still saved as a JPEG file once, with every line it has")]
+    internal static CodecStream SavedAgain => new() { Saves = 1, Coded = None, Correction = new() { Quality = 75, Color = JpegColor.Ratio420 } };
+
+    [Description("Clip whose motion carries what was shown, in place of the picture's own")]
+    public Option<Clip> Clip { get; init; }
+
+    [Description("Time of the shot at which the stream begins, with its first picture whole. Before it the shot stays as it is")]
+    public NodaTime.Duration Opening { get; init; }
+
+    [Description("Line count the picture is coded at, its width kept to aspect, so its blocks take the same share of it at any size. Omit to code every line")]
+    public Option<ScanLines> Coded { get; init; } = ScanLines.Create(480);
+
+    [Description("How many pictures back the ones lie that stale blocks fall back to")]
+    public Seq<int> Older { get; init; } = [8, 24];
+
+    [Description("Times the picture is saved as a JPEG file in place of a stream, each save of the one before. 0 resizes it alone")]
+    [Range(0d, 1000d)]
+    public Option<int> Saves { get; init; }
+
+    public bool Idle => Saves == Some(0) && Coded.IsNone;
+
+    public EffectNeeds Needs => Saves.IsSome ? EffectNeeds.None : new() { Time = true, Shot = true, Clips = Clip.Map(static clip => clip.Path).ToSeq() };
+
+    public Fin<Option<EffectResult>> Pass(Picture input, EffectContext context)
+        => from size in Coded.Traverse(lines => PixelExtent.Validated(
+               int.CreateSaturating(double.Max(1d, double.Round(context.Extent.Width * (double)lines / context.Extent.Height, MidpointRounding.ToEven))), lines)).As()
+           from shown in Saves.Match(
+               Some: saves => VideoStandard.Transmitted(input, context, light => Fin.Succ<Picture>(new Picture.Quantized(
+                   light, new QuantizationScheme.Jpeg(Correction, saves, size, VideoStandard.Encoding(context)) { Shown = Some(context.Extent) }))).Map(Some),
+               None: () => context.Number - context.Numbered(Opening) is >= 0 and var number
+                   ? Frame(number, size.IfNone(context.Extent), context).Bind(frame => VideoStandard.Transmitted(input, context, light =>
+                       Fin.Succ(light.Recolored(new Picture.Point(
+                           Sized(new Picture.Generated(size.IfNone(context.Extent), frame), size.IsSome, context.Extent), VideoStandard.Encoding(context).Decode))))).Map(Some)
+                   : Option<Picture>.None)
+           select shown.Map(static picture => (EffectResult)picture);
+
+    private static Picture Sized(Picture picture, bool resized, PixelExtent extent) => resized ? new Picture.Filtered(picture, new ImageFilter.Scale(extent, Sampling.Linear)) : picture;
+
+    // --- [STREAM]
+
+    private Fin<CodedFrame> Frame(int number, PixelExtent size, EffectContext context) {
+        int first = context.Numbered(Opening);
+        double rate = context.Shot.Map(static shot => shot.Rate).IfNone(Files.Clip.PicturesPerSecond);
+        return Clip.Traverse(context.Clip).As().Bind(clip => {
+            Seq<UInt128> keys = toSeq(Range(0, number + 1)).Scan(UInt128.Zero, (held, at) => new XxHash128().Integer(held).Integer(context.Key(first + at))
+                .Optional(clip.Bind(sequence => Clip.Bind(settings => settings.At(context with { Time = Some(Moment(at)) }, sequence).Map(shown => sequence.Key(shown.Index)))), static (digest, key) => digest.Integer(key))
+                .GetCurrentHashAsUInt128()).Tail.Strict();
+            return Built(number);
+
+            Fin<CodedFrame> Built(int at)
+                => from now in Signal(at)
+                   from before in at is 0 ? Option<Picture>.None : Signal(at - 1).Map(static held => Some(held.Picture))
+                   from drag in now.State.Clip.Traverse(held => now.Context.Clip(held).Map(sequence => held.Motion(now.Context, sequence))).As()
+                   from older in now.State is { Damage.Stale: > 0f, Older: var back } ? back.Traverse(count => Signal(int.Max(at - int.Max(count, 1), 0)).Map(static held => held.Picture)).As() : Fin.Succ<Seq<Picture>>([])
+                   select new CodedFrame(now.State, now.Picture, at, keys[at], Built) {
+                       Time = Moment(at),
+                       Interval = NodaTime.Duration.FromSeconds(1d / rate),
+                       Motion = before.Map(earlier => (
+                           (Picture)new Picture.Generated(size, new Reprojection.Flow(now.Picture, earlier, FlowSettings.Default)), ShadingTypes.motion_field_displacement((float)(-1d / rate)))),
+                       Drag = drag.Flatten(),
+                       Older = older.Strict(),
+                       Seed = now.Context.Seeded(now.State.Damage.Seed, (uint)at),
+                   };
+        });
+
+        NodaTime.Duration Moment(int at) => NodaTime.Duration.FromSeconds((first + at) / rate);
+
+        Fin<(CodecStream State, Picture Picture, EffectContext Context)> Signal(int at)
+            => context.Ahead(first + at).Map(held => (
+                (CodecStream)held.State,
+                Sized(new Picture.Point((held.Context.DisplayReferred ? held.Input : held.Context.Decoded(held.Input)).Straight, VideoStandard.Encoding(held.Context).Encode), Coded.IsSome, size),
+                held.Context));
+    }
+}

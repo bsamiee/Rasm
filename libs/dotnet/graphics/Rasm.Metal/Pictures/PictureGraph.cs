@@ -78,6 +78,9 @@ internal sealed class PictureGraph {
     private ImmutableHashSet<UInt128> _retained = [];
     private Seq<(ImageSource Source, UInt128 Digest)> _sources;
 
+    [Description("Pictures of coded streams whose earlier ones can be drawn again, each after those it reads")]
+    internal Seq<(Picture.Generated Picture, CodedFrame Frame, UInt128 Digest)> Coded { get; private set; }
+
     private PictureGraph(Func<ImageSource, Fin<UInt128>> content, Func<PixelKernel, Fin<bool>> stitched, GpuSupport support, Option<FramePixels> supplied)
         => (_content, _stitched, _support, _supplied) = (content, stitched, support, supplied);
 
@@ -325,13 +328,7 @@ internal sealed class PictureGraph {
     private static Seq<KernelRecord> ColorSteps(ColorTransform transform, Picture input) => Straight(input, ColorKernels.Encode(transform, input));
 
     private static Work.Kernel Jpeg(QuantizationScheme.Jpeg jpeg, Picture input)
-        => KernelRecord.Dispatch(KernelRecord.Of(new imaging_jpeg_save {
-            coding = new Jpeg_parameters {
-                quality = jpeg.Codec.Quality, color = jpeg.Codec.Color.Map(
-                    luminance: Jpeg_color_code.luminance, ratio444: Jpeg_color_code.ratio444, ratio422: Jpeg_color_code.ratio422, ratio420: Jpeg_color_code.ratio420,
-                    ratio411: Jpeg_color_code.ratio411, ratio410: Jpeg_color_code.ratio410, rgb: Jpeg_color_code.rgb, cmyk: Jpeg_color_code.cmyk, ycck: Jpeg_color_code.ycck),
-            },
-        }).Called(ShaderFunction.ImagingJpegGeneration), input);
+        => KernelRecord.Dispatch(KernelRecord.Of(new imaging_jpeg_save { coding = jpeg.Coding.Parameters() }).Called(ShaderFunction.ImagingJpegGeneration), input);
 
     private static Picture.Point Compressed(Picture input, QuantizationScheme.Jpeg jpeg) {
         QuantizationScheme.Jpeg generation = jpeg with { Generations = 1, Coded = None, Encoding = new Transfer.Linear() };
@@ -399,6 +396,12 @@ internal sealed class PictureGraph {
             Picture.Generated { Field: ProceduralField.Surface { Glass: GlassSurface.Raindrops } drops } generated => Sampled(generated, _ => drops, 3),
             Picture.Generated { Field: ProceduralField.Particles motes } generated =>
                 Sampled(generated, _ => motes, motes.Shutter > 0d ? 3 : 2),
+            Picture.Generated { Field: CodedFrame coded } generated =>
+                Walked(coded.Picture).Map(read => _lowered.TryGetValue(read, out Node? given) && given.Constant).Bind(replays =>
+                    Lower(generated, Codecs.Coded(coded, generated.Extent, replays)).Map(digest => {
+                        Coded += replays ? Seq((generated, coded, digest)) : [];
+                        return digest;
+                    })),
             Picture.Generated generated => ProceduralKernels.Generated(generated).Bind(work => Lower(generated, work)),
             Picture.Convolved convolved => Optical(convolved).Match(
                 Some: optical => Scattered(optical).Bind(work => Lower(convolved, work)),

@@ -1,5 +1,7 @@
 using System.ComponentModel;
+using System.IO.Hashing;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Masks;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Effects;
@@ -75,10 +77,16 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
 
     internal static Fin<EffectGraph> Stepped(EffectGraph initial, Seq<Effect> effects)
         => effects.Filter(static effect => effect.Runs)
-            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None }, graph.At)
+            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None, Key = graph.Named(effect) }, graph.At)
                 .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph) with { Applied = graph.Applied.Add(effect) }))
             .As()
             .Map(static graph => graph with { Through = StageOf(graph.Context) });
+
+    private Func<int, UInt128> Named(Effect reader) {
+        Lazy<UInt128> settled = new(() => (Applied + Seq(reader with { Mix = 1f, Exposure = 0f, Blend = BlendingMode.Normal, Where = Coverage.Whole }))
+            .Fold(Start.Settled(new XxHash128()).Optional(Start.Shot, static (digest, shot) => digest.Integer(BitConverter.DoubleToUInt64Bits(shot.Rate))), static (digest, effect) => digest.Integer(EffectChainJson.Digest(effect))).GetCurrentHashAsUInt128());
+        return frame => new XxHash128().Integer(settled.Value).Integer(frame).Integer(Start.Shot.Map(shot => shot.Key(frame)).IfNone(UInt128.Zero)).GetCurrentHashAsUInt128();
+    }
 
     private Fin<(Picture Input, EffectContext Context)> At(int frame)
         => from shot in Start.Shot.ToFin(Fault.Of(ImagingReason.Missing, nameof(EffectContext.Shot)))

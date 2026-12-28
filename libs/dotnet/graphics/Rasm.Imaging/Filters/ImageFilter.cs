@@ -97,6 +97,8 @@ public closed record ImageFilter {
     public sealed record FilmGate(Imaging.Film.FilmGate Gate, FilmFrame Frame, PixelExtent Extent, HashSeed Seed) : ImageFilter {
         public Point Origin { get; init; }
     }
+    [Description("A picture as the film that sticks and burns at a time of its shot. Light passes it, 1 where no film is left, with the share of film in alpha")]
+    public sealed record Burned(FilmBurn Burn, NodaTime.Duration Time, HashSeed Strip) : ImageFilter;
     public sealed record Captured(SensorCapture Camera, HashSeed Frame, Gamut Working) : ImageFilter {
         [Description("Size of the whole picture and the first pixel of this part in it")]
         public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }

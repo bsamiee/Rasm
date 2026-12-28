@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.IO.Hashing;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using MathNet.Numerics.Integration;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Cameras;
@@ -51,6 +53,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Option<Shot> Shot { get; init; }
 
     internal Func<int, Fin<(IEffect State, Picture Input, EffectContext Context)>> Ahead { get; init; } = static frame => Fault.Of(ImagingReason.Missing, (nameof(Shot), frame));
+
+    [Description("Names a frame of the shot as the effect drawn finds it, with the settings it is drawn by")]
+    internal Func<int, UInt128> Key { get; init; } = static _ => UInt128.Zero;
 
     public int Samples { get; init; } = 32;
     public bool Rendering { get; init; }
@@ -109,7 +114,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Number of the frame drawn")]
     public int Number => Time.Map(Numbered).IfNone(0);
 
-    private int Numbered(NodaTime.Duration time) => Shot.Map(shot => PictureSequence.At(time, shot.Rate)).IfNone(0);
+    internal int Numbered(NodaTime.Duration time) => Shot.Map(shot => PictureSequence.At(time, shot.Rate)).IfNone(0);
 
     [Description("Frame of the shot at a time, as the effect that asks finds it, with what is known of that frame")]
     public Fin<(Picture Input, EffectContext Context)> At(NodaTime.Duration time) => Ahead(Numbered(time)).Map(static held => (held.Input, held.Context));
@@ -120,6 +125,19 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     internal EffectContext Moved(Warp warp) {
         Warp plain = warp with { Softened = None, Fringe = None, Dispersion = 0f, Earlier = [] };
         return this with { Guides = Guides.Map((role, plane) => plane.Through(plain, role)), Subject = Subject.Map(plane => plane.Through(plain, PlaneRole.Mask)) };
+    }
+
+    [Description("Names what holds for every frame of a shot: the size, the colors and the files its effects read")]
+    internal XxHash128 Settled(XxHash128 digest) {
+        XxHash128 written = digest.ExtentValue(Extent).Optional(Window, static (held, window) => held.ExtentValue(window.Extent).Integer(window.Origin.X).Integer(window.Origin.Y))
+            .Optional(Depth, static (held, depth) => held.Text(depth.Key)).Integer(BitConverter.DoubleToUInt64Bits(Exposure)).Integer(Samples).Flag(Rendering).Flag(DisplayReferred).Single(ReferenceWhite)
+            .Optional(PrintWidth, static (held, width) => held.Integer(BitConverter.DoubleToUInt64Bits(width.Meters))).Integer(BitConverter.DoubleToUInt64Bits(Display.Peak.Nits)).Matrix(Display.LimitingGamut.ToXyz);
+        Encoding.AppendDigest(written);
+        Display.Encoding.AppendDigest(written);
+        return written
+            .Sequence(toSeq(Images.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Digest))
+            .Sequence(toSeq(Luts.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(RuntimeHelpers.GetHashCode(file.Value)))
+            .Sequence(toSeq(Clips.OrderBy(static file => file.Key, StringComparer.Ordinal)), static (held, file) => held.Text(file.Key).Integer(file.Value.Key(0)));
     }
 
     // --- [VARIATION]

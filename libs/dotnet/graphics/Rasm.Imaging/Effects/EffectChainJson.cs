@@ -1,4 +1,7 @@
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO.Hashing;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
@@ -154,6 +157,13 @@ file sealed class UnicolourConverter : JsonConverter<Unicolour> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class EffectChainJson {
+    private static readonly ConditionalWeakTable<Effect, StrongBox<UInt128>> s_digests = [];
+
+    [Description("Digest of all an effect is set to, whichever effect it is")]
+    internal static UInt128 Digest(Effect effect)
+        => s_digests.GetOrAdd(effect, static held => new StrongBox<UInt128>(
+            XxHash128.HashToUInt128(JsonSerializer.SerializeToUtf8Bytes(new EffectChain([held with { Id = Guid.Empty }], []), EffectCatalog.Standard.Info)))).Value;
+
     internal static JsonTypeInfo<EffectChain> TypeInfo(EffectCatalog catalog)
         => (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
             TypeInfoResolver = new DefaultJsonTypeInfoResolver {
