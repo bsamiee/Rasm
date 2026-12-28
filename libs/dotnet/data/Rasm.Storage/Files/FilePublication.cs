@@ -29,7 +29,7 @@ public static class FilePublication {
             .Bind(found => found.TraverseM(stream => codec.Read(stream)).As())
             .Bracket());
 
-    public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path, bool follow = false) => NativeFiles.OffUi(IO.lift(() => NativeFiles.Identity(path, follow)));
+    public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path, bool follow = false) => IO.lift(() => NativeFiles.Identity(path, follow));
 
     public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(SafeFileHandle handle, object subject) => IO.lift(() => NativeFiles.Identity(handle, subject));
 
@@ -71,7 +71,7 @@ public static class FilePublication {
 
     public static IO<Unit> Together(Seq<(FilePath Staged, FilePath Target)> files, FileWriteMode mode = FileWriteMode.CreateNew,
         Durability durability = Durability.ContentAndDirectory)
-        => (from inputs in files.MapM(static file => Identity(file.Staged))
+        => (from inputs in NativeFiles.OffUi(files.MapM(static file => Identity(file.Staged)))
             let present = inputs.Somes()
             let staged = toHashSet(present)
             from validInputs in guard<Error>(staged.Count == present.Count, () => Fault.Of(StorageReason.Invalid, files))
@@ -86,7 +86,7 @@ public static class FilePublication {
     private static IO<Seq<FileClaim>> Claimed(Seq<FileClaim> held, (FilePath Staged, FilePath Target) file,
         HashSet<(ulong VolumeId, ulong FileId)> staged, bool last, FileWriteMode mode, Durability durability)
         => NativeFiles.Answered(file.Target,
-                from target in Identity(file.Target, follow: true)
+                from target in NativeFiles.OffUi(Identity(file.Target, follow: true))
                 from distinct in guard<Error>(!target.Exists(staged.Contains), () => Fault.Of(StorageReason.Invalid, file.Target))
                 from flushed in durability.Flush(file.Staged)
                 from rollback in mode is FileWriteMode.Overwrite && !last

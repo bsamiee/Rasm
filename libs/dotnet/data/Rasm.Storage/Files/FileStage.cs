@@ -32,7 +32,7 @@ internal sealed class FileStage {
         => NativeFiles.Answered(target, source is BlobSource.PathWriter native
             ? from staged in Placed(target, native)
               from written in native.Write(staged)
-              from file in FilePublication.Identity(staged)
+              from file in NativeFiles.OffUi(FilePublication.Identity(staged))
               from regular in IO.lift(() => Fault.Unless(file.IsSome,
                   File.Exists(staged) || Directory.Exists(staged) || new FileInfo(staged).LinkTarget is not null ? StorageReason.Invalid : StorageReason.NotFound, staged))
               select staged

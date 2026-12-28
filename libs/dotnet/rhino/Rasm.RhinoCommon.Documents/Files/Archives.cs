@@ -146,7 +146,7 @@ public static class Archives {
         => FilePublication.WritePath(path, staged => OffThread(IO.lift(() =>
             model.WriteWithLog(staged, options.ValueUnsafe(), out string log)
                 ? Fin.Succ(unit)
-                : Fault.Of(RhinoReason.Unwritable, path, inner: Error.New(log)))), suffix: Some(ModelFormat.Extension));
+                : Fault.Of(RhinoReason.Unwritable, path, inner: Error.New(log)))), suffix: Some(ModelFormat.Extension), output: PathOutput.RelativeToFolder);
 
     public static IO<ReadOnlyMemory<byte>> Bytes(File3dm model, Option<File3dmWriteOptions> options = default)
         => IO.lift(() => Optional(model.ToByteArray(options.ValueUnsafe()))

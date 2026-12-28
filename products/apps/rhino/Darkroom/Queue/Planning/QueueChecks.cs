@@ -191,7 +191,7 @@ internal static class QueueChecks {
 
     internal static IO<Unit> Saved
         => IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments()).Filter(static open => open.Modified && Conversions.Present(open.Path).IsSome).Strict())
-            .Bind(static open => open.MapM(static doc => doc.Write(new DocumentFile())))
+            .Bind(static open => open.MapM(static doc => doc.Write([new DocumentFile()])))
             .Map(static _ => unit)
             .OnMainThread;
 
