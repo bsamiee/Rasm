@@ -9,6 +9,8 @@ import bpy
 from expression import NOTHING, Option, Some
 import msgspec
 
+from rasm.compositing.color.curves import ramp
+from rasm.compositing.color.working_space import DisplayColor, Unmanaged
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.contours import creases, depth_contours, identity_changes, tone_contours, world_scale
@@ -102,7 +104,7 @@ class Contrast(msgspec.Struct, frozen=True, kw_only=True):
 class LineStyle(msgspec.Struct, frozen=True, kw_only=True):
     """Color and width of a line."""
 
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Line display color")] = (0.0, 0.0, 0.0, 1.0)
+    color: Annotated[Input[DisplayColor], msgspec.Meta(description="Line display color")] = (0.0, 0.0, 0.0, 1.0)
     measure: Input[WidthMeasure] = WidthMeasure.FRAME
     frame_width: Annotated[Input[NonNegative], msgspec.Meta(description="Line width over greater frame side", extra={"usual": (0.0005, 0.005)})] = 1 / 640
     world_width: Annotated[Input[NonNegative], msgspec.Meta(description="Line width on the surface", extra={"unit": "m"})] = 0.00635
@@ -133,14 +135,14 @@ class DepthTaper(msgspec.Struct, frozen=True, kw_only=True):
 
     use: PanelToggle = False
     near: Annotated[Input[float], msgspec.Meta(ge=1e-6, description="Distance up to which lines keep their width", extra={"unit": "m"})] = 3.048
-    width: Annotated[ColorRamp, msgspec.Meta(description="Share of the width kept, at the near distance over the line's distance")] = ColorRamp()
+    width: Annotated[Input[ColorRamp], bpy.types.NodeSocketClosure, Unmanaged, msgspec.Meta(description="Share of the width kept, at the near distance over the line's distance")] = ColorRamp()
 
 
 class Paper(msgspec.Struct, frozen=True, kw_only=True):
     """Flat color in place of the picture, with its light and dark shapes showing through."""
 
     use: PanelToggle = False
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
+    color: Annotated[Input[DisplayColor], msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
     underlay: Annotated[Input[Unit], msgspec.Meta(description="Share of the picture's softened luminance showing through")] = 0.0
     softening: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius of that luminance over greater frame side")] = 1 / 128
 
@@ -166,7 +168,7 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
         depth, normals = inputs.layer("Depth", bpy.types.NodeSocketFloat), inputs.layer("Normal", bpy.types.NodeSocketVector)
         occluding, nearest, nearer = depth_contours(depth, outer.depth_gap.gap, orthographic)
         surface = world_scale(nearest, orthographic, inputs.frame.scale)
-        kept = self.taper.width.node(math("MULTIPLY", self.taper.near, nearest, clamp=True))
+        kept = ramp(self.taper.width, math("MULTIPLY", self.taper.near, nearest, clamp=True))
         tapered = Expr(kind=bpy.types.CompositorNodeSeparateColor, inputs=(("Image", kept),), members={"mode": "HSV"}, socket="Blue")
         level = clamp(blurred(grayscale(source), frame.pixel_size(paper.softening), socket_type=bpy.types.NodeSocketFloat))
         canvas = switch(paper.use, source, mix(paper.underlay, paper.color, combine_color(level, level, level)))

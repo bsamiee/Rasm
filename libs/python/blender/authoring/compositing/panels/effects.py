@@ -296,13 +296,12 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 Button(OperatorCall(command, {"name": entry.name}), text="").draw(layout, context, addon)
 
     def shown(self, parts: Mapping[Identifier, Draw[BpyStruct]], layout: bpy.types.UILayout, context: bpy.types.Context, holder: BpyStruct, addon: Addon) -> None:
-        """Draws the owned entry's body and its curve and ramp editors, logging the conditions an unowned pinned entry misses."""
+        """Draws the owned entry's body, logging the conditions an unowned pinned entry misses."""
         match holder:
             case bpy.types.SceneCompositorEffect(node_group=bpy.types.NodeTree() as group) as entry:
                 match self.commands.catalog.running(entry, addon.manifest.id):
                     case CompositorEffect(kind=kind):
                         parts[kind](layout, context, entry, addon)
-                        node_editors(layout, KeyedTree.of(group, addon.manifest.id).nodes.values())
                     case _:
                         addon.log.faults(accumulated(pinned.checked(context, entry) for pinned in self.commands.catalog.pinned if pinned.ownership.tag(addon.manifest.id, group).is_some()))
             case _:
@@ -454,19 +453,6 @@ def effect_inputs(wheels: tuple[InterfacePanel, ...], layout: bpy.types.UILayout
                 draw_inputs(layout, context, keys, entry, interface.root_panel.interface_items, hidden=frozenset((COLOR_INPUT.key, *(wheel.key for wheel in wheels))))
         case _:
             pass
-
-
-def node_editors(layout: bpy.types.UILayout, nodes: Iterable[bpy.types.Node], /) -> None:
-    """Draws the curve and ramp editors of nodes holding a curve mapping or color ramp through the node's own input template."""
-
-    def drawn(node: bpy.types.Node) -> None:
-        column = layout.column()
-        column.use_property_split = False
-        column.label(text=node.label or node.bl_label)
-        column.template_node_inputs(node)
-
-    editable = tuple(map(rna_definition, (bpy.types.CurveMapping, bpy.types.ColorRamp)))
-    seq.iter(drawn)(node for node in nodes if any(isinstance(prop, bpy.types.PointerProperty) and prop.fixed_type in editable for prop in node.bl_rna.properties))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

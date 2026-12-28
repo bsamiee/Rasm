@@ -3,10 +3,10 @@
 from enum import Enum
 from typing import Annotated, Final, override
 
-import bpy
 from expression import Ok
 import msgspec
 
+from rasm.compositing.color.working_space import SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.filters import blurred, Highlights
@@ -38,12 +38,7 @@ class Halation(CompositorRecord, frozen=True, kw_only=True):
     gauge: Annotated[Input[FilmGauge], msgspec.Meta(description="Film whose width the frame's greater side covers. Smaller film glows wider")] = FilmGauge.SUPER_35
     radius: Annotated[Input[NonNegative], msgspec.Meta(description="Blur radius of the returned light in millimeters of film", extra={"usual": (0.05, 0.5)})] = 0.167
     second_bounce: Annotated[Input[Unit], msgspec.Meta(description="Share of that light returning a second time, twice as far out")] = 0.25
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear exposure of each layer, red deepest in the film")] = (
-        1.0,
-        0.1,
-        0.0,
-        1.0,
-    )
+    color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear exposure of each layer, red deepest in the film")] = (1.0, 0.1, 0.0, 1.0)
     highlights: Highlights = Highlights(threshold=2.0, smoothness=1.0)
 
     @override

@@ -135,7 +135,7 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
         """Returns the interface panel of each layer by key, which has its name and holds its controls."""
 
         def held(tree: bpy.types.NodeTree) -> dict[str, bpy.types.NodeTreeInterfacePanel]:
-            keys = {native: key for (side, key), native in KeyedTree.of(tree, self.namespace).stored.items() if side == "PANEL"}
+            keys = {item.identifier: key for (side, key), item in KeyedTree.of(tree, self.namespace).resolved.items() if side == "PANEL"}
             items = () if tree.interface is None else tree.interface.root_panel.interface_items
             return {keys[item.identifier]: item for item in items if isinstance(item, bpy.types.NodeTreeInterfacePanel) and item.identifier in keys}
 

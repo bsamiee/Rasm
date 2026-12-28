@@ -28,7 +28,7 @@ from rasm.addons.registration.declarations import Declarations, declared_by
 from rasm.addons.settings.definitions import PropertyCallbacks, with_callbacks
 from rasm.blend_files.assets.libraries import asset_libraries
 from rasm.blend_files.assets.publishing import AssetMetadata, publish_assets
-from rasm.compositing.color.working_space import WORKING_SPACE
+from rasm.compositing.color.working_space import unmanaged, WorkingSpace
 from rasm.compositing.effects.catalog import EffectCatalog, SceneEffects
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Entry, FromFile
 from rasm.compositing.effects.entries import is_staged, placed_effects, PlacedEffect, Toward
@@ -42,6 +42,7 @@ from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items, EnumItem
 from rasm.datablocks.rna.structs import BpyStruct, context_member, rna_definition
 from rasm.datablocks.rna.writes import write
+from rasm.nodes.trees.keys import GroupUser
 from rasm.nodes.trees.traversal import dependent_trees
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 from rasm.records.fields import Identifier
@@ -220,6 +221,20 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [REGISTRATION]
 
+    @cached_property
+    def coloring(self) -> WorkingSpace:
+        """Handler that converts the colors of effects as the working space of the file changes."""
+        return WorkingSpace(stays=self._unmanaged)
+
+    def _unmanaged(self, addon: Addon, scene: bpy.types.Scene, user: GroupUser) -> Outcome[frozenset[Identifier]]:
+        effects = self.on(addon, scene)
+        match self.catalog.running(user, effects.namespace):
+            case None:
+                stacks = accumulated(stack.structure() for stack in SceneStacks(effects).entries() if stack.owner == user)
+                return stacks.map(lambda found: frozenset(key for held in found for lead, (_, entry) in held.effects.items() for key in unmanaged(entry.record, lead)))
+            case effect:
+                return PlacedEffect(effect=effect, scene=scene, owner=user, namespace=effects.namespace).structure().map(lambda held: frozenset(unmanaged(held.record)))
+
     @contextmanager
     def declarations(self, addon: Addon, /) -> Generator[Declarations]:
         """Registers the commands and keeps every scene's effects and stacks up to date."""
@@ -275,7 +290,7 @@ class EffectCommands(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 return schedule((scene, *peers), groups)
 
             yield (
-                WORKING_SPACE,
+                self.coloring,
                 *(effect.ownership for effect in self.catalog.effects),
                 OWNERSHIP,
                 *(held for effect in self.catalog.effects for held in (*effect.registers, *declared_by(effect.rows))),

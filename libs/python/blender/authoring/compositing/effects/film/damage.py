@@ -10,6 +10,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
+from rasm.compositing.color.working_space import DisplayColor, SceneColor
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, EffectScale, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.graphs import GraphInputs
 from rasm.compositing.operations.motion import Clock
@@ -124,7 +125,7 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
     radius: Annotated[NonNegative, msgspec.Meta(description="Corner radius over greater frame side")] = 0.02
     feather: Annotated[NonNegative, msgspec.Meta(description="Width of the soft edge over greater frame side")] = 0.005
     roughness: Annotated[NonNegative, msgspec.Meta(description="Depth of the edge's bumps over greater frame side")] = 0.003
-    color: Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor, msgspec.Meta(description="Display color outside the opening")] = (0.0, 0.0, 0.0, 1.0)
+    color: Annotated[DisplayColor, msgspec.Meta(description="Display color outside the opening")] = (0.0, 0.0, 0.0, 1.0)
     edge: Noise = Noise(noise_type="RIDGED_MULTIFRACTAL", scale=2.5, detail=15.0, roughness=0.9, offset=1.0, gain=74.5, distortion=1.9)
 
     def opened(self, namespace: str, extent: tuple[float, float], points: NDArray[numpy.float64], *, seed: int) -> Outcome[NDArray[numpy.float64]]:
@@ -225,7 +226,7 @@ class LightLeak(CompositorRecord, frozen=True, kw_only=True):
     intensity: Annotated[Input[Stops], msgspec.Meta(description="Brightness at the edge of the frame in stops over white", extra={"usual": (-2.0, 4.0)})] = 1.5
     angle: Annotated[Input[float], msgspec.Meta(description="Side the light comes from, counterclockwise from the right", extra={"unit": "rad"})] = 0.0
     reach: Annotated[Input[NonNegative], msgspec.Meta(description="How far the light spills in, over greater frame side", extra={"usual": (0.05, 0.8)})] = 0.35
-    color: Annotated[Input[tuple[float, float, float, float]], bpy.types.NodeSocketColor, msgspec.Meta(description="Scene-linear exposure of each layer")] = (1.0, 0.22, 0.03, 1.0)
+    color: Annotated[Input[SceneColor], msgspec.Meta(description="Scene-linear exposure of each layer")] = (1.0, 0.22, 0.03, 1.0)
     unevenness: Annotated[Input[Unit], msgspec.Meta(description="Share of the light the texture holds back")] = 0.8
     texture: TextureBasis = TextureBasis(perlin=Perlin(texture=Noise(noise_dimensions="4D", scale=1.5, detail=1.0), cut=MapRange(from_min=0.3, from_max=0.7, interpolation_type="SMOOTHSTEP")))
     drift: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Movement of the texture per clock unit, over greater frame side")] = (0.0, 0.1)

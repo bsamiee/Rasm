@@ -1,10 +1,10 @@
-"""Conversion and scene tracking of compositor entry colors across working-space changes."""
+"""Colors that follow the working space of a file, and those whose numbers mean the same in any."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass
 from functools import cache, partial
-from typing import Final
+from typing import Annotated
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -16,19 +16,27 @@ from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.evaluation.updates import when_updated
-from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.datablocks.rna.writes import write
 from rasm.datablocks.snapshots.storage import RecordProperty
 from rasm.nodes.interfaces.controls import Part, parts
+from rasm.nodes.interfaces.sockets import value_types
 from rasm.nodes.settings.curves import ColorRamp
-from rasm.nodes.trees.keys import runtime_properties
+from rasm.nodes.trees.keys import GroupUser, KeyedTree
 from rasm.nodes.trees.links import interface_sockets
 from rasm.rasters.color.processors import called, space_processor
 from rasm.records.faults import accumulated, completed, converted_value, Outcome
+from rasm.records.fields import Identifier
 from rasm.records.transactions import commit
 from rasm.render.compositor_effects import group_users
 
 # --- [TYPES] ----------------------------------------------------------------------------
+
+
+class Unmanaged(msgspec.Struct, frozen=True):
+    """Marks a color, or a record that holds some, whose numbers stay in every working space: amounts per channel, and colors laid on a picture formed for a display."""
+
+
+type SceneColor = Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor]
+type DisplayColor = Annotated[SceneColor, Unmanaged]
 
 
 @dataclass(slots=True)
@@ -39,8 +47,9 @@ class PreviousSpace:
 
 
 class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Keep scene effect and sequencer controls in the file's working colorspace."""
+    """Keeps the colors that effects of scenes and strips hold in the file's working colorspace. `stays` names the inputs of a group whose numbers it leaves."""
 
+    stays: Callable[[Addon, bpy.types.Scene, GroupUser], Outcome[frozenset[Identifier]]]
     previous: Resource[PreviousSpace] = msgspec.field(default_factory=lambda: Resource(made=lambda _addon: nullcontext(PreviousSpace())))
 
     @contextmanager
@@ -54,35 +63,25 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
         def recolored() -> Outcome[Option[str]]:
             target = bpy.data.colorspace.working_space
-            config = PyOpenColorIO.GetCurrentConfig()
-            processor = cache(partial(space_processor, config))
+            processor = cache(partial(space_processor, PyOpenColorIO.GetCurrentConfig()))
 
-            def converted(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor) -> Outcome[bool]:
-                holders = (
-                    partial(runtime_properties, entry, f"inputs.{socket.identifier}")
-                    for entry, group in group_users(scene)
-                    for socket in interface_sockets(group)
-                    if isinstance(socket, bpy.types.NodeTreeInterfaceSocketColor)
-                )
+            def entered(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor, rollback: ExitStack, user: GroupUser, group: bpy.types.NodeTree) -> Outcome[bool]:
+                keys = KeyedTree.of(group, addon.manifest.id)
+                shown = (socket for socket in interface_sockets(group) if isinstance(socket, bpy.types.NodeTreeInterfaceSocketColor) or keys.closures.get(socket.identifier) in ColorRamp.closures)
+                colors = tuple(socket.identifier for socket in shown if keys.bound(user, socket.identifier).is_ok())
 
-                def recolor(color: tuple[float, float, float, float]) -> Outcome[tuple[float, ...]]:
-                    return called(cpu.applyRGB, scene, color[:3]).map(lambda rgb: (*rgb, color[3]))
+                def turned(kept: frozenset[str]) -> Outcome[bool]:
+                    found = accumulated(keys.value(user, name).bind(partial(recolor, cpu)).map(lambda value, name=name: (name, value)) for name in colors if name not in kept)
+                    return found.bind(lambda values: keys.write(user, dict(values), scope=rollback))
 
-                with ExitStack() as rollback:
-                    writes = completed(
-                        Descriptor
-                        .resolve(owner, "value", bpy.types.Property)
-                        .map(lambda descriptor, owner=owner: descriptor.read(owner))
-                        .bind(lambda value: converted_value(tuple[float, float, float, float], owner, value))
-                        .bind(recolor)
-                        .bind(lambda value: holder().bind(lambda live: write(live, {"value": value}, scope=rollback)).map(bool))
-                        for holder in holders
-                        for owner in holder().to_option().to_list()
-                    )
-                    return commit(writes.bind(lambda changed: stamp.write(scene, target).map(lambda _: any(changed))), rollback)
+                return self.stays(addon, scene, user).map(lambda names: frozenset(map(keys.native, names))).bind(turned)
 
             def each(scene: bpy.types.Scene, source: str) -> Outcome[bool]:
-                return Ok(False) if source == target else processor(source, target).bind(partial(converted, scene))
+                if source == target:
+                    return Ok(False)
+                with ExitStack() as rollback:
+                    writes = processor(source, target).bind(lambda cpu: completed(entered(scene, cpu, rollback, user, group) for user, group in group_users(scene)))
+                    return commit(writes.bind(lambda changed: stamp.write(scene, target).map(lambda _: any(changed))), rollback)
 
             def remembered(wrote: tuple[bool, ...]) -> Option[str]:
                 self.previous[addon].name = target
@@ -107,42 +106,58 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 def converted[T](held: T, source: str, target: str, config: PyOpenColorIO.Config, /) -> Outcome[T]:
-    """Converts every color a record or a tuple of records holds, in its controls and its color ramps, between two working spaces.
+    """Converts every color a record or a tuple of records holds between two working spaces, its color ramps included, except those marked `Unmanaged`.
 
     Returns:
         The same record with its colors in the target and their opacity kept, or the fault of a space the configuration lacks.
     """
 
-    def recolored(cpu: PyOpenColorIO.CPUProcessor) -> Outcome[T]:
-        def color(value: tuple[float, ...]) -> Outcome[tuple[float, ...]]:
-            return called(cpu.applyRGB, source, value[:3]).map(lambda rgb: (*rgb, *value[3:]))
-
+    def walked[V](cpu: PyOpenColorIO.CPUProcessor, value: V, annotation: object = None) -> Outcome[V]:
         def member(part: Part) -> Outcome[tuple[str, object]]:
-            colored = part.socket.filter(lambda socket: socket.base is bpy.types.NodeSocketColor).is_some()
-            return (converted_value(tuple[float, ...], part.name, part.value).bind(color) if colored else walked(part.value, part.annotation)).map(lambda value: (part.name, value))
+            colored = isinstance(part.value, ColorRamp) or part.socket.filter(lambda socket: socket.base is bpy.types.NodeSocketColor).is_some()
+            found = Ok(part.value) if keeps_numbers(part) else recolor(cpu, part.value) if colored else walked(cpu, part.value, part.annotation)
+            return found.map(lambda turned: (part.name, turned))
 
-        def walked[V](value: V, annotation: object = None) -> Outcome[V]:
-            match value:
-                case ColorRamp(stops=stops) as ramp:
-                    return accumulated(color(stop.color) for stop in stops).map(
-                        lambda colors: msgspec.structs.replace(ramp, stops=tuple(msgspec.structs.replace(stop, color=turned) for stop, turned in zip(stops, colors, strict=True)))
-                    )
-                case msgspec.Struct() as record:
-                    return accumulated(map(member, parts(record, annotation))).map(lambda rows: msgspec.structs.replace(record, **dict(rows)))
-                case tuple() as members:
-                    return accumulated(map(member, parts(members, annotation))).map(lambda rows: type(members)(item for _, item in rows) if rows else members)
-                case _:
-                    return Ok(value)
+        rows = accumulated(map(member, parts(value, annotation))).map(dict[str, object])
+        match value:
+            case msgspec.Struct() as record:
+                return rows.map(lambda changes: msgspec.structs.replace(record, **changes))
+            case tuple() as members:
+                return rows.map(lambda changes: type(members)(changes.values()) if changes else members)
+            case _:
+                return Ok(value)
 
-        return walked(held)
-
-    return Ok(held) if source == target else space_processor(config, source, target).bind(recolored)
+    return Ok(held) if source == target else space_processor(config, source, target).bind(lambda cpu: walked(cpu, held))
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
+def recolor(cpu: PyOpenColorIO.CPUProcessor, value: object, /) -> Outcome[ColorRamp | tuple[float, ...]]:
+    """Converts a color or every stop of a color ramp, and keeps its opacity."""
 
-WORKING_SPACE: Final = WorkingSpace()
+    def turned(color: tuple[float, ...]) -> Outcome[tuple[float, ...]]:
+        return called(cpu.applyRGB, color, color[:3]).map(lambda rgb: (*rgb, *color[3:]))
+
+    match value:
+        case ColorRamp(stops=stops) as ramp:
+            return accumulated(turned(stop.color) for stop in stops).map(
+                lambda colors: msgspec.structs.replace(ramp, stops=tuple(msgspec.structs.replace(stop, color=color) for stop, color in zip(stops, colors, strict=True)))
+            )
+        case _:
+            return converted_value(tuple[float, ...], cpu, value).bind(turned)
+
+
+def unmanaged(held: object, /, *path: object, annotation: object = None) -> Iterator[Identifier]:
+    """Returns the key of every control of a record marked `Unmanaged`, itself or by what holds it, under a path."""
+    return (
+        key
+        for part in parts(held, annotation)
+        for key in ((name for name, _ in part.controls(*path)) if keeps_numbers(part) else unmanaged(part.value, *path, part.name, annotation=part.annotation) if part.socket.is_none() else ())
+    )
+
+
+def keeps_numbers(part: Part, /) -> bool:
+    return any(entry is Unmanaged for _, metadata in value_types(part.annotation) for entry in metadata)
+
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["WORKING_SPACE"]
+__all__ = ["DisplayColor", "SceneColor", "Unmanaged"]

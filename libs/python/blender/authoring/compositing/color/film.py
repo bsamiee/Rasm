@@ -8,6 +8,7 @@ import msgspec
 import numpy
 
 from rasm.compositing.color.transforms import AXES, extreme
+from rasm.compositing.color.working_space import Unmanaged
 from rasm.nodes.expressions.matrices import combine_matrix, invert_matrix, transform_direction
 from rasm.nodes.expressions.values import clamp, combine_xyz, Expr, Input, math, mix, positive, vector_math
 from rasm.nodes.groups.functions import node_group
@@ -22,7 +23,7 @@ STOCK: Final = Film()
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Filter = Annotated[tuple[Unit, Unit, Unit], msgspec.Meta(extra={"color": True})]
+type Filter = Annotated[tuple[Unit, Unit, Unit], Unmanaged, msgspec.Meta(extra={"color": True})]
 type Triple = tuple[float, float, float]
 
 
