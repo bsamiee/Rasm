@@ -3,8 +3,8 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/marks.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -176,9 +176,9 @@ static inline auto scattered(const Scattered_marks marks, const float2 point, co
         const float density = 1.0F / (marks.spacing * marks.spacing);
         const float filled = round ? M_PI_4_F * law.mean_square() * (1.0F - 0.7F * marks.softness) : M_PI_4_F * marks.width * metal::sqrt(law.mean_square());
         const float seen = frequency_clamp(texel / marks.size);
-        const auto search = Strewn_marks::around(point * frame, int2(0), Strewn_marks::cell_of(box, marks.spacing), box + texel, density * bursts.strongest(), crowd, own);
+        const auto search = Poisson_points::around(point * frame, int2(0), Poisson_points::cell_of(box, marks.spacing), box + texel, density * bursts.strongest(), crowd, own);
         const Mark_cover near = fold(Steps<most_steps>(seen > 0.0F ? search.count() : 0U), Mark_cover{0.0F, 0.0F, 0.0F, float2(0.0F)}, [&](const uint step, const Mark_cover held) {
-            const Strewn_mark mark = search(step);
+            const Poisson_point mark = search(step);
             const auto met = [&] {
                 const uint4 words = pcg(uint4(mark.key, 0U, 0U, 1U));
                 const float4 body = unit_draws(words);
@@ -188,7 +188,7 @@ static inline auto scattered(const Scattered_marks marks, const float2 point, co
             };
             return mark.near && mark.rank < search.wanted(density * bursts(mark.site, branch(own, 1U))) ? met() : held;
         });
-        const float mean = Strewn_marks::mean_share(density, filled, seen) * (1.0F - 0.5F * marks.variation);
+        const float mean = Poisson_points::mean_share(density, filled, seen) * (1.0F - 0.5F * marks.variation);
         return Mark_cover{mean + (1.0F - mean) * seen * near.covered, seen * near.rim, seen * near.level, seen * (frame * near.slope)};
     };
     return marks.spacing > 0.0F && marks.size > 0.0F ? found() : Mark_cover{0.0F, 0.0F, 0.0F, float2(0.0F)};

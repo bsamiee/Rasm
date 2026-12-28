@@ -5,6 +5,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/distributions.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/surfaces/location.h"
 #include "noise.h"
 
@@ -78,6 +79,87 @@ struct Boolean_element {
     float radius;
     float4 draw;
     uint4 words;
+};
+
+// --- [MARKS]
+
+struct Mark_law {
+    static constexpr constant float widest MEANING("Deviations past which no mark is drawn") = 2.5F;
+
+    float size MEANING("Median length or diameter");
+    float size_spread MEANING("Deviation of the logarithm of size") = 0.0F;
+    float angle = 0.0F;
+    float angle_spread MEANING("Deviation of the direction. Past 1 every direction up to it is as likely") = 0.0F;
+
+    auto sized(const float draw) const -> float { return size * metal::exp(size_spread * metal::clamp(normal_quantile(draw), -widest, widest)); }
+
+    auto turned(const float draw) const -> float { return angle + angle_spread * (angle_spread > 1.0F ? 2.0F * draw - 1.0F : metal::clamp(normal_quantile(draw), -widest, widest)); }
+
+    auto mean_square() const -> float { return size * size * metal::exp(2.0F * size_spread * size_spread); }
+
+    auto longest() const -> float { return size * metal::exp(widest * size_spread); }
+
+    auto leaning(const float bent = 0.0F) const -> float { return metal::sin(metal::min(metal::abs(angle) + widest * angle_spread + bent, M_PI_2_F)); }
+};
+
+struct Mark_bursts {
+    float clear MEANING("Share of the area left clear between bursts, 0 for marks spread evenly");
+    float size MEANING("Size of a burst");
+
+    auto strongest() const -> float {
+        constexpr float ramped = 0.875F;
+        return clear > 0.0F ? 1.0F / (ramped * (1.0F - clear)) : 1.0F;
+    }
+
+    auto operator()(const float2 site, const uint field) const -> float {
+        constexpr float ramp = 0.25F;
+        const auto level = [&] { return normal_survival(-gradient_noise(site / size, field) / noise_deviation); };
+        return clear > 0.0F ? metal::saturate((level() - clear) / (ramp * (1.0F - clear))) * strongest() : 1.0F;
+    }
+};
+
+// --- [POINTS]
+
+struct Poisson_point {
+    float2 apart MEANING("Way from it to the place asked about");
+    float2 site MEANING("Its place on the whole field");
+    uint key;
+    float rank MEANING("Points its cell must want for this one to be there. A higher density adds points and moves none");
+    bool near;
+};
+
+struct Poisson_points {
+    float2 place;
+    float2 margin;
+    float2 cell;
+    int2 shift;
+    Cell_window<2> window;
+    uint slots;
+    uint field;
+
+    static auto cell_of(const float2 reach, const float least) -> float2 { return metal::exp2(metal::ceil(metal::log2(metal::max(2.0F * reach, least)))); }
+
+    static auto around(const float2 place, const int2 shift, const float2 cell, const float2 margin, const float most, const uint crowd, const uint field) -> Poisson_points {
+        constexpr uint widest = 256U;
+        const Cell_window<2> window = Cell_window<2>::between(int2(metal::floor((place - margin) / cell)), int2(metal::floor((place + margin) / cell)), widest);
+        return {place, margin, cell, shift, window, uint(metal::clamp(metal::ceil(most * cell.x * cell.y), 0.0F, float(crowd))), field};
+    }
+
+    auto count() const -> uint { return window.count() * slots; }
+
+    static auto mean_share(const float density, const float area, const float seen) -> float { return -expm1(-density * area) * (1.0F - seen); }
+
+    auto wanted(const float density) const -> float { return density * cell.x * cell.y; }
+
+    auto operator()(const uint step) const -> Poisson_point {
+        const uint slot = step % slots;
+        const int2 beside = window[step / slots];
+        const int2 whole = beside + shift;
+        const uint4 words = pcg(uint4(uint2(whole), slot, field));
+        const float4 where = unit_draws(words);
+        const float2 apart = place - (float2(beside) + where.xy) * cell;
+        return {apart, (float2(whole) + where.xy) * cell, words.w, float(slot) + where.z, metal::all(metal::abs(apart) < margin)};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

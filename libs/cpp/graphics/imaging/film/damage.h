@@ -380,10 +380,11 @@ static inline packed_float2 imaging_film_gate_reach(const Film_gate gate) {
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/boolean_model.h"
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/marks.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"
@@ -604,7 +605,7 @@ struct Film_mark {
 
     auto path(const float2 local, const Film_rows rows, const Film_sight sight, const Film_layers layers) const -> Film_trace {
         struct Walk {
-            Path_touch found;
+            Polyline_nearest found;
             float3 last;
         };
 
@@ -612,7 +613,7 @@ struct Film_mark {
         const auto place = [&](const uint index) { return size * float2(read(index).across, read(index).along); };
         const auto drawn = [&] {
             const Steps<uint(film_damage_limit_points) - 1U> segments(kind.points - 1U);
-            const Path_touch touch = fold(segments, Walk{{}, float3(place(0U), 0.0F)}, [&](const uint index, const Walk held) {
+            const Polyline_nearest touch = fold(segments, Walk{{}, float3(place(0U), 0.0F)}, [&](const uint index, const Walk held) {
                 const float2 next = place(index + 1U);
                 const float3 to(next, held.last.z + metal::distance(held.last.xy, next));
                 return Walk{held.found.against(local, held.last, to, index), to};
@@ -757,7 +758,7 @@ struct Film_mark {
 // --- [SEARCH]
 
 struct Nearby_marks {
-    Strewn_marks strewn;
+    Poisson_points strewn;
     uint order;
     bool scattered;
     float2 center;
@@ -793,12 +794,12 @@ struct Film_marked {
         const float2 center = turned * point;
         const float2 reach = Film_mark::reach(kind, median(kind), drawings.tall(kind));
         const float2 margin = reach + metal::float2x2(metal::abs(turned[0]), metal::abs(turned[1])) * half_box + Film_mark::softness(kind, marking);
-        const float2 cell = Strewn_marks::cell_of(reach, narrowest);
+        const float2 cell = Poisson_points::cell_of(reach, narrowest);
         const float lifted = fold(Steps<film_damage_limit_events>(marking.events), 1.0F, [&](const uint event, const float held) { return held + metal::max(rows.events[event].lift, 0.0F); });
         const Film_place at = strip && scattered ? frame.strip(point, cell.y) : Film_place{strip ? frame.after(kind.span.first, point) : center, 0};
         const float2 place_of = scattered ? at.at : at.at - float2(kind.across, pitch() * (kind.along + (kind.size > 0.0F ? 0.0F : 0.5F * float(metal::max(kind.span.count, 1U) - 1U))));
         const uint field = pcg(uint4(frame.draws(kind.seed), uint(kind.shape), uint(kind.place), 0U)).x;
-        const Strewn_marks strewn = Strewn_marks::around(place_of, int2(0, at.turn), cell, margin, lifted * density(kind) * bursts(kind).strongest(), film_damage_limit_crowd, field);
+        const Poisson_points strewn = Poisson_points::around(place_of, int2(0, at.turn), cell, margin, lifted * density(kind) * bursts(kind).strongest(), film_damage_limit_crowd, field);
         const float step = strip ? kind.interval * pitch() : 0.0F;
         const float last = kind.span.count > 0U ? metal::ceil(float(kind.span.count) / metal::max(kind.interval, FLT_MIN)) - 1.0F : INFINITY;
         const float2 copies(metal::max(metal::ceil((place_of.y - margin.y) / step), 0.0F), metal::min(metal::floor((place_of.y + margin.y) / step), last));
@@ -849,7 +850,7 @@ private:
     [[gnu::always_inline]] auto scattered(const thread Nearby_marks& held, const uint step) const -> Film_candidate {
         const Film_marks kind = rows.marks[held.order];
         const Film_frame frame = marking.frame;
-        const Strewn_mark mark = held.strewn(step);
+        const Poisson_point mark = held.strewn(step);
         const float2 at = held.center - mark.apart;
         const auto wanted = [&] {
             const float frames = float(frame.index) + (kind.place == film_place_code_strip ? at.y / pitch() : 0.0F);

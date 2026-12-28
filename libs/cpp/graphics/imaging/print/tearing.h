@@ -5,8 +5,8 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/coverage.h"
-#include "graphics/shading/fields/marks.h"
 #include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
 #include "variation.h"
@@ -166,14 +166,14 @@ static inline auto fastened(const Fastener fastener, const float2 point, const f
 template <typename Rip, typename Path>
 static inline auto ripped(const Rip rip, const uint row, const Path path, const float2 point, const float2 grain, const float fiber, const float texel, const uint field) -> Rip_place {
     const float4 whole = path.read(uint2(rip_table_steps + rip_table_runs, row));
-    const auto searched = [&](const uint run, const Path_touch held) {
+    const auto searched = [&](const uint run, const Polyline_nearest held) {
         const float4 bound = path.read(uint2(rip_table_steps + run, row));
         const float apart = metal::max(metal::distance(point, bound.xy) - bound.z, 0.0F);
         const uint first = run * rip_table_run;
         const auto walked = [&] {
             struct Walking {
                 float3 last;
-                Path_touch touch;
+                Polyline_nearest touch;
             };
 
             return fold(Steps<rip_table_run>(metal::min(uint(rip_table_run), rip_table_steps - 1U - first)),
@@ -186,7 +186,7 @@ static inline auto ripped(const Rip rip, const uint row, const Path path, const 
         };
         return apart * apart <= held.squared ? walked() : held;
     };
-    const Path_touch found = fold(Steps<rip_table_runs>(), Path_touch{}, searched);
+    const Polyline_nearest found = fold(Steps<rip_table_runs>(), Polyline_nearest{}, searched);
 
     const bool opened = rip.action == rip_action_opened;
     const float distance = metal::sqrt(found.squared);
