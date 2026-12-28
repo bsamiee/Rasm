@@ -34,12 +34,13 @@
         "kettle": {
             "base": "plain",
             "synonyms": ["steam", "spout", "boiling water"],
-            "source": "0.97 g of steam a second, which 2.2 kW boil off at 2.26 MJ/kg, leaves a spout 3 cm wide at 2.3 m/s. The smoke is a mark for the share of steam, too thin to weigh anything",
+            "source": "0.97 g of steam a second, which 2.2 kW boil off at 2.26 MJ/kg, leaves a spout 3 cm wide at 2.3 m/s, at a Reynolds number of 3,400, where the eddies of a pipe are 0.16 of its power of -1/8. The rim is estimated. The smoke is a mark for the share of steam, too thin to weigh anything",
             "shape": { "radius": 0.015, "extent": [0.015, 0.015, 0.015] },
             "matter": { "temperature": 373.15, "smoke": 0.001 },
             "rates": { "temperature": 200.0, "smoke": 200.0 },
             "velocity": [0.0, 2.3, 0.0],
-            "push": 200.0
+            "push": 200.0,
+            "mouth": { "rim": 0.005, "unsteadiness": 0.06 }
         },
         "cold_fog": {
             "base": "plain",
