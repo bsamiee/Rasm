@@ -12,6 +12,7 @@
 #include "graphics/scheduling/ordering.hxx"
 #include "graphics/scheduling/plan.hxx"
 #include "graphics/simulation/domain.hxx"
+#include "graphics/simulation/fluids/poisson.hxx"
 
 namespace graphics::simulation {
 namespace {
@@ -67,14 +68,7 @@ struct Tank {
         const auto drains = plan.scratch(volume);
         const Multigrid::Equation equation{.solution = plan.scratch(volume), .source = plan.scratch(volume)};
         run(plan, "simulation_liquid_pressure", cells, {faces, drains, equation.source}, {.resources = {grid, walls, moving, container}, .records = {Record{frame}}});
-        const auto sides = [&](const auto& ends, simulation_side kind) {
-            return std::ranges::fold_left(std::views::indices(3U), 0U, [&](std::uint32_t mask, std::uint32_t axis) { return mask | (ends[axis] == kind ? 1U << axis : 0U); });
-        };
-        const auto& domain = frame.domain;
-        const multigrid_box box{
-            .size = domain.size, .joined = sides(domain.lower, simulation_side_periodic), .open = sides(domain.lower, simulation_side_open) | (sides(domain.upper, simulation_side_open) << 3U)
-        };
-        const Multigrid system{plan, box, {.cells = cells, .kind = scheduling_resource_kind_volume, .faces = faces, .drains = drains, .format = scheduling_format_rgba32_float}};
+        const Multigrid system{plan, box_of(frame.domain), {.cells = cells, .kind = scheduling_resource_kind_volume, .faces = faces, .drains = drains, .format = scheduling_format_rgba32_float}};
         system.solve(plan, equation, frame.cycles);
         return equation.solution;
     }

@@ -41,6 +41,17 @@ auto lines_of(const simulation_domain& domain, const std::array<std::uint32_t, 3
 
 }
 
+auto box_of(const simulation_domain& domain, simulation_side edge) -> multigrid_box {
+    const auto sides = [](std::span<const simulation_side, 3U> ends, simulation_side kind) static {
+        return std::ranges::fold_left(std::views::indices(ends.size()), 0U, [&](std::uint32_t mask, std::size_t axis) { return mask | (ends[axis] == kind ? 1U << axis : 0U); });
+    };
+    return {
+        .size = domain.size,
+        .joined = sides(domain.lower, simulation_side_periodic) & sides(domain.upper, simulation_side_periodic),
+        .open = sides(domain.lower, edge) | sides(domain.upper, edge) << std::size(domain.lower)
+    };
+}
+
 auto longest_line(const simulation_domain& domain, const std::array<std::uint32_t, 3>& cells) -> std::uint32_t {
     return std::ranges::fold_left(lines_of(domain, cells), 0U, [](std::uint32_t held, const Line& line) static { return std::max(held, line.length); });
 }

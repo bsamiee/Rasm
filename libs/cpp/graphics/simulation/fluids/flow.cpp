@@ -440,21 +440,6 @@ auto fed(const Stage& stage, simulation_fluid_frame frame, const Rows& rows, std
     };
 }
 
-auto sides_of(std::span<const simulation_side, 3U> sides, simulation_side wanted) -> std::uint32_t {
-    return std::ranges::fold_left(std::views::zip(std::views::iota(0U), sides), 0U, [wanted](std::uint32_t held, const auto& row) {
-        const auto& [axis, side] = row;
-        return held | (side == wanted ? 1U : 0U) << axis;
-    });
-}
-
-auto box_of(const simulation_domain& domain, simulation_side edge = simulation_side_open) -> multigrid_box {
-    return {
-        .size = domain.size,
-        .joined = sides_of(domain.lower, simulation_side_periodic) & sides_of(domain.upper, simulation_side_periodic),
-        .open = sides_of(domain.lower, edge) | sides_of(domain.upper, edge) << std::size(domain.lower)
-    };
-}
-
 auto pressed(Plan& plan, const Stage& stage, const simulation_fluid_frame& frame, Resource loads, const Multigrid::Equation& equation, Resource guess) -> void {
     const auto weights = plan.scratch(grid_of(scheduling_format_rgba16_float, stage.coarse));
     run(plan, "simulation_weights", stage.coarse, {weights, guess != Resource::none ? equation.solution : Resource::none}, {.resources = {loads, stage.faces, guess}, .records = {Record{frame}}});
