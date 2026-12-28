@@ -28,7 +28,7 @@
 
 #include "data/outcomes/traversal.hpp"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "requests.hpp"
 

@@ -16,7 +16,7 @@
 #include "metal/image.hpp"
 
 extern "C" {
-#include "graphics/charts/bins.h"
+#include "graphics/charts/cells.h"
 #include "graphics/charts/frame.h"
 #include "graphics/charts/marks.h"
 #include "graphics/shading/color/spaces.h"

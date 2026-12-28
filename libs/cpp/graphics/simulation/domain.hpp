@@ -19,7 +19,7 @@
 #include "data/outcomes/traversal.hpp"
 #include "domain.h"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "graphics/shading/fields/pictures.h"
 #include "graphics/simulation/fluids/flow.h"

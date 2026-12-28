@@ -19,8 +19,7 @@
 #include "evaluations.hpp"
 #include "formings.hpp"
 #include "graphics/materials/library.hpp"
-#include "graphics/scheduling/pipelines.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "placement.hpp"
 #include "surveys.hpp"
 #include "windows.hpp"
@@ -82,7 +81,7 @@ struct Stages {
 
     auto formings() const -> std::span<const Forming_plan> { return plans_; }
 
-    auto dispatches_of(const Forming_step& step) const -> std::vector<Dispatch>;
+    auto dispatches_of(const Forming_plan& plan, const Forming_step& step) const -> std::vector<Dispatch>;
 
     auto tile_texels() const -> std::size_t { return std::size_t{side} * side; }
 

@@ -5,7 +5,6 @@
 
 #include <bitset>
 #include <chrono>
-#include <compare>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -22,7 +21,8 @@
 #include <vector>
 
 #include "outcome.hpp"
-#include "plan.h"
+#include "queue.hpp"
+#include "timing.hpp"
 
 #pragma clang assume_nonnull begin
 
@@ -35,119 +35,7 @@ inline constexpr auto texture_slots = 128UZ;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-// --- [DESCRIPTORS]
-
-struct Constant {
-    std::uint32_t index{};
-    std::uint32_t value{};
-    MTLDataType type{MTLDataTypeUInt};
-
-    auto operator<=>(const Constant&) const = default;
-};
-
-struct Function {
-    std::string name;
-    std::vector<Constant> constants{};
-
-    auto operator<=>(const Function&) const = default;
-
-    auto specialized() const -> std::string;
-};
-
-struct Chain {
-    std::string name;
-    std::vector<Function> steps;
-    std::string advance{};
-    std::uint32_t inputs{2U};
-
-    auto operator<=>(const Chain&) const = default;
-};
-
-struct Color_target {
-    MTLPixelFormat format{};
-    scheduling_blend blend{};
-    bool written{true};
-
-    auto operator<=>(const Color_target&) const = default;
-};
-
-struct Raster {
-    std::string vertex;
-    std::string object{};
-    std::vector<Color_target> targets{};
-    scheduling_primitive primitive{scheduling_primitive_triangle};
-    scheduling_comparison comparison{scheduling_comparison_always};
-    bool deepens{};
-
-    auto operator<=>(const Raster&) const = default;
-};
-
-struct Kernel {
-    std::string name;
-    std::vector<Constant> constants{};
-    std::vector<std::string> reachable{};
-    std::optional<Chain> chain{};
-    id<MTLLibrary> _Nullable library{};
-    std::optional<std::uint32_t> omitted{};
-    std::optional<Raster> raster{};
-
-    auto operator<(const Kernel& other) const -> bool;
-};
-
 // --- [COMPILED_PIPELINES]
-
-struct Cost {
-    double work{};
-    double seconds{};
-    double rate{};
-    double largest{};
-    double proven{};
-
-    auto known() const -> bool { return work > 0.0; }
-
-    auto estimate(double size) const -> double;
-    auto permits(double size, double budget) const -> bool;
-    auto observed(double size, double elapsed) const -> Cost;
-    auto scaled(double change, double size) const -> Cost;
-
-private:
-    auto fixed() const -> double;
-};
-
-class Timing {
-public:
-    Timing() = default;
-    explicit Timing(const Cost& neighbor);
-
-    auto read() const -> Cost {
-        const std::unique_lock held{lock_};
-        return cost_.known() ? cost_ : guess();
-    }
-
-    auto tried() const -> Cost {
-        const std::unique_lock held{lock_};
-        return trial_;
-    }
-
-    auto measured() const -> Cost {
-        const std::unique_lock held{lock_};
-        return cost_;
-    }
-
-    auto update(bool trial, std::invocable<Cost> auto learn) -> void {
-        const std::unique_lock held{lock_};
-        auto& learned = trial ? trial_ : cost_;
-        learned = std::invoke(std::move(learn), learned);
-    }
-
-private:
-    auto guess() const -> Cost;
-
-    Cost cost_{};
-    Cost trial_{};
-    Cost neighbor_{};
-    mutable std::mutex lock_{};
-};
 
 struct Raster_state {
     id<MTLRenderPipelineState> pipeline;
@@ -168,8 +56,9 @@ public:
 
     auto built() const -> std::optional<std::chrono::duration<double>> { return built_; }
 
-    auto timing(std::uint64_t workload = 0U) const -> std::shared_ptr<Timing>;
-    auto cost(std::uint64_t workload = 0U) const -> Cost;
+    auto timing(std::uint64_t workload) const -> std::shared_ptr<Timing> { return timings_->timing(workload); }
+
+    auto cost(std::uint64_t workload) const -> Cost { return timings_->cost(workload); }
 
     auto uses_buffer(std::size_t slot) const -> bool { return buffers_[slot]; }
 
@@ -182,18 +71,6 @@ public:
     auto needs_scratch() const -> bool { return needs_scratch_; }
 
 private:
-    struct Workload {
-        std::uint64_t key;
-        std::shared_ptr<Timing> timing;
-    };
-
-    struct Workloads {
-        std::mutex lock{};
-        std::vector<Workload> recent{};
-
-        auto begun() const -> std::shared_ptr<Timing>;
-    };
-
     Pipeline_state state_;
     std::optional<std::chrono::duration<double>> built_;
     std::bitset<buffer_slots> written_buffers_{};
@@ -201,7 +78,7 @@ private:
     std::bitset<buffer_slots> buffers_{};
     std::bitset<texture_slots> textures_{};
     bool needs_scratch_{};
-    std::shared_ptr<Workloads> workloads_{std::make_shared<Workloads>()};
+    std::shared_ptr<Timings> timings_{std::make_shared<Timings>()};
 };
 
 class Pipelines {

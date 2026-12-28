@@ -221,16 +221,15 @@ template <typename Stage, bool Loses = false, auto... Part>
 [[kernel]] void material_formed(const device Stage& record [[buffer(0)]],
     constant material_following& following [[buffer(1), function_constant(material_is_varied)]],
     constant Material_region& region [[buffer(2)]],
-    const device Surface_state* before [[buffer(3)]],
-    device Surface_state* after [[buffer(4)]],
+    device Surface_state* state [[buffer(4)]],
     const device Surface_state* second [[buffer(5)]],
     constant Material_history& history [[buffer(material_history_slot), function_constant(material_has_losses)]]) {
     const uint index = Bake_pixel{region}.index;
     const auto past = [&] { return Stage_history{history, index}; };
     const auto run = [&]() __attribute__((always_inline)) {
-        const Surface_location stock = before[index].stock;
-        const Dual<2> ground = before[index].coat;
-        const Surface_state held = material_has_losses ? past().given(before[index]) : before[index];
+        const Surface_location stock = state[index].stock;
+        const Dual<2> ground = state[index].coat;
+        const Surface_state held = material_has_losses ? past().given(state[index]) : state[index];
         const auto form = [&](const Stage& own) __attribute__((always_inline)) {
             const Stage whole = stated<Part...>(own);
             if constexpr (Stage::surfaces == 2U) {
@@ -240,8 +239,8 @@ template <typename Stage, bool Loses = false, auto... Part>
                 return formed_after<Loses>(whole, held, past);
             }
         };
-        material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, after[index], form) : void(after[index] = form(record));
-        material_has_losses ? past().settle(stock, ground, held.stock, after[index]) : void();
+        material_is_varied ? formed_following(Stage_controls<Stage>{record, following, index}, state[index], form) : void(state[index] = form(record));
+        material_has_losses ? past().settle(stock, ground, held.stock, state[index]) : void();
     };
     const bool skips = material_has_losses ? past().skipped() : false;
     skips ? void() : run();

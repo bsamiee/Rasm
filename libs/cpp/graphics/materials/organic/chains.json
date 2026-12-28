@@ -226,7 +226,10 @@
                 {
                     "stage": "material_folding",
                     "opening": 0.6,
-                    "crushing": { "base": "crushed", "size": 0.12, "count": 4, "slope": 0.1, "evenness": 0.4, "patch": 0.2, "width": 0.0008, "wear": 0.5, "seed": 14 },
+                    "crushing": { "base": "crushed", "size": 0.12, "count": 4, "slope": 0.1, "evenness": 0.4, "patch": 0.2, "width": 0.0008, "wear": 0.25, "seed": 14 },
+                    "companions": { "length": 0.026, "length_spread": 0.8, "width": 0.0006, "width_spread": 0.6, "depth": -0.00004, "depth_spread": 0.6, "curvature_spread": 8.0, "orientation_spread": 0.1, "density": 0.3, "density_spread": 0.6, "taper": 1.0, "seed": 15 },
+                    "companion_reach": 0.01,
+                    "companion_wear": 0.6,
                     "stiffness": { "thickness": 0.0012, "relaxation": 0.03, "softness": 0.5, "crossing": 0.01 },
                     "face": { "core": [0.42, 0.27, 0.16], "baring": 0.6, "whitening": 0.1, "roughness": 0.7, "tuft": 0.0005, "nap": 2e-5 }
                 },

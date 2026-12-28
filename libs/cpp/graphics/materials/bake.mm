@@ -14,7 +14,7 @@
 
 #include "data/outcomes/borrowed.hpp"
 #include "design.hpp"
-#include "graphics/scheduling/schedule.hpp"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/transients.hpp"
 
 using graphics::materials::alike;

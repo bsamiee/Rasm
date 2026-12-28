@@ -1,6 +1,5 @@
 #pragma once
 
-#include "columns.h"
 #include "frame.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/response.h"

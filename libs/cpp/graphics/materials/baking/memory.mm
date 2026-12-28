@@ -12,7 +12,6 @@
 #include <vector>
 
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/schedule.hpp"
 
 using graphics::scheduling::Demand;
 using graphics::scheduling::Pass;
@@ -40,9 +39,10 @@ auto seconds_of(const Stages& stages, const Memory_plan& plan) -> double {
     std::vector<Step> steps{};
     const auto form = [&](std::size_t surface, const Window& over, std::size_t times) {
         const auto grid = MTLSizeMake(static_cast<std::size_t>(over.size.x), static_cast<std::size_t>(over.size.y) * times, 1U);
-        const auto dispatches = [&](const Forming_step& step) { return stages.dispatches_of(step); };
+        const auto& forming = stages.formings()[surface];
+        const auto dispatches = [&](const Forming_step& step) { return stages.dispatches_of(forming, step); };
         const auto priced = [&](const Dispatch& own) { return Step{Pass{.kernel = own.kernel, .grid = grid, .workload = own.workload}}; };
-        steps.append_range(stages.formings()[surface].steps | std::views::transform(dispatches) | std::views::join | std::views::transform(priced));
+        steps.append_range(forming.steps | std::views::transform(dispatches) | std::views::join | std::views::transform(priced));
     };
     form(program.surfaces.nodes.size(), domain.all(), 1U);
     std::ranges::for_each(surveys.held, [&](const Relief_survey& survey) {

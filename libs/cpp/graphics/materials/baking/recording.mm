@@ -7,7 +7,6 @@
 
 #include "bake.hpp"
 #include "graphics/scheduling/queue.hpp"
-#include "graphics/scheduling/schedule.hpp"
 
 using graphics::scheduling::Cause;
 using graphics::scheduling::contain;

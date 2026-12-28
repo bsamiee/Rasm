@@ -217,10 +217,10 @@ struct Laid_rows {
     auto below(const float2 point, const float offset) const -> float { return metal::floor(metal::dot(point, axes[1]) / pitch - offset); }
 
     auto row(const float2 point, const float number, const float offset, const uint seed) const -> Laid_row {
-        const float round = metal::floor(number / cycle);
-        const int2 site = repeat.wrapped(int2(0, int(round)));
+        const float before = metal::floor(number / cycle);
+        const int2 site = repeat.wrapped(int2(0, int(before)));
         const float2 local = point * axes;
-        const float own = float(site.y) * cycle + number - round * cycle;
+        const float own = float(site.y) * cycle + number - before * cycle;
         return {own, {local.x - number * slide + float(site.x) * step, axes[0]}, {local.y - (number + offset) * pitch, axes[1]}, pcg(uint4(as_type<uint>(int(own)), seed, 0U, 9U))};
     }
 };

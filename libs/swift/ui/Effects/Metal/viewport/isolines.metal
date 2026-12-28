@@ -1,6 +1,6 @@
 #include <SwiftUI/SwiftUI_Metal.h>
 
-#include "graphics/charts/scaled.h"
+#include "graphics/charts/cells.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/value_scale.h"

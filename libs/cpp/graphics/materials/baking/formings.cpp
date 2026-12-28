@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <compare>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -213,7 +214,9 @@ private:
         };
         std::ranges::for_each(numbered | std::views::filter(opens), [&](const auto& entry) {
             const auto& [index, step] = entry;
-            const auto free = std::ranges::find_if(ends, [&](std::size_t end) { return end < static_cast<std::size_t>(index); });
+            const auto at = static_cast<std::size_t>(index);
+            const bool replaces = step.work == Forming_work::stage && step.before != step.second && step.before != step.found && plan_.last[step.before] == at;
+            const auto free = replaces ? std::ranges::next(ends.begin(), static_cast<std::ptrdiff_t>(plan_.slots[step.before])) : std::ranges::find_if(ends, [=](std::size_t end) { return end < at; });
             plan_.slots[step.after] = static_cast<std::size_t>(free - ends.begin());
             auto& slot = free != ends.end() ? *free : ends.emplace_back();
             slot = plan_.last[step.after];

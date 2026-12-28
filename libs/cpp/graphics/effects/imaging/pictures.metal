@@ -7,7 +7,6 @@
 // --- [PICTURES]
 
 INSTANTIATE_EFFECT(effect_image);
-INSTANTIATE_EFFECT(effect_fill);
 INSTANTIATE_EFFECT(effect_flat_panel);
 INSTANTIATE_NAMED_EFFECT("effect_gain_decode", Gain_decode);
 INSTANTIATE_NAMED_EFFECT("effect_deband", Deband);

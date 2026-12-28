@@ -103,6 +103,9 @@ static inline packed_float3 shading_white_converted(const packed_float3 xyz, con
 
 // --- [OKLAB]
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wfloat-equal"
+
 static inline float shading_oklab_root(const float light) {
     const float root = PRECISE(pow)(light < 0.0F ? -light : light, 1.0F / 3.0F);
     return light < 0.0F ? -root : root;
@@ -152,10 +155,10 @@ static inline packed_float3 shading_rgb_to_oklab(const packed_float3 rgb) {
 }
 
 static inline packed_float3 shading_oklab_to_rgb(const packed_float3 lab) {
-    const float l = lab.x + 0.3963377774F * lab.y + 0.2158037573F * lab.z;
-    const float m = lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z;
-    const float s = lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z;
-    const packed_float3 light = {l * l * l, m * m * m, s * s * s};
+    const float cone_l = lab.x + 0.3963377774F * lab.y + 0.2158037573F * lab.z;
+    const float cone_m = lab.x - 0.1055613458F * lab.y - 0.0638541728F * lab.z;
+    const float cone_s = lab.x - 0.0894841775F * lab.y - 1.2914855480F * lab.z;
+    const packed_float3 light = {cone_l * cone_l * cone_l, cone_m * cone_m * cone_m, cone_s * cone_s * cone_s};
     const packed_float3 rgb = shading_cones_to_rgb(light);
     const packed_float3 gray = {light.x, light.x, light.x};
     return lab.y * lab.y + lab.z * lab.z > 0.0F ? rgb : gray;
@@ -167,6 +170,8 @@ static inline float shading_oklab_difference(const packed_float3 from, const pac
     const packed_float3 step = {to.x - from.x, 2.0F * (to.y - from.y), 2.0F * (to.z - from.z)};
     return PRECISE(sqrt)(step.x * step.x + step.y * step.y + step.z * step.z);
 }
+
+#pragma clang diagnostic pop
 
 #ifdef __METAL_VERSION__
 

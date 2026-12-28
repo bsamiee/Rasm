@@ -69,10 +69,12 @@ struct Tiles {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto listed(Plan& plan, const effect_sprites& drawing, const Tiles& tiles, const Sprite_reads& reads) -> Listed {
-    const auto [sprites, count, scene, depth, pictures] = reads;
+    const auto sprites = reads.sprites;
+    const auto count = reads.count;
     const std::vector settings{Record{tiles.grid}, Record{drawing}};
     const auto every = grouped(plan, drawing.capacity, scheduling_group_threads, count);
-    const auto kept = plan.run(every.over({.function = "effect_sprites_visible"}), counts(drawing.capacity), counting({.resources = {sprites, depth}, .records = settings}, drawing.capacity, count));
+    const auto kept =
+        plan.run(every.over({.function = "effect_sprites_visible"}), counts(drawing.capacity), counting({.resources = {sprites, reads.depth}, .records = settings}, drawing.capacity, count));
     const auto sums = scheduling::summed(plan, kept, drawing.capacity, count);
     const auto near = plan.run(
         every.over({.function = "effect_sprites_depths"}), std::array{pairs(drawing.capacity), buffer(sizeof(std::uint32_t))}, counting({.resources = {sprites, sums}}, drawing.capacity, count));
@@ -125,7 +127,7 @@ auto drawn(Plan& plan, const effect_sprites& drawing, const scheduling_request& 
         std::vector<scheduling_argument> arguments{};
         const auto bind = [&](scheduling_access access) { return [&, access](Resource resource) { arguments.push_back(plan.bound(arguments, resource, access)); }; };
         std::ranges::for_each(std::array{into.picture, into.nearest, into.surface, into.motion, into.identity}, bind(resumes ? scheduling_access_updated : scheduling_access_written));
-        std::ranges::for_each(std::array{reads.scene, reads.depth, reads.pictures}, bind(scheduling_access_read));
+        std::ranges::for_each(std::array{reads.scene, reads.depth, reads.pictures, reads.light, reads.transmission, reads.froxel_light, reads.froxel_transmission}, bind(scheduling_access_read));
         bind(scheduling_access_written)(waiting);
         bind(scheduling_access_updated)(next);
         std::ranges::for_each(std::array{reads.sprites, listing.ranked, listing.entries, listing.starts}, bind(scheduling_access_read));
@@ -152,7 +154,11 @@ auto planned(const effect_sprites& drawing, const scheduling_request& request) -
             .count = plan.supplied(effect_sprites_role_count, buffer(sizeof(std::uint32_t))),
             .scene = plan.supplied(effect_sprites_role_scene, picture(scheduling_format_any)),
             .depth = plan.supplied(effect_sprites_role_depth, picture(scheduling_format_any)),
-            .pictures = plan.supplied(effect_sprites_role_pictures, {.kind = scheduling_resource_kind_planes})
+            .pictures = plan.supplied(effect_sprites_role_pictures, {.kind = scheduling_resource_kind_planes}),
+            .light = plan.supplied(effect_sprites_role_light, picture(scheduling_format_any)),
+            .transmission = plan.supplied(effect_sprites_role_transmission, picture(scheduling_format_any)),
+            .froxel_light = plan.supplied(effect_sprites_role_froxel_light, {.kind = scheduling_resource_kind_volume}),
+            .froxel_transmission = plan.supplied(effect_sprites_role_froxel_transmission, {.kind = scheduling_resource_kind_volume})
         };
         drawn(plan,
             drawing,
