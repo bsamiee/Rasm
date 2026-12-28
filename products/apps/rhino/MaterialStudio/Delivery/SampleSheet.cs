@@ -113,7 +113,7 @@ internal sealed record JointSection(UnitsNet.Length Width, Seq<(double Across, d
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class SampleSheet {
-    private sealed record Agreement(string By, string Distance, string Light, string Tolerance) {
+    private sealed record Agreement(Option<string> By, Option<string> Distance, Option<string> Light, Option<string> Tolerance) {
         internal static Option<(KeyName Section, DateTimeOffset Date)> Of(StudioState state)
             => from date in StateEditor.Approval(state)
                from subject in state.Held.Subject
@@ -121,8 +121,8 @@ internal static class SampleSheet {
                select (section, date);
 
         internal static IO<Agreement> Read(RhinoDoc doc, KeyName section)
-            => UserText.Read(doc, Some(section)).Map(static words => new Agreement(words.Find(nameof(By)).IfNone(""), words.Find(nameof(Distance)).IfNone(""),
-                words.Find(nameof(Light)).IfNone(""), words.Find(nameof(Tolerance)).IfNone("")));
+            => UserText.Read(doc, Some(section)).Map(static words => new Agreement(words.Find(nameof(By)), words.Find(nameof(Distance)),
+                words.Find(nameof(Light)), words.Find(nameof(Tolerance))));
 
         internal IO<Unit> Ask(RhinoDoc doc, KeyName section)
             => StudioPanel.Interface.Ask(doc, new Question<Agreement>("Reference Panel", this, new Group<Agreement>(
@@ -131,14 +131,14 @@ internal static class SampleSheet {
                 Row.Of(static (Agreement held) => held.Light) with { Name = "Light" },
                 Row.Of(static (Agreement held) => held.Tolerance) with { Name = "Accepted variation" })) { Accept = "Save in This Model" },
                 held => UserText.Write(doc, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(
-                    (nameof(By), Conversions.Present(held.By.Trim())), (nameof(Distance), Conversions.Present(held.Distance.Trim())),
-                    (nameof(Light), Conversions.Present(held.Light.Trim())), (nameof(Tolerance), Conversions.Present(held.Tolerance.Trim()))), Some(section)));
+                    (nameof(By), held.By.Bind(static word => Conversions.Present(word.Trim()))), (nameof(Distance), held.Distance.Bind(static word => Conversions.Present(word.Trim()))),
+                    (nameof(Light), held.Light.Bind(static word => Conversions.Present(word.Trim()))), (nameof(Tolerance), held.Tolerance.Bind(static word => Conversions.Present(word.Trim())))), Some(section)));
 
         internal Seq<string> Notes => Seq(
-            Conversions.Present(By).Map(name => LocalText.Write("Agreed by {name}", ("name", name))),
-            Conversions.Present(Distance).Map(distance => LocalText.Write("Viewed from {distance}", ("distance", distance))),
-            Conversions.Present(Light).Map(light => LocalText.Write("Light: {light}", ("light", light))),
-            Conversions.Present(Tolerance).Map(tolerance => LocalText.Write("Accepted variation: {variation}", ("variation", tolerance)))).Choose(identity).Strict();
+            By.Map(name => LocalText.Write("Agreed by {name}", ("name", name))),
+            Distance.Map(distance => LocalText.Write("Viewed from {distance}", ("distance", distance))),
+            Light.Map(light => LocalText.Write("Light: {light}", ("light", light))),
+            Tolerance.Map(tolerance => LocalText.Write("Accepted variation: {variation}", ("variation", tolerance)))).Choose(identity).Strict();
     }
 
     private const int Widest = 4_096;
@@ -239,7 +239,9 @@ internal static class SampleSheet {
         AgedDesign aged = AgedDesign.Of(finish.Design);
         SampleLayout layout = new(sheet.DrawingSpace.Inset(UnitsNet.Length.FromMillimeters(5)), last.IsNone && !aged.Controls.IsEmpty);
         Seq<double> years = Seq(0d, asked.Oldest / 3d, asked.Oldest);
-        return from bond in Repeat(finish)
+        return from bond in (finish.Design.Controls<material_units>().IsEmpty ? IO.pure(Option<Fin<MaterialPieces>>.None)
+            : MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }).OffMainThread.Map(static read => Some(Fin.Succ(read)))
+                | @catch(RhinoResults.NotCancelled, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error)))))
                let listed = bond.Bind(static read => read.ToOption())
                from wall in state.Finish.Filter(_ => listed.IsSome && !state.Selected.IsEmpty).Traverse(worn => new MaterialTarget.Surfaces(state.Targets).Reached(state.Document)
                    .Bind(reached => Placement.Laid(state, worn, reached))).As()
@@ -261,13 +263,10 @@ internal static class SampleSheet {
                        layout.Section.Left, layout.Section.Bottom - SampleLayout.Lettering * 0.6m)).ToSeq()
                    + Noted(finish.Design.State.Filter(_ => last.IsNone).ToSeq() + approval + Notes(state, finish, bond, wall), layout.Notes, lettered)
                    + Ruled(state, asked.Printed, layout.Sample).Map(tick => lettered(tick.Name, tick.At, layout.Sample.Bottom - UnitsNet.Length.FromMillimeters(5)))).Traverse(identity).As())
-               select (sample.Cons(states) + Ruler(state, asked.Printed, layout.Sample) + section.Map(held => Profile(held, layout.Section)).ToSeq() + texts).Strict();
+               select (sample.Cons(states) + Ruler(state, asked.Printed, layout.Sample) + section.Map<PageMark>(held => Profile(held, layout.Section)).ToSeq() + texts).Strict();
     }
 
-    private static IO<Option<Fin<MaterialPieces>>> Repeat(MaterialFinish finish)
-        => finish.Design.Controls<material_units>().IsEmpty ? IO.pure(Option<Fin<MaterialPieces>>.None)
-            : MaterialPieces.Of(finish.Design, new LayoutRequest { Tile = Some((finish.Formed, finish.Formed)) }).OffMainThread.Map(static read => Some(Fin.Succ(read)))
-                | @catch(RhinoResults.NotCancelled, static error => IO.pure(Some(Fin.Fail<MaterialPieces>(error))));
+
 
     private static string Heading(StudioState state, MaterialFinish finish, DeliverySettings asked, AgedDesign aged, bool last)
         => LocalText.Write("Shown at {scale}. It repeats every {width}.", ("scale", DeliverySettings.Named(state.Units, asked.Printed)), ("width", state.Units.Format(finish.Width)))
@@ -353,14 +352,14 @@ internal static class SampleSheet {
     private static DrawingScale Magnified(JointSection section, SheetBounds at)
         => ScaleSeries.Iso5455.Fit(at.Width, section.Width * 3).IfNone(DrawingScale.Full);
 
-    private static PageMark Profile(JointSection section, SheetBounds at) {
+    private static PageMark.Line Profile(JointSection section, SheetBounds at) {
         DrawingScale scale = Magnified(section, at);
         double top = section.Points.Map(static point => point.Height).Max(double.NegativeInfinity);
         Seq<(UnitsNet.Length X, UnitsNet.Length Y)> edge = section.Points.Map(point => (
             (at.Left + at.Right) / 2 + scale.ToPaper(UnitsNet.Length.FromMeters(Quantities.Exact(point.Across))),
             UnitsNet.UnitMath.Max(at.Bottom, at.Top - scale.ToPaper(UnitsNet.Length.FromMeters(Quantities.Exact(top - point.Height)))))).Strict();
         return new PageMark.Line(edge[0], edge[1], Color.Black, Thick) {
-            Rest = (edge.Skip(2) + Seq((edge[^1].X, at.Bottom), (edge[0].X, at.Bottom), edge[0])).Strict(),
+            Rest = [.. edge.Skip(2), (edge[^1].X, at.Bottom), (edge[0].X, at.Bottom), edge[0]],
             Fill = Some(Color.LightGray),
         };
     }
