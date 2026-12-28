@@ -272,7 +272,9 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
     const auto any_size = plane(scheduling_format_any, 0U, 0U);
     const auto each_pixel = numbers(request.width, request.height);
     Plan plan{request, measurement.followed != nullptr ? imaging_measurement_role_followed : imaging_measurement_role_readings};
-    const auto going_on = [&](Going_on pair, const scheduling_resource& content) { return parted ? plan.kept(std::to_underlying(pair), content) : Kept{.previous = Resource::none, .next = plan.result(content)}; };
+    const auto going_on = [&](Going_on pair, const scheduling_resource& content) {
+        return parted ? plan.kept(std::to_underlying(pair), content) : Kept{.previous = Resource::none, .next = plan.result(content)};
+    };
     const auto added_to = [&](Going_on pair, const scheduling_resource& content, auto count) {
         return parted ? added_up(plan, count(plan.scratch(content)), pair, content) : count(plan.result(content));
     };
@@ -385,9 +387,8 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
         plan.update(over_region({.function = "imaging_digest"}, everything), own, {.resources = {pictures.picture}, .records = {Record{everything}}});
         return own;
     };
-    std::ranges::for_each(std::views::indices(plan.wants(imaging_measurement_role_digest) ? 1U : 0U), [&](std::uint32_t) {
-        plan.deliver(imaging_measurement_role_digest, added_to(Going_on::digest, as_role(imaging_measurement_role_digest, words(imaging_digest_words)), digested));
-    });
+    std::ranges::for_each(std::views::indices(plan.wants(imaging_measurement_role_digest) ? 1U : 0U),
+        [&](std::uint32_t) { plan.deliver(imaging_measurement_role_digest, added_to(Going_on::digest, as_role(imaging_measurement_role_digest, words(imaging_digest_words)), digested)); });
     return plan;
 }
 
