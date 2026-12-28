@@ -123,7 +123,7 @@ typedef struct SUBJECT(pattern) material_loss_sizes {
 
     auto rate(const Surface_state& held) const -> Dual<2> {
         const auto gathered = [&] {
-            const Dual<2> weak = weakness(held.site, held) + max(held.opened(), surface_weakness(held));
+            const Dual<2> weak = weakness(held.site, held) + surface_weakness(held, max(held.opened(), held.oxide));
             const Dual<2> open = patches(weak, 1.0F - bare, 0.5F);
             return open * distribution().crowd(held.site, branch(origin(held), 3U)).content * uneven(weak, brownian);
         };
