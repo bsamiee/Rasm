@@ -11,7 +11,7 @@ from typing import Final, Literal
 import bpy
 from expression import Error, Ok
 from expression.collections import seq
-from MaterialX.PyMaterialXCore import createDocument, Document, MATERIAL_TYPE_STRING, Node, SURFACE_MATERIAL_NODE_STRING, ValueElement
+from MaterialX.PyMaterialXCore import createDocument, Document, MATERIAL_TYPE_STRING, Node, PortElement, SURFACE_MATERIAL_NODE_STRING, ValueElement
 from MaterialX.PyMaterialXFormat import writeToXmlString
 import msgspec
 from msgspec import Struct
@@ -49,7 +49,7 @@ from rasm.records.transactions import commit
 from rasm.textures.errors import MaterialXError, TextureReason
 from rasm.textures.materials.profiles import Delivery
 from rasm.textures.materialx.documents import data_library, read_document
-from rasm.textures.materialx.networks import is_connected, Network
+from rasm.textures.materialx.networks import Network
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -312,28 +312,26 @@ def material_plan(document: Document, material: Node, scene: Scene, /) -> Outcom
     losses, read = scene.losses, value_reader(document, scene, read_closure)
     filling = document.getNode(f"{material.getName()}_volume")
 
-    def terminal(name: str, owner: Node, /) -> Input:
-        port = owner.getActiveInput(name)
-        if port is None or not is_connected(port):
-            return None
+    def shown(name: str, port: PortElement | None, /) -> Input:
+        """Reads what a port of the material shows, nothing where Blender cannot hold it."""
         try:
-            return read(port).term
+            return None if port is None else read(port).term
         except MaterialXError as cause:
-            scene.told(material.getNamePath(), f"its {name.removesuffix('shader')}", str(cause), TextureReason.OMITTED)
+            scene.told(material.getNamePath(), f"its {name}", str(cause), TextureReason.OMITTED)
             return None
 
-    front, back, height = (terminal(f"{name}shader", material) for name in ("surface", "backsurface", "displacement"))
+    front, back, height = (shown(name, material.getActiveInput(f"{name}shader")) for name in ("surface", "backsurface", "displacement"))
     facing = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Backfacing", socket_type=bpy.types.NodeSocketFloat)
     terms = {
         "surface": mix_shader(facing, front, back) if isinstance(front, Expr) and isinstance(back, Expr) else front,
         "displacement": height,
-        "volume": terminal("volumeshader", material if filling is None else filling),
+        "volume": shown("volume", (material if filling is None else filling).getActiveInput("volumeshader")),
     }
     if not any(isinstance(term, Expr) for term in terms.values()):
         return Error((losses[0], *losses[1:]) if losses else Fault.of(Reason.ABSENT, material.getNamePath(), member="shader"))
     method = None if height is None else converted_value(Method, material.getNamePath(), material.getAttribute("blender_displacement_method")).default_value("DISPLACEMENT")
-    thickness = product(read(port).term, 1.0 / scene.meters_per_unit) if (port := document.getOutput(THICKNESS)) is not None else None
-    return Ok(MaterialPlan({**terms, "thickness": thickness}, method, tuple(dict.fromkeys(losses))))
+    thickness = shown("thickness", document.getOutput(THICKNESS))
+    return Ok(MaterialPlan({**terms, "thickness": None if thickness is None else product(thickness, 1.0 / scene.meters_per_unit)}, method, tuple(dict.fromkeys(losses))))
 
 
 def install_material(material: bpy.types.Material, plan: MaterialPlan, namespace: str, /) -> Outcome[bpy.types.Material]:
