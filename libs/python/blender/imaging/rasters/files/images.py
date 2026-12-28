@@ -19,7 +19,7 @@ import PyOpenColorIO
 
 from rasm.rasters.color.identifiers import interop_space, named_space
 from rasm.rasters.files.buffers import applied, channel_indices, checked, Depth, pixels, premultiplied, rgba, srgb_curve, unassociated
-from rasm.rasters.files.formats import Format, Storage
+from rasm.rasters.files.formats import Codec, Format, Plain, Storage
 from rasm.records.faults import combined, completed, Fault, Outcome, Reason
 from rasm.records.files import atomic_write
 
@@ -445,15 +445,23 @@ def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], t
 
 
 def write_codes(path: pathlib.Path, codes: NDArray[numpy.uint8 | numpy.uint16], /) -> Outcome[pathlib.Path]:
-    """Writes integer codes as they stand, alpha straight, with no metadata.
+    """Writes integer codes as they stand, alpha straight, without loss or metadata.
+
+    WebP drops the color hidden under zero alpha, and every other format keeps it.
 
     Returns:
-        Path, `OUTSIDE` fault for a format that stores no such depth, or `UNWRITABLE`.
+        Path, `OUTSIDE` fault for a format that stores no such depth or always loses data, or `UNWRITABLE`.
     """
     height, width, channels = codes.shape
-    kind = OpenImageIO.TypeDesc(codes.dtype.name)
-    part = Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, kind), attributes=(("oiio:UnassociatedAlpha", OpenImageIO.TypeInt, 1),), pixels=lambda: Ok(numpy.ascontiguousarray(codes)))
-    return Format.of(path).bind(lambda writer: writer.stored(Depth(kind.basetype.value))).bind(lambda _: emitted(path, lambda _: (part,)))
+    kind, lossless = OpenImageIO.TypeDesc(codes.dtype.name), Plain(codec=Codec.LOSSLESS)
+
+    def encode(writer: Format) -> Outcome[pathlib.Path]:
+        if writer.compressions and all(form.lossy for form in writer.compressions):
+            return Error(Fault.of(Reason.OUTSIDE, write_codes, writer.name, member="a format that can store codes without loss"))
+        attributes = (("oiio:UnassociatedAlpha", OpenImageIO.TypeInt, 1), *(lossless.attributes if writer.name in lossless.writers else ()))
+        return emitted(path, lambda _: (Subimage(spec=OpenImageIO.ImageSpec(width, height, channels, kind), attributes=attributes, pixels=lambda: Ok(numpy.ascontiguousarray(codes))),))
+
+    return Format.of(path).bind(lambda writer: writer.stored(Depth(kind.basetype.value)).map(lambda _: writer)).bind(encode)
 
 
 # --- [COLOR_TAGS]
