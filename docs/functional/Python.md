@@ -208,6 +208,7 @@ def textured(target: IdReference[bpy.types.Material], planes: Mapping[str, NDArr
 - Type an identifier Blender defines by its `rna_enums` literal, and a closed choice of your own by an enum
 - Turn a `None` return into an absent fault with `present(scene, "camera", scene.camera)`, and catch the class a call raises (`RuntimeError` from an operator)
 - Prefer data-block members to `bpy.ops`, which reads the context and acts on the whole selection
+- Call an RNA function on its object (`lambda image: image.reload()`). Of these the class holds the static ones alone, though the stubs declare `bpy.types.Image.reload` too
 - Edit under one scope and report once. Operators, scripts and commands call the same function and differ in how they show its result
 - Read `bpy.context` and `bpy.data` inside functions, as both are restricted while Blender imports and registers an extension
 - Read and write arrays of elements with `foreach_get` and `foreach_set`
