@@ -22,7 +22,7 @@
                 "branch_angle": 0.54,
                 "branch_length": 0.38,
                 "seed": 9,
-                "bands": { "share": 0.72, "size": 0.047, "finest": 0.0235, "hurst": 0.5, "border": 0.00558, "stretch": 3.83 },
+                "bands": { "share": 0.72, "size": 0.0665, "finest": 0.0332, "hurst": 0.5, "border": 0.00789, "stretch": 3.83 },
                 "finest": 0.041
             },
             "band": 0.009,
