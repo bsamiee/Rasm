@@ -115,7 +115,7 @@ internal import simd
         case nil: return [.plan(try plan(.first, into: output))]
         case .some:
             let drawn = try textures.streamed(Self.self, for: (input.pixelFormat, layers.map(\.spacing)), like: input, by: subject.clock, in: frame, into: &graph) {
-                step, picture, stream throws(RenderingError) in try plan(step, into: picture, on: stream)
+                step, picture, stream, _ throws(RenderingError) in try plan(step, into: picture, on: stream)
             }
             return try ImagePresentation.copy(drawn.picture, into: output)
         }
