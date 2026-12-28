@@ -74,13 +74,13 @@ extension Following {
         noise.drift = .init(x: Float(drift.dx), y: Float(drift.dy), z: 0)
         noise.seed = metal_seed_parameters(seed: seed, stream: Self.stream).hashed
         noise.basis = .perlin
-        noise.octaves = metal_octaves_parameters(detail: Float(min(max(octaves, 1), 8) - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+        noise.octaves = metal_octaves_parameters(detail: Float(octaves - 1), roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
         return Self(Field(noise), at: .steps(from: -0.57, to: 0.57, \.eased))
     }
 
     public static func clusters(spacing: CGFloat = 0.34, size: CGFloat = 0.075, share: CGFloat = 0.6, seed: UInt32 = 0) -> Self {
         let cell = Double(max(spacing, 0.02))
-        let spots = Scatter(spacing: cell, size: Varying(min(max(Double(size), 0), 0.5 * cell)), density: Varying(Double(share)), seed: seed, sizes: .power(exponent: 2, within: 1...2))
+        let spots = Scatter(spacing: cell, size: Varying(min(Double(size), 0.5 * cell)), density: Varying(Double(share)), seed: seed, sizes: .power(exponent: 2, within: 1...2))
         return Self(spots.covered(at: field_placement(basis: .side, origin: .init(), turn: .init()), softness: 1, stream: Self.stream))
     }
 
