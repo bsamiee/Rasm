@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using MathNet.Numerics.RootFinding;
+using Rasm.ClangSharp;
 using Rasm.Imaging;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Color;
@@ -199,9 +200,11 @@ internal static class ColorKernels {
                 threshold = compression.Compression.Threshold, scale = compression.Compression.Scale, power = compression.Compression.Power, inverted = compression.Inverted.Flag,
             })),
             ColorTransform.Primary primary => Call(KernelRecord.Of(primary.Correction.Parameters(primary.Working.Luminance))),
-            ColorTransform.Tone tone => toSeq(tone.Zones.Chunk((int)Grading_limit.zones)).Bind(zones => Call(KernelRecord.Of(bind => new Tone_parameters {
-                zones = bind(Zones(toSeq(zones))), style = tone.Style.Parameters(), zone_count = (uint)zones.Length,
-            }))),
+            ColorTransform.Tone tone => Call(KernelRecord.Of(bind => {
+                Grading_style_parameters style = tone.Style.Parameters();
+                (Fin<PixelTable> table, uint count) = Zones(tone.Zones, style.style);
+                return new Tone_parameters { zones = bind(table), style = style, zone_count = count };
+            })),
             ColorTransform.RgbCurve curve => Call(KernelRecord.Of(bind => new Rgb_curve_parameters {
                 style = curve.Style.Parameters(), preserve_hue = curve.PreserveHue,
                 curves = bind(Knotted([Some(curve.Red), Some(curve.Green), Some(curve.Blue), Some(curve.Master)])),
@@ -269,7 +272,7 @@ internal static class ColorKernels {
         static Seq<KernelRecord> Curved(shading_transfer curve, bool inverted) => [KernelRecord.Of(new Imaging_transfer { curve = curve, inverted = inverted.Flag }).Called(ShaderFunction.ImagingTransfer)];
     }
 
-    private static shading_transfer Curve(Transfer function, Gamut working)
+    internal static shading_transfer Curve(Transfer function, Gamut working)
         => function switch {
             Transfer.Linear => default,
             Transfer.Gamma gamma => new() { law = shading_transfer_law.power, exponent = new(gamma.Exponent), offset = new(gamma.Offset) },
@@ -291,15 +294,19 @@ internal static class ColorKernels {
             colors,
             PixelTable.Row([.. held.Samples.Select(static sample => new Vector4(sample.W, 0f, 0f, 0f))]))).ThrowIfFail())).Value;
 
-    private static Fin<PixelTable> Zones(Seq<ToneZone> zones)
-        => Rows(zones.Bind(static zone => Seq(zone.Red, zone.Green, zone.Blue, zone.Master)).Map(static curve => curve switch {
-            ZoneCurve.Identity => Seq(new Vector4((float)Zone_curve_code.identity, 0f, 0f, 0f), Vector4.Zero) + Knots(None),
-            ZoneCurve.Forward forward => Seq(new Vector4((float)Zone_curve_code.forward, 0f, 0f, 0f), Vector4.Zero) + Knots(Some(forward.Knots)),
-            ZoneCurve.Inverse inverse => Seq(new Vector4((float)Zone_curve_code.inverse, inverse.Anchor, inverse.Gain, 0f), Vector4.Zero) + Knots(Some(inverse.Knots)),
-            ZoneCurve.Tailed tailed => Seq(new Vector4((float)Zone_curve_code.tailed, tailed.Below.Anchor, tailed.Below.Gain,
-                0f), new Vector4(tailed.Start, tailed.Quadratic, tailed.Linear, tailed.Constant))
-                + Knots(Some(tailed.Below.Knots)),
-        }));
+    private static unsafe (Fin<PixelTable> Table, uint Count) Zones(GradingTone tone, Grading_style_code style) {
+        Vector4[] texels = new Vector4[InternalMetalTypes.imaging_tone_table_rows * InternalMetalTypes.imaging_tone_table_width];
+        fixed (Vector4* written = texels) {
+            uint count = ((delegate* unmanaged<imaging_tone_zones, Grading_style_code, Vector4*, uint>)BundledNativeLibrary.Export(nameof(InternalMetalTypes.imaging_tone_zones_table)))(
+                new() {
+                    blacks = Zone(tone.Blacks), shadows = Zone(tone.Shadows), midtones = Zone(tone.Midtones), highlights = Zone(tone.Highlights), whites = Zone(tone.Whites),
+                    contrast = tone.SContrast,
+                }, style, written);
+            return (PixelTable.Validated([.. texels], InternalMetalTypes.imaging_tone_table_width), count);
+        }
+
+        static imaging_tone_zone Zone(GradingRgbmsw zone) => new() { red = zone.Red, green = zone.Green, blue = zone.Blue, master = zone.Master, start = zone.Start, width = zone.Width };
+    }
 
     private static Fin<PixelTable> Knotted(Seq<Option<CurveKnots>> curves) => Rows(curves.Map(Knots));
 

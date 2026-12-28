@@ -32,7 +32,7 @@ internal static class QuantizationKernels {
 
     internal static KernelRecord Posterized(Posterized posterized)
         => KernelRecord.Of(new Quantized {
-            max_code = posterized.Levels.MaxCode, amount = posterized.Amount, kept_hue = posterized.PreserveHue, curve = Curve(posterized.Encoding),
+            max_code = posterized.Levels.MaxCode, amount = posterized.Amount, kept_hue = posterized.PreserveHue, curve = ColorKernels.Curve(posterized.Encoding, Gamut.Rec2020),
             dither = new() { source = Threshold_code.dispersed, doublings = 3u, cell = posterized.Cell },
         }).Called(ShaderFunction.Quantized);
 
@@ -49,7 +49,7 @@ internal static class QuantizationKernels {
         }
                 let colors = (long)entries.Width * (long)entries.Height
                 from held in IO.lift(Fault.Unless(colors <= (long)(pattern is DitherPattern.Diffusion ? Palette_limit.cached : Palette_limit.entries), ImagingReason.Range, colors))
-                from written in Planned(scope, new Quantized { max_code = 1f, amount = pattern is DitherPattern.Rounding ? 0f : palette.Strength, curve = Curve(new Transfer.Linear()) },
+                from written in Planned(scope, new Quantized { max_code = 1f, amount = pattern is DitherPattern.Rounding ? 0f : palette.Strength },
                     pattern, palette.Period, input, Some(entries), destination)
                 select written).Bracket();
     }
@@ -87,7 +87,7 @@ internal static class QuantizationKernels {
     // --- [RECORDS]
 
     private static Quantized Rounding(QuantizationScheme.Uniform uniform)
-        => new() { max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, curve = Curve(uniform.Encoding) };
+        => new() { max_code = uniform.Levels.MaxCode, amount = uniform.Amount, evenness = uniform.Evenness, curve = ColorKernels.Curve(uniform.Encoding, Gamut.Rec2020) };
 
     private static Dither_parameters Thresholds(DitherPattern pattern, uint period)
         => pattern switch {
@@ -100,14 +100,4 @@ internal static class QuantizationKernels {
 
     private static Fin<PixelTable> Screen(DitherPattern.Ordered pattern)
         => s_screens.GetValue(pattern, static held => PixelTable.Validated([.. held.Thresholds.ToArray().Cast<float>().Select(Vector4.CreateScalar)], held.Thresholds.Width));
-
-    private static Code_curve Curve(Transfer encoding)
-        => encoding switch {
-            Transfer.Linear => new() { kind = Code_curve_code.power, exponent = 1f },
-            Transfer.Gamma gamma => new() { kind = Code_curve_code.power, exponent = gamma.Exponent, offset = gamma.Offset },
-            Transfer.Pq => new() { kind = Code_curve_code.pq },
-            Transfer.Hlg => new() { kind = Code_curve_code.hlg },
-            Transfer.AcesCc => new() { kind = Code_curve_code.logarithmic, exponent = 17.52f },
-            Transfer.Log { Curve: var curve } => new() { kind = Code_curve_code.logarithmic, exponent = float.Log2(curve.Base) / curve.LogSideSlope.X },
-        };
 }

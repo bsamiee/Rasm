@@ -183,7 +183,7 @@ public closed record ColorTransform {
 
     public sealed record Primary(PrimaryCorrection Correction, Gamut Working) : ColorTransform;
 
-    public sealed record Tone(GradingStyle Style, Seq<ToneZone> Zones) : ColorTransform;
+    public sealed record Tone(GradingStyle Style, GradingTone Zones) : ColorTransform;
 
     public sealed record RgbCurve(GradingStyle Style, CurveKnots Red, CurveKnots Green, CurveKnots Blue, CurveKnots Master, float PreserveHue) : ColorTransform;
 
