@@ -53,7 +53,7 @@ public import Rendering
         public let unformed: SIMD4<Float>
     }
 
-    private static let name = "rasm-material-shaders"
+    private static let name = "rasm-materials"
 
     private let binary: NativeLibrary
     let runtime: material_interface

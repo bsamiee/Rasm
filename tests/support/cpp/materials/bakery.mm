@@ -54,7 +54,7 @@ auto Bakery::open(std::span<const std::filesystem::path> beside) -> std::expecte
         const auto shaders = paths | std::views::transform([](const std::filesystem::path& path) static { return material_shaders{.path = path.c_str()}; }) | std::ranges::to<std::vector>();
         material_library* made = nullptr;
         return accepted(answer([&](const material_error** error) {
-            return material_library_open(material_shaders_interface_digest, (__bridge void*)device, shaders.data(), shaders.size(), nullptr, &made, error);
+            return material_library_open(materials_interface_digest, (__bridge void*)device, shaders.data(), shaders.size(), nullptr, &made, error);
         })).transform([&] { return Bakery{std::shared_ptr<material_library>{made, material_library_destroy}}; });
     });
 }

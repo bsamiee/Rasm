@@ -7,7 +7,7 @@
         <Description>Procedural materials formed on Metal from composable stages, baked to textures or sampled at points</Description>
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <NeedsMacOSDeploymentTarget>true</NeedsMacOSDeploymentTarget>
-        <_NativeLibrary>rasm-material-shaders</_NativeLibrary>
+        <_NativeLibrary>rasm-materials</_NativeLibrary>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

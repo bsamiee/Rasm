@@ -87,13 +87,13 @@ auto graphics::materials::compile_program(const Library& library, std::vector<No
 
 // --- [INTERFACE]
 
-auto material_interface_digest() noexcept -> uint64_t { return material_shaders_interface_digest; }
+auto material_interface_digest() noexcept -> uint64_t { return materials_interface_digest; }
 
 auto material_interface_resolve(uint64_t expected_digest) noexcept -> const material_interface* _Nullable {
 #define MATERIAL_ADDRESS(name, ...) .name = material_##name,
     static constexpr material_interface functions{MATERIAL_OPERATIONS(MATERIAL_ADDRESS)};
 #undef MATERIAL_ADDRESS
-    return expected_digest == material_shaders_interface_digest ? &functions : nullptr;
+    return expected_digest == materials_interface_digest ? &functions : nullptr;
 }
 
 // --- [ERRORS]

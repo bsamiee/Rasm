@@ -1,4 +1,4 @@
-project(rasm-material-shaders VERSION 0.1.0 DESCRIPTION "Stages that form procedural materials, baked on the GPU through a C23 interface" LANGUAGES C OBJCXX)
+project(rasm-materials VERSION 0.1.0 DESCRIPTION "Form procedural materials from stages, then bake them to textures or sample them at points on the GPU, through a C23 interface" LANGUAGES C OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
