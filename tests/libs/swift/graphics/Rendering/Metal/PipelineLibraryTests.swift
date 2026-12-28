@@ -16,16 +16,26 @@ private struct GrownInk: BitwiseCopyable {
     let seed: UInt32
 }
 
+private let kernels = """
+    #include <metal_stdlib>
+
+    kernel void doubled(device float* values [[buffer(0)]], uint at [[thread_position_in_grid]]) { values[at] *= 2; }
+    kernel void halved(device float* values [[buffer(0)]], uint at [[thread_position_in_grid]]) { values[at] /= 2; }
+    kernel void raised(device float* values [[buffer(0)]], uint at [[thread_position_in_grid]]) { values[at] += 1; }
+    """
+
 private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) async throws {
-    let made = ["shading_area_reached", "shading_area_counted"]
+    let made = ["doubled", "halved"]
+    let library = try await device.makeLibrary(source: kernels, options: nil)
+    let files = PipelineArchives(folder: folder, built: nil)
     try await made.async.forEach { name in
-        let renderer = try Renderer(device: device, pipelineArchive: folder)
-        _ = try await renderer.pipelineLibrary().pipeline(for: ComputeRequest(name))
-        try await renderer.flushPipelineArchive()
+        let earlier = files.load { url in try? device.pipelineArchive(at: url) }
+        let run = try PipelineLibrary(device: device, library: library, capture: .captureBinaries, lookupArchives: earlier)
+        _ = try await run.pipeline(for: ComputeRequest(name))
+        try await run.flushArchive(to: files)
     }
-    let library = try PipelineLibrary.loadEffectsLibrary(device: device)
-    let archives = try PipelineArchives(of: .rendering, in: folder, device: device).load { url in try? device.makeArchive(url: url) }
-    let held = (made + ["shading_pieces_reached"]).map { name in
+    let archives = files.load { url in try? device.pipelineArchive(at: url) }
+    let held = (made + ["raised"]).map { name in
         let function = MTL4LibraryFunctionDescriptor()
         (function.library, function.name) = (library, name)
         let descriptor = MTL4ComputePipelineDescriptor()
@@ -69,6 +79,20 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         }
     }
 
+    @Test(.temporaryFolder) func anArchiveIsReadByTheBuildThatWroteItWhereverThatStandsAndByNoOther() throws {
+        let (folder, device) = (try TemporaryFolder.current.url, try GPU.current.device)
+        func archives(ofBuildAt place: String, holding shaders: String) throws -> PipelineArchives {
+            let bundle = folder.appending(path: "\(place)/Shaders.bundle", directoryHint: .isDirectory)
+            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+            try Data(shaders.utf8).write(to: bundle.appending(component: "default.metallib"))
+            return PipelineArchives(of: ShaderBundle(try #require(Bundle(url: bundle))), in: folder.appending(component: "archives"), device: device)
+        }
+        let written = try archives(ofBuildAt: "first", holding: "a")
+        try written.save { file throws(RenderingError) in try RenderingError.bridging(as: RenderingError.renderFailed) { try Data("pipelines".utf8).write(to: file) } }
+        let builds = [written, try archives(ofBuildAt: "elsewhere", holding: "a"), try archives(ofBuildAt: "changed", holding: "b")]
+        expectNoDifference(builds.map { build in build.load { file in try? String(contentsOf: file, encoding: .utf8) } }, [["pipelines"], ["pipelines"], []])
+    }
+
     @Test(.temporaryFolder, arguments: [Array("no archive".utf8), [], [0xCB, 0xFE, 0xBA, 0xBE, 0, 0, 0, 2]] as [[UInt8]]) func anArchiveThatCannotBeReadGoesAndItsPipelinesAreCompiled(
         _ content: [UInt8]
     ) async throws {
@@ -77,7 +101,7 @@ private func expectArchiveOfEachRun(on device: any MTLDevice, in folder: URL) as
         let stale = try PipelineArchives(of: .rendering, in: folder, device: device).next()
         try Data(content).write(to: stale)
         let library = try Renderer(device: device, pipelineArchive: folder).pipelineLibrary()
-        _ = try await library.pipeline(for: ComputeRequest("shading_area_reached"))
+        _ = try await library.pipeline(for: ComputeRequest("rendering_timestamp_primer"))
         #expect(!FileManager.default.fileExists(atPath: stale.path(percentEncoded: false)))
     }
 }
