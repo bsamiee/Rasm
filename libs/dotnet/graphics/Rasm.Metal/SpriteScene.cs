@@ -15,6 +15,7 @@ namespace Rasm.Metal;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum SpriteReading {
+    [Description("Omit this output")] None,
     [Description("The sprites over the scene")] Picture = (int)effect_sprites_role.picture,
     [Description("Meters along the view at which the picture turns half opaque, those of the scene where it does not")] Nearest = (int)effect_sprites_role.nearest,
     [Description("Normal of the spheres seen, toward the right, up and the eye, and the meters of sphere the ray crosses")] Surface = (int)effect_sprites_role.surface,
@@ -61,20 +62,23 @@ public sealed record SpriteScene(Camera Camera, KernelRows Rows) {
            select new SpriteScene(scan.Camera, rows) { Drawing = scan.Drawing, Depth = scan.Depth, Scene = scan.Scene };
 
     [Description("One drawing with what is asked of it, an output for each reading in their order")]
-    public KernelRun Run(params Seq<SpriteReading> readings)
-        => PlannedOperation.Of(nameof(Planners.effect_sprites_plan), _ => Stated(), readings.Map(static reading => (effect_sprites_role)reading), [
+    public KernelRun Run(params Seq<SpriteReading> readings) {
+        Seq<SpriteReading> outputs = readings.Filter(static reading => reading is not SpriteReading.None).Strict();
+        return PlannedOperation.Of(nameof(Planners.effect_sprites_plan), _ => Stated(), outputs.Map(static reading => (effect_sprites_role)reading), [
             (effect_sprites_role.sprites, Rows), (effect_sprites_role.count, PlannedSource.Of(Count)), (effect_sprites_role.scene, Scene), (effect_sprites_role.depth, Depth),
             (effect_sprites_role.pictures, PlannedSource.Of(Pictures)), (effect_sprites_role.light, Volumes.Map(static held => held.Light)), (effect_sprites_role.transmission, Volumes.Map(static held => held.Transmission)),
             (effect_sprites_role.froxel_light, PlannedSource.Of(Slices.Map(static slices => slices.Light))), (effect_sprites_role.froxel_transmission, PlannedSource.Of(Slices.Map(static slices => slices.Transmission))),
-        ]).Run(Camera.Lens.Extent, version: None, readings.Map(KernelOutput (reading) => reading is SpriteReading.Picture ? new KernelOutput.Picture(Camera.Lens.Extent) : new KernelOutput.Picture(Channels: 1)));
+        ]).Run(Camera.Lens.Extent, version: None, outputs.Map(KernelOutput (reading) => reading is SpriteReading.Picture ? new KernelOutput.Picture(Camera.Lens.Extent) : new KernelOutput.Picture(Channels: 1)));
+    }
 
     private Option<VolumeSlices> Slices => Volumes.Bind(static held => held.Slices);
 
     private effect_sprites Stated() {
         Matrix4x4 eye = Camera.ViewToWorld;
         return Drawing.Parameters(
-            capacity: (uint)Rows.Count, view: Camera.Metric(), focus: Camera.Focus.Map(static focus => focus.Parameters()).IfNone(default(imaging_lens_focus)),
-            froxels: Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)), bokeh_iris_circumradius: Drawing.Bokeh.Iris.Circumradius,
-            sun: Sun.Map(way => Vector3.Normalize(new Vector3(Vector3.Dot(way, eye.X.AsVector3()), Vector3.Dot(way, eye.Y.AsVector3()), Vector3.Dot(way, eye.Z.AsVector3())))).IfNone(Vector3.UnitZ));
+            capacity: (uint)Rows.Count,
+            sun: Sun.Map(way => Vector3.Normalize(new Vector3(Vector3.Dot(way, eye.X.AsVector3()), Vector3.Dot(way, eye.Y.AsVector3()), Vector3.Dot(way, eye.Z.AsVector3())))).IfNone(Vector3.UnitZ),
+            view: Camera.Metric(), froxels: Slices.Map(static slices => slices.Froxels).IfNone(default(effect_froxels)),
+            bokeh_iris_circumradius: Drawing.Bokeh.Iris.Circumradius, focus: Camera.Focus.Map(static focus => focus.Parameters()).IfNone(default(imaging_lens_focus)));
     }
 }
