@@ -311,7 +311,7 @@ internal static class SequenceProjection {
         => playhead.Bind(static head => head.Value).Filter(float.IsFinite).Map<View>(at => Line(along, at, StyleRole.Needle)).ToSeq();
 
     internal static View.Mark Line(PhysicalAxis along, float at, StyleRole role)
-        => new(new Figure.Grid(along) { Ticks = Seq((Value: Samples.Canonical(at), Major: true)) }) { Inspect = false, Style = new(role) };
+        => new(Figure.Grid.At(along, at)) { Inspect = false, Style = new(role) };
 
     internal static View.Plotted Strip(PlotPlane.Track track, StyleRole role, params Seq<View> content)
         => new(track, content.Map(view => new Pinned(track.Center, view))) { Style = new(role) };

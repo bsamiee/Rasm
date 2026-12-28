@@ -201,7 +201,7 @@ internal static class ToneScope {
             Plane = plane,
             Guides = Some(Seq(new Guide(PhysicalAxis.Horizontal) {
                 Ticks = toSeq(Range(int.CreateChecked(stops.Low), int.CreateChecked(stops.Span) + 1))
-                    .Filter(static stop => stop is not 0).Map(stop => (Value: (float)stop, Major: stop % ScopeKind.ContourInterval is 0)),
+                    .Filter(static stop => stop is not 0).Map(static stop => new Tick(stop, stop % ScopeKind.ContourInterval is 0)),
                 Format = Some<Func<float, string>>(at => exposure.Format.Write(s_stops, at)),
                 Datums = [
                     new Datum(0f) { Role = s_reference, Label = compact ? exposure.Format.Write(s_stops, 0f) : DarkroomWords.Write(culture, "Strip.MiddleGrayAxis") },
@@ -459,7 +459,7 @@ internal static class ToneScope {
     private static Pinned Pin(PlotPlane plane, View.Mark mark) => new(plane.Center, mark);
 
     private static View.Mark Grid(PhysicalAxis axis, float at, StyleRole role)
-        => new(new Figure.Grid(axis) { Ticks = Some(Seq((Value: at, Major: true))) }) { Style = new(role), Inspect = false };
+        => new(Figure.Grid.At(axis, at)) { Style = new(role), Inspect = false };
 
     private static float Peak(Reach reach) => reach.Range.Map(static range => range.High).Filter(static high => high > 0f).IfNone(1f);
 

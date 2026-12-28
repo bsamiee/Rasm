@@ -315,7 +315,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             Crosshair = Probe.Map<Func<Nearest, View>>(probe => nearest => probe(plane, nearest))
                 || Readout.Map<Func<Nearest, View>>(render => nearest => ProbeOf(plane, arranged, nearest).Map(probe => render(plane, probe)).IfNone(static () => new Layers()))
                 || Some<Func<Nearest, View>>(nearest => {
-                    Seq<(Series Series, (int Index, Vector2 Value) Datum)> read = Readings(arranged, nearest);
+                    Seq<(Series Series, DataPoint Datum)> read = Readings(arranged, nearest);
                     return read.Head.Map(first => CrosshairView(
                         plane,
                         Positioned(plane, first.Series, first.Datum.Value, nearest.Position),
@@ -343,7 +343,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             || Scrub.Bind(static scrub => scrub.Value).Filter(Figure.Placeable).Map(at => new PlotProbe(plane.Constrained(at), Channel));
 
     private Option<PlotProbe> ProbeOf(PlotPlane plane, Seq<Series> arranged, Nearest nearest) {
-        Option<(Series Series, (int Index, Vector2 Value) Datum)> reading = Readings(arranged, nearest).Head;
+        Option<(Series Series, DataPoint Datum)> reading = Readings(arranged, nearest).Head;
         return (reading.Map(held => Positioned(plane, held.Series, held.Datum.Value, nearest.Position)) || nearest.Position)
             .Map(at => new PlotProbe(at, Channel || reading.Bind(static held => held.Series.Channel) || nearest.Channel,
                 reading.Map(static held => new SampleIdentity(held.Series.Key, held.Datum.Index, held.Datum.Value) { Key = held.Series.Keys.At(held.Datum.Index) })));
@@ -363,7 +363,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
             },
         };
 
-    private static Seq<(Series Series, (int Index, Vector2 Value) Datum)> Readings(Seq<Series> arranged, Nearest nearest)
+    private static Seq<(Series Series, DataPoint Datum)> Readings(Seq<Series> arranged, Nearest nearest)
         => arranged.Choose(held => nearest.Data.Find(held.Key).Map(datum => (Series: held, Datum: datum))).Strict();
 
     private static Vector2 Positioned(PlotPlane plane, Series series, Vector2 at, Option<Vector2> pointer)
@@ -374,8 +374,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         Vector2 at = plane.Constrained(raw);
         Seq<Pinned> lines = from dimension in plane.Dimensions
                             where plane is PlotPlane.Track or PlotPlane.Polar || dimension.Along == PhysicalAxis.Horizontal
-                            let grid = new Figure.Grid(dimension.Along) { Ticks = Seq((Value: dimension.Along.Of(at), Major: true)) }
-                            select new Pinned(plane.Center, new Mark(grid) { Inspect = false, Style = new(StyleRole.Crosshair) });
+                            select new Pinned(plane.Center, new Mark(Figure.Grid.At(dimension.Along, dimension.Along.Of(at))) { Inspect = false, Style = new(StyleRole.Crosshair) });
         View readout = new Flex(PhysicalAxis.Vertical, rows.Map(static row => (View)new Flex(PhysicalAxis.Horizontal,
             new Text(row.Label) { Role = TypeRole.Label },
             new Text(row.Value) { Role = TypeRole.Value }) { Baseline = Baseline.Cap })) {
