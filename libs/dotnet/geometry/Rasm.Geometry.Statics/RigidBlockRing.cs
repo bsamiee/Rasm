@@ -2,8 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Highs;
-using MathNet.Numerics;
-using MathNet.Numerics.RootFinding;
 using Rasm.Geometry.Curves;
 
 namespace Rasm.Geometry.Statics;
@@ -268,7 +266,7 @@ public sealed record RigidBlockRing {
                        >= 0d => Fin.Succ(span.Start),
                        _ => from end in MarginAt(span.End)
                             from stable in Fault.Unless(end >= 0d, StaticsReason.Unstable, span)
-                            from found in Root(MarginAt, (At: span.Start, Value: start), (At: span.End, Value: end), accuracy, token)
+                            from found in Root(MarginAt, (At: span.Start, Value: start), (At: span.End, Value: end), accuracy)
                             select found,
                    }
                    select critical;
@@ -296,39 +294,22 @@ public sealed record RigidBlockRing {
             }),
         };
 
-    private static Fin<double> Root(
-        Func<double, Fin<double>> evaluate, (double At, double Value) low, (double At, double Value) high,
-        double accuracy, CancellationToken token) {
-        Fin<double> Sample(double at) => at <= low.At ? low.Value : at >= high.At ? high.Value : evaluate(at);
+    [Description("Least value found not below 0, within the accuracy of one below it, by the ITP method of Oliveira and Takahashi (2020). It takes one step more than halving at the most, and few where the values run smoothly")]
+    private static Fin<double> Root(Func<double, Fin<double>> evaluate, (double At, double Value) low, (double At, double Value) high, double accuracy) {
+        double whole = high.At - low.At;
+        double most = double.Ceiling(double.Log2(whole / accuracy)) + 1d;
+        return Within(low, high, 0);
 
-        Fin<double> Bisect(double lo, double hi) {
-            double mid = double.Lerp(lo, hi, 0.5d);
-            Fin<double> Half(double value) => value >= 0d ? Bisect(lo, mid) : Bisect(mid, hi);
-            return hi - lo <= accuracy || mid == lo || mid == hi ? hi : evaluate(mid).Bind(Half);
+        Fin<double> Within((double At, double Value) below, (double At, double Value) above, int step) {
+            (double width, double middle) = (above.At - below.At, double.Lerp(below.At, above.At, 0.5d));
+            double crossing = (above.Value * below.At - below.Value * above.At) / (above.Value - below.Value);
+            double toward = double.Sign(middle - crossing);
+            double truncated = toward * double.Min(0.2d / whole * width * width, double.Abs(middle - crossing)) + crossing;
+            double reach = double.Max(0d, (accuracy * double.Exp2(most - step) - width) / 2d);
+            double at = middle + double.Clamp(truncated - middle, -reach, reach);
+            return width <= accuracy || at <= below.At || at >= above.At ? above.At
+                : evaluate(at).Bind(value => value >= 0d ? Within(below, (at, value), step + 1) : Within((at, value), above, step + 1));
         }
-
-        Fin<double> Confirm(double found)
-            => found <= low.At || found >= high.At
-                ? Bisect(low.At, high.At)
-                : from value in evaluate(found)
-                  let neighbor = value >= 0d ? double.Max(low.At, found - accuracy) : double.Min(high.At, found + accuracy)
-                  from other in Sample(neighbor)
-                  from settled in (value >= 0d, other >= 0d) switch {
-                      (true, false) => found,
-                      (true, true) => Bisect(low.At, neighbor),
-                      (false, true) => neighbor,
-                      (false, false) => Bisect(neighbor, high.At),
-                  }
-                  select settled;
-
-        return high.At - low.At <= accuracy
-            ? high.At
-            : Try.lift(() => Brent.FindRoot(at => Sample(at).ThrowIfFail(), low.At, high.At, accuracy / 2d)).Run()
-                .Match(
-                    Succ: Confirm,
-                    Fail: error => token.IsCancellationRequested ? Errors.Cancelled
-                        : error.HasException<NonConvergenceException>() ? Bisect(low.At, high.At)
-                        : error);
     }
 
     private Fin<ThrustLine> Line(Complex start, Complex end, double horizontal)
