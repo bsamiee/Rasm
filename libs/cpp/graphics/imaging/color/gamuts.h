@@ -10,11 +10,11 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct Gamut_compression_parameters {
-    packed_float3 threshold;
-    packed_float3 scale;
-    float power;
-    uint32_t inverted;
+typedef struct SUBJECT(color) Gamut_compression_parameters {
+    packed_float3 threshold PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Distance of each channel below the greatest, as a share of it, from which it is compressed");
+    packed_float3 scale PARAMETER(parameter_unit_one, 1e-6F, 16.0F, "Reach of the bend past that distance, which brings the farthest color of the camera to the edge");
+    float power PARAMETER(parameter_unit_one, 1.0F, 16.0F, "Sharpness of the bend") USUAL(1.0F, 2.0F);
+    uint32_t inverted MEANING("1 returns the color the compression took");
 } Gamut_compression_parameters;
 
 typedef struct SUBJECT(color) Imaging_gamut_fit {

@@ -40,10 +40,10 @@ typedef enum __attribute__((enum_extensibility(closed))) Hue_curve_kind_code : u
     hue_curve_kind_code_hue_fx
 } Hue_curve_kind_code;
 
-typedef struct Grading_style_parameters {
-    float saturation_scale;
-    Grading_style_code style;
-    Log_curve_parameters encoding;
+typedef struct SUBJECT(color) Grading_style_parameters {
+    float saturation_scale PARAMETER(parameter_unit_one, 1e-3F, 16.0F, "Factor that brings a saturated color of the style to a saturation of about 1") USUAL(1.0F, 4.0F);
+    Grading_style_code style MEANING("Numbers the picture holds");
+    Log_curve_parameters encoding MEANING("Curve from light to the stops a grade of light works in, unused by the other styles");
 } Grading_style_parameters;
 
 typedef struct Imaging_exposure {
