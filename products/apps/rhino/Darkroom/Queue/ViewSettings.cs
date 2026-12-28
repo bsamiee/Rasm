@@ -83,7 +83,15 @@ internal static class ViewSettings {
         (Row.Of<(QueuedRender Entry, CameraView Camera), CameraMeasure>("Framing", static held => Some(Measured(held)),
             static (held, measure) => measure.Of(held.Camera).ToFin(Fault.Of(RhinoReason.Unsupported, measure)).Bind(value => Framed(held, new CameraFraming(measure, value))),
             static held => new Domain<CameraMeasure>.Offered(Measures(held.Camera))) with {
-            Face = static (_, measure) => new Item<CameraMeasure>(Wording.Write(LocalText.Culture, Word(measure))),
+            Face = static (_, measure) => new Item<CameraMeasure>(Wording.Write(LocalText.Culture, measure switch {
+                CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalAngle",
+                CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalAngle",
+                CameraMeasure.FieldOfView => "Camera.DiagonalAngle",
+                CameraMeasure.Extent { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalExtent",
+                CameraMeasure.Extent { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalExtent",
+                CameraMeasure.Extent => "Camera.DiagonalExtent",
+                CameraMeasure.FocalLength => "Camera.FocalLength",
+            })),
         }).Styled(control: ControlKind.Menu),
         Row.Of<(QueuedRender Entry, CameraView Camera), double>("Framing Value", static held => Measured(held).Of(held.Camera),
             static (held, value) => Framed(held, new CameraFraming(Measured(held), value)),
@@ -107,17 +115,6 @@ internal static class ViewSettings {
     }
 
     private static Scale Lengths(LengthUnit unit) => new Scale(new Notation.Number { Suffix = $" {unit.DisplaySymbol}" }).Above(new Limit(0d) { Excluded = true });
-
-    private static string Word(CameraMeasure measure)
-        => measure switch {
-            CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalAngle",
-            CameraMeasure.FieldOfView { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalAngle",
-            CameraMeasure.FieldOfView => "Camera.DiagonalAngle",
-            CameraMeasure.Extent { Axis: CameraMeasureAxis.Horizontal } => "Camera.HorizontalExtent",
-            CameraMeasure.Extent { Axis: CameraMeasureAxis.Vertical } => "Camera.VerticalExtent",
-            CameraMeasure.Extent => "Camera.DiagonalExtent",
-            CameraMeasure.FocalLength => "Camera.FocalLength",
-        };
 
     // --- [FORMATS]
 
