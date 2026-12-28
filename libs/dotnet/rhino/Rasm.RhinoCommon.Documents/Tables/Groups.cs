@@ -64,7 +64,7 @@ public static class Groups {
             Find(doc, address).Bind(group => {
                 Guid id = group.Id;
                 Seq<(string Key, Option<string> Value)> prior = edits.ToSeq().Map(entry => (entry.Key, Optional(group.GetUserString(entry.Key)))).Strict();
-                return EditTransaction.Recorded(unitIO, _ => Find(doc, new ComponentRef<Group>.ById(id)).Bind(live => Texts(live, prior))) >> Texts(group, edits.ToSeq());
+                return EditTransaction.Recorded(unitIO, _ => Find(doc, id).Bind(live => Texts(live, prior))) >> Texts(group, edits.ToSeq());
             }), new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     private static IO<Unit> Texts(Group group, Seq<(string Key, Option<string> Value)> edits)
@@ -74,12 +74,15 @@ public static class Groups {
 
     // --- [WRITES]
 
-    public static IO<Group> Put(RhinoDoc doc, Option<ComponentRef<Group>> address, GroupSpec spec)
+    public static IO<Group> Put(RhinoDoc doc, ComponentRef<Group> address, GroupSpec spec)
         => Commits.Commit(doc, nameof(Put),
-            spec.Resolve(doc).Bind(members => address.Match(
-                Some: held => held.Put(Find(doc, held), TryFind(doc, held), group => Change(doc, group, spec.Name, members).IfNone(() => IO.pure(group)), _ => Added(doc, spec.Name, members)),
-                None: () => Added(doc, spec.Name, members))),
+            spec.Resolve(doc).Bind(members => address.Put(
+                Find(doc, address), TryFind(doc, address), group => Change(doc, group, spec.Name, members).IfNone(() => IO.pure(group)), _ => Added(doc, spec.Name, members))),
             new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
+
+    public static IO<Group> Add(RhinoDoc doc, GroupSpec spec)
+        => Commits.Commit(doc, nameof(Add), spec.Resolve(doc).Bind(members => Added(doc, spec.Name, members)), new Redraw.Silent())
+            .Map(static committed => committed.Value).OnMainThread;
 
     public static IO<ComponentIdentity> Remove(RhinoDoc doc, ComponentRef<Group> address)
         => Commits.Commit(doc, nameof(Remove),
@@ -121,7 +124,7 @@ public static class Groups {
         => from kept in EditTransaction.Keep(doc, members)
            from index in EditTransaction.Created(
                IO.lift(() => Conversions.Present(doc.Groups.Add(name, members)).ToFin(Fault.Of(RhinoReason.Taken, name))), index => Dropped(doc, [index]))
-           from added in Find(doc, new ComponentRef<Group>.ByIndex(index))
+           from added in Find(doc, index)
            let missing = toSeq(members.Except(Members(doc.Groups, added))).Strict()
            from joined in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, (name, missing)))
            select added;
@@ -130,7 +133,7 @@ public static class Groups {
         => IO.lift(() => Calls.Each(indices, (index, at) => Fault.Unless(doc.Groups.IsDeleted(index) || doc.Groups.Delete(index), RhinoReason.Declined, index, at))).Map(unit);
 
     private static Option<IO<Group>> Change(RhinoDoc doc, Group group, string name, Seq<Guid> members) {
-        ComponentRef<Group> address = new ComponentRef<Group>.ById(group.Id);
+        ComponentRef<Group> address = new ComponentRef<Group>(group.Id);
         bool rename = !ComponentRef.Names<Group>().Equals(group.Name, name);
         HashSet<Guid> wanted = toHashSet(members);
         HashSet<Guid> current = toHashSet(Members(doc.Groups, group));
@@ -170,7 +173,7 @@ public static class Groups {
                 RowPlan<Group, GroupSpec>.Change change => change.Spec.Resolve(doc).Map(ids => Change(doc, change.Row, change.Spec.Name, ids)
                     .Map(write => (Step: step, Write: write.Map(static row => new RowChanges { Changed = [ComponentIdentity.Of(row)] })))),
                 RowPlan<Group, GroupSpec>.Remove remove => IO.pure(Some((Step: step,
-                    Write: Remove(doc, new ComponentRef<Group>.ById(remove.Row.Id)).Map(static id => new RowChanges { Removed = [id] })))),
+                    Write: Remove(doc, remove.Row.Id).Map(static id => new RowChanges { Removed = [id] })))),
                 RowPlan<Group, GroupSpec>.Order => IO.fail<Option<(RowPlan<Group, GroupSpec> Step, IO<RowChanges> Write)>>(Fault.Of(RhinoReason.Unsupported, step)),
             })
             select edits.Somes().Strict()).OnMainThread;

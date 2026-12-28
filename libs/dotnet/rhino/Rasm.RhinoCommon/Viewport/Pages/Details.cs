@@ -19,12 +19,12 @@ namespace Rasm.RhinoCommon.Viewport.Pages;
 
 public sealed record DetailState(
     Option<string> Name = default, Option<DrawingScale> Scale = default, Option<bool> ProjectionLocked = default, Option<bool> Active = default,
-    Option<HashMap<Guid, bool>> Layers = default) {
+    Option<HashMap<Guid, LayerViewportOverride>> Layers = default) {
     public DetailState Except(DetailState held)
         => new(Name.Filter(name => held.Name != name), Scale.Filter(scale => held.Scale != scale),
             ProjectionLocked.Filter(locked => held.ProjectionLocked != locked), Active.Filter(active => held.Active != active),
-            Layers.Map(layers => layers.Filter((layer, visible) => held.Layers.Bind(stored => stored.Find(layer)).IfNone(noneValue: true) != visible))
-                .Filter(static layers => !layers.IsEmpty));
+            Layers.Map(layers => layers.Map((layer, style) => Details.Except(style, held.Layers.Bind(stored => stored.Find(layer))
+                .IfNone(static () => new LayerViewportOverride(Visible: true, PersistentVisibility: true)))).Filter(Details.States)).Filter(static layers => !layers.IsEmpty));
 }
 
 public closed record DetailSource {
@@ -59,14 +59,32 @@ public static class Details {
                     model.Settings.PageUnits, use(() => new ViewportInfo(detail.Geometry.Viewport))))),
         };
 
+    public static IO<Seq<HatchPattern>> PaperPatterns(RhinoDoc doc, Guid detail)
+        => (from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail)
+            from patterns in IO.lift(() => {
+                Guid viewport = found.Geometry.Viewport.Id;
+                ObjectEnumeratorSettings hatches = new() {
+                    SpaceFilter = ActiveSpace.ModelSpace, ViewportFilter = found.Object.Viewport, ObjectTypeFilter = ObjectType.Hatch, LockedObjects = true, ReferenceObjects = true,
+                };
+                return doc.ModelSpaceHatchScalingEnabled
+                    ? Conversions.Rows(doc.Objects.GetObjectList(hatches))
+                        .Filter(row => doc.Layers[row.Attributes.LayerIndex].PerViewportIsVisible(viewport))
+                        .Choose(static row => row.Geometry is Hatch hatch ? Some(hatch.PatternIndex) : None).Distinct()
+                        .Map(index => doc.HatchPatterns[index])
+                        .Filter(static pattern => pattern is { FillType: HatchPatternFillType.Lines, AlwaysModelDistances: false }).Strict()
+                    : Seq<HatchPattern>();
+            })
+            select patterns).OnMainThread;
+
     private static IO<DetailReading> Reading(Guid id, DetailView geometry, ObjectAttributes attributes, Option<bool> active, Seq<Layer> layers, LengthUnit page,
         IO<ViewportInfo> projection)
         => from state in IO.lift(State(geometry, attributes, active))
            from boundary in use(Calls.Of(() => geometry.Boundary))
            from scaled in Calls.Accepted(() => boundary.Transform(Transform.Scale(Point3d.Origin, LengthUnit.Scale(in LengthUnit.Millimeters, in page))))
            from viewport in projection
-           let hidden = Hidden(layers, viewport.Id)
-           select new DetailReading(id, state with { Layers = Some(hidden) }, boundary, viewport);
+           let styles = toHashMap(layers.Map(layer => (layer.Id, Except(Shown(layer, viewport.Id), new LayerViewportOverride(
+               layer.Color, layer.PlotColor, PlotWeight.FromHost(layer.PlotWeight), Visible: true, PersistentVisibility: true, layer.PerViewportIsVisibleInNewDetails))))).Filter(States)
+           select new DetailReading(id, state with { Layers = Some(styles) }, boundary, viewport);
 
     private static Fin<DetailState> State(DetailView geometry, ObjectAttributes attributes, Option<bool> active)
         => Optional(geometry.PageToModelRatio).Filter(static ratio => ratio is not 0d)
@@ -75,7 +93,20 @@ public static class Details {
 
     private static Seq<Layer> Live(RhinoDoc doc) => Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Strict();
 
-    private static HashMap<Guid, bool> Hidden(Seq<Layer> layers, Guid viewport) => toHashMap(layers.Filter(layer => !layer.PerViewportIsVisible(viewport)).Map(static layer => (layer.Id, false)));
+    // --- [LAYERS]
+
+    private static LayerViewportOverride Shown(Layer layer, Guid viewport)
+        => new(layer.PerViewportColor(viewport), layer.PerViewportPlotColor(viewport), PlotWeight.FromHost(layer.PerViewportPlotWeight(viewport)),
+            layer.PerViewportIsVisible(viewport), layer.PerViewportPersistentVisibility(viewport), layer.PerViewportIsVisibleInNewDetails);
+
+    internal static LayerViewportOverride Except(LayerViewportOverride wanted, LayerViewportOverride held) {
+        return new(Unheld(wanted.Color, held.Color), Unheld(wanted.PlotColor, held.PlotColor), Unheld(wanted.PlotWeight, held.PlotWeight),
+            Unheld(wanted.Visible, held.Visible), Unheld(wanted.PersistentVisibility, held.PersistentVisibility), Unheld(wanted.VisibleInNewDetails, held.VisibleInNewDetails));
+
+        static Option<T> Unheld<T>(Option<T> stated, Option<T> current) => stated.Filter(value => !current.Exists(other => Conversions.Same(other, value)));
+    }
+
+    internal static bool States(LayerViewportOverride style) => style != new LayerViewportOverride();
 
     // --- [WRITES]
 
@@ -97,12 +128,12 @@ public static class Details {
     private static IO<Unit> Written(RhinoDoc doc, Guid detail, DetailState wanted, Option<NurbsCurve> boundary)
         => (from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail)
             from held in IO.lift(() => State(found.Geometry, found.Object.Attributes, Some(found.Object.IsActive)))
-            let change = (wanted with { Layers = None }).Except(held)
+            let change = (wanted with { Layers = None, ProjectionLocked = wanted.ProjectionLocked || wanted.Scale.Map(static _ => true) }).Except(held)
             let viewport = found.Geometry.Viewport.Id
             let page = Optional(found.Object.ParentPageView).ToFin(Fault.Of(RhinoReason.Missing, detail))
             from parallel in IO.lift(Fault.Unless(change.Scale.IsNone || found.Geometry.IsParallelProjection, RhinoReason.Unsupported, detail))
             from layers in wanted.Layers.Traverse(edits => toSeq(edits.AsIterable()).MapM(row =>
-                Layers.Table.Find(doc, new ComponentRef<Layer>.ById(row.Key)).Map(layer => (Layer: layer, Visible: row.Value)))).As()
+                Layers.Table.Find(doc, row.Key).Map(layer => (layer.Id, Style: Except(row.Value, Shown(layer, viewport)))))).As()
             from shaped in boundary.Traverse(outline => Shaped(doc, found.Geometry, outline)).As()
             from scaled in change.Scale.Traverse(scale => Calls.Accepted(() => {
                 LengthUnit page = doc.PageUnits;
@@ -111,9 +142,7 @@ public static class Details {
             })).As()
             from locked in change.ProjectionLocked.Traverse(value => IO.lift(() => ignore(found.Geometry.IsProjectionLocked = value))).As()
             from committed in when(boundary.IsSome || change.Scale.IsSome || change.ProjectionLocked.IsSome, Calls.Accepted(found.Object.CommitChanges)).As()
-            from layered in layers.IfNone([]).Filter(row => row.Layer.PerViewportIsVisible(viewport) != row.Visible)
-                .MapM(row => Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(row.Layer.Id)), [
-                Step.Set<Layer, bool>(layer => layer.PerViewportIsVisible(viewport), (layer, visible) => layer.SetPerViewportVisible(viewport, visible), row.Visible)]))
+            from layered in layers.IfNone([]).Filter(static row => States(row.Style)).MapM(row => Layers.Table.Put(doc, row.Id, [LayerSteps.InViewport(viewport, row.Style)]))
             from named in change.Name.Traverse(name => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([detail]), _ => [
                 Step.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, value) => attributes.Name = value, name)], ObjectModes.Ignored)).As()
             from activated in change.Active.Traverse(active => IO.lift(page).Bind(parent => Viewports.Activate(parent, Conversions.Present(active, detail)))).As()

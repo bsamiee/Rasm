@@ -33,7 +33,7 @@ internal sealed partial class Reach {
 
     public static readonly Reach Layers = new(
         static state => Rows(state, static _ => true).Map<MaterialTarget>(static rows =>
-            new MaterialTarget.ByLayer(rows.Map(static row => row.Layer).Distinct().Map<ComponentRef<Layer>>(static id => new ComponentRef<Layer>.ById(id)).Strict())),
+            new MaterialTarget.ByLayer(rows.Map(static row => row.Layer).Distinct().Map(static id => new ComponentRef<Layer>(id)).Strict())),
         static state => string.Join(", ", state.Selected.Map(static row => row.LayerName).Distinct().Map(static name => $"Layer {name}")));
 
     public static readonly Reach Uses = new(

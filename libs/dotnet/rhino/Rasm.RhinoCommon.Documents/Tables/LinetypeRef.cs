@@ -35,13 +35,13 @@ public sealed partial class BuiltInLinetype {
 public readonly union LinetypeRef(BuiltInLinetype, ComponentRef<Linetype>, Linetype) {
     public static Option<LinetypeRef> FromHost(int index)
         => index >= 0
-            ? Some<LinetypeRef>(new ComponentRef<Linetype>.ByIndex(index))
+            ? Some<LinetypeRef>(new ComponentRef<Linetype>(index))
             : toSeq(BuiltInLinetype.Items).Find(row => row.Index == index).Map<LinetypeRef>(static row => row);
 
     public static Option<LinetypeRef> FromName(string name)
         => Conversions.Present(name).Map(value => toSeq(BuiltInLinetype.Items).Find(row => StringComparer.OrdinalIgnoreCase.Equals(row.Name, value))
             .Map<LinetypeRef>(static row => row)
-            .IfNone(() => new ComponentRef<Linetype>.ByName(value)));
+            .IfNone(() => new ComponentRef<Linetype>(value)));
 
     public static IO<LinetypeRef> Read(ObjectAttributes attributes)
         => Scopes.Acquired(IO.lift(() => Optional(attributes.GetCustomLinetype()))).Map(custom =>
@@ -54,7 +54,7 @@ public readonly union LinetypeRef(BuiltInLinetype, ComponentRef<Linetype>, Linet
     public IO<int> Resolve(RhinoDoc doc)
         => (this switch {
             BuiltInLinetype pattern => IO.pure(pattern.Index),
-            ComponentRef<Linetype>.ByIndex { Index: < 0 } address => IO.fail<int>(Fault.Of(RhinoReason.Missing, address)),
+            ComponentRef<Linetype> address when address.Value is < 0 => IO.fail<int>(Fault.Of(RhinoReason.Missing, address.Value)),
             ComponentRef<Linetype> address => address.Find(doc.Linetypes).Map(static held => held.Index),
             Linetype custom => IO.fail<int>(Fault.Of(RhinoReason.Unsupported, custom.Name)),
         }).OnMainThread;

@@ -43,13 +43,11 @@ public sealed record RichTextFont(
     bool Underlined = false,
     bool Strikeout = false);
 
-public closed record StackedText {
-    public sealed record Fraction(string Top, string Bottom, Option<Rune> Separator = default) : StackedText;
+public enum ScriptPosition { Superscript, Subscript }
 
-    public sealed record Superscript : StackedText;
+public sealed record StackedFraction(string Top, string Bottom, Option<Rune> Separator = default);
 
-    public sealed record Subscript : StackedText;
-}
+public readonly union StackedText(StackedFraction, ScriptPosition);
 
 public sealed record RichTextRun(
     RichTextRunKind Kind,
@@ -89,7 +87,7 @@ public static class Annotations {
                 .Filter(view => view.ParentView is RhinoPageView parent && parent.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber)
                 .Map(static view => view.Id).ToFin(Fault.Of(RhinoReason.Missing, id))).As())
             from layer in iff(attributes.IsNone && Native.Available, DimensionLayer(doc), IO.pure(Option<Guid>.None)).As()
-            from row in layer.Traverse(id => Layers.Table.Find(doc, new ComponentRef<Layer>.ById(id))).As()
+            from row in layer.Traverse(id => Layers.Table.Find(doc, id)).As()
             from placed in IO.lift(() => {
                 target.Match(
                     Some: id => (held.Space, held.ViewportId) = (ActiveSpace.PageSpace, id),
@@ -154,11 +152,6 @@ public static class Annotations {
 
     // --- [TEXT]
 
-    public static IO<string> Text(RhinoDoc doc, AnnotationObjectBase owner)
-        => IO.lift(() => Conversions.Required(owner.AnnotationGeometry, subject: owner.Id))
-            .Bind(geometry => DisplayText(doc, geometry, owner.Attributes.Space))
-            .OnMainThread;
-
     public static IO<string> DisplayText(RhinoDoc doc, AnnotationBase geometry, ActiveSpace space = ActiveSpace.ModelSpace)
         => (from style in DimensionStyles.Effective(doc, geometry, None)
             let units = geometry is Dimension { DetailMeasured: var detail } && detail != Guid.Empty
@@ -202,20 +195,20 @@ public static class Annotations {
              select created).Bracket()).OnMainThread;
 
     public static IO<Seq<Seq<Curve>>> Curves(
-        RhinoDoc doc, TextEntity text, bool allowOpen = false, bool makeSmallCaps = false, double smallCapsScale = 1d, double spacing = 0d, Option<Transform> placement = default)
-        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateCurvesGrouped(style, allowOpen, makeSmallCaps, smallCapsScale, spacing)));
+        RhinoDoc doc, TextEntity text, bool allowOpen = false, Option<double> smallCaps = default, double spacing = 0d, Option<Transform> placement = default)
+        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateCurvesGrouped(style, allowOpen, smallCaps.IsSome, smallCaps.IfNone(1d), spacing)));
 
     public static IO<Seq<Seq<Brep>>> Surfaces(
-        RhinoDoc doc, TextEntity text, bool makeSmallCaps = false, double smallCapsScale = 1d, double spacing = 0d, Option<Transform> placement = default)
-        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateSurfacesGrouped(style, makeSmallCaps, smallCapsScale, spacing)));
+        RhinoDoc doc, TextEntity text, Option<double> smallCaps = default, double spacing = 0d, Option<Transform> placement = default)
+        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateSurfacesGrouped(style, smallCaps.IsSome, smallCaps.IfNone(1d), spacing)));
 
     public static IO<Seq<Seq<Brep>>> Polysurfaces(
-        RhinoDoc doc, TextEntity text, double height, bool makeSmallCaps = false, double smallCapsScale = 1d, double spacing = 0d, Option<Transform> placement = default)
-        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreatePolysurfacesGrouped(style, makeSmallCaps, smallCapsScale, height, spacing)));
+        RhinoDoc doc, TextEntity text, double height, Option<double> smallCaps = default, double spacing = 0d, Option<Transform> placement = default)
+        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreatePolysurfacesGrouped(style, smallCaps.IsSome, smallCaps.IfNone(1d), height, spacing)));
 
     public static IO<Seq<Seq<Extrusion>>> Extrusions(
-        RhinoDoc doc, TextEntity text, double height, bool makeSmallCaps = false, double smallCapsScale = 1d, double spacing = 0d, Option<Transform> placement = default)
-        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateExtrusionsGrouped(style, makeSmallCaps, smallCapsScale, height, spacing)));
+        RhinoDoc doc, TextEntity text, double height, Option<double> smallCaps = default, double spacing = 0d, Option<Transform> placement = default)
+        => Outlines(doc, text, placement, (copy, style) => Grouped(() => copy.CreateExtrusionsGrouped(style, smallCaps.IsSome, smallCaps.IfNone(1d), height, spacing)));
 
     private static IO<Seq<Seq<T>>> Grouped<T>(Func<System.Collections.Generic.List<T[]>?> create) where T : GeometryBase
         => IO.lift(() => Conversions.Required(create()).Map(static groups => toSeq(groups).Map(static group => Conversions.Rows(group)).Strict()));
@@ -246,12 +239,12 @@ public static class Annotations {
                 row.height_scale_factor,
                 row.stack_height_fraction,
                 (row.superscript ? StackRole.Top : row.subscript ? StackRole.Bottom : (StackRole)row.stacked) switch {
-                    StackRole.Stacked => Some<StackedText>(new StackedText.Fraction(
+                    StackRole.Stacked => Some<StackedText>(new StackedFraction(
                         Native.Text(row.stacked_top),
                         Native.Text(row.stacked_bottom),
                         row.stacked_separator is 0u ? None : Some(new Rune(row.stacked_separator)))),
-                    StackRole.Top => Some<StackedText>(new StackedText.Superscript()),
-                    StackRole.Bottom => Some<StackedText>(new StackedText.Subscript()),
+                    StackRole.Top => Some<StackedText>(ScriptPosition.Superscript),
+                    StackRole.Bottom => Some<StackedText>(ScriptPosition.Subscript),
                     StackRole.None => None,
                 },
                 row.apply_kerning,
@@ -265,7 +258,7 @@ public static class Annotations {
         => IO.lift(() => {
             Seq<string> texts = runs.Bind(static run => (run.Kind is RichTextRunKind.Field ? Seq(run.Text, run.Display) : Seq(run.Text))
                 + run.Font.ToSeq().Bind(static font => Seq(font.Family, font.PostScriptName))
-                + run.Stack.ToSeq().Bind(static stack => stack is StackedText.Fraction fraction ? Seq(fraction.Top, fraction.Bottom) : Seq<string>())).Distinct().Strict();
+                + run.Stack.ToSeq().Bind(static stack => stack is StackedFraction fraction ? Seq(fraction.Top, fraction.Bottom) : Seq<string>())).Distinct().Strict();
             FrozenDictionary<string, int> starts = texts.Zip(texts.Scan(0, static (at, text) => checked(at + text.Length)), static (text, at) => (text, at))
                 .ToFrozenDictionary(static row => row.text, static row => row.at, StringComparer.Ordinal);
             return Native.Sent(string.Concat(texts), joined => {
@@ -302,17 +295,16 @@ public static class Annotations {
                         apply_kerning = run.ApplyKerning,
                         list_ordered = run.ListOrdered,
                     };
-                    return run.Stack.ValueUnsafe() switch {
-                        StackedText.Fraction fraction => row with {
+                    return run.Stack.Match(None: () => row, Some: stack => stack switch {
+                        StackedFraction fraction => row with {
                             stacked = (uint)StackRole.Stacked,
                             stacked_top = Held(fraction.Top),
                             stacked_bottom = Held(fraction.Bottom),
                             stacked_separator = fraction.Separator.Map(static rune => (uint)rune.Value).IfNone(0u),
                         },
-                        StackedText.Superscript => row with { stacked = (uint)StackRole.Top, superscript = true },
-                        StackedText.Subscript => row with { stacked = (uint)StackRole.Bottom, subscript = true },
-                        null => row,
-                    };
+                        ScriptPosition.Superscript => row with { stacked = (uint)StackRole.Top, superscript = true },
+                        ScriptPosition.Subscript => row with { stacked = (uint)StackRole.Bottom, subscript = true },
+                    });
                 }
             });
         }).OnMainThread;

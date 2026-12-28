@@ -41,7 +41,7 @@ public sealed class CommitsTests {
                 from kept in IO.lift(() => doc.Objects.AddPoint(new Point3d(2, 3, 5)))
                 let layer = Assert.IsType<PointObject>(doc.Objects.FindId(kept)).Attributes.LayerIndex
                 from attempt in Commits.Commit(doc, "Finish",
-                    from finish in Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ByName("Finish")), [])
+                    from finish in Layers.Table.Put(doc, "Finish", [])
                     from mark in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
                     from styled in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([kept]), _ => [Step.Of<ObjectAttributes>(attributes => {
                         attributes.LayerIndex = finish.Index;
@@ -53,7 +53,7 @@ public sealed class CommitsTests {
                 let current = doc.CurrentUndoRecordSerialNumber
                 let live = Assert.IsType<PointObject>(doc.Objects.FindId(kept))
                 let present = doc.Objects.GetObjectList(new ObjectEnumeratorSettings()).Select(static found => found.Id).ToArray()
-                from finish in Layers.Table.TryFind(doc, new ComponentRef<Layer>.ByName("Finish"))
+                from finish in Layers.Table.TryFind(doc, "Finish")
                 from ended in Calls.Accepted(() => doc.EndUndoRecord(record))
                 select (record, current, attempt, kept, present, live.PointGeometry.Location, live.Attributes.GetUserString("Stroke"),
                     live.Attributes.LayerIndex - layer, finish.IsSome)));
@@ -83,7 +83,7 @@ public sealed class CommitsTests {
             (from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
              from scope in use(() => EnvIO.New(token: source.Token))
              from failure in IO.liftAsync(() => Session.StartAsync(Commits.Commit(doc, "Canceled",
-                 Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ByName("A")), []) >> RhinoHost.CancelBeforeResume(source),
+                 Layers.Table.Put(doc, "A", []) >> RhinoHost.CancelBeforeResume(source),
                  new Redraw.Silent()).Scoped(Some(scope))))
              from checkedState in IO.lift(() => {
                  Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));

@@ -290,7 +290,7 @@ public static class Links {
             let active = doc.Layers.CurrentLayer.Id
             from shown in IO.lift(Calls.Each(changed, (layer, index) => Fault.Unless(layer.Authored.Visible || active != layer.Id, RhinoReason.Declined, layer.Id, index)))
             from written in Commits.Commit(doc, nameof(Reset), changed.MapM(layer => ResetSteps(doc, layer.Authored)
-                .Bind(steps => Tables.Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(layer.Id)), steps).Map(static row => row.Id))),
+                .Bind(steps => Tables.Layers.Table.Put(doc, layer.Id, steps).Map(static row => row.Id))),
                 new Redraw.Silent())
             select written.Value).Bracket().OnMainThread;
 
@@ -298,14 +298,14 @@ public static class Links {
         => from linetype in authored.LinetypeName.Bind(LinetypeRef.FromName).Match(
                Some: reference => reference switch {
                    ComponentRef<Linetype> address => Linetypes.Table.TryFind(doc, address)
-                       .Map(found => found.Map(held => LayerSteps.Linetype(doc, new ComponentRef<Linetype>.ById(held.Id)))),
+                       .Map(found => found.Map(held => LayerSteps.Linetype(doc, new ComponentRef<Linetype>(held.Id)))),
                    BuiltInLinetype => IO.pure(Some(LayerSteps.Linetype(doc, reference))),
                    Linetype => IO.pure(Option<Step<Layer>>.None),
                },
                None: () => IO.pure(authored.LinetypeIndex < 0 ? LinetypeRef.FromHost(authored.LinetypeIndex).Map(builtIn => LayerSteps.Linetype(doc, builtIn)) : None))
            from section in authored.SectionStyleName.Match(
-               Some: name => SectionStyles.Table.TryFind(doc, new ComponentRef<SectionStyle>.ByName(name))
-                   .Map(found => found.Map(row => LayerSteps.SectionStyle(doc, Some<ComponentRef<SectionStyle>>(new ComponentRef<SectionStyle>.ById(row.Id))))),
+               Some: name => SectionStyles.Table.TryFind(doc, name)
+                   .Map(found => found.Map(row => LayerSteps.SectionStyle(doc, Some<ComponentRef<SectionStyle>>(row.Id)))),
                None: () => IO.pure(Some(LayerSteps.SectionStyle(doc, None))))
            let material = authored.RenderMaterialId.Match(
                Some: id => doc.RenderMaterials.Find(id) is not null ? Some(LayerSteps.Material(doc, Some(id))) : None,

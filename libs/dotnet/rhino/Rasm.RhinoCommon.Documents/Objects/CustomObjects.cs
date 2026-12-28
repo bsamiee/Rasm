@@ -330,7 +330,7 @@ public sealed class CustomObjectDefinition<T>(
     private static IO<Unit> AddGroup(RhinoDoc doc, Option<string> name, Seq<Guid> ids, EditTransaction edit)
         => edit.Apply(IO.lift(() => Conversions.Present(name.Match(Some: label => doc.Groups.Add(label, ids), None: () => doc.Groups.Add(ids)))
                 .Bind(index => Optional(doc.Groups.FindIndex(index))).Map(static group => group.Id).ToFin(Fault.Of(RhinoReason.Declined, ids))),
-            id => Tables.Groups.TryFind(doc, new Tables.ComponentRef<Group>.ById(id)).Bind(found =>
+            id => Tables.Groups.TryFind(doc, id).Bind(found =>
                 found.Match(Some: group => Calls.Accepted(() => doc.Groups.Delete(group.Index)), None: () => unitIO))).Map(unit);
 
     public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)

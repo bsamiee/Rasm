@@ -66,7 +66,7 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
             select assigned, new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
         IO<Unit> Assigned(int index, Seq<RhinoPageView> wanted)
-            => from owner in Table.Find(doc, new ComponentRef<PageViewGroup>.ByIndex(index))
+            => from owner in Table.Find(doc, index)
                let kept = toHashSet(wanted.Map(static page => page.RuntimeSerialNumber))
                from removed in IO.lift(() => Calls.Each(Conversions.Rows(owner.GetMembers()).Filter(page => !kept.Contains(page.RuntimeSerialNumber)), (page, at) => {
                    page.RemoveFromPageViewGroup(index);

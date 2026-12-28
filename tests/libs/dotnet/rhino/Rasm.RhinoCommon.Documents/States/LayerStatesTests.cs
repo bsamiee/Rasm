@@ -24,7 +24,7 @@ public sealed class LayerStatesTests {
         (int prior, bool priorLock, int restored, bool locked) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from layer in use(static () => new Layer { Name = "Survey", Color = Color.Red })
             from index in IO.lift(() => doc.Layers.Add(layer))
-            let address = new ComponentRef<Layer>.ById(doc.Layers[index].Id)
+            let address = new ComponentRef<Layer>(doc.Layers[index].Id)
             let state = new LayerState(name) {
                 Edits = [(address, [
                     Step.Set<Layer, Color>(static row => row.Color, static (row, value) => row.Color = value, Color.Blue),

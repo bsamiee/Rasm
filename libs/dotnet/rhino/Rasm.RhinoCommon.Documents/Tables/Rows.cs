@@ -17,31 +17,27 @@ public sealed partial class Prune {
     public static readonly Prune Purge = new();
 }
 
-public closed record ComponentRef<T> where T : ModelComponent {
-    public sealed record ById(Guid Id) : ComponentRef<T>;
-
-    public sealed record ByIndex(int Index) : ComponentRef<T>;
-
-    public sealed record ByName(string Name) : ComponentRef<T>;
-
+public readonly union ComponentRef<T>(Guid, int, string) where T : ModelComponent {
     private static ModelComponentType Kind { get; } = ManifestTable.GetModelComponentTypeFromGenericType<T>();
 
     public IO<Option<T>> TryFind(RhinoDocCommonTable<T> table, bool deleted = false)
-        => IO.lift(() => (this switch {
-            ById { Id: var id } => Optional(table.Document.Manifest.FindId<T>(id)),
-            ByIndex { Index: var index } => Optional(table.Document.Manifest.FindIndex<T>(index)),
-            ByName { Name: var name } => Fault.Unless(
+        => (this switch {
+            Guid id => IO.lift(() => Optional(table.Document.Manifest.FindId<T>(id))),
+            int index => IO.lift(() => Optional(table.Document.Manifest.FindIndex<T>(index))),
+            string name => IO.lift(() => Fault.Unless(
                     ModelComponent.ModelComponentTypeRequiresUniqueName(Kind) && !ModelComponent.ModelComponentTypeIncludesParent(Kind), RhinoReason.Unsupported, Kind)
-                .Map(_ => Optional(table.Document.Manifest.FindName<T>(name, Guid.Empty))),
-        }).Map(found => found.Filter(row => deleted || !row.IsDeleted)));
+                .Map(_ => Optional(table.Document.Manifest.FindName<T>(name, Guid.Empty)))),
+        }).Map(found => found.Filter(row => deleted || !row.IsDeleted));
 
-    public IO<T> Find(RhinoDocCommonTable<T> table, bool deleted = false)
-        => TryFind(table, deleted).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, (Address: this, Kind)))));
+    public IO<T> Find(RhinoDocCommonTable<T> table, bool deleted = false) {
+        object? address = Value;
+        return TryFind(table, deleted).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, (Address: address, Kind)))));
+    }
 
     internal IO<T> Put(IO<T> lookup, IO<Option<T>> tryLookup, Func<T, IO<T>> change, Func<string, IO<T>> create)
         => this switch {
-            ById or ByIndex => lookup.Bind(change),
-            ByName name => tryLookup.Bind(found => found.Match(Some: change, None: () => create(name.Name))),
+            Guid or int => lookup.Bind(change),
+            string name => tryLookup.Bind(found => found.Match(Some: change, None: () => create(name))),
         };
 }
 

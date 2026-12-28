@@ -127,7 +127,7 @@ public sealed class SectionStyles : Table<SectionStyle> {
             })),
             SetBoundaryPlotWeight(PlotWeight.Of(boundary)),
             SetHatchPlotWeight(PlotWeight.Of(lines.Stroke(LineRole.Hatching).Width)),
-            SetHatch(doc, new ComponentRef<HatchPattern>.ByName(HatchPatterns.Name(lines))),
+            SetHatch(doc, HatchPatterns.Name(lines)),
         ]);
     }
 }

@@ -50,7 +50,7 @@ public closed record ClipParticipation {
     }
 
     private static IO<HashSet<int>> ResolveLayerIndices(RhinoDoc doc, HashSet<Guid> layerIds)
-        => toSeq(layerIds).MapM(id => Layers.Table.Find(doc, new ComponentRef<Layer>.ById(id)))
+        => toSeq(layerIds).MapM(id => Layers.Table.Find(doc, id))
             .Map(static layers => toHashSet(layers.Map(static layer => layer.Index)))
             .OnMainThread;
 }

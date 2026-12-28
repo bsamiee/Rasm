@@ -64,14 +64,14 @@ public sealed class Layers : CurrentTable<Layer> {
 
     public override IO<Option<Layer>> TryFind(RhinoDoc doc, ComponentRef<Layer> address)
         => address switch {
-            ComponentRef<Layer>.ByName { Name: var path } => IO.lift(() => TryFound(doc, path)).OnMainThread,
-            ComponentRef<Layer>.ById or ComponentRef<Layer>.ByIndex => base.TryFind(doc, address),
+            string path => IO.lift(() => TryFound(doc, path)).OnMainThread,
+            Guid or int => base.TryFind(doc, address),
         };
 
     public override IO<Layer> Find(RhinoDoc doc, ComponentRef<Layer> address)
         => address switch {
-            ComponentRef<Layer>.ByName { Name: var path } => IO.lift(() => Found(doc, path)).OnMainThread,
-            ComponentRef<Layer>.ById or ComponentRef<Layer>.ByIndex => base.Find(doc, address),
+            string path => IO.lift(() => Found(doc, path)).OnMainThread,
+            Guid or int => base.Find(doc, address),
         };
 
     private static Option<Layer> TryFound(RhinoDoc doc, string path)
@@ -102,9 +102,9 @@ public sealed class Layers : CurrentTable<Layer> {
 
     protected override IO<Layer> Deleted(RhinoDoc doc, ComponentRef<Layer> address)
         => address switch {
-            ComponentRef<Layer>.ByName { Name: var path } => IO.lift(() => Conversions.Rows(doc.Layers)
+            string path => IO.lift(() => Conversions.Rows(doc.Layers)
                 .Find(layer => layer.IsDeleted && Names.Equals(layer.FullPath, path)).ToFin(Fault.Of(RhinoReason.Missing, path))),
-            ComponentRef<Layer>.ById or ComponentRef<Layer>.ByIndex => base.Deleted(doc, address),
+            Guid or int => base.Deleted(doc, address),
         };
 
     public static IO<Unit> Select(RhinoDoc doc, Seq<ComponentRef<Layer>> addresses, bool deselect = true)
@@ -206,8 +206,8 @@ public sealed class Layers : CurrentTable<Layer> {
             from clippers in MigrateClippingPlanes(doc, merged.Index, kept.Index)
             from currentDimensionLayer in iff(Native.Available, Annotations.DimensionLayer(doc), IO.pure(Option<Guid>.None)).As()
             from migratedDimensionLayer in when(currentDimensionLayer == Some(merged.Id), Annotations.DimensionLayer(doc, Some(kept.Id))).As()
-            from adopted in children.MapM(child => Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(child.Id)), [Under(kept.Id)]))
-            from removed in Table.Remove(doc, new ComponentRef<Layer>.ById(merged.Id), Prune.Delete)
+            from adopted in children.MapM(child => Table.Put(doc, child.Id, [Under(kept.Id)]))
+            from removed in Table.Remove(doc, merged.Id, Prune.Delete)
             select unit, new Redraw.Silent()).Map(static _ => unit).OnMainThread;
 
     private static IO<Unit> MigrateDefinitions(RhinoDoc doc, int fromLayer, int toLayer) {

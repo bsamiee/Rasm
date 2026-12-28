@@ -159,8 +159,8 @@ internal static class ArchEditing {
                Calls.Each(ids.Map(id => Calls.Accepted(() => doc.Objects.Delete(id, quiet: true)))).Map(unit))
            from unique in IO.lift(() => Enumerable.Range(1, doc.Groups.Count + 1).Select(index => index is 1 ? name : string.Create(CultureInfo.CurrentCulture, $"{name} {index}"))
                .First(candidate => doc.Groups.FindName(candidate) is null))
-           from grouped in transaction.Apply(Groups.Put(doc, None, new GroupSpec(unique, new ObjectTarget.Ids(placed))),
-               made => Groups.Remove(doc, new ComponentRef<Rhino.DocObjects.Group>.ById(made.Id)).Map(unit))
+           from grouped in transaction.Apply(Groups.Add(doc, new GroupSpec(unique, new ObjectTarget.Ids(placed))),
+               made => Groups.Remove(doc, made.Id).Map(unit))
            from removed in source.MapM(original => transaction.Apply(Calls.Accepted(() => doc.Objects.Delete(original, quiet: true, ignoreModes: false)),
                _ => Calls.Accepted(() => doc.Objects.Undelete(original))))
            select placed;

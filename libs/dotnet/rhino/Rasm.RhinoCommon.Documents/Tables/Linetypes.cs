@@ -31,8 +31,8 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     public override IO<Linetype> Find(RhinoDoc doc, ComponentRef<Linetype> address)
         => address switch {
-            ComponentRef<Linetype>.ByIndex { Index: < 0 and var index } => IO.lift(() => Conversions.Required(doc.Linetypes.FindIndex(index), subject: address)).OnMainThread,
-            ComponentRef<Linetype>.ByIndex or ComponentRef<Linetype>.ById or ComponentRef<Linetype>.ByName => base.Find(doc, address),
+            int index when index < 0 => IO.lift(() => Conversions.Required(doc.Linetypes.FindIndex(index), subject: index)).OnMainThread,
+            Guid or int or string => base.Find(doc, address),
         };
 
     protected override Linetype Fresh() => new();
@@ -199,7 +199,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
                 BuiltInLinetype pattern when pattern == BuiltInLinetype.ByLayer => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromLayer, RhinoReason.Declined, state)),
                 BuiltInLinetype pattern when pattern == BuiltInLinetype.ByParent => IO.lift(Fault.Unless(source is ObjectLinetypeSource.LinetypeFromParent, RhinoReason.Declined, state)),
                 Linetype custom => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, custom.Name)),
-                BuiltInLinetype or ComponentRef<Linetype> => state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, new ComponentRef<Linetype>.ByIndex(index))),
+                BuiltInLinetype or ComponentRef<Linetype> => state.Current.Resolve(doc).Bind(index => Table.MakeCurrent(doc, index)),
             }
             from written in IO.lift(() => { (doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale) = (source, state.LinetypeScale); })
             select written,

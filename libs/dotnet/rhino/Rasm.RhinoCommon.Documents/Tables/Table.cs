@@ -55,15 +55,18 @@ public abstract class Table<T> where T : ModelComponent {
         => Fault.Unless(ModelComponent.IsValidComponentName(key), RhinoReason.Unqualified, key)
             .Map(_ => Seq(Step.Set<T, string>(static row => row.Name, static (row, name) => row.Name = name, key)));
 
-    public IO<T> Put(RhinoDoc doc, Option<ComponentRef<T>> address, Seq<Step<T>> edits, bool reference = false)
-        => IO.lift(() => reference ? Reference.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Reference), typeof(T)))) : Fin.Succ<Func<RhinoDoc, T, int>>(Insert))
-            .Bind(insert => address.Match(
-                Some: held => held.Put(
-                    Find(doc, held),
-                    TryFind(doc, held),
-                    row => Edited(doc, row, edits).Bind(changed => changed ? Find(doc, new ComponentRef<T>.ById(row.Id)) : IO.pure(row)),
-                    name => Added(doc, insert, Some(name), edits)),
-                None: () => Added(doc, insert, None, edits))).Bracket().OnMainThread;
+    public IO<T> Put(RhinoDoc doc, ComponentRef<T> address, Seq<Step<T>> edits, bool reference = false)
+        => Insertion(reference).Bind(insert => address.Put(
+            Find(doc, address),
+            TryFind(doc, address),
+            row => Edited(doc, row, edits).Bind(changed => changed ? Find(doc, row.Id) : IO.pure(row)),
+            name => Added(doc, insert, Some(name), edits))).Bracket().OnMainThread;
+
+    public IO<T> Add(RhinoDoc doc, Seq<Step<T>> edits, bool reference = false)
+        => Insertion(reference).Bind(insert => Added(doc, insert, None, edits)).Bracket().OnMainThread;
+
+    private IO<Func<RhinoDoc, T, int>> Insertion(bool reference)
+        => IO.lift(() => reference ? Reference.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Reference), typeof(T)))) : Fin.Succ<Func<RhinoDoc, T, int>>(Insert));
 
     private IO<bool> Edited(RhinoDoc doc, T live, Seq<Step<T>> edits)
         => Scopes.Retained(live, new EditStage<T>(
@@ -84,10 +87,10 @@ public abstract class Table<T> where T : ModelComponent {
             select added).Bracket();
 
     protected IO<T> Inserted(RhinoDoc doc, IO<int> insert)
-        => EditTransaction.Created(insert, index => Dropped(doc, index)).Bind(index => Find(doc, new ComponentRef<T>.ByIndex(index)));
+        => EditTransaction.Created(insert, index => Dropped(doc, index)).Bind(index => Find(doc, index));
 
     private IO<Unit> Dropped(RhinoDoc doc, int index)
-        => Find(doc, new ComponentRef<T>.ByIndex(index)).Bind(row => IO.lift(() => Fault.Unless(Delete(doc, row), RhinoReason.Declined, index)));
+        => Find(doc, index).Bind(row => IO.lift(() => Fault.Unless(Delete(doc, row), RhinoReason.Declined, index)));
 
     // --- [REMOVALS]
 
@@ -129,7 +132,7 @@ public abstract class Table<T> where T : ModelComponent {
             from row in Deleted(doc, address)
             let index = row.Index
             from restored in EditTransaction.Created(Calls.Accepted(() => restore(doc, index)), _ => Dropped(doc, index))
-            from live in Find(doc, new ComponentRef<T>.ByIndex(index))
+            from live in Find(doc, index)
             select live, new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     // --- [ORDER]
@@ -194,11 +197,11 @@ public abstract class Table<T> where T : ModelComponent {
             RowPlan<T, RowSpec<T>>.Create create => Added(doc, Insert, Some(create.Spec.Key), create.Spec.Edits)
                 .Map(static row => new RowChanges { Created = [ComponentIdentity.Of(row)] }),
             RowPlan<T, RowSpec<T>>.Change change =>
-                from live in Find(doc, new ComponentRef<T>.ById(change.Row.Id))
+                from live in Find(doc, change.Row.Id)
                 from placed in IO.lift(() => Placed(doc, Some(live), change.Spec.Key))
                 from edited in Edited(doc, live, placed + change.Spec.Edits)
                 select edited ? new RowChanges { Changed = [ComponentIdentity.Of(live)] } : new RowChanges(),
-            RowPlan<T, RowSpec<T>>.Remove remove => Find(doc, new ComponentRef<T>.ById(remove.Row.Id))
+            RowPlan<T, RowSpec<T>>.Remove remove => Find(doc, remove.Row.Id)
                 .Bind(row => IO.lift(() => InUse(doc)(row)).Bind(used => (used, failInUse) switch {
                     (true, true) => IO.fail<RowChanges>(Fault.Of(RhinoReason.Taken, Key(row))),
                     (true, false) => IO.pure(new RowChanges()),
@@ -224,7 +227,7 @@ public abstract class CurrentTable<T> : Table<T> where T : ModelComponent {
 
     protected abstract bool Activate(RhinoDoc doc, int index);
 
-    public IO<T> Current(RhinoDoc doc) => IO.lift(() => CurrentIndex(doc)).Bind(index => Find(doc, new ComponentRef<T>.ByIndex(index))).OnMainThread;
+    public IO<T> Current(RhinoDoc doc) => IO.lift(() => CurrentIndex(doc)).Bind(index => Find(doc, index)).OnMainThread;
 
     public IO<Unit> MakeCurrent(RhinoDoc doc, ComponentRef<T> address)
         => (from row in Find(doc, address)

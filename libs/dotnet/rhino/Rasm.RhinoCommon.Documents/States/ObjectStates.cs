@@ -335,7 +335,7 @@ public sealed class MarkupStates : NamedTable {
     internal static IO<int> Index(RhinoDoc doc, string name) => Table.Found(name, () => Conversions.Present(doc.Markups.Find(name)));
 
     internal static IO<Markup> Named(RhinoDoc doc, int index, StateName name)
-        => Markups.Table.Put(doc, Some<ComponentRef<Markup>>(new ComponentRef<Markup>.ByIndex(index)), [Step.Set<Markup, string>(static row => row.Name, static (row, held) => row.Name = held, name)]);
+        => Markups.Table.Put(doc, index, [Step.Set<Markup, string>(static row => row.Name, static (row, held) => row.Name = held, name)]);
 
     internal static IO<Unit> Ended(RhinoDoc doc) => when(IO.lift(() => doc.MarkupMode is not MarkupMode.None), Calls.Accepted(doc.Markups.Cancel)).As();
 }

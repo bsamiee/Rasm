@@ -52,7 +52,7 @@ internal static class Placement {
                 Help = "When whole objects take the material, clear the materials set on their faces.",
             },
             Row.Run<StudioState>("Current Layer", static state => Layers.Table.Current(state.Document).Bind(layer =>
-                state.Assign(new MaterialTarget.ByLayer(new ComponentRef<Layer>.ById(layer.Id))))) with {
+                state.Assign(new MaterialTarget.ByLayer(new ComponentRef<Layer>(layer.Id))))) with {
                 Help = "Objects that take their material from the layer follow.",
             },
             Row.Run<StudioState>("Ground Plane", static state => state.Assign(new MaterialTarget.Ground())),

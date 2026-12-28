@@ -94,8 +94,8 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
         => (from unique in IO.lift(() => Conversions.Unique(specs, static spec => spec.Name, Table.Names))
             let declared = unique.Map(static spec => spec.Name).ToHashSet(Table.Names)
             from rows in unique.MapM(spec => spec.Source.Traverse(source => source switch {
-                ComponentRef<DimensionStyle>.ByName name when declared.Contains(name.Name) => IO.pure(name.Name),
-                ComponentRef<DimensionStyle>.ByName or ComponentRef<DimensionStyle>.ById or ComponentRef<DimensionStyle>.ByIndex =>
+                string name when declared.Contains(name) => IO.pure(name),
+                Guid or int or string =>
                     Table.Find(doc, source).Map(static row => row.Name),
             }).As().Map(name => (Spec: spec, Sources: name.ToSeq())))
             from order in IO.lift(RowPlan.Ordered(rows, static row => row.Spec.Name, static row => row.Sources, Table.Names))
