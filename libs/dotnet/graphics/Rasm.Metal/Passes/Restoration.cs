@@ -85,7 +85,7 @@ internal static class Restoration {
         static Option<PixelExtent> Size(Picture picture)
             => picture switch {
                 Picture.Generated generated => generated.Extent,
-                Picture.Image { Source: ImageSource.Frame { Data.Extent: var extent } } => extent,
+                Picture.Image { Source: PixelSource.Frame { Data.Extent: var extent } } => extent,
                 Picture.Point point => Size(point.Input),
                 _ => None,
             };

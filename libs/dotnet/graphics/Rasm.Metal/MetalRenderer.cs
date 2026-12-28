@@ -384,11 +384,11 @@ public sealed class MetalRenderer : IRenderer, IDisposable {
 
     // --- [CONTENT]
 
-    internal static Fin<UInt128> Contents(ImageSource source)
+    internal static Fin<UInt128> Contents(PixelSource source)
         => source switch {
-            ImageSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
-            ImageSource.Held held => held.Resource.Identity,
-            ImageSource.Deferred deferred => deferred.Key,
+            PixelSource.Frame held => TexturePool.Bounded(held.Data.Extent).Map(_ => held.Data.Digest),
+            PixelSource.Held held => held.Resource.Identity,
+            PixelSource.Deferred deferred => deferred.Key,
         };
 
     [Description("A caller's texture as a lease that states what it holds now, so pictures made from it are kept for reuse. What writes it must have ended")]
