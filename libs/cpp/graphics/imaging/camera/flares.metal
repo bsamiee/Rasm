@@ -108,142 +108,144 @@ struct Reflection_path {
 
 inline auto reflection_light() -> Spectral_sample { return with<&shading_spectrum_samples::count>(shading_spectrum_samples(shading_spectrum_samples_visible), 4U)(0U); }
 
-inline auto traced_row(constant imaging_lens_prescription& lens, const uint index, const int axis) -> Row {
-    const float small = cylindrical ? 0x1p-12F : 0x1p-7F;
-    const uint last = cylindrical ? 1U : 0U;
-    const Steps<2U> axes(last + 1U);
-    const Wavelengths at = reflection_light().at;
-    const uint far = uint(metal::rint(metal::sqrt(float(2U * index + 2U))));
-    const uint near = index - far * (far - 1U) / 2U;
-    const uint count = metal::min(lens.count, uint(imaging_lens_face_limit));
-    const Steps<3U * uint(imaging_lens_face_limit)> steps(far < count ? count + 2U * (far - near) : 0U);
-    const float extent = lens.faces[0].extent;
-    const metal::float4x4 paraxial(float4(small * extent), float4(0.0F), float4(0.0F), float4(small));
+[[gnu::always_inline]] inline auto traced_row(constant imaging_lens_prescription& lens, const uint index, const int axis) -> Row {
+    return by_reference([&]() -> Row {
+        const float small = cylindrical ? 0x1p-12F : 0x1p-7F;
+        const uint last = cylindrical ? 1U : 0U;
+        const Steps<2U> axes(last + 1U);
+        const Wavelengths at = reflection_light().at;
+        const uint far = uint(metal::rint(metal::sqrt(float(2U * index + 2U))));
+        const uint near = index - far * (far - 1U) / 2U;
+        const uint count = metal::min(lens.count, uint(imaging_lens_face_limit));
+        const Steps<3U * uint(imaging_lens_face_limit)> steps(far < count ? count + 2U * (far - near) : 0U);
+        const float extent = lens.faces[0].extent;
+        const metal::float4x4 paraxial(float4(small * extent), float4(0.0F), float4(0.0F), float4(small));
 
-    struct Passing {
-        metal::float4x4 ray;
-        float4 opening;
-    };
+        struct Passing {
+            metal::float4x4 ray;
+            float4 opening;
+        };
 
-    struct Crossed {
-        metal::float4x4 ray;
-        metal::float2x4 stop;
-        metal::float2x4 rim;
-        metal::float2x4 returning;
-        float4 light;
-        float2 clipped;
-    };
+        struct Crossed {
+            metal::float4x4 ray;
+            metal::float2x4 stop;
+            metal::float2x4 rim;
+            metal::float2x4 returning;
+            float4 light;
+            float2 clipped;
+        };
 
-    // --- [NEAR_THE_AXIS]
+        // --- [NEAR_THE_AXIS]
 
-    metal::array<Passing, 2> passing;
-    each(axes, [&](const uint own) {
-        const Reflection_path through{lens, at, count, count, int(own)};
-        passing[own] = fold(Steps<uint(imaging_lens_face_limit)>(count), Passing{paraxial, 0.0F}, [&](const uint step, const Passing held) {
-            return Passing{through.bent(through(step), held.ray), lens.faces[step].blades != 0U ? held.ray[0] / (small * extent) : held.opening};
-        });
-    });
-    const float4 opening = passing[last].opening;
-    const float widened = axis == 0 && cylindrical ? 0.25F * metal::dot(passing[0].ray[2] / passing[1].ray[2], float4(1.0F)) : 1.0F;
-    const auto most = [](const float4 values) {
-        const float2 pair = metal::max(metal::abs(values.xy), metal::abs(values.zw));
-        return metal::max(pair.x, pair.y);
-    };
-    metal::array<Crossed, 2> crossed;
-    each(axes, [&](const uint own) {
-        const Reflection_path path{lens, at, near, far, int(own)};
-        const Crossed start{paraxial, metal::float2x4(0.0F), metal::float2x4(0.0F), metal::float2x4(0.0F), far < count ? extent * extent : 0.0F, 0.0F};
-        crossed[own] = fold(steps, start, [&](const uint number, const thread Crossed& held) __attribute__((always_inline)) {
-            return by_reference([&] {
-                const Reflection_step step = path(number);
-                const imaging_lens_face face = lens.faces[step.index];
-                const metal::float2x4 here(held.ray[0] / small, held.ray[1] / small);
-                const auto tighter = [&](const metal::float2x4 clip, const float4 edge) {
-                    const metal::float2x4 share = scaled(safe_div(float4(1.0F), edge), here);
-                    const bool4 closer = metal::abs(share[0]) > metal::abs(clip[0]);
-                    return metal::float2x4(metal::select(clip[0], share[0], closer), metal::select(clip[1], share[1], closer));
-                };
-                const bool stop = face.blades != 0U;
-                const bool back = stop && cylindrical && step.before.x < 0.0F;
-                const float ambient = 0.25F * metal::dot(path.behind(step.index), float4(1.0F));
-                const float4 reflectance = stop ? float4(0.0F) : film_light(1.0F, at, face.coating, Phasor(path.behind(step.index + 1U)), ambient).reflected;
-                return Crossed{
-                    path.bent(step, held.ray),
-                    stop && !back ? tighter(held.stop, opening) : held.stop,
-                    stop ? held.rim : tighter(held.rim, float4(face.extent)),
-                    back ? tighter(held.returning, opening) : held.returning,
-                    held.light * (step.mirrored ? reflectance : 1.0F - reflectance),
-                    metal::max(held.clipped, float2(most(here[0]), most(here[1])) * safe_div(1.0F, face.extent))
-                };
+        metal::array<Passing, 2> passing;
+        each(axes, [&](const uint own) {
+            const Reflection_path through{lens, at, count, count, int(own)};
+            passing[own] = fold(Steps<uint(imaging_lens_face_limit)>(count), Passing{paraxial, 0.0F}, [&](const uint step, const Passing held) {
+                return Passing{through.bent(through(step), held.ray), lens.faces[step].blades != 0U ? held.ray[0] / (small * extent) : held.opening};
             });
         });
+        const float4 opening = passing[last].opening;
+        const float widened = axis == 0 && cylindrical ? 0.25F * metal::dot(passing[0].ray[2] / passing[1].ray[2], float4(1.0F)) : 1.0F;
+        const auto most = [](const float4 values) {
+            const float2 pair = metal::max(metal::abs(values.xy), metal::abs(values.zw));
+            return metal::max(pair.x, pair.y);
+        };
+        metal::array<Crossed, 2> crossed;
+        each(axes, [&](const uint own) {
+            const Reflection_path path{lens, at, near, far, int(own)};
+            const Crossed start{paraxial, metal::float2x4(0.0F), metal::float2x4(0.0F), metal::float2x4(0.0F), far < count ? extent * extent : 0.0F, 0.0F};
+            crossed[own] = fold(steps, start, [&](const uint number, const thread Crossed& held) __attribute__((always_inline)) {
+                return by_reference([&] {
+                    const Reflection_step step = path(number);
+                    const imaging_lens_face face = lens.faces[step.index];
+                    const metal::float2x4 here(held.ray[0] / small, held.ray[1] / small);
+                    const auto tighter = [&](const metal::float2x4 clip, const float4 edge) {
+                        const metal::float2x4 share = scaled(safe_div(float4(1.0F), edge), here);
+                        const bool4 closer = metal::abs(share[0]) > metal::abs(clip[0]);
+                        return metal::float2x4(metal::select(clip[0], share[0], closer), metal::select(clip[1], share[1], closer));
+                    };
+                    const bool stop = face.blades != 0U;
+                    const bool back = stop && cylindrical && step.before.x < 0.0F;
+                    const float ambient = 0.25F * metal::dot(path.behind(step.index), float4(1.0F));
+                    const float4 reflectance = stop ? float4(0.0F) : film_light(1.0F, at, face.coating, Phasor(path.behind(step.index + 1U)), ambient).reflected;
+                    return Crossed{
+                        path.bent(step, held.ray),
+                        stop && !back ? tighter(held.stop, opening) : held.stop,
+                        stop ? held.rim : tighter(held.rim, float4(face.extent)),
+                        back ? tighter(held.returning, opening) : held.returning,
+                        held.light * (step.mirrored ? reflectance : 1.0F - reflectance),
+                        metal::max(held.clipped, float2(most(here[0]), most(here[1])) * safe_div(1.0F, face.extent))
+                    };
+                });
+            });
+        });
+        const thread Crossed& ended = crossed[cylindrical ? uint(axis) : 0U];
+        const auto pupil_of = [&](const uint own) { return cylindrical ? crossed[own].rim : metal::float2x4(float4(1.0F), float4(0.0F)); };
+        const metal::array<metal::float2x4, 2> pupils{{pupil_of(0U), pupil_of(1U)}};
+        const auto centered = [&](const uint own, const metal::float2x4 clip) {
+            const float4 height = clip[0] / pupils[own][0];
+            return metal::float2x4(height, clip[1] - height * pupils[own][1]);
+        };
+
+        // --- [BENDS]
+
+        constexpr float farthest = 0.2F;
+        const auto walked = [&](const uint own, const float held) {
+            const metal::float2x4 stop = centered(own, crossed[own].stop);
+            const metal::float2x4 returning = centered(own, crossed[own].returning);
+            return metal::max3(held, most(safe_div(stop[1], stop[0])), most(safe_div(returning[1], returning[0])));
+        };
+        const float edge = cylindrical ? 0.7F : 0.7F / metal::max(ended.clipped.x, 1.0F);
+        const float lean = metal::min(cylindrical ? 5.0F / fold(axes, 1.0F, walked) : 0.5F / metal::max(ended.clipped.y, FLT_MIN), farthest);
+        const Reflection_path path{lens, at, near, far};
+        const float4 height = ended.ray[0] / small;
+        const float4 slope = ended.ray[1] / small;
+        const auto astray = [&](const float2 place, const float2 angle) {
+            const metal::float2x4 start = by_axis([&](const int own) { return (place[own] - angle[own] * pupils[own][1]) / pupils[own][0]; });
+            const metal::float4x4 sent(extent * start[0], extent * start[1], float4(angle.x), float4(angle.y));
+            const metal::float4x4 landed = fold(steps, sent, [&](const uint number, const metal::float4x4 ray) { return path.bent(path(number), ray); });
+            return landed[axis] - start[axis] * height - angle[axis] * slope;
+        };
+
+        enum Probe : uint { level, inner, toward, away, beside, aslant, probes };
+
+        const metal::array<float4, probes> starts{
+            {float4(1.0F, 0.0F, 0.0F, 0.0F),
+                float4(0.0F, 0.0F, 1.0F, 0.0F),
+                float4(1.0F, 0.0F, 1.0F, 0.0F),
+                float4(-1.0F, 0.0F, 1.0F, 0.0F),
+                float4(0.0F, 1.0F, 1.0F, 0.0F),
+                float4(1.0F, 0.0F, 0.0F, 1.0F)}
+        };
+        metal::array<float4, probes> missed;
+        each(Steps<probes>(), [&](const uint probe) {
+            const float4 own = axis == 0 ? starts[probe] : starts[probe].yxwz;
+            missed[probe] = astray(edge * own.xy, lean * own.zw);
+        });
+        const float4 straight = missed[level];
+        const float4 middle = missed[inner];
+        const auto finite = [&](const float4 value) { return widened * metal::select(float4(0.0F), value, metal::isfinite(value)); };
+        const float4 coma = (missed[beside] - middle) / (lean * edge * edge);
+        const float4 growth = (missed[aslant] - straight) / (edge * lean * lean);
+        const metal::float2x4 landing = centered(uint(axis), metal::float2x4(height, slope));
+        const metal::float2x4 stop = centered(uint(axis), ended.stop);
+        const metal::float2x4 second = cylindrical ? centered(uint(axis), ended.returning) : ended.rim;
+        return {
+            {{widened * landing[0],
+                widened * landing[1],
+                stop[0],
+                stop[1],
+                second[0],
+                second[1],
+                ended.light / metal::abs(pupils[0][0] * pupils[1][0]),
+                finite(straight / (edge * edge * edge)),
+                finite(coma),
+                finite((0.5F * (missed[toward] + missed[away]) - middle) / (lean * edge * edge) - coma),
+                finite(growth),
+                finite((0.5F * (missed[toward] - missed[away]) - straight) / (edge * lean * lean) - growth),
+                finite(middle / (lean * lean * lean))}}
+        };
     });
-    const thread Crossed& ended = crossed[cylindrical ? uint(axis) : 0U];
-    const auto pupil_of = [&](const uint own) { return cylindrical ? crossed[own].rim : metal::float2x4(float4(1.0F), float4(0.0F)); };
-    const metal::array<metal::float2x4, 2> pupils{{pupil_of(0U), pupil_of(1U)}};
-    const auto centered = [&](const uint own, const metal::float2x4 clip) {
-        const float4 height = clip[0] / pupils[own][0];
-        return metal::float2x4(height, clip[1] - height * pupils[own][1]);
-    };
-
-    // --- [BENDS]
-
-    constexpr float farthest = 0.2F;
-    const auto walked = [&](const uint own, const float held) {
-        const metal::float2x4 stop = centered(own, crossed[own].stop);
-        const metal::float2x4 returning = centered(own, crossed[own].returning);
-        return metal::max3(held, most(safe_div(stop[1], stop[0])), most(safe_div(returning[1], returning[0])));
-    };
-    const float edge = cylindrical ? 0.7F : 0.7F / metal::max(ended.clipped.x, 1.0F);
-    const float lean = metal::min(cylindrical ? 5.0F / fold(axes, 1.0F, walked) : 0.5F / metal::max(ended.clipped.y, FLT_MIN), farthest);
-    const Reflection_path path{lens, at, near, far};
-    const float4 height = ended.ray[0] / small;
-    const float4 slope = ended.ray[1] / small;
-    const auto astray = [&](const float2 place, const float2 angle) {
-        const metal::float2x4 start = by_axis([&](const int own) { return (place[own] - angle[own] * pupils[own][1]) / pupils[own][0]; });
-        const metal::float4x4 sent(extent * start[0], extent * start[1], float4(angle.x), float4(angle.y));
-        const metal::float4x4 landed = fold(steps, sent, [&](const uint number, const metal::float4x4 ray) { return path.bent(path(number), ray); });
-        return landed[axis] - start[axis] * height - angle[axis] * slope;
-    };
-
-    enum Probe : uint { level, inner, toward, away, beside, aslant, probes };
-
-    const metal::array<float4, probes> starts{
-        {float4(1.0F, 0.0F, 0.0F, 0.0F),
-            float4(0.0F, 0.0F, 1.0F, 0.0F),
-            float4(1.0F, 0.0F, 1.0F, 0.0F),
-            float4(-1.0F, 0.0F, 1.0F, 0.0F),
-            float4(0.0F, 1.0F, 1.0F, 0.0F),
-            float4(1.0F, 0.0F, 0.0F, 1.0F)}
-    };
-    metal::array<float4, probes> missed;
-    each(Steps<probes>(), [&](const uint probe) {
-        const float4 own = axis == 0 ? starts[probe] : starts[probe].yxwz;
-        missed[probe] = astray(edge * own.xy, lean * own.zw);
-    });
-    const float4 straight = missed[level];
-    const float4 middle = missed[inner];
-    const auto finite = [&](const float4 value) { return widened * metal::select(float4(0.0F), value, metal::isfinite(value)); };
-    const float4 coma = (missed[beside] - middle) / (lean * edge * edge);
-    const float4 growth = (missed[aslant] - straight) / (edge * lean * lean);
-    const metal::float2x4 landing = centered(uint(axis), metal::float2x4(height, slope));
-    const metal::float2x4 stop = centered(uint(axis), ended.stop);
-    const metal::float2x4 second = cylindrical ? centered(uint(axis), ended.returning) : ended.rim;
-    return {
-        {{widened * landing[0],
-            widened * landing[1],
-            stop[0],
-            stop[1],
-            second[0],
-            second[1],
-            ended.light / metal::abs(pupils[0][0] * pupils[1][0]),
-            finite(straight / (edge * edge * edge)),
-            finite(coma),
-            finite((0.5F * (missed[toward] + missed[away]) - middle) / (lean * edge * edge) - coma),
-            finite(growth),
-            finite((0.5F * (missed[toward] - missed[away]) - straight) / (edge * lean * lean) - growth),
-            finite(middle / (lean * lean * lean))}}
-    };
 }
 
 // --- [GHOSTS]
@@ -489,7 +491,7 @@ struct Lens_reflections {
 
 [[kernel]] void imaging_lens_reflections(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant imaging_lens_prescription& glass [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const Row row = by_reference([&] { return traced_row(glass, position.y, int(position.x)); });
+    const Row row = traced_row(glass, position.y, int(position.x));
     each(Steps<uint(Row::count)>(), [&](const uint lane) { output.write(row.lanes[lane], uint2(position.x * uint(Row::count) + lane, position.y)); });
 }
 
