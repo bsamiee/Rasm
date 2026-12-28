@@ -57,6 +57,7 @@ public sealed partial class StorageReason : IFaultReason {
     public static readonly StorageReason Unreadable = new(nameof(Unreadable), "unreadable data");
     public static readonly StorageReason Corrupt = new(nameof(Corrupt), "digest or format corrupt");
     public static readonly StorageReason Unavailable = new(nameof(Unavailable), "store unavailable");
+    public static readonly StorageReason Full = new(nameof(Full), "no space left");
     public static readonly StorageReason Throttled = new(nameof(Throttled), "rate limited");
     public static readonly StorageReason Unsupported = new(nameof(Unsupported), "operation unsupported");
     public static readonly StorageReason SchemaBlocked = new(nameof(SchemaBlocked), "schema change blocked");
