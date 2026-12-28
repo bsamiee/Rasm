@@ -451,8 +451,9 @@
         "worn_glazed_headers": {
             "synonyms": ["lost header glaze", "headers that lost their glaze"],
             "base": "glazed_headers",
-            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain: nearly every burnt header is pale over most of its face, with crisp islands of dark skin 5 to 20 mm wide left on it, by eye against the rod. Depth of the skin is an estimate",
+            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain: nearly every burnt header is pale over most of its face, with crisp islands of dark skin 5 to 20 mm wide left on it, by eye against the rod. A bared end sends back 1.7 times the light of a stretcher there, whose rod keeps its tones in proportion. Its hue is that of a pale core, studies/evidence/masonry/clay.md, reduction_core, 280/28. Depth of the skin is an estimate",
             "units": "colonial_brick",
+            "clays": { "red": { "band": [1.75, 3.35, 5.2] } },
             "kiln": { "flames": { "firehole": { "licked": { "share": 0.95 }, "shed": { "share": 0.88, "size": 0.035, "hurst": 0.5, "seed": 21 }, "scale": 0.0012 } } }
         },
         "rubbed_arch": {
@@ -468,7 +469,7 @@
             "base": "worn_glazed_headers",
             "source": "Rubbed voussoirs over a window of 1.07 m, their back and springing on bed joints four courses apart, BIA Technical Note 31 in studies/evidence/masonry/bonds.md. Joints of 1.5 mm as arch-rings states. The span is a choice",
             "units": { "bond": { "base": "flemish", "joints": { "[4]": "putty" } }, "zones": [{ "base": "flat", "place": [1.2, -1.344], "span": 1.067, "rings": [{ "kind": "voussoir", "joint": "putty", "crown": 0.325, "springing": 0.344, "unit": 0.069 }] }] },
-            "clays": ["red", "rubbing"],
+            "clays": [{ "name": "red" }, "rubbing"],
             "formings": ["handmade", "rubbed"],
             "kiln": { "lots": [{ "name": "voussoir", "clay": "rubbing", "forming": "rubbed", "spread": 8.0, "stray": 0.03 }, { "name": "red" }, { "name": "salmon" }, { "name": "brown" }, { "name": "burnt" }] }
         },

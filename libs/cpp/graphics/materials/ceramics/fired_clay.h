@@ -188,7 +188,7 @@ struct Kiln_heat {
     Dual<2> temperature;
     Dual<2> reduction;
     Dual<2> skin MEANING("Share that still has the face it was fired with");
-    float band MEANING("How far the place lies in the band around a heart or a flash");
+    float band MEANING("How far the place lies in the band around a heart or a flash, which burned clean again however far it starved");
     Dual<2> ashed MEANING("Share the flame that left most ash reached") = 0.0F;
     uint flame = 0U;
     Dual<2> shed MEANING("Meters of skin gone with the glass it held") = 0.0F;
@@ -292,7 +292,7 @@ inline auto material_kiln::distorted(const Unit_identity unit, const material_cl
     const Dual<2> left = pores.knots.count > 0U ? pores(kelvin) : Dual<2>(1.0F);
     const Fired_body aired{clean, porosity * left, hardness * hardened(left), melted(left)};
     const bool airless = starved.knots.count > 0U && heat.reduction.value > 0.0F;
-    return airless ? aired.joined(with<&Fired_body::color>(aired, shaded(starved, float3(1.0F))), saturate(heat.reduction), true) : aired;
+    return airless ? aired.joined(with<&Fired_body::color>(aired, shaded(starved, float3(1.0F))), saturate(heat.reduction * (1.0F - heat.band)), true) : aired;
 }
 
 [[gnu::always_inline]] inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure piece, const material_clay_rows clays, const Clay_drawing drawing) const -> Surface_state {
