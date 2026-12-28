@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Numerics;
+using System.Text;
 using Rasm.ClangSharp;
 using Rasm.Geometry.Curves;
 using Rasm.Materials.Designs;
@@ -11,7 +12,11 @@ namespace Rasm.Materials.Layouts;
 // --- [WALLS]
 
 [Description("Kind, lot or joint of a layout, with the number its name stands for")]
-public sealed record LayoutEntry(uint Number, Option<string> Name);
+public sealed record LayoutEntry(uint Number, Option<string> Name) {
+    [Description("The kind or lot a design calls by this name, for a drawing that names what no wall has listed")]
+    public static LayoutEntry Of(string name)
+        => new(uint.Max(1u, Encoding.UTF8.GetBytes(name).Aggregate(0u, static (number, letter) => unchecked((number * 31u) + letter))), name);
+}
 
 [Description("Place of a unit: along its course, course from the level line up, and leaf into the wall")]
 public readonly record struct LayoutPlace(int Along, int Course, int Leaf = 0);
