@@ -24,7 +24,7 @@ from rasm.materials.designs.rows import DesignRows
 from rasm.materials.forming.menus import ProcessMenu
 from rasm.materials.gallery import keep_active_material, material_finder, QUERY
 from rasm.materials.interchange.commands import DOCUMENT, export_materialx, import_materialx, render_materialx
-from rasm.materials.texture_maps.imports import import_texture_set, make_repeating_material, PHOTOGRAPHS
+from rasm.materials.texture_maps.imports import import_texture_set, photograph_panel, Photographs, repeating_material
 from rasm.materials.texture_maps.sampling import FIELDS
 from rasm.materials.texture_maps.sets import Textured
 from rasm.records.faults import Outcome
@@ -38,10 +38,12 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
 
     All of it stands in Properties > Material, and in the menus where Blender keeps the like: material slots, objects, shader nodes, and files to import and export.
     `looks` gives the library's materials their pictures and lets a photograph or color find them, as `LOOKS` of `rasm.material_pictures.looks`.
+    `photographs` takes those of a phone or camera wherever a photograph is asked for.
     """
 
     listing: Callable[[], Outcome[Listing]] = packaged_listing
     looks: Path | None = None
+    photographs: Photographs = Photographs()
     processes: ProcessMenu = ProcessMenu()
 
     def declarations(self, _addon: Addon, /) -> Declarations:
@@ -50,7 +52,7 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
             Property(DataPath(QUERY, "show")),
             Button(open_material_design, text="Design File..."),
             Button(PopupTarget.menu(self.processes.key), text="Processes"),
-            Button(make_repeating_material, text="Photograph or Scan..."),
+            Button(repeating_material(self.photographs), text="Photograph or Scan..."),
             Button(import_texture_set, text="Texture Set..."),
             Button(import_materialx, text="MaterialX..."),
             Button(import_material_atlas, text="Baked Planes..."),
@@ -68,14 +70,14 @@ class MaterialRegistration(msgspec.Struct, frozen=True, kw_only=True):
             Button(Menu(key="export_material", title="Export", description="Write the material of the active object to files", items=exports, condition=ACTIVE_OBJECT)),
         )
         place = EditorRegion(space="PROPERTIES", region="WINDOW", context="material")
-        library = Panel(key="material_library", title="Library", items=(material_finder(self.looks),), expanded=DataPath(QUERY, "show"))
+        library = Panel(key="material_library", title="Library", items=(material_finder(self.looks, self.photographs),), expanded=DataPath(QUERY, "show"))
         design = Panel(key="material_design", title="Design", items=(Layout.row(*menus, align=True), Layout(library, DesignRows(self.listing), visible=Offered())), at=(place,))
         return (
             Textured.ownership,
             FIELDS,
             self.processes,
             design,
-            *PHOTOGRAPHS,
+            *photograph_panel(self.photographs),
             Append(target=MATERIAL_MT_context_menu, items=menus),
             Append(target=TOPBAR_MT_file_import, items=(Button(import_materialx, text=f"MaterialX ({DOCUMENT})"),)),
             Append(target=TOPBAR_MT_file_export, items=(Button(export_materialx, text=f"MaterialX ({DOCUMENT})"),)),

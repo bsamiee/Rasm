@@ -1911,6 +1911,7 @@ dependencies = [
     { name = "rasm-blender-datablocks" },
     { name = "rasm-blender-materials" },
     { name = "rasm-material-pictures" },
+    { name = "rasm-rasters", extra = ["photos"] },
     { name = "rasm-records" },
 ]
 
