@@ -44,6 +44,9 @@ def staged(name: str, /) -> bpy.types.Scene:
 
     A path of any kind can turn 256 times, as many as Cycles gives one below a skin. By default it stops one after 5 in a cloudy
     body or off matte walls, which leaves opal glass dark. Elsewhere paths end by their light long before that.
+
+    Returns:
+        The scene, its layer counting the samples of each pixel.
     """
     scene = bpy.data.scenes.new(name)
     unwrap(
