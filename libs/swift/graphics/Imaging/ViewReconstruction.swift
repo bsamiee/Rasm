@@ -50,9 +50,12 @@ private final class EncodedResources: Sendable {
 }
 
 private final class FrameStream: Sendable {
+    private final class Recording: Sendable {}
+
     private struct State {
         var scaler: FrameScaler?
         weak var queue: (any MTL4CommandQueue)?
+        weak var recording: Recording?
         var last: (time: Double, revision: UInt64)?
     }
 
@@ -64,6 +67,7 @@ private final class FrameStream: Sendable {
     func reset() {
         state.withLock { state in
             state.queue = nil
+            state.recording = nil
             state.last = nil
         }
     }
@@ -85,20 +89,25 @@ private final class FrameStream: Sendable {
     }
 
     func step(at time: Double, after previousTime: Double?, through graph: inout PassGraph, _ encode: (FrameScaler, Bool, inout PassGraph) throws(RenderingError) -> Void) throws(RenderingError) {
-        let (queue, revision) = (graph.commandQueue, graph.historyRevision)
-        try RenderingError.require(!graph.isPrepared(self), .exclusiveFrame)
+        let (queue, revision, recording) = (graph.commandQueue, graph.historyRevision, Recording())
         let scaler = try self.scaler(on: queue.device)
         let follows = try state.withLock { state throws(RenderingError) in
-            let last = state.last
+            try RenderingError.require(state.recording == nil, .exclusiveFrame)
             try RenderingError.require(state.queue.map { held in held === queue } ?? true, .sameQueue)
-            state.last = nil
-            return last.map { last in last.time == previousTime && last.revision == revision } ?? false
+            state.recording = recording
+            return state.last.map { last in last.time == previousTime && last.revision == revision } ?? false
         }
         try encode(scaler, !follows, &graph)
+        state.withLock { state in state.last = nil }
         graph.onSubmission(of: self) { [self] in
             state.withLock { state in
-                state.queue = queue
-                state.last = (time, revision)
+                switch state.recording {
+                case let held? where held === recording:
+                    state.queue = queue
+                    state.last = (time, revision)
+                    state.recording = nil
+                default: ()
+                }
             }
         }
     }
