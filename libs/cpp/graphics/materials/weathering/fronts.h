@@ -172,7 +172,12 @@ struct Front_outline {
     Front_outline(const Dual<2> cells, const Dual<2> deviation)
         : away(cells), offset(deviation * powr(cells, 1.0F / 3.0F)) {}
 
-    auto distance(const Dual<2> path) const -> Dual<2> { return offset.value >= 0.0F ? path + offset : path * path / (path - offset); }
+    template <typename T>
+    static auto distance(const T path, const T deviation) -> T {
+        return primal(deviation) >= 0.0F ? path + deviation : path * path / (path - deviation);
+    }
+
+    auto distance(const Dual<2> path) const -> Dual<2> { return distance(path, offset); }
 
     auto radius(const Dual<2> travel) const -> Dual<2> { return offset.value >= 0.0F ? max(travel - offset, 0.0F) : 0.5F * (travel + sqrt(travel * (travel - 4.0F * offset))); }
 };
@@ -252,17 +257,39 @@ struct Front_ground {
         };
     }
 
-    MEANING("Way growth covers to a place from its site while the drift carries it on, along the drift and across it") auto reached(const Dual<2> ahead_of, const Dual<2> beside) const -> Dual<2> {
+    template <typename T>
+    MEANING("Way growth covers to a place from its site while the drift carries it on, along the drift and across it") auto reached(const T ahead_of, const T beside) const -> T {
         const bool carried = carry >= 1.0F;
         const float widening = carried ? metal::rsqrt(metal::max((carry - 1.0F) * (carry + 1.0F), FLT_MIN)) : 0.0F;
-        const Dual<2> ahead = carried ? max(ahead_of, 0.0F) : ahead_of;
-        const Dual<2> inside = carried ? min(max(beside, -ahead * widening), ahead * widening) : beside;
-        const Dual<2> bent = inside * carry;
-        const Dual<2> squared = ahead * ahead + inside * inside;
-        const Dual<2> root = sqrt(max(squared - bent * bent, 0.0F));
-        const Dual<2> swept = ahead * carry + root;
-        const Dual<2> travelled = ahead.value < 0.0F ? (root - ahead * carry) * (1.0F / ((1.0F - carry) * (1.0F + carry))) : swept.value > 0.0F ? squared / swept : Dual<2>();
+        const T ahead = carried ? max(ahead_of, 0.0F) : ahead_of;
+        const T inside = carried ? min(max(beside, -ahead * widening), ahead * widening) : beside;
+        const T bent = inside * carry;
+        const T squared = ahead * ahead + inside * inside;
+        const T root = sqrt(max(squared - bent * bent, 0.0F));
+        const T swept = ahead * carry + root;
+        const T travelled = primal(ahead) < 0.0F ? (root - ahead * carry) * (1.0F / ((1.0F - carry) * (1.0F + carry))) : primal(swept) > 0.0F ? squared / swept : T();
         return carried ? travelled + length(ahead_of - ahead, beside - inside) : travelled;
+    }
+
+    template <typename T>
+    struct Arrival {
+        T arrival;
+        T along;
+        T across;
+        T path;
+        float pace;
+        float wait;
+
+        auto depth(const T exposure) const -> T { return (exposure - arrival) * pace; }
+    };
+
+    template <typename T>
+    [[gnu::always_inline]] auto arrived(const Colony from, const T beside, const T y, const T offset, const T closed, const T exposure) const -> Arrival<T> {
+        const T x = beside - min(max(beside, -from.cut.x), from.cut.y);
+        const T path = max(reached(x, y), FLT_EPSILON * sites.spacing);
+        const T bent = Front_outline::distance(path, offset);
+        const T arrival = bent * (1.0F / from.pace) + from.wait;
+        return {arrival + closed * (arrival + exposure), x, y, bent, from.pace, from.wait};
     }
 
     auto front(const Dual<2> dose, const Front_entry entry, const Front_border border) const -> Front;
@@ -356,17 +383,6 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
             int4 deepest;
         };
 
-        struct Front_arrival {
-            Dual<2> arrival;
-            Dual<2> along;
-            Dual<2> across;
-            Dual<2> path;
-            float pace;
-            float wait;
-
-            auto depth(const Dual<2> exposure) const -> Dual<2> { return (exposure - arrival) * pace; }
-        };
-
         struct Mean_front {
             Dual<2> age;
             Dual<2> share;
@@ -402,33 +418,40 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
             const Dual<2> pixel = footprint();
             const auto resolved = [&](const int generation) { return frequency_clamp(pixel * metal::ldexp(1.0F, generation)); };
 
-            const auto runner = [&](const int size, const Colony from, const Dual<2> outline) __attribute__((always_inline)) -> Front_arrival {
-                return by_reference([&]() __attribute__((always_inline)) -> Front_arrival {
-                    const float2 support = size == 0 ? float2(1.0F, 1.5F) : float2(0.5F, 1.0F);
-                    const Dual<2> beside = along - from.origin.x;
-                    const Dual<2> x = beside - min(max(beside, -from.cut.x), from.cut.y);
-                    const Dual<2> y = across - from.origin.y;
-                    const Front_outline rim(away(beside, y, size), outline);
-                    const Dual<2> closed = 1.0F - shape_coverage(rim.away - 0.5F * (support.x + support.y), support.y - support.x) * (resolved(size) * from.near);
-                    const Dual<2> path = max(reached(x, y), FLT_EPSILON * sites.spacing);
-                    const Dual<2> bent = rim.distance(path);
-                    const Dual<2> arrival = bent * (1.0F / from.pace) + from.wait;
-                    return {arrival + closed * (arrival + exposure), x, y, bent, from.pace, from.wait};
-                });
+            const auto center = [](const int size) { return size == 0 ? 1.25F : 0.75F; };
+            constexpr float band = 0.5F;
+            const auto again = [&](const int4 site) __attribute__((always_inline)) {
+                const Colony from = colony(site);
+                const Dual<2> beside = along - from.origin.x;
+                const Dual<2> y = across - from.origin.y;
+                const Front_outline rim(away(beside, y, site.w), strayed(site.w));
+                const Dual<2> closed = 1.0F - shape_coverage(rim.away - center(site.w), band) * (resolved(site.w) * from.near);
+                return arrived(from, beside, y, rim.offset, closed, exposure);
             };
-            const auto again = [&](const int4 site) __attribute__((always_inline)) { return runner(site.w, colony(site), strayed(site.w)); };
+            const metal::float2x2 grid = counted();
+            const metal::float2x2 steps = grid * metal::transpose(metal::float2x2(along.slope, across.slope));
             const Nearest_arrivals race = fold(sizes, Nearest_arrivals{float2(INFINITY), int4(0), int4(0), -INFINITY, int4(0)}, [&](const uint generation, const Nearest_arrivals before) {
                 const int size = int(generation);
                 const int side = size == 0 ? 4 : 3;
-                const Dual<2> outline = strayed(size);
+                const float scale = metal::ldexp(1.0F, size);
+                const float outline = strayed(size).value;
+                const float shown = resolved(size).value;
                 const int3 base = corner(place(size) - 0.5F * float(size == 0) - 1.0F);
                 return fold(Steps<64U>(uint(side * side * (flat ? 1 : side))), before, [&](const uint index, const Nearest_arrivals best) {
                     const int4 site(base + int3(int(index) % side, int(index) / side % side, int(index) / (side * side)), size);
                     const Colony own = colony(site);
                     const auto ranked = [&] {
-                        const Front_arrival found = runner(size, own, outline);
-                        const float arrival = found.arrival.value;
-                        const float depth = found.depth(exposure).value;
+                        const float2 delta = float2(along.value, across.value) - own.origin;
+                        const float2 cells = grid * delta;
+                        const float radius = metal::length(cells);
+                        const float distance = metal::max(radius * scale, FLT_EPSILON);
+                        const float2 slope = (safe_div(1.0F, radius) * cells) * steps * scale;
+                        const float width = metal::length(float3(slope, band));
+                        const float open = metal::smoothstep(-0.5F, 0.5F, (center(size) - distance) / width);
+                        const float offset = outline * metal::powr(distance, 1.0F / 3.0F);
+                        const auto found = arrived(own, delta.x, delta.y, offset, 1.0F - open * (shown * own.near), exposure.value);
+                        const float arrival = found.arrival;
+                        const float depth = found.depth(exposure.value);
                         const auto raced = arrival < best.arrival.x
                                                ? with<&Nearest_arrivals::arrival, &Nearest_arrivals::winner, &Nearest_arrivals::second>(best, float2(arrival, best.arrival.x), site, best.winner)
                                            : arrival < best.arrival.y ? with<&Nearest_arrivals::arrival, &Nearest_arrivals::second>(best, float2(best.arrival.x, arrival), site)
@@ -438,10 +461,10 @@ inline auto material_preference::operator()(const Surface_state& held, const uin
                     return own.near > 0.0F ? ranked() : best;
                 });
             });
-            const Front_arrival nearest = again(race.winner);
+            const Arrival<Dual<2>> nearest = again(race.winner);
             const bool from_entry = entry.open && entry.arrival.value < nearest.arrival.value;
-            const Front_arrival first = from_entry ? Front_arrival{entry.arrival, {}, {}, entry.path, sites.speed, entry.wait} : nearest;
-            const Front_arrival deepest = metal::all(race.deepest == race.winner) ? nearest : again(race.deepest);
+            const Arrival<Dual<2>> first = from_entry ? Arrival<Dual<2>>{entry.arrival, {}, {}, entry.path, sites.speed, entry.wait} : nearest;
+            const Arrival<Dual<2>> deepest = metal::all(race.deepest == race.winner) ? nearest : again(race.deepest);
             const Dual<2> interior = deepest.depth(exposure);
             const Dual<2> depth = entry.open ? max(interior, (exposure - entry.arrival) * sites.speed) : interior;
             const Dual<2> following = from_entry ? nearest.arrival : again(race.second).arrival;
