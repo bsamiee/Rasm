@@ -13,7 +13,7 @@ The [surface record](../../libs/cpp/graphics/materials/texel.h) names the proper
 |  [05]   | Specular weight and color          | `0–1`, RGB                  | Strength and tint of a dielectric's reflection. Roughness controls the width of the highlight             |
 |  [06]   | Specular IOR                       | `1–5`                       | A dielectric of index n in air reflects `((n − 1) / (n + 1))²` head-on                                  |
 |  [07]   | Roughness                          | `0–1`, GGX `α = r²`         | Intrinsic spread of the highlight. Keep relief already in this lobe out of the unresolved slope variance |
-|  [08]   | Haze and its spread                | `0–1`, `0–1`                | Share of a second, wider lobe around a sharp core, as polished metal, lacquer and gloss stone show       |
+|  [08]   | Haze color, share and roughness    | RGB, `0–1`, `0–1`           | Share of each band a second, wider lobe takes from the core, as polished metal, lacquer and gloss show   |
 |  [09]   | Anisotropy                         | Slope moment, 2 components  | `e (cos 2φ, sin 2φ)`, unequal slope spread along brushing, turning, fibers and wood grain                |
 |  [10]   | Retroreflection                    | `0–1`                       | Share of the reflection returned to its source (glass beads in road paint, reflective sheeting)          |
 |  [11]   | Transmission weight, color, depth  | `0–1`, RGB, meters          | Light through a clear body. Color is reached at the depth, so thickness tints glass, ice and gems        |
