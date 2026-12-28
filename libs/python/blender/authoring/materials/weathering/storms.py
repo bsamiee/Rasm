@@ -223,10 +223,10 @@ def _fallen(drops: Expr, source: Source, toward: Expr, reach: Input[float], pull
         begin, end = flight * step / segments, flight * (step + 1.0) / segments
         way = flown(end) - flown(begin)
         hit = raycast(ways, flown(begin), way, face)
-        caught, number_ = hit & compare("EQUAL", held.face, 0), hit.at("Attribute", bpy.types.NodeSocketInt)
+        caught, struck = hit & compare("EQUAL", held.face, 0), hit.at("Attribute", bpy.types.NodeSocketInt)
         state = {
             "place": switch(caught, held.place, hit.at("Hit Position", bpy.types.NodeSocketVector)),
-            "face": switch(caught, held.face, switch(compare("GREATER_THAN", number_, 0), -1, number_)),
+            "face": switch(caught, held.face, switch(compare("GREATER_THAN", struck, 0), -1, struck)),
             "time": switch(caught, held.time, begin + (end - begin) * hit.at("Hit Distance", bpy.types.NodeSocketFloat) / vector_math("LENGTH", way)),
         }
         points, state = capture_attribute(held.drops, "POINT", state)
