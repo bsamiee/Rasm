@@ -33,7 +33,7 @@ public import VectorLayout
             [medium, page] request, storage, size, refusal in
             stroke.samples.withUnsafeBufferPointer { samples in
                 let record = unsafe vector_deposit(medium: medium, page: page, request: deposit, samples: samples.baseAddress)
-                return unsafe withUnsafePointer(to: record) { value in unsafe vector_deposit_plan(value, request, storage, size, refusal) }
+                return withUnsafePointer(to: record) { value in unsafe vector_deposit_plan(value, request, storage, size, refusal) }
             }
         }
     }

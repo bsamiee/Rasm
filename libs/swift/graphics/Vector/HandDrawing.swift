@@ -120,7 +120,8 @@ extension HandDrawing {
             unsafe shade.getBytes(texels.baseAddress.unsafelyUnwrapped, bytesPerRow: small.x * MemoryLayout<SIMD4<Float>>.stride, from: MTLRegionMake2D(0, 0, small.x, small.y), mipmapLevel: 0)
         }
         let photographed = Shade(texels: texels, extent: small, scale: SIMD2<Float>(size) / SIMD2<Float>(small), light: light)
-        return try await Array(zip(layers, solved)).concurrentMap { [self] layer, rows async throws(RenderingError) in
+        return try await layers.indices.concurrentMap { [self] index async throws(RenderingError) in
+            let (layer, rows) = (layers[index], solved[index])
             let scale = SIMD2<Float>(size) / SIMD2(Float(rows.stripes.width), Float(rows.stripes.height))
             let contours = VectorContours(levels: [0], period: 1, frame: packed_float3x2(rows: (SIMD2(scale.x, 0), SIMD2(0, scale.y), .zero)))
             let drawn = try await VectorPenLine.drawn(contours.traced(in: rows.stripes, along: rows.waves, on: ring).map(\.path), by: hand)

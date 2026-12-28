@@ -1,6 +1,6 @@
 internal import Algorithms
 internal import MemberwiseInit
-@unsafe @preconcurrency package import Metal
+@unsafe @preconcurrency internal import Metal
 public import Rendering
 public import VectorLayout
 

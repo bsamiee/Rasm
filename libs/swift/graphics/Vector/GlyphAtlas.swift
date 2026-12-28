@@ -39,7 +39,7 @@ internal import simd
             default: return (size: written, frame: frame)
             }
         }
-        let placed = try outlines.map { outline throws(RenderingError) in try unsafe write(outline, into: nil, 0) }
+        let placed = try outlines.map { outline throws(RenderingError) in try write(outline, into: nil, 0) }
         let lengths = placed.map(\.size)
         let offsets = lengths.reductions(0) { offset, length in offset + length }
         let written = offsets.last ?? 0
@@ -54,7 +54,10 @@ internal import simd
         let pass = Pass(
             "vector_multichannel_distance", bindings: Pass.bindings([texture], buffers: [.buffer(trees), .buffer(starts), .value(atlas)]), library: .bundle(VectorScene.shaders),
             grid: .threads(MTLSize(width: bounds.x, height: bounds.y, depth: outlines.count)))
-        let frames = placed.map(\.frame).map { frame in CGRect(x: CGFloat(frame.x), y: CGFloat(frame.y), width: CGFloat(frame.z), height: CGFloat(frame.w)) }
+        let frames = placed.map { entry -> CGRect in
+            let frame = SIMD4<Double>(entry.frame)
+            return CGRect(x: frame.x, y: frame.y, width: frame.z, height: frame.w)
+        }
         return (Self(texture: texture, tile: bounds, columns: wide, frames: frames, distanceRange: distanceRange), pass)
     }
 }

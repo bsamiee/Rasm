@@ -126,7 +126,7 @@ extension GlyphField {
             default: return written
             }
         }
-        let size = try unsafe write(into: nil, 0)
+        let size = try write(into: nil, 0)
         let set = try device.buffer(of: UInt8.self, count: size, options: .storageModeShared, label: "GlyphSet")
         _ = try unsafe write(into: set.contents(), size)
         return set

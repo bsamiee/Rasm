@@ -114,9 +114,9 @@ public enum OverlayCapability: CaseIterable, Sendable {
     public func setIgnoreForScreenCapture(_ ignored: Bool) throws(WindowServerError) { try WindowServerError.check(ServerTransport.ignoreCapture(ignored, of: windowID, on: connectionID)) }
 
     public func commit(_ operations: [WindowTransactionOperation], synchronous: Bool = false) throws(WindowServerError) {
-        switch operations {
-        case []: ()
-        default: try WindowTransaction.commit(operations, on: connectionID, synchronous: synchronous)
+        switch operations.isEmpty {
+        case true: ()
+        case false: try WindowTransaction.commit(operations, on: connectionID, synchronous: synchronous)
         }
     }
 }
@@ -126,15 +126,14 @@ public enum OverlayCapability: CaseIterable, Sendable {
 extension CALayer {
     @discardableResult public func applyRim(cornerRadii radii: BezelRadii, color: CGColor?, width: Double, opacity: Float = 1, softRim: Bool = false) -> Bool {
         let corner = { (radius: Double) in CGSize(width: radius, height: radius) }
-        switch OverlaySurface.capabilities.contains(.layerRim) ? self : nil {
-        case let layer?:
-            layer.cornerRadii = CACornerRadii(
-                top_left: corner(radii.topLeading), top_right: corner(radii.topTrailing), bottom_right: corner(radii.bottomTrailing), bottom_left: corner(radii.bottomLeading))
-            (layer.rimColor, layer.rimWidth, layer.rimOpacity) = (color, width, opacity)
-            (layer.responds(to: #selector(setter: Self.softRim)) ? layer : nil)?.softRim = softRim
-            return true
-        case nil: return false
-        }
+        let layer = OverlaySurface.capabilities.contains(.layerRim) ? self : nil
+        layer?.cornerRadii = CACornerRadii(
+            top_left: corner(radii.topLeading), top_right: corner(radii.topTrailing), bottom_right: corner(radii.bottomTrailing), bottom_left: corner(radii.bottomLeading))
+        layer?.rimColor = color
+        layer?.rimWidth = width
+        layer?.rimOpacity = opacity
+        (layer?.responds(to: #selector(setter: Self.softRim)) == true ? layer : nil)?.softRim = softRim
+        return layer != nil
     }
 
     public func keepBackdropsWithinWindow() { backdrops.forEach { backdrop in backdrop.windowServerAware = false } }

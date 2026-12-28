@@ -84,8 +84,8 @@ public struct VectorPath: Hashable, Sendable {
         let artwork = unsafe Self.lent(figures, by: arena)
         let readings = unsafe arena.list(stations)
         return try VectorPenLine.made { storage, size, refusal in
-            unsafe withUnsafePointer(to: path) { path in
-                unsafe withUnsafePointer(to: artwork) { artwork in
+            withUnsafePointer(to: path) { path in
+                withUnsafePointer(to: artwork) { artwork in
                     withUnsafePointer(to: pattern) { pattern in
                         unsafe vector_paths_pattern(path, artwork, pattern, readings, stations.count, storage, size, refusal)
                     }
