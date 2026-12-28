@@ -39,6 +39,7 @@ public closed record ComparisonMode {
     public sealed record SideBySide : ComparisonMode;
 
     public sealed record Wipe(params Seq<Bound<Fraction>> Edges) : ComparisonMode {
+        public Option<SKBlender> Blend { get; init; }
         public bool FollowsPress { get; init; } = true;
     }
 
@@ -48,8 +49,7 @@ public closed record ComparisonMode {
         public Option<ColorRamp> Scale { get; init; }
 
         internal ElementStyle Reading
-            => ElementStyle.Styled(s_isolated, ImageRegistration.Viewport with {
-                Blend = s_over,
+            => ElementStyle.Styled(s_measured, ImageRegistration.IsolatedGroup with {
                 Filters = (Gain == Factor.Unit ? [] : Seq<Filter>(Filter.Css.Validated(FilterFunction.Brightness, (float)Gain).ThrowIfFail()))
                     + Scale.Map(s_scaled).ToSeq(),
             });
@@ -73,8 +73,7 @@ public closed record ComparisonMode {
         }
     }
 
-    private static readonly StyleRole s_isolated = new();
-    private static readonly SKBlender s_over = SKBlender.CreateBlendMode(SKBlendMode.SrcOver);
+    private static readonly StyleRole s_measured = new();
     private static readonly SKBlender s_difference = SKBlender.CreateBlendMode(SKBlendMode.Difference);
     private static readonly Func<ColorRamp, Filter> s_scaled = memo<ColorRamp, Filter>(static ramp => Filter.Effect.Validated(
         """
@@ -156,15 +155,23 @@ public sealed record ImageComparison(params Seq<ComparedPicture> Pictures) : Vie
                 from first in pictures[0].Picture.Name from second in other.Name select $"\u2068{first}\u2069 \u2212 \u2068{second}\u2069",
             ]));
 
-        View Wiped(ComparisonMode.Wipe wipe, TrackPartition partition)
-            => stage(rendering => new Layers(pictures.Zip(partition.Spans).Filter(static held => held.Second.End > held.Second.Start)
-                    .Map<View>(held => new Layers(place(held.First.Picture, rendering).Grown()) {
-                        Key = held.First.Key,
-                        Style = ElementStyle.Styled(s_revealed, ImageRegistration.Viewport with {
-                            Shape = new Shape.Placed(s_rectangle, wipe.Along.Spanned(ImageRegistration.Unit, held.Second.Start, held.Second.End - held.Second.Start)),
-                        }),
-                    }.Grown())),
+        View Wiped(ComparisonMode.Wipe wipe, TrackPartition partition) {
+            Seq<(Key Key, ComparedPicture Picture, float Start, float End)> spans = pictures.Zip(partition.Spans)
+                .Map(static held => (held.First.Key, held.First.Picture, held.Second.Start, held.Second.End)).Strict();
+            return stage(rendering => wipe.Blend.IsSome
+                    ? new Layers(place(pictures[^1].Picture, rendering).Grown().Cons(Revealed(spans.Init, rendering))) { Style = ImageRegistration.Isolated }
+                    : new Layers(Revealed(spans, rendering)),
                 Divided(wipe, partition), Captioned(pictures.Map(static held => held.Picture.Name)));
+
+            Seq<View> Revealed(Seq<(Key Key, ComparedPicture Picture, float Start, float End)> shown, Option<ImageRendering> rendering)
+                => shown.Filter(static span => span.End > span.Start).Map<View>(span => new Layers(place(span.Picture, rendering).Grown()) {
+                    Key = span.Key,
+                    Style = ElementStyle.Styled(s_revealed, ImageRegistration.Viewport with {
+                        Blend = wipe.Blend,
+                        Shape = new Shape.Placed(s_rectangle, wipe.Along.Spanned(ImageRegistration.Unit, span.Start, span.End - span.Start)),
+                    }),
+                }.Grown());
+        }
     }
 
     internal TrackPartition Partitioned(Context context) {

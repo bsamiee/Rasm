@@ -51,6 +51,17 @@ public sealed class ImageComparisonTests(RasterFixture raster) {
     }
 
     [Fact]
+    public void AWipeWithABlendMixesTheFirstPictureIntoTheSecondOnItsOwnSideAlone() {
+        using ImageSource.Still before = Pictured(SKColors.Yellow, SKColors.Yellow);
+        using ImageSource.Still after = Pictured(SKColors.Cyan, SKColors.Cyan);
+        ImageComparison wiped = new(before, after) {
+            Shown = new ComparisonMode.Wipe(Edge("split", 0.5f)) { Blend = SKBlender.CreateBlendMode(SKBlendMode.Multiply) },
+        };
+
+        Assert.Equal<SKColor>([SKColors.Lime, SKColors.Cyan], Colors(wiped.Grown(), new SKPointI(10, 4), new SKPointI(70, 4)));
+    }
+
+    [Fact]
     public void ALoupeOverTheFirstSideOfAWipeMagnifiesTheFirstPicture() {
         using ImageSource.Still before = Pictured(SKColors.Red, SKColors.Red);
         using ImageSource.Still after = Pictured(SKColors.Lime, SKColors.Lime);

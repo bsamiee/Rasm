@@ -18,8 +18,6 @@ namespace Rasm.Skia.Controls.Images;
 
 public sealed record ImageView(ItemPicture Picture) : View.Component {
     private static readonly ImageRules s_defaultRules = ImageRules.Default with { Fit = ImageFit.Contain, Rendering = ImageRendering.Pixelated };
-    private static readonly ElementStyle s_isolated = ElementStyle.Styled(new StyleRole(),
-        ImageRegistration.Viewport with { Blend = SKBlender.CreateBlendMode(SKBlendMode.SrcOver) });
 
     internal static PlotPlane.Cartesian Normalized { get; } = PlotPlane.Cartesian.Unit with { Y = new Axis.Linear(new AxisRange(1f, 0f)) };
 
@@ -100,7 +98,7 @@ public sealed record ImageView(ItemPicture Picture) : View.Component {
                     + (Overlays + Marks.Map(mark => mark.Drawn(extent)) + dividers).Map(Covered)
                     + lens.ToSeq()
                     + Labels.Map(label => new Pinned(label.At.Vector * extent, label.Content) { Align = label.Align })) {
-                    Style = lens.IsSome ? s_isolated : ImageRegistration.Clipped,
+                    Style = lens.IsSome ? ImageRegistration.Isolated : ImageRegistration.Clipped,
                     Behavior = Behavior.None with {
                         Part = View.Map<Part>(bound => new Part.Navigate(bound with { Default = bound.Default || Some(fit) }) {
                             Bounds = ClampView ? Some(fit) : None,

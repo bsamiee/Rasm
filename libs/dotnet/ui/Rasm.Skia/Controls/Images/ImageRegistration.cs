@@ -26,6 +26,8 @@ public sealed record ImageRegistration {
     };
 
     internal static ElementStyle Clipped { get; } = ElementStyle.Styled(new StyleRole(), Viewport);
+    internal static ViewStyle IsolatedGroup { get; } = Viewport with { Blend = SKBlender.CreateBlendMode(SKBlendMode.SrcOver) };
+    internal static ElementStyle Isolated { get; } = ElementStyle.Styled(new StyleRole(), IsolatedGroup);
 
     public static ImageRegistration Whole { get; } = new();
 
