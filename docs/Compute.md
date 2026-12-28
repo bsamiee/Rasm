@@ -73,6 +73,22 @@ Sandboxes are Linux x86-64. Run GPU timings, Xcode builds and native Mac integra
 - Linux checks can type-check AppKit and SwiftUI with the shell's macOS SDK. Xcode builds, tests that load macOS applications and GPU benchmarks still need a Mac.
 - GitHub selects its runners from `CI_RUNNERS`. A job needing sandbox contents can run a commit explicitly. Host-only effects such as installs can use `fetch` to bring an ignored build output back.
 
+### [02.3]-[PROBES]
+
+Launch heavy portable probes from the project checkout. In a shared checkout, use `navgan run --commit HEAD <program> <args>` for committed inputs or `navgan run --scratch <dir> <program> <args>` for a separate directory of inputs. Both resolve `HEAD` once and use a spare sandbox while other callers edit the working tree.
+
+```bash
+navgan run --scratch "$dir" sh -c 'clang++ -O3 probe.cpp -o probe && ./probe'
+navgan run --scratch "$dir" python probe.py
+navgan run --scratch "$dir" blender --background --python-exit-code 1 --python probe.py
+```
+
+- Put the script and its inputs in `<dir>` and use relative paths. Navgan follows symlinks and sends up to 64 MiB once per sandbox attempt
+- Select another revision with `--commit <rev>` or include local edits with `--working-tree`
+- Scratch runs activate `[run] script` in the checkout before entering the temporary directory, including with `--` and `--sh`
+- Use `$NAVGAN_CHECKOUT` for the sandbox project root. The command inherits the shell's toolchain and Python environment
+- Pipe input to the command and print results to stdout. Navgan deletes the scratch copy on exit and returns no file changes
+
 ## [03]-[CONFIGURATION]
 
 ### [03.1]-[PROJECT]
@@ -131,6 +147,8 @@ The default account file is `~/.config/navgan/account.toml`. State lives under `
 
 Forge writes the account file from the host's `sandboxes` row and derives the harness wait from `acquire_wait_seconds` plus `startSeconds`. Edit that row on managed hosts.
 
+Set `sandboxes.account.defaults.max_sandboxes` in the host row to size each project pool. Count occupied workers, workers starting and idle spares against the same ceiling. Navgan starts workers only for outstanding requests that ready and incoming workers cannot cover. Adaptive shards share that capacity with other checkouts. Boat applies its running and start limits across the account.
+
 ## [04]-[SANDBOXES]
 
 - The checkout prefers its assigned sandbox. Workers must fit the request’s machine size and environment. The pool ranks free spares by machine speed, CPU steal, previous checkout use and matching preparation steps.
@@ -159,8 +177,8 @@ The helper refreshes missing, aged or changed bases from the locally known tip o
 
 1. Navgan captures the working tree through a temporary Git index. Clean trees reuse HEAD. Head-only sync sends the current commit and any uncommitted changes. Full history adds available ancestors, tags and the default remote branch for commands such as `nx affected`. Shallow checkouts carry their history boundaries to the sandbox.
 2. The client sends missing Git objects using a thin pack. Large packs can use a signed upload, with SSH as fallback. If the receiver lacks a required base object, the client retries once with a full pack. A fresh sandbox needs no GitHub clone.
-3. The runner applies changed files, leaves identical paths with their existing modification times, runs preparation and starts the command in the caller's relative working directory.
-4. Navgan maps the sandbox checkout path in command output to the local checkout. Tracked changes return as a Git patch. Navgan applies independent changes and leaves conflicting files untouched.
+3. Runner applies changed files, keeps identical timestamps and runs preparation, then starts in the caller directory or scratch copy.
+4. Navgan maps sandbox checkout paths back locally. Outside scratch runs, tracked edits return as a Git patch; conflicting files stay untouched.
 5. For linked calls, an emitted `NAVGAN_HAND_BACK` command runs locally after edits return, with `NAVGAN_MEMBER` naming the sandbox. The local status wins when the remote status is zero.
 
 - Git's ignored paths stay where they are written, including local exclude rules. Sync includes non-ignored untracked files and removes files deleted on the caller.

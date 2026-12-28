@@ -1,11 +1,13 @@
 use core::mem::DropGuard;
 use core::ops::ControlFlow;
 use core::time::Duration;
+use std::ffi::OsStr;
 use std::fs::{File, Metadata};
 use std::io::{self, Seek as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
+use bytesize::ByteSize;
 use camino::Utf8Path;
 use itertools::Itertools as _;
 use rasm_boat::SandboxClient;
@@ -99,31 +101,46 @@ pub(crate) fn run(ctx: &Context, args: &FetchArgs) -> Result<u8, AppError> {
 }
 
 pub(super) fn send(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {
-    let packing = || TransferError::io("packing with tar");
-    let fits = |path: &Path| {
-        file_sizes(path, true)
-            .try_fold(FOLDER_LIMIT, |left, size| match size {
-                Ok(size) => left.checked_sub(size).map_or(ControlFlow::Break(Ok(false)), ControlFlow::Continue),
-                Err(error) => ControlFlow::Break(Err(error)),
-            })
-            .break_value()
-            .unwrap_or(Ok(true))
-    };
     paths.iter().filter_map(|path| Some((path, path.parent()?, path.file_name()?))).try_for_each(|(path, parent, name)| {
         let folder = shell_quote(Utf8Path::from_path(parent).ok_or_else(|| CommandError::SendFailed { local: path.clone() })?.as_str());
         let make = format!("{{ mkdir -p -- {folder} 2>/dev/null || {{ sudo -n mkdir -p -- {folder} && sudo -n chown -- \"$(id -u):$(id -g)\" {folder}; }}; }}");
-        let sent = match optional(fs_err::metadata(path)).map_err(packing())? {
-            Some(entry) if entry.is_file() || fits(path).map_err(packing())? => {
-                let (input, output) = io::pipe().map_err(TransferError::io("connecting tar to SSH"))?;
-                let mut pack = Command::new("tar").args(["-czhf", "-", "--"]).arg(name).current_dir(parent).stdin(Stdio::null()).stdout(output).stderr(Stdio::null()).spawn().map_err(packing())?;
-                let unpacked = target.script(Multiplexing::Shared, &format!("{make} && tar -xzf - -C {folder}")).stdin(input).output();
-                let packed = pack.wait().map_err(packing())?;
-                unpacked.map_err(TransferError::io("unpacking on the sandbox"))?.status.success() && packed.success()
-            }
+        let sent = match optional(fs_err::metadata(path)).map_err(TransferError::io("reading the transfer source"))? {
+            Some(entry) if entry.is_file() || fits(path)? => upload(target, parent, name, &make, &folder)?,
             Some(_) | None => transport::run_quiet(target, &make)?.status.success(),
         };
         sent.ok_or_else(|| CommandError::SendFailed { local: path.clone() }.into())
     })
+}
+
+pub(super) fn scratch<'target>(target: &'target Target, path: &Path, nonce: Uuid) -> Result<DropGuard<String, impl FnOnce(String) + 'target>, AppError> {
+    fs_err::metadata(path).map_err(TransferError::io("reading the scratch directory"))?.is_dir().ok_or_else(|| CommandError::NoFolder { parent: path.to_owned() })?;
+    fits(path)?.ok_or_else(|| CommandError::ScratchTooLarge { local: path.to_owned(), limit: ByteSize(FOLDER_LIMIT) })?;
+    let folder = format!("{REMOTE_STATE_DIR}/in/{}.scratch", nonce.simple());
+    let staged = DropGuard::new(folder, move |remote| {
+        transport::run_quiet(target, &format!("rm -rf -- {remote}")).err().into_iter().for_each(output::note);
+    });
+    upload(target, path, OsStr::new("."), &format!("mkdir -p -- {}", *staged), &staged)?.ok_or_else(|| CommandError::SendFailed { local: path.to_owned() })?;
+    Ok(staged)
+}
+
+fn fits(path: &Path) -> Result<bool, TransferError> {
+    file_sizes(path, true)
+        .try_fold(FOLDER_LIMIT, |left, size| match size {
+            Ok(size) => left.checked_sub(size).map_or(ControlFlow::Break(Ok(false)), ControlFlow::Continue),
+            Err(error) => ControlFlow::Break(Err(error)),
+        })
+        .break_value()
+        .unwrap_or(Ok(true))
+        .map_err(TransferError::io("reading the transfer size"))
+}
+
+fn upload(target: &Target, parent: &Path, name: &OsStr, make: &str, folder: &str) -> Result<bool, TransferError> {
+    let packing = || TransferError::io("packing with tar");
+    let (input, output) = io::pipe().map_err(TransferError::io("connecting tar to SSH"))?;
+    let mut pack = Command::new("tar").args(["-czhf", "-", "--"]).arg(name).current_dir(parent).stdin(Stdio::null()).stdout(output).stderr(Stdio::null()).spawn().map_err(packing())?;
+    let unpacked = target.script(Multiplexing::Shared, &format!("{make} && tar -xzf - -C {folder}")).stdin(input).output();
+    let packed = pack.wait().map_err(packing())?;
+    Ok(unpacked.map_err(TransferError::io("unpacking on the sandbox"))?.status.success() && packed.success())
 }
 
 pub(super) fn bring_back(target: &Target, paths: &[PathBuf]) -> Result<(), AppError> {

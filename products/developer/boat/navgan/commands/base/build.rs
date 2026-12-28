@@ -4,6 +4,7 @@ use std::io::{self, Write as _};
 use gix_hash::ObjectId;
 use rasm_boat::snapshots::SavedSnapshot;
 use rasm_worktrees::Snapshot;
+use uuid::Uuid;
 
 use crate::base::{self, BaseRecord, Recipe};
 use crate::commands::CommandError;
@@ -43,7 +44,7 @@ fn prepare(pool: &Pool<'_>, up: &Provisioned, commit: ObjectId, interrupts: &Int
     let host = pool.host(&up.target, &up.member, spec.as_ref());
     let mut stderr = io::stderr();
     let mut log = LogSink { log: &mut stderr, failed_step: None };
-    let run = RunInput { caller: &Caller::default(), command, credentials: &credentials, workspace: None, mode: RunMode::Run { reconnect: None } };
+    let run = RunInput { nonce: Uuid::new_v4(), caller: &Caller::default(), command, credentials: &credentials, workspace: None, mode: RunMode::Run { reconnect: None } };
     let ran = sync::run_command(&host, &request, &run, &mut log, interrupts)?;
     uninterrupted(interrupts)?;
     let finished = match ran.end {
