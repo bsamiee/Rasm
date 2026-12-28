@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <numbers>
 #include <numeric>
 #include <span>
@@ -17,6 +19,18 @@
 #pragma clang assume_nonnull begin
 
 namespace graphics::vector {
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+auto integrated(double from, double to, std::invocable<double> auto rate) {
+    constexpr std::array<std::array<double, 2>, 4> nodes{
+        {{-0.8611363115940526, 0.3478548451374538}, {-0.3399810435848563, 0.6521451548625461}, {0.3399810435848563, 0.6521451548625461}, {0.8611363115940526, 0.3478548451374538}}
+    };
+    const auto middle = std::midpoint(from, to);
+    const auto half = 0.5 * (to - from);
+    const auto part = [&](const std::array<double, 2>& node) { return node[1] * std::invoke(rate, middle + half * node[0]); };
+    return half * (part(nodes[0]) + part(nodes[1]) + part(nodes[2]) + part(nodes[3]));
+}
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -82,12 +96,7 @@ struct Cubic {
     }
 
     auto length(double from, double to) const -> double {
-        constexpr std::array<std::array<double, 2>, 4> nodes{
-            {{-0.8611363115940526, 0.3478548451374538}, {-0.3399810435848563, 0.6521451548625461}, {0.3399810435848563, 0.6521451548625461}, {0.8611363115940526, 0.3478548451374538}}
-        };
-        const auto middle = std::midpoint(from, to);
-        const auto half = 0.5 * (to - from);
-        return half * std::ranges::fold_left(nodes, 0.0, [&](double sum, const auto& node) { return sum + node[1] * simd_length(velocity(middle + half * node[0])); });
+        return integrated(from, to, [this](double t) { return simd_length(velocity(t)); });
     }
 };
 

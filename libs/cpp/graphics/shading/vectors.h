@@ -196,6 +196,9 @@ VECTOR_LANES(float, simd_float2)
 VECTOR_LANES(float, simd_float3)
 VECTOR_LANES(float, simd_float4)
 VECTOR_LANES(float, simd_float8)
+VECTOR_LANES(double, simd_double2)
+VECTOR_LANES(double, simd_double3)
+VECTOR_LANES(double, simd_double4)
 
 #undef VECTOR_LANES
 
