@@ -18,12 +18,6 @@ public import ShadingLayout
         holder.hold(&points)
     }
 
-    fileprivate func following(_ record: some BitwiseCopyable) -> Pass.Argument {
-        let head: [UInt8] = withUnsafeBytes(of: record) { unsafe Array($0) }
-        let rows: [[UInt8]] = [marks.withUnsafeBytes { unsafe Array($0) }, events.withUnsafeBytes { unsafe Array($0) }, points.withUnsafeBytes { unsafe Array($0) }]
-        return .bytes(head + rows.joined())
-    }
-
     fileprivate func record(in arena: RecordArena) -> imaging_film_wear {
         unsafe imaging_film_wear(marks: arena.list(marks), mark_count: marks.count, events: arena.list(events), event_count: events.count, points: arena.list(points), point_count: points.count)
     }
@@ -124,9 +118,49 @@ public import ShadingLayout
     }
 }
 
+@DefaultedCodable @MemberwiseInit(.public) public struct WornPicture: Ranged, RecordGroup, Sendable {
+    public var stock: imaging_film_stock = .vision_2383
+    public var leaks: [imaging_light_leak] = []
+    public var damage: imaging_film_damage? = nil
+    public var gate: imaging_film_gate? = nil
+    public var wear: FilmWear = .init()
+    public var pictures: [imaging_film_wear_role: FieldPicture] = [:]
+
+    public mutating func hold(in holder: inout RecordHolder) {
+        holder.hold(&stock)
+        holder.hold(&leaks)
+        holder.hold(&damage)
+        holder.hold(&gate)
+        wear.hold(in: &holder)
+    }
+
+    public func passes(from picture: (any MTLTexture)? = nil, on frame: imaging_film_frame, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        [.plan(try plan(on: frame, reading: [.picture: picture.map { picture in .texture(picture) }], writing: [.shown: .texture(target)]))]
+    }
+
+    public func plan(
+        on frame: imaging_film_frame, size: SIMD2<Int>? = nil, reading: [imaging_film_wear_role: Pass.Plan.Resource?], writing: [imaging_film_wear_role: Pass.Plan.Resource] = [:],
+        making: Set<imaging_film_wear_role> = []
+    ) throws(RenderingError) -> Pass.Plan {
+        try RenderingError.require(none: refusals)
+        let film = held
+        let device = writing.values.lazy.compactMap(\.texture).first?.device ?? reading.values.lazy.compactMap { given in given?.texture }.first?.device
+        let stated = try pictures.mapValues { picture throws(RenderingError) in Pass.Plan.Resource?.some(.texture(try picture.texture(on: device))) }
+        return Pass.Plan(size: size, reading: stated.merging(reading) { _, given in given }, writing: writing, making: making, stream: nil, library: .imaging) { request, storage, bytes, refusal in
+            let arena = RecordArena()
+            let wearing = unsafe imaging_film_wearing(
+                frame: frame, stock: arena.list([film.stock]), leaks: arena.list(film.leaks), leak_count: film.leaks.count, damage: arena.list([film.damage].compactMap(\.self)),
+                gate: arena.list([film.gate].compactMap(\.self)), wear: film.wear.record(in: arena))
+            return withExtendedLifetime(arena) { withUnsafePointer(to: wearing) { wearing in unsafe imaging_film_wear_plan(wearing, request, storage, bytes, refusal) } }
+        }
+    }
+}
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension imaging_film_role: @retroactive CodingKeyRepresentable {}
+
+extension imaging_film_wear_role: @retroactive CodingKeyRepresentable {}
 
 extension imaging_film_burning {
     public func passes(from picture: any MTLTexture, into light: any MTLTexture, following stream: Pass.Plan.Stream? = nil) -> [Pass] {
@@ -155,53 +189,5 @@ extension imaging_picture_grain {
     public init(_ film: imaging_film_stage, pixelMicrometers: Float, amount: SIMD3<Float> = .one, chroma: Float = 1, origin: shading_kernel_origin = .init(), seed: UInt32 = 0, frame: Int32 = 0) {
         let place = imaging_film_frame(gauge: .init(), stage: .camera, index: frame, reel: seed, pixel: pixelMicrometers, origin: origin, motion: .init())
         self.init(scan: .init(), grain: .init(frame: place, amount: .init(amount), crystals: imaging_film_crystals_of(film)), chroma: chroma)
-    }
-}
-
-extension imaging_film_marking {
-    fileprivate mutating func carry(_ wear: FilmWear) throws(RenderingError) {
-        let (populations, bursts) = (Int(imaging_film_damage_limit.populations.rawValue), Int(imaging_film_damage_limit.events.rawValue))
-        try RenderingError.require(wear.marks.count <= populations, .capacity(wear.marks.count, limit: populations))
-        try RenderingError.require(wear.events.count <= bursts, .capacity(wear.events.count, limit: bursts))
-        let ends = wear.marks.map { mark in Int(mark.first_point) + Int(mark.points) }
-        let isHeld = ends.allSatisfy { end in end <= wear.points.count }
-        try RenderingError.require(isHeld && frame.pixel.isFinite && frame.pixel > 0, .parameters)
-        (marks, events) = (UInt32(wear.marks.count), UInt32(wear.events.count))
-    }
-}
-
-extension imaging_film_damage {
-    public func passes(
-        from picture: any MTLTexture, on stock: imaging_film_stock = .vision_2383, wear: FilmWear = .init(), drawings: (any MTLTexture)? = nil, guide: (any MTLTexture)? = nil, into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([picture], target)
-        try RenderingError.require(none: refusals)
-        var record = held
-        (record.depths, record.pictured) = (imaging_film_dye_depths(stock), 1)
-        try record.marking.carry(wear)
-        return [ImageGPU.kernel("imaging_film_damage", into: target, reading: [picture, drawings, guide], buffers: [wear.following(record)])]
-    }
-}
-
-extension imaging_film_gate {
-    public func passes(
-        from light: any MTLTexture, wear: FilmWear = .init(), drawings: (any MTLTexture)? = nil, guide: (any MTLTexture)? = nil, into target: any MTLTexture
-    ) throws(RenderingError) -> [Pass] {
-        try ImageGPU.match([light], target)
-        try RenderingError.require(none: refusals)
-        var record = held
-        try record.marking.carry(wear)
-        return [ImageGPU.kernel("imaging_film_gate", into: target, reading: [light, drawings, guide], buffers: [wear.following(record)])]
-    }
-}
-
-extension imaging_light_leak {
-    public static func passes(_ leaks: [Self], over picture: (any MTLTexture)? = nil, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
-        let limit = Int(imaging_light_leak_limit_leaks.rawValue)
-        try ImageGPU.match([picture].compactMap(\.self), target)
-        try RenderingError.require(leaks.count <= limit, .capacity(leaks.count, limit: limit))
-        try RenderingError.require(none: leaks.refusals)
-        try RenderingError.require(leaks.allSatisfy { leak in leak.frame.pixel > 0 }, .parameters)
-        return [ImageGPU.kernel("imaging_light_leak", into: target, reading: [picture], buffers: [.bytes(leaks.map(\.held).withUnsafeBytes { unsafe Array($0) }), .value(UInt32(leaks.count))])]
     }
 }

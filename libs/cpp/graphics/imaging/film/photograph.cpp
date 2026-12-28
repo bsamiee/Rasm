@@ -40,6 +40,7 @@ using graphics::scheduling::greatest_finite;
 using graphics::scheduling::includes;
 using graphics::scheduling::inside_whole;
 using graphics::scheduling::least_normal;
+using graphics::scheduling::listed;
 using graphics::scheduling::Plan;
 using graphics::scheduling::plane;
 using graphics::scheduling::Reach;
@@ -48,12 +49,17 @@ using graphics::scheduling::Resource;
 using graphics::scheduling::sized;
 using graphics::scheduling::standing_whole;
 using graphics::scheduling::stated;
+using graphics::scheduling::supplies;
 using graphics::scheduling::texels;
 using graphics::scheduling::whole_of;
 using graphics::scheduling::within;
 using graphics::scheduling::within_limits;
 
 namespace {
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+constexpr double widest_picture = std::numeric_limits<std::uint16_t>::max();
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -222,21 +228,24 @@ auto marked(auto record, const imaging_film_wear& wear, const imaging_film_frame
     return Record{record, marks, events, borrowed(wear.points, wear.point_count)};
 }
 
-auto worn(Plan& plan, const Exposed_strip& film, const scheduling_resource& output, Resource dyes) -> Resource {
-    const auto& wear = film.strip.wear;
-    auto damage = *film.strip.damage;
-    damage.depths = imaging_film_dye_depths(film.stage.stock);
-    damage.pictured = 0U;
+auto worn(Plan& plan, const imaging_film_damage& damage, const imaging_film_wear& wear, const imaging_film_frame& frame, const Supplied_marks& marks, const scheduling_resource& output, Resource film)
+    -> Resource {
     return plan.run({.function = "imaging_film_damage", .weight = 1.0F + static_cast<float>(wear.mark_count)},
         output,
-        {.resources = {dyes, film.marks.drawings, film.marks.guide}, .records = {marked(damage, wear, film.frame)}, .reach = {Reach{}}});
+        {.resources = {film, marks.drawings, marks.guide}, .records = {marked(damage, wear, frame)}, .reach = {Reach{}}});
 }
 
 auto strip_image(Plan& plan, const Exposed_strip& film, imaging_film_role role, Resource light) -> Resource {
     const auto finished = as_role(role, film.image);
     const bool wears = film.strip.damage != nullptr;
     const auto dyes = dyed(plan, film, wears ? film.image : finished, developed(plan, film, light));
-    return wears ? worn(plan, film, finished, dyes) : dyes;
+    const auto aged = [&] {
+        auto damage = *film.strip.damage;
+        damage.depths = imaging_film_dye_depths(film.stage.stock);
+        damage.pictured = 0U;
+        return worn(plan, damage, film.strip.wear, film.frame, film.marks, finished, dyes);
+    };
+    return wears ? aged() : dyes;
 }
 
 // --- [GATES]
@@ -303,15 +312,13 @@ auto passed_through(Plan& plan, const Fitted_gate& held, const Supplied_marks& m
 
 // --- [EXPOSURE]
 
-auto leaked(Plan& plan, const imaging_film_photograph& photograph, const imaging_film_frame& film, const imaging_film_frame& lens, const scheduling_resource& image) -> Resource {
-    auto leaks = borrowed(photograph.leaks, photograph.leak_count) | std::ranges::to<std::vector>();
+auto leaked(Plan& plan, std::span<const imaging_light_leak> given, const imaging_film_frame& film, const imaging_film_frame& lens, const scheduling_resource& output, Resource picture) -> Resource {
+    auto leaks = given | std::ranges::to<std::vector>();
     std::ranges::for_each(leaks, [&](imaging_light_leak& leak) { leak.frame = leak.place == imaging_film_place_strip ? film : lens; });
     const auto count = static_cast<std::uint32_t>(leaks.size());
-    return plan.holds(imaging_film_role_exposed) ? plan.supplied(imaging_film_role_exposed, plane(scheduling_format_any, image.extent[0], image.extent[1]))
-           : leaks.empty()                       ? Resource::none
-                                                 : plan.run({.function = "imaging_light_leak", .weight = static_cast<float>(count)},
-                                                       as_role(imaging_film_role_exposed, image),
-                                                       {.resources = {Resource::none}, .records = {Record{leaks}, Record{count}}});
+    return plan.run({.function = "imaging_light_leak", .weight = static_cast<float>(std::max(count, 1U))},
+        output,
+        {.resources = {picture}, .records = {listed(leaks, imaging_light_leak{}), Record{count}}, .reach = {Reach{}}});
 }
 
 auto exposed(Plan& plan, const imaging_film_exposure& exposure, const imaging_film_gate& lens, std::vector<Resource> reads, const scheduling_resource& output) -> Resource {
@@ -435,9 +442,8 @@ auto carried(graphics::scheduling::Control_name place, const imaging_film_wear& 
 }
 
 auto accepted(const imaging_film_photograph& photograph, const scheduling_request& request, const imaging_film_frame& frame) -> std::expected<void, scheduling_refusal> {
-    constexpr double widest = std::numeric_limits<std::uint16_t>::max();
     const bool prints = is_printed(photograph);
-    return every(sized(request, widest),
+    return every(sized(request, widest_picture),
         inside_whole(photograph, request),
         within("scene",
             roles(request.held,
@@ -512,8 +518,11 @@ auto photographed(const imaging_film_photograph& photograph, const scheduling_re
     const auto taken = passed_through(plan, taking, marks, image, scene);
     auto exposure = photograph.exposure;
     exposure.flicker += changed_speed(photograph, negative_frame);
-    const auto light =
-        exposed(plan, exposure, taking.gate, {taken, spectrum, leaked(plan, photograph, camera.frame, taking.gate.marking.frame, image), table}, as_role(imaging_film_role_light, image));
+    const auto leaks = borrowed(photograph.leaks, photograph.leak_count);
+    const auto fogged = plan.holds(imaging_film_role_exposed) ? plan.supplied(imaging_film_role_exposed)
+                        : leaks.empty()                       ? Resource::none
+                                                              : leaked(plan, leaks, camera.frame, taking.gate.marking.frame, as_role(imaging_film_role_exposed, image), Resource::none);
+    const auto light = exposed(plan, exposure, taking.gate, {taken, spectrum, fogged, table}, as_role(imaging_film_role_light, image));
     const auto negative = strip_image(plan, camera, imaging_film_role_negative, light);
     const Exposed_strip print{
         .strip = photograph.print,
@@ -548,6 +557,48 @@ auto photographed(const imaging_film_photograph& photograph, const scheduling_re
     return plan;
 }
 
+// --- [FINISHED_PICTURES]
+
+auto accepted(const imaging_film_wearing& film, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
+    return every(sized(request, widest_picture),
+        supplies(request, imaging_film_wear_role_picture, "picture", film.leak_count == 0U || film.damage != nullptr || film.gate != nullptr),
+        within("frame.pixel", film.frame.pixel, least_normal, greatest_finite),
+        within("frame.gauge.picture", std::min(film.frame.gauge.picture.x, film.frame.gauge.picture.y), least_normal, greatest_finite),
+        within("frame.gauge.pitch", film.frame.gauge.pitch, least_normal, greatest_finite),
+        within("leak_count", film.leak_count, 0.0, imaging_light_leak_limit_leaks),
+        carried("wear", film.wear));
+}
+
+auto shown_worn(const imaging_film_wearing& film, const scheduling_request& request) -> Plan {
+    Plan plan{request, imaging_film_wear_role_shown};
+    const auto image = plan.picture(scheduling_format_rgba16_float);
+    const Supplied_marks marks{
+        .drawings = plan.supplied(imaging_film_wear_role_drawings, {.kind = scheduling_resource_kind_planes, .extent = {1U, 1U}}),
+        .guide = plan.supplied(imaging_film_wear_role_guide, plane(scheduling_format_any, 1U, 1U))
+    };
+    const auto shown = as_role(imaging_film_wear_role_shown, plan.picture(scheduling_format_any));
+    const auto picture = plan.supplied(imaging_film_wear_role_picture);
+    const auto leaks = borrowed(film.leaks, film.leak_count);
+    const bool ages = film.damage != nullptr;
+    const bool opens = film.gate != nullptr;
+    const bool goes_on = ages || opens;
+    const auto fogged = [&] {
+        auto negative = film.frame;
+        negative.stage = imaging_film_stage_kind_camera;
+        return leaked(plan, leaks, negative, negative, goes_on ? image : shown, picture);
+    };
+    const auto exposed_film = leaks.empty() && goes_on ? picture : fogged();
+    const auto aged = [&] {
+        auto damage = *film.damage;
+        damage.depths = film.stock != nullptr ? imaging_film_dye_depths(*film.stock) : damage.depths;
+        damage.pictured = 1U;
+        return worn(plan, damage, film.wear, film.frame, marks, opens ? image : shown, exposed_film);
+    };
+    const auto dirty = ages ? aged() : exposed_film;
+    plan.deliver(imaging_film_wear_role_shown, opens ? passed_through(plan, fitted({.gate = film.gate, .wear = film.wear}, film.frame), marks, shown, dirty) : dirty);
+    return plan;
+}
+
 }
 
 // --- [INTERFACE]
@@ -569,6 +620,10 @@ extern "C" auto imaging_film_burn_plan(const imaging_film_burning* burning, cons
     };
     const auto pictures = roles(request->held, {imaging_film_burn_role_picture, imaging_film_burn_role_dyes});
     return stated([&] { return within("picture", pictures, 1.0, greatest_finite).and_then([&] { return accepted(*burning); }).transform(planned); }, storage, size, refusal);
+}
+
+extern "C" auto imaging_film_wear_plan(const imaging_film_wearing* wearing, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
+    return stated([&] { return accepted(*wearing, *request).transform([&] { return shown_worn(*wearing, *request); }); }, storage, size, refusal);
 }
 
 extern "C" auto imaging_film_table_plan(const imaging_film_process* process, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {

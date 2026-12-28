@@ -114,6 +114,23 @@ typedef struct SUBJECT(age) imaging_film_burning {
     imaging_film_frame frame MEANING("Frame in the gate at that time. The burn stays with the one that stood there once the film runs on");
 } imaging_film_burning;
 
+typedef enum __attribute__((enum_extensibility(closed))) imaging_film_wear_role : uint32_t {
+    imaging_film_wear_role_picture MEANING("Finished picture, linear and premultiplied. It can be left out where the record states leaks alone"),
+    imaging_film_wear_role_drawings MEANING("Array of the pictures that marks of the maker take, as light that passes, with their mip levels"),
+    imaging_film_wear_role_guide MEANING("Share of the scattered marks that stay at each place of the picture"),
+    imaging_film_wear_role_shown MEANING("The picture as worn film shows it, or without one the bare exposure the leaks give red, green, blue and a fourth layer, to be laid over something else")
+} imaging_film_wear_role;
+
+typedef struct SUBJECT(age) imaging_film_wearing {
+    imaging_film_frame frame MEANING("Where the frame that shows lies on its strip, for its marks, its leaks and the gate alike");
+    const imaging_film_stock* _Nullable stock MEANING("Stock whose layers the marks cut into, null where the damage states the depths of its dyes");
+    const imaging_light_leak* _Nullable leaks MEANING("Light that reached the film past the lens, which lies under its dirt");
+    size_t leak_count;
+    const imaging_film_damage* _Nullable damage MEANING("Age and dirt of the strip, null for a clean one. The plan fills in where the frame lies and what follows");
+    const imaging_film_gate* _Nullable gate MEANING("Gate the film shows through, null for a picture that stands still and whole");
+    imaging_film_wear wear;
+} imaging_film_wearing;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 MEANING("Burn of a picture that fills a frame of the gauge, from its start. before goes on from a picture drawn earlier")
@@ -130,6 +147,9 @@ imaging_film_burning_shown(const imaging_film_burn burn, const imaging_film_stop
 
 [[gnu::nothrow]] MEANING("Passes that burn a frame of film, or a picture as though it were one") size_t imaging_film_burn_plan(
     const imaging_film_burning* burning, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that show a finished picture as worn film: light that leaked in, then age and dirt, then the gate, each left out where the record states none") size_t
+imaging_film_wear_plan(const imaging_film_wearing* wearing, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 [[gnu::nothrow]] MEANING("Pass that makes the table of a process, which every photograph on it reads") RECORD(imaging_film_role) size_t
     imaging_film_table_plan(const imaging_film_process* process, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
