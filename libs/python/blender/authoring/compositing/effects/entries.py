@@ -93,6 +93,11 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
     key: str = ""
 
     @property
+    def ownership(self) -> Ownership[bpy.types.CompositorNodeTree]:
+        """Groups of the effect where it runs."""
+        return self.effect.ownership
+
+    @property
     def group(self) -> Outcome[bpy.types.NodeTree]:
         """Node group the effect runs."""
         return KeyedTree.used_by(self.owner, self.namespace).map(lambda keys: keys.tree)
@@ -220,6 +225,10 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
 
     # --- [GROUPS]
 
+    def definition(self, structure: Entry[R], context: GroupContext, /, *, scope: ExitStack | None = None) -> Outcome[NodeGroup]:
+        """Returns the group a structure needs where the effect runs."""
+        return effect_group(self.effect, structure, context, scope=scope)
+
     def rebuild(self, structure: Entry[R] | None = None, /, *, scope: ExitStack | None = None) -> Outcome[bool]:
         """Builds the group again from the structure it stores, or from another, keeping every input value and every node an artist added."""
         codec = self.stored(self.namespace, self.effect.record)
@@ -229,7 +238,7 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
             rollback.callback(lambda: unwrap(codec.write(tree, held)))
             return (
                 group_context(self.scene, self.namespace)
-                .bind(lambda context: effect_group(self.effect, wanted, context, scope=rollback))
+                .bind(lambda context: self.definition(wanted, context, scope=rollback))
                 .bind(lambda group: reconcile_tree(viewed(group, tree, self.namespace), tree, self.namespace, scope=rollback))
                 .bind(lambda changed: codec.write(tree, wanted).map(lambda _: changed or wanted != held))
             )
@@ -245,7 +254,7 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, froze
                 return Ok(tree)
             with ExitStack() as rollback:
                 copy = typed(bpy.types.CompositorNodeTree, tree, tree.copy()).bind(
-                    lambda made: self.effect.ownership.adopt(self.namespace, made, source=self.scene, scope=rollback).bind(
+                    lambda made: self.ownership.adopt(self.namespace, made, source=self.scene, scope=rollback).bind(
                         lambda held: write(self.owner, {"node_group": held}, scope=rollback).map(lambda _: held)
                     )
                 )

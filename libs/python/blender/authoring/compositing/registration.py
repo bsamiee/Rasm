@@ -21,7 +21,7 @@ from rasm.compositing.preparation.render import StagedRender
 from rasm.compositing.previews.effects import EffectTiles
 from rasm.compositing.stacks.layers import LayerStack, PINNED
 from rasm.compositing.stacks.looks import Look
-from rasm.compositing.strips import Strips
+from rasm.compositing.strips import StripCommands
 from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Outcome
 from rasm.render.compositor_effects import Enabled
@@ -48,7 +48,7 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def prerequisites(self) -> Declarations:
         """Services the chain registers."""
-        return (self.commands, self.stack_editor, self.render, self.tiles, Strips(catalog=self.catalog), self.editor)
+        return (self.commands, self.stack_editor, self.render, self.tiles, StripCommands(catalog=self.catalog), self.editor)
 
     @cached_property
     def catalog(self) -> EffectCatalog:

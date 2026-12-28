@@ -4,7 +4,6 @@ from collections.abc import Generator
 from contextlib import contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass
 from functools import cache, partial
-from itertools import chain
 from typing import Final
 
 import bpy
@@ -16,7 +15,6 @@ from rasm.addons.addon import Addon
 from rasm.addons.lifecycle.callbacks import Handler, Startup
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.registration.declarations import Declarations
-from rasm.compositing.strips import sequencer_compositor_groups
 from rasm.datablocks.evaluation.updates import when_updated
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.writes import write
@@ -28,6 +26,7 @@ from rasm.nodes.trees.links import interface_sockets
 from rasm.rasters.color.processors import called, space_processor
 from rasm.records.faults import accumulated, completed, converted_value, Outcome
 from rasm.records.transactions import commit
+from rasm.render.compositor_effects import group_users
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -59,10 +58,9 @@ class WorkingSpace(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             processor = cache(partial(space_processor, config))
 
             def converted(scene: bpy.types.Scene, cpu: PyOpenColorIO.CPUProcessor) -> Outcome[bool]:
-                entries = ((entry, entry.node_group) for entry in scene.compositor_effects if entry.node_group is not None)
                 holders = (
                     partial(runtime_properties, entry, f"inputs.{socket.identifier}")
-                    for entry, group in chain(entries, sequencer_compositor_groups(scene))
+                    for entry, group in group_users(scene)
                     for socket in interface_sockets(group)
                     if isinstance(socket, bpy.types.NodeTreeInterfaceSocketColor)
                 )
