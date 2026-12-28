@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 #include "inks.h"
 #include "screens.h"
+#include "sheet_light.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -89,11 +90,6 @@ typedef struct Paper_punches {
 
 // --- [SHEET]
 
-typedef struct Sheet_light {
-    packed_float3 toward MEANING("Direction to the light over the sheet, z toward the viewer");
-    float ambient PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light that comes from all sides");
-} Sheet_light;
-
 typedef struct Paper_sheet {
     packed_float2 size MEANING("Width and height of the whole sheet, meters");
     uint32_t fold_count;
@@ -119,7 +115,7 @@ typedef struct Print_illuminant {
 
 static_assert(sizeof(Paper_fold) == 24U && sizeof(Paper_crumple) == 20U && sizeof(Paper_waves) == 20U && sizeof(Paper_flutes) == 12U);
 static_assert(sizeof(Paper_tear) == 24U && sizeof(Paper_burn) == 36U && sizeof(Paper_age) == 56U && sizeof(Paper_punches) == 16U);
-static_assert(sizeof(Paper_sheet) == 380U && alignof(Paper_sheet) == 4U && __builtin_offsetof(Paper_sheet, crumple) == 160U);
+static_assert(sizeof(Paper_sheet) == 392U && alignof(Paper_sheet) == 4U && __builtin_offsetof(Paper_sheet, crumple) == 160U);
 
 #ifdef __METAL_VERSION__
 

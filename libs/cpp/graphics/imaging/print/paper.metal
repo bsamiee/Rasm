@@ -151,20 +151,7 @@ static inline auto sample_printed_surface(const uint2 position,
 }
 
 static inline auto shade_printed_surface(const Printed_surface surface, const Sheet_light lamp) -> float4 {
-    const float3 eye(0.0F, 0.0F, 1.0F);
-    const float3 light(lamp.toward);
-    const float3 toward = safe_div(light, float3(metal::length(light)), eye);
-    const metal::float3x3 frame = shading::basis(float3(-surface.slope, 1.0F));
-    const float3 view = eye * frame;
-    const float3 incident = toward * frame;
-    const float direct = 1.0F - lamp.ambient;
-    const float shade = lamp.ambient * (0.5F + 0.5F * view.z) + direct * metal::max(incident.z, 0.0F);
-    const auto reflected = [&] {
-        const auto binder = [](const float cosine) { return float3(dielectric_fresnel(cosine, binder_index)); };
-        return shading::Microfacets::rough(surface.roughness).mirrored(view, incident, 0.0F, binder).value;
-    };
-    const float3 sheen = direct > 0.0F && incident.z > 0.0F ? M_PI_F * direct * reflected() : float3(0.0F);
-    return premultiply(float4(surface.color * shade + sheen, surface.opacity));
+    return premultiply(float4(lamp(surface.color, surface.slope, surface.roughness), surface.opacity));
 }
 
 }
