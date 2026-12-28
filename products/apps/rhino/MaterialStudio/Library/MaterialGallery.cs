@@ -325,7 +325,7 @@ internal static class MaterialGallery {
             MaterialClue.Told { Fact: MaterialFact.Layer } => [],
             MaterialClue.Told { Text: var text, Place: var place } => tile.Name.Contains(text, StringComparison.OrdinalIgnoreCase) ? []
                 : [new SearchFact(text) { Place = Conversions.Present(place.Length > 0, place) }],
-            MaterialClue.Colored { Words: var words, Difference: var difference } => [new SearchFact(string.Join(' ', words)) {
+            MaterialClue.Alike { Words: { IsEmpty: false } words, Difference.Color: var difference } => [new SearchFact(string.Join(' ', words)) {
                 Share = Alike(difference.Distance), Color = difference.Matches.Head.Map(static pair => pair.Second.Color),
             }],
             MaterialClue.Alike { Difference: { Color: var color, Texture: var texture } } => [

@@ -30,7 +30,7 @@ internal sealed unsafe record ShaderSources(Seq<material_shaders> Shaders, Mater
                 from code in MaterialReason.Found(path, IO.liftAsync(environment => File.ReadAllBytesAsync(path, environment.Token)))
                 from listing in IO.liftAsync(environment => File.ReadAllBytesAsync(Path.ChangeExtension(path, ".json"), environment.Token))
                     .Catch(static error => MaterialReason.IsAbsent(error), static _ => IO.pure("{}"u8.ToArray()))
-                select new ShaderSources(held.Shaders.Add(Of(pins.Of<byte>(code), code.Length, pins, listing)), held.Listing + MaterialListing.Read(listing), held.Files.Add(path),
+                select new ShaderSources(held.Shaders.Add(Of(pins.Of<byte>(code), code.Length, pins, listing)), held.Listing.With(MaterialListing.Read(listing)), held.Files.Add(path),
                     ContentKeys.Of(nameof(ShaderSources), hash => hash.Integer(held.Digest).Bytes(code).Bytes(listing))));
 }
 

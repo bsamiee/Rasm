@@ -37,21 +37,19 @@ public sealed record MaterialRefusal(string Place) {
 
     [Description("What an edit or a design got wrong, none where the failure is of another kind")]
     internal static unsafe Option<Error> Of(material_error* error) {
-        MaterialRefusal subject = new(MaterialLibrary.Text(error->place));
-        Option<Error> cause = Some(Error.New(MaterialLibrary.Text(error->message)));
-        return error->refusal switch {
-            material_refusal.none => None,
-            material_refusal.malformed => Refused(MaterialReason.Malformed, subject),
-            material_refusal.absent => Refused(MaterialReason.Absent, subject),
-            material_refusal.unknown => Refused(MaterialReason.Unknown, subject),
-            material_refusal.unfit => Refused(MaterialReason.Unfit, subject),
-            material_refusal.outside => Refused(MaterialReason.Outside, subject with { Limits = (error->least, error->most) }),
-            material_refusal.repeated => Refused(MaterialReason.Repeated, subject),
-            material_refusal.circular => Refused(MaterialReason.Circular, subject),
-            material_refusal.approved => Refused(MaterialReason.Approved, subject),
-        };
-
-        Option<Error> Refused(MaterialReason reason, MaterialRefusal about) => Some<Error>(Fault.Of(reason, about, inner: cause));
+        MaterialRefusal subject = new(MaterialLibrary.Text(error->place)) { Limits = error->refusal is material_refusal.outside ? Some((error->least, error->most)) : None };
+        Error cause = Error.New(MaterialLibrary.Text(error->message));
+        return (error->refusal switch {
+            material_refusal.none => Option<MaterialReason>.None,
+            material_refusal.malformed => MaterialReason.Malformed,
+            material_refusal.absent => MaterialReason.Absent,
+            material_refusal.unknown => MaterialReason.Unknown,
+            material_refusal.unfit => MaterialReason.Unfit,
+            material_refusal.outside => MaterialReason.Outside,
+            material_refusal.repeated => MaterialReason.Repeated,
+            material_refusal.circular => MaterialReason.Circular,
+            material_refusal.approved => MaterialReason.Approved,
+        }).Map<Error>(reason => Fault.Of(reason, subject, inner: cause));
     }
 
     public override string ToString()

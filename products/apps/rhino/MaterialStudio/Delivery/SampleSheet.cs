@@ -71,18 +71,11 @@ internal sealed record AgedDesign(MaterialDesign Design, Seq<(string Place, Seq<
     internal static AgedDesign Of(MaterialDesign design) {
         return new(design, (design.Step(Clock).Bind(static step => Read(step, nameof(field_value.value))).ToSeq() + design.Steps.Bind(step => {
             Seq<string> driven = design.Fields.Bind(field => step.Following(field.Key)).Strict();
-            return Aging(step.Stage).Filter(path => !driven.Exists(held => string.Equals(held, path, StringComparison.Ordinal))).Choose(path => Read(step, path));
+            return step.Ages.Filter(path => !driven.Exists(held => string.Equals(held, path, StringComparison.Ordinal))).Choose(path => Read(step, path));
         })).Strict());
 
         static Option<(string Place, Seq<double> Years)> Read(MaterialStep step, string path) => step.Lanes(path).Map(lanes => ($"{step.Key}.{path}", lanes));
     }
-
-    private static Seq<string> Aging(MaterialRecord record)
-        => record.Parameters.Bind(static parameter => parameter switch {
-            MaterialParameter.Number { Unit: parameter_unit.year, Name: nameof(material_growing_years.age) or nameof(material_fading.years) } => Seq(parameter.Name),
-            MaterialParameter.Part part => MaterialListing.Current.Record(part.Record).ToSeq().Bind(Aging).Map(path => $"{part.Name}.{path}"),
-            MaterialParameter.Valued or MaterialParameter.Rows or MaterialParameter.Picture or MaterialParameter.Guide or MaterialParameter.Response => Seq<string>(),
-        });
 
     internal Fin<MaterialDesign> After(double years)
         => Design.Edit([.. Controls.Map(control => MaterialEdit.Set(control.Place, control.Years.Map(held => double.Max(0d, held + years - Now)).Strict()))]);

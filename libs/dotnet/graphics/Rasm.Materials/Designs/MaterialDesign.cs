@@ -152,10 +152,6 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
 
     public static Fin<MaterialDesign> Of<TStage>(string name, TStage record, MaterialLibrary? library = null) where TStage : unmanaged => Of(MaterialEdit.Add(name, record), library);
 
-    [Description("Starts from a listed stage. The design holds its text where the native library is missing")]
-    public static Fin<MaterialDesign> Of(MaterialRecord stage, MaterialPreset preset, MaterialLibrary? library = null)
-        => Read(new JsonObject { ["formed"] = new JsonArray(new JsonObject { ["stage"] = stage.Name, ["base"] = preset.Name }) }.ToJsonString(), library);
-
     [Description("A material composed in code: its fields and stages are added to a design that has none")]
     public static Fin<MaterialDesign> Of(MaterialEdit stages, MaterialLibrary? library = null) => Read("""{ "formed": [] }""", library).Bind(design => design.Edit(stages));
 

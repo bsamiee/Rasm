@@ -11,40 +11,42 @@ namespace MaterialStudio.Repairs;
 
 [SmartEnum]
 internal sealed partial class RepairKind {
-    public static readonly RepairKind Repoint = new("Repoint", "New lime mortar in every joint the brush runs over.", nameof(material_joint_filler), takesMaterial: false, takesBricks: false,
+    public static readonly RepairKind Repoint = new("Repoint", "New lime mortar in every joint the brush runs over.", takesMaterial: false, takesBricks: false, static step => step.Record<material_joint_filler>().IsSome,
         static plan => MaterialEdit.Add(plan.Name, MaterialPresets.material_joint_filler_flush)
             + plan.Second(() => MaterialEdit.Add(plan.Named("mortar"), MaterialPresets.material_matrix_lime_mortar, StageList.With(plan.Name)))
             + plan.Within(static (ref material_joint_filler joint) => ref joint.share));
 
-    public static readonly RepairKind NewBricks = new("New bricks", "The same bricks from another load, laid in the same bond.", nameof(material_mixture), takesMaterial: false, takesBricks: true,
+    public static readonly RepairKind NewBricks = new("New bricks", "The same bricks from another load, laid in the same bond.", takesMaterial: false, takesBricks: true, static step => step.Record<material_mixture>().IsSome,
         static plan => MaterialEdit.Add(plan.Name, new material_mixture { contrast = 1f })
             + plan.Second(plan.Redrawn)
             + plan.Within(static (ref material_mixture bricks) => ref bricks.share));
 
-    public static readonly RepairKind AnotherMaterial = new("Another material", "A coat of another material over the wall, proud of it by its thickness.", nameof(material_layer), takesMaterial: true, takesBricks: true,
+    public static readonly RepairKind AnotherMaterial = new("Another material", "A coat of another material over the wall, proud of it by its thickness.", takesMaterial: true, takesBricks: true, static step => step.Record<material_layer>().IsSome,
         static plan => MaterialEdit.Add(plan.Name, new material_layer { thickness = (float)plan.Thickness.Meters.ToDouble(), leveling = 0.7f, blend = 0.001f })
             + plan.Second(static () => MaterialEdit.Empty)
             + plan.Within(static (ref material_layer coat) => ref coat.share));
 
-    public static readonly RepairKind Clean = new("Clean", "Takes off the years of dirt there. A light hand leaves some of them.", nameof(material_adjustment), takesMaterial: false, takesBricks: false,
+    public static readonly RepairKind Clean = new("Clean", "Takes off the years of dirt there. A light hand leaves some of them.", takesMaterial: false, takesBricks: false, static step => step.Record<material_adjustment>().IsSome,
         static plan => plan.Lightly + plan.Aged(plan.Name, StageList.Formed, plan.Named(RepairPlan.Left)) + plan.Within(static (ref material_adjustment years) => ref years.share));
 
-    public static readonly RepairKind Dirt = new("Dirt", "Soot and dust that gather from that year on. Press harder for more.", nameof(material_dust), takesMaterial: false, takesBricks: false,
+    public static readonly RepairKind Dirt = new("Dirt", "Soot and dust that gather from that year on. Press harder for more.", takesMaterial: false, takesBricks: false, static step => step.Record<material_dust>().IsSome,
         static plan => MaterialEdit.Add(plan.Name, MaterialPresets.material_dust_city_sill, StageList.Weathered)
             + plan.Design.Control(plan.Name, static (ref material_dust dust) => ref dust.years).Follow(plan.Named(RepairPlan.Since))
             + plan.Covered(static (ref material_dust dust) => ref dust.fall, MaterialPresets.material_dust_city_sill.Value.fall));
 
     internal string Title { get; }
     internal string Help { get; }
-    private string Record { get; }
     internal bool TakesMaterial { get; }
     internal bool TakesBricks { get; }
+
+    [UseDelegateFromConstructor]
+    internal partial bool Lays(MaterialStep step);
 
     [UseDelegateFromConstructor]
     internal partial MaterialEdit Lay(RepairPlan plan);
 
     internal static Option<RepairKind> Of(MaterialDesign design, string name)
-        => design.Step(name).Bind(static step => toSeq(Items).Find(kind => string.Equals(kind.Record, step.Stage.Name, StringComparison.Ordinal)));
+        => design.Step(name).Bind(static step => toSeq(Items).Find(kind => kind.Lays(step)));
 }
 
 internal sealed record RepairPlan(MaterialDesign Design, string Name, double Date) {
@@ -114,15 +116,13 @@ internal sealed record RepairPlan(MaterialDesign Design, string Name, double Dat
     internal MaterialEdit Redrawn()
         => (from wall in Design.Lifted(StageList.Formed.Place)
             from plain in wall.Edit([.. RepairEvent.Of(wall).Filter(held => wall.Step(held.Name).IsSome).Map(static held => MaterialEdit.Remove(held.Name))])
+            let bonds = plain.Controls<material_units>().Choose(static units => units.Place.ToOption()).Strict()
             from drawn in plain.Edit([.. from step in plain.Steps
-                                         from path in Draws(step.Stage)
+                                         from path in step.Draws
+                                         where !bonds.Exists(bond => $"{step.Key}.{path}".StartsWith($"{bond}.", StringComparison.Ordinal))
                                          from seed in step.Lanes(path).Bind(static lanes => lanes.Head).ToSeq()
                                          select MaterialEdit.Set($"{step.Place}.{path}", seed + 1d)])
             select MaterialEdit.Lay(Renamed(drawn), StageList.With(Name))).IfFail(MaterialEdit.Empty);
-
-    private static Seq<string> Draws(MaterialRecord record)
-        => record.Name is nameof(material_units) ? [] : MaterialListing.Current.Places(record).Filter(static place => place.Parameter is MaterialParameter.Number { Seed: true }
-            && place.Around.ForAll(static outer => outer is { Entry.IsNone: true, Parameter: not MaterialParameter.Part { Record: nameof(material_units) } })).Map(static place => place.Path);
 
     private MaterialDesign Renamed(MaterialDesign part)
         => part.Edit([.. from step in part.Steps
