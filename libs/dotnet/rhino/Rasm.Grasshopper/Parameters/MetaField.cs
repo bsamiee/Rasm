@@ -71,7 +71,7 @@ public static class Tagged {
     internal static class Fields<TMeta> where TMeta : notnull {
         internal static Fin<Seq<(StateMember Member, MetaField<object> Field)>> Validated { get; } = Conversions.Unique(StateShape.Of<TMeta>() switch {
             StateShape.Record { Members: var members } => members.Choose(static member => member.Key switch {
-                Key.Named { Name: var name } => Some((Member: member, Field: new MetaField<object>(member.Name == StateShape.Worded(name) ? name : member.Name))),
+                Key.Named { Name: var name } => Some((Member: member, Field: new MetaField<object>(string.Equals(member.Name, StateShape.Worded(name), StringComparison.Ordinal) ? name : member.Name))),
                 Key.Ordinal or Key.Position or Key.Slot or Key.Path => None,
             }).Strict(),
             StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
