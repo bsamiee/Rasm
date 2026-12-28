@@ -11,7 +11,7 @@ import re
 from typing import Final, override
 
 from cyclopts.types import PositiveFloat
-from expression import Error, Ok
+from expression import Error, Ok, option
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -67,8 +67,8 @@ class _ListedShot(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True)
 
     @override
     def __str__(self) -> str:
-        lasts = f"{self.seconds:g} s long" if self.seconds is not None else ""
-        return f"{self.capture.file}: {', '.join(filter(None, (Frame.from_conditions(Side.CANDIDATE, self.capture, self.pixels).description, lasts)))}"
+        frame = Frame.from_conditions(Side.CANDIDATE, self.capture, self.pixels)
+        return f"{self.capture.file}: {frame.description}{option.of_optional(self.seconds).map(', {:g} s long'.format).default_value('')}"
 
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -154,14 +154,6 @@ def media_files(files: Iterable[Path], /) -> tuple[Path, ...]:
     return tuple(sorted(without_companion_files(shown), key=lambda file: (counted(file.stem), file.name)))
 
 
-def recognize_media(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
-    """Recognizes a single media file or a directory of media files as one captured subject."""
-    if not media_files(place.files):
-        return ()
-    capture = Capture() if place.path.is_dir() else Capture(file=place.path.name)
-    return (load_captures(lookup, place, (capture,)),)
-
-
 def load_captures(lookup: Lookup, place: Place, rows: tuple[Capture, ...], /) -> Outcome[Subject]:
     """Reads capture entries relative to `place`, omitting unreadable glob matches while other files succeed."""
     folder, name = nearest_folder(place.path), f"{place.path.parent.name}/{place.path.name}"
@@ -183,7 +175,7 @@ def load_captures(lookup: Lookup, place: Place, rows: tuple[Capture, ...], /) ->
         exposures = {"exposures": f"middle exposure of each bracket, with {', '.join(Path(capture.file).name for capture, *_ in aside)} set aside"} if aside else {}
 
         def assign_piece(at: int, capture: Capture, held: tuple[Frame, ...], /) -> tuple[tuple[Frame, Path], ...]:
-            file, nth = Path(capture.file), places[at] if capture.place is None else capture.place
+            file, nth = Path(capture.file), option.of_optional(capture.place).default_value(places[at])
             return tuple((copy.replace(frame, specimen=capture.specimen.replace("*", file.stem) or origin.specimen, place=nth), file) for frame in held)
 
         pieces = tuple(assign_piece(at, capture, held) for at, (capture, held, _) in enumerate(taken))

@@ -1,6 +1,6 @@
 """Subject resolution from paths, library titles, comparison lists, manifests, and design specs."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 import copy
 from functools import partial
 from itertools import chain, starmap
@@ -15,7 +15,7 @@ import msgspec
 from rasm.mahak.rendering.press import PressSource
 from rasm.mahak.rendering.prints import Edition, PrintDesign
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Capture, CAPTURE_MANIFEST, Entry, load_captures, media_files, recognize_media
+from rasm.mahak.subjects.captures import Capture, CAPTURE_MANIFEST, Entry, load_captures, media_files
 from rasm.mahak.subjects.designs import DESIGN_STAGES, MaterialDesign
 from rasm.mahak.subjects.maps import recognize_maps, SOURCE_MANIFEST
 from rasm.mahak.subjects.sources import Lookup, Place, portable_path, Provenance, Subject
@@ -34,7 +34,7 @@ COMPARISON_LIST: Final = "comparisons.json"
 
 
 class Catalog(Lookup, frozen=True, kw_only=True):
-    """Resolves user specifiers into subjects using registered recognizers and native design loaders."""
+    """Files and library titles take precedence over presets."""
 
     materials: Callable[[], Outcome[MaterialLibrary]]
     press: Callable[[], Outcome[PressSource]]
@@ -43,15 +43,16 @@ class Catalog(Lookup, frozen=True, kw_only=True):
         """Resolves a specifier (path, title, JSON, list, or preset chain) into one outcome per subject."""
         if word.lstrip().startswith(("{", "[")):
             return _entries(self, Ok(word.encode()), Place(path=(self.folder / "design").resolve(), word=word))
-        name, said = _split_specifier(self.folder, word)
+        name, _, said = word.partition("#")
+        name, said = next(((path, rest.removeprefix("#")) for path, rest in _local_paths(self.folder, word)), (name, said))
         match self.locate(name):
             case Ok(path):
-                return _recognize(self, Place.from_path(path, said.removeprefix("#")))
+                return _recognize(self, Place.from_path(path, said))
             case Error((Fault(reason=Reason.ABSENT) as lost,)):
                 hinted = lost if lost.cause or self.library or Path(name).suffix else copy.replace(lost, cause="A title needs the --library that holds it")
                 if re.fullmatch(r"[\w-]+(?:/[\w-]+)?(?:\s*\+\s*[\w-]+(?:/[\w-]+)?)*", name) is None:
                     return (Error((hinted,)),)
-                laid = _entry(self, {"formed": tuple(map(_stage, name.split("+")))}, name, Place(path=self.folder, word=word, said=said.removeprefix("#")))
+                laid = _entry(self, {"formed": tuple(map(_stage, name.split("+")))}, name, Place(path=self.folder, word=word, said=said))
                 return (laid.map_error(lambda refused: (hinted, *refused)),)
             case Error() as refused:
                 return (refused,)
@@ -69,17 +70,15 @@ class Catalog(Lookup, frozen=True, kw_only=True):
 
 
 def _recognize(catalog: Catalog, place: Place, /) -> tuple[Outcome[Subject], ...]:
-    return _recognize_document(catalog, place) or recognize_maps(catalog, place) or recognize_media(catalog, place) or _recognize_folder(catalog, place)
-
-
-def _recognize_document(catalog: Catalog, place: Place, /) -> tuple[Outcome[Subject], ...]:
     if place.path.suffix.lower() == ".wif":
         return (_material(copy.replace(catalog, folder=place.path.parent), place.path, place).map(lambda subject: copy.replace(subject, name=place.path.stem)),)
-    documents = (path for path in (place.path, place.path / COMPARISON_LIST, place.path / CAPTURE_MANIFEST) if path.is_file() and not media_files((path,)))
-    return next((_entries(catalog, read_bytes(path), copy.replace(place, path=path)) for path in documents), ())
-
-
-def _recognize_folder(catalog: Catalog, place: Place, /) -> tuple[Outcome[Subject], ...]:
+    manifests = (path for path in (place.path, place.path / COMPARISON_LIST, place.path / CAPTURE_MANIFEST) if path.is_file() and not media_files((path,)))
+    if (path := next(manifests, None)) is not None:
+        return _entries(catalog, read_bytes(path), copy.replace(place, path=path))
+    if media := media_files(place.files):
+        if place.path.is_dir():
+            return recognize_maps(catalog, place, media) or (load_captures(catalog, place, (Capture(),)),)
+        return (load_captures(catalog, place, (Capture(file=place.path.name),)),)
     folders, kinds = tuple(filter(Path.is_dir, place.files)), sorted({file.suffix.lower() for file in place.files} - {""})
     documents = tuple(file for file in sorted(place.path.rglob("*.json")) if file.name != SOURCE_MANIFEST)
     lists, beside = tuple(file for file in documents if file.name == COMPARISON_LIST), tuple(file for file in documents if file.parent == place.path)
@@ -155,14 +154,21 @@ def _design(catalog: Catalog, document: Mapping[str, object], place: Place, /) -
 
 
 def _material(catalog: Catalog, document: Path | Mapping[str, object], place: Place, /) -> Outcome[Subject]:
-    row = {} if isinstance(document, Path) else document
-    variants = {str(name): edits for name, edits in held.items()} if isinstance(held := row.get("variants"), Mapping) else {}
+    variants: Mapping[str, Mapping[str, object]]
+    match document:
+        case {"variants": Mapping() as edits} as row:
+            variants = {str(name): {**row, "variants": {str(name): change}} for name, change in edits.items()}
+        case _:
+            variants = {}
 
     def load_variant(library: MaterialLibrary, name: str, /) -> Outcome[tuple[str, Design]]:
-        own = {**row, "variants": {name: variants[name]}} if name in variants else document
-        written = own.name if isinstance(own, Path) else msgspec.json.encode({**own, **({"variant": name} if name else {})}).decode()
+        own = variants.get(name, document)
         read = Design.read(library, own, folder=catalog.folder)
-        return (read.bind(lambda design: design.edited({"": Variant(name)})) if name else read).map(lambda design: (written, design))
+        selected: dict[str, str] = {}
+        if name:
+            read, selected = read.bind(lambda design: design.edited({"": Variant(name)})), {"variant": name}
+        written = own.name if isinstance(own, Path) else msgspec.json.encode({**own, **selected}).decode()
+        return read.map(lambda design: (written, design))
 
     names = {name: name for name in variants} if variants and not place.said else {"": place.said}
     pieces = catalog.materials().bind(lambda library: keyed((title, load_variant(library, name)) for title, name in names.items()))
@@ -176,20 +182,16 @@ def _stage(word: str, /) -> Mapping[str, str]:
     return {"stage": name} if name.startswith("material_") else {"chain": name}
 
 
-def _path_exists(path: Path, /) -> bool:
-    return catch(Path.exists, exception=OSError)(path).default_value(value=False)
-
-
-def _split_specifier(folder: Path, word: str, mark: str = "#", /) -> tuple[str, str]:
-    ends = tuple((word[: found.start()], word[found.start() :]) for found in re.finditer(rf"{mark}|\Z", word))
-    return next((parts for parts in reversed(ends) if _path_exists(folder / Path(parts[0]).expanduser())), ends[0])
+def _local_paths(folder: Path, word: str, mark: str = "#", /) -> Iterator[tuple[str, str]]:
+    exists = catch(Path.exists, exception=OSError)
+    ends = tuple(found.start() for found in re.finditer(rf"{mark}|\Z", word))
+    return ((word[:at], word[at:]) for at in reversed(ends) if exists(folder / Path(word[:at]).expanduser()).default_value(value=False))
 
 
 def portable_spec(word: str, /) -> str:
-    """Rewrites a filesystem path inside `word` as a portable path while keeping `#` or `:angle` suffixes."""
-    name, rest = _split_specifier(Path(), word, r"#|:(?=-?\d{1,3}\Z)")
-    path = Path(name).expanduser()
-    return f"{portable_path(path.resolve())}{rest}" if _path_exists(path) else word
+    """Only an existing path can absorb a literal `#` or a numeric suffix."""
+    paths = _local_paths(Path(), word, r"#|:(?=-?\d{1,3}\Z)")
+    return next((f"{portable_path(Path(name).expanduser().resolve())}{rest}" for name, rest in paths), word)
 
 
 def scope_faults(name: str, faults: Faults, /) -> Faults:

@@ -3,14 +3,15 @@
 import copy
 from functools import partial
 import math
+from pathlib import Path
 from typing import Final
 
-from expression import Error, Ok
+from expression import Error, Ok, option
 import msgspec
 
 from rasm.mahak.rendering.drawings import Drawing, MapSetDrawing
 from rasm.mahak.rubric.media import Medium
-from rasm.mahak.subjects.captures import Capture, media_files, parse_specifiers, STILL_SUFFIXES
+from rasm.mahak.subjects.captures import Capture, parse_specifiers, STILL_SUFFIXES
 from rasm.mahak.subjects.sources import Lookup, Place, Provenance, Route, Subject
 from rasm.mahak.views.frames import Conditions, Factor
 from rasm.records.faults import accumulated, combined, Outcome
@@ -39,11 +40,9 @@ class _MapSource(msgspec.Struct, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def recognize_maps(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], ...]:
+def recognize_maps(lookup: Lookup, place: Place, media: tuple[Path, ...], /) -> tuple[Outcome[Subject], ...]:
     """Recognizes a texture map directory unless explicitly overridden as a photograph or render."""
-    if not place.path.is_dir():
-        return ()
-    files = tuple(file for file in media_files(place.files) if file.suffix.lower() in STILL_SUFFIXES and {"preview", "sphere"}.isdisjoint(words(file.stem.casefold())))
+    files = tuple(file for file in media if file.suffix.lower() in STILL_SUFFIXES and {"preview", "sphere"}.isdisjoint(words(file.stem.casefold())))
 
     def load_set(known: Capture, /) -> Outcome[Subject]:
         stated = RecordFile(path=place.path / SOURCE_MANIFEST, decoder=msgspec.json.Decoder(_MapSource)).found().map(lambda found: found.default_value(_MapSource()))
@@ -51,22 +50,25 @@ def recognize_maps(lookup: Lookup, place: Place, /) -> tuple[Outcome[Subject], .
 
     def subject(known: Capture, supplied: _MapSource, textures: TextureSet, /) -> Outcome[Subject]:
         name, (columns, rows) = f"{place.path.parent.name}/{place.path.name}", textures.extents[next(iter(textures.files))]
-        lone = None if supplied.width_m is None else (supplied.width_m, supplied.width_m * rows / columns)
-        own, asked = supplied.size_m or lone or textures.size, known.width_for(columns)
-        usual, guessed = asked or 1.0, frozenset((Factor.WIDTH,) if asked is None and own is None else ())
-        wide, high = own or (usual, usual * rows / columns)
+
+        def span(width: float, /) -> tuple[float, float]:
+            return width, width * rows / columns
+
+        own = supplied.size_m or option.of_optional(supplied.width_m).map(span).to_optional() or textures.size
+        asked = known.width_for(columns)
+        wide, high = own or span(asked or 1.0)
         across = asked or wide
         sized = copy.replace(textures, size=(across, high * across / wide))
         said = f"{across:g} m across" if math.isclose(across, wide, rel_tol=0.01) else f"{across:g} m stated, {wide:g} m by its supplier"
         origin = layered(lookup.provenance, known.provenance, supplied.provenance, Provenance(route=Route.MAPS, specimen=place.path.name, input=name))
-        settings = {**origin.settings, "width": f"{said} (estimated)" if guessed else said}
+        width, guessed = (f"{said} (estimated)", frozenset({Factor.WIDTH})) if asked is None and own is None else (said, frozenset[Factor]())
 
         def finish(found: HeightRange, hashes: tuple[bytes, ...], /) -> Subject:
             depth = found.depth if supplied.height_scale_m is None else supplied.height_scale_m * across / wide
             relief = 0.0 if found.agreement is not None and found.agreement < 0.5 else depth
             drawing = MapSetDrawing(
                 name=content_hash(Drawing, sized.size, relief, sorted((digest, file.channels, file.color) for file, digest in zip(sized.files.values(), hashes, strict=True))).hex(),
-                provenance=copy.replace(origin, route=Route.MAPS if origin.route.recorded else origin.route, settings=settings),
+                provenance=copy.replace(origin, route=Route.MAPS if origin.route.recorded else origin.route, settings={**origin.settings, "width": width}),
                 bounds=sized.size,
                 textures=sized,
                 relief=relief,
