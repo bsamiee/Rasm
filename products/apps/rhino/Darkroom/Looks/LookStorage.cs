@@ -50,8 +50,15 @@ internal static class LookStorage {
             };
     }
 
+    private sealed record LookFolder(FolderAddress Address) {
+        public string Collection => nameof(Looks);
+
+        public static Fin<LookFolder> Of(SettingsLocation location)
+            => Scheme.Current.Folder(location).Bind(static root => FolderPath.From(Path.Join(root.To(), "Presets"))).Map(static folder => new LookFolder(new FolderAddress(folder)));
+    }
+
     private sealed record FileLook(string Key, Revision Revision, Look Look);
-    private sealed record TierLooks(LookPlace Place, PresetTier.Stored Tier, Seq<FileLook> Files) {
+    private sealed record TierLooks(LookPlace Place, LookFolder Tier, Seq<FileLook> Files) {
         private readonly HashMap<Guid, Seq<FileLook>> _byId = toHashMap(Files.GroupBy(static file => file.Look.Id)
             .Select(static group => (group.Key, toSeq(group).Strict())));
 
@@ -66,9 +73,9 @@ internal static class LookStorage {
         public Seq<Look> Apply(Seq<Look> current)
             => current.Choose(look => look.Id == Id ? After : Some(look)) + (Before.IsNone ? After.ToSeq() : []);
     }
-    private sealed record PendingMove(PresetTier.Stored Tier, FileLook Source, StoredLook Target);
-    private sealed record FileChange(PresetTier.Stored Tier, string Key, Option<FileLook> Before, Option<Look> After);
-    private sealed record Claims(HashSet<Guid> Ids, HashSet<(PresetTier.Stored Tier, string Name)> Names) {
+    private sealed record PendingMove(LookFolder Tier, FileLook Source, StoredLook Target);
+    private sealed record FileChange(LookFolder Tier, string Key, Option<FileLook> Before, Option<Look> After);
+    private sealed record Claims(HashSet<Guid> Ids, HashSet<(LookFolder Tier, string Name)> Names) {
         public bool Overlaps(Claims other) => Ids.Overlaps(other.Ids) || Names.Overlaps(other.Names);
         public Claims Add(Claims other) => new(Ids.Union(other.Ids), Names.Union(other.Names));
     }
@@ -90,9 +97,9 @@ internal static class LookStorage {
     private static readonly Atom<(uint Document, long Revision)> s_edited = Atom((Document: 0u, Revision: 0L));
     private static readonly Atom<long> s_fileChanges = Atom(0L);
     private static readonly Channel<Unit> s_gate = Channel.CreateBounded<Unit>(1);
-    private static readonly Atom<HashMap<PresetTier.Stored, Seq<FileLook>>> s_seen = Atom(HashMap<PresetTier.Stored, Seq<FileLook>>());
-    private static readonly Ref<HashMap<PresetTier.Stored, Owned<LiveSnapshot<StoredLook>>>> s_watch =
-        Ref(HashMap<PresetTier.Stored, Owned<LiveSnapshot<StoredLook>>>());
+    private static readonly Atom<HashMap<LookFolder, Seq<FileLook>>> s_seen = Atom(HashMap<LookFolder, Seq<FileLook>>());
+    private static readonly Ref<HashMap<LookFolder, Owned<LiveSnapshot<StoredLook>>>> s_watch =
+        Ref(HashMap<LookFolder, Owned<LiveSnapshot<StoredLook>>>());
     private static readonly Ref<Claims> s_writing = Ref(new Claims([], []));
     private static readonly Atom<HashMap<(uint Document, Guid Look), PendingMove>> s_moving = Atom(HashMap<(uint Document, Guid Look), PendingMove>());
 
@@ -116,10 +123,10 @@ internal static class LookStorage {
 
     private static IO<Instant> Now => IO.lift(static () => DarkroomPlugIn.Now);
 
-    private static IO<Seq<(LookPlace Place, PresetTier.Stored Tier)>> Tiers
-        => from user in IO.lift(static () => Session.PlugIn.Bind(static plugIn => PresetTier.Folder(new SettingsLocation.User(plugIn), nameof(Looks))))
+    private static IO<Seq<(LookPlace Place, LookFolder Tier)>> Tiers
+        => from user in IO.lift(static () => Session.PlugIn.Bind(static plugIn => LookFolder.Of(new SettingsLocation.User(plugIn))))
            from settings in PlugInSettings.Stored.Read
-           let studio = settings.Looks.Map(static folder => new PresetTier.Stored(new FolderAddress(folder), nameof(Looks)))
+           let studio = settings.Looks.Map(static folder => new LookFolder(new FolderAddress(folder)))
            select studio.Filter(tier => tier != user).Match(
                Some: tier => Seq((LookPlace.Library, user), (LookPlace.Studio, tier)),
                None: () => Seq((LookPlace.Library, user)));
@@ -129,7 +136,7 @@ internal static class LookStorage {
                from files in tiers.MapM(Files)
                select Collected(tiers, documented, files.Flatten().Map(static row => row.Look));
 
-        static IO<Seq<FileLook>> Files((LookPlace Place, PresetTier.Stored Tier) row) {
+        static IO<Seq<FileLook>> Files((LookPlace Place, LookFolder Tier) row) {
             IO<Seq<FileLook>> refresh = Serialized(Filed(row.Place, row.Tier).Bind(items => Retained(row.Tier, items)));
             return from observed in Active(row.Tier)
                    from cache in s_seen.ValueIO
@@ -138,7 +145,7 @@ internal static class LookStorage {
         }
     }
 
-    private static LookLibrary Collected(Seq<(LookPlace Place, PresetTier.Stored Tier)> tiers, Seq<Look> documented, Seq<Look> filed)
+    private static LookLibrary Collected(Seq<(LookPlace Place, LookFolder Tier)> tiers, Seq<Look> documented, Seq<Look> filed)
         => new(toSeq((StandardLooks.All + documented + filed).DistinctBy(static look => look.Id)).Strict(),
             tiers.Exists(static row => row.Place == LookPlace.Studio));
 
@@ -154,22 +161,22 @@ internal static class LookStorage {
         => RenderSettingsSource.Dictionary(source).Load(s_document)
             .Bind(static stored => IO.lift(stored.IfNone([]).Traverse(static row => row.Placed(LookPlace.Document)).As()));
 
-    private static IO<Option<LiveSnapshot<StoredLook>>> Active(PresetTier.Stored tier)
+    private static IO<Option<LiveSnapshot<StoredLook>>> Active(LookFolder tier)
         => IO.lift(() => s_watch.Value.Find(tier)).Bind(found => found.Match(
             Some: static watch => watch.Value.State.Map(state => Conversions.Present(state is not LiveState.Disposed, watch.Value)),
             None: static () => IO.pure(Option<LiveSnapshot<StoredLook>>.None)));
 
-    private static IO<Seq<FileLook>> Filed(LookPlace place, PresetTier.Stored tier)
+    private static IO<Seq<FileLook>> Filed(LookPlace place, LookFolder tier)
         => Active(tier).Bind(watched => watched.Match(
                 Some: held => held.Refresh().Map(static snap => snap.Entries)
                     | @catch(static error => error.Is(Errors.Closed), _ => ReadEntries(tier)),
                 None: () => ReadEntries(tier)))
             .Bind(entries => Accepted(place, entries));
 
-    private static IO<Seq<DocumentEntry<StoredLook>>> ReadEntries(PresetTier.Stored tier)
+    private static IO<Seq<DocumentEntry<StoredLook>>> ReadEntries(LookFolder tier)
         => tier.Address.Use(Now, store => store.Run(FileRecords(tier).ListValues()));
 
-    private static DocumentSet<StoredLook> FileRecords(PresetTier.Stored tier)
+    private static DocumentSet<StoredLook> FileRecords(LookFolder tier)
         => new(tier.Collection, s_file, new SchemaRange(Maximum: FileSchemaVersion), WriteVersion: FileSchemaVersion);
 
     private static IO<Seq<FileLook>> Accepted(LookPlace place, Seq<DocumentEntry<StoredLook>> entries) {
@@ -204,16 +211,16 @@ internal static class LookStorage {
         => IO.lift(() => Conversions.Present(!doc.IsClosing && RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber) is not null, doc.RuntimeSerialNumber)
             .ToFin(Fault.Of(RhinoReason.Unavailable, doc.RuntimeSerialNumber))).OnMainThread;
 
-    private static IO<Seq<TierLooks>> Listed(Seq<(LookPlace Place, PresetTier.Stored Tier)> tiers, bool tolerateUnavailable = false)
+    private static IO<Seq<TierLooks>> Listed(Seq<(LookPlace Place, LookFolder Tier)> tiers, bool tolerateUnavailable = false)
         => s_seen.ValueIO.Bind(cache => tiers.MapM(row =>
             (tolerateUnavailable ? AvailableFiles(Filed(row.Place, row.Tier), cache, row.Tier) : Filed(row.Place, row.Tier))
                 .Map(files => new TierLooks(row.Place, row.Tier, files))));
 
-    private static IO<Seq<FileLook>> AvailableFiles(IO<Seq<FileLook>> load, HashMap<PresetTier.Stored, Seq<FileLook>> cache, PresetTier.Stored tier)
+    private static IO<Seq<FileLook>> AvailableFiles(IO<Seq<FileLook>> load, HashMap<LookFolder, Seq<FileLook>> cache, LookFolder tier)
         => load | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), error => SessionFailure(error).Map(_ => cache.Find(tier).IfNone([])));
 
     private static IO<Unit> WriteChanges(RhinoDoc doc, uint serial, string name, Option<Look.Stack> kept,
-        Seq<(LookPlace Place, PresetTier.Stored Tier)> tiers, Seq<TierLooks> baseline, LookChange change)
+        Seq<(LookPlace Place, LookFolder Tier)> tiers, Seq<TierLooks> baseline, LookChange change)
         => (from pending in s_moving.ValueIO
             let returning = change.BeforeAt(LookPlace.Document)
                 .Bind(_ => change.After.Filter(static look => look.Place != LookPlace.Document))
@@ -240,7 +247,7 @@ internal static class LookStorage {
             from echoed in when(written, IO.lift(() => RhinoApp.WriteLine(name)).OnMainThread).As()
             select unit).Uninterrupted;
 
-    private static IO<Unit> Claim(Guid id, HashSet<(PresetTier.Stored Tier, string Name)> names) {
+    private static IO<Unit> Claim(Guid id, HashSet<(LookFolder Tier, string Name)> names) {
         Claims wanted = new([id], names);
         return Scopes.Acquired(
             s_writing.Exchange(held => held.Overlaps(wanted) ? held : held.Add(wanted))
@@ -286,17 +293,17 @@ internal static class LookStorage {
         => Amend(change.Tier, change.Key, change.Before.Map(static prior => prior.Revision), change.After)
             .Map(written => Amend(change.Tier, change.Key, written, change.Before.Map(static prior => prior.Look)).Map(unit));
 
-    private static IO<Option<Revision>> Amend(PresetTier.Stored tier, string key, Option<Revision> previous, Option<Look> next)
+    private static IO<Option<Revision>> Amend(LookFolder tier, string key, Option<Revision> previous, Option<Look> next)
         => next.Match(
             Some: look => Put(tier, key, look, previous.Map<Precondition>(static revision => new Precondition.Matching(revision))
                 .IfNone(static () => new Precondition.Absent())).Map(Some),
             None: () => IO.lift(previous.ToFin(Fault.Of(FinishingReason.Missing, key))).Bind(revision => Delete(tier, key, revision))
                 .Map(static _ => Option<Revision>.None));
 
-    private static IO<Revision> Put(PresetTier.Stored tier, string key, Look look, Precondition condition)
+    private static IO<Revision> Put(LookFolder tier, string key, Look look, Precondition condition)
         => IO.lift(StoredLook.From(look)).Bind(stored => tier.Address.Use(Now, store => store.Run(FileRecords(tier).Put(key, stored, condition))));
 
-    private static IO<Unit> Delete(PresetTier.Stored tier, string key, Revision revision)
+    private static IO<Unit> Delete(LookFolder tier, string key, Revision revision)
         => tier.Address.Use(Now, store => store.Run(Document.Delete(tier.Collection, key, Some<Precondition>(new Precondition.Matching(revision)))))
             .Bind(removed => IO.lift(Fault.Unless(removed, StorageReason.NotFound, key)));
 
@@ -363,7 +370,7 @@ internal static class LookStorage {
            from closed in DocumentEvents.Closing.WithHeadless().Marks().Subscribe(serial => ignore(channel.Writer.TryWrite(new Publication.Closed(serial))))
            from released in Scopes.Released(Calls.Each(Seq(
                s_moving.SwapIO(static _ => HashMap<(uint, Guid), PendingMove>()).Map(unit),
-               s_seen.SwapIO(static _ => HashMap<PresetTier.Stored, Seq<FileLook>>()).Map(unit))).Map(unit))
+               s_seen.SwapIO(static _ => HashMap<LookFolder, Seq<FileLook>>()).Map(unit))).Map(unit))
            from watches in Scopes.Released(IO.lift(static () => toSeq(s_watch.Value.Keys))
                .Bind(static tiers => Calls.Each(tiers.Map(static tier => Scopes.Clear(s_watch, tier))).Map(unit)))
            from folders in IO.lift(static () => Conduit.make(Buffer<Unit>.Newest(1)))
@@ -417,7 +424,7 @@ internal static class LookStorage {
                >> Serialized(s_seen.SwapIO(cache => cache.Filter((tier, _) => wanted.Contains(tier)))).Map(unit) >> FolderChanged).As()
            select unit;
 
-    private static IO<LiveSnapshot<StoredLook>> WatchingTier(LookPlace place, PresetTier.Stored tier)
+    private static IO<LiveSnapshot<StoredLook>> WatchingTier(LookPlace place, LookFolder tier)
         => Scopes.Started<LiveSnapshot<StoredLook>>(publish => tier.Address.Use(Now, store =>
             ChangeNotice.Snapshot(store, FileRecords(tier)).Using(snapshot =>
                 from changes in snapshot.Subscribe()
@@ -434,21 +441,21 @@ internal static class LookStorage {
                 }).Map(static _ => Reduced.Continue(unit)))
                 select unit)));
 
-    private static IO<Unit> Refreshed(Seq<(LookPlace Place, PresetTier.Stored Tier)> tiers, Guid settled)
+    private static IO<Unit> Refreshed(Seq<(LookPlace Place, LookFolder Tier)> tiers, Guid settled)
         => Serialized(tiers.MapM(tier => Reconciled(tier.Tier, Filed(tier.Place, tier.Tier), Some(settled))
                 .Map(notices => (tier.Place, Notices: notices))))
             .Bind(rows => MainLoop.Post(IO.lift(() => rows.Iter(row => WriteNotices(LocalText.Culture, row.Place, row.Notices))) >> FolderChanged))
             | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled),
                 static error => SessionFailure(error) >> MainLoop.Post(FolderChanged));
 
-    private static IO<Seq<(string Message, string Name)>> Reconciled(PresetTier.Stored tier, IO<Seq<FileLook>> read, Option<Guid> settled = default)
+    private static IO<Seq<(string Message, string Name)>> Reconciled(LookFolder tier, IO<Seq<FileLook>> read, Option<Guid> settled = default)
         => from before in s_seen.ValueIO.Map(cache => cache.Find(tier))
            from current in read
            from after in Retained(tier, current, settled)
            select before.Map(prior => Notices(
                prior.Filter(row => settled != Some(row.Look.Id)), after.Filter(row => settled != Some(row.Look.Id)))).IfNone([]);
 
-    private static IO<Seq<FileLook>> Retained(PresetTier.Stored tier, Seq<FileLook> current, Option<Guid> settled = default)
+    private static IO<Seq<FileLook>> Retained(LookFolder tier, Seq<FileLook> current, Option<Guid> settled = default)
         => from writing in IO.lift(() => settled.Fold(s_writing.Value.Ids, static (held, id) => held.Remove(id)))
            from tracked in s_seen.SwapIO(held => held.AddOrUpdate(tier, writing.IsEmpty ? current :
                toSeq((current.Filter(row => !writing.Contains(row.Look.Id))

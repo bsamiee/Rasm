@@ -70,7 +70,7 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
         return (Entries.Filter(static (key, _) => key.Target.IsSome) + shared).Filter((key, _) => !key.Locked(locks));
     }
 
-    internal Fin<ValueSet> Shared() {
+    public Fin<ValueSet> Shared() {
         FrozenDictionary<string, int> counts = Targets.CountBy(static row => row.Owner, StringComparer.Ordinal).ToFrozenDictionary(StringComparer.Ordinal);
         return toSeq(Entries.AsIterable().GroupBy(static entry => entry.Key.Field, static entry => entry.Value))
             .Traverse(group => toSeq(group).Strict() switch {
@@ -80,6 +80,12 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
             }).As()
             .Map(static rows => new ValueSet(toHashMap(rows)));
     }
+
+    public ValueDiff Preview(ValueSet captured, HashSet<EntryKey> locks) => captured.Diff(new ValueSet(Common(captured, locks) + captured.Entries));
+
+    public bool Matches(ValueSet captured, HashSet<EntryKey> locks) => Common(captured, locks) is { IsEmpty: false } shared && shared == captured.Entries.Intersect(shared.Keys);
+
+    private HashMap<EntryKey, string> Common(ValueSet captured, HashSet<EntryKey> locks) => Addressed(captured.Targets, locks).Intersect(captured.Entries.Keys);
 
     public ValueDiff Diff(ValueSet after)
         => new(Entries.Union<string, Change<string>>(after.Entries,

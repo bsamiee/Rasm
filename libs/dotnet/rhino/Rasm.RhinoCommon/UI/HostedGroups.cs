@@ -27,11 +27,21 @@ public static class HostedGroups {
             Command<TState>(nameof(HistoryBinding.Redo), history.Redo.Map(unit), IconResource.Options),
             Command<TState>(nameof(HistoryBinding.Clear), history.Clear, IconResource.Options)));
 
-    public static IO<Seq<Command<TState>>> Presets<TState>(PresetBinding presets) where TState : notnull
-        => presets.Shelf.Map(shelf =>
-            Seq(Command<TState>("Back", presets.Stepped(-1).Map(unit), IconResource.Presets),
-                Command<TState>("Next", presets.Stepped(1).Map(unit), IconResource.Presets))
-            + shelf.Listed.Map(preset => Command<TState>((string)preset.Name, presets.Apply(preset).Map(unit), IconResource.Presets)));
+    public static IO<Seq<Command<TState>>> Presets<TState, T>(StateReading<Seq<Preset<T>>> presets, IO<Func<T, bool>> shown, Func<T, IO<Unit>> apply)
+        where TState : notnull where T : notnull {
+        return presets.Read.Map(listed =>
+            Seq(Command<TState>("Back", Stepped(-1), IconResource.Presets), Command<TState>("Next", Stepped(1), IconResource.Presets))
+            + listed.Map(preset => Command<TState>((string)preset.Name, Applied(preset), IconResource.Presets)));
+
+        IO<Unit> Stepped(int steps)
+            => from listed in presets.Read
+               from matches in shown
+               let current = listed.Find(preset => preset.Value.Exists(matches)).Map(static preset => preset.Id)
+               from applied in Preset.Stepped(listed, current, steps).Traverse(Applied).As()
+               select unit;
+
+        IO<Unit> Applied(Preset<T> preset) => IO.lift(preset.Value).Bind(apply);
+    }
 
     private static Command<TState> Command<TState>(string name, IO<Unit> run, IconResource icon) where TState : notnull => Row.Run<TState>(name, _ => run) with { Icon = icon.Drawn.ToOption() };
 

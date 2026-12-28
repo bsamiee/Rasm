@@ -5,8 +5,10 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Render.PostEffects;
+using Rasm.RhinoCommon.Settings;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
@@ -121,6 +123,13 @@ public closed record RenderSettingsSource {
     private static IO<LanguageExt.Unit> Assigned(RhinoDoc doc, RenderSettings settings, Func<bool>? current = null)
         => IO.lift(() => ignore(doc.RenderSettings = settings))
             .Bind(_ => current?.Invoke() is false ? unitIO : Opened(doc, live => EffectList.OrderedLike(live, settings))).OnMainThread;
+
+    public static DocumentDictionary Stored { get; } = new(
+        static doc => Dictionary(doc),
+        static header => new DictionaryOwner(
+            header.Settings(static settings => use(() => settings.RenderSettings).Bind(static render => IO.lift(() => render.AttachedDictionary.Clone())).Bracket()),
+            _ => IO.fail<LanguageExt.Unit>(Fault.Of(RhinoReason.Unwritable, header))),
+        EffectList.Changed);
 
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
         => new(Read(source, static settings => IO.lift(() => settings.AttachedDictionary.Clone())),
