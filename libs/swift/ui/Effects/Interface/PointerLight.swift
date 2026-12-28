@@ -8,7 +8,7 @@ extension SurfaceEffect where Self == Limited<LayerBody> {
         at place: UnitPoint, reach: CGFloat = 0.6, color: Color = .white, border: CGFloat = 1, fill: Float = 0.12, falloff: CGFloat = 1, presence: Double = 1, outline: LayerOutline = .rounded()
     ) -> Self {
         LayerBody(outline: outline, surface: nil, styles: [.fill(color, opacity: fill), .stroke(RegionLine(thickness: border), color: color)])
-            .limited(to: .inverse(.focal(center: place, extent: 1e-3, feather: reach, power: falloff)), mix: presence)
+            .limited(to: .focal(center: place, extent: 1e-3, feather: reach, power: falloff).inverted, mix: presence)
     }
 }
 

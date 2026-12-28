@@ -2,6 +2,7 @@ public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
 internal import MemberwiseInit
+internal import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -28,6 +29,6 @@ public import SwiftUI
             dim: frame.context.resolveLinearSRGB(dim) * shown, rim: frame.context.resolveLinearSRGB(rim) * shown, feather: Float(max(0, frame.points(feather))),
             falloff: max(.leastNormalMagnitude, falloff.nonnegative), width: Float(max(0, frame.points(rimWidth))), muting: desaturation.unitShare * presence.unitShare, softening: softening,
             source: edge.source, flow: Float(edge.flow), regions: UInt32(edge.regions.count))
-        return EffectDraw(InterfaceMark.spotlight, record, payload: edge.rows(), images: [edge.image], reach: .square(3 * softening), spread: .zero)
+        return EffectDraw(record, payload: edge.rows(), picture: edge.image.map(FieldPicture.image), reach: .square(3 * softening), spread: .zero)
     }
 }

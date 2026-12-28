@@ -4,6 +4,7 @@ internal import EffectsLayout
 internal import Foundation
 public import Interface
 internal import MemberwiseInit
+internal import Rendering
 public import SwiftUI
 internal import simd
 
@@ -69,7 +70,7 @@ internal import simd
         (record.amplitude, record.meniscus) = (isStill ? 0 : Float(max(0, frame.points(amplitude))), Float(max(0, frame.points(meniscus))))
         (record.noise, record.crest, record.seed, record.colors) = (noise.nonnegative, crest.unitShare, seed, UInt32(palette.count))
         (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))
-        return EffectDraw(InterfaceMark.level, record, payload: edge.rows(), colors: palette, images: [edge.image])
+        return EffectDraw(record, payload: edge.rows(), colors: palette, picture: edge.image.map(FieldPicture.image))
     }
 }
 

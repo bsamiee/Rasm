@@ -31,7 +31,7 @@ public import SwiftUI
     public var grain: (any MTLTexture)? = nil
 
     public var appliesLimit: Bool { true }
-    public var drivers: EffectDriver { amount.meters?.field.isMoving == true ? .clock : [] }
+    public var drivers: EffectDriver { Varying(1, follows: amount.meters).drivers }
 
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.amount == rhs.amount && identical(lhs.look, rhs.look) && identical(lhs.closing, rhs.closing) && lhs.opening === rhs.opening && lhs.behind === rhs.behind && lhs.grain === rhs.grain
@@ -56,15 +56,10 @@ public import SwiftUI
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let record = record(over: frame.bounds.size, in: frame)
         let widest = Float(frame.bounds.height) * record.limit * imaging_defocus_spread(record.lens.pupil, record.channel_scale)
-        let members = amount.meters.map { meters in
-            var each = meters
-            each.reach = .element
-            return FieldMember.varying(\effect_defocus.depth, following: each)
-        }
+        let members = Varying(1, follows: amount.meters).members(at: \effect_defocus.depth, reach: .element)
         let readsTextures = opening != nil || behind != nil || grain != nil || !lens_glass_clear(record.lens.glass)
         return EffectDraw(
-            CameraFunction.defocus, effect_defocus(defocus: record, depth: members == nil ? -1 : 0), members: [members].compactMap(\.self), reach: .square(widest), spread: .zero,
-            inlineFailure: readsTextures ? .textureInputs : nil)
+            effect_defocus(defocus: record, depth: members.isEmpty ? -1 : 0), members: members, reach: .square(widest), spread: .zero, dithers: true, refusal: readsTextures ? .textureInputs : nil)
     }
 
     // --- [TEXTURES]
@@ -73,7 +68,7 @@ public import SwiftUI
         let source = try textures.content()
         let share = try textures.share(in: frame, into: &graph)
         let record = record(over: frame.context.size(of: source), in: frame, share: share.value)
-        let depth = try amount.meters.map { meters throws(RenderingError) in try graph.prepared(meters.answered, over: source, like: source, format: .r32Float, in: frame) }
+        let depth = try amount.meters.map { meters throws(RenderingError) in try graph.picture(of: meters, over: textures, in: frame) }
         let measures: [imaging_defocus_role: (any MTLTexture)?] = [.depth: depth, .share: share.picture, .aperture: opening, .behind: behind, .grain: grain]
         try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
             input, output, _ throws(RenderingError) in [.plan(record.plan(of: input, reading: measures.compactMapValues(\.self), into: output))]

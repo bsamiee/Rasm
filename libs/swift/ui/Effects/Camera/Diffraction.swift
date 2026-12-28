@@ -77,7 +77,7 @@ public import SwiftUI
         let samples = profile.enumerated().map { index, energy in SIMD4(energy / total, Float((Double(index) + 0.5) * step)) }
         let record = imaging_diffraction_view(rays: UInt32(rays.count), taps: UInt32(count), threshold: max(threshold, 0))
         return EffectDraw(
-            CameraFunction.star, record, payload: Data(elements: samples + rays), reach: CGSize(width: across, height: reach), inlineFailure: lens_glass_clear(star.glass) ? nil : .textureInputs)
+            record, payload: Data(elements: samples + rays), reach: CGSize(width: across, height: reach), dithers: true, refusal: lens_glass_clear(star.glass) ? nil : .textureInputs)
     }
 
     // --- [TEXTURES]

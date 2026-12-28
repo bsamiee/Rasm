@@ -15,7 +15,14 @@ public import SwiftUI
         case soft(share: SIMD3<Float>, deviation: EffectLength, channels: SIMD3<Float> = .one)
         case film(share: SIMD3<Float>, base: EffectLength, index: Float = 1.5)
         case eye(years: Float = 35, radian: EffectLength)
-        case air(extinction: SIMD3<Float>, meters: Float, asymmetry: Float = 0.9, radian: EffectLength)
+        case air(extinction: SIMD3<Float>, meters: Float, depth: Following? = nil, asymmetry: Float = 0.9, radian: EffectLength)
+
+        fileprivate var depth: Following? {
+            switch self {
+            case .halo, .soft, .film, .eye: nil
+            case .air(_, _, let depth, _, _): depth
+            }
+        }
     }
 
     public var cause: Cause = .halo()
@@ -23,36 +30,36 @@ public import SwiftUI
     public var knee: Float = 0
     public var tint: Color = .white
     public var restraint: Int = 1
-    public var from: Coverage = .whole
+    public var from: Following? = nil
+    public var dirt: Varying = 0
+    public var veil: Float = 0
 
-    public var drivers: EffectDriver { from.drivers }
+    public var drivers: EffectDriver { [Varying(1, follows: from), Varying(1, follows: cause.depth), dirt].reduce([]) { held, number in held.union(number.drivers) } }
     public var authoredColors: Set<Color> { [tint] }
 
     private func record(in frame: EffectFrame, stored encoding: shading_color_encoding = .init()) -> (glare: imaging_glare, reach: Double) {
         let light = frame.context.resolveLinearSRGB(tint)
         let (spread, air, reach) = cause.spread(in: frame)
         let glare = imaging_glare(
-            spread, through: air, above: max(threshold, 0), knee: max(knee, 0), tint: light.w * SIMD3(light.x, light.y, light.z), restraint: UInt32(clamping: restraint), from: encoding, to: encoding)
+            spread, through: air, above: max(threshold, 0), knee: max(knee, 0), tint: light.w * SIMD3(light.x, light.y, light.z), dirt: dirt.follows == nil ? 0 : Float(dirt.value), opacity: 1,
+            occlusion: min(max(veil, 0), 1), restraint: UInt32(clamping: restraint), from: encoding, to: encoding)
         let longest = Double(max(frame.bounds.width, frame.bounds.height))
         return (glare, min(reach ?? longest, longest))
     }
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (glare, reach) = record(in: frame)
-        let (share, members) = from.each(\effect_glare.from, in: frame)
-        return EffectDraw(CameraFunction.glare, effect_glare(glare: glare, from: share, meters: -1), members: members, reach: .square(Float(reach)))
+        let depth = Varying(1, follows: cause.depth).members(at: \effect_glare.meters, reach: .element)
+        let members = Varying(1, follows: from).members(at: \effect_glare.from, reach: .element) + dirt.members(at: \effect_glare.glare.dirt) + depth
+        return EffectDraw(effect_glare(glare: glare, from: 1, meters: depth.isEmpty ? -1 : 0), members: members, reach: .square(Float(reach)), dithers: true)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
-        let share = try textures.share(of: Varying(1, follows: from), in: frame, into: &graph)
         let glare = record(in: frame, stored: frame.context.destination.stored(in: source.pixelFormat).linear.displayEncoding).glare
-        switch share.value {
-        case 1:
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
-                input, output, _ throws(RenderingError) in [.plan(glare.plan(of: input, from: share.picture, into: output))]
-            }
-        case let mix: try Limited(base: with { whole in whole.from = .whole }, limit: EffectLimit(mix: mix, space: .sceneLinear())).encode(textures, in: frame, into: &graph)
+        let read = try [from, cause.depth, dirt.follows].map { field throws(RenderingError) in try field.map { field throws(RenderingError) in try graph.picture(of: field, over: textures, in: frame) } }
+        try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+            input, output, _ throws(RenderingError) in [.plan(glare.plan(of: input, from: read[0], distance: read[1], dirt: read[2], into: output))]
         }
     }
 }
@@ -82,7 +89,7 @@ extension Glare.Cause {
             (imaging_glare_soft_halo(shares(share), sizes(deviation, channels), scale), .clear, 4 * frame.points(deviation) * Double(channels.max()))
         case .film(let share, let base, let index): (imaging_glare_behind_film(shares(share), points(base), max(index, 1.01), scale), .clear, nil)
         case .eye(let years, let radian): (imaging_glare_in_eye(min(max(years, 0), 120), points(radian) * scale), .clear, nil)
-        case .air(let extinction, let meters, let asymmetry, let radian):
+        case .air(let extinction, let meters, _, let asymmetry, let radian):
             (
                 .init(),
                 imaging_glare_air(
@@ -90,19 +97,5 @@ extension Glare.Cause {
                 nil
             )
         }
-    }
-}
-
-extension Coverage {
-    internal func each<Record: BitwiseCopyable>(
-        _ member: KeyPath<Record, Float>, in frame: EffectFrame, drawn: EffectAmount? = nil
-    ) -> (value: Float, members: [FieldMember<Record>]) {
-        let (value, following) = amount(in: frame, drawn: drawn).control
-        let members = following.map { following in
-            var each = following
-            each.reach = .element
-            return FieldMember.varying(member, following: each)
-        }
-        return (Float(value), [members].compactMap(\.self))
     }
 }

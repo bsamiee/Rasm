@@ -15,7 +15,7 @@ internal import SwiftUI
         let record = Adaptive_sharpen_parameters(
             light: .init(Gamut.sRGB.luminanceWeights), amount: min(max(strength, 0), 2), radius: Float(max(frame.points(radius), 0)),
             onset: max(0, contrast?.lowerBound ?? .greatestFiniteMagnitude), ceiling: max(0, contrast?.upperBound ?? .greatestFiniteMagnitude))
-        return EffectDraw(FilterFunction.sharpen, record, reach: .square(record.radius), spread: .zero)
+        return EffectDraw(record, reach: .square(record.radius), spread: .zero, dithers: true)
     }
 }
 

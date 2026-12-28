@@ -12,16 +12,6 @@ public import SwiftUI
         case line(Angle)
         case turn(from: Angle = .degrees(-90), about: UnitPoint = .center)
         case wipe(effect_transition_wipe, seed: UInt32 = 0)
-
-        public static func == (left: Self, right: Self) -> Bool {
-            switch (left, right) {
-            case (.point(let left), .point(let right)): left == right
-            case (.line(let left), .line(let right)): left == right
-            case (.turn(let left, let first), .turn(let right, let second)): left == right && first == second
-            case (.wipe(let left, let first), .wipe(let right, let second)): identical(left, right) && first == second
-            case (.point, _), (.line, _), (.turn, _), (.wipe, _): false
-            }
-        }
     }
 
     public enum Pace: Equatable, Sendable {
@@ -82,7 +72,8 @@ public import SwiftUI
         record.opacity = fade > 0 ? Float(leaving * leaving * (3 - 2 * leaving)) : 1
         record.pictured = picture == nil ? 0 : 1
         (record.source, record.flow, record.regions) = (edge.source, Float(edge.flow), UInt32(edge.regions.count))
-        return EffectDraw(InterfaceMark.front, record, payload: edge.rows(), images: [edge.image, picture])
+        let shown = [edge.image, picture].shared
+        return EffectDraw(record, payload: edge.rows(), picture: shown.picture, refusal: shown.refusal)
     }
 }
 
@@ -109,6 +100,8 @@ extension SurfaceEffect where Self == FrontMark {
             gridOpacity: 0.3, fade: 0.08)
     }
 }
+
+extension effect_transition_wipe: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension WipePath {
     init(_ course: FrontMark.Course, in frame: EffectFrame) {

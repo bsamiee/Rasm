@@ -10,35 +10,12 @@ public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal enum CameraFunction: String, EffectFunction {
-    case path = "imaging_path_blur"
-    case defocus = "effect_defocus"
-    case star = "imaging_diffraction_view"
-    case glare = "effect_glare"
-    case shafts = "effect_shafts"
-    case flare = "effect_flare"
-
-    var name: String { "\(rawValue)_view" }
-    var textureName: String? {
-        switch self {
-        case .path, .defocus, .star, .glare: nil
-        case .shafts, .flare: rawValue
-        }
-    }
-    var usage: Shader.UsageType { .layerEffect }
-    var dithersColor: Bool { true }
-}
-
 @MemberwiseInit(.public) public struct MotionBlur: RenderedEffect {
-    public struct Motion: Equatable, Sendable {
-        public var field: motion_field
+    @MemberwiseInit(.public) public struct Motion: Equatable, Sendable {
+        @Init(label: "_") public var field: motion_field
         public var seconds: Float
-        public var reach: EffectLength?
-        public var readout: SIMD2<Float>
-
-        public init(_ field: motion_field, seconds: Float, reach: EffectLength? = nil, readout: SIMD2<Float> = .zero) {
-            (self.field, self.seconds, self.reach, self.readout) = (field, seconds, reach, readout)
-        }
+        public var reach: EffectLength? = nil
+        public var readout: SIMD2<Float> = .zero
 
         public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs.field, rhs.field) && (lhs.seconds, lhs.reach, lhs.readout) == (rhs.seconds, rhs.reach, rhs.readout) }
     }
@@ -87,8 +64,7 @@ internal enum CameraFunction: String, EffectFunction {
         let farthest = 1 + 2 * abs(record.shutter.phase)
         let turned = hypot(record.zoom, record.spin)
         let reach = CGSize(width: CGFloat(farthest * (abs(record.travel.x) + turned)), height: CGFloat(farthest * (abs(record.travel.y) + turned)))
-        return EffectDraw(
-            CameraFunction.path, record, reach: record.edge.reach(reach, in: frame), spread: record.edge.spread(reach), inlineFailure: record.shutter.seconds > 0 ? .textureInputs : nil)
+        return EffectDraw(record, reach: record.edge.reach(reach, in: frame), spread: record.edge.spread(reach), dithers: true, refusal: record.shutter.seconds > 0 ? .textureInputs : nil)
     }
 
     // --- [TEXTURES]

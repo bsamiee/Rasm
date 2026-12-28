@@ -98,7 +98,7 @@ private struct OrbFluid: DrawnEffect {
             rim: Float(max(0, frame.points(orb.rim))), frequency: max(0, fluid.frequency), turbulence: max(0, fluid.turbulence), emission: max(0, fluid.emission),
             ribbon_gain: max(0, fluid.ribbonGain), halo_gain: max(0, fluid.haloGain), resting: max(0, fluid.resting), haze: max(0, fluid.haze), sheet: max(0, fluid.sheet), swirl: fluid.swirl,
             depth: max(0, fluid.depth), seed: fluid.seed)
-        return EffectDraw(InterfaceMark.orb, record)
+        return EffectDraw(record)
     }
 }
 

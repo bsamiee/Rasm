@@ -1,38 +1,10 @@
 internal import CoreGraphics
 internal import ImagingLayout
 internal import MemberwiseInit
+internal import Rendering
 public import SwiftUI
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-internal enum PictureFunction: String, EffectFunction {
-    case picture = "effect_image"
-    case grade = "effect_grade"
-    case gainMap = "effect_gain_decode"
-    case edges = "effect_edge_matte"
-    case deband = "effect_deband"
-    case antialias = "effect_antialias"
-    case hatching = "effect_hatching"
-    case glitch = "effect_glitch"
-    case mosaic = "imaging_mosaic"
-    case glyphs = "imaging_glyph_page"
-
-    var name: String { "\(rawValue)_view" }
-
-    var textureName: String? {
-        switch self {
-        case .picture, .grade, .gainMap, .edges, .deband, .antialias, .hatching, .glitch: rawValue
-        case .mosaic, .glyphs: nil
-        }
-    }
-
-    var usage: Shader.UsageType {
-        switch self {
-        case .picture, .grade, .gainMap, .hatching: .colorEffect
-        case .edges, .deband, .antialias, .glitch, .mosaic, .glyphs: .layerEffect
-        }
-    }
-}
 
 @MemberwiseInit(.public) public struct Debanding: DrawnEffect {
     public var radius: EffectLength = .share(16 / 1080)
@@ -42,7 +14,7 @@ internal enum PictureFunction: String, EffectFunction {
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let reach = min(max(0, frame.points(radius)), max(frame.bounds.width, frame.bounds.height))
-        return EffectDraw(PictureFunction.deband, Deband(radius: Float(reach), threshold: threshold.held(), dither: dither.held(), step: step.held()), reach: .square(Float(reach)))
+        return EffectDraw(Deband(radius: Float(reach), threshold: threshold.held(), dither: dither.held(), step: step.held()), reach: .square(Float(reach)))
     }
 }
 
@@ -54,7 +26,7 @@ internal enum PictureFunction: String, EffectFunction {
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let search = UInt32(max(1, Double(searchLength) * frame.budget.sampleScale))
         let record = Antialias(light: .init(), threshold: min(threshold.held(), 1), search: search, encoded: 0)
-        return EffectDraw(PictureFunction.antialias, record, images: [protection], reach: .square(Float(search) * Float(frame.context.pixelLength)))
+        return EffectDraw(record, picture: protection.map(FieldPicture.image), reach: .square(Float(search) * Float(frame.context.pixelLength)))
     }
 }
 

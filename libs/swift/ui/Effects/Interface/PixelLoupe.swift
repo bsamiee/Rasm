@@ -41,9 +41,10 @@ public import SwiftUI
         record.line = Float(line.map(frame.points) ?? (isIncreased ? 2 : 1) * Double(context.pixelLength))
         (record.lenses, record.pictured) = (UInt32(records.count), picture == nil ? 0 : 1)
         let (reach, spread) = placed.reduce((CGSize.zero, CGSize.zero)) { held, lens in (held.0.covering(lens.reach), held.1.covering(lens.spread)) }
+        let shown = (placed.map(\.edge.image) + [picture]).shared
         return EffectDraw(
-            InterfaceMark.loupe, record, payload: placed.map(\.edge).joined(source: .regions).rows(after: Data(elements: records)), images: placed.map(\.edge.image) + [picture],
-            reach: picture == nil ? reach : .zero, spread: spread)
+            record, payload: placed.map(\.edge).joined(source: .regions).rows(after: Data(elements: records)), picture: shown.picture, reach: picture == nil ? reach : .zero, spread: spread,
+            refusal: shown.refusal)
     }
 }
 

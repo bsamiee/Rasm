@@ -9,14 +9,10 @@ public import SwiftUI
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal enum FilterFunction: String, EffectFunction {
-    case blur = "imaging_blur"
-    case guided = "Imaging_guided"
-    case tone = "Nearby_tone"
-    case sharpen = "Adaptive_sharpen_parameters"
     case kuwahara = "imaging_kuwahara"
 
     var name: String { "\(rawValue)_view" }
-    var textureName: String? { self == .sharpen ? rawValue : nil }
+    var textureName: String? { nil }
     var usage: Shader.UsageType { .layerEffect }
     var dithersColor: Bool { true }
 }
@@ -69,7 +65,7 @@ internal enum FilterFunction: String, EffectFunction {
             case .lens: (nil, .square(lens_reach(record.pupil) * Float(max(wide, narrow))))
             case .picture(let image, _): (image, CGSize(width: abs(wide * along) + abs(narrow * across), height: abs(wide * across) + abs(narrow * along)))
             }
-        return EffectDraw(FilterFunction.blur, record, images: [image], reach: edge.reach(reach, in: frame), spread: edge.spread(reach))
+        return EffectDraw(record, picture: image.map(FieldPicture.image), reach: edge.reach(reach, in: frame), spread: edge.spread(reach), dithers: true)
     }
 
     // --- [TEXTURES]

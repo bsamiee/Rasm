@@ -29,7 +29,7 @@ internal import SwiftUI
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let filter = filter(in: frame)
         let record = Imaging_guided(guide: filter.guide, tolerance: filter.tolerance * filter.tolerance, radius: Float(max(frame.points(radius), 0)))
-        return EffectDraw(FilterFunction.guided, record, reach: .square(record.radius), spread: .zero, inlineFailure: guide == nil ? nil : .textureInputs)
+        return EffectDraw(record, reach: .square(record.radius), spread: .zero, dithers: true, refusal: guide == nil ? nil : .textureInputs)
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
@@ -37,7 +37,7 @@ internal import SwiftUI
         let guide = guide ?? textures.picture
         let filter = filter(in: frame, luminance: frame.context.luminance(of: source))
         switch frame.points(radius) {
-        case ...0: try EffectDraw.unchanged.encode(source: source, destination: textures.destination, in: frame, into: &graph)
+        case ...0: try EffectDraw.unchanged.encode(textures, in: frame, into: &graph)
         default:
             try EffectLibrary.filter(Self.self, source: source, image: guide, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
                 input, output, _ throws(RenderingError) in [.plan(filter.plan(of: input, guide: guide, into: output))]
