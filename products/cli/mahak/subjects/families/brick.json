@@ -54,7 +54,13 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_brick", "base": "handmade" },
-            { "stage": "material_unit_variety", "base": "slight", "shade": [0, 0, 0, -0.4, -0.28, -0.22] }
+            {
+                "stage": "material_shade_variation",
+                "shades": [
+                    { "name": "pieces", "spread": [0.1, 0.1, 0.1], "roughness": 0.03 },
+                    { "name": "headers", "kind": "header", "tint": [0.67, 0.756, 0.803] }
+                ]
+            }
         ]
     },
     {

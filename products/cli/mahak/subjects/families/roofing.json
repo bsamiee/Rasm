@@ -45,7 +45,7 @@
         "formed": [
             { "stage": "material_units", "base": "slates", "size": [0.215, 0.32] },
             { "stage": "material_banded_stone", "base": "slate_edge" },
-            { "stage": "material_unit_variety", "base": "slight", "density": [0.35, 0.35, 0.35] },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.35, 0.35, 0.35] } } },
             { "stage": "material_growth", "base": "lichen" }
         ]
     },
@@ -68,7 +68,7 @@
                 "lap": [0, 0.045]
             },
             { "stage": "material_matrix", "base": "clay_buff", "body": { "color": [0.17, 0.123, 0.062], "roughness": 0.85 }, "porosity": 0.3, "relief": 4e-5, "mottle": 0.12, "sand": { "share": 0 }, "grit": { "share": 0 } },
-            { "stage": "material_unit_variety", "base": "slight", "density": [0.3, 0.32, 0.36], "roughness": 0.05, "rise": 0.001 }
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.3, 0.32, 0.36], "roughness": 0.05 } } }
         ]
     },
     {

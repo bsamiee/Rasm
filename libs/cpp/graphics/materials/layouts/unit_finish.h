@@ -12,10 +12,6 @@
 #include "graphics/shading/surfaces/properties.h"
 #endif
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-enum { material_unit_kinds = 4 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct ROLE(finish, 0.1F) material_bevel {
@@ -24,21 +20,10 @@ typedef struct ROLE(finish, 0.1F) material_bevel {
     STAGE
 } material_bevel;
 
-typedef struct ROLE(finish, 1.0F) material_unit_variety {
-    packed_float3 shade PARAMETER(parameter_unit_one, -8.0F, 8.0F, "Natural logarithm of the color of each kind of unit over that of the body, 0 leaving it") USUAL(-2.0F, 1.0F)[material_unit_kinds];
-    packed_float3 density PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation between units of the natural logarithm of color, red, green and blue moving together") USUAL(0.0F, 0.3F);
-    float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of roughness between units") USUAL(0.0F, 0.1F);
-    float rise PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Standard deviation of how far a unit stands proud") USUAL(0.0F, 0.003F);
-    uint32_t seed MEANING("Draw of the units");
-    STAGE
-} material_unit_variety;
-
-static_assert(sizeof(material_unit_variety) == 72U && alignof(material_unit_variety) == 4U);
-
 typedef struct material_piece_shade {
     uint32_t kind WORD("Kind of piece it is, every kind where none is stated");
     uint32_t lot WORD("Lot the pieces came from, every lot where none is stated");
-    packed_float3 tint TINT("Color of these pieces over that of the body");
+    packed_float3 tint TINT("Color of these pieces over that of the body, black where they keep it");
     packed_float3 spread PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Standard deviation between them of the natural logarithm of color, red, green and blue moving together") USUAL(0.0F, 0.3F);
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Standard deviation of roughness between them") USUAL(0.0F, 0.1F);
 } material_piece_shade;
@@ -72,19 +57,6 @@ static_assert(sizeof(material_piece_shade) == 36U && sizeof(material_shade_varia
     return held.gap_depth > 0.0F ? shaped : recessed(shaped);
 }
 
-[[gnu::always_inline]] inline auto material_unit_variety::operator()(const Surface_state held) const -> Surface_state {
-    const uint unit = held.element != 0U ? held.element : held.surroundings.region;
-    const auto varied = [&] {
-        const float4 draw = normal_quantile(unit_draws(unit, seed));
-        const Dual<2> inside = unit_coverage(held.edge);
-        const auto toned =
-            recolored(held.surface, held.surface.base.rgb * metal::exp(inside.value * (float3(density) * draw.x + float3(shade[metal::min(held.part, uint(material_unit_kinds) - 1U)]))));
-        return held.with<&Surface_state::surface>(with<&metal_surface_properties::roughness>(toned, metal::saturate(toned.roughness + roughness * draw.y * inside.value)))
-            .raised(inside * (rise * draw.z));
-    };
-    return unit != 0U ? varied() : held;
-}
-
 [[gnu::always_inline]] inline auto material_shade_variation::operator()(const Surface_state held) const -> Surface_state {
     struct Shade {
         float3 density;
@@ -96,7 +68,8 @@ static_assert(sizeof(material_piece_shade) == 36U && sizeof(material_shade_varia
         const material_piece_shade row = shades.first[index];
         const auto worn = [&] {
             const float4 draw = normal_quantile(unit_draws(piece, seed, row.kind, row.lot));
-            return Shade{before.density + metal::log(metal::max(float3(row.tint), FLT_MIN)) + float3(row.spread) * draw.x, before.roughness + row.roughness * draw.y};
+            const float3 tint = metal::any(float3(row.tint) > 0.0F) ? metal::log(metal::max(float3(row.tint), FLT_MIN)) : float3(0.0F);
+            return Shade{before.density + tint + float3(row.spread) * draw.x, before.roughness + row.roughness * draw.y};
         };
         const bool fits = (row.kind == 0U || row.kind == held.unit.own.kind) && (row.lot == 0U || row.lot == held.unit.own.lot);
         return fits ? worn() : before;

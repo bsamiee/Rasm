@@ -6,7 +6,7 @@
         "formed": [
             { "stage": "material_units", "base": "hexagon_pavers", "turns": 1, "size": [0.272, 0.203], "joint": [0.006, 0.006], "depth": 0.003, "cell": "running", "scatter": [0.05, 0], "tolerance": "machined", "edge": "eased", "cut": [1, 1, 1] },
             { "stage": "material_matrix", "base": "clay_porcelain", "body": { "color": [0.52, 0.44, 0.37] }, "mottle": 0.06 },
-            { "stage": "material_unit_variety", "base": "slight", "density": [0.05, 0.06, 0.08] },
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.05, 0.06, 0.08] } } },
             { "stage": "material_pointing", "base": "cement", "mortar": { "body": { "color": [0.36, 0.27, 0.17] } }, "joint": { "recess": 0.001 } }
         ]
     },
@@ -28,7 +28,7 @@
                 "base": "palladiana",
                 "panels": { "size": [0.194, 0.194], "joint": [0.006, 0.006], "depth": 0.003, "cell": "checker" },
                 "mixes": [
-                    { "name": "dark", "base": "palladiana_mix", "kind": 1, "matrix": { "body": { "color": [0.11, 0.055, 0.045] } } },
+                    { "name": "dark", "base": "palladiana_mix", "kind": "dark", "matrix": { "body": { "color": [0.11, 0.055, 0.045] } } },
                     { "name": "floor", "matrix": { "body": { "color": [0.36, 0.22, 0.12] } } }
                 ]
             },
@@ -41,7 +41,13 @@
         "width": 0.7,
         "formed": [
             { "stage": "material_glazed_tile", "base": "clear", "glaze": { "melt": { "film": { "colorants": [{ "pigment": { "color": [0.6, 0.72, 0.56] }, "share": 1 }], "roughness": 0.04 } } }, "units": { "size": [0.0485, 0.0485], "joint": [0.0015, 0.0015], "cell": "penny_dotted" } },
-            { "stage": "material_unit_variety", "base": "slight", "density": [0.06, 0.04, 0.06], "shade": [0, 0, 0, -1.3, -0.54, -0.93] }
+            {
+                "stage": "material_shade_variation",
+                "shades": [
+                    { "name": "pieces", "spread": [0.06, 0.04, 0.06], "roughness": 0.03 },
+                    { "name": "dots", "kind": "dot", "tint": [0.273, 0.583, 0.395] }
+                ]
+            }
         ]
     },
     {
@@ -50,7 +56,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_glazed_tile", "base": "clear", "glaze": { "melt": { "film": { "colorants": [{ "pigment": { "color": [0.125, 0.202, 0.22] }, "share": 1 }], "roughness": 0.4 } } }, "units": { "size": [0.081, 0.354], "joint": [0.002, 0.002], "cell": "stack" } },
-            { "stage": "material_unit_variety", "base": "slight", "density": [0.1, 0.09, 0.09] }
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.1, 0.09, 0.09] } } }
         ]
     },
     {
@@ -59,7 +65,7 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_glazed_tile", "base": "clear", "glaze": { "melt": { "film": { "colorants": [{ "pigment": { "color": [0.136, 0.049, 0.058] }, "share": 1 }], "roughness": 0.4 } } }, "units": { "size": [0.081, 0.354], "joint": [0.002, 0.002], "cell": "stack" } },
-            { "stage": "material_unit_variety", "base": "slight", "density": [0.09, 0.1, 0.1] }
+            { "stage": "material_shade_variation", "base": "slight", "shades": { "pieces": { "spread": [0.09, 0.1, 0.1] } } }
         ]
     },
     {
