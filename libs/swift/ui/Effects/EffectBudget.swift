@@ -96,10 +96,10 @@ public struct EffectBudget: Hashable, Sendable {
             case (true, .active): .active
             @unknown default: .active
             }
-        let metalUnavailable = configuration.respectsRendererCapabilities && demand.requiresInteractiveMetal && demand.capabilities?.supportsInteractiveMetalSurface == false
+        let metalUnavailable = configuration.respectsRendererCapabilities && demand.requiresInteractiveMetal && demand.capabilities?.supportsMetal4 == false
         let effectiveActivity = demand.renderActivity.merged(with: visibilityActivity)
         let resolved = metalUnavailable ? configuration.minimal : resolve(activity: effectiveActivity, motionPolicy: demand.motionPolicy, load: demand.load, configuration: configuration)
-        let displayHz = configuration.respectsRendererCapabilities ? demand.capabilities?.display.maximumFramesPerSecond : nil
+        let displayHz = configuration.respectsRendererCapabilities ? demand.capabilities?.maximumFramesPerSecond : nil
         let ceilingHz = [demand.preferredFrameRate, configuration.preferredMaximumFrameRate, displayHz].compacted().filter { hz in hz > 0 }.min()
         return ceilingHz.map { resolved.with(activity: resolved.activity.merged(with: .throttled(hz: $0))) } ?? resolved
     }

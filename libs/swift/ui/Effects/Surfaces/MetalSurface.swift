@@ -198,14 +198,8 @@ private struct MetalSurfaceHost<State: Equatable & Sendable>: NSViewRepresentabl
     var statusHandler: (@MainActor @Sendable (MetalSurfaceStatus) -> Void)?
 
     func makeNSView(context: Context) -> MetalSurfaceView<State> {
-        let environment = context.environment
-        let effectContext = EffectContext(environment: environment, colors: colors)
+        let effectContext = EffectContext(environment: context.environment, colors: colors)
         let surface = MetalSurfaceView(content: content, configuration: configuration, context: effectContext, budget: policy.budget, renderActivity: policy.effectiveActivity, pipelines: pipelines)
-        surface.isInView = showsSurfaces
-        surface.heldTime = policy.heldTime
-        surface.follow(environment.surfaceFrame)
-        surface.onPresentation = onPresentation
-        surface.onStatusChange = statusHandler
         surface.emitCurrentStatus()
         return surface
     }

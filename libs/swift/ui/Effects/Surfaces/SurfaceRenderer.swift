@@ -154,7 +154,8 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             link.isPaused = !hasRoom || (attempt != nil && !active.isContinuous)
             return attempt.map { attempt in
                 let (clock, context) = current.clock.advancing(
-                    to: tick, context: active.context, configuration: active.configuration, budget: active.budget, nominalInterval: active.nominalInterval, held: active.heldTime)
+                    presentation: tick.presentation, deadline: tick.deadline, context: active.context, configuration: active.configuration, budget: active.budget,
+                    nominalInterval: active.nominalInterval, held: active.heldTime)
                 return Draft(tick: tick, snapshot: active, clock: clock, context: context, attempt: attempt)
             }
         }
