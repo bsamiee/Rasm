@@ -163,45 +163,11 @@
     },
     "material_fractures": { "ridged": { "network": "ridged" }, "plated": { "network": "plated" }, "corky": { "network": "corky" }, "diamond": { "network": "diamond" } },
     "material_section": {
-        "furrow_ridged": {
-            "corners": [
-                { "place": -1.0, "height": -1.0, "radius": 0.5 },
-                { "place": -0.35, "height": -0.72, "radius": 0.6 },
-                { "place": 0.0, "height": -0.28, "radius": 0.25 },
-                { "place": 1.0, "height": 0.0, "radius": 1.0 }
-            ]
-        },
-        "furrow_plated": {
-            "corners": [
-                { "place": -1.0, "height": -1.0, "radius": 0.2 },
-                { "place": -0.5, "height": -0.95, "radius": 0.2 },
-                { "place": -0.08, "height": -0.07, "radius": 0.08 },
-                { "place": 1.0, "height": 0.0, "radius": 0.5 }
-            ]
-        },
-        "furrow_corky": {
-            "corners": [
-                { "place": -1.0, "height": -1.0, "radius": 0.3 },
-                { "place": -0.55, "height": -0.8, "radius": 0.4 },
-                { "place": 0.0, "height": -0.34, "radius": 0.3 },
-                { "place": 1.0, "height": 0.0, "radius": 1.0 }
-            ]
-        },
-        "furrow_diamond": {
-            "corners": [
-                { "place": -1.0, "height": -1.0, "radius": 0.3 },
-                { "place": -0.4, "height": -0.72, "radius": 0.3 },
-                { "place": 0.0, "height": -0.1, "radius": 0.12 },
-                { "place": 1.0, "height": 0.0, "radius": 1.0 }
-            ]
-        },
-        "furrow_shallow": {
-            "corners": [
-                { "place": -1.0, "height": -1.0, "radius": 0.2 },
-                { "place": 0.0, "height": -0.08, "radius": 0.1 },
-                { "place": 1.0, "height": 0.0, "radius": 0.5 }
-            ]
-        }
+        "furrow_ridged": { "corners": [{ "place": -1.0, "height": -1.0, "radius": 0.5 }, { "place": -0.35, "height": -0.72, "radius": 0.6 }, { "place": 0.0, "height": -0.28, "radius": 0.25 }, { "place": 1.0, "height": 0.0, "radius": 1.0 }] },
+        "furrow_plated": { "corners": [{ "place": -1.0, "height": -1.0, "radius": 0.2 }, { "place": -0.5, "height": -0.95, "radius": 0.2 }, { "place": -0.08, "height": -0.07, "radius": 0.08 }, { "place": 1.0, "height": 0.0, "radius": 0.5 }] },
+        "furrow_corky": { "corners": [{ "place": -1.0, "height": -1.0, "radius": 0.3 }, { "place": -0.55, "height": -0.8, "radius": 0.4 }, { "place": 0.0, "height": -0.34, "radius": 0.3 }, { "place": 1.0, "height": 0.0, "radius": 1.0 }] },
+        "furrow_diamond": { "corners": [{ "place": -1.0, "height": -1.0, "radius": 0.3 }, { "place": -0.4, "height": -0.72, "radius": 0.3 }, { "place": 0.0, "height": -0.1, "radius": 0.12 }, { "place": 1.0, "height": 0.0, "radius": 1.0 }] },
+        "furrow_shallow": { "corners": [{ "place": -1.0, "height": -1.0, "radius": 0.2 }, { "place": 0.0, "height": -0.08, "radius": 0.1 }, { "place": 1.0, "height": 0.0, "radius": 0.5 }] }
     },
     "material_silhouette": {
         "heart": {
@@ -607,12 +573,10 @@
         "royal_palm": { "source": "Leaf scars 80 to 130 mm apart: read off Poly Haven palm_tree_bark", "rhythm": { "thickness": 0.11, "variation": 0.3, "correlation": 0.2, "extent": 10.0, "pinching": 0.3, "doublings": 1, "seed": 2 }, "width": 0.0106, "rise": 0.0016, "torn": 0.7 },
         "cherry": { "source": "Bands 70 to 520 mm apart and about 20 mm wide: read off Poly Haven sakura_bark", "rhythm": { "thickness": 0.21, "variation": 0.8, "correlation": 0.2, "extent": 12.0, "pinching": 0.1, "doublings": 2, "seed": 3 }, "width": 0.02, "rise": 0.0012, "torn": 0.35, "gathering": 0.35 }
     },
-    "material_branch_scars": {
-        "eyes": { "spacing": 0.45, "share": 0.5, "size": 0.035, "spread": 0.6, "years": 45.0, "lip": 0.24, "flow": 1.0, "brow": 3.0, "droop": 1.15 },
-        "chevrons": { "spacing": 0.3, "share": 0.6, "size": 0.022, "spread": 0.6, "years": 35.0, "lip": 0.36, "flow": 1.0, "brow": 2.6, "droop": 0.95 },
-        "knobs": { "spacing": 0.9, "share": 0.5, "size": 0.06, "spread": 0.6, "years": 50.0, "lip": 0.7, "flow": 1.0 }
-    },
     "material_bark_wound": {
+        "eyes": { "size": [0.035, 0.035], "spacing": 0.45, "share": 0.5, "spread": 0.6, "years": 45.0, "bared": 1.0, "lip": 0.24, "crust": 1.0, "flow": 1.0, "brow": 3.0, "droop": 1.15 },
+        "chevrons": { "size": [0.022, 0.022], "spacing": 0.3, "share": 0.6, "spread": 0.6, "years": 35.0, "bared": 1.0, "lip": 0.36, "crust": 1.0, "flow": 1.0, "brow": 2.6, "droop": 0.95 },
+        "knobs": { "size": [0.06, 0.06], "spacing": 0.9, "share": 0.5, "spread": 0.6, "years": 50.0, "bared": 1.0, "lip": 0.7, "crust": 1.0, "flow": 1.0 },
         "heart": { "drawing": "heart", "size": [0.12, 0.12], "years": 18.0, "depth": 0.004, "lip": 0.5, "crust": 0.9 },
         "pruning": { "size": [0.16, 0.12], "years": 14.0, "depth": 0.02, "bared": 1.0, "lip": 0.5, "crust": 0.35 },
         "blaze": { "size": [0.22, 0.09], "years": 1.0, "depth": 0.012, "bared": 1.0, "lip": 0.3, "crust": 0.2 },
@@ -648,7 +612,7 @@
             "wood": "dead_wood",
             "furrows": "ridged",
             "furrow": "furrow_ridged",
-            "scars": "eyes",
+            "wounds": ["eyes"],
             "heading": 1.5708,
             "lasting": 6.0,
             "reach": 0.009,
@@ -657,28 +621,39 @@
         },
         "ash": { "base": "oak", "girth": "ash", "rough": "ash", "cork": "cork_ash", "furrows": { "base": "ridged", "spacing": 0.035, "length": 0.13, "turn": 0.22, "seed": 60 }, "reach": 0.007, "seed": 79 },
         "pine": { "source": "Relief 19 mm: Poly Haven pine_bark", "girth": "pine", "smooth": "pine_crown", "rough": "pine", "cork": "cork_pine", "wood": "dead_wood", "furrows": "plated", "furrow": "furrow_plated", "heading": 1.5708, "lasting": 5.0, "reach": 0.03, "variety": 0.12, "seed": 72 },
-        "pine_crown": { "base": "pine", "source": "Ring: young trees, PMC4267932", "girth": { "radius": 0.06, "ring": 0.0033 }, "scars": "eyes", "seed": 80 },
-        "pine_tree": { "base": "pine", "source": "Orange paper of the crown over grey plates, one stem 18 m high", "girth": { "taper": 0.011, "foot": 18.0 }, "scars": "eyes", "seed": 88 },
+        "pine_crown": { "base": "pine", "source": "Ring: young trees, PMC4267932", "girth": { "radius": 0.06, "ring": 0.0033 }, "wounds": ["eyes"], "seed": 80 },
+        "pine_tree": { "base": "pine", "source": "Orange paper of the crown over grey plates, one stem 18 m high", "girth": { "taper": 0.011, "foot": 18.0 }, "wounds": ["eyes"], "seed": 88 },
         "spruce": { "girth": "spruce", "smooth": "grey", "rough": "spruce", "cork": "cork_spruce", "wood": "dead_wood", "furrows": "shields", "furrow": "furrow_shallow", "motion": { "rise": 0.0008, "curl": 0.0006, "curl_reach": 0.004 }, "heading": 1.5708, "lasting": 6.0, "variety": 0.15, "seed": 81 },
-        "birch": { "girth": "birch", "smooth": "birch", "rough": "birch_plates", "cork": "cork_birch", "wood": "dead_wood", "lenticels": "lenticels_birch", "furrows": "diamond", "furrow": "furrow_diamond", "scars": "chevrons", "heading": 1.5708, "lasting": 14.0, "reach": 0.008, "variety": 0.1, "seed": 73 },
+        "birch": { "girth": "birch", "smooth": "birch", "rough": "birch_plates", "cork": "cork_birch", "wood": "dead_wood", "lenticels": "lenticels_birch", "furrows": "diamond", "furrow": "furrow_diamond", "wounds": ["chevrons"], "heading": 1.5708, "lasting": 14.0, "reach": 0.008, "variety": 0.1, "seed": 73 },
         "birch_tree": {
             "base": "birch",
             "source": "One old stem 11 m high: black plates over the lowest meter, slits in white paper to about 3 m, smooth above, wet on its north side",
             "girth": { "radius": 0.17, "taper": 0.0152, "foot": 11.0 },
-            "wounds": [
-                { "base": "heart", "place": [0.3, 9.3] },
-                { "base": "pruning", "place": [0.72, 8.4] },
-                { "base": "pruning", "place": [0.55, 6.5], "size": [0.09, 0.07], "years": 26.0 }
-            ],
+            "wounds": ["chevrons", { "base": "heart", "place": [0.3, 9.3] }, { "base": "pruning", "place": [0.72, 8.4] }, { "base": "pruning", "place": [0.55, 6.5], "size": [0.09, 0.07], "years": 26.0 }],
             "damp": "north_side",
             "seed": 89
         },
         "birch_foot": { "base": "birch", "source": "The lowest meter of an old stem, its black plates giving way to paper", "girth": { "radius": 0.17, "taper": 0.0152, "foot": 1.0 }, "seed": 90 },
-        "birch_carved": { "base": "birch", "girth": { "radius": 0.115 }, "wounds": [{ "base": "heart", "place": [0.15, 0.15] }], "seed": 91 },
-        "beech": { "girth": "beech", "smooth": "beech", "cork": "cork_beech", "wood": "dead_wood", "lenticels": "lenticels_beech", "scars": "eyes", "heading": 1.5708, "seed": 74 },
-        "beech_carved": { "base": "beech", "wounds": [{ "base": "heart", "place": [0.15, 0.15], "years": 30.0, "crust": 0.5 }], "seed": 92 },
-        "cherry": { "girth": "cherry", "smooth": "cherry", "rough": "cherry_plates", "cork": "cork_cherry", "wood": "dead_wood", "lenticels": "lenticels_cherry", "furrows": "corky_splits", "furrow": "furrow_ridged", "rings": "cherry", "scars": "knobs", "heading": 1.5708, "lasting": 90.0, "reach": 0.004, "seed": 82 },
-        "plane": { "girth": "plane", "smooth": "plane", "rough": "plane_trunk", "cork": "cork_plane", "wood": "dead_wood", "furrows": "flakes", "furrow": "furrow_shallow", "scars": "eyes", "heading": 1.5708, "lasting": 3.0, "variety": 0.1, "seed": 83 },
+        "birch_carved": { "base": "birch", "girth": { "radius": 0.115 }, "wounds": ["chevrons", { "base": "heart", "place": [0.15, 0.15] }], "seed": 91 },
+        "beech": { "girth": "beech", "smooth": "beech", "cork": "cork_beech", "wood": "dead_wood", "lenticels": "lenticels_beech", "wounds": ["eyes"], "heading": 1.5708, "seed": 74 },
+        "beech_carved": { "base": "beech", "wounds": ["eyes", { "base": "heart", "place": [0.15, 0.15], "years": 30.0, "crust": 0.5 }], "seed": 92 },
+        "cherry": {
+            "girth": "cherry",
+            "smooth": "cherry",
+            "rough": "cherry_plates",
+            "cork": "cork_cherry",
+            "wood": "dead_wood",
+            "lenticels": "lenticels_cherry",
+            "furrows": "corky_splits",
+            "furrow": "furrow_ridged",
+            "rings": "cherry",
+            "wounds": ["knobs"],
+            "heading": 1.5708,
+            "lasting": 90.0,
+            "reach": 0.004,
+            "seed": 82
+        },
+        "plane": { "girth": "plane", "smooth": "plane", "rough": "plane_trunk", "cork": "cork_plane", "wood": "dead_wood", "furrows": "flakes", "furrow": "furrow_shallow", "wounds": ["eyes"], "heading": 1.5708, "lasting": 3.0, "variety": 0.1, "seed": 83 },
         "plane_shed": { "base": "plane", "source": "A month after a dry summer that left 20 to 60 % of the bark on the trunk, single trees 0 to 100 %: Mainz 2018, Arboriculture and Urban Forestry 49(6)", "smooth": { "plates": { "since": 0.083, "interval": 1.1 } }, "seed": 93 },
         "plane_trunk": { "base": "plane", "girth": { "splitting": 0.12 }, "seed": 84 },
         "oak_dead": { "base": "oak", "source": "A dead oak whose bark leaves in ledges", "fibers": "inner_bark", "peeling": "dead_trunk", "seed": 98 },
@@ -699,82 +674,21 @@
         },
         "cork_oak_stripped": { "base": "cork_oak", "source": "Stripped to 1.9 m two years ago, the old cork standing above the cut", "girth": { "foot": 2.3 }, "stripping": "two_years", "seed": 94 },
         "redwood": { "girth": "redwood", "smooth": "grey", "rough": "redwood", "cork": "cork_redwood", "wood": "dead_wood", "furrows": "stringy", "furrow": "furrow_corky", "strings": "bark_strings", "heading": 1.5708, "reach": 0.02, "seed": 85 },
-        "gum": { "girth": "gum", "smooth": "gum", "cork": "cork_plane", "wood": "dead_wood", "scars": "knobs", "heading": 1.5708, "seed": 86 },
+        "gum": { "girth": "gum", "smooth": "gum", "cork": "cork_plane", "wood": "dead_wood", "wounds": ["knobs"], "heading": 1.5708, "seed": 86 },
         "palm": { "girth": "palm", "smooth": "palm", "cork": "cork_beech", "wood": "dead_wood", "rings": "palm", "heading": 1.5708, "seed": 76 },
         "royal_palm": { "base": "palm", "smooth": "royal_palm", "rings": "royal_palm", "seed": 87 },
         "fern": { "girth": "palm", "smooth": "fern", "cork": "cork_beech", "wood": "dead_wood", "strings": "fern_roots", "heading": 1.5708, "seed": 77 },
         "tropical": { "base": "oak", "girth": "tropical", "rough": "tropical" }
     },
     "chains": {
-        "old_silver_birch": {
-            "width": 3.0,
-            "source": "One old stem 11 m high, wet and green on its north side",
-            "synonyms": ["silver birch trunk", "white birch"],
-            "stages": [
-                { "stage": "material_bark", "base": "birch_tree" },
-                { "stage": "material_growth", "base": "bark_algae" }
-            ]
-        },
-        "mossy_oak_bark": {
-            "width": 1.0,
-            "synonyms": ["furrowed bark with moss"],
-            "stages": [
-                { "stage": "material_bark", "base": "oak" },
-                { "stage": "material_growth", "base": "moss" }
-            ]
-        },
-        "ivied_oak_bark": {
-            "width": 2.0,
-            "synonyms": ["ivy on a trunk"],
-            "stages": [
-                { "stage": "material_bark", "base": "oak" },
-                { "stage": "material_growth", "base": "algae" },
-                { "stage": "material_vines", "base": "ivy" }
-            ]
-        },
-        "lichened_ash_bark": {
-            "width": 1.0,
-            "stages": [
-                { "stage": "material_bark", "base": "ash" },
-                { "stage": "material_growth", "base": "lichen" }
-            ]
-        },
-        "lichened_redwood_bark": {
-            "width": 1.0,
-            "stages": [
-                { "stage": "material_bark", "base": "redwood" },
-                { "stage": "material_growth", "base": "lichen" }
-            ]
-        },
-        "king_palm_bark": {
-            "width": 1.2,
-            "synonyms": ["ringed palm trunk"],
-            "stages": [
-                { "stage": "material_bark", "base": "palm" },
-                { "stage": "material_growth", "base": "lichen" }
-            ]
-        },
-        "royal_palm_bark": {
-            "width": 1.2,
-            "stages": [
-                { "stage": "material_bark", "base": "royal_palm" },
-                { "stage": "material_growth", "base": "lichen" }
-            ]
-        },
-        "tree_fern_bark": {
-            "width": 0.4,
-            "synonyms": ["Cyathea arborea"],
-            "stages": [
-                { "stage": "material_bark", "base": "fern" },
-                { "stage": "material_growth", "base": "lichen" }
-            ]
-        },
-        "tropical_furrowed_bark": {
-            "width": 0.9,
-            "stages": [
-                { "stage": "material_bark", "base": "tropical" },
-                { "stage": "material_growth", "base": "algae" }
-            ]
-        }
+        "old_silver_birch": { "width": 3.0, "source": "One old stem 11 m high, wet and green on its north side", "synonyms": ["silver birch trunk", "white birch"], "stages": [{ "stage": "material_bark", "base": "birch_tree" }, { "stage": "material_growth", "base": "bark_algae" }] },
+        "mossy_oak_bark": { "width": 1.0, "synonyms": ["furrowed bark with moss"], "stages": [{ "stage": "material_bark", "base": "oak" }, { "stage": "material_growth", "base": "moss" }] },
+        "ivied_oak_bark": { "width": 2.0, "synonyms": ["ivy on a trunk"], "stages": [{ "stage": "material_bark", "base": "oak" }, { "stage": "material_growth", "base": "algae" }, { "stage": "material_vines", "base": "ivy" }] },
+        "lichened_ash_bark": { "width": 1.0, "stages": [{ "stage": "material_bark", "base": "ash" }, { "stage": "material_growth", "base": "lichen" }] },
+        "lichened_redwood_bark": { "width": 1.0, "stages": [{ "stage": "material_bark", "base": "redwood" }, { "stage": "material_growth", "base": "lichen" }] },
+        "king_palm_bark": { "width": 1.2, "synonyms": ["ringed palm trunk"], "stages": [{ "stage": "material_bark", "base": "palm" }, { "stage": "material_growth", "base": "lichen" }] },
+        "royal_palm_bark": { "width": 1.2, "stages": [{ "stage": "material_bark", "base": "royal_palm" }, { "stage": "material_growth", "base": "lichen" }] },
+        "tree_fern_bark": { "width": 0.4, "synonyms": ["Cyathea arborea"], "stages": [{ "stage": "material_bark", "base": "fern" }, { "stage": "material_growth", "base": "lichen" }] },
+        "tropical_furrowed_bark": { "width": 0.9, "stages": [{ "stage": "material_bark", "base": "tropical" }, { "stage": "material_growth", "base": "algae" }] }
     }
 }

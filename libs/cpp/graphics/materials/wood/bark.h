@@ -96,33 +96,26 @@ typedef struct material_bark_rings {
 
 // --- [WOUNDS]
 
-typedef struct material_branch_scars {
-    float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between the places where branches fell, 0 for none") USUAL(0.1F, 1.0F);
-    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of those places that hold a scar");
-    float size PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Thickness of a branch where it broke, growth widening its scar around the stem") USUAL(0.01F, 0.08F);
-    float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Halvings and doublings their sizes reach either side of that") USUAL(0.0F, 1.0F);
-    float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since the first of them fell, wood showing where one has not healed over yet") USUAL(5.0F, 60.0F);
+typedef struct material_bark_wound {
+    material_silhouette drawing MEANING("What a knife drew, upright as it was cut. A wound that states none is an oval");
+    packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the wound to the right and down the stem from the origin of the material, unread where wounds are scattered");
+    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height and width it was cut to, or thickness of the branch that broke there, a drawing keeping its own width") USUAL(0.01F, 1.0F);
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Distance between wounds scattered over the stem, as where branches fell, 0 for one at its place") USUAL(0.1F, 1.0F);
+    float share PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the scattered places that hold one");
+    float spread PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Halvings and doublings the sizes of scattered ones reach either side of that") USUAL(0.0F, 1.0F);
+    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of it from upright");
+    float years PARAMETER(
+        parameter_unit_year, 0.0F, 1000.0F, "Time since the bark was opened, or since the first of scattered ones, growth widening each around the stem and healing it from its sides")
+        USUAL(0.0F, 60.0F);
+    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Depth it was cut below the face of the bark") USUAL(0.0F, 0.05F);
+    float bared PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its floor where wood lay bare, the rest being cork");
     float lip PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Height of the roll that heals over it, over the width it has grown") USUAL(0.0F, 0.6F);
+    float crust PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that roll which shows rough cork");
     float flow PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How far ridges and layers draw aside to pass it");
     float brow PARAMETER(parameter_unit_one, 0.0F, 8.0F, "Length of the two folds of bark that hang from it, over its size, 0 for none") USUAL(0.0F, 4.0F);
     float droop PARAMETER(parameter_unit_radian, 0.0F, 1.5708F, "Angle between those folds and the stem below") USUAL(0.5F, 1.3F);
 #ifdef __METAL_VERSION__
-    auto healed(const Dual_vector<3, 2>& at, const Lattice_repeat grid, const material_girth girth, const float thick, const uint field) const -> struct Healed_bark;
-#endif
-} material_branch_scars;
-
-typedef struct material_bark_wound {
-    material_silhouette drawing MEANING("What a knife drew, upright as it was cut. A wound that states none is an oval");
-    packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Middle of the wound to the right and down the stem from the origin of the material");
-    packed_float2 size PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Height and width it was cut to, a drawing keeping its own width") USUAL(0.02F, 1.0F);
-    float turn PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Turn of it from upright");
-    float years PARAMETER(parameter_unit_year, 0.0F, 1000.0F, "Time since the bark was opened, growth widening the wound around the stem and healing it from its sides") USUAL(0.0F, 60.0F);
-    float depth PARAMETER(parameter_unit_meter, 0.0F, 0.5F, "Depth it was cut below the face of the bark") USUAL(0.002F, 0.05F);
-    float bared PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its floor where wood lay bare, the rest being cork");
-    float lip PARAMETER(parameter_unit_one, -2.0F, 2.0F, "Height of the roll that heals over it, over the width it has grown") USUAL(0.0F, 0.6F);
-    float crust PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of that roll which shows rough cork");
-#ifdef __METAL_VERSION__
-    auto healed(const Dual_vector<3, 2>& at, const material_girth girth, const float thick) const -> struct Healing;
+    auto healed(const struct Healed_bark held, const Dual_vector<3, 2>& at, const Pattern_period tile, const material_girth girth, const float thick, const uint field) const -> struct Healed_bark;
 #endif
 } material_bark_wound;
 
@@ -176,8 +169,7 @@ typedef struct ROLE(substance, 1.0F) material_bark {
     material_fracture_motion motion MEANING("Movement of the plates between the furrows and lift of their lips");
     material_strands strings MEANING("Strings that part from fibrous bark along the stem, a density of 0 for none");
     material_bark_rings rings;
-    material_branch_scars scars;
-    material_bark_wound_rows wounds MEANING("Blazes, torn strips and carvings, each healing since its own year");
+    material_bark_wound_rows wounds MEANING("Places where branches fell, blazes, torn strips and carvings, each healing since its own year");
     material_bark_stripping stripping MEANING("Harvest of cork");
     material_bark_peeling peeling;
     material_bark_damp damp;
@@ -291,56 +283,45 @@ static inline auto lengthened(const material_spots shoot, const float thick) -> 
 
 // --- [HEALING]
 
-[[gnu::always_inline]] inline auto material_branch_scars::healed(const Dual_vector<3, 2>& at, const Lattice_repeat grid, const material_girth girth, const float thick, const uint field) const
-    -> Healed_bark {
-    const bool scarred = metal::min3(spacing, share, size) > 0.0F;
-    const float2 first = scarred ? metal::floor(float2(at[0].value, at[1].value) / grid.pitch) - 1.0F : float2(0.0F);
-    const float2 slant = bearing(droop);
-    const float apart = metal::min(grid.pitch.x, grid.pitch.y);
-    return fold(Steps<9U>(scarred ? 9U : 0U), Healed_bark{at, {}}, [&](const uint index, const Healed_bark held) {
-        constexpr float jitter = 0.6F;
-        constexpr float narrow = 0.35F;
+[[gnu::always_inline]] inline auto material_bark_wound::healed(
+    const Healed_bark held, const Dual_vector<3, 2>& at, const Pattern_period tile, const material_girth girth, const float thick, const uint field) const -> Healed_bark {
+    constexpr float jitter = 0.6F;
+    constexpr float narrow = 0.35F;
+    const float2 oval(size[0], size[1]);
+    const bool scattered = spacing > 0.0F;
+    const Lattice_repeat grid = Lattice_repeat::fitted(tile, float2(spacing));
+    const float2 first = scattered ? metal::floor(float2(at[0].value, at[1].value) / grid.pitch) - 1.0F : float2(0.0F);
+    const float apart = scattered ? metal::min(grid.pitch.x, grid.pitch.y) : 3.0F * metal::max(oval.x, oval.y);
+    return fold(Steps<9U>(metal::all(oval > 0.0F) ? scattered ? 9U : 1U : 0U), held, [&](const uint index, const Healed_bark before) {
         const float2 cell = first + float2(index % 3U, index / 3U);
         const uint4 words = hashed(int4(int2(grid.wrapped(cell)), 0, 0), field);
         const float4 draw = unit_draws(words);
-        const float2 center = (cell + 0.5F + jitter * (draw.xy - 0.5F)) * grid.pitch;
-        const auto drawn_aside = [&]() -> Healed_bark {
-            const float radius = 0.5F * size * metal::exp2(spread * triangular_quantile(draw.z));
-            const float since = metal::min(years * unit_draws(pcg(words)).x, safe_div(thick, girth.ring, years));
-            const Dual<2> below = at[0] - center.x;
-            const Dual<2> beside = at[1] - center.y;
-            const Dual<2> across = beside * (1.0F / girth.widened(thick, since));
-            const Dual<2> away = length(below, across);
+        const float2 middle = scattered ? (cell + 0.5F + jitter * (draw.xy - 0.5F)) * grid.pitch : float2(place[1], -place[0]);
+        const float since = metal::min(scattered ? years * unit_draws(pcg(words)).x : years, safe_div(thick, girth.ring, years));
+        const Dual<2> below = at[0] - middle.x;
+        const Dual<2> beside = at[1] - middle.y;
+        const Dual<2> across = beside * (1.0F / girth.widened(thick, since));
+        const Dual<2> away = length(below, across);
+        const auto opened = [&]() -> Healed_bark {
+            const float2 grown = oval * (scattered ? metal::exp2(spread * triangular_quantile(draw.z)) : 1.0F);
+            const float breadth = 0.5F * metal::min(grown.x, grown.y);
+            const auto local = rotation(-turn) * Dual_vector<2, 2>{{{-across, -below}}};
+            const auto carved = [&] {
+                const Outline_sample line = drawing(local, grown.x);
+                return girth.healed(-line.edge, metal::max(line.radius.value, FLT_EPSILON), since, depth, lip);
+            };
+            const auto rounded = [&] { return girth.healed((1.0F - length(local[0] * (2.0F / grown.y), local[1] * (2.0F / grown.x))) * breadth, breadth, since, depth, lip); };
+            const Healing found = drawing.stated() ? carved() : rounded();
             const Dual<2> window = smootherstep(saturate(2.0F - away * (2.0F / apart)));
-            const Dual<2> parted = window * (flow * radius * radius) / (squared(away) + radius * radius);
-            const Dual<2> crease = abs(across) * slant.x - below * slant.y;
-            const auto hanging = [&] { return outline_coverage(crease, saturate(1.0F - below * (0.5F / (brow * radius))) * (2.0F * narrow * radius)); };
+            const Dual<2> parted = window * (flow * breadth * breadth) / (squared(away) + breadth * breadth);
+            const float2 slant = bearing(droop);
+            const auto hanging = [&] { return outline_coverage(abs(across) * slant.x - below * slant.y, saturate(1.0F - below * (0.5F / (brow * breadth))) * (2.0F * narrow * breadth)) * window; };
             const Dual<2> folds = brow > 0.0F && below.value > 0.0F ? hanging() : Dual<2>();
-            const Healing scar = girth.healed(radius - away, radius, since, 0.0F, lip);
-            return {{{{held.point[0], held.point[1] - beside * parted, held.point[2]}}}, held.healing.joined({scar.cover, max(scar.cork, folds * window), scar.open, scar.rise * window})};
+            const Dual<2> cork = max(max(found.cork * crust, found.open * (1.0F - bared)), folds);
+            return {{{{before.point[0], before.point[1] - beside * parted, before.point[2]}}}, before.healing.joined({found.cover, cork, found.open * bared, found.rise * window})};
         };
-        return draw.w < share ? drawn_aside() : held;
+        return away.value < apart && (!scattered || draw.w < share) ? opened() : before;
     });
-}
-
-[[gnu::always_inline]] inline auto material_bark_wound::healed(const Dual_vector<3, 2>& at, const material_girth girth, const float thick) const -> Healing {
-    constexpr float nearby = 1.5F;
-    const float since = metal::min(years, safe_div(thick, girth.ring, years));
-    const Dual_vector<2, 2> from{{{(at[1] + place[0]) * (-1.0F / girth.widened(thick, since)), place[1] - at[0]}}};
-    const auto local = rotation(-turn) * from;
-    const auto carved = [&] {
-        const Outline_sample line = drawing(local, size[0]);
-        return girth.healed(-line.edge, metal::max(line.radius.value, FLT_EPSILON), since, depth, lip);
-    };
-    const auto oval = [&] {
-        const float breadth = 0.5F * metal::min(size[0], size[1]);
-        return girth.healed((1.0F - length(local[0] * (2.0F / size[1]), local[1] * (2.0F / size[0]))) * breadth, breadth, since, depth, lip);
-    };
-    const auto opened = [&]() -> Healing {
-        const Healing found = drawing.stated() ? carved() : oval();
-        return {found.cover, max(found.cork * crust, found.open * (1.0F - bared)), found.open * bared, found.rise};
-    };
-    return metal::min(size[0], size[1]) > 0.0F && metal::length(local.value()) < nearby * metal::max(size[0], size[1]) ? opened() : Healing{};
 }
 
 [[gnu::always_inline]] inline auto material_bark_stripping::cut(const Dual<2> above, const Surface_location stem, const Dual<2> step, const uint field) const -> Stripped_bark {
@@ -507,12 +488,11 @@ inline auto material_bark_damp::held(const Dual<2> right, const Dual<2> above, c
     const Stripped_bark harvest = stripping.cut(above, stem, max(built * girth.laid - stripping.years * stripping.laid, 0.0F), branch(seed, harvested));
     const Dual<2> since = harvest.bare ? min(built, stripping.years) : built;
     const float2 tile = metal::abs(down.y) > metal::abs(down.x) ? held.period.length.yx : held.period.length;
-    const Lattice_repeat grid = Lattice_repeat::fitted(Pattern_period(tile, held.period.stretch), float2(scars.spacing));
-    const Healed_bark scar = scars.healed(place, grid, girth, thick.value, branch(seed, scarred));
-    const Healing healing = fold(Steps<field_rows_limit>(wounds.count), scar.healing, [&](const uint index, const Healing found) {
+    const Healed_bark scar = fold(Steps<field_rows_limit>(wounds.count), Healed_bark{place, {}}, [&](const uint index, const Healed_bark found) {
         const material_bark_wound wound = wounds.first[index];
-        return found.joined(wound.healed(place, girth, thick.value));
+        return wound.healed(found, place, Pattern_period(tile, held.period.stretch), girth, thick.value, branch(branch(seed, scarred), index));
     });
+    const Healing healing = scar.healing;
 
     // --- [FURROWS]
 
