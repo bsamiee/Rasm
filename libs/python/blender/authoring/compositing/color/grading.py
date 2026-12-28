@@ -302,4 +302,4 @@ def tone_contrast_end(value: Expr, gain: Expr, limit: Expr | float) -> Expr:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Amount", "Contrast", "Gain", "LiftGammaGain", "Linear", "Log", "Shift", "Strength", "Zone", "tone"]
+__all__ = ["Contrast", "Gain", "LiftGammaGain", "Linear", "Log", "Shift", "Strength", "Zone", "tone"]
