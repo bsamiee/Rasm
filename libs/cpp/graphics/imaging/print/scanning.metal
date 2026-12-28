@@ -8,6 +8,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "paper.h"
 #include "scanning.h"
@@ -51,9 +52,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
         return scan.split > 0.0F && slips ? parted() : center;
     };
     const auto defocused = [&] {
-        const float4 sum = fold(Steps<blur_taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
-            return held + exposed(blur * metal::sqrt((float(tap) + 0.5F) / float(blur_taps)) * bearing(math_golden_angle * float(tap)));
-        });
+        const float4 sum = fold(Steps<blur_taps>(), float4(0.0F), [&](const uint tap, const float4 held) { return held + exposed(blur * fibonacci_point(tap, blur_taps).disc()); });
         return sum / float(blur_taps);
     };
     const float4 paper = blur > 0.5F * texel ? defocused() : exposed(float2(0.0F));
@@ -74,8 +73,8 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     };
     const float gain = metal::exp(scan.streaks * line(point.x, scan.streak_width, 1U) + scan.banding * line(point.y, scan.drag_length, 5U));
     const float drift = scan.debris.drift > 0.0F ? uniform_cdf(gradient_noise(point / scan.debris.drift, branch(field, 13U)) / noise_deviation, float2(1.0F, 2.0F)) : 1.0F;
-    const Strewing grains{.size = scan.debris.size, .least = 0.25F, .falloff = 2.0F, .levels = 3U, .spacing = scan.debris.spacing};
-    const Strewing threads{.size = scan.debris.hair_length, .least = 0.25F, .spacing = scan.debris.hair_spacing};
+    const Boolean_model grains{.size = scan.debris.size, .least = 0.25F, .falloff = 2.0F, .levels = 3U, .spacing = scan.debris.spacing};
+    const Boolean_model threads{.size = scan.debris.hair_length, .least = 0.25F, .spacing = scan.debris.hair_spacing};
     const float dust = scan.debris.spacing > 0.0F ? drift * specks(grains, point, texel, branch(field, 9U)) : 0.0F;
     const float fiber = scan.debris.hair_spacing > 0.0F ? drift * hairs(threads, point, texel, branch(field, 10U), scan.debris.hair_width) : 0.0F;
     const auto smeared = [&] {
@@ -105,8 +104,7 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const auto spread = [&](const float sigma, const auto taps) {
         const auto gathered = [&] {
             return fold(taps, 0.0F, [&](const uint tap, const float held) {
-                const float radius = sigma * metal::sqrt(-2.0F * metal::log(1.0F - (float(tap) + 0.5F) / float(taps.count)));
-                return held + darkness(radius * bearing(math_golden_angle * float(tap)), tap_level(M_SQRT2_F * sigma / texel, taps.count));
+                return held + darkness(sigma * fibonacci_point(tap, taps.count).gaussian(), tap_level(M_SQRT2_F * sigma / texel, taps.count));
             }) / float(taps.count);
         };
         return sigma > 0.5F * texel ? gathered() : darkness(float2(0.0F), 0.0F);
@@ -116,8 +114,8 @@ static inline auto tap_level(const float radius, const uint taps) -> float { ret
     const float clumps = gradient_noise(point / copier.grain_size, branch(field, 1U)) / noise_deviation * noise_visibility(texel / copier.grain_size);
     const float faded = copier.supply + copier.fading.amount * varied(copier.fading, point, texel, branch(field, 2U));
     const float toner = metal::saturate(0.5F + copier.contrast * (charge * faded - copier.exposure + copier.grain * clumps * metal::smoothstep(0.0F, copier.exposure, near)));
-    const Strewing spilled{.size = 2.0F * copier.grain_size, .least = 0.25F, .spacing = copier.stray_spacing};
-    const Strewing damage{.size = 2.0F * copier.scar_size, .least = 0.25F, .spacing = copier.scar_spacing};
+    const Boolean_model spilled{.size = 2.0F * copier.grain_size, .least = 0.25F, .spacing = copier.stray_spacing};
+    const Boolean_model damage{.size = 2.0F * copier.scar_size, .least = 0.25F, .spacing = copier.scar_spacing};
     const float stray = copier.stray_spacing > 0.0F ? specks(spilled, point, texel, branch(field, 3U)) : 0.0F;
     const float2 drum(point.x, point.y - copier.drum_length * metal::floor(point.y / copier.drum_length));
     const float scars = copier.scar_spacing > 0.0F ? specks(damage, drum, texel, branch(1U, 4U)) : 0.0F;

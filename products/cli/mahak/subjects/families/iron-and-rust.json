@@ -79,7 +79,7 @@
                 "paint": {
                     "color": {
                         "film": { "colorants": [{ "name": "phthalo_green", "pigment": "pigment_titanium_white", "share": 0.15 }, { "name": "iron_oxide_yellow", "pigment": "pigment_yellow_ochre", "share": 0.03 }, { "share": 0.004 }], "roughness": 0.6, "thickness": 0.0005 },
-                        "cracks": { "network": { "across": 0.12, "along": 0.16 }, "motion": { "curl": 0.005, "curl_reach": 0.02 } }
+                        "cracks": { "network": { "across": 0.12, "along": 0.16, "finest": 0.035 }, "motion": { "curl": 0.005, "curl_reach": 0.02 } }
                     }
                 },
                 "failure": { "sites": { "spacing": 0.4, "delay": 10, "speed": 0.02 }, "preference": { "clustering": 0.8 } },

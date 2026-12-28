@@ -47,7 +47,7 @@ typedef struct vector_storage {
     uint32_t row_shapes;
     uint32_t mask_depth;
     uint32_t dash_count;
-    uint32_t dash_slices MEANING("Threads one curve takes to draw its dashes");
+    uint32_t spans MEANING("Spans measured in this view for strokes whose lengths are pixels");
 } vector_storage;
 
 typedef enum vector_resolve_kind : uint32_t { vector_resolve_kind_plain, vector_resolve_kind_masked, vector_resolve_kind_nested } vector_resolve_kind;
@@ -177,12 +177,19 @@ static inline vector_tile_range vector_outline_tiles(const vector_view view, con
     return vector_tiles_between(first, seen ? last : first);
 }
 
-[[gnu::nothrow]] uint32_t vector_dash_slices(vector_view view, vector_shape shape, const vector_stroke* _Nullable strokes, const float* _Nullable dashes);
+MEANING("Scale of a matrix that only scales, turns, mirrors and moves the plane, 0 for any other") static inline float vector_plane_scale(const simd_float3x3 matrix) {
+    const simd_float2 across = simd_make_float2(matrix.columns[0]);
+    const simd_float2 down = simd_make_float2(matrix.columns[1]);
+    const float squared = simd_length_squared(across);
+    const float skewed = simd_reduce_max(simd_abs(simd_make_float2(simd_dot(across, down), squared - simd_length_squared(down))));
+    const bool even = matrix.columns[0].z == 0.0F && matrix.columns[1].z == 0.0F && matrix.columns[2].z > 0.0F && skewed <= 0x1p-20F * squared;
+    return even ? simd_length(across) / matrix.columns[2].z : 0.0F;
+}
 
 static inline bool vector_drawable(const vector_view view, const vector_storage storage) {
     return view.tile_size != 0U && view.tile_size <= UINT16_MAX && simd_reduce_max(vector_tile_grid(view)) <= vector_grid_limit && view.shape_count <= vector_shape_limit
            && storage.curves <= vector_curve_limit && storage.mask_depth <= view.shape_count && storage.dash_count <= vector_dash_limit && storage.tiles < vector_none
-           && storage.references < vector_none && storage.dash_slices != vector_none;
+           && storage.references < vector_none;
 }
 
 static inline uint32_t vector_accumulated(const uint32_t before, const uint32_t count) { return count > vector_none - before ? vector_none : before + count; }
@@ -194,7 +201,6 @@ MEANING("Places the shape after the ones before it, whose storage is given, and 
 static inline vector_storage vector_arranged(const vector_view view,
     const vector_shape* _Nullable const shapes,
     const vector_stroke* _Nullable const strokes,
-    const float* _Nullable const dashes,
     vector_placement* _Nullable const placements,
     const vector_storage before,
     const uint32_t index) {
@@ -206,21 +212,47 @@ static inline vector_storage vector_arranged(const vector_view view,
     const vector_tile_range shown = shape.mask < index ? vector_tiles_shared(topped, placements[shape.mask].shown) : topped;
     const uint32_t nested = shape.mask < index ? placements[shape.mask].mask_depth : vector_none;
     const uint32_t mask_depth = shape.mask == vector_none ? 0U : nested == vector_none ? vector_none : nested + 1U;
-    const uint32_t dash_count = vector_stroke_of(shape, strokes).dash_count;
-    const uint32_t dash_slices = vector_dash_slices(view, shape, strokes, dashes);
-    const vector_placement placement = {outline, shown, vector_accumulated(before.tiles, 1U), before.curves, mask_depth, vector_shared_mask(shapes, shape, view.shape_count), {}, {}};
+    const vector_stroke stroke = vector_stroke_of(shape, strokes);
+    const bool scaled = outline.extent.x != 0U && stroke.space == vector_width_space_pixels && vector_stroke_measured(stroke);
+    const float scale = scaled ? vector_plane_scale(vector_shape_matrix(view, shape)) : 1.0F;
+    const bool measured = scale == 0.0F;
+    const vector_placement placement = {
+        outline,
+        shown,
+        vector_accumulated(before.tiles, 1U),
+        before.curves,
+        mask_depth,
+        vector_shared_mask(shapes, shape, view.shape_count),
+        {},
+        {},
+        measured ? 1.0F : scale,
+        measured ? before.spans : vector_none
+    };
     const vector_storage after = {
         vector_accumulated(before.curves, shape.curve_count),
         vector_accumulated(before.tiles, outline.extent.x * outline.extent.y),
         vector_accumulated(before.references, shape.drawn != 0U ? shown.extent.x * shown.extent.y : 0U),
         before.row_shapes + (shape.drawn != 0U ? shown.extent.y : 0U),
         before.mask_depth > mask_depth ? before.mask_depth : mask_depth,
-        before.dash_count > dash_count ? before.dash_count : dash_count,
-        before.dash_slices > dash_slices ? before.dash_slices : dash_slices
+        before.dash_count > stroke.dash_count ? before.dash_count : stroke.dash_count,
+        before.spans + (measured ? shape.curve_count : 0U)
     };
     placements[index] = placement;
     return after;
 }
+
+[[gnu::nothrow]] MEANING("Fills the spans measured in this view, as many as the storage counts, and returns the most pieces its outlines can hold, vector_none beyond the addressable range") uint32_t
+    vector_placed_measure(vector_view view,
+        const vector_shape* _Nullable shapes,
+        const vector_stroke* _Nullable strokes,
+        const float* _Nullable dashes,
+        const vector_placement* _Nullable placements,
+        const vector_curve* _Nullable curves,
+        uint32_t curve_count,
+        const vector_contour* _Nullable contours,
+        uint32_t contour_count,
+        const vector_span* _Nullable spans,
+        vector_span* _Nullable placed);
 
 [[gnu::nothrow]] MEANING("Most drawn shapes one tile can hold. changes has a place for each corner of the tile grid, one more a side than there are tiles, and starts at 0") uint32_t
     vector_deepest_tile(vector_view view, const vector_shape* _Nullable shapes, const vector_placement* _Nullable placements, uint32_t* _Nullable changes);

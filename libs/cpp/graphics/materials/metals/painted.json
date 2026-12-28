@@ -8,7 +8,7 @@
                     "base": "chipped_red",
                     "film": { "leveling": 0.0011, "unevenness": 0.14, "reach": 0.085, "roughness_spread": 0.27, "mottle_size": 0.028, "hunger": 0.08 },
                     "strokes": { "stipple": [0.0032, 0.0026], "relief": 5e-6, "persistence": 0.48 },
-                    "cracks": { "network": { "share": 0.55, "aperture": 9e-5, "aperture_spread": 0.6, "divisions": 4 }, "motion": { "curl": 0.00014, "curl_reach": 0.0008 } },
+                    "cracks": { "network": { "share": 0.55, "aperture": 9e-5, "aperture_spread": 0.6, "finest": 0.0021 }, "motion": { "curl": 0.00014, "curl_reach": 0.0008 } },
                     "loss": { "dose": 0.0, "breakage": 0.18, "scatter": 0.0012, "crazing": 0.002 }
                 }
             },
@@ -68,7 +68,7 @@
                 "primer": {
                     "film": {
                         "colorants": [
-                            { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.25 },
+                            { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.193 },
                             { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.03 }
                         ],
                         "thickness": 4e-5,

@@ -401,13 +401,13 @@ static inline auto corner_holes(const Surface_location at, const Lattice_repeat 
         const auto bubbled = [&] {
             const float critical = 1.0F / metal::max(resin.ior, 1.0F);
             const float ring = 1.0F - critical * critical;
-            const auto caught = [&](const Dual<2> over, const Strewn<2> pocket) {
+            const auto caught = [&](const Dual<2> over, const Boolean_element<2> pocket) {
                 const Dual<2> rim = length(pocket.local);
                 return over + (1.0F - over) * (coverage(rim - 1.0F) - coverage(rim - critical));
             };
-            const auto merged = [&](const Dual<2> over, const Dual<2> found, const Strewn_level sieve) { return over + (1.0F - over) * (found * sieve.seen + sieve.covered() * ring); };
-            const Strewing law{.share = 1.5F * voids * (cover + crown) / void_size, .size = void_size, .least = 0.3F, .levels = 2U};
-            return strewn<2>(law, site, branch(seed, 2U), Dual<2>(), caught, merged);
+            const auto merged = [&](const Dual<2> over, const Dual<2> found, const Boolean_level sieve) { return over + (1.0F - over) * (found * sieve.seen + sieve.covered() * ring); };
+            const Boolean_model law{.share = 1.5F * voids * (cover + crown) / void_size, .size = void_size, .least = 0.3F, .levels = 2U};
+            return boolean_fold<2>(law, site, branch(seed, 2U), Dual<2>(), caught, merged);
         };
         const float trapped = voids * void_size > 0.0F ? bubbled().value : 0.0F;
 
@@ -487,17 +487,17 @@ static inline auto corner_holes(const Surface_location at, const Lattice_repeat 
                 Dual<2> depth;
             };
 
-            const auto open = [](const Pores before, const Strewn<3> pocket) {
+            const auto open = [](const Pores before, const Boolean_element<3> pocket) {
                 const Dual<2> bowl = (1.0F - length_squared(pocket.local)) * pocket.radius;
                 return Pores{max(before.share, coverage(-bowl)), max(before.depth, bowl)};
             };
-            const auto merged = [&](const Pores before, const Pores found, const Strewn_level level) {
+            const auto merged = [&](const Pores before, const Pores found, const Boolean_level level) {
                 const Dual<2> opening = found.share * level.seen + level.covered();
                 const Dual<2> cavity = found.depth * level.seen + level.covered() * (0.4F * level.radius) + at.hidden(1.6F * level.share, level.seen);
                 return Pores{before.share + (1.0F - before.share) * opening, before.depth + (1.0F - before.share) * cavity};
             };
-            const Strewing law{.share = -metal::log(1.0F - voids), .size = void_size, .least = 0.3F, .levels = 2U};
-            const Pores pores = strewn<3>(law, at, branch(seed, 1U), Pores{}, open, merged);
+            const Boolean_model law{.share = -metal::log(1.0F - voids), .size = void_size, .least = 0.3F, .levels = 2U};
+            const Pores pores = boolean_fold<3>(law, at, branch(seed, 1U), Pores{}, open, merged);
             return bonded.replaced(matrix, pores.share, 2U)
                 .with<&Surface_state::pores, &Surface_state::local_visibility>(max(bonded.pores, pores.share), bonded.local_visibility * (1.0F - 0.5F * pores.share.value))
                 .raised(-pores.depth);

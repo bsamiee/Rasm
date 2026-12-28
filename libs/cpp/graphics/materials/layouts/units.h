@@ -340,17 +340,17 @@ inline auto material_breaks::lost(const Dual<2> outline, const Dual<2> face, con
     const auto chipped = [&] {
         const Dual_vector<2, 2> normal = unit_normal(stock, outline);
         const Dual<2> jagged = min(ruggedness(stock, size, raggedness, branch(key, 1U)) * jag, farthest_deviation * jag);
-        const auto bitten = [&](const Unit_damage held, const Strewn<2> bite) {
+        const auto bitten = [&](const Unit_damage held, const Boolean_element<2> bite) {
             const Dual<2> middle = outline + (least - dot(normal, bite.local)) * bite.radius;
             const Dual<2> attached = unit_coverage(-middle);
             const Dual<2> cut = (1.0F - length_squared(bite.local) + jagged) * (slope * bite.radius);
             return Unit_damage{max(held.loss, cut * attached), max(held.wear, coverage(-cut) * attached)};
         };
-        const auto deeper = [](const Unit_damage held, const Unit_damage drawn, const Strewn_level level) {
+        const auto deeper = [](const Unit_damage held, const Unit_damage drawn, const Boolean_level level) {
             return Unit_damage{max(held.loss, drawn.loss * level.seen), max(held.wear, drawn.wear * level.seen)};
         };
-        const Strewing law{.share = share, .size = size, .least = least, .levels = halvings + 1U, .stray = reach - 1.0F};
-        const Unit_damage damage = strewn<2>(law, stock, branch(key, 2U), Unit_damage{}, bitten, deeper);
+        const Boolean_model law{.share = share, .size = size, .least = least, .levels = halvings + 1U, .stray = reach - 1.0F};
+        const Unit_damage damage = boolean_fold<2>(law, stock, branch(key, 2U), Unit_damage{}, bitten, deeper);
         return Unit_damage{damage.loss * face, damage.wear * face};
     };
     return share * size * slope * face.value > 0.0F && outline.value > -0.5F * size * (least + reach) - metal::length(outline.slope) ? chipped() : Unit_damage{};

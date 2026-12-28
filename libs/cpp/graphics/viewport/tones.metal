@@ -48,11 +48,13 @@ template <typename Place, typename Bent>
     const metal::texture2d<float, metal::access::sample> table [[texture(3)]],
     const metal::texture2d<float, metal::access::read> object [[texture(4)]],
     const metal::texture2d<float, metal::access::read> measure [[texture(5)]],
-    const constant viewport_tone_table& settings [[buffer(0)]]) {
+    const metal::texture2d<uint, metal::access::read> identities [[texture(6)]],
+    const constant viewport_tone_table& settings [[buffer(0)]],
+    constant packed_float4* const colors [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const viewport_tone_table tones = settings;
     const viewport::View view = viewport::View::from(tones.camera);
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, {}}.at(pixel, view);
+    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities}.at(pixel, view);
     const float3 light(tones.light);
     const auto leaning = [&] {
         const float3 right = safe_normalize(view.right - surface.eye * metal::dot(view.right, surface.eye));
@@ -66,6 +68,8 @@ template <typename Place, typename Bent>
             return leaning().y;
         case viewport_tone_light:
             return metal::dot(surface.normal, light);
+        case viewport_tone_facing:
+            return metal::dot(surface.normal, surface.eye);
         case viewport_tone_depth:
             return view.distance(surface.position);
         case viewport_tone_measure:
@@ -78,9 +82,13 @@ template <typename Place, typename Bent>
     };
     const auto colored = [&](const float2 place) {
         constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-        const float2 texels = float2(texture_extent(table));
-        const float4 tone = unpremultiply(table.sample(smooth, (place * (texels - 1.0F) + 0.5F) / texels, metal::level(0.0F)));
-        const float4 material = unpremultiply(read_or(object, pixel, float4(1.0F)));
+        const auto looked = [&] {
+            const float2 texels = float2(texture_extent(table));
+            return unpremultiply(table.sample(smooth, (place * (texels - 1.0F) + 0.5F) / texels, metal::level(0.0F)));
+        };
+        const uint row = surface.identity.material;
+        const float4 tone = metal::is_null_texture(table) ? float4(float3(place.x), 1.0F) : looked();
+        const float4 material = !metal::is_null_texture(object) ? unpremultiply(object.read(pixel)) : row < tones.colors ? float4(colors[row]) : float4(1.0F);
         const float flare =
             tones.highlight > 0.0F ? tones.highlight * metal::powr(metal::saturate(metal::dot(surface.normal, safe_normalize(light + surface.eye))), metal::max(tones.shininess, 1.0F)) : 0.0F;
         return shading::with_coverage(float4(metal::mix(tone.rgb, tone.rgb * material.rgb, tones.material) + flare, tone.a * material.a), surface.coverage);

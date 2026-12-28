@@ -1,5 +1,6 @@
 internal import Effects
 internal import Foundation
+internal import ImagingLayout
 @unsafe @preconcurrency internal import Metal
 internal import Rendering
 internal import ShadingLayout
@@ -36,11 +37,15 @@ private func depth(_ surfaces: SharedSurfaces) throws(RenderingError) -> Finishi
     try FinishingEffect.Depth(texture: depthFloatTexture(device: surfaces.device, width: surfaces.width, height: surfaces.height, frame: 0), discontinuity: 0.02)
 }
 
-private func hatchLayers(_ count: Int) -> [FinishingEffect.HatchLayer] {
+private func hatchLayers(_ count: Int) -> [Hatch_layer] {
     (0..<count).map { index in
         let order = Float(index)
-        return FinishingEffect.HatchLayer(
-            angle: .degrees(30 * Double(index)), spacing: 6 - 0.5 * order, length: 24 - 2 * order, pressure: 0.85, onset: 0.75 - 0.12 * order, softness: 0.12, jitter: 0.15)
+        var layer = Hatch_layer.pen
+        layer.angle = .pi / 6 * order
+        layer.spacing = 6 - 0.5 * order
+        layer.marks.onset = 0.75 - 0.12 * order
+        layer.marks.full = layer.marks.onset + 0.12
+        return layer
     }
 }
 

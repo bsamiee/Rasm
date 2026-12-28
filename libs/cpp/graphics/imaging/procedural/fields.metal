@@ -1,4 +1,5 @@
 #include "graphics/imaging/camera/aperture.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/scatter.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/kernel.h"
@@ -9,14 +10,15 @@
 
 [[kernel]] void distance(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_field_program_parameters& program [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const auto field = shape_sample(step_after(program), program, shading::sample_position(position));
+    const auto field = shape_sample(Shape_program{step_after(program), program}, shading::sample_position(position));
     output.write(float4(field.distance, field.width, 0.0F, 1.0F), position);
 }
 
 [[kernel]] void focus(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device metal_focus_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const auto defocus = [&] {
-        return parameters.cap * defocus_fraction(shape_sample(step_after(parameters), parameters.program, shading::sample_position(position)).distance, parameters.feather, float(parameters.power));
+        return parameters.cap
+               * defocus_fraction(shape_sample(Shape_program{step_after(parameters), parameters.program}, shading::sample_position(position)).distance, parameters.feather, float(parameters.power));
     };
     output.write(float4(float3(parameters.cap > 0.0F ? defocus() : 0.0F), 1.0F), position);
 }

@@ -356,7 +356,6 @@ private struct BackdropSurface<Backdrop: BackgroundEffect>: FiniteSurfaceEffect 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension Float {
-    fileprivate var unit: Self { Swift.min(Swift.max(self, 0), 1) }
     fileprivate var positive: Self { Swift.max(self, 0.0001) }
     fileprivate var nonnegative: Self { Swift.max(self, 0) }
 }

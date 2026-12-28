@@ -15,6 +15,8 @@
 #include <numbers>
 #include <string_view>
 
+#include "data/outcomes/borrowed.hpp"
+#include "data/outcomes/traversal.hpp"
 #include "graphics/imaging/relief/conversion.h"
 #include "graphics/imaging/relief/erosion.h"
 #include "graphics/imaging/relief/heights.h"
@@ -26,6 +28,7 @@
 #include "library.hpp"
 #include "weathering/exposure.h"
 
+using data::outcomes::each;
 using graphics::materials::answered;
 using graphics::materials::Baked_maps;
 using graphics::materials::borrowed;
@@ -42,7 +45,6 @@ using graphics::scheduling::bytes;
 using graphics::scheduling::Cause;
 using graphics::scheduling::Command;
 using graphics::scheduling::contain;
-using graphics::scheduling::each;
 using graphics::scheduling::failure;
 using graphics::scheduling::Failure;
 using graphics::scheduling::filled;
@@ -52,7 +54,6 @@ using graphics::scheduling::Range;
 using graphics::scheduling::required;
 using graphics::scheduling::Schedule;
 using graphics::scheduling::Storing;
-using graphics::scheduling::target_of;
 using graphics::scheduling::Timing;
 using graphics::scheduling::viewed;
 
@@ -60,7 +61,7 @@ struct material_window {
     const material_plane* _Nullable planes;
     std::size_t plane_count;
     void* _Nullable rows;
-    std::uint32_t row_mask;
+    std::uint64_t row_mask;
     metal_grid_origin first;
     std::uint32_t reduction;
 };
@@ -88,15 +89,6 @@ constexpr auto exposure_radius_fraction = 1.0F / 16.0F;
 constexpr auto texels_per_region = 16UZ;
 constexpr auto level_precision = 1.0 / 256.0;
 constexpr Relief_relaxation usual_relaxation{.relaxation = 0.8F, .passes = 8U};
-
-constexpr std::array derived_rows{
-    std::pair{material_property_color, material_stored_rows(material_property_base, material_property_conductor, material_property_conductor_weight, material_property_opacity)},
-    std::pair{material_property_normal, material_stored_rows(material_property_slope)},
-    std::pair{material_property_coat_normal, material_stored_rows(material_property_coat_slope)},
-    std::pair{material_property_resolved_roughness, material_stored_rows(material_property_roughness, material_property_slope_variance)},
-    std::pair{material_property_coat_resolved_roughness, material_stored_rows(material_property_coat_roughness, material_property_coat_slope_variance)},
-    std::pair{material_property_direction, material_stored_rows(material_property_anisotropy)}
-};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -230,12 +222,12 @@ struct Stage_buffers {
 struct Environment {
     explicit Environment(const material_environment& stated)
         : given{stated.given},
-          relaxation{target_of(stated.passes.relaxation)},
-          exposure{target_of(stated.passes.exposure)},
-          weathering{target_of(stated.passes.weathering)},
-          wash{target_of(stated.passes.wash)},
-          grouping{target_of(stated.passes.grouping)},
-          outline{target_of(stated.passes.outline)},
+          relaxation{data::outcomes::borrowed(stated.passes.relaxation)},
+          exposure{data::outcomes::borrowed(stated.passes.exposure)},
+          weathering{data::outcomes::borrowed(stated.passes.weathering)},
+          wash{data::outcomes::borrowed(stated.passes.wash)},
+          grouping{data::outcomes::borrowed(stated.passes.grouping)},
+          outline{data::outcomes::borrowed(stated.passes.outline)},
           finest{stated.passes.finest} {}
 
     material_given given;
@@ -267,7 +259,7 @@ struct Output {
     std::vector<material_plane> planes{};
     std::vector<id<MTLTexture>> held{};
     id<MTLTexture> _Nullable rows{};
-    std::uint32_t row_mask{};
+    std::uint64_t row_mask{};
     metal_grid_origin first{};
     std::uint32_t reduction{1U};
 
@@ -335,11 +327,6 @@ struct Memory_plan {
 auto plane_kernel(std::string name, MTLPixelFormat format) -> std::string {
     const auto type = pixel_type(format);
     return type == MTLDataTypeUInt ? name + "_counts" : type == MTLDataTypeInt ? name + "_integer" : name;
-}
-
-constexpr auto property_rows(material_property property) -> std::uint32_t {
-    const auto* const found = std::ranges::find(derived_rows, property, &std::pair<material_property, std::uint32_t>::first);
-    return found != derived_rows.end() ? found->second : material_stored_rows(property);
 }
 
 // --- [STEPPING]
@@ -470,7 +457,7 @@ struct material_raster {
     std::map<std::size_t, Relief_forming> forming{};
     std::vector<std::byte> request{};
     std::deque<Step> steps{};
-    std::map<std::pair<std::uint32_t, std::uint32_t>, id<MTLTexture>> row_scratch{};
+    std::map<std::pair<std::uint64_t, std::uint32_t>, id<MTLTexture>> row_scratch{};
     std::array<long, 5U> kept_place{};
     Memory_plan plan{};
     double parts_done{};
@@ -660,7 +647,7 @@ struct material_raster {
                                        : scratch_buffer("state " + std::to_string(continued.x + 2U * continued.y) + ' ' + std::to_string(program->slots[surface]), state_size * tile_texels);
         };
         const auto surround = [&](const Relief_survey& survey, id<MTLBuffer> _Nullable before, id<MTLBuffer> after) {
-            std::ranges::for_each(target_of(survey.around ? &*survey.around : nullptr), [&](const Exposure_maps& held) {
+            std::ranges::for_each(data::outcomes::borrowed(survey.around ? &*survey.around : nullptr), [&](const Exposure_maps& held) {
                 auto settings = region_within(tile, survey);
                 settings.finest = held.finest;
                 settings.lane = held.lane;
@@ -1135,8 +1122,7 @@ struct material_raster {
             const std::array grounds{sized(MTLPixelFormatRGBA32Float, level), sized(MTLPixelFormatRGBA32Float, level)};
             const id<MTLTexture> shares = sized(MTLPixelFormatRGBA16Float, level);
             const auto over = spread(level);
-            const id<MTLTexture> winds =
-                windy ? dispatch_relief("erosion_wind", {sized(MTLPixelFormatR16Float, level), levels_of(relief, level, relief.mipmapLevelCount - level)}, stated, over) : nil;
+            const id<MTLTexture> winds = windy ? dispatch_relief("erosion_wind", {sized(MTLPixelFormatR16Float, level), levels_of(relief, level, relief.mipmapLevelCount - level)}, stated, over) : nil;
             const auto stepped = [&](id<MTLTexture> held, std::size_t step) {
                 const id<MTLTexture> taken = dispatch_relief("erosion_shares", {shares, held, winds}, stated, over);
                 return dispatch_relief("erosion_step", {grounds[(step + 1U) % 2U], held, taken, hardness, supply, exposure, level == smoothed ? runoff : nil, winds}, stated, over);
@@ -1216,7 +1202,7 @@ struct material_raster {
 
     // --- [OUTPUT]
 
-    auto write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> rows, std::uint32_t mask, bool whole, metal_grid_origin source, std::uint32_t reduction) -> void {
+    auto write_rows(const Tile& tile, id<MTLBuffer> state, id<MTLTexture> rows, std::uint64_t mask, bool whole, metal_grid_origin source, std::uint32_t reduction) -> void {
         auto settings = region(tile, source);
         settings.rows = mask;
         settings.whole = whole ? 1U : 0U;
@@ -1233,7 +1219,7 @@ struct material_raster {
         });
     }
 
-    auto export_plane(const Tile& tile, const material_plane& plane, id<MTLTexture> rows, std::uint32_t mask) -> void {
+    auto export_plane(const Tile& tile, const material_plane& plane, id<MTLTexture> rows, std::uint64_t mask) -> void {
         const id<MTLTexture> output = borrowed(plane.texture);
         const float span = std::is_neq(plane.least <=> plane.most) ? plane.most - plane.least : 1.0F;
         auto settings = region(tile);
@@ -1266,7 +1252,7 @@ struct material_raster {
             });
     }
 
-    auto row_tiles(std::uint32_t mask, std::uint32_t step) -> id<MTLTexture> {
+    auto row_tiles(std::uint64_t mask, std::uint32_t step) -> id<MTLTexture> {
         const std::pair key{mask, step};
         const auto found = row_scratch.find(key);
         const auto made = [&] { return storing.image({.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(step, step, 1U), .slices = static_cast<std::size_t>(std::popcount(mask))}); };
@@ -1274,7 +1260,7 @@ struct material_raster {
     }
 
     auto form(const Output& output, simd_long2 base, const Window& part, std::size_t count) -> void {
-        const auto mask = std::ranges::fold_left(output.planes, 0U, [](std::uint32_t held, const material_plane& plane) static { return held | property_rows(plane.property); });
+        const auto mask = std::ranges::fold_left(output.planes, std::uint64_t{0}, [](std::uint64_t held, const material_plane& plane) static { return held | material_property_rows(plane.property); });
         const auto reduction = output.reduction;
         const auto step = side / reduction;
         const id<MTLTexture> rows = mask != 0U ? row_tiles(mask, step) : nil;
@@ -1296,7 +1282,8 @@ struct material_raster {
         return parts_of(window, plan.part) | std::views::transform([&](const Window& part) {
             return Step{.kind = Step_kind::expansion, .run = [=, this] {
                             auto made = measuring_steps(part, count);
-                            made.append_range(parts_of(part, {largest_part, largest_part}) | std::views::transform([&](const Window& piece) { return Step{.run = std::bind_front(work, piece)}; }));
+                            made.append_range(
+                                parts_of(part, simd_make_long2(largest_part, largest_part)) | std::views::transform([&](const Window& piece) { return Step{.run = std::bind_front(work, piece)}; }));
                             prepend(std::move(made));
                         }};
         }) | std::ranges::to<std::vector>();
@@ -1464,8 +1451,8 @@ struct material_raster {
 
     static auto request_of(const material_window& window) -> std::vector<std::byte> {
         auto stated = std::as_bytes(viewed(window.planes, window.plane_count)) | std::ranges::to<std::vector>();
-        stated.append_range(bytes(
-            std::array{std::bit_cast<std::uint64_t>(window.rows), std::uint64_t{window.row_mask}, std::uint64_t{window.first.x}, std::uint64_t{window.first.y}, std::uint64_t{window.reduction}}));
+        stated.append_range(
+            bytes(std::array{std::bit_cast<std::uint64_t>(window.rows), window.row_mask, std::uint64_t{window.first.x}, std::uint64_t{window.first.y}, std::uint64_t{window.reduction}}));
         return stated;
     }
 
@@ -1748,9 +1735,9 @@ auto graphics::materials::encoded(const material_program& program, const materia
                                                               : validate_domain(program, bake.domain, bake.environment, 0.0F).and_then(gathered).and_then(sent);
 }
 
-auto graphics::materials::rasterized(const material_program& program, const material_domain& domain, scheduling_pace pace, std::uint32_t wanted) -> std::expected<Baked_maps, Failure> {
+auto graphics::materials::rasterized(const material_program& program, const material_domain& domain, scheduling_pace pace, std::uint64_t wanted) -> std::expected<Baked_maps, Failure> {
     const auto device = program.state->library->device();
-    const auto array = [&](std::uint32_t mask) {
+    const auto array = [&](std::uint64_t mask) {
         return graphics::scheduling::Shape{.format = MTLPixelFormatRGBA32Float, .extent = MTLSizeMake(domain.width, domain.height, 1U), .slices = static_cast<std::size_t>(std::popcount(mask))};
     };
     const auto surveyed = [&](id<MTLBuffer> found) -> std::expected<Baked_maps, Failure> {
@@ -1760,7 +1747,7 @@ auto graphics::materials::rasterized(const material_program& program, const mate
         const auto every = static_cast<double>(std::popcount(wanted)) * sizeof(simd_float4) * all.texels();
         const bool once = 2.0 * every + raster.plan.peak <= static_cast<double>(graphics::materials::available(device));
         const id<MTLTexture> formed = once && wanted != 0U ? raster.storing.image(array(wanted)) : nil;
-        const auto written = [&](const Tile& tile, id<MTLBuffer> state, id<MTLTexture> into, std::uint32_t mask) { raster.write_rows(tile, state, into, mask, true, tile.first, 1U); };
+        const auto written = [&](const Tile& tile, id<MTLBuffer> state, id<MTLTexture> into, std::uint64_t mask) { raster.write_rows(tile, state, into, mask, true, tile.first, 1U); };
         const auto compared = [&](const Window& part) {
             std::ranges::for_each(tiles_in(part, raster.extent, raster.side), [&](const Tile& tile) {
                 auto settings = raster.region(tile);
@@ -1772,7 +1759,7 @@ auto graphics::materials::rasterized(const material_program& program, const mate
         };
         const auto kept = [&] -> std::expected<Baked_maps, Failure> {
             const auto& survey = *static_cast<const material_survey*>(found.contents);
-            const auto rows = survey.varying;
+            const auto rows = std::uint64_t{survey.varying[1]} << 32U | survey.varying[0];
             const auto texel = domain.placement.texel;
             const packed_float2 extent{texel * static_cast<float>(domain.width), texel * static_cast<float>(domain.height)};
             const auto described = [&](id<MTLTexture> _Nullable image) {

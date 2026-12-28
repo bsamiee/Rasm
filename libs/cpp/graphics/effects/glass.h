@@ -241,7 +241,7 @@ static inline auto domed(const float2 local, const float2 half_size, const float
     return {safe_normalize(float3(2.0F * height * at / reach, 1.0F)), height * metal::saturate(1.0F - metal::length_squared(at))};
 }
 
-static inline auto beveled(const Field_contour contour, const float bezel, const float thickness, const float pixel, const float feather = 0.0F) -> Glass_form {
+static inline auto beveled(const Shape_contour contour, const float bezel, const float thickness, const float pixel, const float feather = 0.0F) -> Glass_form {
     const auto across = [&](const float step) {
         return convex_lens_surface({float2(0.0F), bezel, thickness, true}, {metal::min(contour.distance + step * pixel, -FLT_EPSILON), contour.slope}, pixel);
     };

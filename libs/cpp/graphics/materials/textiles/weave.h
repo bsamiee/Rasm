@@ -1,8 +1,11 @@
 #pragma once
 
+#include "cloth.h"
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "hairs.h"
 #include "motif.h"
+#include "sett.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

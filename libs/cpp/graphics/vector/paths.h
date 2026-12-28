@@ -6,13 +6,14 @@
 #ifndef __METAL_VERSION__
 #include <simd/common.h>
 #include <simd/conversion.h>
+#include <simd/matrix_types.h>
 #include <simd/types.h>
 #include <stdint.h>
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum : uint32_t { vector_none = ~0U, vector_pixel_steps = 1U << 11U, vector_curve_limit = 1U << 24U, vector_contour_limit = 1U << 19U, vector_dash_limit = 1U << 6U, vector_slice_dashes = 1U << 2U };
+enum : uint32_t { vector_none = ~0U, vector_pixel_steps = 1U << 11U, vector_curve_limit = 1U << 24U, vector_dash_limit = 1U << 16U };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -29,15 +30,15 @@ typedef struct vector_contour {
     uint32_t first_curve;
     uint32_t curve_count;
     uint32_t closed;
-    float length;
 } vector_contour;
 
-typedef struct vector_station {
-    float distance;
+typedef struct vector_span {
+    float distance MEANING("Length of the contour before this curve");
+    float whole MEANING("Length of the contour");
     uint32_t contour;
     uint32_t previous MEANING("Curve of some length before this one along the contour, vector_none where there is none");
     uint32_t next MEANING("Curve of some length after this one along the contour, vector_none where there is none");
-} vector_station;
+} vector_span;
 
 typedef struct vector_arc {
     packed_float2 start;
@@ -45,6 +46,14 @@ typedef struct vector_arc {
     packed_float2 end;
     uint32_t shape;
 } vector_arc;
+
+typedef struct vector_piece {
+    uint32_t shape;
+    uint32_t curve;
+    uint32_t dash MEANING("Number of the dash along its contour, 0 for a fill or a solid stroke");
+    float start MEANING("Distance along the contour, minus infinity where the line runs on over the seam of a closed path");
+    float end MEANING("Distance along the contour, infinity where the line runs on over the seam");
+} vector_piece;
 
 // --- [STROKES]
 
@@ -80,8 +89,9 @@ typedef struct vector_stroke {
 } vector_stroke;
 
 static_assert(sizeof(vector_curve) == 32U && alignof(vector_curve) == 4U);
-static_assert(sizeof(vector_contour) == 16U && alignof(vector_contour) == 4U);
-static_assert(sizeof(vector_station) == 16U && alignof(vector_station) == 4U);
+static_assert(sizeof(vector_contour) == 12U && alignof(vector_contour) == 4U);
+static_assert(sizeof(vector_span) == 20U && alignof(vector_span) == 4U);
+static_assert(sizeof(vector_piece) == 20U && alignof(vector_piece) == 4U);
 static_assert(sizeof(vector_arc) == 28U && alignof(vector_arc) == 4U);
 static_assert(sizeof(vector_width) == 12U && alignof(vector_width) == 4U);
 static_assert(sizeof(vector_stroke) == 56U && alignof(vector_stroke) == 4U);
@@ -94,6 +104,8 @@ static inline float vector_stroke_reach(const vector_stroke stroke) {
     const float corner = stroke.join == vector_join_miter && stroke.miter_limit > square ? stroke.miter_limit : square;
     return ((stroke.offset < 0.0F ? -stroke.offset : stroke.offset) + 0.5F * stroke.width) * corner + stroke.bristle_length;
 }
+
+static inline bool vector_stroke_measured(const vector_stroke stroke) { return stroke.dash_count != 0U || stroke.width_count != 0U || stroke.start_taper > 0.0F || stroke.end_taper > 0.0F; }
 
 #ifndef __METAL_VERSION__
 
@@ -111,6 +123,23 @@ static inline vector_curve vector_quadratic(const simd_float2 start, const simd_
 static inline vector_curve vector_line(const simd_float2 start, const simd_float2 end) { return vector_cubic(start, start + (end - start) / 3.0F, end + (start - end) / 3.0F, end); }
 
 // --- [LENGTHS]
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Fills a span for each curve of the contours from the first one named, lengths in the units the transform leads to. Spans start at the first curve of that "
+                         "contour") void vector_paths_measure(const vector_curve* _Nullable curves,
+    uint32_t curve_count,
+    const vector_contour* _Nullable contours,
+    uint32_t contour_count,
+    uint32_t first_contour,
+    simd_float3x3 transform,
+    vector_span* _Nullable spans);
+
+#ifdef __cplusplus
+}
+#endif
 
 typedef enum vector_length_unit : uint8_t {
     vector_length_unit_pixels,

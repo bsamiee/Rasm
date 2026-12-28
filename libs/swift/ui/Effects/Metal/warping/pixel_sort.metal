@@ -1,9 +1,9 @@
-#include "effect.h"
 #include "graphics/effects/warp.h"
 #include "graphics/imaging/analysis/sorting.h"
 #include "graphics/imaging/color/grading.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/iteration.h"
+#include "view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -107,21 +107,22 @@ struct Pixel_sort {
         return index < edge(bucket, line, seed) ? bucket - 1 : index >= edge(bucket + 1, line, seed) ? bucket + 1 : bucket;
     }
 
-    [[gnu::always_inline]] auto sample_displaced(const Layer_site at, const Applied_coverage limit) const -> half4 {
-        const float share = limit.amount;
+    template <typename Layer, typename Read>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at, const Effect_mask<Read> mask) const -> float4 {
+        const float share = mask.amount;
         const float2 offset = (at.site.position - at.site.bounds.xy) / at.site.pixel;
         const int2 pixel = int2(metal::floor(oriented(offset)));
         const int extent = int(metal::ceil(oriented(at.site.extent()).x / at.site.pixel));
         const float2 axis = oriented(float2(at.site.pixel, 0.0F));
         const uint seed = seeded(record.seed);
         const float line_shift = shift(pixel.y, seed);
-        const half4 center = at.center();
-        const uint own = key(float4(center), at.site.encoding, line_shift);
+        const float4 center = at.center();
+        const uint own = key(center, at.site.encoding, line_shift);
         const auto sorted = [&] {
             const int bucket = record.span != 0U ? segment(pixel.x, pixel.y, seed) : 0;
             const int first = record.span != 0U ? metal::max(0, edge(bucket, pixel.y, seed)) : 0;
             const int last = record.span != 0U ? metal::min(extent, edge(bucket + 1, pixel.y, seed)) : extent;
-            const auto keyed = [&](const int index) { return index == pixel.x ? own : key(float4(at.tap(float(index - pixel.x) * axis)), at.site.encoding, line_shift); };
+            const auto keyed = [&](const int index) { return index == pixel.x ? own : key(at.tap(float(index - pixel.x) * axis), at.site.encoding, line_shift); };
             const auto walk = [&](const int index, const int stop, const int step) {
                 const auto member = [&](const int at_index) { return keyed(at_index) != no_sort_key; };
                 return fold(Steps<shader_pixel_sort_view_run>(uint(metal::abs(stop - index))), index, [=](const uint, const int at_index) { return at_index + step; }, member) - step;
@@ -172,7 +173,7 @@ struct Pixel_sort {
     const uint2 pixel = grid_position();
     const Pixel_sort sort{record};
     const auto original = [&] { return source.read(pixel); };
-    const Site site = texture_sample_site(pixel, texture_extent(output), frame, mask);
+    const Site site = texture_site(pixel, texture_extent(output), frame, mask);
     const float amount = limit_amount(limit, site, original);
     const auto moved = [&] {
         const uint2 at = sort.oriented(pixel);
@@ -182,9 +183,9 @@ struct Pixel_sort {
             return bilinear(source, sort.oriented(float2(along, float(at.y))) + 0.5F, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
         };
         const float4 color = sorted == at.x ? original() : amount == 1.0F ? source.read(sort.oriented(uint2(sorted, at.y))) : sampled();
-        return replaces(limit.blending.mode) ? color : blended(frame.encoding, original(), color, limit.blending);
+        return replaces(limit.blending.mode) ? color : effect_mixed(frame.encoding, limit.blending, original(), color, 1.0F);
     };
     output.write(convert_display_encoding(amount > 0.0F ? moved() : original(), frame.encoding, destination), pixel);
 }
 
-INSTANTIATE_EFFECT("pixel_sort", SwiftUI::Layer, Pixel_sort);
+INSTANTIATE_NAMED_VIEW("pixel_sort", Pixel_sort);

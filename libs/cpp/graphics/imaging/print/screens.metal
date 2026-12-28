@@ -6,6 +6,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
+#include "graphics/shading/random/sequences.h"
 #include "graphics/shading/textures.h"
 #include "screens.h"
 #include "spot_colors.h"
@@ -175,9 +176,8 @@ inline auto rank_in_row(const Source orders, const uint2 position, const float l
         const auto rounded = [&] {
             constexpr uint taps = 32U;
             const float4 sums = fold(Steps<taps>(), float4(0.0F), [&](const uint tap, const float4 held) {
-                const float radius = metal::sqrt((float(tap) + 0.5F) / float(taps));
-                const float2 step = radius * bearing(math_golden_angle * float(tap));
-                const float weight = 1.0F - radius * radius;
+                const float2 step = fibonacci_point(tap, taps).disc();
+                const float weight = 1.0F - metal::length_squared(step);
                 const float tone = toned(step * reach)[index];
                 return held + float4(tone, tone * step, 1.0F) * weight;
             });

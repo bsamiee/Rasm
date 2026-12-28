@@ -25,10 +25,11 @@ constexpr float nothing = std::numeric_limits<float>::quiet_NaN();
 constexpr auto last_count = std::numeric_limits<std::uint32_t>::max();
 constexpr std::size_t roughness = 16;
 constexpr std::size_t specular_weight = 15;
-constexpr std::size_t haze = 20;
-constexpr std::size_t haze_spread = 21;
+constexpr std::size_t haze = 71;
+constexpr std::size_t strongest_haze = 68;
+constexpr std::size_t haze_roughness = 20;
 constexpr std::array indices_of_refraction{17UZ, 49UZ, 61UZ};
-constexpr std::array moments{18UZ, 19UZ, 50UZ, 51UZ};
+constexpr std::array moments{18UZ, 19UZ, 22UZ, 23UZ, 50UZ, 51UZ};
 
 auto surface(const std::uint32_t seed) -> functions::Surface {
     std::minstd_rand draws{seed};
@@ -38,7 +39,8 @@ auto surface(const std::uint32_t seed) -> functions::Surface {
     std::ranges::for_each(indices_of_refraction, [&](const std::size_t lane) { held.lanes[lane] = drawn(1.2F, 2.5F); });
     std::ranges::for_each(moments, [&](const std::size_t lane) { held.lanes[lane] = drawn(-0.6F, 0.6F); });
     held.lanes[roughness] = drawn(0.05F, 0.7F);
-    held.lanes[haze_spread] = drawn(0.1F, 1.0F);
+    held.lanes[haze_roughness] = std::lerp(held.lanes[roughness], 1.0F, drawn(0.1F, 1.0F));
+    held.lanes[strongest_haze] = 1.0F;
     return held;
 }
 

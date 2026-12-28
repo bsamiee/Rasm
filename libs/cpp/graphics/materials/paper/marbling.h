@@ -91,18 +91,18 @@ inline auto material_marbling::operator()(const Surface_state held) const -> Sur
     const Steps<material_marbling_colors> choices;
     const float4 mixed = fold(choices, float4(0.0F), [&](const uint index, const float4 sum) { return sum + float4(float3(colors[index].color), 1.0F) * colors[index].share; });
     const float3 mean = safe_div(mixed.rgb, float3(mixed.a));
-    const auto dropped = [&](const Floating_paint paint, const Strewn<2> drop) {
+    const auto dropped = [&](const Floating_paint paint, const Boolean_element<2> drop) {
         const uint chosen = weighted_index(choices, drop.draw.x, mixed.a, [&](const uint index) { return float(colors[index].share); });
         const float covered = coverage(length(drop.local) - 1.0F).value;
         const Floating_paint own{float3(colors[chosen].color) * covered, covered, drop.draw.w};
         return own.order > paint.order ? paint + own : own + paint;
     };
-    const auto settled = [&](const Floating_paint paint, const Floating_paint drops, const Strewn_level level) {
+    const auto settled = [&](const Floating_paint paint, const Floating_paint drops, const Boolean_level level) {
         const float unseen = level.covered().value;
         return paint + Floating_paint{mean * unseen, unseen} + drops * level.seen;
     };
-    const Strewing law{.share = mixed.a > 0.0F ? crowding : 0.0F, .size = drop, .least = 0.35F, .ratio = 0.45F, .levels = 3U};
-    const Floating_paint paint = strewn<2>(law, source, seed, Floating_paint{}, dropped, settled);
+    const Boolean_model law{.share = mixed.a > 0.0F ? crowding : 0.0F, .size = drop, .least = 0.35F, .ratio = 0.45F, .levels = 3U};
+    const Floating_paint paint = boolean_fold<2>(law, source, seed, Floating_paint{}, dropped, settled);
     const shading::Sheet bare = sheet_light(held.surface);
     const float3 passed = metal::powr(metal::max(safe_div(paint.color, float3(paint.covered), float3(1.0F)), FLT_MIN), float3(0.5F * strength));
     return held.with<&Surface_state::surface>(lit_through(held.surface, bare * (1.0F - paint.covered) + laid_over({float3(0.0F), passed}, bare) * paint.covered));

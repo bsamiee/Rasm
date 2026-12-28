@@ -3,7 +3,7 @@
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/boolean_model.h"
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
@@ -125,7 +125,7 @@ static inline auto sample_printed_surface(const uint2 position,
 
     const Film_variation clouds{stock.formation, stock.formation_size, stock.formation_size, 0.0F};
     const float formation_gain = 1.0F + stock.formation * varied(clouds, point, texel, branch(field, 1U));
-    const Strewing flecks{.size = stock.fleck_length, .least = 0.4F, .spacing = stock.fleck_spacing};
+    const Boolean_model flecks{.size = stock.fleck_length, .least = 0.4F, .spacing = stock.fleck_spacing};
     const float fleck_coverage = stock.fleck_spacing > 0.0F ? hairs(flecks, point, texel, branch(field, 2U), 0.25F * stock.tooth_size) : 0.0F;
     const float3 aged_reflectance = metal::pow(float3(sheet.age.color), form.browning);
     const auto show_through = [&] { return 1.0F - stock.show_through * metal::saturate(ink_coverage_at(float2(-form.picture.x, form.picture.y)).total()); };
@@ -151,20 +151,7 @@ static inline auto sample_printed_surface(const uint2 position,
 }
 
 static inline auto shade_printed_surface(const Printed_surface surface, const Sheet_light lamp) -> float4 {
-    const float3 eye(0.0F, 0.0F, 1.0F);
-    const float3 light(lamp.toward);
-    const float3 toward = safe_div(light, float3(metal::length(light)), eye);
-    const metal::float3x3 frame = shading::basis(float3(-surface.slope, 1.0F));
-    const float3 view = eye * frame;
-    const float3 incident = toward * frame;
-    const float direct = 1.0F - lamp.ambient;
-    const float shade = lamp.ambient * (0.5F + 0.5F * view.z) + direct * metal::max(incident.z, 0.0F);
-    const auto reflected = [&] {
-        const auto binder = [](const float cosine) { return float3(dielectric_fresnel(cosine, binder_index)); };
-        return shading::Microfacets::rough(surface.roughness).mirrored(view, incident, 0.0F, binder).value;
-    };
-    const float3 sheen = direct > 0.0F && incident.z > 0.0F ? M_PI_F * direct * reflected() : float3(0.0F);
-    return premultiply(float4(surface.color * shade + sheen, surface.opacity));
+    return premultiply(float4(lamp(surface.color, surface.slope, surface.roughness), surface.opacity));
 }
 
 }

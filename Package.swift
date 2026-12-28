@@ -381,11 +381,14 @@ let layouts: [Target] = [
         exclude: ["analysis", "camera", "color", "depth", "film", "filters", "painting", "presentation.metal", "print", "procedural", "relief", "video", "warping"], publicHeadersPath: ".",
         cSettings: cSettings + [.unsafeFlags([nativeInclude])]), .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"),
     .systemLibrary(name: "ReconstructionLayout", path: "libs/cpp/graphics/reconstruction"),
-    .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/scheduling"), .systemLibrary(name: "ShadingLayout", path: "libs/cpp/graphics/shading"),
+    .systemLibrary(name: "SchedulingLayout", path: "libs/cpp/graphics/scheduling"),
+    .target(
+        name: "ShadingLayout", path: "libs/cpp/graphics/shading", sources: ["fields/paths.cpp"], publicHeadersPath: ".",
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "SimulationLayout", path: "libs/cpp/graphics/simulation"),
     .target(
         name: "VectorLayout", dependencies: ["ShadingLayout"], path: "libs/cpp/graphics/vector",
-        exclude: ["contours.metal", "distance.metal", "fill.metal", "outlines.metal", "paints.metal", "picture.mm", "tiling.metal"], sources: ["windows.cpp"], publicHeadersPath: ".",
+        exclude: ["contours.metal", "distance.metal", "fill.metal", "outlines.metal", "paints.metal", "picture.mm", "tiling.metal"], sources: ["paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport")
 ]

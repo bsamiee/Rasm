@@ -1,80 +1,13 @@
 #include "graphics/effects/viewport.h"
-#include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/lines.h"
-#include "graphics/shading/fields/noise.h"
 #include "graphics/shading/textures.h"
 #include "graphics/viewport/view.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant bool labeled_isolines [[function_constant(0)]];
-constant bool print_dots [[function_constant(1)]];
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-[[kernel]] void viewport_surface_print(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<float, metal::access::read> shade [[texture(3)]],
-    const constant metal_surface_marks& marks [[buffer(0)]],
-    const uint2 p [[thread_position_in_grid]]) {
-    const auto mark = print_dots ? metal_surface_mark_code_dots : metal_surface_mark_code_hatch;
-    const auto light = [&] { return straight_luma(shade.read(p)); };
-    output.write(shading::surface_print<metal_hatch_filter_code_stroke>(positions, normals, p, light, true, mark, marks), p);
-}
-
-[[kernel]] void viewport_reference_grid(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const constant shader_reference_grid& settings [[buffer(0)]],
-    const uint2 p [[thread_position_in_grid]]) {
-    const viewport::View view = viewport::View::from(settings.camera);
-    const viewport_plane grid = settings.plane;
-    const float finest = metal::max(settings.spacing, 1e-6F);
-    const float subdivisions = metal::max(settings.subdivisions, 2.0F);
-    const float4 surface = positions.read(p);
-    const auto ray_at = [&](const float2 offset) { return view.ray(shading::sample_position(p) + offset); };
-    const shading::Ray_segment center = ray_at(0.0F);
-    const float distance = grid.hit(center);
-    const bool intersects = distance > 0.0F && distance < settings.reach;
-    const float3 point = intersects ? center.origin + center.direction * distance : float3(grid.origin);
-    const bool visible = intersects && view.distance(point) <= view.distance(surface);
-    const auto mark = [&]() {
-        const float2 center_uv = grid.place(point);
-        const auto difference = [&](const float2 axis) {
-            const auto delta = [&](const shading::Ray_segment ray, const float travel) { return metal::abs(grid.place(ray.origin + ray.direction * travel) - center_uv); };
-            const auto reverse = [&] {
-                const auto ray = ray_at(-axis);
-                const float travel = grid.hit(ray);
-                return travel > 0.0F && metal::isfinite(travel) ? delta(ray, travel) : float2(0.0F);
-            };
-            const auto ray = ray_at(axis);
-            const float travel = grid.hit(ray);
-            return travel > 0.0F && metal::isfinite(travel) ? delta(ray, travel) : reverse();
-        };
-        const float2 footprint = difference(float2(1.0F, 0.0F)) + difference(float2(0.0F, 1.0F));
-        const float ratio = metal::max(metal::max(footprint.x, footprint.y) * 4.0F / finest, 1.0F);
-        const float stride = metal::fast::log2(subdivisions);
-        const float hierarchy = metal::fast::log2(ratio) / stride;
-        const float spacing = finest * metal::fast::exp2(metal::floor(hierarchy) * stride);
-        const auto tier = [&](const float interval, const float width) {
-            const float2 delta = center_uv / interval;
-            return metal::max(outline_coverage(shading::periodic_distance(delta.x) * interval, width * footprint.x, footprint.x),
-                outline_coverage(shading::periodic_distance(delta.y) * interval, width * footprint.y, footprint.y));
-        };
-        const float level = metal::smoothstep(0.0F, 1.0F, metal::fract(hierarchy));
-        const float width = settings.major_width;
-        const float major_spacing = spacing * subdivisions;
-        const auto crossfade = [&](const float interval, const float line_width) { return metal::mix(tier(interval, line_width), tier(interval * subdivisions, line_width), level); };
-        const float fade = 1.0F - metal::smoothstep(0.4F * settings.reach, settings.reach, distance);
-        const float4 lines =
-            source_over(shading::with_coverage(settings.minor, crossfade(spacing, settings.minor_width)), shading::with_coverage(settings.major, crossfade(major_spacing, width)));
-        const float4 x_axis = shading::with_coverage(settings.horizontal, outline_coverage(metal::abs(center_uv.y), width * footprint.y, footprint.y));
-        const float4 y_axis = shading::with_coverage(settings.vertical, outline_coverage(metal::abs(center_uv.x), width * footprint.x, footprint.x));
-        return fade * source_over(source_over(lines, x_axis), y_axis);
-    };
-    output.write(visible ? mark() : float4(0.0F), p);
-}
 
 [[kernel]] void viewport_isoline_band(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> scalar [[texture(1)]],

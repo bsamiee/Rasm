@@ -86,6 +86,7 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
         &Surface_state::oxide,
         &Surface_state::deposit,
         &Surface_state::wear,
+        &Surface_state::taken,
         &Surface_state::local_visibility,
         &Surface_state::glint_density,
         &Surface_state::glint_roughness>(phase_mixed(first.surface, second.surface, share.value),
@@ -101,6 +102,7 @@ static_assert(sizeof(material_mixture) == 16U && sizeof(material_layer) == 16U);
         mean(first.oxide, second.oxide),
         mean(first.deposit, second.deposit),
         mean(first.wear, second.wear),
+        mean(first.taken, second.taken),
         mean(first.local_visibility, second.local_visibility),
         density,
         metal::sqrt(width));

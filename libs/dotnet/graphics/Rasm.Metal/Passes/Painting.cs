@@ -1,9 +1,11 @@
+using System.Numerics;
 using System.Runtime.InteropServices;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Media;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
 using Rasm.Metal.Textures;
@@ -14,23 +16,53 @@ namespace Rasm.Metal.Passes;
 
 internal static class Painting {
     internal static IO<Unit> Hatch(Target target, ImageFilter.Hatched hatched) {
-        const int Ratio = (int)InternalMetalTypes.hatch_most_ratio;
+        const int Most = (int)MediaTypes.hatch_most_layers;
         return (from valid in IO.lift(Fault.Unless(
-                    hatched.Layers.Count <= (int)InternalMetalTypes.hatch_most_layers && hatched.Following is >= 0f and <= 1f && hatched.Layers.ForAll(static layer =>
-                        layer.Spacing is >= 1f and < float.PositiveInfinity && layer.Length >= 1f && layer.Length <= Ratio * layer.Spacing && layer.Width >= 0f && layer.Width <= layer.Spacing
-                            && layer.Onset is >= 0f and <= 1f && layer.Softness is >= 0f and <= 1f && layer.Jitter is >= 0f and <= 1f
-                            && layer.Shortening is >= 0f and <= 1f && layer.Thinning is >= 0f and <= 1f && layer.Taper is >= 0f and <= 1f), ImagingReason.Range, hatched))
-                from structure in hatched.Following > 0f ? Filtering.Structure(target, hatched.Smoothing).Map(static held => (MPSImage)held) : IO.pure(target.Source)
-                from drawn in target.Dispatch(KernelPrograms.Kernel(new Hatching {
-                    ink = hatched.Ink, paper = hatched.Paper, luminance = hatched.Working.Luminance, angle = (float)hatched.Hand.Radians, following = hatched.Following,
+                    hatched.Layers.Count <= Most && hatched.Following is >= 0f and <= 1f && hatched.Toning is >= 0f and <= 1f
+                        && hatched.Layers.ForAll(static layer => layer.spacing is >= 1f and < float.PositiveInfinity && layer.pitch is > 0f and < float.PositiveInfinity), ImagingReason.Range, hatched))
+                from relief in hatched.Relief.Traverse(held => target.Scope.Image(held.Picture)).As()
+                from form in hatched.Following > 0f
+                    ? Filtering.Structure(target, hatched.Smoothing, hatched.Guides).Map(static held => Some<MPSImage>(held)) : IO.pure(Option<MPSImage>.None)
+                from rows in hatched.Layers.MapM(layer => form.IsSome || layer.crowding != Vector2.Zero
+                    ? Rows(target, hatched, layer, form).Map(Some) : IO.pure(Option<(MPSImage Stripes, MPSImage Waves)>.None)).As()
+                let slots = toSeq(Range(0, Most)).Map(index => rows.At(index).Flatten())
+                from drawn in target.Scope.DispatchSlots(Parameters.Of(new Hatching {
+                    ink = hatched.Ink, paper = hatched.Paper, luminance = hatched.Working.Luminance, hand = (float)hatched.Hand.Radians, following = hatched.Following, toning = hatched.Toning,
+                    bend = hatched.Relief.Map(static held => held.Bend).IfNone(0f), relief = hatched.Relief.Map(static held => held.Kind).IfNone(Hatch_relief.none),
                     layers = (uint)hatched.Layers.Count, seed = hatched.Seed,
-                }, 1L + hatched.Layers.Count * 3L * (Ratio + 3L)) with {
-                    Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<Hatch_layer>([.. hatched.Layers.Map(static layer => new Hatch_layer {
-                        angle = (float)layer.Turn.Radians, spacing = layer.Spacing, length = layer.Length, width = layer.Width, onset = layer.Onset, softness = layer.Softness, jitter = layer.Jitter,
-                        shortening = layer.Shortening, thinning = layer.Thinning, taper = layer.Taper,
-                    })])).ToArray(),
-                }, [target.Source, structure])
+                }).Called("imaging_hatching", 1L + 27L * hatched.Layers.Count) with {
+                    Companion = MemoryMarshal.AsBytes(new ReadOnlySpan<Hatch_layer>([.. hatched.Layers])).ToArray(),
+                }, target.Destination, [Some(target.Source), relief, .. slots.Map(static slot => slot.Map(static held => held.Stripes)), .. slots.Map(static slot => slot.Map(static held => held.Waves))])
                 select drawn).Bracket();
+    }
+
+    private static IO<(MPSImage Stripes, MPSImage Waves)> Rows(Target target, ImageFilter.Hatched hatched, Hatch_layer layer, Option<MPSImage> form) {
+        const float TexelsPerRow = 4f;
+        float ratio = float.Min(TexelsPerRow / layer.spacing, 1f);
+        (int width, int height) = (Scaled(target.Extent.Width), Scaled(target.Extent.Height));
+        Vector3 light = hatched.Working.Luminance;
+        Stripes stated = new() {
+            spacing = layer.spacing * width / target.Extent.Width, pitch = layer.pitch, stagger = layer.stagger, angle = layer.angle, hand = (float)hatched.Hand.Radians,
+            following = hatched.Following, crowding = layer.crowding, middle = 0.5f, reach = 4f, tone = new Vector4(-light, 0f), ground = 1f,
+        };
+        int levels = 33 - BitOperations.LeadingZeroCount((uint)(int.Max(width, height) - 1));
+        return from waves in Staged(Stripes_stage.waves, 0, form, layer.crowding == Vector2.Zero ? None : Some(target.Source))
+               from settled in toSeq(Range(0, levels)).Rev().FoldM(Option<MPSImage>.None, (above, level) =>
+                   Staged(Stripes_stage.descent, level, Some(waves), above)
+                       .Bind(first => toSeq(Range(0, (int)InternalMetalTypes.stripes_rounds)).FoldM(first, (held, _) => Staged(Stripes_stage.round, level, Some(waves), Some(held))).As())
+                       .Map(Some)).As()
+               from stripes in Staged(Stripes_stage.finish, 0, Some(waves), settled)
+               select (stripes, waves);
+
+        int Scaled(int side) => int.Max(1, (int)float.Ceiling(ratio * side));
+
+        IO<MPSImage> Staged(Stripes_stage stage, int level, Option<MPSImage> first, Option<MPSImage> second)
+            => from size in IO.lift(PixelExtent.Validated((width + (1 << level) - 1) >> level, (height + (1 << level) - 1) >> level))
+               from image in target.Scope.Scratch(size)
+               from solved in target.Scope.DispatchSlots(Parameters.Of(stated with { level = (uint)level }).Called("imaging_stripes", 9L) with {
+                   Constants = [((int)InternalMetalTypes.stripes_constant_stage, (uint)stage)],
+               }, image, [first, second])
+               select (MPSImage)image;
     }
 
     internal static IO<Unit> Wash(Target target, ImageFilter.Watercolor wash) {

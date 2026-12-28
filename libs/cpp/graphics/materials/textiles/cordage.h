@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
+#include "sett.h"
 #include "yarn.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -134,6 +135,8 @@ static inline auto stacked(const Cloth_sample first, const Cloth_sample second, 
 // --- [CORDS]
 
 static inline auto wrapped(const float value, const float period) -> float { return value - period * metal::floor(value / period); }
+
+static inline auto inverted(const metal::float2x2 held) -> metal::float2x2 { return metal::float2x2(float2(held[1].y, -held[0].y), float2(-held[1].x, held[0].x)) * (1.0F / metal::determinant(held)); }
 
 static inline auto arcsine(const Dual<2> sine) -> Dual<2> {
     const float rate = metal::rsqrt(1.0F - sine.value * sine.value);

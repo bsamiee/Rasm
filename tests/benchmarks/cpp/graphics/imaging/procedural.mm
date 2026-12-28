@@ -441,7 +441,7 @@ auto particle_layer_workload(const Compute_harness& harness, const benchmark::St
             id<MTLTexture> field,
             id<MTLTexture> motes,
             id<MTLTexture> output) {
-            const auto order = kernel({.entry = "sort_rows",
+            const auto order = kernel({.entry = "imaging_sort_rows",
                                           .threadgroup_memory = {{.index = 0, .length = network * sizeof(std::uint64_t)}},
                                           .threadgroup = MTLSizeMake(std::min(network / 2U, 256U), 1U, 1U),
                                           .threadgroups = MTLSizeMake(1U, candidates.height, 1U)},

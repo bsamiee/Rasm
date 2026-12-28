@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <numbers>
+#include <numeric>
 #include <ranges>
 #include <span>
 #include <tuple>
@@ -21,7 +22,7 @@
 #include "testing/tolerance.hpp"
 
 extern "C" {
-#include "graphics/shading/fields/signed_distance.h"
+#include "graphics/shading/fields/coverage.h"
 }
 
 namespace {
@@ -160,6 +161,62 @@ TEST_CASE_METHOD(shading::Probes, "At full stack depth every translated disc con
         const float distance = std::hypot(x - spacing * nearest, point[1]) - 1;
         CAPTURE(point);
         CHECK_THAT(got, Catch::Matchers::RangeEquals(std::array<float, 2>{distance, 2}, test::Tolerance{2e-6}));
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "The way along an outline measures its length through a continuous corner", "[gpu][shading][fields]") {
+    constexpr std::array rectangle{60.0F, 40.0F, 16.0F, 1.0F};
+    constexpr double extent = 16.0 * 1.52866495;
+    constexpr double exponent = 3.2588473;
+    constexpr int steps = 4096;
+    constexpr int stride = 128;
+    const auto outline = std::views::indices(steps + 1) | std::views::transform([](int step) static {
+        const double turn = std::numbers::pi / 2.0 * step / steps;
+        const double across = std::abs(std::sin(turn));
+        const double up = std::abs(std::cos(turn));
+        const double reach = extent * std::pow(std::pow(across, exponent) + std::pow(up, exponent), -1.0 / exponent);
+        return std::array{rectangle[0] - extent + (reach * across), rectangle[1] - extent + (reach * up)};
+    }) | std::ranges::to<std::vector>();
+    const auto pieces = std::views::indices(steps)
+                        | std::views::transform([&](int step) { return std::hypot(outline[step + 1][0] - outline[step][0], outline[step + 1][1] - outline[step][1]); })
+                        | std::ranges::to<std::vector>();
+    std::vector<double> passed(pieces.size());
+    std::exclusive_scan(pieces.begin(), pieces.end(), passed.begin(), rectangle[0] - extent);
+    const auto points = outline | std::views::take(steps) | std::views::stride(stride) | std::views::transform([](const auto& point) static {
+        return std::array{float(point[0]), -float(point[1])};
+    }) | std::ranges::to<std::vector>();
+    const auto actual = probe<std::array<float, 4>>("outline_probe", points.size(), std::array{rectangle}, points);
+    std::ranges::for_each(std::views::zip(points, passed | std::views::stride(stride), actual), [](const auto& entry) static {
+        const auto& [point, expected, got] = entry;
+        CAPTURE(point);
+        CHECK_THAT(double(got[0]), WithinAbs(expected, 0.01));
+    });
+}
+
+TEST_CASE_METHOD(shading::Probes, "Shapes joined in any order share one outline and one mixture", "[gpu][shading][fields]") {
+    constexpr std::array near{3.0F, 0.0F, 2.0F, 0.25F};
+    constexpr std::array middle{0.0F, 4.0F, 2.0F, 0.5F};
+    constexpr std::array far{-3.0F, -4.0F, 2.0F, 1.0F};
+    constexpr std::array orders{near, middle, far, far, near, middle, middle, far, near};
+    const auto joined = probe<std::array<float, 2>>("join_probe", 3, orders, std::array{8.0F});
+    CHECK(joined[0][0] < 1.0F);
+    CHECK_THAT(joined[1], Catch::Matchers::RangeEquals(joined[0], test::Tolerance{1e-5}));
+    CHECK_THAT(joined[2], Catch::Matchers::RangeEquals(joined[0], test::Tolerance{1e-5}));
+    const auto apart = probe<std::array<float, 2>>("join_probe", 3, orders, std::array{0.0F});
+    CHECK(std::ranges::all_of(apart, [](std::array<float, 2> nearest) static { return nearest == std::array{1.0F, 0.25F}; }));
+}
+
+TEST_CASE_METHOD(shading::Probes, "A pulse seen through a pixel is the average of its level over that pixel", "[gpu][shading][fields]") {
+    constexpr periodic_pulse pulse{.rise = 0.1F, .hold = 0.2F, .fall = 0.4F};
+    constexpr int samples = 4096;
+    constexpr std::array<std::array<float, 2>, 7> rows{{{0.0F, 0.0F}, {-0.15F, 0.0F}, {0.3F, 0.0F}, {0.3F, 0.25F}, {0.9F, 0.6F}, {2.4F, 1.0F}, {0.2F, 3.5F}}};
+    const auto actual = probe<float>("pulse_probe", rows.size(), std::array{pulse}, rows);
+    std::ranges::for_each(std::views::zip(rows, actual), [&](const auto& entry) {
+        const auto& [row, got] = entry;
+        const auto [turns, footprint] = row;
+        CAPTURE(turns, footprint);
+        const auto levels = std::views::indices(samples) | std::views::transform([=](int sample) { return double(pulse_level(pulse, turns + footprint * ((float(sample) + 0.5F) / samples - 0.5F))); });
+        CHECK_THAT(double(got), WithinAbs(std::ranges::fold_left(levels, 0.0, std::plus{}) / samples, 5e-4));
     });
 }
 

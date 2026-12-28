@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "coverage.h"
-#include "graphics/effects/marks.h"
+#include "graphics/effects/effect.h"
 #include "graphics/effects/particles.h"
 #include "graphics/shading/color/spaces.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/morton.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/viewport/view.h"

@@ -217,7 +217,7 @@ typedef struct metal_refractive_index {
 
 typedef struct metal_dielectric {
     metal_refractive_index index;
-    metal_sampled_spectrum absorption MEANING("Absorption in 1/m");
+    metal_sampled_spectrum absorption MEANING("Absorption in 1/m, with an interval of 0 where its source gives the index alone");
 } metal_dielectric;
 
 typedef struct metal_conductor {

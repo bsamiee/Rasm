@@ -163,7 +163,7 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         return Dual<2>(broad.w + 0.5F * narrow.w, (broad.xy + 1.5F * narrow.xy) * screen / clump) * (clumping / noise_deviation);
     };
 
-    const auto accumulate_litter = [&](const Litter_piece heap, const Strewn<2> plant, const bool rooted_at_base) __attribute__((always_inline)) {
+    const auto accumulate_litter = [&](const Litter_piece heap, const Boolean_element<2> plant, const bool rooted_at_base) __attribute__((always_inline)) {
         const uint4 words = pcg(plant.words + 1U);
         const float4 draw = unit_draws(words);
         const float2 offset = plant.local.value() * plant.radius;
@@ -209,12 +209,12 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
         const float crowd = safe_div(share, portion) * (clumped ? 2.0F : 1.0F);
         const float mean_area = sprung ? 1.0F : mean_square;
         const float reach = sprung ? metal::length(float2(1.0F, bow + 0.5F * width)) : metal::max(metal::length(float2(1.0F, width)), 2.0F * bow + width);
-        const uint visits = sprung ? strewn_layer_visits : strewn_visits;
-        const uint side = 1U + Steps<strewn_visits>(metal::ceil((reach + M_SQRT2_F * width * (sprung ? 0.5F : 1.0F)) / Strewing::cell_width)).count;
+        const uint visits = sprung ? boolean_layer_visits : boolean_visits;
+        const uint side = 1U + Steps<boolean_visits>(metal::ceil((reach + M_SQRT2_F * width * (sprung ? 0.5F : 1.0F)) / Boolean_model::cell_width)).count;
         const uint cells = side * side;
-        const uint levels = metal::max(1U, metal::min(Steps<Strewing::most_levels>(metal::ceil(crowd / mean_area)).count, visits / (2U * cells + 2U)));
-        const uint members = metal::min(strewn_members, (visits / levels - 2U) / cells);
-        const float resolved = metal::min(crowd, float(members * levels) * Strewing::disc * mean_area);
+        const uint levels = metal::max(1U, metal::min(Steps<Boolean_model::most_levels>(metal::ceil(crowd / mean_area)).count, visits / (2U * cells + 2U)));
+        const uint members = metal::min(boolean_members, (visits / levels - 2U) / cells);
+        const float resolved = metal::min(crowd, float(members * levels) * Boolean_model::disc * mean_area);
         const float seen = noise_visibility(pixel / (length * width));
         const auto laid = [&](const Litter_piece top) {
             const auto channels = unrolled<0, material_litter_kinds>(metal::float2x4(0.0F), [&](const int index, const metal::float2x4 sum) {
@@ -230,11 +230,11 @@ inline auto material_litter::operator()(const Surface_state substrate) const -> 
             return piece_area > ground_area ? face.with<&Surface_state::element, &Surface_state::constituent>(element, top.kind) : face;
         };
         const auto individual = [&] {
-            const Strewing law{.share = resolved, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = levels, .stray = reach - 1.0F};
-            const auto merge = [](const Litter_piece so, const Litter_piece drawn, const Strewn_level) { return so.joined(drawn); };
-            const auto rooted = [&](const Litter_piece heap, const Strewn<2> plant) { return accumulate_litter(heap, plant, true); };
-            const auto loose = [&](const Litter_piece heap, const Strewn<2> plant) { return accumulate_litter(heap, plant, false); };
-            return sprung ? strewn<2, strewn_layer_visits>(law, at, seed, Litter_piece{}, rooted, merge) : strewn<2>(law, at, seed, Litter_piece{}, loose, merge);
+            const Boolean_model law{.share = resolved, .size = size, .least = sprung ? 1.0F : least, .ratio = 1.0F, .levels = levels, .stray = reach - 1.0F};
+            const auto merge = [](const Litter_piece so, const Litter_piece drawn, const Boolean_level) { return so.joined(drawn); };
+            const auto rooted = [&](const Litter_piece heap, const Boolean_element<2> plant) { return accumulate_litter(heap, plant, true); };
+            const auto loose = [&](const Litter_piece heap, const Boolean_element<2> plant) { return accumulate_litter(heap, plant, false); };
+            return sprung ? boolean_fold<2, boolean_layer_visits>(law, at, seed, Litter_piece{}, rooted, merge) : boolean_fold<2>(law, at, seed, Litter_piece{}, loose, merge);
         };
         const auto distant = [&](const float amount) {
             const float4 parts = weights / population;

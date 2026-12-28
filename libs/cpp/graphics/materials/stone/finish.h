@@ -45,8 +45,8 @@ typedef struct ROLE(finish, 0.1F) material_stone_finish {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/materials/structure/crystals.h"
 #include "graphics/materials/structure/fractures.h"
-#include "graphics/materials/structure/grain.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
@@ -159,15 +159,11 @@ struct Stone_tool {
         return {pressure * (softness * wear) * reached + open * chip - plane, open.value};
     }
 
-    auto grain(const material_grain& kind, const Crystal& crystal, const Surface_location at) const -> Stone_cut {
+    auto grain(const material_grain& kind, const Grain_sample& crystal, const Surface_location at) const -> Stone_cut {
         const auto worked = [&] {
-            const bool distinct = crystal.cluster == 1.0F;
-            const auto broken = [&] {
-                const float3 pole = shading::cap_direction(bearing(math_tau * crystal.draw.y), crystal.draw.w);
-                const Dual<2> plane = spalled(pole, at.normal(), -along(dot(crystal.travel, pole), at));
-                return distinct ? plane : hidden(plane, 1.0F);
-            };
-            const Dual<2> edge = distinct ? -crystal.border : Dual<2>(-0.5F * kind.size);
+            const bool distinct = crystal.seen > 0.0F;
+            const auto broken = [&] { return distinct ? spalled(crystal.pole, at.normal(), -along(dot(crystal.travel, crystal.pole), at)) : at.hidden((2.0F / 3.0F) * fracture * fracture); };
+            const Dual<2> edge = distinct ? crystal.edge : Dual<2>(-0.5F * kind.size);
             return cut(edge, distinct, fracture > 0.0F ? broken() : Dual<2>(), 0.5F);
         };
         return kind.size > 0.0F && (wear > 0.0F || opening.value > 0.0F || fracture > 0.0F) ? worked() : plain();
@@ -240,12 +236,12 @@ inline auto material_stone_finish::dressed(const Surface_state held, const Dual<
     const auto swelled = [&] { return along(broken_face({.amplitude = swell, .reach = swell_pitch, .hurst = 1.0F, .ductility = 1.0F}, held.stock, seed), held.stock); };
     const auto struck = [&] {
         const float rise = safe_div(2.0F * swell, swell_pitch);
-        const auto pitted = [&](const Dual<2> face, const Strewn<2> blow) { return min(face, (dot(blow.local, blow.local) - 1.0F) * (rise * blow.radius)); };
-        const auto merged = [&](const Dual<2>, const Dual<2> pits, const Strewn_level level) {
-            const Strewn_level once{.share = -expm1(-level.share), .size = level.size, .seen = level.seen, .radius = level.radius, .spread = level.spread};
+        const auto pitted = [&](const Dual<2> face, const Boolean_element<2> blow) { return min(face, (dot(blow.local, blow.local) - 1.0F) * (rise * blow.radius)); };
+        const auto merged = [&](const Dual<2>, const Dual<2> pits, const Boolean_level level) {
+            const Boolean_level once{.share = -expm1(-level.share), .size = level.size, .seen = level.seen, .radius = level.radius, .spread = level.spread};
             return pits * level.seen + once.bowls(-rise);
         };
-        return strewn<2>({.share = blows, .size = swell_pitch, .least = 0.5F}, held.site, seed, Dual<2>(0.0F), pitted, merged);
+        return boolean_fold<2>({.share = blows, .size = swell_pitch, .least = 0.5F}, held.site, seed, Dual<2>(0.0F), pitted, merged);
     };
     const Dual<2> dressed_face = (swell <= 0.0F     ? Dual<2>(0.0F)
                                      : blows > 0.0F ? struck()

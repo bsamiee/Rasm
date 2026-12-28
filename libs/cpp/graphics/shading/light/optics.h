@@ -1,7 +1,7 @@
 #pragma once
 
-#include "graphics/shading/parameter.h"
 #include "graphics/shading/color/spectra.h"
+#include "graphics/shading/parameter.h"
 #ifdef __METAL_VERSION__
 #include "graphics/shading/fields/signed_distance.h"
 #endif
@@ -34,7 +34,7 @@ struct Rounded_lens {
     float thickness;
     bool continuous;
 
-    auto contour(const float2 point) const -> Field_contour { return sdf_shape_contour(point, half_size, corner_radius, continuous); }
+    auto contour(const float2 point) const -> Shape_contour { return Shape_contour::of(Rounded_rectangle{half_size, float4(corner_radius), float(continuous)}, point); }
 };
 
 struct Lens_surface {
@@ -178,7 +178,7 @@ static inline auto relative_illumination(const float axial_squared, const float 
     return cosine_squared * cosine_squared;
 }
 
-static inline auto convex_lens_surface(const Rounded_lens lens, const Field_contour contour, const float pixel_width) -> Lens_surface {
+static inline auto convex_lens_surface(const Rounded_lens lens, const Shape_contour contour, const float pixel_width) -> Lens_surface {
     const float bezel = metal::max(lens.corner_radius, pixel_width);
     const float rise = metal::saturate(1.0F + contour.distance / bezel);
     const float edge = rise * rise * (3.0F - 2.0F * rise);
@@ -193,22 +193,6 @@ template <typename Tap, typename Place>
     const float taps = metal::ceil(metal::length(bent(visible_light.shortest) - bent(visible_light.longest)) / pixel);
     const auto spread = [&] { return dispersed(uint(metal::min(taps, float(visible_light.count))), [&](const float length) { return float4(tap(bent(length))); }); };
     return taps > 0.0F ? spread() : float4(tap(place(glass.reference())));
-}
-
-template <typename Sampler>
-static inline auto optical_frost(const Sampler sample, const float2 position, const float radius) -> float4 {
-    constexpr int deviations = 2;
-    constexpr int side = 2 * deviations + 1;
-    const auto gathered = [&](const uint index, const metal::float2x4 sum) {
-        const float2 step = float2(int2(int(index) % side, int(index) / side) - deviations);
-        const float weight = metal::exp(-0.5F * metal::length_squared(step));
-        return sum + weight * weighed(float4(sample(position + step * (radius / float(deviations)))));
-    };
-    const auto spread = [&] {
-        const metal::float2x4 sum = fold(Steps<uint(side * side)>(), metal::float2x4(0.0F), gathered);
-        return sum[0] / sum[1];
-    };
-    return radius > 0.0F ? spread() : float4(sample(position));
 }
 
 // --- [HIGHLIGHTS]

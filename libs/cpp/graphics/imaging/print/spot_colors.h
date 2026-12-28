@@ -9,8 +9,8 @@
 #include "graphics/imaging/color/program.h"
 #include "graphics/shading/color/perceptual.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -645,15 +645,15 @@ static inline auto washed(const Ink_wash wash, const float2 point, const float t
 }
 
 template <typename Mark>
-static inline auto strewn_marks(const Strewing law, const float2 point, const float texel, const uint field, const Mark mark) -> float {
-    const auto painted = [&](const float held, const Strewn<2> element) {
+static inline auto strewn_marks(const Boolean_model law, const float2 point, const float texel, const uint field, const Mark mark) -> float {
+    const auto painted = [&](const float held, const Boolean_element<2> element) {
         return metal::max(held, mark(float2(element.local[0].value, element.local[1].value) * element.radius, element.radius, element.draw));
     };
-    const auto merged = [](const float held, const float drawn, const Strewn_level level) { return metal::max(held, drawn * level.seen + level.covered().value); };
-    return strewn<2>(law, Surface_location{float3(point, 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)}, field, 0.0F, painted, merged);
+    const auto merged = [](const float held, const float drawn, const Boolean_level level) { return metal::max(held, drawn * level.seen + level.covered().value); };
+    return boolean_fold<2>(law, Surface_location{float3(point, 0.0F), float3(texel, 0.0F, 0.0F), float3(0.0F, texel, 0.0F)}, field, 0.0F, painted, merged);
 }
 
-static inline auto specks(const Strewing law, const float2 point, const float texel, const uint field) -> float {
+static inline auto specks(const Boolean_model law, const float2 point, const float texel, const uint field) -> float {
     return strewn_marks(law, point, texel, field, [&](const float2 offset, const float radius, const float4 drawn) {
         const float angle = metal::precise::atan2(offset.y, offset.x) + math_tau * drawn.y;
         const float outline = 1.0F + 0.3F * metal::cos(2.0F * angle) + 0.15F * metal::cos(5.0F * angle + math_tau * drawn.z);
@@ -661,7 +661,7 @@ static inline auto specks(const Strewing law, const float2 point, const float te
     });
 }
 
-static inline auto hairs(const Strewing law, const float2 point, const float texel, const uint field, const float thickness) -> float {
+static inline auto hairs(const Boolean_model law, const float2 point, const float texel, const uint field, const float thickness) -> float {
     return strewn_marks(law, point, texel, field, [&](const float2 offset, const float radius, const float4 drawn) {
         const float2 along = rotation(math_tau * drawn.y) * offset;
         const float bend = (2.0F * drawn.z - 1.0F) / radius;

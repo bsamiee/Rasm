@@ -7,7 +7,6 @@ set(package_dependencies rasm-scheduling rasm-shading)
 # --- [TARGETS] --------------------------------------------------------------------------
 
 add_library(${PROJECT_NAME} STATIC history.cpp)
-target_compile_features(${PROJECT_NAME} PRIVATE cxx_std_26)
 target_interface(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading)
 if(APPLE)

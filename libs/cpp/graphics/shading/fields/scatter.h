@@ -6,7 +6,7 @@
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/varying.h"
 #ifdef __METAL_VERSION__
-#include "discs.h"
+#include "coverage.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"

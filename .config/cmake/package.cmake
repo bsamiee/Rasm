@@ -89,6 +89,12 @@ function(target_interface target)
     if(NOT type STREQUAL SHARED_LIBRARY)
         target_compile_features(${target} ${scope} c_std_${CMAKE_C_STANDARD})
     endif()
+    if(type STREQUAL STATIC_LIBRARY)
+        set_target_properties(
+            ${target}
+            PROPERTIES C_VISIBILITY_PRESET default CXX_VISIBILITY_PRESET default OBJC_VISIBILITY_PRESET default OBJCXX_VISIBILITY_PRESET default
+        )
+    endif()
 
     # --- [CLANG_MODULE]
 

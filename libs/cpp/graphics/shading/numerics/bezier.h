@@ -195,6 +195,21 @@ struct Cubic_curve {
     float2 start_control;
     float2 end_control;
     float2 end;
+    float4 weights = float4(1.0F);
+
+    static auto placed(const metal::float4x3 controls) -> Cubic_curve {
+        return {
+            controls[0].xy / controls[0].z,
+            controls[1].xy / controls[1].z,
+            controls[2].xy / controls[2].z,
+            controls[3].xy / controls[3].z,
+            float4(controls[0].z, controls[1].z, controls[2].z, controls[3].z)
+        };
+    }
+
+    auto controls() const -> metal::float4x3 {
+        return metal::float4x3(float3(weights.x * start, weights.x), float3(weights.y * start_control, weights.y), float3(weights.z * end_control, weights.z), float3(weights.w * end, weights.w));
+    }
 
     auto extended() const -> bool { return metal::any(start != end) || metal::any(start != start_control) || metal::any(end != end_control); }
 
@@ -207,26 +222,40 @@ struct Cubic_curve {
 
     auto evened() const -> Cubic_curve {
         const float2 third = (end - start) / 3.0F;
-        return straight() ? Cubic_curve{start, start + third, end - third, end} : *this;
+        return straight() ? Cubic_curve{start, start + third, end - third, end, float4(1.0F)} : *this;
+    }
+
+    auto weighted_at(const float t) const -> float3 {
+        const metal::float4x3 held = controls();
+        const float3 middle = metal::mix(held[1], held[2], t);
+        return metal::mix(metal::mix(metal::mix(held[0], held[1], t), middle, t), metal::mix(middle, metal::mix(held[2], held[3], t), t), t);
+    }
+
+    auto weighted_velocity(const float t) const -> float3 {
+#pragma METAL fp math_mode(safe)
+#pragma METAL fp contract(off)
+        const metal::float4x3 held = controls();
+        const float3 middle = held[2] - held[1];
+        return 3.0F * metal::mix(metal::mix(held[1] - held[0], middle, t), metal::mix(middle, held[3] - held[2], t), t);
     }
 
     auto at(const float t) const -> float2 {
-        const float2 a = metal::mix(start, start_control, t);
-        const float2 b = metal::mix(start_control, end_control, t);
-        const float2 c = metal::mix(end_control, end, t);
-        return t <= 0.0F ? start : t >= 1.0F ? end : metal::mix(metal::mix(a, b, t), metal::mix(b, c, t), t);
+        const float3 here = weighted_at(t);
+        return t <= 0.0F ? start : t >= 1.0F ? end : here.xy / here.z;
     }
 
     auto velocity(const float t) const -> float2 {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
-        const float2 a = start_control - start;
-        const float2 b = end_control - start_control;
-        const float2 c = end - end_control;
-        return 3.0F * metal::mix(metal::mix(a, b, t), metal::mix(b, c, t), t);
+        const float3 moving = weighted_velocity(t);
+        return (moving.xy - moving.z * at(t)) / weighted_at(t).z;
     }
 
-    auto acceleration(const float t) const -> float2 { return 6.0F * metal::mix((end_control - start_control) - (start_control - start), (end - end_control) - (end_control - start_control), t); }
+    auto acceleration(const float t) const -> float2 {
+        const metal::float4x3 held = controls();
+        const float3 turning = 6.0F * metal::mix((held[2] - held[1]) - (held[1] - held[0]), (held[3] - held[2]) - (held[2] - held[1]), t);
+        return (turning.xy - 2.0F * weighted_velocity(t).z * velocity(t) - turning.z * at(t)) / weighted_at(t).z;
+    }
 
     auto direction(const float t) const -> float2 {
 #pragma METAL fp math_mode(safe)
@@ -255,9 +284,9 @@ struct Cubic_curve {
 
     auto between(const float2 range) const -> Cubic_curve {
         const float third = (range.y - range.x) / 3.0F;
-        const float2 from = at(range.x);
-        const float2 to = at(range.y);
-        return {from, from + third * velocity(range.x), to - third * velocity(range.y), to};
+        const float3 from = weighted_at(range.x);
+        const float3 to = weighted_at(range.y);
+        return placed(metal::float4x3(from, from + third * weighted_velocity(range.x), to - third * weighted_velocity(range.y), to));
     }
 
     auto length(const float2 range) const -> float {

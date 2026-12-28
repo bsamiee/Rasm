@@ -48,8 +48,12 @@ public struct SurfaceRegion: Equatable, Sendable {
 
     fileprivate var isDrawable: Bool { !frame.isEmpty && !frame.isInfinite && frame.minX.isFinite && frame.minY.isFinite && frame.width.isFinite && frame.height.isFinite }
 
-    fileprivate func record(isRTL: Bool, offset: CGPoint = .zero) -> shader_region {
-        shader_region(rectangle: SIMD4(Float(frame.minX + offset.x), Float(frame.minY + offset.y), Float(frame.width), Float(frame.height)), radii: corners(isRTL: isRTL))
+    fileprivate func record(isRTL: Bool, offset: CGPoint = .zero) -> effect_layer_region {
+        var region = effect_layer_region()
+        region.rectangle = SIMD4(Float(frame.minX + offset.x), Float(frame.minY + offset.y), Float(frame.width), Float(frame.height))
+        region.radii = corners(isRTL: isRTL)
+        region.smoothness = 1
+        return region
     }
 
     private func corners(isRTL: Bool) -> SIMD4<Float> {
@@ -191,7 +195,7 @@ extension VoiceOrbActivity.State {
 }
 
 public enum InterfaceEffect: Sendable {
-    fileprivate static let mostRegions = Int(shader_most_regions)
+    fileprivate static let mostRegions = Int(effect_layer_most_regions)
 
     public struct MergeRegion: Equatable, Sendable {
         public let shape: SurfaceRegion
@@ -527,7 +531,7 @@ extension InterfaceEffect.MergeRim {
         let room = MaterialLighting(roughness: 0.4, environment: 0, lights: [lamp]).illumination(in: context)
         let record = EffectsLayout.shader_control_merge(
             rim_color: context.resolveLinearSRGB(color), room: room.record, radius: Float(radius), rim: positive(width), reach: Float(reach),
-            relief: relief.map(positive) ?? Float(radius) * unit(lightShare), index: max(1, refractiveIndex), support: Float(support), regions: UInt32(regions.count))
+            relief: relief.map(positive) ?? Float(radius) * unit(lightShare), index: max(1, refractiveIndex), regions: UInt32(regions.count))
         return EffectDraw(function, record, payload: Data(elements: regions) + room.lamps, reach: CGSize(width: reach, height: reach))
     }
 }

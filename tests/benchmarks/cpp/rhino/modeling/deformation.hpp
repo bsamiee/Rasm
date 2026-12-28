@@ -9,7 +9,7 @@
 #include <ranges>
 #include <string>
 
-#include "bench/oracle.hpp"
+#include "bench/results.hpp"
 #include "bench/runner.hpp"
 #include "rhino/values/errors.h"
 
@@ -42,7 +42,7 @@ auto measure_deformation(benchmark::State& state, std::invocable auto apply, std
             return refused;
         },
         refill...);
-    verify_oracle(state, rhino_status_done, status);
+    verify(state, rhino_status_done, status);
     return state.skipped() ? std::unexpected{std::string{"Rhino refused the measured deformation"}} : std::expected<void, std::string>{};
 }
 

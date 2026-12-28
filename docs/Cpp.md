@@ -179,6 +179,8 @@ Functions a manifest calls:
 `target_interface` reads the package's folder, so a new `.h` or `.metal` needs no manifest edit:
 - Every `.h` enters `HEADERS`, every `.metal` enters `kernels`, and `module.modulemap` with its API notes enters `clang_module`
 - Shaders an earlier `target_metallib(… EMBEDDED_IN <source>)` of the folder compiles stay out of `kernels`, as no consumer compiles them
+- Static libraries calling it compile with default visibility, so a shared library linking them can export their C functions
+- Presets set the C++ standard. State `cxx_std_26` as `PUBLIC` or `INTERFACE` where a package publishes C++ headers, never as `PRIVATE`
 - Every `.hpp` a kernel or published header includes enters `kernel_headers`, and installs with the kernels consumers compile
 - Shared libraries keep every other `.hpp` of the folder in `private_headers`
 - Shader-only headers hold their body behind `#ifdef __METAL_VERSION__`, which leaves C and Swift nothing to read

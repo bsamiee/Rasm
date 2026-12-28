@@ -8,16 +8,6 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-[[kernel]] void surface_print(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
-    const metal::texture2d<float, metal::access::read> normals [[texture(2)]],
-    const metal::texture2d<float, metal::access::read> shade [[texture(3)]],
-    const constant Surface_print& settings [[buffer(0)]]) {
-    const uint2 p = grid_position();
-    const auto light = [&] { return metal::dot(unpremultiply_translucent(shade.read(p)).rgb, float3(settings.luminance)); };
-    output.write(shading::surface_print<metal_hatch_filter_code_area>(positions, normals, p, light, settings.has_normals != 0U, settings.mark, settings.marks), p);
-}
-
 [[kernel]] void isoline_band(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> scalar [[texture(1)]],
     const metal::texture2d<float, metal::access::read> labels [[texture(2)]],

@@ -6,50 +6,26 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Composited_limit : uint32_t { composited_limit_masks = 32U, composited_limit_layers = 64U } Composited_limit;
+typedef enum Layer_limit : uint32_t { layer_limit_layers = 64U } Layer_limit;
 
-typedef enum Mask_operation_code : uint32_t { mask_operation_code_add, mask_operation_code_subtract, mask_operation_code_multiply } Mask_operation_code;
-
-typedef enum Mask_key_code : uint32_t { mask_key_code_alpha, mask_key_code_lightness, mask_key_code_luminance, mask_key_code_clipping } Mask_key_code;
-
-typedef struct Composited_parameters {
-    metal_table_texture ground;
-    metal_table_texture transmission;
+typedef struct Layer_parameters {
+    metal_table_texture ground MEANING("Picture beneath, where the target does not hold it yet");
+#ifdef __METAL_VERSION__
+    metal::texture2d<float, metal::access::sample> transmission;
+#else
+    metal_table_texture transmission MEANING("Light the layer lets through at each point, as colored glass does. It lies as the layer lies");
+#endif
     Blending_parameters blending;
-    float opacity;
+    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer that covers");
     Pixel_alpha_composition_mode_code alpha;
-    uint32_t masks;
-    uint32_t seed;
-} Composited_parameters;
-
-typedef struct Mask_parameters {
-#ifdef __METAL_VERSION__
-    metal::texture2d<float, metal::access::sample> matte;
-#else
-    metal_table_texture matte;
-#endif
-    Mask_operation_code operation;
-    uint32_t inverted;
-    Mask_key_code key;
-    packed_float2 levels;
-    packed_float3 luminance;
-} Mask_parameters;
-
-typedef struct Placed_layer {
-#ifdef __METAL_VERSION__
-    metal::texture2d<float, metal::access::sample> picture;
-#else
-    metal_table_texture picture MEANING("Light of the layer, premultiplied. With mip levels it stays calm when drawn small");
-#endif
+    uint32_t terms MEANING("Terms of the selection that masks the layer, as records after this one");
+    uint32_t seed MEANING("Grain of a dissolve");
+    uint32_t placed MEANING("1 lays the layer by its frame, 0 pixel for pixel from the first corner");
+    float corner MEANING("Radius of the corners in pixels of the layer");
     metal_packed_float3x2 frame MEANING("Map from a pixel of the canvas to a pixel of the layer, counted from the middle of its crop");
     packed_float2 crop_middle MEANING("Middle of the part shown, in shares of the picture");
     packed_float2 crop_size MEANING("Size of that part, in shares of the picture");
-    float corner MEANING("Radius of the corners in pixels of the layer");
-    float opacity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the layer that covers");
-    Blending_parameters blending;
-    Pixel_alpha_composition_mode_code alpha;
-    uint32_t seed MEANING("Grain of a dissolve");
-} Placed_layer;
+} Layer_parameters;
 
 typedef struct Color_fill {
     packed_float4 color MEANING("Light laid over the picture, premultiplied");
@@ -57,9 +33,8 @@ typedef struct Color_fill {
     uint32_t seed MEANING("Grain of a dissolve");
 } Color_fill;
 
-static_assert(sizeof(Composited_parameters) == 64U && alignof(Composited_parameters) == 8U);
-static_assert(sizeof(Mask_parameters) == 40U && alignof(Mask_parameters) == 8U);
-static_assert(sizeof(Placed_layer) == 96U && alignof(Placed_layer) == 8U);
+static_assert(sizeof(Layer_limit) == 4U && alignof(Layer_limit) == 4U);
+static_assert(sizeof(Layer_parameters) == 112U && alignof(Layer_parameters) == 8U);
 static_assert(sizeof(Color_fill) == 52U && alignof(Color_fill) == 4U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

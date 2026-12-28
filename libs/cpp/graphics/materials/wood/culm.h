@@ -49,7 +49,6 @@ typedef struct ROLE(substance, 0.3F) material_culm {
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/hash.h"

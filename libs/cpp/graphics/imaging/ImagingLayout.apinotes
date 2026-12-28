@@ -9,17 +9,18 @@ Tags:
     - { Name: Separation_table, EnumKind: CFClosedEnum }
     - { Name: Ink_table, EnumKind: CFClosedEnum }
     - { Name: Paper_limit, EnumKind: CFClosedEnum }
-    - { Name: Level_channel_code, EnumKind: CFClosedEnum }
-    - { Name: Geometry_key_code, EnumKind: CFClosedEnum }
+    - { Name: Selection_measure, EnumKind: CFClosedEnum }
+    - { Name: Selection_answer, EnumKind: CFClosedEnum }
+    - { Name: Selection_join, EnumKind: CFClosedEnum }
+    - { Name: Selection_place, EnumKind: CFClosedEnum }
+    - { Name: Selection_limit, EnumKind: CFClosedEnum }
     - { Name: Sort_metric, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
     - { Name: Reduction, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reduction, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
-    - { Name: Composited_limit, EnumKind: CFClosedEnum }
-    - { Name: Mask_operation_code, EnumKind: CFClosedEnum }
-    - { Name: Mask_key_code, EnumKind: CFClosedEnum }
+    - { Name: Layer_limit, EnumKind: CFClosedEnum }
     - { Name: Color_program_limit, EnumKind: CFClosedEnum }
     - { Name: Grading_limit, EnumKind: CFClosedEnum }
     - { Name: Grading_style_code, EnumKind: CFClosedEnum }
@@ -40,7 +41,7 @@ Tags:
     - { Name: film_mark_code, EnumKind: CFClosedEnum }
     - { Name: film_place_code, EnumKind: CFClosedEnum }
     - { Name: Glitch_limit, EnumKind: CFClosedEnum }
-    - { Name: Engraved_lines, SwiftConformsTo: Swift.Equatable }
+    - { Name: Hatch_layer, SwiftConformsTo: Swift.Equatable }
     - { Name: Codec_limit, EnumKind: CFClosedEnum }
     - { Name: Codec_unknown_motion, EnumKind: CFClosedEnum }
     - { Name: Jpeg_limit, EnumKind: CFClosedEnum }
@@ -67,6 +68,8 @@ Enumerators:
     - { Name: sky_profile_threads, SwiftName: Sky_profile.threadCount }
     - { Name: sky_coarse_stride, SwiftName: Sky_profile.coarseStride }
     - { Name: sort_row_texels, SwiftName: Spans_parameters.rowLimit }
+    - { Name: sort_view_run, SwiftName: Spans_parameters.viewRun }
+    - { Name: sort_walk_taps, SwiftName: Spans_parameters.walkTaps }
     - { Name: radix_digits, SwiftName: Radix_pass.digits }
     - { Name: radix_threads, SwiftName: Radix_pass.threads }
     - { Name: radix_block, SwiftName: Radix_pass.block }
@@ -108,8 +111,10 @@ Globals:
     - { Name: codec_prediction_datamosh, SwiftName: Codec_prediction.datamosh }
     - { Name: codec_prediction_datamosh_arriving, SwiftName: Codec_prediction.datamoshArriving }
     - { Name: codec_prediction_datamosh_bloom, SwiftName: Codec_prediction.datamoshBloom }
-    - { Name: engraved_lines_first, SwiftName: Engraved_lines.first }
-    - { Name: engraved_lines_crossing, SwiftName: Engraved_lines.crossing }
+    - { Name: hatch_layer_engraved, SwiftName: Hatch_layer.engraved }
+    - { Name: hatch_layer_engraved_crossing, SwiftName: Hatch_layer.engravedCrossing }
+    - { Name: hatch_layer_pen, SwiftName: Hatch_layer.pen }
+    - { Name: hatch_layer_dotted, SwiftName: Hatch_layer.dotted }
     - { Name: film_gauge_super35, SwiftName: Film_gauge.super35 }
     - { Name: film_gauge_academy35, SwiftName: Film_gauge.academy35 }
     - { Name: film_gauge_vistavision, SwiftName: Film_gauge.vistaVision }

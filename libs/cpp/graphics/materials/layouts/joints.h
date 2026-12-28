@@ -7,7 +7,6 @@
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/relief.h"
 #include "graphics/shading/fields/noise.h"
-#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/surfaces/location.h"

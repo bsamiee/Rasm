@@ -1,0 +1,392 @@
+#pragma once
+
+#include "graphics/shading/parameter.h"
+#include "graphics/shading/primitives.h"
+#include "rows.h"
+
+#ifdef __METAL_VERSION__
+#include "graphics/shading/numerics/bezier.h"
+#include "sample.h"
+#include "site.h"
+#else
+#include <stddef.h>
+#endif
+
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { field_none = ~0U, field_tree_children = 4U, field_tree_levels = 12U, field_tree_leaf_limit = 1U << (2U * field_tree_levels) };
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [STROKES]
+
+typedef struct field_waypoint {
+    packed_float3 position MEANING("Place on the path, in the units distances are asked in");
+    float width MEANING("Half width of the stroke there");
+    packed_float3 facing MEANING("Outward normal of the surface the path lies on, 0, 0, 1 on a page. 0 for a path on no surface, which has no sides");
+    float pressure PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Pressure of the hand");
+    uint32_t from MEANING("Earlier waypoint the path runs here from, field_none where a path begins. Several name the same one where a path forks");
+    float smoothness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "A corner at 0, a curve through the place at 1");
+} field_waypoint;
+
+ROWS(field_waypoint);
+
+typedef enum field_stroke_reading : uint32_t {
+    field_stroke_reading_place MEANING("Distance past the edge of the stroke, distance along it, pressure, and the place across it from -1 on the left to 1"),
+    field_stroke_reading_extent MEANING("Length of the path to its farthest end, the distance left to that end, the distance along to the nearest corner, and the turn there, positive to the left"),
+    field_stroke_reading_heading MEANING("Unit direction of the path in three lanes, then the number of the path")
+} field_stroke_reading;
+
+// --- [TREE]
+
+typedef struct field_tree {
+    uint32_t leaf_count;
+    uint32_t node_count;
+    uint32_t level_count;
+    uint32_t waypoint_count MEANING("0 for the outline of a shape, whose inside lies on its left");
+    float seam MEANING("Distance within which two ends count as one");
+    uint32_t first_node MEANING("First node of each level, from the one over the leaves to the root")[field_tree_levels];
+} field_tree;
+
+typedef struct field_tree_node {
+    packed_float4 low MEANING("Least place of the four children along each axis")[3];
+    packed_float4 high[3];
+    packed_float4 width MEANING("Widest half width in each child");
+} field_tree_node;
+
+typedef struct field_tree_leaf {
+    packed_float3 start;
+    float start_along;
+    packed_float3 control;
+    float end_along;
+    packed_float3 end;
+    uint32_t source MEANING("Waypoint the path runs to, or the shape an outline belongs to");
+    packed_float2 widths MEANING("Half width at both ends");
+    packed_float2 shares MEANING("Share of the way to its waypoint at both ends");
+    uint32_t contour;
+} field_tree_leaf;
+
+typedef struct field_path_extent {
+    float length MEANING("From the start of the path to the farthest end past this waypoint");
+    packed_float2 before MEANING("Distance along the path of the nearest corner behind, then its turn");
+    packed_float2 after;
+} field_path_extent;
+
+typedef struct field_nearest {
+    packed_float3 direction MEANING("Unit direction in which the distance grows: out of a shape, to the right across a path, and away from a path on no surface");
+    float distance MEANING("To the middle line of a path or the edge of a shape. Negative on the left of a path and inside a shape");
+    packed_float3 heading MEANING("Unit direction of the path there");
+    float along MEANING("Distance along the path from its start");
+    float width MEANING("Half width there");
+    float pressure;
+    float share MEANING("Share of the way to source from the waypoint before it");
+    uint32_t source MEANING("Waypoint the path runs to, or the shape an edge belongs to. field_none beyond the reach");
+    uint32_t contour MEANING("Path, numbered in the order they begin. field_none for the edge of a shape");
+} field_nearest;
+
+static_assert(sizeof(field_waypoint) == 40U && alignof(field_waypoint) == 4U);
+static_assert(sizeof(field_tree) == 68U && alignof(field_tree) == 4U && __builtin_offsetof(field_tree, first_node) == 20U);
+static_assert(sizeof(field_tree_node) == 112U && alignof(field_tree_node) == 4U);
+static_assert(sizeof(field_tree_leaf) == 68U && alignof(field_tree_leaf) == 4U && __builtin_offsetof(field_tree_leaf, widths) == 48U);
+static_assert(sizeof(field_path_extent) == 20U && alignof(field_path_extent) == 4U);
+static_assert(sizeof(field_nearest) == 52U && alignof(field_nearest) == 4U && __builtin_offsetof(field_nearest, width) == 32U);
+
+#ifdef __METAL_VERSION__
+
+struct Path_search {
+    float reach = INFINITY;
+    float body = 0.0F;
+    float3 facing = 0.0F;
+};
+
+struct Path_place {
+    float distance;
+    float leaning;
+    float side;
+    float parameter;
+    uint leaf;
+
+    static auto beyond(const float reach) -> Path_place { return {reach, INFINITY, 0.0F, 0.0F, field_none}; }
+
+    auto found() const -> bool { return leaf != field_none; }
+};
+
+struct Space_arc {
+    float3 start;
+    float3 control;
+    float3 end;
+
+    static auto of(const field_tree_leaf leaf) -> Space_arc { return {float3(leaf.start), float3(leaf.control), float3(leaf.end)}; }
+
+    auto at(const float t, const float3 origin) const -> Quadratic_sample<float3> { return Quadratic_arc::sampled(float3(t), start, control, end, origin); }
+
+    auto heading(const float3 tangent) const -> float3 {
+        const float3 chord = end - start;
+        return safe_normalize(metal::length_squared(tangent) > FLT_EPSILON * metal::length_squared(chord) ? tangent : chord);
+    }
+
+    auto closest(const float3 point) const -> float {
+        constexpr float flat = 0x1p-36F;
+        const float3 chord = end - start;
+        const float3 rise = control - start;
+        const float3 reach = point - start;
+        const float3 across = safe_normalize(metal::any(chord != 0.0F) ? chord : rise);
+        const float3 bulge = rise - metal::dot(rise, across) * across;
+        const float3 up = safe_normalize(bulge, metal::max(flat * metal::length_squared(rise), FLT_MIN));
+        return Quadratic_arc{float2(0.0F), float2(metal::dot(rise, across), metal::dot(bulge, up)), float2(metal::dot(chord, across), 0.0F)}
+            .closest(float2(metal::dot(reach, across), metal::dot(reach, up)))
+            .parameter;
+    }
+
+    auto traveled(const float t) const -> float {
+        constexpr float3 nodes(0.1127016654F, 0.5F, 0.8872983346F);
+        constexpr float3 weights(5.0F / 18.0F, 8.0F / 18.0F, 5.0F / 18.0F);
+        const auto speed = [&](const float at) { return metal::length(metal::mix(control - start, end - control, at)); };
+        const auto until = [&](const float last) { return last * metal::dot(weights, float3(speed(last * nodes.x), speed(last * nodes.y), speed(last * nodes.z))); };
+        return safe_div(until(t), until(1.0F), t);
+    }
+};
+
+struct Path_tree {
+    const device field_tree* held;
+
+    auto nodes() const -> const device field_tree_node* { return reinterpret_cast<const device field_tree_node*>(held + 1); }
+
+    auto leaves() const -> const device field_tree_leaf* { return reinterpret_cast<const device field_tree_leaf*>(nodes() + held->node_count); }
+
+    auto waypoints() const -> const device field_waypoint* { return reinterpret_cast<const device field_waypoint*>(leaves() + held->leaf_count); }
+
+    auto extents() const -> const device field_path_extent* { return reinterpret_cast<const device field_path_extent*>(waypoints() + held->waypoint_count); }
+
+    auto facing(const field_tree_leaf leaf, const float share) const -> float3 {
+        const auto surface = [&] {
+            const field_waypoint to = waypoints()[leaf.source];
+            return metal::mix(float3(waypoints()[to.from].facing), float3(to.facing), share);
+        };
+        return held->waypoint_count > 0U ? surface() : float3(0.0F, 0.0F, 1.0F);
+    }
+
+    template <typename State, typename Bound, typename Limit, typename Step>
+    [[gnu::always_inline]] auto walked(const State start, const Bound bound, const Limit limit, const Step step) const -> State {
+        constexpr uint level_bit = 28U;
+        constexpr uint children = field_tree_children;
+
+        struct Branch {
+            float bound;
+            uint place;
+        };
+
+        struct Cursor {
+            uint waiting;
+            State state;
+        };
+
+        const field_tree tree = *held;
+        metal::array<Branch, (children - 1U) * field_tree_levels + 1U> branches;
+        branches[0] = {-INFINITY, tree.level_count << level_bit};
+        const auto opened = [&](const Cursor cursor, const uint level, const uint index) {
+            const float4 bounds = bound(nodes()[tree.first_node[level - 1U] + index]);
+            const auto child = [&](const uint at) { return Branch{bounds[at], ((level - 1U) << level_bit) | (children * index + at)}; };
+            metal::array<Branch, children> next{{child(0U), child(1U), child(2U), child(3U)}};
+            const auto ordered = [&](const uint one, const uint other) {
+                const Branch first = next[one];
+                const Branch second = next[other];
+                const bool swapped = first.bound < second.bound;
+                next[one] = swapped ? second : first;
+                next[other] = swapped ? first : second;
+            };
+            ordered(0U, 1U);
+            ordered(2U, 3U);
+            ordered(0U, 2U);
+            ordered(1U, 3U);
+            ordered(1U, 2U);
+            const float most = limit(cursor.state);
+            const uint waiting = fold(Steps<children>(), cursor.waiting - 1U, [&](const uint at, const uint depth) {
+                const bool reached = next[at].bound < most;
+                reached ? void(branches[depth] = next[at]) : void();
+                return depth + uint(reached);
+            });
+            return Cursor{waiting, cursor.state};
+        };
+        return fold(
+            Steps<2U * field_tree_leaf_limit>(tree.node_count + tree.leaf_count),
+            Cursor{uint(tree.level_count > 0U), start},
+            [&](const uint, const Cursor cursor) {
+                const Branch branch = branches[cursor.waiting - 1U];
+                const uint level = branch.place >> level_bit;
+                const uint index = metal::extract_bits(branch.place, 0U, level_bit);
+                const auto visited = [&] { return Cursor{cursor.waiting - 1U, step(leaves()[index], index, cursor.state)}; };
+                return branch.bound >= limit(cursor.state) ? Cursor{cursor.waiting - 1U, cursor.state} : level > 0U ? opened(cursor, level, index) : visited();
+            },
+            [](const Cursor cursor) { return cursor.waiting > 0U; })
+            .state;
+    }
+
+    auto nearest(const float3 point, const Path_search search, const Path_place start) const -> Path_place {
+        const float seam = held->seam;
+        const auto bound = [&](const device field_tree_node& node) {
+            const auto apart = [&](const uint axis) {
+                const float at = point[axis];
+                const float4 gap = metal::max(metal::max(float4(node.low[axis]) - at, at - float4(node.high[axis])), 0.0F);
+                return gap * gap;
+            };
+            return metal::sqrt(apart(0U) + apart(1U) + apart(2U)) - search.body * float4(node.width);
+        };
+        const auto measured = [&](const field_tree_leaf leaf, const uint index, const Path_place best) {
+            const Space_arc arc = Space_arc::of(leaf);
+            const float t = arc.closest(point);
+            const Quadratic_sample<float3> place = arc.at(t, point);
+            const float apart = metal::length(place.position);
+            const float distance = apart - search.body * metal::mix(leaf.widths.x, leaf.widths.y, t);
+            const float gap = distance - best.distance;
+            const auto compared = [&] {
+                const float3 up = facing(leaf, metal::mix(leaf.shares.x, leaf.shares.y, t));
+                const float3 heading = arc.heading(place.tangent);
+                const float leaning = safe_div(metal::abs(metal::dot(heading, place.position)), apart);
+                const float side = metal::sign(metal::dot(metal::cross(heading, place.position), up));
+                const bool hidden = metal::any(up != 0.0F) && metal::dot(up, search.facing) < 0.0F;
+                const Path_place nearer = gap < 0.0F ? Path_place{distance, best.leaning, best.side, t, index} : best;
+                const bool sided = metal::abs(gap) <= seam ? leaning < best.leaning : gap < 0.0F;
+                return hidden ? best : sided ? with<&Path_place::leaning, &Path_place::side>(nearer, leaning, side) : nearer;
+            };
+            return gap <= seam ? compared() : best;
+        };
+        return walked(start, bound, [&](const Path_place best) { return best.distance + seam; }, measured);
+    }
+
+    auto answer(const float3 point, const Path_place place) const -> field_nearest {
+        const auto found = [&] {
+            const field_tree_leaf leaf = leaves()[place.leaf];
+            const Space_arc arc = Space_arc::of(leaf);
+            const Quadratic_sample<float3> at = arc.at(place.parameter, point);
+            const float3 heading = arc.heading(at.tangent);
+            const float traveled = arc.traveled(place.parameter);
+            const float share = metal::mix(leaf.shares.x, leaf.shares.y, traveled);
+            const float apart = metal::length(at.position);
+            const float3 right = safe_normalize(metal::cross(heading, facing(leaf, share)));
+            const bool beside = apart > held->seam || metal::all(right == 0.0F);
+            const float3 direction = beside ? (place.side < 0.0F ? at.position : -at.position) * safe_div(1.0F, apart) : right;
+            const auto pressed = [&] {
+                const field_waypoint to = waypoints()[leaf.source];
+                return metal::mix(waypoints()[to.from].pressure, to.pressure, share);
+            };
+            return field_nearest{
+                packed_float3(direction),
+                place.side < 0.0F ? -apart : apart,
+                packed_float3(heading),
+                metal::mix(leaf.start_along, leaf.end_along, traveled),
+                metal::mix(leaf.widths.x, leaf.widths.y, traveled),
+                held->waypoint_count > 0U ? pressed() : 0.0F,
+                share,
+                leaf.source,
+                leaf.contour
+            };
+        };
+        return place.found() ? found() : field_nearest{packed_float3(0.0F), place.distance, packed_float3(0.0F), 0.0F, 0.0F, 0.0F, 0.0F, field_none, field_none};
+    }
+};
+
+#endif
+
+// --- [FIELD]
+
+typedef struct field_stroke {
+    field_waypoint_rows waypoints MEANING("Places along every stroke, in meters");
+    float width PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Factor on the width of every waypoint") USUAL(0.25F, 4.0F);
+    float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance past the edge at which a stroke is no longer felt") USUAL(0.0F, 0.5F);
+    float corner PARAMETER(parameter_unit_radian, 0.0F, 3.14159265F, "Least turn that counts as a corner") USUAL(0.1F, 1.0F);
+    packed_float2 period PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Width and height of the tile the strokes repeat on, 0 for none");
+    field_stroke_reading reading;
+
+#ifdef __METAL_VERSION__
+    template <typename Read>
+    [[gnu::always_inline]] auto operator()(const Field_site at, const Read read) const -> Field_sample {
+        struct Image {
+            float3 point;
+            Path_place place;
+        };
+
+        const Path_tree tree{reinterpret_cast<const device field_tree*>(read.rows(waypoints))};
+        const float2 repeat(period);
+        const bool2 repeated = repeat > 0.0F;
+        const float2 cell = metal::select(at.point.xy, at.point.xy - repeat * metal::floor(at.point.xy / repeat), repeated);
+        const Path_search search{reach, width, at.location().normal()};
+        const Image seen =
+            fold(Steps<9U>(metal::any(repeated) ? 9U : 1U), Image{float3(cell, at.point.z), Path_place::beyond(reach)}, [&](const uint index, const Image held) __attribute__((always_inline)) {
+                const uint middle = (index + 4U) % 9U;
+                const int2 step = int2(uint2(middle % 3U, middle / 3U)) - 1;
+                const auto image = [&]() __attribute__((always_inline)) {
+                    const float3 point(cell + float2(step) * repeat, at.point.z);
+                    const Path_place place = tree.nearest(point, search, held.place);
+                    return place.distance < held.place.distance ? Image{point, place} : held;
+                };
+                return metal::any(step != 0 && !repeated) ? held : image();
+            });
+        const field_nearest found = tree.answer(seen.point, seen.place);
+        const auto lanes = [&](const float4 value, const float3 x, const float3 y, const float3 z, const float3 w) {
+            const auto rate = [&](const float3 moved) { return float4(metal::dot(x, moved), metal::dot(y, moved), metal::dot(z, moved), metal::dot(w, moved)); };
+            return Field_sample(value, metal::float2x4(rate(at.dx), rate(at.dy)));
+        };
+        const float3 heading(found.heading);
+        const auto placed = [&] {
+            const float half_width = width * found.width;
+            const float across = safe_div(found.distance, half_width);
+            const float3 outward = (found.distance < 0.0F ? -1.0F : 1.0F) * float3(found.direction);
+            return lanes(float4(metal::abs(found.distance) - half_width, found.along, found.pressure, metal::clamp(across, -1.0F, 1.0F)),
+                outward,
+                heading,
+                float3(0.0F),
+                float3(found.direction) * (metal::abs(across) < 1.0F ? safe_div(1.0F, half_width) : 0.0F));
+        };
+        const auto extended = [&] {
+            const field_path_extent extent = tree.extents()[found.source];
+            const float2 before(extent.before);
+            const float2 after(extent.after);
+            const float2 gap(found.along - before.x, after.x - found.along);
+            const bool behind = gap.x <= gap.y;
+            const float nearest = behind ? gap.x : gap.y;
+            return lanes(float4(extent.length, extent.length - found.along, metal::min(nearest, extent.length), nearest < extent.length ? (behind ? before.y : after.y) : 0.0F),
+                float3(0.0F),
+                -heading,
+                nearest < extent.length ? (behind ? heading : -heading) : float3(0.0F),
+                float3(0.0F));
+        };
+        const auto answered = [&] {
+            switch (reading) {
+            case field_stroke_reading_place:
+                return placed();
+            case field_stroke_reading_extent:
+                return extended();
+            case field_stroke_reading_heading:
+                return Field_sample(float4(heading, float(found.contour)));
+            }
+        };
+        return seen.place.found() ? answered() : Field_sample(float4(reading == field_stroke_reading_place ? reach : 0.0F, 0.0F, 0.0F, 0.0F));
+    }
+#endif
+} field_stroke;
+
+static_assert(sizeof(field_stroke) == 40U && alignof(field_stroke) == 8U && __builtin_offsetof(field_stroke, period) == 28U);
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#ifndef __METAL_VERSION__
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Bytes of the tree over these waypoints, 0 where they need more than field_tree_leaf_limit leaves") size_t
+    field_tree_size(const field_waypoint* _Nullable waypoints, uint32_t count);
+
+[[gnu::nothrow]] MEANING("Writes the tree a stroke is read through, of any 4-byte alignment and with no addresses in it. corner is the least turn that counts as a corner, in "
+                         "radians") void field_tree_write(const field_waypoint* _Nullable waypoints, uint32_t count, float corner, field_tree* _Nonnull tree);
+
+[[gnu::nothrow]] MEANING("Bytes of the tree over the outline of a shape") size_t field_outline_tree_size(uint32_t leaf_count);
+
+[[gnu::nothrow]] MEANING("Writes the tree over pieces of an outline, given in any order with the inside on their left") void field_outline_tree_write(
+    const field_tree_leaf* _Nullable leaves, uint32_t leaf_count, float seam, field_tree* _Nonnull tree);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

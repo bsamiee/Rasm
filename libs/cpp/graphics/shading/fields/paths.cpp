@@ -1,0 +1,355 @@
+#include "paths.h"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <vector>
+
+namespace {
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+// --- [CURVES]
+
+struct Vector {
+    double x{};
+    double y{};
+    double z{};
+
+    static auto of(const packed_float3& held) -> Vector { return {held.x, held.y, held.z}; }
+
+    auto packed() const -> packed_float3 { return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)}; }
+
+    friend auto operator+(Vector a, Vector b) -> Vector { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+
+    friend auto operator-(Vector a, Vector b) -> Vector { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+
+    friend auto operator*(double scale, Vector a) -> Vector { return {scale * a.x, scale * a.y, scale * a.z}; }
+
+    auto operator==(const Vector&) const -> bool = default;
+
+    auto dot(Vector other) const -> double { return x * other.x + y * other.y + z * other.z; }
+
+    auto cross(Vector other) const -> Vector { return {y * other.z - z * other.y, z * other.x - x * other.z, x * other.y - y * other.x}; }
+
+    auto length() const -> double { return std::hypot(x, y, z); }
+
+    auto unit() const -> Vector {
+        const auto size = length();
+        return size > 0.0 ? (1.0 / size) * *this : Vector{};
+    }
+};
+
+auto mixed(Vector from, Vector to, double share) -> Vector { return from + share * (to - from); }
+
+struct Quadratic {
+    Vector start;
+    Vector control;
+    Vector end;
+
+    static auto approaching(Vector start, Vector leaving, Vector arriving, Vector end) -> Quadratic { return {start, 0.25 * (3.0 * (leaving + arriving) - start - end), end}; }
+
+    auto length() const -> double {
+        constexpr std::array gauss{std::pair{0.0, 0.5688888888888889}, std::pair{0.5384693101056831, 0.4786286704993665}, std::pair{0.9061798459386640, 0.2369268850561891}};
+        const auto speed = [this](double at) { return mixed(control - start, end - control, at).length(); };
+        return std::ranges::fold_left(gauss, 0.0, [&](double sum, const auto& node) {
+            const auto [reach, weight] = node;
+            return sum + weight * (reach > 0.0 ? speed(0.5 - 0.5 * reach) + speed(0.5 + 0.5 * reach) : speed(0.5));
+        });
+    }
+};
+
+struct Turn {
+    double along;
+    double angle;
+
+    auto packed() const -> packed_float2 { return {static_cast<float>(along), static_cast<float>(angle)}; }
+};
+
+struct Ends {
+    Vector arriving;
+    Vector leaving;
+};
+
+// --- [BOXES]
+
+struct Box {
+    std::array<float, 3> low{std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()};
+    std::array<float, 3> high{-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity()};
+    float width{};
+
+    static auto of(const field_tree_leaf& leaf) -> Box {
+        const auto at = [](const packed_float3& place) static { return Box{.low = {place.x, place.y, place.z}, .high = {place.x, place.y, place.z}}; };
+        auto hull = at(leaf.start).joined(at(leaf.control)).joined(at(leaf.end));
+        hull.width = std::max(leaf.widths.x, leaf.widths.y);
+        return hull;
+    }
+
+    auto joined(const Box& other) const -> Box {
+        return {
+            .low = {std::min(low[0], other.low[0]), std::min(low[1], other.low[1]), std::min(low[2], other.low[2])},
+            .high = {std::max(high[0], other.high[0]), std::max(high[1], other.high[1]), std::max(high[2], other.high[2])},
+            .width = std::max(width, other.width)
+        };
+    }
+};
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+#pragma clang unsafe_buffer_usage begin
+
+template <typename Item>
+auto records(Item* _Nullable first [[clang::lifetimebound]], std::size_t count) noexcept -> std::span<Item> {
+    return {first, first != nullptr ? count : 0UZ};
+}
+
+template <typename Item, typename Held>
+auto beyond(std::span<Held> held, std::size_t count) noexcept -> std::span<Item> {
+    return {reinterpret_cast<Item*>(held.data() + held.size()), count};
+}
+
+#pragma clang unsafe_buffer_usage end
+
+auto joined(std::span<const field_waypoint> rows, std::uint32_t row) -> bool { return rows[row].from < row; }
+
+// --- [TREE]
+
+auto level_sizes(std::uint32_t leaves) -> std::vector<std::uint32_t> {
+    const auto levels = leaves > 0U ? std::max((static_cast<std::uint32_t>(std::bit_width(leaves - 1U)) + 1U) / 2U, 1U) : 0U;
+    return std::views::indices(levels) | std::views::transform([leaves](std::uint32_t level) { return ((leaves - 1U) >> (2U * (level + 1U))) + 1U; }) | std::ranges::to<std::vector>();
+}
+
+auto tree_bytes(std::size_t leaves, std::size_t waypoints) -> std::size_t {
+    const auto nodes = [&] { return std::ranges::fold_left(level_sizes(static_cast<std::uint32_t>(leaves)), 0UZ, std::plus{}); };
+    return leaves > field_tree_leaf_limit
+               ? 0UZ
+               : sizeof(field_tree) + nodes() * sizeof(field_tree_node) + leaves * sizeof(field_tree_leaf) + waypoints * (sizeof(field_waypoint) + sizeof(field_path_extent));
+}
+
+auto spread(std::uint64_t cell) -> std::uint64_t {
+    constexpr std::array steps{
+        std::pair{32U, 0x1F00000000FFFFULL}, std::pair{16U, 0x1F0000FF0000FFULL}, std::pair{8U, 0x100F00F00F00F00FULL}, std::pair{4U, 0x10C30C30C30C30C3ULL}, std::pair{2U, 0x1249249249249249ULL}
+    };
+    return std::ranges::fold_left(steps, cell, [](std::uint64_t held, const auto& step) static { return (held | (held << step.first)) & step.second; });
+}
+
+auto along_curve(std::span<const Box> boxes) -> std::vector<std::uint32_t> {
+    constexpr auto cells = 0x1p21F;
+    const auto whole = std::ranges::fold_left(boxes, Box{}, [](const Box& held, const Box& box) static { return held.joined(box); });
+    const auto code = [&](const Box& box) {
+        return std::ranges::fold_left(std::views::indices(3UZ), std::uint64_t{}, [&](std::uint64_t held, std::size_t axis) {
+            const auto extent = whole.high[axis] - whole.low[axis];
+            const auto share = extent > 0.0F ? (0.5F * (box.low[axis] + box.high[axis]) - whole.low[axis]) / extent : 0.0F;
+            return held | (spread(static_cast<std::uint64_t>(std::clamp(share * cells, 0.0F, cells - 1.0F))) << axis);
+        });
+    };
+    auto codes =
+        std::views::indices(static_cast<std::uint32_t>(boxes.size())) | std::views::transform([&](std::uint32_t at) { return std::pair{code(boxes[at]), at}; }) | std::ranges::to<std::vector>();
+    std::ranges::sort(codes);
+    return codes | std::views::values | std::ranges::to<std::vector>();
+}
+
+auto node_over(std::span<const Box> children, std::size_t node) -> std::pair<field_tree_node, Box> {
+    const auto first = node * field_tree_children;
+    const auto child = [&](std::size_t at) { return first + at < children.size() ? children[first + at] : Box{}; };
+    const std::array<Box, field_tree_children> held{child(0UZ), child(1UZ), child(2UZ), child(3UZ)};
+    const auto lanes = [&](auto value) { return packed_float4{value(held[0]), value(held[1]), value(held[2]), value(held[3])}; };
+    const auto low = [&](std::size_t axis) { return lanes([axis](const Box& box) { return box.low[axis]; }); };
+    const auto high = [&](std::size_t axis) { return lanes([axis](const Box& box) { return box.high[axis]; }); };
+    return {
+        field_tree_node{.low = {low(0UZ), low(1UZ), low(2UZ)}, .high = {high(0UZ), high(1UZ), high(2UZ)}, .width = lanes([](const Box& box) static { return box.width; })},
+        std::ranges::fold_left(held, Box{}, [](const Box& whole, const Box& box) static { return whole.joined(box); })
+    };
+}
+
+auto write_tree(std::span<const field_tree_leaf> leaves, std::span<const field_waypoint> waypoints, std::span<const field_path_extent> extents, float seam, field_tree& tree) -> void {
+    const auto sizes = level_sizes(static_cast<std::uint32_t>(leaves.size()));
+    auto header = field_tree{
+        .leaf_count = static_cast<std::uint32_t>(leaves.size()),
+        .node_count = 0U,
+        .level_count = static_cast<std::uint32_t>(sizes.size()),
+        .waypoint_count = static_cast<std::uint32_t>(waypoints.size()),
+        .seam = seam,
+        .first_node = {},
+    };
+    std::ranges::for_each(std::views::zip(sizes, std::span{header.first_node}), [&](const auto& level) {
+        const auto& [size, first] = level;
+        first = header.node_count;
+        header.node_count += size;
+    });
+    tree = header;
+    const auto nodes = beyond<field_tree_node>(std::span{&tree, 1UZ}, header.node_count);
+    const auto ordered = beyond<field_tree_leaf>(nodes, leaves.size());
+    const auto rows = beyond<field_waypoint>(ordered, waypoints.size());
+    const auto hulls = leaves | std::views::transform(Box::of) | std::ranges::to<std::vector>();
+    const auto order = along_curve(hulls);
+    std::ranges::transform(order, ordered.begin(), [&](std::uint32_t leaf) { return leaves[leaf]; });
+    std::ranges::copy(waypoints, rows.begin());
+    std::ranges::copy(extents, beyond<field_path_extent>(rows, extents.size()).begin());
+    auto children = order | std::views::transform([&](std::uint32_t leaf) { return hulls[leaf]; }) | std::ranges::to<std::vector>();
+    std::ranges::for_each(std::views::zip(sizes, std::span{header.first_node}), [&](const auto& level) {
+        const auto [size, first] = level;
+        const auto made = std::views::indices(std::size_t{size}) | std::views::transform([&](std::size_t node) { return node_over(children, node); }) | std::ranges::to<std::vector>();
+        std::ranges::copy(made | std::views::keys, nodes.subspan(first, size).begin());
+        children = made | std::views::values | std::ranges::to<std::vector>();
+    });
+}
+
+// --- [PATHS]
+
+struct Paths {
+    std::span<const field_waypoint> rows;
+    std::vector<std::uint32_t> roots;
+    std::vector<std::uint32_t> contours;
+    std::vector<std::uint32_t> before;
+    std::vector<std::uint32_t> after;
+
+    explicit Paths(std::span<const field_waypoint> waypoints)
+        : rows{waypoints}, roots(waypoints.size()), contours(waypoints.size()), before(waypoints.size(), field_none), after(waypoints.size(), field_none) {
+        std::uint32_t begun{};
+        std::ranges::for_each(indices(), [&](std::uint32_t row) {
+            const bool runs = joined(rows, row);
+            roots[row] = runs ? roots[rows[row].from] : row;
+            contours[row] = runs ? contours[rows[row].from] : begun++;
+            before[row] = runs ? row : +field_none;
+        });
+        std::ranges::for_each(indices() | std::views::reverse | std::views::filter([this](std::uint32_t row) { return joined(rows, row); }), [&](std::uint32_t row) { after[rows[row].from] = row; });
+        const auto closes = [&](std::uint32_t row) {
+            const auto root = roots[row];
+            return joined(rows, row) && after[row] == field_none && before[root] == field_none && after[root] != row && place(row) == place(root);
+        };
+        std::ranges::for_each(indices() | std::views::filter(closes), [&](std::uint32_t row) {
+            before[roots[row]] = row;
+            after[row] = after[roots[row]];
+        });
+    }
+
+    auto indices() const -> decltype(std::views::indices(std::uint32_t{})) { return std::views::indices(static_cast<std::uint32_t>(rows.size())); }
+
+    auto place(std::uint32_t row) const -> Vector { return Vector::of(rows[row].position); }
+
+    auto chord(std::uint32_t row) const -> Vector { return place(row) - place(rows[row].from); }
+
+    auto ends(std::uint32_t row, std::uint32_t leaving) const -> Ends {
+        const auto arriving = before[row];
+        const auto from = arriving != field_none ? chord(arriving) : Vector{};
+        const auto to = leaving != field_none ? chord(leaving) : Vector{};
+        const Ends straight{.arriving = from.unit(), .leaving = to.unit()};
+        const auto through = (to.length() * straight.arriving + from.length() * straight.leaving).unit();
+        const auto smooth = arriving != field_none && leaving != field_none && leaving == after[row] ? static_cast<double>(rows[row].smoothness) : 0.0;
+        return {.arriving = mixed(straight.arriving, through, smooth), .leaving = mixed(straight.leaving, through, smooth)};
+    }
+
+    auto turn(std::uint32_t row, std::uint32_t leaving) const -> double {
+        const auto [in, out] = ends(row, leaving);
+        const auto across = in.cross(out);
+        const auto facing = Vector::of(rows[row].facing).unit();
+        return before[row] == field_none || leaving == field_none ? 0.0 : std::atan2(facing == Vector{} ? across.length() : across.dot(facing), in.dot(out));
+    }
+
+    auto halves(std::uint32_t row) const -> std::array<Quadratic, 2> {
+        const auto start = place(rows[row].from);
+        const auto end = place(row);
+        const auto third = chord(row).length() / 3.0;
+        const auto leaving = start + third * ends(rows[row].from, row).leaving;
+        const auto arriving = end - third * ends(row, after[row]).arriving;
+        const auto first = mixed(start, leaving, 0.5);
+        const auto last = mixed(arriving, end, 0.5);
+        const auto between = mixed(leaving, arriving, 0.5);
+        const auto middle = mixed(mixed(first, between, 0.5), mixed(between, last, 0.5), 0.5);
+        return {Quadratic::approaching(start, first, mixed(first, between, 0.5), middle), Quadratic::approaching(middle, mixed(between, last, 0.5), last, end)};
+    }
+};
+
+auto extents_of(const Paths& paths, std::span<const double> along, double corner) -> std::vector<field_path_extent> {
+    constexpr auto away = std::numeric_limits<double>::infinity();
+    std::vector<double> farthest(along.begin(), along.end());
+    std::vector<Turn> behind(along.size(), Turn{.along = -away, .angle = 0.0});
+    std::vector<Turn> ahead(along.size(), Turn{.along = away, .angle = 0.0});
+    const auto runs = [&](std::uint32_t row) { return joined(paths.rows, row); };
+    const auto met = [&](std::uint32_t row, std::uint32_t leaving, double at, const Turn& other) {
+        const auto angle = paths.turn(row, leaving);
+        return angle != 0.0 && std::abs(angle) >= corner ? Turn{.along = at, .angle = angle} : other;
+    };
+    std::ranges::for_each(paths.indices() | std::views::reverse | std::views::filter(runs), [&](std::uint32_t row) {
+        auto& earlier = farthest[paths.rows[row].from];
+        earlier = std::max(earlier, farthest[row]);
+    });
+    std::ranges::for_each(std::views::indices(2), [&](int) {
+        std::ranges::for_each(paths.indices() | std::views::filter(runs), [&](std::uint32_t row) {
+            const auto from = paths.rows[row].from;
+            const auto arriving = paths.before[from];
+            const auto wrapped = arriving == field_none ? Turn{.along = -away, .angle = 0.0}
+                                 : arriving == from     ? behind[from]
+                                                        : Turn{.along = behind[arriving].along - along[arriving], .angle = behind[arriving].angle};
+            behind[row] = met(from, row, along[from], wrapped);
+        });
+        std::ranges::for_each(paths.indices() | std::views::reverse | std::views::filter(runs), [&](std::uint32_t row) {
+            const auto next = paths.after[row];
+            const auto wrapped = next == field_none ? Turn{.along = away, .angle = 0.0} : next > row ? ahead[next] : Turn{.along = ahead[next].along + along[row], .angle = ahead[next].angle};
+            ahead[row] = met(row, next, along[row], wrapped);
+        });
+    });
+    return paths.indices()
+           | std::views::transform([&](std::uint32_t row) { return field_path_extent{.length = static_cast<float>(farthest[row]), .before = behind[row].packed(), .after = ahead[row].packed()}; })
+           | std::ranges::to<std::vector>();
+}
+
+auto joined_count(std::span<const field_waypoint> rows) -> std::size_t {
+    return static_cast<std::size_t>(std::ranges::count_if(std::views::indices(static_cast<std::uint32_t>(rows.size())), [rows](std::uint32_t row) { return joined(rows, row); }));
+}
+
+}
+
+size_t field_tree_size(const field_waypoint* _Nullable const waypoints, const uint32_t count) noexcept { return tree_bytes(2UZ * joined_count(records(waypoints, count)), count); }
+
+void field_tree_write(const field_waypoint* _Nullable const waypoints, const uint32_t count, const float corner, field_tree* _Nonnull const tree) noexcept {
+    constexpr auto rounding = 0x1p-20F;
+    const Paths paths{records(waypoints, count)};
+    std::vector<double> along(paths.rows.size());
+    std::vector<field_tree_leaf> leaves;
+    leaves.reserve(2UZ * joined_count(paths.rows));
+    std::ranges::for_each(paths.indices() | std::views::filter([&](std::uint32_t row) { return joined(paths.rows, row); }), [&](std::uint32_t row) {
+        const auto& to = paths.rows[row];
+        const auto& from = paths.rows[to.from];
+        const auto halves = paths.halves(row);
+        const auto first = halves[0].length();
+        const auto whole = first + halves[1].length();
+        const auto share = whole > 0.0 ? static_cast<float>(first / whole) : 0.5F;
+        const auto start = along[to.from];
+        const auto leaf = [&](const Quadratic& piece, packed_float2 shares, double entered, double left) {
+            const auto width = [&](float at) { return std::lerp(from.width, to.width, at); };
+            return field_tree_leaf{
+                .start = piece.start.packed(),
+                .start_along = static_cast<float>(entered),
+                .control = piece.control.packed(),
+                .end_along = static_cast<float>(left),
+                .end = piece.end.packed(),
+                .source = row,
+                .widths = {width(shares.x), width(shares.y)},
+                .shares = shares,
+                .contour = paths.contours[row],
+            };
+        };
+        along[row] = start + whole;
+        leaves.push_back(leaf(halves[0], {0.0F, share}, start, start + first));
+        leaves.push_back(leaf(halves[1], {share, 1.0F}, start + first, start + whole));
+    });
+    const auto farthest = std::ranges::fold_left(
+        paths.rows, 0.0F, [](float most, const field_waypoint& row) static { return std::max({most, std::abs(row.position.x), std::abs(row.position.y), std::abs(row.position.z)}); });
+    write_tree(leaves, paths.rows, extents_of(paths, along, static_cast<double>(corner)), rounding * farthest, *tree);
+}
+
+size_t field_outline_tree_size(const uint32_t leaf_count) noexcept { return tree_bytes(leaf_count, 0UZ); }
+
+void field_outline_tree_write(const field_tree_leaf* _Nullable const leaves, const uint32_t leaf_count, const float seam, field_tree* _Nonnull const tree) noexcept {
+    write_tree(records(leaves, leaf_count), {}, {}, seam, *tree);
+}

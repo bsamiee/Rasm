@@ -46,6 +46,16 @@ struct Pattern_copy {
         return inverse * (at - origin);
     }
 
+    template <typename Corner>
+    [[gnu::always_inline]] auto outlined(const uint count, const Corner corner) const {
+        return [=, own = *this](const uint index) {
+            const bool turned = own.mirrored < 0.0F;
+            const float3 place = corner(turned ? count - 1U - index : index);
+            const float bulge = turned ? corner((2U * count - 2U - index) % count).z : place.z;
+            return float3(own.placed(place.xy), bulge);
+        };
+    }
+
     auto key(const uint figure, const uint field) const -> uint4 { return pcg(uint4(as_type<uint2>(step), metal::insert_bits(turn, figure, 8U, 24U), field)); }
 };
 

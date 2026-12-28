@@ -1,18 +1,18 @@
 #include <metal_stdlib>
 
 #include "color/views.h"
-#include "effect.h"
 #include "graphics/effects/media.h"
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/film/damage.h"
 #include "graphics/imaging/film/grain.h"
-#include "graphics/imaging/print/spot_colors.h"
 #include "graphics/imaging/painting/mosaics.h"
+#include "graphics/imaging/print/spot_colors.h"
 #include "graphics/imaging/video/glitch.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/random/hash.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
+#include "view.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -21,9 +21,13 @@ struct Mosaic_cell {
     float2 pitch;
     float2 local;
 
-    [[gnu::always_inline]] auto sample(const Layer_site at, const float2 offset) const -> float4 { return at.site.linear(at.clamped(center + offset * pitch)); }
+    template <typename Layer>
+    [[gnu::always_inline]] auto sample(const Layer_site<Layer> at, const float2 offset) const -> float4 {
+        return at.site.linear(at.clamped(center + offset * pitch));
+    }
 
-    [[gnu::always_inline]] auto mean(const Layer_site at) const -> float4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto mean(const Layer_site<Layer> at) const -> float4 {
         constexpr uint most_across = 6U;
         const uint2 taps = uint2(metal::clamp(metal::ceil(0.5F * pitch / at.site.pixel), 1.0F, float(most_across)));
         const float4 sum = fold(Steps<most_across * most_across>(taps.x * taps.y), float4(0.0F), [&](const uint tap, const float4 held) {
@@ -44,13 +48,13 @@ static inline auto media_pixel(const float2 uv, const uint2 extent) -> uint2 { r
 struct Grained {
     Picture_grain record;
 
-    auto operator()(const Site at) const -> half4 { return at.shown(apply_picture_grain(at.linear(at.color), media_pixel(at.uv(), media_extent(at)), record)); }
+    auto operator()(const Site at) const -> float4 { return at.shown(apply_picture_grain(at.linear(at.color), media_pixel(at.uv(), media_extent(at)), record)); }
 };
 
 struct Damaged {
     Picture_damage record;
 
-    auto operator()(const Site at) const -> half4 { return at.shown(damaged(at.linear(at.color), media_pixel(at.uv(), media_extent(at)), record, at.items<Film_marks>())); }
+    auto operator()(const Site at) const -> float4 { return at.shown(damaged(at.linear(at.color), media_pixel(at.uv(), media_extent(at)), record, at.items<Film_marks>())); }
 };
 
 // --- [SIGNALS]
@@ -58,7 +62,8 @@ struct Damaged {
 struct Phosphor {
     uint reserved;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const device shader_tube_display* const set = site.items<shader_tube_display>();
         const display::Raster raster{&set->tube};
@@ -80,7 +85,8 @@ struct Phosphor {
 struct Tape_static {
     shader_tape_static record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const Video_raster raster = record.path.standard.raster;
         const Steps<video_copy_limit> copies(site.items<uint>()[0]);
@@ -111,20 +117,21 @@ struct Tape_static {
         };
         const float3 light = video::render_scan_sample(clock, place.x, row, component);
         const float alpha = float(at.center().a);
-        return half4(premultiply(float4(transferred(site.encoding) ? srgb_encoded(light) : light, alpha)));
+        return premultiply(float4(transferred(site.encoding) ? srgb_encoded(light) : light, alpha));
     }
 };
 
 struct Glitched {
     Glitch record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const bool coded = transferred(site.encoding);
         const float2 extent = site.extent() / site.pixel;
         const device shader_coverage* const follows = site.items<shader_coverage>();
         const shader_scatter blocks{.density = follows[0], .size = follows[1], .gain = follows[2], .attractor = follows[3], .elements = record.blocks};
-        const auto read = scatter_reader(blocks, site, [&](const float2 sample) { return at.clamped(sample); }, swiftui_rect_center(site.bounds), site.pixel * record.scale(extent));
+        const auto read = scatter_reader(blocks, site, [&](const float2 sample) { return at.clamped(sample); }, site.middle(), site.pixel * record.scale(extent));
         const auto tap = [&](const float2 point) {
             const float2 across = folded(record.wrap, point.x, extent.x, 0.5F * extent.x);
             const float2 down = folded(record.wrap, point.y, extent.y, 0.5F * extent.y);
@@ -132,7 +139,7 @@ struct Glitched {
             return coded ? color : display_encoded_premultiplied(color, metal_display_encoding_srgb);
         };
         const float4 shown = record(site.centered() / site.pixel, extent, read, tap);
-        return half4(coded ? shown : display_decoded_premultiplied(shown, metal_display_encoding_srgb));
+        return coded ? shown : display_decoded_premultiplied(shown, metal_display_encoding_srgb);
     }
 };
 
@@ -155,11 +162,11 @@ struct Dither {
         }
     }
 
-    auto operator()(const Site at) const -> half4 {
-        return map_straight(at.color, [&](const half3 rgb) {
+    auto operator()(const Site at) const -> float4 {
+        return map_straight(at.color, [&](const float3 rgb) {
             const uint2 pixel = as_type<uint2>(int2(metal::floor(at.texel())));
             const auto light = [encoding = at.encoding](const float3 code) { return transferred(encoding) ? srgb_decoded(code) : code; };
-            return quantized(float3(rgb), metal::max(1.0F, record.levels - 1.0F), record.spread * (threshold(pixel, at.image) - 0.5F), light);
+            return quantized(rgb, metal::max(1.0F, record.levels - 1.0F), record.spread * (threshold(pixel, at.image) - 0.5F), light);
         });
     }
 };
@@ -177,21 +184,23 @@ static inline auto mosaic_cell(const Site at, const float spacing) -> Mosaic_cel
 struct Mosaic {
     shader_mosaic record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const Mosaic_cell cell = mosaic_cell(site, record.block);
         const float3 edge = cell_seam(cell.local, cell.pitch / site.pixel);
         const Mosaic_finish finish{record.finish.grout / site.pixel, record.finish.bevel / site.pixel, record.finish.light};
         const auto grout = [&] { return unpremultiply(site.linear(site.colors[0])); };
-        const half4 center = at.center();
-        return center.a > 0.0H ? site.shown(tiled_color(site.linear(center), cell.mean(at), grout, edge, finish)) : center;
+        const float4 center = at.center();
+        return center.a > 0.0F ? site.shown(tiled_color(site.linear(center), cell.mean(at), grout, edge, finish)) : center;
     }
 };
 
 struct Glyph_mosaic {
     shader_glyph_mosaic record;
 
-    [[gnu::always_inline]] auto operator()(const Layer_site at) const -> half4 {
+    template <typename Layer>
+    [[gnu::always_inline]] auto operator()(const Layer_site<Layer> at) const -> float4 {
         const Site site = at;
         const auto printed = [&] {
             constexpr metal::sampler glyphs(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
@@ -224,12 +233,12 @@ struct Glyph_mosaic {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("film_grain", half4, Grained);
-INSTANTIATE_EFFECT("film_damage", half4, Damaged);
-INSTANTIATE_EFFECT("phosphor", SwiftUI::Layer, Phosphor);
-INSTANTIATE_EFFECT("tape_static", SwiftUI::Layer, Tape_static);
-INSTANTIATE_EFFECT("glitch", SwiftUI::Layer, Glitched);
-INSTANTIATE_EFFECT("dither", half4, Dither);
-INSTANTIATE_EFFECT("halftone", half4, Layer_view<halftone_from<Table_texels>>);
-INSTANTIATE_EFFECT("mosaic", SwiftUI::Layer, Mosaic);
-INSTANTIATE_EFFECT("glyph_mosaic", SwiftUI::Layer, Glyph_mosaic);
+INSTANTIATE_NAMED_VIEW("film_grain", Grained);
+INSTANTIATE_NAMED_VIEW("film_damage", Damaged);
+INSTANTIATE_NAMED_VIEW("phosphor", Phosphor);
+INSTANTIATE_NAMED_VIEW("tape_static", Tape_static);
+INSTANTIATE_NAMED_VIEW("glitch", Glitched);
+INSTANTIATE_NAMED_VIEW("dither", Dither);
+INSTANTIATE_NAMED_VIEW("halftone", Layer_view<halftone_from<Table_texels>>);
+INSTANTIATE_NAMED_VIEW("mosaic", Mosaic);
+INSTANTIATE_NAMED_VIEW("glyph_mosaic", Glyph_mosaic);

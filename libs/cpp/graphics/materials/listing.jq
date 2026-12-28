@@ -56,13 +56,13 @@ def layout($functions): . as $record | if $records[.] == null then {} else {
     constants: ($resolved | map("PRESET \(.record) \(.symbol) = \(.record as $record | .name as $name | .value | written($book.fields; $record; "\($record).\($name)"; []));")),
     stages: $stages,
     parts: ([$stages[].parts[].part] | unique | map(select(. as $part | any($published[]; .name == $part) | not) | described)),
-    channels: [$enumerations.material_property.cases[]? | annotated("channel") as $channel | annotated("exchange") as $exchange
-        | ($exchange // [] | .[1:] | map(literal) | map(select(. != ""))) as $inputs
-        | {name, property: (.symbol | measured), derived: ("\(.symbol) * sizeof(float) >= sizeof(material_texel)" | measured), source: ($channel[0] | constant), lanes: ($channel[1] | constant), color: ($exchange != null and ($exchange[0] | constant) == 1), inputs: $inputs, exchange: ($inputs[0] // .name)} + limits
+    channels: [$enumerations.material_property.cases[]? | annotated("channel") as $channel
+        | (if annotated("exchanged") then [.name] else annotated("exchange") // [] | map(literal) | map(select(. != "")) end) as $inputs
+        | {name, property: (.symbol | measured), derived: ("\(.symbol) * sizeof(float) >= sizeof(material_texel)" | measured), source: ($channel[0] | constant), lanes: ($channel[1] | constant), color: (annotated("colored") != null), transform: ($enumerations.material_transform.cases[annotated("transform") // null | if . == null then 0 else .[0] | constant end].name), inputs: $inputs, exchange: ($inputs[0] // .name)} + limits
         | .unformed = (. as $row | [range($row.lanes) | lane("float"; "unformed"; $row.source + .)])]
 } + (functions as $functions | interface($records; $functions) as $interface | if $interface == [] and $stages == [] then {} else {interface: {
     digest: $digest,
     records: ($interface | INDEX(.[] | select(in($records)); .) | map_values(layout($functions))),
     scalars: ($interface - ($records | keys) - ["void", "char", "bool", "size_t"] | INDEX(.) | map_values({measured: "SCALAR(\(.))"})),
-    cases: ($interface + ["material_role", "material_scalar", "material_field_kind"] | INDEX(.[] | select(in($enumerations)); .) | map_values($enumerations[.] | cases | INDEX(.name) | map_values(.value)))
+    cases: ($interface + ["material_role", "material_scalar", "material_field_kind", "material_transform"] | INDEX(.[] | select(in($enumerations)); .) | map_values($enumerations[.] | cases | INDEX(.name) | map_values(.value)))
 }} end)

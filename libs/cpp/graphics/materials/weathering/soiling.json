@@ -1,0 +1,42 @@
+{
+    "material_dust": {
+        "household": {
+            "lint": { "length": 0.006, "length_spread": 1.5, "width": 2e-5, "width_spread": 0.6, "depth": 1e-5, "curvature_spread": 300.0, "orientation_spread": 3.1416, "density": 0.005, "density_spread": 2.0, "seed": 7 },
+            "color": [0.33, 0.29, 0.25],
+            "hiding": 0.14,
+            "up": [0.0, 0.0, 1.0],
+            "settling": 0.8,
+            "gathering": 1.6,
+            "reach": 0.004,
+            "grain": 0.00022,
+            "specks": 0.35,
+            "clouding": 0.7,
+            "cloud": 0.12,
+            "seed": 8
+        }
+    },
+    "material_fingerprints": {
+        "hand": {
+            "extent": [0.015, 0.021],
+            "ridge": 0.00048,
+            "spacing": 0.034,
+            "share": 0.55,
+            "direction": 1.5708,
+            "disorder": 0.5,
+            "slide": 0.3,
+            "core": 0.12,
+            "stem": 0.005,
+            "slant": 0.245,
+            "arch": 0.35,
+            "arched": -0.75,
+            "looped": -0.35,
+            "margin": 0.24,
+            "strain": 0.0002,
+            "unevenness": 0.25,
+            "roughness": 0.42,
+            "color": [0.75, 0.72, 0.66],
+            "hiding": 0.1,
+            "seed": 3
+        }
+    }
+}
