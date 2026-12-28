@@ -32,7 +32,9 @@ def painted(cube: bpy.types.Object, color: tuple[float, float, float, float]) ->
     """Gives a bare mesh one plain material."""
     material = bpy.data.materials.new("Limestone")
     shader = next(node for node in settled(tree_of(material)).nodes if node.bl_idname == bpy.types.ShaderNodeBsdfPrincipled.__name__)
-    shader.inputs["Base Color"].default_value = color
+    base = shader.inputs["Base Color"]
+    assert isinstance(base, bpy.types.NodeSocketColor)
+    base.default_value = color
     assert isinstance(cube.data, bpy.types.Mesh)
     cube.data.materials.append(material)
     return material

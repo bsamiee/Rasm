@@ -32,11 +32,6 @@ from rasm.review.viewer import HistoryBrowser, hold_original
 from .catalog import effect_chain
 from .export import delivery
 
-# --- [VALUES] ---------------------------------------------------------------------------
-
-FLIP: Final = Path("flip.svg")
-VERTICAL: Final = Path("flip-vertical.svg")
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -62,7 +57,7 @@ scopes: Final = Scopes(frames=frames)
 proof: Final = SoftProof(frames=frames, destination=delivered, follows=(delivery.attachment,))
 history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", frames=frames, view=exposed, follow_scene=True)
 meter: Final = AutoExposure(catalog=effect_chain.catalog, exposure=exposure, stops=item_key(Exposure.stops), gain=gain)
-calibration: Final = ChartCalibration(charts=ChartEditing(horizontal=FLIP, vertical=VERTICAL), effects=effect_chain.commands)
+calibration: Final = ChartCalibration(charts=ChartEditing(horizontal=Path("flip.svg"), vertical=Path("flip-vertical.svg")), effects=effect_chain.commands)
 comparison: Final = EffectComparison(
     catalog=effect_chain.catalog,
     tiles=effect_chain.tiles,
