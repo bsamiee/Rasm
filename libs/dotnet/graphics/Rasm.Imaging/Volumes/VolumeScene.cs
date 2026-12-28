@@ -28,9 +28,6 @@ public sealed partial record Volume {
     [Description("Way in meters its billows and wisps travel each second in the world, as wind carries them")]
     public Vector3 Wind { get; init; }
 
-    [Description("Times a second its billows turn into others"), Range(0d, double.PositiveInfinity), Usual(0d, 1d)]
-    public float Change { get; init; }
-
     [Description("Way in meters a flame's folds rise each second"), Range(0d, double.PositiveInfinity), Usual(0d, 5d)]
     public float Rise { get; init; }
 
@@ -46,7 +43,7 @@ public sealed partial record Volume {
     [Description("Number of the volume its color comes from, in place of the tint")]
     public Option<int> Color { get; init; }
 
-    internal bool Moves => (Wind != Vector3.Zero || Change is not 0f) && Variation > 0f || (Form is VolumeForm.Flame && Rise is not 0f);
+    internal bool Moves => (Wind != Vector3.Zero || Noise.Evolution is not 0f) && Variation > 0f || (Form is VolumeForm.Flame && Rise is not 0f);
 }
 
 // --- [SCENE]

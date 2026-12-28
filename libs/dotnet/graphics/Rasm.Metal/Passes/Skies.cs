@@ -88,8 +88,7 @@ internal static class Atmospheres {
             time = (float)sky.Time,
             clouds = (effect_cloud_drawing*)Some(sky.Settings.Clouds).Filter(static decks => !decks.IsEmpty).Map(decks => (nint)pins.Of<effect_cloud_drawing>(new[] {
                 sky.Drawing.Parameters(count: (uint)decks.Count, frame: unchecked((uint)long.CreateTruncating(double.Round(240d * sky.Time)))) with {
-                    decks = pins.Of<effect_cloud_deck>(decks.Map(deck => deck.Parameters(working: Gamut.StandardRgb, pins: pins,
-                        noise_density_seed: Seeded(sky, unchecked((int)deck.Seed)), paint_look_colors: default, paint_look_glow: default)).ToArray()),
+                    decks = pins.Of<effect_cloud_deck>(decks.Map(deck => deck.Parameters(working: Gamut.StandardRgb, pins: pins, paint_look_colors: default, paint_look_glow: default)).ToArray()),
                 },
             })).IfNone(0),
             night = (effect_sky_night*)sky.Settings.Night.Map(night => (nint)pins.Of<effect_sky_night>(new[] {
