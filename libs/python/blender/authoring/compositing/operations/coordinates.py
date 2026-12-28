@@ -1,19 +1,19 @@
 """Image coordinates, camera frames, projective mapping, and border sampling."""
 
 from enum import IntEnum
-from typing import Final, Literal, Self
+from typing import Annotated, Final, Literal, Self
 
 import bpy
 from expression import Option, Some
 import msgspec
 import numpy
 import OpenImageIO
-from rasm.nodes.expressions.conditions import menu_switch, switch, where
-from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, project_point, separate_matrix, transform_direction, transform_point
-from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 
 from rasm.compositing.color.transforms import AXES
 from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.conditions import menu_switch, switch, where
+from rasm.nodes.expressions.matrices import combine_matrix, combine_transform, invert_matrix, multiply_matrices, project_point, separate_matrix, transform_direction, transform_point
+from rasm.nodes.expressions.values import combine_xyz, Expr, Input, math, set_alpha, vector_math
 from rasm.nodes.interfaces.menus import MenuItem, MenuItems
 from rasm.nodes.interfaces.sockets import Socket
 from rasm.rasters.frames import Homography
@@ -175,6 +175,24 @@ class FrameSpace(msgspec.Struct, frozen=True, kw_only=True):
         return switch(invert_matrix(pixel).at("Invertible", bpy.types.NodeSocketBool), (0.0, 0.0, 0.0, 0.0), image)
 
 
+class Placement(msgspec.Struct, frozen=True, kw_only=True):
+    """Where a picture lies in the frame: scaled, sheared and turned about a pivot, then moved."""
+
+    position: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Offset in frame fractions")] = (0.0, 0.0)
+    rotation: Annotated[Input[float], msgspec.Meta(description="Turn about the pivot", extra={"unit": "rad"})] = 0.0
+    scale: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Size along each frame axis, mirrored below 0")] = (1.0, 1.0)
+    skew: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Horizontal and vertical shear", extra={"unit": "rad"})] = (0.0, 0.0)
+    pivot: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Point that scale, shear and turn keep in place, in frame fractions")] = (0.5, 0.5)
+
+    def matrix(self, space: FrameSpace, /) -> Expr:
+        """Transform of positions over the greater frame side, inside a graph."""
+        return space.placement(self.position, self.rotation, self.scale, self.skew, self.pivot)
+
+    def placed(self, image: Expr, space: FrameSpace, /) -> Expr:
+        """Image laid in the frame, transparent past its edges, inside a graph."""
+        return space.placed(image, self.matrix(space))
+
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [EXTENTS]
@@ -270,4 +288,4 @@ def extended(source: Input[float], uv: Expr, borders: Border | Input[float] | tu
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BORDERS", "PIN_ROWS", "Border", "FrameSpace", "PixelGrid", "dimensions", "extended", "folded", "pin_rows", "pinned", "shorter", "uv_mapped"]
+__all__ = ["BORDERS", "PIN_ROWS", "Border", "FrameSpace", "PixelGrid", "Placement", "dimensions", "extended", "folded", "pin_rows", "pinned", "shorter", "uv_mapped"]
