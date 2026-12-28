@@ -160,7 +160,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
             };
             return new View.Layers(drag.Drawn(Plane, s_gridlines + regions + wires.Map(held => Wired(held.Wire, held.Route, cycles)) + Seq(new View.Plotted(Plane, labels).Grown())).Grown()
                 .Cons(Refusal.ToSeq())) {
-                Behavior = Behavior.None with { Drop = Editor.Rewires ? Some(new Drop((transfer, _, _) => Detached(transfer))) : None },
+                Behavior = Behavior.None with { Drop = Editor.Rewires ? Some(Drop.Of<Seq<Seq<Key>>>((paths, _, _) => Detached(paths))) : None },
             }.Grown();
         }
     }
@@ -303,7 +303,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                         .Map<Command<Unit>>(static join => Row.Run<Unit>(join.Name, _ => join.Run)).ToSeq(),
                     .. attached.Bind(wire => (Editor.Chosen.IsSome ? Seq<Command<Unit>>(Row.Run<Unit>(Say("Graph.Choose", Ends(wire)), _ => Chose(wire.Identity))) : []).Add(Disconnecting(wire))),
                 ],
-                Drop = !Editor.Rewires ? None : Some(new Drop((transfer, _, _) => Lifted(transfer).Map(lifted => lifted.Port == port.Key ? unitIO : Join(port, lifted).Run))),
+                Drop = !Editor.Rewires ? None : Some(Drop.Of<Seq<Seq<Key>>>((paths, _, _) => Lifted(paths).Map(lifted => lifted.Port == port.Key ? unitIO : Join(port, lifted).Run))),
             },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Handle,
@@ -316,7 +316,7 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
                 Interaction = new Interaction.Choose([key], chosen.IsSome ? None : Selecting) {
                     Hovered = Editor.Hovered.Map<Func<Option<Key>, IO<Unit>>>(hovered => over => hovered.Write(EditPhase.Preview, over.Map(_ => port.Key))),
                 },
-                Lift = !Editor.Rewires ? None : Some(Lift.Of(_ => new DataTransfer.Keys([Seq(port.Key.Node, port.Key.Port) + carried.ToSeq()])) with {
+                Lift = !Editor.Rewires ? None : Some(Lift.Of(_ => Seq(Seq(port.Key.Node, port.Key.Port) + carried.ToSeq())) with {
                     Preview = Some<Func<Vector2, View>>(pointer => Preview(port, carried, pointer)),
                 }),
             },
@@ -331,14 +331,14 @@ internal sealed record GraphDrawing(NodeGraph Editor, Graph Graph, PlacedGraph P
         return (name, change, Committed(to.Key.Identity, name, change));
     }
 
-    private Fin<IO<Unit>> Detached(DataTransfer transfer)
-        => Lifted(transfer).Map(lifted => lifted.Wire.Bind(Graph.FindWire).Map(Disconnected).IfNone(unitIO));
+    private Fin<IO<Unit>> Detached(Seq<Seq<Key>> paths)
+        => Lifted(paths).Map(lifted => lifted.Wire.Bind(Graph.FindWire).Map(Disconnected).IfNone(unitIO));
 
-    private static Fin<(PortKey Port, Option<Key> Wire)> Lifted(DataTransfer transfer)
-        => transfer switch {
-            DataTransfer.Keys { Paths: [[var node, var port], ..] } => (new PortKey(node, port), Option<Key>.None),
-            DataTransfer.Keys { Paths: [[var node, var port, var wire], ..] } => (new PortKey(node, port), Some(wire)),
-            DataTransfer.Keys or DataTransfer.Files or DataTransfer.Text or DataTransfer.Color => Fault.Of(SkiaReason.Unfit, transfer),
+    private static Fin<(PortKey Port, Option<Key> Wire)> Lifted(Seq<Seq<Key>> paths)
+        => paths switch {
+            [[var node, var port], ..] => (new PortKey(node, port), Option<Key>.None),
+            [[var node, var port, var wire], ..] => (new PortKey(node, port), Some(wire)),
+            _ => Fault.Of(SkiaReason.Unfit, (DataTransfer)paths),
         };
 
     private View Preview(PlacedPort source, Option<Key> carried, Vector2 pointer) {

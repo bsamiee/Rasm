@@ -65,7 +65,7 @@ internal sealed class AppKitDragging : NSObject, INSDraggingSource {
             NSDraggingContext.WithinApplication => NSDragOperation.Copy | NSDragOperation.Move,
             NSDraggingContext.OutsideApplication => LocalTransfer.Resolve(_carried.Find(session.DraggingSequenceNumber).Bind(static held => held.Token)
                     || Optional(session.DraggingPasteboard.GetStringForType(LocalTransfer.Format)))
-                .Exists(static transfer => transfer is DataTransfer.Keys) ? NSDragOperation.None : NSDragOperation.Copy,
+                .Exists(static transfer => transfer is Seq<Seq<Key>>) ? NSDragOperation.None : NSDragOperation.Copy,
         };
 
     [Export("draggingSession:movedToPoint:")]
@@ -118,7 +118,7 @@ public static class AppKitPasteboard {
         => LocalTransfer.Resolve(Optional(board.GetStringForType(LocalTransfer.Format)), clipboard)
             || ReadFiles(board)
             || ReadColor(board)
-            || Written(board).Map(static DataTransfer (text) => new DataTransfer.Text(text));
+            || Written(board).Map(static DataTransfer (text) => text);
 
     internal static Option<string> Written(NSPasteboard board) => Optional(board.GetStringForType(TextType));
 
@@ -137,7 +137,7 @@ public static class AppKitPasteboard {
     private static Option<DataTransfer> ReadColor(NSPasteboard board) {
         if (board.GetAvailableTypeFromArray([ColorType]) is null) return None;
         using NSColor? color = NSColor.FromPasteboard(board);
-        return Optional(color).Bind(AppKitAppearance.Tone).Map(static DataTransfer (tone) => new DataTransfer.Color(tone));
+        return Optional(color).Bind(AppKitAppearance.Tone).Map(static DataTransfer (tone) => tone);
     }
 
     // --- [WRITING]
@@ -156,12 +156,12 @@ public static class AppKitPasteboard {
 
     internal static Fin<T> WithWriters<T>(DataTransfer transfer, Option<string> token, Func<Seq<INSPasteboardWriting>, Fin<T>> consume) {
         return transfer switch {
-            DataTransfer.Keys => WithItem(static _ => true),
-            DataTransfer.Text text => WithItem(item => item.SetStringForType(text.Value, TextType)),
-            DataTransfer.Files { Entries.IsEmpty: true } => Fault.Of(SkiaReason.Missing, transfer),
-            DataTransfer.Files files => Owned(files.Entries.Map(static entry => new Func<NSUrl>(() => NSUrl.FromFilename(entry.FullName))),
+            Seq<Seq<Key>> => WithItem(static _ => true),
+            string text => WithItem(item => item.SetStringForType(text, TextType)),
+            null or Seq<FileSystemInfo> { IsEmpty: true } => Fault.Of(SkiaReason.Missing, transfer),
+            Seq<FileSystemInfo> files => Owned(files.Map(static entry => new Func<NSUrl>(() => NSUrl.FromFilename(entry.FullName))),
                 urls => consume(urls.Map(static INSPasteboardWriting (url) => url))),
-            DataTransfer.Color color => WithItem(item => ColorItem(item, color.Value)),
+            Unicolour color => WithItem(item => ColorItem(item, color)),
         };
 
         Fin<T> WithItem(Func<NSPasteboardItem, bool> fill) {

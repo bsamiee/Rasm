@@ -140,8 +140,8 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         Option<Unicolour> shown = current || Value.Reference.Map(color => In(color, gamut)) || Value.Default.Map(color => In(color, gamut));
         View patch = current.Map(Patch).IfNone(Bound.Blank) with {
             Behavior = Behavior.None with {
-                Lift = Value.Value.Map(static color => Lift.Of(_ => new DataTransfer.Color(color))),
-                Drop = Value.Settable ? Some(Drop.Of<DataTransfer.Color>((drop, _, _) => Value.Write(EditPhase.Commit, In(drop.Value, gamut)))) : None,
+                Lift = Value.Value.Map(static color => Lift.Of(_ => color)),
+                Drop = Value.Settable ? Some(Drop.Of<Unicolour>((dropped, _, _) => Value.Write(EditPhase.Commit, In(dropped, gamut)))) : None,
             },
         };
         View face = (current.Exists(static color => !color.IsInRgbGamut) ? patch.WithState(StyleState.Warning) : patch) with {

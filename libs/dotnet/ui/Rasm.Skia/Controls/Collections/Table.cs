@@ -185,8 +185,12 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
                             }))) { Style = StyleRole.Header, BoxSizing = fillWidth with { Sticks = PhysicalAxis.Vertical } }, Seq<Command<Unit>>(), Option<View>.None),
                     TableEntry<T>.Datum { Value: var datum } => Filled(datum),
                 };
-                Option<Drop> drop = Moved.Map(moved => new Drop((transfer, _, placement) => Moving(transfer).ToFin(Fault.Of(SkiaReason.Unfit, transfer))
-                    .Bind(keys => moved(keys, target, placement))) { Nests = Collection.Children.IsSome });
+                Option<Drop> drop = Moved.Map(moved => Drop.Of<Seq<Seq<Key>>>((paths, _, placement) => moved(
+                    paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, Collection.ScopeDescendants)).Strict(), target, placement)) with {
+                    Nests = Collection.Children.IsSome,
+                    Own = Some<Func<Seq<Key>, Placement, Option<Fin<IO<Unit>>>>>((keys, placement) => Some(keys.Filter(rows.ByKey.ContainsKey).Strict())
+                        .Filter(static own => !own.IsEmpty).Map(own => moved(own, target, placement))),
+                });
                 return (drop.IsSome ? new Flex(PhysicalAxis.Vertical, body) { BoxSizing = fillWidth with { Sticks = body.BoxSizing.Sticks } } : body) with {
                     Key = row.Key,
                     Behavior = body.Behavior with { Menu = menu, Drop = drop, Help = help },
@@ -210,13 +214,6 @@ internal sealed record Table<T>(CollectionView<T> Collection, Content<Seq<T>> Ro
                     })]) { BoxSizing = fillWidth }, Actions(datum, row.Key), match.Bind(found => found.Reasons(Collection.Asked, context.Format.Culture)));
                 }
             }
-
-            Option<Seq<Key>> Moving(DataTransfer transfer)
-                => (transfer.Origin.Filter(rows.ByKey.ContainsKey).Strict(), transfer) switch {
-                    ( { IsEmpty: false } own, _) => Some(own),
-                    (_, DataTransfer.Keys { Paths: var paths }) => Some(paths.Filter(static path => !path.IsEmpty).Map(path => Keyed.Address(path, Collection.ScopeDescendants)).Strict()),
-                    (_, DataTransfer.Files or DataTransfer.Text or DataTransfer.Color) => None,
-                };
 
             Interaction.Choose choose = new(rows.Selectable, Collection.Chosen) {
                 Hovered = Hovered,

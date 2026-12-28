@@ -256,7 +256,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     internal Behavior Transfers(Func<Key, Option<(Seq<Key> Path, Seq<T> Items)>> find, bool moves = false) {
         return Behavior.None with {
             Lift = moves || Lifted.IsSome || Carried.IsSome
-                ? Some(Lift.Of(moving => Lifted.Map(lift => lift(Held(moving, static row => row.Items))).IfNone(() => new DataTransfer.Keys(Held(moving, static row => row.Path)))) with {
+                ? Some(Lift.Of(moving => Lifted.Map(lift => lift(Held(moving, static row => row.Items))).IfNone(() => Held(moving, static row => row.Path))) with {
                     Outside = Carried.Map<Func<Seq<Key>, Func<EditPhase, IO<bool>>>>(carry => moving => carry(Held(moving, static row => row.Items).Choose(static items => items.Last))),
                 }) : None,
             Drop = Dropped,

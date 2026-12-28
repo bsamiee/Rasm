@@ -139,12 +139,12 @@ public sealed class CollectionViewTests(RasterFixture ui) {
             Carried = Some<Func<Seq<Key>, Func<EditPhase, IO<bool>>>>(moving => _ => carried.SwapIO(held => held + moving).Map(static _ => true)),
         };
         CollectionView<Key> named = parts with {
-            Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static moving => new DataTransfer.Text(string.Join('\n', moving.Map(static chain => string.Join('/', chain.Map(static key => key.Identifier)))))),
+            Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static moving => string.Join('\n', moving.Map(static chain => string.Join('/', chain.Map(static key => key.Identifier))))),
         };
         Lift Lifted(CollectionView<Key> view) => Assert.Single(Flattened(view, ui.Context).Choose(static drawn => drawn.Behavior.Lift));
 
-        Assert.Equal<Seq<Key>>([[wall, brick]], Assert.IsType<DataTransfer.Keys>(Lifted(parts).Payload([brick]).Run()).Paths);
-        Assert.Equal(new DataTransfer.Text("wall/brick"), Lifted(named).Payload([brick]).Run());
+        Assert.Equal<Seq<Key>>([[wall, brick]], Assert.IsType<Seq<Seq<Key>>>(Lifted(parts).Payload([brick]).Run().Value));
+        Assert.Equal("wall/brick", Lifted(named).Payload([brick]).Run().Value);
         Assert.True(Assert.Single(Lifted(named).Outside.ToSeq())([brick])(EditPhase.Commit).Run());
         Assert.Equal<Key>([brick], carried.Value);
     }
@@ -159,18 +159,18 @@ public sealed class CollectionViewTests(RasterFixture ui) {
         CollectionView<Key> materials = new(Bound.ReadOnly(RasterFixture.Pane, "Materials", keys), static key => new Item<Key>(key.Identifier), identity) {
             Arrangement = arrangement,
             Columns = Some(Seq(new Column<Key>(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) })),
-            Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static _ => new DataTransfer.Text("own")),
-            Dropped = Some(Drop.Of<DataTransfer.Text>((text, _, _) => Observe(dropped)(text.Value))),
+            Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static _ => "own"),
+            Dropped = Some(Drop.Of<string>((text, _, _) => Observe(dropped)(text))),
         };
         View folder = new View.Flex(PhysicalAxis.Vertical, materials.Grown()) {
-            Behavior = Behavior.None with { Drop = Drop.Of<DataTransfer.Files>((_, _, _) => Observe(dropped)("files")) },
+            Behavior = Behavior.None with { Drop = Drop.Of<Seq<FileSystemInfo>>((_, _, _) => Observe(dropped)("files")) },
         };
         Mount mount = ui.Open(folder, new SKSize(480f, 320f));
         (SKRect from, SKRect to) = (Framed(mount, keys[0]), Framed(mount, keys[1]));
         SKPoint target = new(to.MidX, to.MidY);
 
         _ = Dispatch(mount, (Pointer(EditPhase.Begin, new SKPoint(from.MidX, from.MidY)), 10, None), (Pointer(EditPhase.Preview, target), 40, None),
-            (Pointer(EditPhase.Commit, target), 70, None), (new InputEvent.Drop(EditPhase.Commit, target, new DataTransfer.Text("elsewhere")), 100, None));
+            (Pointer(EditPhase.Commit, target), 70, None), (new InputEvent.Drop(EditPhase.Commit, target, "elsewhere"), 100, None));
 
         Assert.Equal<string>(["elsewhere"], dropped.Value);
     }

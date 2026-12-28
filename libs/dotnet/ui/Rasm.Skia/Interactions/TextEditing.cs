@@ -71,7 +71,7 @@ internal sealed record FlowSelection(Interaction.Select Select, HitTarget Aim, L
                 @default: static (held, act) => held.Perform.Convention.TextMoveFor(act, held.Perform.Modifiers)
                     .Bind(move => held.This.Moved(move.Direction, move.By, move.Extend)),
                 copy: static held => held.This.Select.Secret ? Some(new Reply([], None))
-                    : Some(held.This.Flow.Selected).Filter(static copied => copied.Length > 0).Map(static copied => Interaction.Carried(IO.pure<DataTransfer>(new DataTransfer.Text(copied)))),
+                    : Some(held.This.Flow.Selected).Filter(static copied => copied.Length > 0).Map(static copied => Interaction.Carried(IO.pure<DataTransfer>(copied))),
                 selectAll: static held => held.This.Spanning.Stepped(static current => Some(TextPress.Whole(current.Text)))),
             Gesture.EditText { Command: TextEditCommand.Move move } => Moved(move.Direction, move.By, move.Extend),
             Gesture.EditText { Command: TextEditCommand.Selection selection } when !Select.Secret && selection.Matches(0)
@@ -215,7 +215,7 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
 
     private Option<Reply> Copied(TextEditorState state, TextEditorState draft, bool cut)
         => Secret || !draft.Selection.HasSelection ? None
-            : Some(Preview(state, cut ? draft.Delete(CaretDirection.Backward) : state, Some(IO.pure<DataTransfer>(new DataTransfer.Text(draft.Selection.Selected)))));
+            : Some(Preview(state, cut ? draft.Delete(CaretDirection.Backward) : state, Some(IO.pure<DataTransfer>(draft.Selection.Selected))));
 
     private Reply Confirmed(TextEditorState state, bool command) {
         TextEditorState finished = state.FinishComposition();

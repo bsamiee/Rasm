@@ -119,7 +119,7 @@ public sealed class TableTests(RasterFixture ui) {
         Atom<Seq<(Seq<Key> Rows, Key Beside, Placement At)>> moved = Atom(Seq<(Seq<Key> Rows, Key Beside, Placement At)>());
         CollectionView<Key> table = Tabled<Key>(keys, identity, [new Column<Key>(new Key.Named("name"), "Name") { Text = Some<Func<Key, string>>(static key => key.Identifier) }]) with {
             Moved = Some<Func<Seq<Key>, Key, Placement, Fin<IO<Unit>>>>((rows, beside, at) => Observe(moved)((rows, beside, at))),
-            Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static _ => new DataTransfer.Text("brick")),
+            Lifted = Some<Func<Seq<Seq<Key>>, DataTransfer>>(static _ => "brick"),
         };
         Mount mount = ui.Open(table, new SKSize(320f, 240f));
         (SKRect from, SKRect to) = (Framed(mount, keys[0]), Framed(mount, keys[2]));
