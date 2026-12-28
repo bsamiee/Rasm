@@ -364,7 +364,8 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
                    from fill in path.Fill.Traverse(Color).As()
                    from hatch in path.Hatch
                        .Filter(held => held.Pitch is > 0d and < double.PositiveInfinity && held.Width is > 0d and < double.PositiveInfinity && double.IsFinite(path.HatchAngle))
-                       .Traverse(held => Color(held.Ink).Map(ink => (held.Pitch, held.Width, Ink: ink))).As()
+                       .Traverse(held => Color(held.Ink).Bind(ink => Paint.Hatch.Lines(
+                           new ColorValue.Fixed(ink), (float)double.RadiansToDegrees(path.HatchAngle), (float)(held.Pitch / double.Sqrt(2d)), (float)held.Width))).As()
                    from dash in path.Dash
                        .Filter(held => path.Width > 0d && !held.Lengths.IsEmpty)
                        .Traverse(held => PathEffect.Dash.Validated(held.Cycle.Map(length => (float)(length / path.Width)))).As()
@@ -382,8 +383,7 @@ internal sealed record CalloutSheet(double Radius, Option<LensOutline> Outline, 
                                Patterns = dash.Map(static held => Seq<PathEffect>(held)).ToSeq(),
                            }).ToSeq(),
                            Fills = fill.Map(static color => (Paint)new Paint.Solid(new ColorValue.Fixed(color))).ToSeq()
-                               + hatch.Map(held => (Paint)new Paint.Hatch(
-                                   new ColorValue.Fixed(held.Ink), (float)double.RadiansToDegrees(path.HatchAngle), (float)(held.Pitch / double.Sqrt(2d)), (float)held.Width)).ToSeq(),
+                               + hatch.Map(static held => (Paint)held).ToSeq(),
                            Lengths = [(LengthProperty.Stroke, width)],
                        }))
                        : None,

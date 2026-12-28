@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Media;
@@ -10,20 +11,20 @@ namespace Rasm.Skia.Styling;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record Halo(ColorValue Color, float Width, float Blur);
-
 public sealed record TextPaint : Monoid<TextPaint> {
     public static TextPaint Empty { get; } = new();
 
     public Option<ColorValue> Background { get; init; }
-    public Option<Halo> Halo { get; init; }
-    public Option<float> Outline { get; init; }
+    [Description("Shadows of the letters. A spread without an offset is a halo")]
+    public Option<Seq<Shadow>> Shadows { get; init; }
+    [Description("Draws the letters as their outline alone")]
+    public Option<Stroke> Outline { get; init; }
     public HashMap<ushort, ColorValue> Palette { get; init; }
 
     public TextPaint Combine(TextPaint rhs)
         => new() {
             Background = rhs.Background | Background,
-            Halo = rhs.Halo | Halo,
+            Shadows = rhs.Shadows | Shadows,
             Outline = rhs.Outline | Outline,
             Palette = Palette.Union(rhs.Palette, static (_, _, over) => over),
         };
@@ -178,8 +179,8 @@ public sealed partial class LengthProperty {
 
 [SmartEnum]
 public sealed partial class ContextColor {
-    public static readonly ContextColor Fill = new(static style => toSeq(style.Fills.IfNone([]).AsEnumerable().OfType<Paint.Solid>().Select(static solid => solid.Color)));
-    public static readonly ContextColor Stroke = new(static style => style.Strokes.IfNone([]).Map(static stroke => stroke.Color));
+    public static readonly ContextColor Fill = new(static style => style.Fills.IfNone([]).Choose(static fill => fill.Plain));
+    public static readonly ContextColor Stroke = new(static style => style.Strokes.IfNone([]).Choose(static stroke => stroke.Paint.Plain));
     public static readonly ContextColor Text = new(static style => style.Text.ToSeq());
 
     [UseDelegateFromConstructor]

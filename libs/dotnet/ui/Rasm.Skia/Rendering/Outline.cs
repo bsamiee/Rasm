@@ -23,6 +23,8 @@ internal abstract class Outline : IDisposable {
 
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawRoundRect(_shape, paint);
 
+        internal override SKPath Dashed(StrokeLine line) => Built(path => path.AddRoundRect(_shape, SKPathDirection.Clockwise)).Using(line.Fitted);
+
         internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipRoundRect(_shape, operation, antialias: true);
 
         internal override void Inset(SKCanvas canvas, SKRect reach, SKPaint paint) {
@@ -53,6 +55,8 @@ internal abstract class Outline : IDisposable {
         internal SKPath Path => path;
 
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawPath(Path, paint);
+
+        internal override SKPath Dashed(StrokeLine line) => line.Fitted(Path);
 
         internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipPath(Path, operation, antialias: true);
 
@@ -100,6 +104,8 @@ internal abstract class Outline : IDisposable {
     // --- [DRAWING]
 
     internal abstract void Draw(SKCanvas canvas, SKPaint paint);
+
+    internal abstract SKPath Dashed(StrokeLine line);
 
     internal abstract void Clip(SKCanvas canvas, SKClipOperation operation);
 

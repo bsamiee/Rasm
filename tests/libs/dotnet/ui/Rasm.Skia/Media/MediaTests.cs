@@ -1,6 +1,7 @@
 using System.Numerics;
 using CsCheck;
 using Rasm.Skia.Media;
+using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Tests.Rendering;
 using Rasm.Testing;
@@ -69,6 +70,24 @@ public sealed class MediaTests(RasterFixture raster) {
 
     [Fact]
     public void ADottedStrokeCanHaveZeroLengthMarksWithPositiveGaps() => Assert.Equal<float>([0f, 4f], PathEffect.Dash.Validated([0f, 4f]).ThrowIfFail().Rhythm);
+
+    [Fact]
+    public void AFittedDashOpensAndClosesEachLineOnAWholeMark()
+        => Gen.Int[60, 4_000].Sample(static tenths => {
+            float length = tenths / 10f;
+            Stroke stroke = new(new ColorValue.Ground()) { Patterns = [[PathEffect.Dash.Validated([3f, 2f]).ThrowIfFail() with { Fits = true }]] };
+            using SKPath line = Outline.Built(path => {
+                path.MoveTo(0f, 0f);
+                path.LineTo(length, 0f);
+            });
+            using SKPath dashed = stroke.Line(2f, 0u, 0f).Fitted(line);
+            using SKPathMeasure measure = new(dashed);
+            float mark = measure.Length;
+            do Assert.Equal(mark, measure.Length, 0.02f);
+            while (measure.NextContour());
+
+            Assert.Equal(length, dashed.Bounds.Right, 0.02f);
+        }, threads: 1);
 
     // --- [FILTERS]
 

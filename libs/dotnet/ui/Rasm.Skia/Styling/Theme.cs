@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing.Values;
 using Rasm.Skia.Hosting;
@@ -41,6 +42,14 @@ public sealed record Theme(ColorScheme ColorScheme, Metrics Metrics, TypeScale T
         => host with {
             Tiers = TierStyle.Standard.Union(host.Tiers, static (_, _, stated) => stated)
                 .Map(static (tier, style) => tier == Tier.Panel || tier == Tier.Body ? style : style with { Backdrop = new Backdrop.Glass(GlassStyle.Regular) }),
+        };
+
+    [Description("Quiet lines on black for a dense panel. Only letters and data reach white")]
+    public static Theme Instrument(Theme host)
+        => host with {
+            ColorScheme = host.ColorScheme with { Ground = Css.Black, Ink = Css.White, Distinction = 0.045d, Fills = (4, 5, 6) },
+            Rounding = host.Rounding with { Share = 0f },
+            Rules = host.Rules.Combine(StyleSheet.Hueless).Combine(StyleSheet.Instrument),
         };
 
     public Fin<SolvedTheme> Solved(HostAppearance host) {
@@ -312,9 +321,7 @@ public closed record Backdrop {
     }
 
     internal Seq<Filter> Effects => this switch {
-        Blur { Saturation: not 1d and var saturation } blur
-            => Filter.Css.Validated(FilterFunction.Saturate, (float)saturation).Map(static Filter (css) => css).ToOption().ToSeq() + blur.Filters,
-        Blur blur => blur.Filters,
+        Blur blur => Filter.Css.Chain((FilterFunction.Saturate, (float)blur.Saturation)) + blur.Filters,
         Glass glass => glass.Sheet.Map(static sheet => sheet.Effects).IfNone([]) + glass.Filters,
         Solid => [],
     };
@@ -339,11 +346,7 @@ public sealed record GlassSheet {
     public Fraction Surroundings { get; init; }
 
     internal Seq<Filter> Effects
-        => Seq((Function: FilterFunction.Blur, Amount: float.Max(Radius, BackRadius), Neutral: 0f),
-                (Function: FilterFunction.Saturate, Amount: Saturation, Neutral: 1f),
-                (Function: FilterFunction.Brightness, Amount: Brightness, Neutral: 1f))
-            .Filter(static row => row.Amount.CompareTo(row.Neutral) is not 0)
-            .Choose(static row => Filter.Css.Validated(row.Function, row.Amount).Map(static Filter (css) => css).ToOption()).Strict();
+        => Filter.Css.Chain((FilterFunction.Blur, float.Max(Radius, BackRadius)), (FilterFunction.Saturate, Saturation), (FilterFunction.Brightness, Brightness));
 
     internal bool Mirrors => Room > Fraction.MinValue;
 

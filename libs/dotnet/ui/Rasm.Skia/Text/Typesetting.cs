@@ -1,4 +1,5 @@
 using System.Globalization;
+using Rasm.Skia.Media;
 using Rasm.Skia.Styling;
 using Rasm.Traversals;
 using Rasm.Typography;
@@ -9,12 +10,14 @@ namespace Rasm.Skia.Text;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal sealed record GlyphInk(SKColorF Color, Option<SKColorF> Ground, Option<(SKColorF Color, float Width, float Blur)> Halo) {
+internal sealed record GlyphInk(SKColorF Color, Option<SKColorF> Ground, Seq<(Shadow Shadow, SKColorF Color)> Shadows) {
     internal bool InheritsColor { get; init; }
     internal Option<SKColorF> UnderlineColor { get; init; }
 }
 
-internal sealed record Inking(GlyphInk Plain, Seq<GlyphInk> Spans, Option<float> Outline, Option<((int Start, int End) Range, SKColorF Color)> Selection) {
+internal sealed record Inking(GlyphInk Plain, Seq<GlyphInk> Spans, Option<Stroke> Outline, Option<((int Start, int End) Range, SKColorF Color)> Selection) {
+    internal Seq<(Shadow Shadow, SKColorF Color)> Shadows => Plain.Cons(Spans).Bind(static ink => ink.Shadows).Distinct().Rev().Strict();
+
     internal GlyphInk Of(Option<int> run) => run.Bind(index => Spans.At(index)).IfNone(Plain);
 }
 
@@ -95,7 +98,7 @@ internal static class Typesetting {
                 Colors = toHashMap(toSeq(paint.Palette.AsIterable()).Choose(entry => style.Color(entry.Value).Map(color => (entry.Key, (SKColor)color)))),
             }),
         }, new GlyphInk(Colored(style), paint.Background.Bind(style.Color),
-            paint.Halo.Bind(halo => style.Color(halo.Color).Map(color => (color, halo.Width, halo.Blur)))));
+            style.Cast(paint.Shadows.IfNone([]).Filter(static shadow => !shadow.Inside))));
     }
 
     private static SKColorF Colored(RoleStyle style) => style.Color(style.Text).IfNone(SKColors.Transparent);

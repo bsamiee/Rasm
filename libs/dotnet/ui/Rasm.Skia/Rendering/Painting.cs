@@ -102,7 +102,7 @@ internal sealed record PaintContext(SKMatrix Device) {
                     (sum.Color.Mix(next.Color, ColourSpace.Oklab, next.Weight / (sum.Weight + next.Weight)), sum.Weight + next.Weight)).Color)),
         };
 
-    internal Option<SKColorF> Lead(LayoutNode layout) => (layout.Style.Strokes.Head.Map(static stroke => stroke.Color) || layout.Style.Solid).Bind(value => Color(value, layout));
+    internal Option<SKColorF> Lead(LayoutNode layout) => layout.Style.Lead.Bind(value => Color(value, layout));
 
     private static RoleStyle Toned(LayoutNode layout, StyleState tone) {
         HashSet<StyleState> states = layout.Style.Phase.Marks.TryAdd(tone);

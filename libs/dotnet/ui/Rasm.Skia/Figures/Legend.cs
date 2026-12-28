@@ -1,13 +1,11 @@
 using System.ComponentModel;
 using System.Numerics;
-using MathNet.Numerics;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Skia.Interactions;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
-using Rasm.Skia.Rendering;
 using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Figures;
@@ -41,10 +39,7 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
     private static readonly Grips<AxisRange> s_filter = Grips.Fixed(AxisRange.Ends.Map(static end =>
         Lens<AxisRange, Vector2>.New(range => new Vector2(end.Get(range), 0.5f), to => range => end.Set(to.X, range))).Strict());
 
-    private static readonly Mark s_strip =
-        new(new Figure.Field(Marks.Steps, 1, new Samples(Generate.LinearSpacedMap(Marks.Steps, 0.5d / Marks.Steps, 1d - 0.5d / Marks.Steps, static at => (float)at)))) {
-            Style = StyleRole.Well,
-        };
+    private static readonly Mark s_strip = new(s_area) { Style = StyleRole.Well };
 
     public Option<Bound<Selection>> Shown { get; init; }
     public Option<ColorAxis> Color { get; init; }
@@ -87,7 +82,7 @@ public sealed record Legend(params Seq<LegendEntry> Entries) : View.Component {
             None: static () => s_strip)) {
             Guides = [new Guide(plane.Along)],
             Style = new(StyleRole.Legend) {
-                Rules = new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Solid(new ColorValue.Data())), Scale = color.Ramp }))),
+                Rules = new(HashMap((StyleRole.Well, ViewStyle.Unpainted with { Fills = Seq<Paint>(new Paint.Gradient(color.Ramp, new GradientShape.Linear(0f))) }))),
             },
         }.Stretched(plane.Along);
     }

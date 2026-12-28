@@ -22,25 +22,26 @@ public sealed partial class FilterFunction {
         }
         """, out _);
 
-    public static readonly FilterFunction Blur = new(3f, NonNegative, static (amount, input, _, tile) => amount is 0f ? input : SKImageFilter.CreateBlur(amount, amount, tile, input));
-    public static readonly FilterFunction Grayscale = new(0f, NonNegative, Matrixed(static (amount, luma) => Toward(Rows(luma, luma, luma), amount)));
-    public static readonly FilterFunction Saturate = new(0f, NonNegative, Matrixed(static (amount, luma) => Matrix4x4.Lerp(Rows(luma, luma, luma), Matrix4x4.Identity, amount)));
-    public static readonly FilterFunction Brightness = new(0f, NonNegative, Matrixed(static (amount, _) => Matrix4x4.CreateScale(amount)));
-    public static readonly FilterFunction Contrast = new(0f, NonNegative, Matrixed(static (amount, _)
+    public static readonly FilterFunction Blur = new(3f, 0f, NonNegative, static (amount, input, _, tile) => amount is 0f ? input : SKImageFilter.CreateBlur(amount, amount, tile, input));
+    public static readonly FilterFunction Grayscale = new(0f, 0f, NonNegative, Matrixed(static (amount, luma) => Toward(Rows(luma, luma, luma), amount)));
+    public static readonly FilterFunction Saturate = new(0f, 1f, NonNegative, Matrixed(static (amount, luma) => Matrix4x4.Lerp(Rows(luma, luma, luma), Matrix4x4.Identity, amount)));
+    public static readonly FilterFunction Brightness = new(0f, 1f, NonNegative, Matrixed(static (amount, _) => Matrix4x4.CreateScale(amount)));
+    public static readonly FilterFunction Contrast = new(0f, 1f, NonNegative, Matrixed(static (amount, _)
         => Matrix4x4.CreateScale(amount) with { Translation = new Vector3((1f - amount) / 2f) }));
-    public static readonly FilterFunction HueRotate = new(0f, float.IsFinite, Matrixed(static (amount, luma) => {
+    public static readonly FilterFunction HueRotate = new(0f, 0f, float.IsFinite, Matrixed(static (amount, luma) => {
         (float sin, float cos) = float.SinCosPi(amount % 360f / 180f);
         Vector3 red = Vector3.UnitZ - luma;
         Vector3 blue = luma - Vector3.UnitX;
         Vector3 green = -(luma.X * red + luma.Z * blue) / luma.Y;
         return (Matrix4x4.Lerp(Rows(luma, luma, luma), Matrix4x4.Identity, cos) + Rows(red, green, blue) * sin) with { M44 = 1f };
     }));
-    public static readonly FilterFunction Invert = new(0f, NonNegative, Matrixed(static (amount, _) => Toward(s_negative, amount)));
-    public static readonly FilterFunction Sepia = new(0f, NonNegative, Matrixed(static (amount, _) => Toward(s_sepia, amount)));
-    public static readonly FilterFunction Opacity = new(0f, NonNegative, static (amount, input, _, _)
+    public static readonly FilterFunction Invert = new(0f, 0f, NonNegative, Matrixed(static (amount, _) => Toward(s_negative, amount)));
+    public static readonly FilterFunction Sepia = new(0f, 0f, NonNegative, Matrixed(static (amount, _) => Toward(s_sepia, amount)));
+    public static readonly FilterFunction Opacity = new(0f, 1f, NonNegative, static (amount, input, _, _)
         => Applied(Matrix4x4.Identity * float.Min(amount, 1f), input, extended: true));
 
     internal float Reach { get; }
+    internal float Neutral { get; }
 
     [UseDelegateFromConstructor]
     internal partial bool Accepts(float amount);
@@ -76,6 +77,10 @@ public closed record Filter {
 
         [MethodShape]
         public static Fin<Css> Validated(FilterFunction function, float amount) => Fault.Unless(function.Accepts(amount), SkiaReason.Range, amount).Map(_ => new Css(function, amount));
+
+        internal static Seq<Filter> Chain(params Seq<(FilterFunction Function, float Amount)> steps)
+            => steps.Filter(static step => step.Function.Accepts(step.Amount) && step.Amount.CompareTo(step.Function.Neutral) is not 0)
+                .Map(static Filter (step) => new Css(step.Function, step.Amount)).Strict();
     }
 
     public sealed record Displace(Paint Source, float Scale) : Filter {

@@ -176,9 +176,8 @@ public sealed record ViewRenderer {
                 || node.View is View.Mark { Figure: Figure.Field } or View.Image { Rules.Scale.IsSome: true }
                 || (node.View is View.Mark mark && mark.Figure.Art.Exists(static marker => marker.Icon is Icon.Art { Tinted: false })
                     && (mark.Figure is Figure.Points { Opacity.IsSome: true } || !pane.Painting.Tones.IsEmpty || node.View.Style.Series.IsSome
-                        || (node.Style.Strokes.Head.Map(static stroke => stroke.Color) || node.Style.Solid)
-                            .Bind(node.Style.Color).Exists(static color => color.Alpha is > 0f and < 1f)))
-                || ((node.HasBackground || node.View is View.Mark) && node.Style.Fills.Exists(static fill =>
+                        || node.Style.Lead.Bind(node.Style.Color).Exists(static color => color.Alpha is > 0f and < 1f)))
+                || ((node.HasBackground || node.View is View.Mark) && (node.Style.Fills + node.Style.Strokes.Map(static stroke => stroke.Paint)).Exists(static fill =>
                     fill is Paint.Effect or Paint.Noise or Paint.Art or Paint.Gradient { Shape: GradientShape.Sweep }))));
 
     // --- [DRAWING]
