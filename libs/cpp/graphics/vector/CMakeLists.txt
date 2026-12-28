@@ -2,7 +2,16 @@ project(rasm-vector VERSION 0.1.0 DESCRIPTION "Fill, stroke, paint, contour and 
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(${PROJECT_NAME} STATIC contours.cpp drawings.cpp nearest.cpp paths.cpp windows.cpp)
+add_library(
+    ${PROJECT_NAME}
+    STATIC
+    contours.cpp
+    drawings.cpp
+    hatching.cpp
+    nearest.cpp
+    paths.cpp
+    windows.cpp
+)
 target_interface(${PROJECT_NAME})
 target_link_libraries(${PROJECT_NAME} PUBLIC rasm-scheduling-abi rasm-shading)
 if(TARGET rasm-scheduling)
