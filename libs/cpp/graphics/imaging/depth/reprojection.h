@@ -141,7 +141,7 @@ struct Motion_blur_sampler {
         const float3 moved = velocity.read(uint2(p)).xyz;
         const float share = metal::max(moved.z, float(HALF_EPSILON)) * (1.0F - metal::smoothstep(0.5F, 1.5F, metal::length(p - clamp_velocity(moved.xy) * moment - at)));
         const float distance = depth(p);
-        return {source.sample(flow_linear, share < 0.5F && compare_depth(distance, center_depth) > 0 ? at : p), distance, share};
+        return {source.sample(edge_linear, share < 0.5F && compare_depth(distance, center_depth) > 0 ? at : p), distance, share};
     }
 
     auto sample(const float2 at, const float2 center_velocity, const float2 neighbor_velocity, const float moment, const float center_depth) const -> Motion_blur_sample {

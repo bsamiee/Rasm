@@ -39,7 +39,7 @@ struct Depth_reader {
     metal::depth2d<float> buffer;
     metal_depth_coding coding;
 
-    auto operator()(const float2 at) const -> float { return coding(depth_buffer != 0U ? buffer.sample(shading::flow_nearest, at) : picture.sample(shading::flow_nearest, at).x); }
+    auto operator()(const float2 at) const -> float { return coding(depth_buffer != 0U ? buffer.sample(edge_texels, at) : picture.sample(edge_texels, at).x); }
 };
 
 }
@@ -165,7 +165,7 @@ struct Depth_reader {
     const float2 at = shading::sample_position(id);
     const metal_motion_blur motion = blur.motion;
     const shading::Motion_blur_sampler<Depth_reader> moving{source, velocity, maximum, {picture, buffer, blur.depth}, blur.discontinuity, motion.reach, motion.shutter.reach(), motion.tile};
-    const auto still = [&] { return source.sample(shading::flow_nearest, at); };
+    const auto still = [&] { return source.sample(edge_texels, at); };
     const auto blurred = [&] {
         const float2 own = moving.clamp_velocity(velocity.read(id).xy);
         const float center_depth = moving.depth(at);

@@ -185,7 +185,7 @@ static inline auto reflectance(const float4 scattered, const float4 mirrored) ->
         const float3 place(window_point, shading::step_edge(share, 1.0F / before.growth) - 0.5F * texel.z);
         const float3 corners =
             fold(Steps<8U>(), float3(0.0F), [&](const uint tap, const float3 sum) { return sum + mean.sample(linear, place + (float3(uint3(tap, tap >> 1U, tap >> 2U) & 1U) - 0.5F) * texel).rgb; });
-        return shading::Reprojected_history{shading::History::from(mean.sample(linear, place), state.sample(linear, place).xyz), corners / 8.0F};
+        return shading::Reprojected_history{shading::History::from(mean.sample(linear, place), state.sample(linear, place).xyz), shading::History::from(float4(corners / 8.0F, 1.0F), float3(0.0F))};
     };
     const shading::Neighborhood<27U> window{collected<27U>([&](const uint tap) { return current.read(edge_texels, int3(id), shading::Neighborhood<27U>::offset(tap)); })};
     const shading::History history = shading::accumulated(settings.accumulation, window, inside ? held() : shading::Reprojected_history{});

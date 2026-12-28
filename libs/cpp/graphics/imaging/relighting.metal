@@ -35,7 +35,7 @@ struct Depth_picture {
     metal::texture2d<float> picture;
     metal_depth_coding coding;
 
-    auto operator()(const float2 at) const -> float { return coding(picture.sample(shading::flow_nearest, at).r); }
+    auto operator()(const float2 at) const -> float { return coding(picture.sample(edge_texels, at).r); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
