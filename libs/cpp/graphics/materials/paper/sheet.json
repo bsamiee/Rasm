@@ -225,6 +225,22 @@
         },
         "gray_board": { "source": "Nominal 1250 g/m2 at 2 mm of binder's gray board. Scattering, color and formation estimated", "pulp": "recycled_board", "tooth": { "base": "felted", "amplitude": 1.4e-5, "wavelength": 0.0012 }, "sizing": 0.3, "roughness": 0.85, "diffuse_roughness": 0.8, "remaining": 1.0, "seed": 13 }
     },
+    "material_paper_coating": {
+        "gloss": {
+            "source": "A profiler read a tenth of the fine relief of copy paper on coated sheets and half of its longer waves (Nanovea, paper surface finish). Weight and scattering estimated",
+            "color": [0.9, 0.9, 0.87],
+            "weight": 0.02,
+            "density": 1500.0,
+            "scattering": 180.0,
+            "leveling": 0.9,
+            "reach": 0.002,
+            "roughness": 0.24,
+            "sides": 2,
+            "brightener": 0.4
+        },
+        "matt": { "base": "gloss", "weight": 0.014, "density": 1300.0, "scattering": 210.0, "roughness": 0.5 },
+        "white_top": { "base": "matt", "weight": 0.024, "leveling": 0.6, "sides": 1, "brightener": 0.0 }
+    },
     "chains": {
         "copy_paper": {
             "width": 0.05,
