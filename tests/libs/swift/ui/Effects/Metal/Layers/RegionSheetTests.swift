@@ -203,7 +203,7 @@ extension RegionSheet {
         let ticket = try await ring.submit { graph throws(RenderingError) in
             try encode(EffectTextures(source: source, destination: target, session: ComputeEffectSession(device: device)), in: frame, into: &graph)
         }
-        try #require(try await ring.awaitCompletion(ticket).error == nil)
+        _ = try await ticket.completion()
         return try target.raster(.rgba16)
     }
 }

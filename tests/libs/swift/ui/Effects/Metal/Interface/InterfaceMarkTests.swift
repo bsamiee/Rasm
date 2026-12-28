@@ -24,7 +24,7 @@ internal import Testing
         let ticket = try await ring.submit { graph throws(RenderingError) in
             try mark.encode(EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: output, context: context), into: &graph)
         }
-        try #require(try await ring.awaitCompletion(ticket).error == nil)
+        _ = try await ticket.completion()
         return try (source.raster(.rgba32), output.raster(.rgba32))
     }
 
@@ -92,7 +92,7 @@ internal import Testing
         let ticket = try await ring.submit { graph throws(RenderingError) in
             try mark.encode(EffectTextures(source: source, destination: output, session: ComputeEffectSession(device: device)), in: frame, into: &graph)
         }
-        try #require(try await ring.awaitCompletion(ticket).error == nil)
+        _ = try await ticket.completion()
         try view.expect(matches: output.raster(.rgba8), within: 3)
     }
 }
