@@ -1,9 +1,10 @@
 """Sockets a group declares, by socket class, by value type, or by the input of another node."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
 from enum import Enum
 from functools import cache, partial
+import math
 from types import GenericAlias, MappingProxyType, UnionType
 from typing import Annotated, Final, get_args, get_origin, Literal, Self, TypeAliasType, TypeIs, Union
 
@@ -32,6 +33,8 @@ from rasm.records.fields import Identifier
 # --- [VALUES] ---------------------------------------------------------------------------
 
 SINGLE_MAX: Final = float(numpy.finfo(numpy.float32).max)
+SINGLE_MIN: Final = float(numpy.finfo(numpy.float32).tiny)
+"""Smallest number above 0 a GPU tells from it."""
 CLASSED: Final = frozenset({"closure_type", "dimensions", "force_non_field", "is_panel_toggle", "select", "socket_type", "subtype"})
 """Members of an interface socket its class or its panel states, and those that only the interface list or an older Blender reads."""
 RANGED: Final = frozenset({bpy.types.NodeSocketFloat, bpy.types.NodeSocketInt, bpy.types.NodeSocketVector, bpy.types.NodeSocketIntVector3D})
@@ -162,10 +165,20 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
 
         metas = tuple(entry for entry in reversed(metadata) if isinstance(entry, msgspec.Meta))
 
-        def limit(*bounds: float | None) -> float | None:
-            return next((bound for bound in bounds if bound is not None and abs(bound) < SINGLE_MAX), None)
+        def limit(held: Iterable[float | None], passed: Iterable[float | None], inward: float, /) -> float | None:
+            """The first bound stated, held or passed, as the nearest number inside it a socket holds, so no slider can stand where the record refuses it."""
+            found = ((bound, excluded) for excluded, bounds in ((False, held), (True, passed)) for bound in bounds if bound is not None and abs(bound) < SINGLE_MAX)
+            match next(found, None):
+                case None:
+                    return None
+                case bound, excluded if kind is int:
+                    return int(bound + math.copysign(excluded, inward))
+                case bound, excluded:
+                    near = float(numpy.nextafter(numpy.float32(bound), numpy.float32(inward))) if excluded else bound
+                    return near if near == 0.0 or abs(near) >= SINGLE_MIN else math.copysign(SINGLE_MIN, inward)
 
-        low, high = limit(*(meta.ge for meta in metas), *(meta.gt for meta in metas)), limit(*(meta.le for meta in metas), *(meta.lt for meta in metas))
+        low = limit((meta.ge for meta in metas), (meta.gt for meta in metas), math.inf)
+        high = limit((meta.le for meta in metas), (meta.lt for meta in metas), -math.inf)
         extra = {name: value for meta in reversed(metas) for name, value in (meta.extra or {}).items()}
         unit, usual = extra.get("unit", "1"), extra.get("usual", (None, None))
         names = get_args(kind) if get_origin(kind) is Literal else ()
