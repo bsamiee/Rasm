@@ -23,6 +23,8 @@
 #include "data/parameters/vectors.h"
 #include "evaluation.h"
 #include "field.h"
+#include "graphics/shading/color/spaces.h"
+#include "graphics/shading/color/spectra.h"
 #include "graphics/shading/fields/paths.h"
 #include "members.hxx"
 #include "noise.h"
@@ -254,6 +256,39 @@ auto kinds() -> std::span<const field_type> {
 
 // --- [ANSWERS]
 
+auto stirred(packed_float4 from, packed_float4 to, float share, field_blend blend) -> packed_float4 {
+    const auto even = [&] {
+        const auto entered = [](packed_float4 value) static { return shading_rgb_to_oklab({.x = value.x, .y = value.y, .z = value.z}); };
+        const auto a = entered(from);
+        const auto b = entered(to);
+        return shading_oklab_to_rgb({.x = std::lerp(a.x, b.x, share), .y = std::lerp(a.y, b.y, share), .z = std::lerp(a.z, b.z, share)});
+    };
+    const auto pigment = [&] {
+        const auto band = [&](std::size_t index) {
+            const auto& color = std::span{shading_band_colors}[index];
+            const auto reflected = [&](packed_float4 value) {
+                const float light = color.x * value.x + color.y * value.y + color.z * value.z;
+                const float held = std::clamp(light, 1.0e-3F, 1.0F);
+                return std::pair{(1.0F - held) * (1.0F - held) / (2.0F * held), light - held};
+            };
+            const auto [a, low] = reflected(from);
+            const auto [b, high] = reflected(to);
+            const float ratio = std::lerp(a, b, share);
+            return 1.0F / (ratio + 1.0F + std::sqrt(ratio * (ratio + 2.0F))) + std::lerp(low, high, share);
+        };
+        const auto weights = std::span{shading_band_weights};
+        std::array<float, shading_spectral_bands> levels{};
+        std::ranges::transform(std::views::indices(weights.size()), levels.begin(), band);
+        const auto lane = [&](auto member) {
+            const auto amounts = weights | std::views::transform(member);
+            return std::inner_product(levels.begin(), levels.end(), amounts.begin(), 0.0F) / std::ranges::fold_left(amounts, 0.0F, std::plus{});
+        };
+        return packed_float3{.x = lane(&packed_float3::x), .y = lane(&packed_float3::y), .z = lane(&packed_float3::z)};
+    };
+    const auto color = blend == field_blend_pigment ? pigment() : even();
+    return {color.x, color.y, color.z, std::lerp(from.w, to.w, share)};
+}
+
 auto between(std::span<const field_knot> knots, field_blend blend, float at, std::size_t lane) -> float {
     const auto value = [&](std::size_t index) { return lanes_of(knots[index].value)[lane]; };
     const auto after = static_cast<std::size_t>(std::ranges::distance(knots.begin(), std::ranges::upper_bound(knots, at, {}, &field_knot::at)));
@@ -275,20 +310,20 @@ auto between(std::span<const field_knot> knots, field_blend blend, float at, std
         const float leaving = blend == field_blend_smooth ? joined(knots[beyond].at - knots[after].at, value(beyond) - value(after)) : steepness;
         const float second = (3.0F * steepness - 2.0F * entering - leaving) / span;
         const float third = (entering + leaving - 2.0F * steepness) / (span * span);
-        return blend == field_blend_step ? value(from) : value(from) + s * (entering + s * (second + s * third));
+        const bool colors = lane < 3UZ && (blend == field_blend_perceptual || blend == field_blend_pigment);
+        return colors                      ? lanes_of(stirred(knots[from].value, knots[after].value, s / span, blend))[lane]
+               : blend == field_blend_step ? value(from)
+                                           : value(from) + s * (entering + s * (second + s * third));
     };
     return after == 0U ? value(0U) : after == knots.size() ? value(knots.size() - 1U) : drawn();
 }
 
 auto answer(const Followed& following, const std::array<float, 4>& levels) -> std::array<float, 4> {
     const field_control& control = following.control;
-    const auto level = routed(levels, control.lane);
-    constexpr float middle = 0.5F;
-    const auto lane = [&](std::size_t index) {
-        const float at = control.response.measure == field_measure_value ? level[index] : middle;
-        return following.knots.empty() ? level[index] : between(following.knots, control.response.blend, at, index);
-    };
-    return {lane(0U), lane(1U), lane(2U), lane(3U)};
+    const auto level = packed(routed(levels, control.lane));
+    field_response response = control.response;
+    response.knots.first = following.knots.data();
+    return lanes_of(field_response_at(response, response.measure == field_measure_value || following.knots.empty() ? level : packed_float4{0.5F, 0.5F, 0.5F, 0.5F}));
 }
 
 auto store(std::span<std::byte> record, const field_control& control, const std::array<float, 4>& values) -> void {
@@ -334,8 +369,6 @@ auto members_of(const field_type& type [[clang::lifetimebound]], field_member_ki
 auto controls_of(const field_node& node [[clang::lifetimebound]]) -> std::span<const field_control> { return borrowed(node.controls, node.control_count); }
 
 auto listed(const field_member& held) -> bool { return held.size != 0U && (held.kind == field_member_kind_rows || held.kind == field_member_kind_authored || held.kind == field_member_kind_made); }
-
-auto folds(const Planned& plan, const field_control& control) -> bool { return plan.constant.has_value() && (control.response.knots.count < 2U || control.response.blend <= field_blend_step); }
 
 auto refused(const field_graph& graph) -> std::optional<Refused> {
     const auto nodes = borrowed(graph.fields, graph.field_count);
@@ -428,7 +461,7 @@ auto planned(const field_graph& graph, const std::vector<Planned>& before, std::
         Followed found = following(graph, control);
         found.control.reach = reach_of(control);
         plan.reads.push_back(control.field - 1UZ);
-        folds(source, control) ? store(held_by(control), control, answer(found, *source.constant)) : plan.own.push_back(found);
+        source.constant.has_value() ? store(held_by(control), control, answer(found, *source.constant)) : plan.own.push_back(found);
     });
     plan.inputs = members_of(type, field_member_kind_field) | std::views::filter([&](const field_member& held) { return number(held) != 0U; }) | std::views::transform([&](const field_member& held) {
         return Input{.field = number(held) - 1UZ, .offset = held.offset};
@@ -732,7 +765,7 @@ auto lowered(const field_graph& graph, const field_storage* _Nullable stated) ->
     std::vector<Planned> plans;
     std::ranges::for_each(std::views::indices(graph.field_count), [&](std::size_t index) { plans.push_back(planned(graph, plans, index)); });
     const auto controls = borrowed(graph.controls, graph.control_count) | std::views::transform(std::bind_front(following, std::cref(graph))) | std::ranges::to<std::vector>();
-    const auto even = [&](const Followed& found) { return folds(plans[found.control.field - 1UZ], found.control); };
+    const auto even = [&](const Followed& found) { return plans[found.control.field - 1UZ].constant.has_value(); };
     const auto constant = controls | std::views::filter(even) | std::ranges::to<std::vector>();
     const auto varying = controls | std::views::filter(std::not_fn(even)) | std::ranges::to<std::vector>();
     const auto roots = [&](const std::vector<Followed>& from) { return joined(from | std::views::transform(field_of) | std::ranges::to<std::vector>(), results); };
@@ -791,6 +824,12 @@ auto contained(Refuse refuse, Work work) noexcept -> std::invoke_result_t<Work> 
 }
 
 // --- [EXPORTED]
+
+auto field_response_at(field_response response, packed_float4 level) noexcept -> packed_float4 {
+    const auto knots = borrowed(response.knots.first, response.knots.count);
+    const auto lane = [&](float at, std::size_t index) { return between(knots, response.blend, at, index); };
+    return knots.empty() ? level : packed_float4{lane(level.x, 0UZ), lane(level.y, 1UZ), lane(level.z, 2UZ), lane(level.w, 3UZ)};
+}
 
 auto field_kind_type(const field_kind kind) noexcept -> const field_type* { return &kinds()[std::to_underlying(kind) - 1U]; }
 

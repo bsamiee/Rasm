@@ -508,6 +508,16 @@ CONSTANT packed_float3 shading_band_colors[shading_spectral_bands] = {
     {0.939055F, 0.060945F, 0.0F},
     {1.0F, 0.0F, 0.0F}
 };
+CONSTANT packed_float3 shading_band_weights[shading_spectral_bands] = {
+    {0.05303F, -0.050277F, 0.384256F},
+    {0.006044F, -0.032267F, 0.564804F},
+    {-0.150413F, 0.125373F, 0.167023F},
+    {-0.261892F, 0.373144F, -0.017521F},
+    {-0.034069F, 0.418052F, -0.04989F},
+    {0.434919F, 0.201417F, -0.033848F},
+    {0.610388F, -0.002435F, -0.012007F},
+    {0.341993F, -0.033007F, -0.002817F}
+};
 CONSTANT packed_float4 shading_band_blacks[shading_spectral_bands] = {
     {0.149986F, -0.04569F, 0.437146F, -0.664891F},
     {-0.004348F, 0.017415F, -0.138103F, 0.455397F},
@@ -847,10 +857,11 @@ inline auto Band_spectrum::operator()(const Wavelengths at) const -> float4 {
 }
 
 inline auto Band_spectrum::color(const Band_spectrum light) const -> float3 {
-    constexpr metal::float4x3 blue(
-        float3(0.05303F, -0.050277F, 0.384256F), float3(0.006044F, -0.032267F, 0.564804F), float3(-0.150413F, 0.125373F, 0.167023F), float3(-0.261892F, 0.373144F, -0.017521F));
-    constexpr metal::float4x3 red(
-        float3(-0.034069F, 0.418052F, -0.04989F), float3(0.434919F, 0.201417F, -0.033848F), float3(0.610388F, -0.002435F, -0.012007F), float3(0.341993F, -0.033007F, -0.002817F));
+    const auto part = [](const uint first) {
+        return metal::float4x3(float3(shading_band_weights[first]), float3(shading_band_weights[first + 1U]), float3(shading_band_weights[first + 2U]), float3(shading_band_weights[first + 3U]));
+    };
+    const metal::float4x3 blue = part(0U);
+    const metal::float4x3 red = part(4U);
     const float3 received = blue * (shorter * light.shorter) + red * (longer * light.longer);
     return safe_div(received, blue * light.shorter + red * light.longer);
 }

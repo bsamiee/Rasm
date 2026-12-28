@@ -143,6 +143,10 @@ static_assert(sizeof(field_made) == 24U && sizeof(field_list) == 24U && sizeof(f
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+[[gnu::nothrow]] MEANING("Evaluates a response whose knots.first is a processor address. Each level is the field value for field_measure_value or the share below it counted by the caller for area or "
+                         "piece. No knots pass the level through") packed_float4
+field_response_at(field_response response, packed_float4 level);
+
 [[gnu::nothrow]] const field_type* field_kind_type(field_kind kind);
 
 [[gnu::nothrow]] MEANING("Lays a graph out as one chain. A null storage asks whether it fits one and in how many steps, 0 where nothing varies, and makes no rows and lays out no bytes") field_lowered
