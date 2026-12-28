@@ -46,6 +46,8 @@ s/\.GetRow\[([^]]*)\]/.GetRow(\1)/g
 s/^( +)([A-Za-z0-9_.@>-]+)\.GetElement\(([0-3])\) = (.*);$/\1\2 = \2.WithElement(\3, \4);/
 s/\.GetElement\(([0-3])\)/[\1]/g
 s/(float\.PositiveInfinity|__builtin_inff)\(\)/float.PositiveInfinity/g
+s/float\.LogP1\(/(float)MathNet.Numerics.SpecialFunctions.Log1p(/g
+s/float\.ExpM1\(/(float)MathNet.Numerics.SpecialFunctions.Expm1(/g
 s/__builtin_strlen\((\w+)\)/System.Runtime.InteropServices.MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)\1).Length/g
 s/ \? (\w+) : \(uint\)\((\w+\.\w+)\),$/ ? \1 : \2,/
 :hexadecimal
