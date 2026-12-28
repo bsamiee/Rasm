@@ -17,7 +17,8 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record MeasuredObject(Seq<Guid> Path, Seq<ComponentIndex> Faces, Mesh Mesh, MeasuredSurface Surface, UInt128 Alone, UInt128 Among) : IDisposable {
+public sealed record MeasuredObject(
+    Seq<Guid> Path, Transform Placement, Seq<ComponentIndex> Faces, Mesh Mesh, MeasuredSurface Surface, UInt128 Alone, UInt128 Among) : IDisposable {
     public Guid Owner => Path[0];
 
     public void Dispose() => Mesh.Dispose();
@@ -129,7 +130,7 @@ public sealed record SurfaceMeasurement(UnitsNet.Length Texel, SurfaceMeasures M
             from atlas in Scopes.Acquired(shapes[0].Atlas(new() { slot = uint.MaxValue, width = (uint)laid.Texels.Width, height = (uint)laid.Texels.Height }))
             from surface in (Measures with { Properties = properties }).Over(scene, own.Index, atlas)
             from mesh in Scopes.Transfer(laid.Mesh.DuplicateMesh, copy => Unstretched(copy, own.Row.Stretch).Map(_ => copy))
-            select new MeasuredObject(wall.Body.Object.Path, wall.Faces, mesh, surface, wall.Alone, wall.Among)).Bracket();
+            select new MeasuredObject(wall.Body.Object.Path, wall.Body.Object.Placement, wall.Faces, mesh, surface, wall.Alone, wall.Among)).Bracket();
 
     private static IO<Seq<MeshShape>> Prepared(Seq<MeshBody> bodies)
         => Scopes.Acquired(MeshShape.Prepared(bodies.Strict()), static made => IO.lift(() => made.Iter(static shape => shape.Dispose())));
