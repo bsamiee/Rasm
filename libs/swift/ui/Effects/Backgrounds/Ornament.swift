@@ -73,8 +73,11 @@ internal import simd
         let record = effect_background_ornament(
             strap: strap, frame: packed_float3x2(rows: (SIMD2(Float(laid.a), Float(laid.b)), SIMD2(Float(laid.c), Float(laid.d)), near)), repeats: repeats, behind: behind, kinds: kinds,
             spread: spread, edge: Float(frame.points(softness)), lip: lip, lip_light: lipLight, resting: resting)
-        let lit = drivers.contains(.hover) || !pulses.isEmpty ? Varying(1, follows: rings(in: frame, sized: Float(side))) : Varying(1)
-        return EffectDraw(record, members: lit.members(at: \.resting, reach: .element), payload: RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) })
+        let isPulsing = drivers.contains(.hover) || !pulses.isEmpty
+        let lit = isPulsing ? Varying(1, follows: rings(in: frame, sized: Float(side))) : Varying(1)
+        return EffectDraw(
+            record, members: lit.members(at: \.resting, reach: .element), payload: RecordRows(bytes: rows), colors: authoredColors.map { color in color.displayP3(in: frame.context) },
+            refusals: unsafe isPulsing ? field_touches.refusals(of: decay, at: \.decay) : [])
     }
 }
 
@@ -107,10 +110,17 @@ extension shading_ornament_rows {
 // --- [PULSES]
 
 extension Ornament {
-    internal func live(in frame: EffectFrame) -> [Pulse] {
+    private var rise: Float { unsafe field_touches.held(attack, at: \.attack) }
+
+    private var pulseDecay: Float {
+        let seconds = unsafe field_touches.held(decay, at: \.decay)
+        return seconds == 0 ? 0.0001 : seconds
+    }
+
+    func live(in frame: EffectFrame) -> [Pulse] {
         let strength = pointerStrength * Float(frame.context.interaction.presence)
         let pointed = frame.context.interaction.normalizedLocation
-        let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(pointed.x), Float(pointed.y)), time: frame.context.time - Double(max(attack, 0)), strength: strength)] : []
+        let pointer = strength > 0 ? [Pulse(origin: SIMD2(Float(pointed.x), Float(pointed.y)), time: frame.context.time - Double(rise), strength: strength)] : []
         return pointer + pulses.filter { pulse in window(of: pulse, in: frame)?.contains(frame.context.time) == true }
     }
 
@@ -121,7 +131,7 @@ extension Ornament {
             return field_touch(place: .init(x: place.x, y: place.y, z: 0), began: Float(pulse.time - frame.context.time), ended: .infinity, strength: pulse.strength)
         }
         let spreading = unsafe field_touches(
-            touches: .init(), basis: .site, clock: 0, speed: tilesPerSecond * side, wavelength: 0, attack: attack, decay: decay, fading: 0, glow: 0, facets: UInt32(clamping: facets), reserved: 0)
+            touches: .init(), basis: .site, clock: 0, speed: tilesPerSecond * side, wavelength: 0, attack: attack, decay: pulseDecay, fading: 0, glow: 0, facets: UInt32(clamping: facets), reserved: 0)
         let rings = unsafe Field(spreading, .rows(touches, at: \.touches), .field(.value(0), at: \.clock))
         return Following(rings, at: [.init(0, resting), .init(1, 1 + resting)], blend: .linear)
     }
@@ -130,10 +140,10 @@ extension Ornament {
         let origin = SIMD2(Double(pulse.origin.x), Double(pulse.origin.y))
         let farthest = SIMD2(max(abs(origin.x), abs(1 - origin.x)) * Double(frame.bounds.width), max(abs(origin.y), abs(1 - origin.y)) * Double(frame.bounds.height))
         let tiles = (farthest * farthest).sum().squareRoot() / max(frame.points(size), 1) + 2
-        let tail = Double(max(decay, 0.0001)) * log(max(1, Double(pulse.strength) * 256))
-        let end = pulse.time + tiles / Double(max(tilesPerSecond, 0.0001)) + Double(max(0, attack)) + tail
+        let tail = Double(pulseDecay) * log(max(1, Double(pulse.strength) * 256))
+        let end = pulse.time + tiles / Double(max(tilesPerSecond, 0.0001)) + Double(rise) + tail
         return origin.x.isFinite && origin.y.isFinite && pulse.strength.isFinite && pulse.strength > 0 && pulse.time.isFinite && end.isFinite && end > pulse.time ? pulse.time..<end : nil
     }
 
-    internal func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { beadsPerSecond != 0 && pattern.strap.beads > 0 ? nil : pulses.compactMap { pulse in window(of: pulse, in: frame) } }
+    func animationWindows(in frame: EffectFrame) -> [Range<Double>]? { beadsPerSecond != 0 && pattern.strap.beads > 0 ? nil : pulses.compactMap { pulse in window(of: pulse, in: frame) } }
 }
