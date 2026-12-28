@@ -1,4 +1,7 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using LanguageExt.ClassInstances;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
@@ -198,6 +201,17 @@ public sealed record RampEncoding<TColor>(Func<Unicolour, TColor> Encode, Func<T
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+[Description("A color as linear red, green, blue and alpha in the default configuration, whatever its own is")]
+public sealed class UnicolourJson : JsonConverter<Unicolour> {
+    public override Unicolour Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => JsonSerializer.Deserialize<double[]>(ref reader, options) is [var red, var green, var blue, var alpha]
+            ? new Unicolour(ColourSpace.RgbLinear, red, green, blue, alpha)
+            : throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
+
+    public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options)
+        => JsonSerializer.Serialize<double[]>(writer, [.. value.ConvertToConfiguration(Configuration.Default).RgbLinear.Triplet.ToArray(), value.Alpha.A], options);
+}
 
 public static class Unicolours {
     extension(Unicolour color) {
