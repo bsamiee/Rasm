@@ -49,16 +49,19 @@
         <ProjectReference Include="../../graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../data/Rasm.Editing/Rasm.Editing.csproj" />
         <ProjectReference Include="../../ui/Rasm.Eto/Rasm.Eto.csproj" />
+        <ProjectReference Include="../../geometry/Rasm.Geometry.Meshes/Rasm.Geometry.Meshes.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Materials/Rasm.Materials.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Materials.Metal/Rasm.Materials.Metal.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
+        <ProjectReference Include="../Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Shells/Rasm.RhinoCommon.Shells.csproj" ReferenceOutputAssembly="false" OutputItemType="PlugInShellGenerator" PrivateAssets="all" />
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
         <ProjectReference Include="../../data/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../typography/Rasm.Typography/Rasm.Typography.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
@@ -74,6 +77,10 @@
         <BindingRemap Include="PickStyle;PickMode" Namespace="Rhino.Input.Custom" />
         <BindingRemap Include="PointStyle;GradientType" Namespace="Rhino.Display" />
         <BindingRemap Include="TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
+    </ItemGroup>
+
+    <ItemGroup Label="Tables">
+        <EmbeddedResource Include="$(NativeIncludeRoot)graphics/imaging/analysis/light_rigs.json" LogicalName="light_rigs.json" WithCulture="false" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">
