@@ -70,12 +70,15 @@ public static class EditingViews {
                 Content<T>.Failed => [StyleState.Refused],
             };
 
+        [Description("Why there is nothing to show, an error nobody foresaw included")]
+        internal Option<string> Reason => content is Content<T>.Failed failed ? Some(failed.Error.Message) : content.Message;
+
         public View Drawn(Func<T, View> ready)
             => content switch {
                 Content<T>.Pending pending => pending.Prior.Map(value => ready(value).WithState(StyleState.Busy))
                     .IfNone(() => new ProgressIndicator(pending.Work.IfNone(new Progress.Waiting()))),
                 Content<T>.Ready held => ready(held.Value),
-                Content<T>.Empty or Content<T>.Failed => content.Message.Map(static text => (View)new View.Text(text) { Role = TypeRole.Note }).IfNone(static () => new View.Layers()) with {
+                Content<T>.Empty or Content<T>.Failed => content.Reason.Map(static text => (View)new View.Text(text) { Role = TypeRole.Note }).IfNone(static () => new View.Layers()) with {
                     Style = ElementStyle.None with { States = content.States },
                     Accessibility = new() { Role = AccessibilityRole.Status },
                 },
