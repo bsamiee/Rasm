@@ -100,8 +100,8 @@ public sealed record LaidObject {
 
     // --- [LAYING]
 
-    [Description("The reach is that of the measuring, in meters. A distance to something farther away counts as that far")]
-    public static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, float reach)
+    [Description("The reach is that of the measuring. A distance to something farther away counts as that far")]
+    public static IO<LaidObject> Of(RhinoDoc doc, MaterialFinish finish, MeasuredObject measured, UnitsNet.Length reach)
         => from units in DocumentUnits.Read(doc)
            from design in DesignMaterial.Resolve(finish.Design, doc)
            from stated in new ObjectTarget.At(Seq(measured.Path)).Placed(doc).Bind(MaterialOverrides.Read)
@@ -112,7 +112,7 @@ public sealed record LaidObject {
            let triangles = measured.Mesh.Faces.ToIntArray(asTriangles: true)
            from shares in finish.Repeats(doc, standing, toSeq(triangles).Map(corner => points[corner]).Strict())
            let repeat = finish.Formed.Meters.ToDouble()
-           select new LaidObject(measured, finish with { Design = design }, held.Overrides, placement, reach, Quantities.From(1d, units.Length).Meters.ToDouble(),
+           select new LaidObject(measured, finish with { Design = design }, held.Overrides, placement, (float)reach.Meters, Quantities.From(1d, units.Length).Meters.ToDouble(),
                [.. shares.Map(share => new Vector2((float)(share.X * repeat), (float)((1d - share.Y) * repeat)))]);
 
     // --- [CHARTS]
