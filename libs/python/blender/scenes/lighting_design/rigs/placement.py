@@ -81,13 +81,16 @@ class Fixture(msgspec.Struct, frozen=True, kw_only=True):
     emitter: Emitter = Area()
 
     def placed(self) -> Outcome[PlacedLight]:
-        """Places the lamp where and as bright as it was measured, by its angle and the angular diameter its width spans."""
+        """Places the lamp where and as bright as it was measured, by its angle and the angular diameter its width spans, refusing one at the target itself."""
         right, away, up = self.offset
         distance = math.hypot(*self.offset)
-        ratio = self.width / 2.0 / distance
-        half = math.atan(ratio) if isinstance(self.emitter, Area) else math.asin(min(1.0, ratio))
-        light = Light(role=self.role, emitter=self.emitter, azimuth=math.atan2(right, -away), elevation=math.atan2(up, math.hypot(right, away)), size=2.0 * half, temperature=self.temperature)
-        return _finite(light, "watts per square meter", lambda: self.power / light.flux(distance)).map(lambda delivered: PlacedLight(light=light, distance=distance, irradiance=delivered))
+
+        def standing(ratio: float) -> Outcome[PlacedLight]:
+            half = math.atan(ratio) if isinstance(self.emitter, Area) else math.asin(min(1.0, ratio))
+            light = Light(role=self.role, emitter=self.emitter, azimuth=math.atan2(right, -away), elevation=math.atan2(up, math.hypot(right, away)), size=2.0 * half, temperature=self.temperature)
+            return _finite(light, "watts per square meter", lambda: self.power / light.flux(distance)).map(lambda delivered: PlacedLight(light=light, distance=distance, irradiance=delivered))
+
+        return _finite(self, "size seen from the target", lambda: self.width / 2.0 / distance).bind(standing)
 
 
 class Rig(Case, frozen=True, kw_only=True):
@@ -191,7 +194,7 @@ class Rig(Case, frozen=True, kw_only=True):
 def _finite(subject: object, unit: str, value: Callable[[], float], /) -> Outcome[float]:
     """Returns a number float64 holds, or a fault over the subject that asks for more."""
     refused = partial(Fault.of, Reason.OUTSIDE, subject, member=f"finite {unit}")
-    return catch(value, exception=ArithmeticError)().map_error(refused).filter_with(math.isfinite, refused)
+    return catch(numpy.errstate(divide="raise", over="raise", invalid="raise")(value), exception=ArithmeticError)().map_error(refused).filter_with(math.isfinite, refused)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
