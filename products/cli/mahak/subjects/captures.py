@@ -188,7 +188,7 @@ class Captures(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True, fo
 
     def lacking(self, medium: Medium | None, /) -> tuple[str, ...]:
         """What it leaves unsaid of itself that a complete grade in a medium needs."""
-        shots, resolution = () if medium is None else tuple(view.shot for view in medium.views), self.provenance.settings.get("resolution")
+        shots, resolution = () if medium is None else tuple(view.shot for view in medium.views), self.provenance.settings.get("resolution", "")
         unmeasured = any(capture.width is None or capture.scale is not Scale.STATED for capture in self.captures) and (not shots or any(shot.across is not None for shot in shots))
         still = bool(shots) and all(shot.rate is not None for shot in shots) and len(self.captures) > 1 and all(capture.rate is None for capture in self.captures)
         hint = f" ({resolution} if a scanner wrote it)" if resolution and self.provenance.route is Route.PICTURE else ""
@@ -257,7 +257,7 @@ def shots(medium: Medium, /, *, thickness: PositiveFloat | None = None) -> tuple
     def listed(frame: Frame, /) -> ListedShot:
         still = copy.replace(frame, index=None, time=None)
         held = {name: getattr(still, name) for name in Capture.__struct_fields__ if name in Frame.__struct_fields__}
-        capture = Capture(**{**held, "file": f"{still.match}.{'png' if frame.rate is None else 'mov'}", "rig": frame.lighting})
+        capture = msgspec.convert({**held, "file": f"{still.match}.{'png' if frame.rate is None else 'mov'}", "rig": frame.lighting}, Capture)
         return ListedShot(capture=capture, pixels=(frame.columns, frame.rows), seconds=frame.shot.seconds or None)
 
     return tuple(listed(frame) for frame in requested(Side.CANDIDATE, medium.views, thickness=thickness) if frame.index in {None, 0})

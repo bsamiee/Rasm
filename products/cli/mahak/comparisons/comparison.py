@@ -117,8 +117,12 @@ class Comparison(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def independent(self) -> int:
         """Test pairs whose samples no earlier one has shown, which is what their count proves. A sample is one piece of a real thing, however many pictures show it, or one place of a made one."""
+
+        def joined(held: frozenset[tuple[Side, str]], shown: frozenset[tuple[Side, str]], /) -> frozenset[tuple[Side, str]]:
+            return held if held & shown else held | shown
+
         tests = (frozenset((self.pictures[file].side, self.pictures[file].specimen) for file in (pair.left, pair.right)) for pair in self.pairs if pair.role is Role.TEST)
-        return len(reduce(lambda held, shown: held if held & shown else held | shown, tests, frozenset[tuple[Side, str]]())) // len(Side)
+        return len(reduce(joined, tests, frozenset[tuple[Side, str]]())) // len(Side)
 
     def source(self, frame: Frame, /) -> Path:
         """The file behind a frame or any cut of it."""

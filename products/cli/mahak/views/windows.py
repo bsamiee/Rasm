@@ -107,7 +107,7 @@ def followed(track: tuple[Frame, ...], side: Side, lights: frozenset[Light], lim
         taken = copy.replace(
             begun,
             specimen="",
-            estimated=frozenset(),
+            estimated=(),
             light=frame.light or assumed,
             form=begun.form or Form.PANEL,
             scale=Scale.STATED,

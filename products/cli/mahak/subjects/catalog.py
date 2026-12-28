@@ -241,9 +241,18 @@ def _row(catalog: Catalog, row: Row, name: str, word: str, /) -> Outcome[Subject
             subject = copy.replace(catalog, medium=row.medium or catalog.medium, width=row.width or catalog.width).subject(candidate)
         case _:
             return Error(Fault.of(Reason.UNMET, "the row", member="either a candidate or the stages of a design"))
-    beside = {"reference": row.reference, "folder": catalog.folder} if row.reference else {}
     return subject.map(
-        lambda held: copy.replace(held, name=name, word=word, width=row.width, thickness=row.thickness or held.thickness, families=held.families | row.families, missing=row.missing, **beside)
+        lambda held: copy.replace(
+            held,
+            name=name,
+            word=word,
+            reference=row.reference or held.reference,
+            folder=catalog.folder if row.reference else held.folder,
+            width=row.width,
+            thickness=row.thickness or held.thickness,
+            families=held.families | row.families,
+            missing=row.missing,
+        )
     )
 
 

@@ -200,7 +200,7 @@ class Conditions(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     thickness: Positive | None = None
     white: tuple[Positive, Positive, Positive] | None = None
     origin: tuple[Finite, Finite] | None = None
-    estimated: frozenset[Literal["exposure", "light", "lamps", "elevation", "distance", "thickness", "cadence", "speed"]] = frozenset()
+    estimated: tuple[Literal["exposure", "light", "lamps", "elevation", "distance", "thickness", "cadence", "speed"], ...] = ()
 
     @property
     def names(self) -> tuple[str, ...]:

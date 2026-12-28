@@ -58,7 +58,8 @@ class Frame(Conditions, frozen=True, kw_only=True):
         """Begins the picture of a side with what is stated of it, and the form and elevation of its view where those are left out."""
         shot = stated.shot
         held = {name: getattr(stated, name) for name in Conditions.__struct_fields__}
-        return cls(**{**held, "side": side, "place": place, "form": stated.form or shot.form, "elevation": shot.elevation if stated.elevation is None else stated.elevation})
+        elevation = shot.elevation if stated.elevation is None else stated.elevation
+        return msgspec.convert({**held, "side": side, "place": place, "form": stated.form or shot.form, "elevation": elevation}, cls)
 
     # --- [IDENTITY]
 
@@ -323,8 +324,9 @@ def requested(side: Side, views: Iterable[View], /, *, thickness: float | None =
         shot = first.shot
         columns, rows = (pixels, pixels) if pixels is not None and shot.pixels == (STILL, STILL) else shot.pixels
         width = None if shot.across is None else shot.across * shot.closing(index / max(count - 1, 1))
-        moment = {} if shot.rate is None else {"index": index, "time": index / shot.rate, "rate": shot.rate}
-        return copy.replace(first, width=width, thickness=thickness if first.light is Light.TRANSMITTED else None, columns=columns, rows=rows, **moment)
+        moment = None if shot.rate is None else index / shot.rate
+        crossed = thickness if first.light is Light.TRANSMITTED else None
+        return copy.replace(first, index=None if moment is None else index, time=moment, rate=shot.rate, width=width, thickness=crossed, columns=columns, rows=rows)
 
     return (
         taken(Frame.of(side, stated, place=place), index, count)
