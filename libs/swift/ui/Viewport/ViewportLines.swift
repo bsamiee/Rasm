@@ -21,7 +21,7 @@ public struct ViewportLines: Sendable {
         fileprivate func reach(in extent: SIMD2<Float>, pixel: Float) -> Float {
             let stroke = style.record(width: width, firstDash: 0, firstStation: 0)
             let wander: Float = sketch.map { sketch in sketch.overshoot + 4 * sketch.wobble } ?? 0
-            let over = vector_length(value: wander, unit: style.space).pixelLength(in: extent)
+            let over = vector_stroke_length(value: wander, unit: style.space).pixelLength(in: extent)
             return (vector_stroke_margin(stroke, extent) + over) / (style.space == .pixels ? pixel : 1)
         }
 

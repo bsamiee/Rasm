@@ -134,12 +134,13 @@ auto matched(const Course& a, const Course& b, float spacing) -> Paired {
 auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend blend) -> std::expected<Path_record, scheduling_refusal> {
     const auto first = outlined(from);
     const auto last = outlined(to);
-    const auto courses =
-        std::views::zip_transform(
-            [&](const vector_contour& a, const vector_contour& b) { return std::pair{Course{.line = {first, a}, .start = blend.starts.x}, Course{.line = {last, b}, .start = blend.starts.y}}; },
-            first.contours,
-            last.contours)
-        | std::ranges::to<std::vector>();
+    const auto courses = std::views::zip_transform(
+                             [&](const vector_contour& a, const vector_contour& b) {
+                                 return std::pair{Course{.line = {first, a}, .start = double{blend.starts.x}}, Course{.line = {last, b}, .start = double{blend.starts.y}}};
+                             },
+                             first.contours,
+                             last.contours)
+                         | std::ranges::to<std::vector>();
     const auto size = std::ranges::fold_left(courses, 0.0, [&](double sum, const auto& pair) {
         return sum + std::ceil(std::max(pair.first.length(), pair.second.length()) / double{blend.spacing}) + static_cast<double>(pair.first.line.curves.size() + pair.second.line.curves.size()) + 2;
     });
@@ -148,7 +149,7 @@ auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend
         scheduling::within("exponent", blend.exponent, scheduling::least_normal, scheduling::greatest_finite),
         scheduling::within("start", blend.starts.x, 0, 1),
         scheduling::within("start", blend.starts.y, 0, 1),
-        scheduling::within("steps", double{blend.steps} * std::max(size, 1.0), 0, vector_curve_limit))
+        scheduling::within("steps", static_cast<double>(blend.steps) * std::max(size, 1.0), 0, vector_curve_limit))
         .transform([&] {
             const auto pairs = courses | std::views::filter([](const auto& pair) static { return pair.first.length() > 0 && pair.second.length() > 0; }) | std::views::transform([&](const auto& pair) {
                 return matched(pair.first, pair.second, blend.spacing);
@@ -169,7 +170,7 @@ auto blended(const vector_paths& from, const vector_paths& to, vector_path_blend
 // --- [INTERFACE]
 
 extern "C" auto vector_paths_clear(const vector_paths* paths, vector_clearance clearance, void* _Nullable storage, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept -> std::size_t {
-    const Distance_map map{.pixels = data::outcomes::borrowed(clearance.pixels, clearance.count), .width = clearance.width, .frame = Projective::of(clearance.frame), .gap = clearance.gap};
+    const Distance_map map{.pixels = data::outcomes::borrowed(clearance.pixels, clearance.count), .width = clearance.width, .frame = Projective::of(clearance.frame), .gap = double{clearance.gap}};
     return scheduling::stated(
         [&] {
             return scheduling::every(traceable(*paths), scheduling::within("width", map.width, 1, map.pixels.size())).transform([&] {

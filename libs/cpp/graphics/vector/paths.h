@@ -48,12 +48,12 @@ typedef enum __attribute__((enum_extensibility(closed))) vector_unit : uint16_t 
     vector_unit_drawing MEANING("After the transforms of the shape and its copies, before the view")
 } vector_unit;
 
-typedef struct vector_length {
+typedef struct vector_stroke_length {
     float value;
     vector_unit unit;
-} vector_length;
+} vector_stroke_length;
 
-MEMBER(vector_length, pixelLength(self:in:)) static inline float vector_length_in_pixels(const vector_length length, const packed_float2 viewport) {
+MEMBER(vector_stroke_length, pixelLength(self:in:)) static inline float vector_length_in_pixels(const vector_stroke_length length, const packed_float2 viewport) {
     switch (length.unit) {
     case vector_unit_user:
     case vector_unit_drawing:
@@ -120,7 +120,7 @@ typedef struct SUBJECT(form) vector_stroke {
 
 static_assert(sizeof(vector_curve) == 36U && alignof(vector_curve) == 4U);
 static_assert(sizeof(vector_contour) == 12U && alignof(vector_contour) == 4U);
-static_assert(sizeof(vector_length) == 8U && sizeof(vector_station) == 40U && alignof(vector_station) == 4U);
+static_assert(sizeof(vector_stroke_length) == 8U && sizeof(vector_station) == 40U && alignof(vector_station) == 4U);
 static_assert(sizeof(vector_nib) == 8U && sizeof(vector_tip) == 28U && sizeof(vector_end) == 24U && alignof(vector_end) == 4U);
 static_assert(sizeof(vector_stroke) == 120U && alignof(vector_stroke) == 4U);
 static_assert(__builtin_offsetof(vector_stroke, start) == 36U && __builtin_offsetof(vector_stroke, first_dash) == 92U);
