@@ -353,10 +353,6 @@ class PlacedStack[O: bpy.types.SceneCompositorEffect | bpy.types.CompositorNodeG
 
     # --- [SCENE]
 
-    def at(self, scene: bpy.types.Scene, /) -> Self:
-        """Returns the same stack in an evaluated copy of its scene, and a nested one as it is."""
-        return msgspec.structs.replace(self, scene=scene, owner=scene.compositor_effects[self.owner.name] if isinstance(self.owner, bpy.types.SceneCompositorEffect) else self.owner)
-
     @override
     def refresh(self, evaluated: bpy.types.Scene | None = None, /) -> Outcome[bool]:
         """Writes the hidden inputs the scene decides, for the frame and every effect, answering whether one changed."""

@@ -60,19 +60,17 @@ class HalftonePlate(DescribedEnum):
     BLACK = auto(), "The black plate as black on white"
 
 
-class Mono(msgspec.Struct, frozen=True, kw_only=True):
-    """The one ink."""
+class Ink(msgspec.Struct, frozen=True, kw_only=True):
+    """Ink of a screen."""
 
     color: Annotated[Input[DisplayColor], msgspec.Meta(description="Ink display color")] = (0.0, 0.0, 0.0, 1.0)
     dot_gain: Annotated[Input[float], msgspec.Meta(ge=-0.25, le=0.25, description="Growth of the dots on the paper at half tone")] = 0.0
 
 
-class ProcessInk(msgspec.Struct, frozen=True, kw_only=True):
+class ProcessInk(Ink, frozen=True, kw_only=True):
     """One process ink and its plate."""
 
-    color: Annotated[Input[DisplayColor], msgspec.Meta(description="Ink display color")] = (0.0, 0.0, 0.0, 1.0)
     angle: Annotated[Input[float], msgspec.Meta(description="Turn of this screen from the screen angle", extra={"unit": "rad"})] = 0.0
-    dot_gain: Annotated[Input[float], msgspec.Meta(ge=-0.25, le=0.25, description="Growth of the dots on the paper at half tone")] = 0.0
     registration: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Shift of the plate on the print in millimeters")] = (0.0, 0.0)
     phase: Annotated[Input[tuple[float, float]], msgspec.Meta(description="Shift of the dots within the plate, in dots")] = (0.0, 0.0)
     scale: Annotated[Input[float], msgspec.Meta(ge=1e-6, description="Dot spacing as a multiple of the ruling's")] = 1.0
@@ -101,7 +99,7 @@ class Halftone(CompositorRecord, frozen=True, kw_only=True):
     paper: Annotated[Input[DisplayColor], msgspec.Meta(description="Paper display color")] = (1.0, 1.0, 1.0, 1.0)
     ink_lift: Annotated[Input[Unit], msgspec.Meta(description="Share of the paper's color that shows through solid ink")] = 0.0
     irregularity: Annotated[Input[Unit], msgspec.Meta(description="Random shift of each dot from its place")] = 0.0
-    mono: Mono = Mono()
+    mono: Ink = Ink()
     process: Process = Process()
     pattern: RandomPattern = RandomPattern(hold=0)
 

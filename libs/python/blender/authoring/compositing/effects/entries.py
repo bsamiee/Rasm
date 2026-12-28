@@ -128,6 +128,10 @@ class Placed[T, O: GroupUser | bpy.types.CompositorNodeGroup = GroupUser | bpy.t
     def _entered(self, _wanted: T, values: Mapping[Identifier, Value | EditorSettings], scope: ExitStack, /) -> Outcome[bool]:
         return self.enter(values, scope=scope)
 
+    def at(self, scene: bpy.types.Scene, /) -> Self:
+        """Returns the same group in an evaluated copy of its scene, one of a strip or inside another group as it is."""
+        return msgspec.structs.replace(self, scene=scene, owner=scene.compositor_effects[self.owner.name] if isinstance(self.owner, bpy.types.SceneCompositorEffect) else self.owner)
+
     # --- [VALUES]
 
     def keyed(self, key: Identifier, /) -> Identifier:
@@ -352,10 +356,6 @@ class PlacedEffect[R: CompositorRecord = CompositorRecord](Placed[Entry[R]], fro
     def frame(self) -> Outcome[Mapping[Identifier, Value]]:
         """Values of the hidden camera frame inputs."""
         return CameraFrame.of(self.scene, self.namespace).map(lambda frame: frame.values)
-
-    def at(self, scene: bpy.types.Scene, /) -> Self:
-        """Returns the same effect in an evaluated copy of its scene."""
-        return msgspec.structs.replace(self, scene=scene, owner=scene.compositor_effects[self.owner.name] if isinstance(self.owner, bpy.types.SceneCompositorEffect) else self.owner)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
