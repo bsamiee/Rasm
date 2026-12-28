@@ -39,11 +39,6 @@ extension BackgroundEffect {
     }
 }
 
-extension effect_background_grain {
-    public static let hidden = Self(strength: 0.002, size: 0, color: 1, seed: 0)
-    public static let paper = Self(strength: 0.06, size: 1, color: 0.2, seed: 0)
-
-    public static func == (left: Self, right: Self) -> Bool { identical(left, right) }
-}
+extension effect_background_grain { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
 
 extension Float { internal var positive: Self { Swift.max(self, 0.0001) } }

@@ -13,6 +13,7 @@
 #include "graphics/effects/effect.h"
 #include "graphics/imaging/color/records.h"
 #include "graphics/imaging/patterns/density.h"
+#include "graphics/imaging/patterns/ornament.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/shapes.h"
@@ -305,6 +306,11 @@ static inline auto laid(const Site at, const float4 color) -> Lit_layer { return
     const float shade = metal::mix(1.0F, metal::saturate(found.height.value), record.strap.contrast) + edge;
     const float4 whole = metal::mix(ground, float4(shade * strap.rgb, strap.a), metal::saturate(found.band.value));
     return {at.color.a * whole, float3(0.0F)};
+}
+
+[[gnu::always_inline]] static inline auto drawn(const thread imaging_ornament_picture& record, const Site at) -> float4 {
+    const float4 layer = ornament_painted(record, Ornament::in(at.payload), at.texel(), [&](const uint entry) { return at.ink(entry); });
+    return at.shown(source_over(at.linear(at.color), layer));
 }
 
 // --- [SCENES]

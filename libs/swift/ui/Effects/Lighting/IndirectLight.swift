@@ -32,7 +32,7 @@ public import SwiftUI
         let rays = max(1, min(1 << (2 * levels), reads / 4, Int(effect_indirect_light_ray_limit)))
         let steps = min(Float(reads / rays), Float(effect_indirect_light_step_limit), max(1, (light.reach / Float(max(light.spacing, 1))).rounded(.up)))
         (light.rays, light.steps) = (UInt32(rays), UInt32(steps))
-        return EffectDraw(LayerFunction.indirect, light, reach: .square(light.reach))
+        return EffectDraw(light, reach: .square(light.reach))
     }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {

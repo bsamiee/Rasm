@@ -12,7 +12,7 @@
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 INSTANTIATE_VIEW(effect_layer_body);
-INSTANTIATE_NAMED_VIEW("effect_layer_styles_view", Styled_layer);
+INSTANTIATE_VIEW(effect_layer_styles);
 INSTANTIATE_VIEW(effect_layer_finish);
 INSTANTIATE_VIEW(effect_layer_sweep);
 INSTANTIATE_VIEW(effect_layer_tube);

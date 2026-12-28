@@ -6,6 +6,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "graphics/effects/effect.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/shapes.h"
 #else
@@ -266,4 +267,11 @@ struct Lightning {
 
     auto over(const float4 base, const float3 shone) const -> float4 { return lit_over(float4(base.rgb * drawing.brightening, base.a), shone); }
 };
+
+[[gnu::always_inline]] static inline auto drawn(const thread effect_lightning_drawing& record, const Site at) -> float4 {
+    const Lightning bolt{record, at.payload};
+    const auto through = [&](const float across) { return Ray{float3(at.position - at.bounds.xy + float2(across, 0.0F), 1.0F), float3(0.0F, 0.0F, -1.0F)}; };
+    const metal::float2x3 seen = bolt.seen(through(0.0F), through(at.pixel));
+    return at.shown(bolt.over(at.linear(at.center()), at.linear(at.colors[0]).rgb * seen[0] + at.linear(at.colors[1]).rgb * seen[1]));
+}
 #endif

@@ -67,6 +67,10 @@ typedef struct SUBJECT(light) effect_layer_body {
     packed_float2 lean MEANING("Slope the whole sheet leans by, right and down, as a card turned in the hand") USUAL(-0.5F, 0.5F);
 } effect_layer_body;
 
+typedef struct effect_layer_styles {
+    effect_layer_body body MEANING("A layer without a body, whose rows are its regions, styles, lines, lamps and knots");
+} effect_layer_styles;
+
 static_assert(sizeof(effect_layer_light) == 80U && alignof(effect_layer_light) == 4U);
 static_assert(sizeof(effect_layer_backing) == 36U && alignof(effect_layer_backing) == 4U);
 static_assert(alignof(effect_layer_body) == 16U && __builtin_offsetof(effect_layer_body, light) == sizeof(metal_surface_properties) + sizeof(effect_layer_backing));
@@ -327,10 +331,6 @@ struct Layer_edge {
 
 // --- [BODIES]
 
-struct Styled_layer {
-    effect_layer_body body;
-};
-
 struct Unfinished {
     auto shows() const -> bool { return false; }
 
@@ -405,7 +405,7 @@ template <typename Layer>
 }
 
 template <typename Layer>
-[[gnu::always_inline]] static inline auto drawn(const thread Styled_layer& layer, const Layer_site<Layer> at) -> Lit_layer {
+[[gnu::always_inline]] static inline auto drawn(const thread effect_layer_styles& layer, const Layer_site<Layer> at) -> Lit_layer {
     return laid_out<false>(layer.body, at);
 }
 

@@ -9,7 +9,8 @@
 
 INSTANTIATE_VIEW(effect_background_points);
 INSTANTIATE_VIEW(effect_background_ornament);
-INSTANTIATE_NAMED_VIEW("effect_background_density_view", imaging_density_picture);
+INSTANTIATE_VIEW(imaging_density_picture);
+INSTANTIATE_VIEW(imaging_ornament_picture);
 INSTANTIATE_VIEW(effect_background_studio);
 INSTANTIATE_VIEW(effect_background_curtains);
 INSTANTIATE_VIEW(effect_background_silk);

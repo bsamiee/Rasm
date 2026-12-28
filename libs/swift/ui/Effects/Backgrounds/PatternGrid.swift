@@ -1,18 +1,16 @@
 public import CoreGraphics
 internal import Foundation
-internal import Imaging
 internal import ImagingLayout
 internal import Interface
 internal import MemberwiseInit
-@unsafe @preconcurrency public import Metal
-public import Rendering
+internal import Rendering
 internal import ShadingLayout
 public import SwiftUI
 internal import simd
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-@MemberwiseInit(.public) public struct PatternGrid: RenderedEffect {
+@MemberwiseInit(.public) public struct PatternGrid: DrawnEffect {
     public enum Pattern: Hashable, CaseIterable, Sendable {
         case grid
         case dots
@@ -51,7 +49,7 @@ internal import simd
 
     public func draw(in frame: EffectFrame) -> EffectDraw {
         let (record, rows) = drawing(in: frame.bounds.size.extent / Float(frame.context.pixelLength), pixelLength: frame.context.pixelLength)
-        return EffectDraw(ProceduralFunction.patternGrid, record, payload: rows, colors: palette(in: frame.context))
+        return EffectDraw(record, payload: rows, colors: palette(in: frame.context))
     }
 
     private func drawing(in pixels: SIMD2<Float>, pixelLength: CGFloat) -> (record: imaging_ornament_picture, rows: Data) {
@@ -75,8 +73,8 @@ internal import simd
 
     private func rows(for strap: shading_ornament_strap) -> Data {
         switch pattern {
-        case .hexagon: return OrnamentDesign.cells(.hexagonal).rows(for: strap)
-        case .triangle: return OrnamentDesign.cells(.triangular).rows(for: strap)
+        case .hexagon: return OrnamentDesign.hexagons.rows(for: strap)
+        case .triangle: return OrnamentDesign.triangles.rows(for: strap)
         case .grid, .dots, .checker, .brick:
             let courses = imaging_courses(
                 width: Float(max(.ulpOfOne, widthRatio)), offset: Float(offset), offset_every: UInt32(max(0, offsetPeriod)), squash: Float(max(.ulpOfOne, squash)),
@@ -84,15 +82,6 @@ internal import simd
             return unsafe withUnsafePointer(to: courses) { courses in
                 unsafe withUnsafePointer(to: strap) { strap in unsafe Data(ornament: { block in unsafe imaging_courses_build(courses, strap, block) }) }
             }
-        }
-    }
-
-    public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
-        let source = try textures.content()
-        let palette = try GeneratedLayer.table(palette(in: frame.context), in: frame.context, for: source.pixelFormat, on: graph.commandQueue.device)
-        let (record, rows) = drawing(in: SIMD2(Float(textures.destination.width), Float(textures.destination.height)), pixelLength: frame.context.pixelLength)
-        try GeneratedLayer.encode(Self.self, over: source, into: textures.destination, context: frame.context, session: textures.session, graph: &graph) { layer throws(RenderingError) in
-            try record.passes(coloring: palette, laying: rows, into: layer)
         }
     }
 }
