@@ -277,7 +277,7 @@ public closed class Picture : KernelResource {
             : (this switch {
                 Retained { Input: Warped held } => Some(held),
                 Warped held => Some(held),
-                _ => Option<Warped>.None,
+                Frame or InputPass or Guide or Image or Generated or Pattern or Composited or Kernel => Option<Warped>.None,
             }).Bind(held => warp.After(held.Warp).Map(Picture (joined) => new Warped(held.Input, joined) { Role = held.Role || role }))
                 .IfNone(() => new Warped(this, warp) { Role = role });
 }
@@ -312,7 +312,8 @@ public sealed record PictureSequence(PixelExtent Extent, [property: Description(
             => picture switch {
                 Rasm.Imaging.Picture.Image { Source: PixelSource.Deferred read } => read.Key,
                 Rasm.Imaging.Picture.Point { Input: var input } => Named(input),
-                _ => None,
+                Rasm.Imaging.Picture.Frame or Rasm.Imaging.Picture.InputPass or Rasm.Imaging.Picture.Guide or Rasm.Imaging.Picture.Image
+                    or Rasm.Imaging.Picture.Generated or Rasm.Imaging.Picture.Pattern or Rasm.Imaging.Picture.Composited or Rasm.Imaging.Picture.Kernel => None,
             };
     }
 
