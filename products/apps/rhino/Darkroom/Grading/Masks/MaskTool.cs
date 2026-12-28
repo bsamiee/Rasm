@@ -59,7 +59,7 @@ internal static class MaskTool {
 
     private static CoverageLayer DistanceLayer(Coverage where, PictureTool.Part tool, UnitsNet.Length start)
         => Occurrence(where, tool).Map(static held => held.Layer)
-            .IfNone(() => new CoverageLayer(CoverageControls.DistanceEdge(start)));
+            .IfNone(() => new CoverageLayer(new CoverageSource.Distance(start, start)));
 
     private static CoverageLayer GradientLayer(Coverage where, PictureTool.Part tool)
         => Occurrence(where, tool).Map(static held => held.Layer).IfNone(static () => new CoverageLayer(CoverageControls.DefaultRamp));
@@ -142,21 +142,19 @@ internal static class MaskTool {
             (effect, stops) => {
                 CoverageLayer layer = LightLayer(effect.Where, tool);
                 CoverageSource.Light light = layer.Source is CoverageSource.Light held ? held : CoverageSource.Light.Default;
-                return effect with { Where = Edited(effect.Where, tool, _ => Some(CoverageControls.LightEnded(layer, light, first ? 0 : 1, stops))) };
+                return effect with { Where = Edited(effect.Where, tool, _ => Some(layer with { Source = CoverageControls.LightEnded(light, first, stops) })) };
             });
 
     private static Property<Workspace, (UnitsNet.Length Near, UnitsNet.Length Far)> PartDistance(CultureInfo culture, PictureTool.Part tool, UnitsNet.Length start)
         => Workspace.Control(tool.Effect, PartKey(tool),
             Wording.Write(culture, "Pill.Distance"), CoverageControls.DistanceScale,
-            effect => {
-                (UnitsNet.Length near, UnitsNet.Length far) = CoverageControls.DistanceEnds(DistanceLayer(effect.Where, tool, start));
-                return Some((Near: near, Far: CoverageControls.IsDistanceEdge(near, far) ? near : far));
-            },
+            effect => DistanceLayer(effect.Where, tool, start).Source is CoverageSource.Distance held ? Some((held.Near, held.Far)) : None,
             (effect, pair) => {
                 CoverageLayer layer = DistanceLayer(effect.Where, tool, start);
-                (UnitsNet.Length near, UnitsNet.Length far) = CoverageControls.DistanceEnds(layer);
-                bool edge = CoverageControls.IsDistanceEdge(near, far);
-                return effect with { Where = Edited(effect.Where, tool, _ => Some(edge ? layer with { Source = CoverageControls.DistanceEdge(pair.Near) } : CoverageControls.DistanceEnded(layer, pair))) };
+                bool edge = layer.Source is CoverageSource.Distance held && held.Near == held.Far;
+                return effect with {
+                    Where = Edited(effect.Where, tool, _ => Some(layer with { Source = new CoverageSource.Distance(pair.Near, edge ? pair.Near : pair.Far) })),
+                };
             });
 
     private static (Widget Handles, Option<PictureKind> Picture) Coloring(WidgetState<Workspace> workspace, GradedFrame frame, PictureTool.Part tool, Effect effect) {
@@ -321,8 +319,7 @@ internal static class MaskTool {
 
     internal static string Title(Workspace workspace, Coverage coverage, bool brief = false)
         => coverage switch {
-            { Layers: [CoverageLayer { Source: CoverageSource.Distance distance } edge] }
-                when CoverageControls.IsDistanceEdge(distance.Near, distance.Far)
+            { Layers: [CoverageLayer { Source: CoverageSource.Distance distance } edge] } when distance.Near == distance.Far
                 => PartDistanceText(RhinoQuantities.Of(workspace.Document), edge, distance.Near),
             var mask => mask.Title(id => Some(workspace.OwnerName(id)), length => Distance(workspace, length), brief),
         };

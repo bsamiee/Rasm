@@ -113,14 +113,15 @@ public sealed record Coverage(params Seq<CoverageLayer> Layers) {
 
     private static string Bounds(
         UnitsNet.Length start, UnitsNet.Length end, double floor, bool inverted, string under, string over, string suffix, Func<UnitsNet.Length, string> format)
-        => (start.Meters.ToDouble() <= floor, double.IsPositiveInfinity(end.Meters.ToDouble()) || start == end, inverted) switch {
-            (true, _, false) => $"{under} {format(end)}",
-            (true, _, true) => $"{over} {format(end)}",
-            (_, true, false) => $"{over} {format(start)}",
-            (_, true, true) => $"{under} {format(start)}",
-            (false, false, false) => $"{format(start)} to {format(end)}{suffix}",
-            (false, false, true) => $"{format(end)} to {format(start)}{suffix}",
-        };
+        => start > end ? Bounds(end, start, floor, !inverted, under, over, suffix, format)
+            : (start.Meters.ToDouble() <= floor, double.IsPositiveInfinity(end.Meters.ToDouble()) || start == end, inverted) switch {
+                (true, _, false) => $"{under} {format(end)}",
+                (true, _, true) => $"{over} {format(end)}",
+                (_, true, false) => $"{over} {format(start)}",
+                (_, true, true) => $"{under} {format(start)}",
+                (false, false, false) => $"{format(start)} to {format(end)}{suffix}",
+                (false, false, true) => $"{format(end)} to {format(start)}{suffix}",
+            };
 
     // --- [LOWERING]
 

@@ -116,7 +116,7 @@ internal static class VariationTool {
                 CoverageSource.Ramp ramp => Ramp(workspace, frame.Camera.Sheet, effect, setting, ramp),
                 CoverageSource.Distance range when MaskTool.Available(workspace.Value, PartBy.Distance) => CoverageControls.Distances(frame, workspace.Of(VaryingSource(
                     effect.Id, setting, new Key.Named(nameof(CoverageSource.Distance)), nameof(CoverageSource.Distance), CoverageControls.DistanceScale, range,
-                    static (_, source) => Some((source.Near, source.Far)), static (current, _, pair) => CoverageControls.DistanceEnded(current, pair))),
+                    static (_, source) => Some((source.Near, source.Far)), static (current, _, pair) => current with { Source = new CoverageSource.Distance(pair.Near, pair.Far) })),
                     (at, first) => Wording.Write(LocalText.Culture, "Vary.AtDistance", ("value",
                         EndText(workspace.Value, effect, setting, first)), ("distance", MaskTool.Distance(workspace.Value, at)))),
                 CoverageSource.Light light => Lights(workspace, frame.Camera.Sheet, effect.Id, setting, light),
@@ -192,7 +192,7 @@ internal static class VariationTool {
     private static Widget Lights(WidgetState<Workspace> workspace, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Light initial)
         => CoverageControls.LightBar(sheet, Seq<(string Label, Func<LevelRange, float> Read)>(("A", static range => range.Low), ("B", static range => range.High))
             .Map((end, index) => workspace.Of(VaryingSource(id, setting, new Key.Ordinal((uint)index), end.Label, CoverageControls.LightStops, initial,
-                (_, light) => Some(CoverageControls.StopsAt(end.Read(light.Levels))), (layer, light, stops) => CoverageControls.LightEnded(layer, light, index, stops)))));
+                (_, light) => Some(CoverageControls.StopsAt(end.Read(light.Levels))), (layer, light, stops) => layer with { Source = CoverageControls.LightEnded(light, index is 0, stops) }))));
 
     private static Widget Patches(WidgetState<Workspace> workspace, Rectangle3d sheet, Guid id, Key setting, CoverageSource.Clouds initial) {
         CultureInfo culture = RhinoQuantities.Of(workspace.Document).Culture;

@@ -23,7 +23,7 @@ public sealed record DepthSpan(CameraView Camera, Bound<(Length Near, Length Far
 
     private Widget Drawn() {
         double meter = Quantities.As(Length.FromMeters(1d), Unit);
-        double reached = Span.Value.Map(pair => Quantities.As(pair.Far, Unit)).Filter(double.IsFinite).IfNone(0d);
+        double reached = Span.Value.Map(pair => Quantities.As(pair.Near > pair.Far ? pair.Near : pair.Far, Unit)).Filter(double.IsFinite).IfNone(0d);
         double most = double.Max(reached + meter, Farthest.Map(far => Quantities.As(far, Unit)).IfNone(Camera.Window.Far));
         return Monoid.combine((Span.Value.Exists(static pair => pair.Near != pair.Far) ? Seq(true, false) : Seq(true)).Map(near => (Widget)Edge(near, most)));
     }

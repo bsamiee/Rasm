@@ -82,17 +82,15 @@ internal static class CoverageControls {
                 Style = new WidgetStyle { Stroke = Some<WidgetPaint>(Outline) },
             }));
 
-    internal static CoverageLayer LightEnded(CoverageLayer layer, CoverageSource.Light light, int index, double stops) {
+    internal static CoverageSource.Light LightEnded(CoverageSource.Light light, bool first, double stops) {
         float moved = Metering.Light(stops);
-        (float, float) ends = (index, light.LuminanceRamp) switch {
-            (0, true) => (float.Min(moved, light.Levels.High * float.Exp2(-(float)LightStops.Step)), light.Levels.High),
-            (_, true) => (light.Levels.Low, float.Max(moved, light.Levels.Low * float.Exp2((float)LightStops.Step))),
-            (0, false) => (moved, light.Levels.High),
-            (_, false) => (light.Levels.Low, moved),
-        };
-        return layer with {
-            Source = light with { Levels = new LevelRange(float.Min(ends.Item1, ends.Item2), float.Max(ends.Item1, ends.Item2)) },
-            Inverted = layer.Inverted != (ends.Item1 > ends.Item2),
+        float held = first ? light.Levels.High : light.Levels.Low;
+        return light with {
+            Levels = (light.LuminanceRamp, first) switch {
+                (true, true) => new LevelRange(float.Min(moved, held * float.Exp2(-(float)LightStops.Step)), held),
+                (true, false) => new LevelRange(held, float.Max(moved, held * float.Exp2((float)LightStops.Step))),
+                (false, _) => new LevelRange(float.Min(moved, held), float.Max(moved, held)),
+            },
         };
     }
 
@@ -108,23 +106,6 @@ internal static class CoverageControls {
             Names = (Wording.Write(LocalText.Culture, "Part.Near"), Wording.Write(LocalText.Culture, "Part.Far")),
             Label = label,
             Farthest = frame.DepthRange.Map(static range => range.Far),
-        };
-
-    internal static bool IsDistanceEdge(UnitsNet.Length near, UnitsNet.Length far) => (float)far.Meters <= float.BitIncrement((float)near.Meters);
-
-    internal static CoverageSource.Distance DistanceEdge(UnitsNet.Length near) => new(near, UnitsNet.Length.FromMeters(float.BitIncrement((float)near.Meters)));
-
-    internal static (UnitsNet.Length Near, UnitsNet.Length Far) DistanceEnds(CoverageLayer layer)
-        => layer.Source is CoverageSource.Distance held ? (held.Near, held.Far) : (CoverageSource.Distance.Default.Near, CoverageSource.Distance.Default.Far);
-
-    internal static CoverageLayer DistanceEnded(CoverageLayer layer, (UnitsNet.Length Near, UnitsNet.Length Far) pair)
-        => layer with {
-            Source = pair.Near.CompareTo(pair.Far) switch {
-                < 0 => new CoverageSource.Distance(pair.Near, pair.Far),
-                > 0 => new CoverageSource.Distance(pair.Far, pair.Near),
-                _ => DistanceEdge(pair.Near),
-            },
-            Inverted = layer.Inverted != (pair.Near > pair.Far),
         };
 
     internal static double StopsAt(float light) => double.Clamp(Metering.Stops(light), LightStops.Low.At, LightStops.High.At);
