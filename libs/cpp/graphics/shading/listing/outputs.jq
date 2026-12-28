@@ -70,7 +70,7 @@ def stated($book): . as $member
       elif .kind == "response" then {anyOf: [lanes($member), answers($member), {type: "object", properties: {knots: answers($member), blend: {type: "string"}, measure: {type: "string"}}, additionalProperties: false}]}
       elif .names != null then {anyOf: [lanes($member), {type: "string", description: (if .names == "word" then "A word other lists join it by" elif .names == "surface" then "Name of a surface" else "Name of an entry of \($member.names)" end)}]}
       else {anyOf: [lanes($member), (($book.constants[.type] // {} | keys) | if . == [] then empty else {enum: .} end), followed($member), indexed,
-          (select($member.lanes > 1 and $member.count == null) | {type: "array", items: {anyOf: [number($member), followed($member)]}, minItems: $member.lanes, maxItems: $member.lanes})]} end
+          (select($member.lanes > 1 and $member.count == null) | {type: "array", items: {anyOf: [number($member), followed($member | .lanes = 1)]}, minItems: $member.lanes, maxItems: $member.lanes})]} end
     | . + ({title: $member.title, description: (if $member.meaning == "" then null else $member.meaning end)} | with_entries(select(.value != null)));
 
 def schema: . as $book
