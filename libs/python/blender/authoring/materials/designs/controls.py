@@ -121,6 +121,11 @@ def control_value(control: Control, held: object, unit: float, /) -> Value:
     return lanes if numbers.ndim else lanes[0]
 
 
+def plain(value: Value, /) -> Value:
+    """Returns the number a constant field gives in all of its lanes, and any other value as it is."""
+    return value[0] if isinstance(value, tuple) and len(set(value)) == 1 else value
+
+
 def plain_value(held: object, /) -> object:
     """Returns a custom property as a document states it."""
     return held.to_list() if isinstance(held, IDPropertyArray) else held

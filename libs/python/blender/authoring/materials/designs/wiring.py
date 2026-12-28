@@ -10,7 +10,7 @@ from typing import Final, Self
 from expression.extra.result import catch
 import msgspec
 
-from rasm.materials.designs.controls import list_lengths, outline, stated
+from rasm.materials.designs.controls import list_lengths, outline, plain, stated
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.records.iterables import reachable
 from rasm.records.names import words
@@ -135,7 +135,8 @@ class Text(msgspec.Struct, frozen=True, eq=False):
             chains = dict[str, Self]()
             shared = _record(document.get("fields"))
             reader = _Reader(listing, {**listing.chains, **_record(document.get("chains"))}, chains, shared, shared)
-            return {**chains, "": reader.read(cls, document.get("formed"), document.get("weathered"))}
+            main = reader.read(cls, document.get("formed"), document.get("weathered"))
+            return {**chains, "": main}
 
         return catch(whole, exception=LookupError)().map_error(partial(Fault.of, Reason.INVALID, "material design"))
 
@@ -169,7 +170,7 @@ class _Reader:
             self.field(name, "")
         relief = self.surface(first, start, None)
         surface = self.surface(second, "weathered", relief)
-        borrowed = tuple(place.removeprefix("fields.") for place in self.holds if self.prefix and place.startswith("fields."))
+        borrowed = tuple(name for place, name in self.names.items() if self.prefix and name and place.startswith("fields."))
         roles = {place: held.stage.role if isinstance(held, Step) else held.role for place, held in self.holds.items()}
         return kind(Wiring(roles=roles, names=self.names, sources=self.sources, paused=frozenset(self.paused), surface=surface, relief=None if self.prefix else relief), self.holds, borrowed)
 
@@ -203,7 +204,7 @@ class _Reader:
             if held is None:
                 taken[socket] = self.field(field, f"{place}.fields.{socket}")
             else:
-                values[socket] = held
+                values[socket] = plain(held)
         times = msgspec.convert(repeat.get("times", 1), int, strict=False)
         wears = all(laid.wiring.roles[step] is Role.WEAR for step in laid.wiring.steps)
         return self.put(place, str(row.get("name", "")), Laying(chain=name, role=Role.WEAR if wears else Role.SUBSTANCE, values=values, times=times, counter=str(repeat.get("field", ""))), taken)
