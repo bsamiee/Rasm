@@ -79,7 +79,7 @@ internal sealed partial class ScriptWord {
     private static string Named<TState>(Property<TState> property) where TState : notnull
         => (property.Key is Key.Path { Segments: [.., var last] } ? last : property.Key) switch {
             Key.Named { Name: var name } => name,
-            Key key => key.Identifier,
+            (Key.Ordinal or Key.Position or Key.Slot or Key.Path) and var key => key.Identifier,
         };
 }
 
@@ -153,7 +153,7 @@ internal readonly union ScriptValue(ScriptWord, string, double, Point3d, BaseQua
         };
     }
 
-    private static Option<T> Offered<T>(Seq<T> items, ScriptValue value) where T : notnull => items.Find(item => Of(item).Equals(value));
+    private static Option<T> Offered<T>(Seq<T> items, ScriptValue value) where T : notnull => items.Find(item => Equals(Of(item).Value, value.Value));
 
     private static Option<T> Typed<T>(object value) => value is T held ? Some(held) : None;
 

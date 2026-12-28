@@ -7,7 +7,6 @@ using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Runtime;
-using UnitsNet;
 
 namespace Rasm.RhinoCommon.Display.Drawing;
 
@@ -16,14 +15,14 @@ namespace Rasm.RhinoCommon.Display.Drawing;
 
 public closed record DrawnLength {
     public sealed record Pixels(double Count) : DrawnLength;
-    public sealed record Paper(Length Length) : DrawnLength;
+    public sealed record Paper(UnitsNet.Length Length) : DrawnLength;
     public sealed record Model(double Units) : DrawnLength;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class FrameDrawing {
-    private static readonly double s_pixelsPerMillimeter = 96d * Length.FromMillimeters(1d).Inches.ToDouble();
+    private static readonly double s_pixelsPerMillimeter = 96d * UnitsNet.Length.FromMillimeters(1d).Inches.ToDouble();
 
     extension(DisplayPipeline pipeline) {
         private unsafe Option<rhino_frame> Facts

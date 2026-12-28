@@ -90,7 +90,7 @@ internal static class ViewportHandles {
             Volume held = volume.Value;
             Vector3 across = Vector3.Transform(Vector3.UnitX, held.Turn);
             Vector3 along = Vector3.Transform(Vector3.UnitY, held.Turn);
-            Plane floor = new(Placed(held.Floor), new Vector3d(across.X, across.Y, across.Z), new Vector3d(along.X, along.Y, along.Z));
+            Rhino.Geometry.Plane floor = new(Placed(held.Floor), new Vector3d(across.X, across.Y, across.Z), new Vector3d(along.X, along.Y, along.Z));
             Widget middle = Handles.Point(volume.Of(Property.Of(static (Volume box) => box.Floor)
                 .Mapped<Point3d>(Placed, at => new Vector3((float)(at.X / unit), (float)(at.Y / unit), (float)(at.Z / unit)))));
             return held.SizeY == UnitsNet.Length.Zero ? middle
@@ -112,14 +112,14 @@ internal static class ViewportHandles {
             });
             (double sine, double cosine) = double.SinCos(deck.Value.Body is CloudVolume { Turn: var turn } ? turn.Radians.ToDouble() : 0d);
             return deck.Value.Body is CloudVolume box
-                ? Box(new Plane(Base(deck.Value), new Vector3d(cosine, -sine, 0d), new Vector3d(sine, cosine, 0d)), (box.SizeX, box.SizeZ, deck.Value.Depth), unit, Handles.Point(middle),
+                ? Box(new Rhino.Geometry.Plane(Base(deck.Value), new Vector3d(cosine, -sine, 0d), new Vector3d(sine, cosine, 0d)), (box.SizeX, box.SizeZ, deck.Value.Depth), unit, Handles.Point(middle),
                     volume.Of(static held => held.SizeX), volume.Of(static held => held.SizeZ), deck.Of(static held => held.Depth))
                 : Widget.Empty;
 
             Point3d Base(CloudDeck held) => new(unit * held.CenterX.Meters.ToDouble(), -unit * held.CenterZ.Meters.ToDouble(), unit * held.BaseHeight.Meters.ToDouble());
         }
 
-        private static Widget Box(Plane floor, (UnitsNet.Length Across, UnitsNet.Length Along, UnitsNet.Length Up) size, double unit, Widget middle,
+        private static Widget Box(Rhino.Geometry.Plane floor, (UnitsNet.Length Across, UnitsNet.Length Along, UnitsNet.Length Up) size, double unit, Widget middle,
             Bound<UnitsNet.Length> across, Bound<UnitsNet.Length> along, Bound<UnitsNet.Length> up) {
             Seq<(double X, double Y)> corners = [(-0.5d, -0.5d), (0.5d, -0.5d), (0.5d, 0.5d), (-0.5d, 0.5d)];
             return new Widget(new WidgetPart([

@@ -66,7 +66,7 @@ public sealed record SkinDefinition {
 }
 
 public sealed class SkinBody {
-    private readonly Atom<SkinLoad> _load = Atom<SkinLoad>(new SkinLoad.Starting());
+    private readonly Ref<SkinLoad> _load = Ref<SkinLoad>(new SkinLoad.Starting());
     private readonly Ref<Option<Owned<(Form Window, Func<SkinLoad, IO<Unit>> Advanced)>>> _splash = Ref(Option<Owned<(Form Window, Func<SkinLoad, IO<Unit>> Advanced)>>.None);
     private readonly Assembly _assembly;
     private readonly SkinDefinition _definition;
@@ -117,13 +117,12 @@ public sealed class SkinBody {
     public void OnEndLoadAtStartPlugIns() => ignore(Run(Advanced(static _ => new SkinLoad.Ready())));
 
     private IO<Unit> Advanced(Func<SkinLoad, SkinLoad> transition)
-        => (from current in _load.ValueIO
-            let next = transition(current)
-            from advanced in when(current != next,
-                from written in _load.SwapIO(_ => next)
+        => (from change in atomicIO(() => (Prior: _load.Value, Next: _load.Swap(transition)))
+            let next = change.Next
+            from advanced in when(change.Prior != next,
                 from loading in _definition.Loading(next)
                 from progress in when(Skin.HasBootSplash,
-                    IO.lift(() => next.Percent.Filter(percent => current.Percent != Some(percent)).Iter(Skin.SetBootSplashProgress))).As()
+                    IO.lift(() => next.Percent.Filter(percent => change.Prior.Percent != Some(percent)).Iter(Skin.SetBootSplashProgress))).As()
                 from shown in _splash.Value.Traverse(owned => owned.Value.Advanced(next) >> Placed(owned.Value.Window)).As()
                 select unit).As()
             select unit).OnMainThread;
@@ -139,25 +138,25 @@ public sealed class SkinBody {
 
     // --- [SPLASH]
 
-    public void ShowSplash()
-        => ignore(Application.Instance is null || _splash.Value.IsSome || (Skin.HasBootSplash && !_definition.ReplaceBootSplash)
+    public void ShowSplash() {
+        IO<(Form Window, Func<SkinLoad, IO<Unit>> Advanced)> shown =
+            from splash in _definition.Splash
+            from started in _load.ValueIO.Bind(splash.Advanced)
+            from content in Framed(splash.Content)
+            from window in use(() => new Form {
+                Title = ApplicationName, WindowStyle = WindowStyle.None, Resizable = false, Minimizable = false, Maximizable = false, ShowInTaskbar = false, Topmost = true,
+                Content = content,
+            }, static form => IO.lift(form.Close).Ensuring(Detached(form)).OnMainThread)
+            from styled in IO.lift(window.UseRhinoStyle)
+            from placed in Placed(window)
+            from displayed in IO.lift(window.Show)
+            select (window, splash.Advanced);
+        ignore(Application.Instance is null || _splash.Value.IsSome || (Skin.HasBootSplash && !_definition.ReplaceBootSplash)
             ? unit
-            : Run(Scopes.Replace(_splash, Splashed).Scoped().Bind(static _ => IO.lift(Skin.DismissBootSplash)).OnMainThread));
+            : Run(Scopes.Replace(_splash, shown).Scoped().Bind(static _ => IO.lift(Skin.DismissBootSplash)).OnMainThread));
+    }
 
     public void HideSplash() => ignore(Run(Scopes.Clear(_splash).Scoped().OnMainThread));
-
-    private IO<(Form Window, Func<SkinLoad, IO<Unit>> Advanced)> Splashed
-        => from splash in _definition.Splash
-           from started in _load.ValueIO.Bind(splash.Advanced)
-           from content in Framed(splash.Content)
-           from window in use(() => new Form {
-               Title = ApplicationName, WindowStyle = WindowStyle.None, Resizable = false, Minimizable = false, Maximizable = false, ShowInTaskbar = false, Topmost = true,
-               Content = content,
-           }, static form => IO.lift(form.Close).Ensuring(Detached(form)).OnMainThread)
-           from styled in IO.lift(window.UseRhinoStyle)
-           from placed in Placed(window)
-           from shown in IO.lift(window.Show)
-           select (window, splash.Advanced);
 
     private static IO<Unit> Detached(Window window) => IO.lift(() => ignore(window.Content = null)).Ensuring(IO.lift(window.Dispose)).OnMainThread;
 

@@ -19,6 +19,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
     private readonly HostView.Page _page;
     private readonly Option<RhinoDoc> _document;
     private readonly Settlements _held = new();
+    private HostFrame? _control;
 
     internal DefinedOptionsPage(HostView.Page page, Option<RhinoDoc> document) : base(page.Presentation.Name) {
         (_page, _document) = (page, document);
@@ -36,7 +37,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
             .IfFail((System.Drawing.Image?)null);
 
     public override HostFrame PageControl
-        => field ??= new(() => Mounting(new RowScope(_page.Identity, _document) { Mode = _page.Commit, Held = _held }).Bind(static mounted => mounted.Styled));
+        => _control ??= new(() => Mounting(new RowScope(_page.Identity, _document) { Mode = _page.Commit, Held = _held }).Bind(static mounted => mounted.Styled));
 
     public override bool ShowApplyButton => _page.Commit is CommitMode.Deferred;
 
@@ -84,7 +85,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     // --- [CLEANUP]
 
-    public void Dispose() => PageControl.Dispose();
+    public void Dispose() => _control?.Dispose();
 }
 
 internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable {
@@ -96,6 +97,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     private readonly HostView.PropertiesPage _page;
     private Option<PageContext> _context;
+    private HostFrame? _control;
     private bool _editing;
 
     internal DefinedPropertiesPage(HostView.PropertiesPage page) => _page = page;
@@ -120,7 +122,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
         => Session.Run(_page.Presentation.Icon.Traverse(icon => Icons.DrawingIcon(icon, sizeInPixels)).As()).ToOption().Flatten().ValueUnsafe();
 
     public override HostFrame PageControl
-        => field ??= new(() => _page.Open(Scope(IO.lift(() => _context)))
+        => _control ??= new(() => _page.Open(Scope(IO.lift(() => _context)))
             .Bind(mounted => (PageType is PropertyPageType.View ? mounted : mounted with { Listen = mounted.Listen >> Changes }).Styled));
 
     // --- [CALLBACKS]
@@ -160,7 +162,7 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     private void Refresh(PageContext current) {
         _context = Some(current);
-        ignore(Conversions.Present(!_editing, PageControl).Iter(static frame => frame.Hosted.Reread()));
+        ignore(Optional(_control).Filter(_ => !_editing).Iter(static frame => frame.Hosted.Reread()));
     }
 
     private IO<Unit> Changes
@@ -181,6 +183,6 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     public void Dispose() {
         _context = None;
-        PageControl.Dispose();
+        _control?.Dispose();
     }
 }

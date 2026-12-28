@@ -78,7 +78,7 @@ public closed record HostView {
 
         [Description("Section for a holder of Rhino's, such as its render settings. The scope is read from the section once it shows. None on a platform the view leaves out")]
         public Option<EtoCollapsibleSection> Built(Func<EtoCollapsibleSection, IO<RowScope>> scope)
-            => Presentation.Platforms.IsCurrent ? Some<EtoCollapsibleSection>(new DefinedSection(this, scope)) : None;
+            => Conversions.Present(Presentation.Platforms.IsCurrent, this).Map<EtoCollapsibleSection>(view => new DefinedSection(view, scope));
     }
 
     public sealed record Page : HostView {
@@ -125,7 +125,7 @@ public closed record HostView {
 
     public LocalizeStringPair Title => LocalText.Of(Presentation.Caption);
 
-    public string HelpUrl => Conversions.Unset(ViewCatalog.Topic(Help));
+    public string HelpTopic => Conversions.Unset(ViewCatalog.Topic(Help));
 
     public IO<Unit> ShowHelp => ViewCatalog.Topic(Help).Traverse(static topic => Calls.Accepted(() => RhinoHelp.Show(topic)).OnMainThread).As().Map(static _ => unit);
 

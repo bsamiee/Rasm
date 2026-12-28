@@ -49,7 +49,7 @@ internal static class PromptOptions {
                    where !listed.IsEmpty
                    let name = items.Name.IfNone(items.Member.Name)
                    select Worked<T>(name, (getter, doc, word) => Plain(getter, word, None, hidden: false, () => Prompt.Of(name, new ValueRequest<string>(new Domain<string>.Text(new TextRules()))).Ask(doc)
-                       .Bind(typed => IO.lift(listed.Find(item => string.Equals(items.Face(Owner.State, item).Name, typed.Trim(), StringComparison.CurrentCultureIgnoreCase)).ToFin(Fault.Of(RhinoReason.Missing, typed))))
+                       .Bind(typed => IO.lift(listed.Find(item => string.Equals(items.Face(Owner.State, item).Name, typed.Trim(), StringComparison.OrdinalIgnoreCase)).ToFin(Fault.Of(RhinoReason.Missing, typed))))
                        .Bind(item => activate(Owner.State, item)).Bind(_ => resumed())));
         }
 
@@ -300,7 +300,7 @@ internal static class PromptOptions {
     [Description("The word a prompt offers for one of the choices")]
     internal static Option<string> WordOf<TValue>(Seq<TValue> items, TValue value, Option<Func<TValue, string>> named) where TValue : notnull
         => from place in items.Map(static (item, index) => (Item: item, Index: index)).Find(row => row.Item.Equals(value)).Map(static row => row.Index)
-           from words in Valued(Named(items, named.Match<Func<TValue, string>?>(Some: identity, None: static () => null))).ToOption()
+           from words in Valued(Named(items, named.ValueUnsafe())).ToOption()
            select words[place].English;
 
     internal static Fin<LocalizeStringPair> Worded<TValue>(TValue value) where TValue : notnull => ScriptWord.OptionValue(NameOf(value), Item.Named(unit, value).Name);

@@ -296,6 +296,11 @@ internal sealed class PromptWake(RhinoDoc doc) {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Prompt {
+    extension(PointRequest request) {
+        [Description("The same request for a place in a window, whether or not a point of the model lies there")]
+        public Request<(System.Drawing.Point At, Option<ViewFrame> View)> InWindow => new WindowPointRequest(request);
+    }
+
     public static Prompt<TAnswer> Of<TAnswer>(string text, Request<TAnswer> request) => Of(text, request, static answer => IO.pure(answer));
 
     public static Prompt<T> Of<TAnswer, T>(string text, Request<TAnswer> request, Func<TAnswer, IO<T>> answered) => new Prompt<TAnswer, T>(text, request, answered);

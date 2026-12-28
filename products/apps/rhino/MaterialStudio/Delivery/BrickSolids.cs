@@ -98,7 +98,7 @@ internal static class BrickSolids {
         Option<uint> header = MaterialPresets.material_unit_kind_header.Read(static (ref material_unit_kind kind) => ref kind.name);
         Seq<ArcPolygon> regions = openings.Map(opening => Lining(laid.Onto * placement * opening.ToModel, opening.Value.Outline).Inflated(joint))
             .Fold(Seq(laid.Outline), (held, ring) => held.Bind(region => region.Difference(ring, laid.Slack)).Strict());
-        Plane frame = new(laid.Standing * Point3d.Origin, laid.Standing * Vector3d.XAxis, laid.Standing * Vector3d.YAxis);
+        Rhino.Geometry.Plane frame = new(laid.Standing * Point3d.Origin, laid.Standing * Vector3d.XAxis, laid.Standing * Vector3d.YAxis);
         double outward = double.Sign(frame.ZAxis * (placement * laid.Face.Frame.ZAxis)) * laid.PerMeter;
         FrozenDictionary<uint, Seq<ArcVertex>> sections = layout.Sections;
         return regions.MapM(Leaves).Map(read => read.Bind(parts => parts
@@ -154,7 +154,7 @@ internal static class BrickSolids {
         Func<Conditions, IO<Brep>> Molded(MaterialPiece piece, Seq<ArcVertex> section, (Complex Middle, Complex Way, double Tall) up) {
             double most = section.Map(static corner => corner.Position.Imaginary).Max(0d) + Clear;
             Vector3d outside = double.Sign(outward) * frame.ZAxis;
-            Plane across = new(laid.Standing * new Point3d(up.Middle.Real, up.Middle.Imaginary, 0d) + double.Abs(outward) * (piece.Projection - piece.Inset) * outside,
+            Rhino.Geometry.Plane across = new(laid.Standing * new Point3d(up.Middle.Real, up.Middle.Imaginary, 0d) + double.Abs(outward) * (piece.Projection - piece.Inset) * outside,
                 laid.Standing * new Vector3d(up.Way.Real, up.Way.Imaginary, 0d), outside);
             double beyond = laid.PerMeter * (Complex.Abs(piece.Middle - up.Middle) + piece.Size.Length + piece.Size.Height);
             ArcPolygon above = new((section + Seq(new ArcVertex(new Complex(section[^1].Position.Real, most + Clear)), new ArcVertex(new Complex(section[0].Position.Real, most + Clear)))).Strict());

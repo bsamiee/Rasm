@@ -91,17 +91,19 @@ public static class RhinoCommands {
 
     [Description("Runs a macro and answers with the result of its last command. One that still waits, for a person or for the command it was started from, is Unfinished")]
     internal static IO<Result> Completed(RhinoDoc doc, Macro macro, Option<string> display, bool echo)
-        => IO.lift(() => macro.Text).Bind(text => Serialized(OpenDocument(doc).Bind(open => {
-            uint serial = open.RuntimeSerialNumber;
-            Option<Guid> target = Conversions.Present(Command.LookupCommandId(macro.Chain[^1].Command, searchForEnglishName: true));
-            return (from seen in atomIO(Option<Result>.None)
-                    from ended in Ended.In(open).Subscribe(args => ignore(seen.Swap(held => target == Some(args.CommandId) ? Some(args.CommandResult) : held)))
-                    from submitted in Submitted(open, macro, text, display, echo)
-                    from result in IO.lift(() => (submitted || seen.Value).ToFin(Fault.Of(target.IsSome ? RhinoReason.Unfinished : RhinoReason.Unknown, macro.Command)))
-                    from alive in IO.lift(() => Fault.Unless(RhinoDoc.Live(serial).IsSome, RhinoReason.Unavailable, serial))
-                    select result).Bracket()
-                .MapFail(error => RhinoDoc.Live(serial).IsSome ? error : Fault.Of(RhinoReason.Unavailable, serial, inner: error));
-        })));
+        => IO.lift(() => macro.Text).Bind(text => Serialized(OpenDocument(doc).Bind(open => Completed(open, macro, text, display, echo))));
+
+    private static IO<Result> Completed(RhinoDoc open, Macro macro, string text, Option<string> display, bool echo) {
+        uint serial = open.RuntimeSerialNumber;
+        Option<Guid> target = Conversions.Present(Command.LookupCommandId(macro.Chain[^1].Command, searchForEnglishName: true));
+        return (from seen in atomIO(Option<Result>.None)
+                from ended in Ended.In(open).Subscribe(args => ignore(seen.Swap(held => target == Some(args.CommandId) ? Some(args.CommandResult) : held)))
+                from submitted in Submitted(open, macro, text, display, echo)
+                from result in IO.lift(() => (submitted || seen.Value).ToFin(Fault.Of(target.IsSome ? RhinoReason.Unfinished : RhinoReason.Unknown, macro.Command)))
+                from alive in IO.lift(() => Fault.Unless(RhinoDoc.Live(serial).IsSome, RhinoReason.Unavailable, serial))
+                select result).Bracket()
+            .MapFail(error => RhinoDoc.Live(serial).IsSome ? error : Fault.Of(RhinoReason.Unavailable, serial, inner: error));
+    }
 
     private static IO<Option<Result>> Submitted(RhinoDoc open, Macro macro, string text, Option<string> display, bool echo)
         => macro.Steps.IsEmpty && macro.Then.IsNone && macro.Entry != MacroEntry.Nested && display.IsNone && !echo

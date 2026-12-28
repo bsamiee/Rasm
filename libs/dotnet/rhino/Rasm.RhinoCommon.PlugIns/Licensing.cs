@@ -50,7 +50,7 @@ public static class Licensing {
                 Succ: _ => SessionLogger.Told(Owner, "License held"),
                 Fail: error => SessionLogger.Told(Owner, $"License not held: {error.Message}"));
 
-        internal static Error Absent(HostSession owner)
+        internal static Fault<RhinoReason> Absent(HostSession owner)
             => Fault.Of(RhinoReason.Missing, LocalText.Of("License of {0}", Conversions.Unset(owner.PlugIn.ToOption().Map(static plugIn => plugIn.Name))).Local);
     }
 
@@ -219,5 +219,5 @@ public static class Accounts {
                 true => Refused(RhinoReason.Unavailable, CloudHostUtils.DenyReason),
             });
 
-    private static Error Refused(RhinoReason reason, string? said) => Fault.Of(reason, nameof(Entitlement), inner: Conversions.Present(said).Map(static text => Error.New(text)));
+    private static Fault<RhinoReason> Refused(RhinoReason reason, string? said) => Fault.Of(reason, nameof(Entitlement), inner: Conversions.Present(said).Map(static text => Error.New(text)));
 }

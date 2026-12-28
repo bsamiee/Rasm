@@ -8,6 +8,7 @@ using Rasm.Editing.Properties;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.PlugIns.HostViews;
 using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Controls.Forms;
 using Rasm.Traversals;
@@ -87,7 +88,7 @@ public static class Picker {
     // --- [FORMS]
 
     [Description("Field that shows a record as text and edits it in a dialog built from its members")]
-    public static Field<TState, T> Form<TState, T>(Expression<Func<TState, T>> member, TimeProvider clock, Func<T, string>? named = null) where TState : notnull where T : notnull
+    public static Field<TState, T> Form<TState, T>(Expression<Func<TState, T>> member, Func<RowScope, StateSource<T>, IO<Mounted>> mount, Func<T, string>? named = null) where TState : notnull where T : notnull
         => Of(member, (value, doc) => IO.lift(() => value.Value.ToFin(Fault.Of(RhinoReason.Missing, value.Name)))
-            .Bind(held => StockDialog.Form(value.Name, held, clock, owner: Some(doc))), named);
+            .Bind(held => StockDialog.Form(value.Name, held, mount, Some(doc))), named);
 }

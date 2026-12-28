@@ -71,10 +71,10 @@ public closed record Registration {
 
 [SmartEnum]
 internal sealed partial class Scanner {
-    internal static readonly Scanner Contents = new(static (owner, assembly) => Registered(assembly, owner, RenderContent.RegisterContent));
-    internal static readonly Scanner Effects = new(static (owner, assembly) => Registered(assembly, owner, PostEffect.RegisterPostEffect));
-    internal static readonly Scanner Providers = new(static (owner, assembly) => IO.lift(() => LightManagerSupport.RegisterProviders(assembly, owner)));
-    internal static readonly Scanner Modes = new(static (owner, assembly) =>
+    public static readonly Scanner Contents = new(static (owner, assembly) => Registered(assembly, owner, RenderContent.RegisterContent));
+    public static readonly Scanner Effects = new(static (owner, assembly) => Registered(assembly, owner, PostEffect.RegisterPostEffect));
+    public static readonly Scanner Providers = new(static (owner, assembly) => IO.lift(() => LightManagerSupport.RegisterProviders(assembly, owner)));
+    public static readonly Scanner Modes = new(static (owner, assembly) =>
         (from accepted in Scopes.Acquired(
              IO.lift(() => Conversions.Rows(RealtimeDisplayMode.RegisterDisplayModes(assembly, owner)).Map(static mode => mode.GetType()).Strict()),
              registered => unless(registered.IsEmpty,

@@ -70,7 +70,7 @@ internal abstract class RenderWindowFrame : HostFrame, IHelp {
 
     private protected RenderWindowFrame(RenderWindowView view) : base(frame => Opened(view, frame)) => _section = view.View(IO.pure(Option<RenderFrame>.None));
 
-    public string HelpUrl => _section.HelpUrl;
+    public string HelpUrl => _section.HelpTopic;
 
     public void OnVisibilityChanged(bool visible) => ignore(Session.Run(Showing(visible)));
 

@@ -32,7 +32,7 @@ namespace MaterialStudio.Surfaces;
 
 // --- [FACES]
 
-internal sealed record WallFace(SurfaceTarget Target, Plane Frame, ArcPolygon Outline, double Tolerance) {
+internal sealed record WallFace(SurfaceTarget Target, Rhino.Geometry.Plane Frame, ArcPolygon Outline, double Tolerance) {
     internal Seq<Placed<MasonryOpening>> Arches { get; init; }
 
     private readonly Seq<(Complex From, Complex To)> _sides = Outline.Flattened(Tolerance).Bind(static line => line.Zip(line.Tail, static (from, to) => (from, to))).Strict();
@@ -105,13 +105,13 @@ internal sealed record WallFace(SurfaceTarget Target, Plane Frame, ArcPolygon Ou
     private static Option<WallFace> Flat(BrepFace face, SurfaceTarget target, double tolerance) {
         Vector3d normal = face.NormalAt(face.Domain(0).Mid, face.Domain(1).Mid) * (face.OrientationIsReversed ? -1d : 1d);
         Vector3d up = double.Abs(normal.Z) > 1d - RhinoMath.SqrtEpsilon ? Vector3d.YAxis : Vector3d.ZAxis - normal.Z * normal;
-        Plane frame = new(face.PointAt(face.Domain(0).Mid, face.Domain(1).Mid), Vector3d.CrossProduct(up, normal), up);
+        Rhino.Geometry.Plane frame = new(face.PointAt(face.Domain(0).Mid, face.Domain(1).Mid), Vector3d.CrossProduct(up, normal), up);
         return Conversions.Present(face.IsPlanar(tolerance), toSeq(face.Loops.Where(static loop => loop.LoopType is BrepLoopType.Outer or BrepLoopType.Inner)
                 .OrderBy(static loop => loop.LoopType is BrepLoopType.Inner)).Choose(loop => Ring(loop, frame, tolerance)).Strict())
             .Filter(static rings => !rings.IsEmpty).Map(rings => new WallFace(target, frame, new ArcPolygon(rings[0], rings.Tail), tolerance)).Map(static flat => flat.Moved(-flat.Across.T0, 0d));
     }
 
-    private static Option<Seq<ArcVertex>> Ring(BrepLoop loop, Plane frame, double tolerance) {
+    private static Option<Seq<ArcVertex>> Ring(BrepLoop loop, Rhino.Geometry.Plane frame, double tolerance) {
         const int Quarters = 4;
         using Curve? bound = loop.To3dCurve();
         return Optional(bound).Map(curve => ArcPolygon.Traced(at => On(curve.PointAt(at)), toSeq(Range(0, Quarters * curve.SpanCount))

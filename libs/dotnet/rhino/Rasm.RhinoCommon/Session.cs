@@ -394,6 +394,9 @@ public static class Session {
 
     public static Unit Failed(Error error, [CallerMemberName] string operation = "") => ResolvePrimary().Iter(bound => bound.Logger.Failed(error, operation));
 
+    public static IO<T> Waited<T>(AsyncLazy<T> pending, [CallerMemberName] string operation = "")
+        => pending.IsValueFactoryCompleted ? IO.lift(scope => pending.GetValue(scope.Token)) : Waited<T>(pending.GetValueAsync, operation);
+
     public static IO<T> Waited<T>(Func<CancellationToken, Task<T>> wait, [CallerMemberName] string operation = "")
         => IO.lift(() => Fault.Unless(
                 !((s_blockingDepth.IsValueCreated && s_blockingDepth.Value > 0)

@@ -190,11 +190,17 @@ internal static class ToolbarCallbacks {
     internal static IO<Unit> DeleteLayout(RhinoDoc doc, string name) => Answered(s_deleteLayout, doc, args => args.Set("name", name), name);
 
     internal static IO<string> ResolvePopUp(string name, bool container)
-        => Listing(container).Bind(listed => IO.lift(Fin<string> () => listed.Filter(row => row.Names(name) || (!container && row.Ends(name))).Strict() switch {
-            [] => Fault.Of(RhinoReason.Missing, (name, container)),
-            [var only] => container ? "$container$" + only.Local : only.Local,
-            var many => Fault.Of(RhinoReason.Repeated, (name, many)),
-        }));
+        => s_listed.Call(args => args.Set("getContainers", container), static args =>
+            args.TryGetStrings("englishNames", out string[] english)
+            && args.TryGetStrings("localizedNames", out string[] local)
+            && args.TryGetGuids("ids", out Guid[] ids)
+            && english.Length == ids.Length && local.Length == ids.Length
+                ? Some(toSeq(ids).Map((id, index) => new Listed(id, english[index], local[index])).Strict())
+                : None).Bind(listed => IO.lift(Fin<string> () => listed.Filter(row => row.Names(name) || (!container && row.Ends(name))).Strict() switch {
+                    [] => Fault.Of(RhinoReason.Missing, (name, container)),
+                    [var only] => container ? "$container$" + only.Local : only.Local,
+                    var many => Fault.Of(RhinoReason.Repeated, (name, many)),
+                }));
 
     internal static IO<Unit> PopUp(RhinoDoc doc, string targetName, Option<System.Drawing.Point> at)
         => s_popUp.Call(args => {
@@ -203,15 +209,6 @@ internal static class ToolbarCallbacks {
             at.Iter(point => args.Set("location", point));
         },
             NamedCallback.Handled);
-
-    private static IO<Seq<Listed>> Listing(bool containers)
-        => s_listed.Call(args => args.Set("getContainers", containers), static args =>
-            args.TryGetStrings("englishNames", out string[] english)
-            && args.TryGetStrings("localizedNames", out string[] local)
-            && args.TryGetGuids("ids", out Guid[] ids)
-            && english.Length == ids.Length && local.Length == ids.Length
-                ? Some(toSeq(ids).Map((id, index) => new Listed(id, english[index], local[index])).Strict())
-                : None);
 
     private static IO<Unit> Answered(NamedCallback callback, RhinoDoc doc, Action<NamedParametersEventArgs> enter, object subject)
         => callback.Call(args => {

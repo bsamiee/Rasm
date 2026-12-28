@@ -176,7 +176,7 @@ internal sealed record LaidLine(LayoutZone Zone, Seq<LaidUnit> Units, double Ope
             Placed<LayoutZone> face = Laid(through * Longer < shape.Size.Length ? shape.Size.Length + joint : through);
             Vector3d upward = face.X * direction.Real + face.Y * direction.Imaginary;
             return new WallSetting(face) {
-                Stone = Some(new WallStone(new Plane(At(shape.Middle), upward, Vector3d.CrossProduct(opening.Z, upward)), wide * opening.X.Length, Laid(double.Max(shape.Size.Length, back - front) + joint))),
+                Stone = Some(new WallStone(new Rhino.Geometry.Plane(At(shape.Middle), upward, Vector3d.CrossProduct(opening.Z, upward)), wide * opening.X.Length, Laid(double.Max(shape.Size.Length, back - front) + joint))),
             };
 
             LaidLine Ringed(Func<LayoutRing, LayoutRing> change)
@@ -224,12 +224,12 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
             LayoutZone zone = new(line, new LayoutRing { Mortar = true, Crown = Some(UnitsNet.Length.FromMeters(2d * side)), Voussoirs = Some(1) });
             Placed<LayoutZone> face = new(middle, Opening.X, Opening.Y, Opening.Z, zone);
             return new WallSetting(face) {
-                Stone = Some(new WallStone(new Plane(middle, Opening.X, Vector3d.CrossProduct(Opening.Z, Opening.X)), side * Opening.X.Length, face)),
+                Stone = Some(new WallStone(new Rhino.Geometry.Plane(middle, Opening.X, Vector3d.CrossProduct(Opening.Z, Opening.X)), side * Opening.X.Length, face)),
             };
         });
     }
 
-    private Plane Front => new(Opening.Origin, Opening.X, Opening.Y);
+    private Rhino.Geometry.Plane Front => new(Opening.Origin, Opening.X, Opening.Y);
 
     private MasonryUnit Shape(GeometryBase solid) {
         double meters = 1d / Opening.X.Length;
@@ -240,7 +240,7 @@ internal sealed record LaidStone(RhinoObject Wall, Placed<MasonryOpening> Openin
     }
 
     private Seq<ComponentIndex> Seen(Brep solid) {
-        (Plane front, double reach) = (Front, Unit.Size.Height / 2d * Opening.X.Length);
+        (Rhino.Geometry.Plane front, double reach) = (Front, Unit.Size.Height / 2d * Opening.X.Length);
         (double start, double end) = Unit.Through(Opening.Value.Depth);
         BoundingBox wall = Wall.Geometry.GetBoundingBox(front);
         Point3d middle = Opening.ToModel * new Point3d(Unit.Middle.Real, Unit.Middle.Imaginary, 0d);
@@ -356,7 +356,7 @@ internal static class WallArches {
             from forming in Building.Forming(state.Document)
             from laid in Commits.Commit(state.Document, "Lay the Arches With the Wall",
                 state.Assign(state.Shown, new MaterialTarget.Surfaces(rows), Conversions.Present<MaterialPlacement>(finish.IsMapped, new UnfoldedPlacement {
-                    Frame = new Plane(front.Origin, front.X, front.Y), Width = Some(finish.Width / Quantities.Exact(finish.MappedScale)), Channel = Some(finish.MappingChannel),
+                    Frame = new Rhino.Geometry.Plane(front.Origin, front.X, front.Y), Width = Some(finish.Width / Quantities.Exact(finish.MappedScale)), Channel = Some(finish.MappingChannel),
                 })) >> new MaterialTarget.Surfaces(state.Targets + rows).Reached(state.Document).Bind(reached => forming.Assign(state.Document, reached)).Map(static _ => unit))
             from told in Notice.Tell(LocalText.Write("{count, plural, one {One stone is} other {{count, number} stones are}} laid as bricks of the wall.", ("count", rows.Count)))
             select unit).Bracket()) with {

@@ -184,7 +184,7 @@ internal sealed record MenuRows<TState>(StateSource<TState> Source, TState State
                 (_, Domain<T>.Measured or Domain<T>.Text or Domain<T>.File) => new CommandItem<IO<Unit>>(Presented(field), new DocumentSource.Modeless().Use(doc =>
                     (MainLoop.Turn >> IO.lift(() => RhinoApp.SetFocusToMainWindow(doc)).OnMainThread >> Prompt.Of(member.Name, new ValueRequest<T>(domain) { Default = member.Read(now) }).Ask(doc).OnMainThread)
                         .Bind(value => Written(value)))),
-                _ => None,
+                (_, Domain<T>.Any or Domain<T>.Offered) => None,
             });
 
             Func<TState, bool> Is(T value) => state => member.Read(state).Exists(held => EqualityComparer<T>.Default.Equals(held, value));

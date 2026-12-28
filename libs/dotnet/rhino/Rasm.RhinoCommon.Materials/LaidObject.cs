@@ -396,9 +396,9 @@ internal sealed record LaidObject {
         Vector3d normal = normals.Fold(Vector3d.Zero, static (sum, part) => sum + part);
         Point3d middle = Point3d.Origin + parts.Zip(normals).Fold(Vector3d.Zero, static (sum, part) => sum + (part.Second.Length / 3d * (Vector3d)(part.First.A + part.First.B + part.First.C))) / normals.Sum(static part => part.Length);
         _ = normal.Unitize();
-        (double toward, Plane face) = (stone.Face.ZAxis * normal, new Plane(stone.Face.Origin, stone.Face.XAxis, Vector3d.CrossProduct(-stone.Face.ZAxis, stone.Face.XAxis)));
+        (double toward, Rhino.Geometry.Plane face) = (stone.Face.ZAxis * normal, new Rhino.Geometry.Plane(stone.Face.Origin, stone.Face.XAxis, Vector3d.CrossProduct(-stone.Face.ZAxis, stone.Face.XAxis)));
         Vector3d along = double.Abs(stone.Face.XAxis * normal) < double.Sqrt(0.5d) ? stone.Face.XAxis : stone.Face.ZAxis;
-        Plane side = new(middle, along - (along * normal * normal), Vector3d.CrossProduct(normal, along));
+        Rhino.Geometry.Plane side = new(middle, along - (along * normal * normal), Vector3d.CrossProduct(normal, along));
         double broad = 2d * parts.Bind(static part => Seq(part.A, part.B, part.C)).Map(point => double.Abs((point - middle) * side.YAxis)).Max(0d);
         return (double.Abs(toward) > Same, toward < -Same ? Transform.Identity
             : Transform.PlaneToPlane(face, side) * (toward > Same ? Transform.Identity : Transform.Scale(face.Origin, double.Max(1d, broad / stone.Width))));

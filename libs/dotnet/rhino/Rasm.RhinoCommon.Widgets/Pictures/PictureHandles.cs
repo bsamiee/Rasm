@@ -282,7 +282,7 @@ public static class PictureHandles {
         }
 
         private Handle DepthHandle(Bound<UnitsNet.Length> distance, double most, Func<UnitsNet.Length, string> label) {
-            Plane eye = camera.Frame;
+            Rhino.Geometry.Plane eye = camera.Frame;
             Rectangle3d sheet = camera.Sheet;
             double at = distance.Value.Map(length => Quantities.As(length, camera.Unit)).IfNone(0d);
             Vector3d sight = -eye.ZAxis;

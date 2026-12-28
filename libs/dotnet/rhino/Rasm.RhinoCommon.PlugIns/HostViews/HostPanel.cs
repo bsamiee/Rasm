@@ -169,7 +169,7 @@ internal abstract class PanelControl : HostFrame, IPanel, IHelp {
             : DocumentEvents.Closing.In(document).Within(_ => Closing(_serial, documentClosing: true))).Scoped(Hosted.Scope)));
     }
 
-    public string HelpUrl => _view.HelpUrl;
+    public string HelpUrl => _view.HelpTopic;
 
     public void PanelShown(uint documentSerialNumber, ShowPanelReason reason) => Presented(documentSerialNumber, reason);
 

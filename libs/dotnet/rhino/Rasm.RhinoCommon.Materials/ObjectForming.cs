@@ -49,7 +49,7 @@ public sealed record WallSetting(params Seq<Placed<LayoutZone>> Zones) {
 
 [Description("A stone on the face of a wall")]
 public sealed record WallStone(
-    [property: Description("Its middle, its longer side, and z into the wall")] Plane Face,
+    [property: Description("Its middle, its longer side, and z into the wall")] Rhino.Geometry.Plane Face,
     [property: Description("Width of its brick there with the joint, in units of the model")] double Width,
     [property: Description("The zone as its other sides take it before they are turned, where its brick is as long as the stone is deep")] Placed<LayoutZone> Side);
 
@@ -60,7 +60,7 @@ public sealed record ObjectForming(SurfaceMeasurement Measurement) {
             => On.Rows.MapM(row =>
                 from faces in IO.lift(() => Textured(row.Object.Measured.Mesh).Filter(static face => face.ForAll(static corner => corner.Lengths is { X: >= 0d, Y: >= 0d }))
                     .Map(face => face.Map(corner => (corner.At, On.At(row.Place, corner.Lengths))).Strict()).Strict())
-                from mapping in MeshMapping(new Plane(row.Object.Measured.Mesh.GetBoundingBox(accurate: false).Center, Vector3d.XAxis, Vector3d.YAxis), Transform.Identity, 1d, faces)
+                from mapping in MeshMapping(new Rhino.Geometry.Plane(row.Object.Measured.Mesh.GetBoundingBox(accurate: false).Center, Vector3d.XAxis, Vector3d.YAxis), Transform.Identity, 1d, faces)
                 select new TexturePlacement(channel, mapping));
     }
 

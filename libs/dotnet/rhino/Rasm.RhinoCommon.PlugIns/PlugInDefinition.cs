@@ -54,7 +54,7 @@ public record PlugInDefinition {
            }))
            from searched in IO.lift(() => toSeq(folders.Distinct()).Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
            from scanned in Registration.Register(plugIn, registered + Registered)
-           from allowed in IO.lift(License.Match(Some: license => license.Guarded(Commands), None: () => Fin.Succ(Commands)))
+           from allowed in IO.lift(License.Match(Some: license => license.Guarded(Commands), None: () => Commands))
            from commands in CommandDefinition.Register(session, plugIn, allowed).Scoped()
            from views in ViewCatalog.Load(new ViewCatalog(Views) { Help = Help })
            from toolbars in Toolbars.Filter(static file => !file.Menus.IsEmpty || !file.Extensions.IsEmpty).Traverse(static file => file.Register).As()

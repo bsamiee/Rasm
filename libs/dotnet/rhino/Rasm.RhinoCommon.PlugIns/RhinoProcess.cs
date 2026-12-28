@@ -61,7 +61,7 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
 
     public static IO<Unit> WhenInitialized(IO<Unit> work)
         => IO.lift(static () => RhinoApp.IsRunningUnattended || s_initialized.Value || RhinoDoc.OpenDocuments(includeHeadless: false).Length > 0)
-            .Bind(ready => ready ? work : ApplicationEvents.Initialized.Within(_ => s_initialized.SwapIO(static _ => true) >> work, Delivery.Posted))
+            .Bind(ready => ready ? work : ApplicationEvents.Initialized.Within(_ => s_initialized.SwapIO(static _ => true).Map(unit) >> work, Delivery.Posted))
             .Scoped()
             .OnMainThread;
 
@@ -74,13 +74,13 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
             >> IO.lift(() => s_reloads.AddOrUpdate(name, update))).Scoped();
 
     public static IO<Seq<(string Name, Fin<Unit> Outcome)>> HotReload
-        => IO.lift(static () => (Name: nameof(Icons), Update: Icons.ClearCache).Cons(toSeq(s_reloads.ToHashMap().AsIterable()
-                .Select(static row => (Name: row.Key, Update: row.Value)).OrderBy(static row => row.Name, StringComparer.Ordinal))))
+        => IO.lift(static () => (Name: nameof(Icons), Update: Icons.ClearCache).Cons(toSeq(s_reloads.ToHashMap().AsEnumerable()
+                .OrderBy(static row => row.Key, StringComparer.Ordinal).Select(static row => (Name: row.Key, Update: row.Value)))))
             .Bind(static updates => updates.MapM(static row => row.Update.Try().runFin.As().Map(outcome => (row.Name, Outcome: outcome))))
             .OnMainThread;
 
     internal static void UpdateApplication(Type[]? types)
-        => ignore(Session.Run(HotReload).Map(static rows => rows.Iter(static row => row.Outcome.IfFail(static error => Session.Failed(error)))
+        => ignore(Session.Run(HotReload).Map(static rows => rows.Iter(static row => ignore(row.Outcome.IfFail(static error => Session.Failed(error))))
             .Return(Session.Current.Iter(static owner => SessionLogger.Told(owner, "Code replaced while Rhino runs")))));
 
     // --- [PROCESSES]
@@ -113,7 +113,7 @@ public sealed record RhinoProcess(Version Version, int ExeVersion, int SdkVersio
                   "-n", .. Conversions.Present(start.Hidden, "-gj").ToSeq(), "-a", prepared.Bundle,
                   .. prepared.Variables.SelectMany(static IEnumerable<string> (pair) => ["--env", $"{pair.Key}={pair.Value}"]),
                   .. start.Models.Map(static model => model.To()), "--args", .. prepared.Arguments,
-              ]);
+              ]) { UseShellExecute = false };
 
     private static Fin<Seq<string>> Arguments(RhinoStart start, char prefix)
         => start.Script.Traverse(static script => script.Text).As().Map(script =>

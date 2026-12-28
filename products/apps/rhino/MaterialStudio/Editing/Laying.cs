@@ -57,10 +57,10 @@ internal sealed class LaidWall {
 
     internal Point3d Standing(MaterialPiece piece, Complex at) => _faces[piece.Face].Standing * new Point3d(at.Real, at.Imaginary, 0d);
 
-    internal (Plane Corner, double PerMeter) Frame(MaterialPiece piece) {
+    internal (Rhino.Geometry.Plane Corner, double PerMeter) Frame(MaterialPiece piece) {
         Point3d corner = Standing(piece, Corner(piece));
         Vector3d along = Standing(piece, Corner(piece) + piece.Along) - corner;
-        return (new Plane(corner, along, Standing(piece, Corner(piece) + piece.Along * Complex.ImaginaryOne) - corner), along.Length);
+        return (new Rhino.Geometry.Plane(corner, along, Standing(piece, Corner(piece) + piece.Along * Complex.ImaginaryOne) - corner), along.Length);
     }
 
     internal Seq<Seq<Vector2d>> Shape(MaterialPiece piece)

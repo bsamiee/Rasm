@@ -81,7 +81,7 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
     // --- [PROJECTION]
 
     [Description("The view straight down on a space, along the axes of a plane")]
-    public static Fin<CameraView> Above(Plane orientation, BoundingBox bounds, Size pixels, LengthUnit units, double minimumSpan, double border = Border)
+    public static Fin<CameraView> Above(Rhino.Geometry.Plane orientation, BoundingBox bounds, Size pixels, LengthUnit units, double minimumSpan, double border = Border)
         => from valid in Fault.Unless(orientation.IsValid && bounds.IsValid && pixels is { Width: > 0, Height: > 0 }
                 && minimumSpan is > 0d and < double.PositiveInfinity && border is >= 1d and < double.PositiveInfinity,
                 RhinoReason.Invalid, (orientation, bounds, pixels, minimumSpan, border))
@@ -97,7 +97,7 @@ public sealed record CameraPlan(CameraView Plan, Size Extent, params Seq<(Key Ke
            select new CameraView(basis with { Origin = origin }, local.Center, new CameraLens.Parallel(window.ShorterHalf), window, pixels, units);
 
     private Transform Drawn
-        => Transform.Scale(Plane.WorldXY, Extent.Width, Extent.Height, 1d)
+        => Transform.Scale(Rhino.Geometry.Plane.WorldXY, Extent.Width, Extent.Height, 1d)
             * Plan.Map(CoordinateSystem.World, CoordinateSystem.Screen, normalizeScreen: true).ThrowIfFail();
 
     private static Vector2 At(Transform drawn, Point3d point) => At(new Point2d(drawn * point));

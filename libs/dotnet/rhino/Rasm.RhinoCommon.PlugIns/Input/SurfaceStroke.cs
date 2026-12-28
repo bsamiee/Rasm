@@ -59,7 +59,7 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
             Seq<Point3d> places = toSeq(held.ToPolyline()).Strict();
             return new SurfaceStroke(id, places.Map((at, index) => new StrokePoint(at, (normal ?? (static _ => None))(at).IfNone(Vector3d.Zero), width, 1d) {
                 Corner = index > 0 && index < places.Count - 1
-                    && Vector3d.VectorAngle(at - places[index - 1], places[index + 1] - at) > 2d * tolerances.Angle,
+                    && Conversions.Present(Vector3d.VectorAngle(at - places[index - 1], places[index + 1] - at)).Exists(angle => angle > 2d * tolerances.Angle),
             }).Strict()).Reduced();
         });
     }
@@ -122,7 +122,7 @@ public sealed record SurfaceStroke(Guid Id, Seq<StrokePoint> Points) {
         (double enters, double leaves) = square > 0d && met > 0d ? ((-along - double.Sqrt(met)) / square, (-along + double.Sqrt(met)) / square)
             : beyond < 0d ? (double.NegativeInfinity, double.PositiveInfinity) : (1d, 1d);
         return enters >= 1d || leaves <= 0d ? Seq((from, to))
-            : (enters > 0d ? Seq((from, StrokePoint.Between(from, to, enters))) : []) + (leaves < 1d ? Seq((StrokePoint.Between(from, to, leaves), to)) : []);
+            : (enters > 0d ? Seq((From: from, To: StrokePoint.Between(from, to, enters))) : []) + (leaves < 1d ? Seq((From: StrokePoint.Between(from, to, leaves), To: to)) : []);
     }
 
     [Description("One stroke out of two, run together where their ends are nearest")]
@@ -245,7 +245,7 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
     internal Fin<BrushStroke> Finished()
         => Fault.Unless(!Laid.IsEmpty, RhinoReason.Nothing, nameof(BrushStroke)).Map(_ => new BrushStroke(
             new SurfaceStroke(Guid.CreateVersion7(), Laid.Map(static place => place.Point).Strict()).Reduced(),
-            Laid.Map(static place => place.Hit.Piece).DistinctBy(static piece => piece.Path).Strict(), Quantities.From(Width, Units.Length), Erases));
+            toSeq(Laid.Map(static place => place.Hit.Piece).DistinctBy(static piece => piece.Path)).Strict(), Quantities.From(Width, Units.Length), Erases));
 
     private double Firmness(Option<PenSample> sample) => sample.Map(static held => held.Pressure).IfNone(Pressure);
 
@@ -293,31 +293,34 @@ internal sealed record HeldBrush(double Width, DocumentUnits Units) {
     private HeldBrush Ringed() => this with { Ring = Over.Bind(static move => move.Face).Map(hit => Reached(hit, Width / 2d)).IfNone([]) };
 
     [Description("What a ball of the brush's size cuts out of every face of the piece near it, so the ring bends over an arris as the stroke does")]
-    private Seq<Polyline> Reached(FaceHit hit, double radius) {
+    private static Seq<Polyline> Reached(FaceHit hit, double radius) {
         PlacedObject piece = hit.Piece;
         using GeometryBase? shape = piece.Object.Geometry is Brep or Extrusion or Surface ? piece.Object.DuplicateGeometry() : null;
-        using Brep? body = shape is not null && shape.Transform(piece.Placement) ? Brep.TryConvertBrep(shape) : null;
+        using Brep? body = shape?.Transform(piece.Placement) is true ? Brep.TryConvertBrep(shape) : null;
         BoundingBox ball = new(hit.At - new Vector3d(radius, radius, radius), hit.At + new Vector3d(radius, radius, radius));
         return Optional(body).Map(held => toSeq(held.Faces)
-                .Filter(face => BoundingBox.Intersection(face.GetBoundingBox(accurate: false), ball).IsValid && face.ClosestPoint(hit.At, out _, out _))
+                .Filter(face => BoundingBox.Intersection(face.GetBoundingBox(accurate: false), ball).IsValid)
                 .Bind(face => Cut(face, hit.Frame, radius)).Strict())
             .Filter(static cut => !cut.IsEmpty).IfNone(() => Seq(new Polyline(Around(hit.Frame, radius))));
     }
 
     [Description("Part of the ring on one face. A face turned away from the brush, as the back of a wall, takes none")]
     private static Seq<Polyline> Cut(BrepFace face, Plane brush, double radius) {
-        _ = face.ClosestPoint(brush.Origin, out double u, out double v);
-        double reach = double.Sqrt(double.Max(0d, radius * radius - face.PointAt(u, v).DistanceToSquared(brush.Origin)));
+        double reach = face.ClosestPoint(brush.Origin, out double u, out double v)
+            ? double.Sqrt(double.Max(0d, radius * radius - face.PointAt(u, v).DistanceToSquared(brush.Origin))) : 0d;
         return reach > 0d && face.FrameAt(u, v, out Plane frame) && (face.OrientationIsReversed ? -1d : 1d) * frame.Normal * brush.Normal > -0.5d
             ? toSeq(Around(frame, reach).Map(On).GroupAdjacent(static at => at.IsSome))
                 .Filter(static run => run.Key).Map(static run => new Polyline(toSeq(run).Somes())).Filter(static run => run.Count > 1).Strict()
             : [];
 
         Option<Point3d> On(Point3d at) {
-            bool found = face.ClosestPoint(at, out double x, out double y);
-            Vector3d away = at - face.PointAt(x, y);
-            Vector3d normal = face.NormalAt(x, y);
-            return Conversions.Present(found && face.IsPointOnFace(x, y) is not PointFaceRelation.Exterior && (away - away * normal * normal).Length <= Aside * reach, at - away);
+            return face.ClosestPoint(at, out double x, out double y) && face.IsPointOnFace(x, y) is not PointFaceRelation.Exterior
+                ? Projected(face.PointAt(x, y), at, face.NormalAt(x, y)) : None;
+        }
+
+        Option<Point3d> Projected(Point3d projected, Point3d target, Vector3d normal) {
+            Vector3d away = target - projected;
+            return Conversions.Present((away - away * normal * normal).Length <= Aside * reach, projected);
         }
     }
 

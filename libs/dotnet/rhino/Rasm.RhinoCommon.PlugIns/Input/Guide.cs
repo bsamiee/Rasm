@@ -20,11 +20,11 @@ public enum GuidePermits {
     From = 1 << 3,
     Constraints = 1 << 4,
     Tab = 1 << 5,
+    Standard = ObjectSnap | Ortho | TrackingLine | From | Constraints | Tab,
     CurveSnapTangentBar = 1 << 6,
     CurveSnapPerpendicularBar = 1 << 7,
     CurveSnapArrow = 1 << 8,
     CurveSnapReversedArrow = 1 << 9,
-    Standard = ObjectSnap | Ortho | TrackingLine | From | Constraints | Tab,
     CurveSnapMarks = CurveSnapTangentBar | CurveSnapPerpendicularBar | CurveSnapArrow | CurveSnapReversedArrow,
 }
 

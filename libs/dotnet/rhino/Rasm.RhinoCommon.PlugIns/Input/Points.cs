@@ -214,9 +214,6 @@ public sealed record PointRequest : Request<PointPick> {
 
     // --- [FORMS]
 
-    [Description("The same request for a place in a window, whether or not a point of the model lies there")]
-    public Request<(System.Drawing.Point At, Option<ViewFrame> View)> InWindow => new WindowPointRequest(this);
-
     [Description("The same request while these objects follow the pointer by a transform, which the answer states beside the point")]
     public Request<(PointPick Pick, Option<Transform> Moved)> Moving(TransformObjectList objects, Func<RhinoViewport, PointPick, Transform> transform)
         => new MovingRequest(this, objects, transform);

@@ -157,7 +157,7 @@ public static class StockDialog {
         => Asked(IO.lift(() => Named(items)).Bind(rows => {
             Seq<bool> held = rows.Map(row => initial.Exists(value => System.Collections.Generic.EqualityComparer<T>.Default.Equals(row.Value, value))).Strict();
             string[] names = [.. rows.Map(static row => row.Name)];
-            IO<Seq<bool>> picks = checkBoxes || names.Distinct(StringComparer.Ordinal).Count() != names.Length
+            IO<Seq<bool>> picks = checkBoxes || names.ToHashSet(StringComparer.Ordinal).Count != names.Length
                 ? Answered(() => Optional(ShowCheckListBox(Local(title), Said(message), names, [.. held]))).Map(static states => toSeq(states))
                 : Answered(() => Optional(ShowMultiListBox(Local(title), Said(message), names, [.. rows.Zip(held).Filter(static pair => pair.Second).Map(static pair => pair.First.Name)])))
                     .Map(picked => rows.Map(row => picked.Contains(row.Name, StringComparer.Ordinal)));
@@ -174,21 +174,21 @@ public static class StockDialog {
             select written);
 
     public static IO<T> Form<T>(
-        string title, T initial, TimeProvider clock, Seq<Group<T>> groups = default, Option<RhinoDoc> owner = default,
+        string title, T initial, Func<RowScope, StateSource<T>, IO<Mounted>> mount, Option<RhinoDoc> owner = default,
         Option<Preference<bool>> suppression = default, Func<T, IO<Unit>>? preview = null) where T : notnull
         => Asked(Suppressing(suppression, initial, box =>
             from source in IO.lift(() => StateSource.Held(initial))
             let scope = new RowScope(typeof(T), owner)
             let previewing = Optional(preview).Traverse(show =>
                 HostEvent.Of(source.Changed).Within(_ => source.Read.Bind(held => held.Head.Traverse(show).As()).Map(static _ => unit))).As().Map(static _ => unit)
-            from accepted in HostViews.Windows.Commanded(owner, Local(title), HostedView.Stacked([groups.In(clock, _ => source)], scope)
+            from accepted in HostViews.Windows.Commanded(owner, Local(title), mount(scope, source)
                 .Map(mounted => mounted with { Listen = mounted.Listen >> previewing }), box)
             from held in source.Read
             from result in IO.lift(held.Head.ToFin(Errors.Cancelled))
             select result));
 
     public static IO<T> Value<T>(
-        string title, Domain<T> domain, TimeProvider clock, Option<RhinoDoc> owner = default, Option<T> initial = default, Option<string> message = default) where T : notnull
+        string title, Domain<T> domain, Func<RowScope, StateSource<T>, IO<Mounted>> mount, Option<RhinoDoc> owner = default, Option<T> initial = default, Option<string> message = default) where T : notnull
         => domain switch {
             Domain<T>.Offered { Items: var items } => Choice(title, items, owner, initial, message),
             Domain<T>.Measured { Scale: var scale } => Number(title, scale, owner, initial, message),
@@ -197,12 +197,12 @@ public static class StockDialog {
             Domain<T>.File { Rules: var rules } when File(title, rules, owner, Cast<T, string>(initial).Bind(static text => FilePath.From(text).ToOption()))
                 .Map(static path => path.To()) is IO<T> path => path,
             Domain<T>.Text { Rules: var rules } when Text(title, rules, owner, Conversions.Unset(Cast<T, string>(initial)), message) is IO<T> text => text,
-            Domain<T>.File or Domain<T>.Text or Domain<T>.Any => Shaped(title, clock, owner, initial, message),
+            Domain<T>.File or Domain<T>.Text or Domain<T>.Any => Shaped(title, mount, owner, initial, message),
         };
 
-    private static IO<T> Shaped<T>(string title, TimeProvider clock, Option<RhinoDoc> owner, Option<T> initial, Option<string> message) where T : notnull {
+    private static IO<T> Shaped<T>(string title, Func<RowScope, StateSource<T>, IO<Mounted>> mount, Option<RhinoDoc> owner, Option<T> initial, Option<string> message) where T : notnull {
         IO<T> start = IO.lift(() => initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))));
-        IO<T> form = start.Bind(held => Form(title, held, clock, owner: owner));
+        IO<T> form = start.Bind(held => Form(title, held, mount, owner));
         return StateShape.Of<T>() switch {
             StateShape.Choice { Items: var items } => Choice(title, toSeq(items.Map(static item => item.Item).OfType<T>()), owner, initial, message),
             StateShape.Sequence { Element: StateShape.Choice { Items: var items } element, Set: true }
@@ -261,9 +261,9 @@ public static class StockDialog {
                     return ShowSelectLinetypeDialog(ref index, offersByLayer) ? LinetypeRef.FromHost(index) : None;
                 })));
 
-    public static IO<PlotWeight> PlotWeight(string title, Option<RhinoDoc> owner = default, Option<PlotWeight> initial = default, Option<string> message = default)
-        => Asked(Modal(owner, () => new PrintWidthDialog(Local(title), Said(message), initial.IfNone(Documents.Tables.PlotWeight.Default).ToHost()),
-            static dialog => Documents.Tables.PlotWeight.FromHost(dialog.SelectedWidth)));
+    public static IO<PlotWeight> PrintWidth(string title, Option<RhinoDoc> owner = default, Option<PlotWeight> initial = default, Option<string> message = default)
+        => Asked(Modal(owner, () => new PrintWidthDialog(Local(title), Said(message), initial.IfNone(PlotWeight.Default).ToHost()),
+            static dialog => PlotWeight.FromHost(dialog.SelectedWidth)));
 
     public static IO<ColorListEntry> Palette(ColorList palette, Option<RhinoDoc> owner = default, Option<Eto.Drawing.Color> initial = default, bool alpha = false)
         => Asked(use(() => new ColorListDialog { ColorList = palette, Color = initial.IfNone(Eto.Drawing.Colors.White), AllowAlpha = alpha })

@@ -9,7 +9,8 @@ namespace Rasm.RhinoCommon.PlugIns.Notices;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum PushPriority {
-    Lowest = 1,
+    None,
+    Lowest,
     Low,
     Standard,
     High,
@@ -31,7 +32,7 @@ public sealed record PushMessage(string Title, string Text) {
             },
             None: () => new HttpRequestMessage(HttpMethod.Post, address) { Content = new StringContent(Text, Encoding.UTF8) });
         request.Headers.Add("Title", Title.ReplaceLineEndings(" "));
-        request.Headers.Add("Priority", ((int)Priority).ToString(CultureInfo.InvariantCulture));
+        Conversions.Present(Priority is not PushPriority.None, Priority).Iter(priority => request.Headers.Add("Priority", ((int)priority).ToString(CultureInfo.InvariantCulture)));
         Conversions.Present(!Tags.IsEmpty, string.Join(',', Tags)).Iter(tags => request.Headers.Add("Tags", tags));
         return request;
     }

@@ -12,7 +12,7 @@ public sealed record DocumentSlot<T>(Guid Key) where T : notnull {
     private Ref<Option<AsyncLazy<T>>> Cell(RhinoDoc doc) => doc.RuntimeData.GetValue(this, static _ => Ref(Option<AsyncLazy<T>>.None));
 
     public IO<Option<T>> Read(RhinoDoc doc)
-        => IO.lift(() => Cell(doc).Value.Filter(static held => held.IsValueFactoryCompleted).Map(static held => held.GetValue())).OnMainThread;
+        => IO.lift(scope => Cell(doc).Value.Filter(static held => held.IsValueFactoryCompleted).Map(held => held.GetValue(scope.Token))).OnMainThread;
 
     public IO<bool> Remove(RhinoDoc doc) => IO.lift(() => Cell(doc)).Bind(static cell => cell.Exchange(static _ => None)).Map(static prior => prior.IsSome).OnMainThread;
 
@@ -22,7 +22,7 @@ public sealed record DocumentSlot<T>(Guid Key) where T : notnull {
             let made = Made(cell, create, environment)
             from prior in cell.Exchange(held => held || Some(made))
             from value in prior.Match(
-                Some: static held => held.IsValueFactoryCompleted ? IO.lift(() => held.GetValue()) : Session.Waited(held.GetValueAsync),
+                Some: static held => Session.Waited(held),
                 None: () => IO.liftAsync(scope => made.GetValueAsync(scope.Token)))
             select value).OnMainThread;
 

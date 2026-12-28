@@ -50,13 +50,13 @@ internal sealed class ModelSights(RhinoDoc document) {
     internal IO<HashMap<SceneSight, (Camera Camera, Picture Depth)>> Seen(Seq<SceneSight> asked)
         => from caller in IO.env
            from looks in IO.lift(() => Shared(asked, caller)).OnMainThread
-           from seen in looks.MapM(row => row.Own ? IO.liftAsync(() => row.Look.Drawn.GetValueAsync()) : Awaited(row.Look, asked, caller.Token))
+           from seen in looks.MapM(row => row.Own ? IO.liftAsync(scope => row.Look.Drawn.GetValueAsync(scope.Token)) : Awaited(row.Look, asked, caller.Token))
            select toHashMap(seen.Bind(static rows => toSeq(rows.AsIterable())).Filter(row => asked.Exists(sight => sight == row.Key)));
 
     [Description("A look of another picture. It is drawn here where that picture was given up, or where Rhino's thread waits for this one and the other needs it too")]
     private IO<HashMap<SceneSight, (Camera Camera, Picture Depth)>> Awaited(Look look, Seq<SceneSight> asked, CancellationToken cancellation)
-        => (look.Drawn.IsValueFactoryCompleted ? IO.lift(() => look.Drawn.GetValue()) : Session.Waited(look.Drawn.GetValueAsync))
-            | @catch(error => error.Is(Errors.Cancelled) && !cancellation.IsCancellationRequested, _ => Seen(asked.Filter(look.Shows).Strict()))
+        => Session.Waited(look.Drawn)
+            | @catch(error => !RhinoResults.NotCancelled(error) && !cancellation.IsCancellationRequested, _ => Seen(asked.Filter(look.Shows).Strict()))
             | @catch(static error => error.Only(RhinoReason.Unavailable), _ => SightedScene.Read(document, look.Sights));
 
     private Seq<(Look Look, bool Own)> Shared(Seq<SceneSight> asked, EnvIO caller) {

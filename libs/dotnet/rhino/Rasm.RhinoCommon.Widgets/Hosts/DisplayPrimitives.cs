@@ -52,7 +52,7 @@ internal sealed unsafe class DisplayPrimitives(DisplayRows rows, DisplayPrograms
 
     internal rhino_range Motions(Seq<PartMotion> motions)
         => _motions.Add(motions, motion => {
-            Plane frame = motion.Frame;
+            Rhino.Geometry.Plane frame = motion.Frame;
             rhino_range components = programs.RangeOf(motion.By);
             (rhino_motion_kind kind, uint axes, uint track, bool follows) = motion switch {
                 PartMotion.Translate { Axes.Mask: var mask } => (rhino_motion_kind.translate, mask, 0u, false),

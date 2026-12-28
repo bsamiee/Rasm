@@ -300,7 +300,7 @@ internal static class BondEditor {
     }
 
     private static Widget Sided(WidgetState<StudioState> state, UnitLayout layout, LaidWall wall, MaterialPiece unit) {
-        (Plane corner, double shown) = wall.Frame(unit);
+        (Rhino.Geometry.Plane corner, double shown) = wall.Frame(unit);
         (double width, double rise) = (shown * unit.Size.Length, shown * unit.Size.Height);
         (Point3d middle, Point3d foot) = (corner.PointAt(0d, rise / 2d), corner.PointAt(width / 2d, 0d));
         double units = Quantities.As(UnitsNet.Length.FromMeters(1d), state.Value.Units.Length);
@@ -321,7 +321,7 @@ internal static class BondEditor {
         (Handle Grip, Scalar Reach) Side(Field<MaterialDesign, double> field, double value, double extent, Point3d at, Vector3d way) {
             Bound<double> bound = state.Of(field.Under(StudioState.Designed).Member);
             Ray3d path = new(at + (extent - shown * value) * way, way);
-            return (Handles.Along(bound, path, shown / units).Arrowed(new Plane(path.Position, way), 6d, 18d), extent + shown / units * ((Scalar)bound - units * value));
+            return (Handles.Along(bound, path, shown / units).Arrowed(new Rhino.Geometry.Plane(path.Position, way), 6d, 18d), extent + shown / units * ((Scalar)bound - units * value));
         }
     }
 }

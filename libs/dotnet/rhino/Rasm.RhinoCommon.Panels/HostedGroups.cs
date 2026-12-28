@@ -26,7 +26,10 @@ public static class HostedGroups {
     extension<TState>(Seq<Group<TState>> groups) where TState : notnull {
         [Description("Mounts the groups over a state, with actions above them. An action gets the effect that shows it anew")]
         public Func<RowScope, IO<Mounted>> In(TimeProvider clock, Func<RowScope, StateSource<TState>> state, params Seq<Func<IO<Unit>, IO<Seq<Command<TState>>>>> actions)
-            => scope => Mount(scope, groups.IsEmpty ? Group.Derived<TState>() : groups, clock, state(scope), actions);
+            => scope => Mount(scope, groups, clock, state(scope), actions);
+
+        public Func<RowScope, StateSource<TState>, IO<Mounted>> Form(TimeProvider clock)
+            => (scope, state) => Mount(scope, groups, clock, state, []);
     }
 
     public static HostView.Page Page<TState>(Preference<TState> settings, CommandPresentation presentation, TimeProvider clock, params Seq<Group<TState>> groups)
@@ -74,7 +77,7 @@ public static class HostedGroups {
                 : [row with { Shown = state => shown(state) && row.Shown(state) }];
     }
 
-    private static IO<Mounted> Mount<TState>(RowScope scope, Seq<Group<TState>> groups, TimeProvider clock, StateSource<TState> state,
+    private static IO<Mounted> Mount<TState>(RowScope scope, Seq<Group<TState>> declared, TimeProvider clock, StateSource<TState> state,
         Seq<Func<IO<Unit>, IO<Seq<Command<TState>>>>> commands)
         where TState : notnull
         => from control in use(() => new InterfaceControl(clock))
@@ -85,6 +88,7 @@ public static class HostedGroups {
                Changed = Source.merge(source.Changed, refreshed.Source),
                Write = commit => source.Write(commit) >> edited.Post(unit),
            }
+           let groups = declared.IsEmpty ? Group.Derived<TState>() : declared
            let reset = Reset(groups)
            from host in use(ViewportPaneHost.Open(control.Host, scope.Document))
            from appearance in host.Appearance
