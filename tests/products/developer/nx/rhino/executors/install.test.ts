@@ -10,27 +10,27 @@ import { rhinoPlugIn } from '#/rhino-plug-in';
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 
-const host = vi.hoisted((): { platform: NodeJS.Platform } => ({ platform: 'darwin' }));
+const target = vi.hoisted((): { platform: 'darwin' | 'win32' } => ({ platform: 'darwin' }));
 
 vi.mock(import('node:process'), async (actual) => ({
     ...(await actual()),
     get platform() {
-        return host.platform;
+        return target.platform;
     },
 }));
 
 const PACKAGES = 'Library/Application Support/McNeel/Rhinoceros/packages/9.0';
 
 const it = Workspace.it.extend('installing', async ({ workspace }) => {
-    host.platform = 'darwin';
-    vi.stubEnv('HOME', workspace.root);
+    target.platform = 'darwin';
+    vi.stubEnv('HOME', join(workspace.root, 'apps'));
     vi.stubEnv('CFFIXED_USER_HOME', workspace.root);
     const unpacked = `mkdir -p "$package/0.1.0"\nprintf '0.1.0\n' > "$package/manifest.txt"\ntouch "$package/0.1.0/manifest.yml"`;
     workspace.commands({
-        yak: `printf '%s\n' "$1" "$2" "$HOME" > '${workspace.root}/yak.log'\npackage="$HOME/${PACKAGES}/Arch-Tools"\n${unpacked}`,
+        yak: `printf '%s\n' "$1" "$2" "$HOME" "$CFFIXED_USER_HOME" > '${workspace.root}/yak.log'\npackage="$HOME/${PACKAGES}/Arch-Tools"\n${unpacked}`,
         pwsh: `printf '%s\n' "$NX_YAK_ARCHIVE" "$NX_YAK_STAGE" > '${workspace.root}/yak.log'\npackage="$NX_YAK_STAGE/Arch-Tools"\n${unpacked}\nprintf '%s\n' '${join(workspace.root, PACKAGES)}'`,
     });
-    const hostPlatform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+    const hostPlatform = vi.spyOn(process, 'platform', 'get').mockReturnValue(target.platform);
     const graph = await workspace
         .install(import.meta.resolve('@rasm/nx-rhino/package.json'))
         .write({ 'apps/Arches/Arches.csproj': rhinoPlugIn({ Version: '0.1.0' }), [`${PACKAGES}/arch-tools/0.1.0/old.rhp`]: 'obsolete', 'out/package/.partial.yak': 'hidden', 'out/package/arch-tools-0.1.0-rh9_0-any.yak': 'archive' })
@@ -42,19 +42,18 @@ const it = Workspace.it.extend('installing', async ({ workspace }) => {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 describe('install executor', () => {
-    it('installs on darwin under a scratch home, then swaps the package into the folder Rhino reads, whatever its case', async ({ workspace, installing }) => {
-        host.platform = 'darwin';
-
+    it('runs Yak in a temporary home and replaces the package under CFFIXED_USER_HOME with its existing capitalization', async ({ workspace, installing }) => {
         await expect(installing()).resolves.toStrictEqual({ success: true });
 
-        const [command, archive, home] = readFileSync(join(workspace.root, 'yak.log'), 'utf-8').split('\n');
+        const [command, archive, home, fixedHome] = readFileSync(join(workspace.root, 'yak.log'), 'utf-8').split('\n');
 
-        expect([command, archive, home === workspace.root]).toStrictEqual(['install', join(workspace.root, 'out/package/arch-tools-0.1.0-rh9_0-any.yak'), false]);
+        expect([command, archive, fixedHome]).toStrictEqual(['install', join(workspace.root, 'out/package/arch-tools-0.1.0-rh9_0-any.yak'), home]);
+        expect(home).not.toBeOneOf([workspace.root, process.env['HOME']]);
         expect([...workspace.files()].filter((file) => file.startsWith(PACKAGES)).toSorted()).toStrictEqual([`${PACKAGES}/arch-tools/0.1.0/manifest.yml`, `${PACKAGES}/arch-tools/manifest.txt`]);
     });
 
     it('installs on win32 into a staging folder and replaces the previous package', async ({ workspace, installing }) => {
-        host.platform = 'win32';
+        target.platform = 'win32';
 
         await installing();
 

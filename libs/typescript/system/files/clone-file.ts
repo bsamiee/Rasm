@@ -2,7 +2,7 @@ import type { BigIntStats, CopyOptions } from 'node:fs';
 import { constants, cp, type DisposableTempDir, lstat, mkdtempDisposable, readlink, realpath, rename, stat } from 'node:fs/promises';
 import os from 'node:os';
 import { basename, dirname, format, isAbsolute, join, parse, relative, sep } from 'node:path';
-import { getBuiltinModule, platform } from 'node:process';
+import { getBuiltinModule } from 'node:process';
 import { getSystemErrorMessage, getSystemErrorName } from 'node:util';
 import { systemError } from '@rasm/errors/system-error';
 import { Effect, PlatformError, Predicate, UndefinedOr } from 'effect';
@@ -26,7 +26,7 @@ const cloneFile = Effect.fn('cloneFile')(
             const [from, to] = yield* io(() => Promise.all([dereference || directory ? realpath(source) : physical(source), physical(destination, true)]));
             const [root, origin] = yield* io(() => Promise.all([entry(to), directory || destination.endsWith(sep) ? lstat(from) : undefined]));
             yield* origin !== undefined && (!origin.isDirectory() || root?.isDirectory() === false) ? Effect.fail(fail(failure(ENOTDIR, source, destination))) : Effect.void;
-            const native = platform === 'darwin' && !dereference ? yield* attempt(() => getBuiltinModule('node:ffi')) : undefined;
+            const native = os.type() === 'Darwin' && !dereference ? yield* attempt(() => getBuiltinModule('node:ffi')) : undefined;
             const clone =
                 native === undefined
                     ? undefined
