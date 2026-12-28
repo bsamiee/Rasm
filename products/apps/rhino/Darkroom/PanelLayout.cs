@@ -107,7 +107,7 @@ internal static class PanelLayout {
     internal static Seq<View> Settings<T>(T held, Seq<Property<T>> settings, Key owner, Messages words, QuantityFormat format,
         Option<Func<string, Func<T, Fin<T>>, IO<Unit>>> write) where T : notnull {
         Snapshot<T> state = new(Seq(held), (setting, edit) => write.Filter(_ => edit.Phase == EditPhase.Commit || edit.Phase == EditPhase.Step)
-            .Traverse(change => change(setting.Name, edit.Change)).As().Map(static _ => unit)) {
+            .Traverse(change => change(words.Localized(format.Culture, setting.Name), edit.Change)).As().Map(static _ => unit)) {
             Format = format, Locked = write.IsSome ? [] : [new Key.Path([])],
         };
         return settings.Map(setting => {
