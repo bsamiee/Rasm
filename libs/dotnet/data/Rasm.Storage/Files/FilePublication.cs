@@ -127,7 +127,7 @@ public static class FilePublication {
     [Description("Writes a new folder of files, which appears with all of them or not at all")]
     public static IO<Seq<FileReceipt>> WriteDirectory(FolderPath target, Seq<(string Key, BlobSource Source)> files, Option<DigestKind> digest = default,
         Durability durability = Durability.ContentAndDirectory) {
-        return from distinct in IO.lift(Fault.Unless(!files.IsEmpty && files.DistinctBy(static file => file.Key, StringComparer.OrdinalIgnoreCase).Count() == files.Count,
+        return from distinct in IO.lift(Fault.Unless(!files.IsEmpty && files.Map(static file => file.Key).ToHashSet(StringComparer.OrdinalIgnoreCase).Count == files.Count,
                    StorageReason.Invalid, target))
                from parent in IO.lift(FolderPath.From(Path.GetDirectoryName(target.To()) ?? target.To()))
                from created in NativeFiles.OffUi(NativeFiles.Answered(parent, IO.lift(() => Directory.CreateDirectory(parent))))
