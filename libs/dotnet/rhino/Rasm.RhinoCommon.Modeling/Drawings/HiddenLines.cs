@@ -303,13 +303,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
             }
             from viewed in IO.lift(() => parameters.SetViewport(camera))
             from planes in IO.lift(() => clips.Iter(parameters.AddClippingPlane))
-            from added in IO.lift(() => Calls.Each(subjects, (PlacedSubject row, int index) => {
-                bool occluding = OccludingSections || row.Subject.OccludingSections;
-                List<Plane> own = (global + row.Subject.Clips).Distinct().ToList();
-                return Calls.Each(row.Pieces, ((GeometryBase Shape, Transform Xform) piece, int _) => Fault.Unless(clips.Count > global.Count
-                    ? parameters.AddGeometryAndPlanes(piece.Shape, piece.Xform, index, occluding, own)
-                    : parameters.AddGeometry(piece.Shape, piece.Xform, index, occluding), RhinoReason.Unsupported, piece.Shape.ObjectType, index));
-            }))
+            from added in IO.lift(() => Added(parameters, subjects, global, clips.Count > global.Count))
             from ready in token.Active
             from drawing in Scopes.Acquired(IO.lift(Fin<HiddenLineDrawing> () =>
                 HiddenLineDrawing.Compute(parameters, Threaded, conditions.Progress.ValueUnsafe(), token) is { } computed
@@ -355,15 +349,26 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                 .OrderBy(static row => row.Line.Parent).ThenBy(static row => row.Span.T0)).Strict()
                 .Runs((prior, next) => (Rejoined || redrawn.IsSome || settled.Changed.Contains(next.Line.Parent))
                     && prior.Span.T1 == next.Span.T0 && prior.Line with { Curve = next.Line.Curve } == next.Line)
-            from lines in runs.MapM((Seq<(HiddenLine Line, Interval Span)> run) =>
-                from active in token.Active
-                from copy in Scopes.Acquired(Cut(conditions.Tolerances, run))
-                from behind in IO.lift(toPlane.Map(copy.GetBoundingBox).Traverse((BoundingBox box) =>
-                    Fault.Unless(box.IsValid, RhinoReason.Invalid, box, run[0].Line.Subject).Map(_ => new Interval(-box.Max.Z, -box.Min.Z))).As())
-                from moved in unless(placement.IsIdentity, Calls.Accepted(() => copy.Transform(placement))).As()
-                select run[0].Line with { Curve = copy, Behind = behind }).Scoped(Some(outer))
+            from lines in runs.MapM(run => Drawn(conditions.Tolerances, run, toPlane, placement, token)).Scoped(Some(outer))
             from finished in token.Active
             select new HiddenLineShapes(this with { View = view }, subjects.Map(static row => (row.Content, row.Box)).Strict(), seen, lines, points)).Bracket()).BracketFail();
+
+    private Fin<Seq<Seq<Unit>>> Added(HiddenLineDrawingParameters parameters, Seq<PlacedSubject> subjects, Seq<Plane> global, bool clipped)
+        => Calls.Each(subjects, (row, index) => {
+            bool occluding = OccludingSections || row.Subject.OccludingSections;
+            List<Plane> own = (global + row.Subject.Clips).Distinct().ToList();
+            return Calls.Each(row.Pieces, (piece, _) => Fault.Unless(clipped
+                ? parameters.AddGeometryAndPlanes(piece.Shape, piece.Xform, index, occluding, own)
+                : parameters.AddGeometry(piece.Shape, piece.Xform, index, occluding), RhinoReason.Unsupported, piece.Shape.ObjectType, index));
+        });
+
+    private static IO<HiddenLine> Drawn(Tolerances tolerances, Seq<(HiddenLine Line, Interval Span)> run, Option<Transform> toPlane, Transform placement, CancellationToken token)
+        => from active in token.Active
+           from copy in Scopes.Acquired(Cut(tolerances, run))
+           from behind in IO.lift(toPlane.Map(copy.GetBoundingBox).Traverse(box =>
+               Fault.Unless(box.IsValid, RhinoReason.Invalid, box, run[0].Line.Subject).Map(_ => new Interval(-box.Max.Z, -box.Min.Z))).As())
+           from moved in unless(placement.IsIdentity, Calls.Accepted(() => copy.Transform(placement))).As()
+           select run[0].Line with { Curve = copy, Behind = behind };
 
     private static Fin<int> Subject(HiddenLineDrawingObject? source, int index)
         => source?.Tag is int subject ? subject : Fault.Of(RhinoReason.Missing, nameof(HiddenLineDrawingObject), index);

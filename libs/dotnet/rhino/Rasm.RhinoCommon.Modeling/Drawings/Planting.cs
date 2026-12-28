@@ -24,7 +24,7 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
         => Marks(style, Ground, static (plant, pen) => plant.Plan(pen)).Map(rows => {
             DrawingMarks all = rows.Fold(new DrawingMarks(), static (held, next) => held + next);
             return merge ? all with {
-                Key = toSeq(all.Key.DistinctBy(static entry => entry.Name)).Strict(),
+                Key = toSeq(all.Key.DistinctBy(static entry => entry.Name, StringComparer.Ordinal)).Strict(),
                 Strokes = Joined(rows.Choose(static row => row.Strokes.Head)) + rows.Bind(static row => row.Strokes.Tail),
             } : all;
         });
@@ -44,13 +44,13 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
         Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> open = rims.Filter(static rim => rim.Points.Count <= 2);
         return layers.IsEmpty ? open : Outlines();
 
-        Seq<(StrokeStyle, Seq<(UnitsNet.Length, UnitsNet.Length)>)> Outlines() {
+        Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> Outlines() {
             NetTopologySuite.Geometries.Geometry outline = GeometryFactory.Default.BuildGeometry(layers.Map(static layer => layer.Region)).Union().Boundary;
             return layers.Fold((Remaining: outline, Strokes: open), (held, layer) => {
                 LineMerger parts = new();
                 bool last = layer.Pen == layers[^1].Pen;
                 parts.Add(last ? held.Remaining : held.Remaining.Intersection(layer.Region));
-                Seq<(StrokeStyle, Seq<(UnitsNet.Length, UnitsNet.Length)>)> strokes = toSeq(parts.GetMergedLineStrings())
+                Seq<(StrokeStyle Style, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points)> strokes = toSeq(parts.GetMergedLineStrings())
                     .Map(line => (layer.Pen, toSeq(line.Coordinates).Map(static point =>
                         (UnitsNet.Length.FromMillimeters(point.X), UnitsNet.Length.FromMillimeters(point.Y))).Strict())).Strict();
                 return (Remaining: last ? held.Remaining : held.Remaining.Difference(layer.Region), Strokes: held.Strokes + strokes);
@@ -74,10 +74,9 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
         })))
            let lines = drawings.Flatten().Strict()
            from cards in Scopes.Transfer(lines.Map(line =>
-               (from rim in Scopes.Acquired(Calls.Of(() => new PolylineCurve(line.Points[0].DistanceTo(line.Points[^1]) <= tolerances.Absolute
+               Scopes.Acquired(Calls.Of(() => new PolylineCurve(line.Points[0].DistanceTo(line.Points[^1]) <= tolerances.Absolute
                         ? line.Points.Init.Add(line.Points[0]) : line.Points.Add(line.Points[0]))))
-                from faces in Calls.Many(() => Brep.CreatePlanarBreps(rim, tolerances.Absolute))
-                select faces).Bracket()))
+                   .Bind(rim => Calls.Many(() => Brep.CreatePlanarBreps(rim, tolerances.Absolute))).Bracket()))
            select new Shapes<Brep>(cards.Flatten().Strict()) { Sources = cards.Zip(lines, static (faces, line) => faces.Map(_ => Seq(line.Index))).Flatten().Strict() };
 
     // --- [SCATTER]
@@ -101,7 +100,7 @@ public sealed record Planting(Plane Ground, LengthUnit Units, params Seq<(Point3
            let adjacent = Neighbours(candidates.Map(static site => site.At))
            let placed = candidates.Fold(HashMap<Coordinate, Plant>(), (held, site) => {
                Seq<Plant> choices = stock.Filter(plant => Quantities.As(plant.Crown, units) <= 2d * site.Radius
-                   && !adjacent[site.At].Any(other => held.Find(other).Exists(next => next.Kind == plant.Kind))).Strict();
+                   && !adjacent[site.At].Any(other => held.Find(other).Exists(next => string.Equals(next.Kind, plant.Kind, StringComparison.Ordinal)))).Strict();
                return choices.IsEmpty ? held : held.Add(site.At, choices[int.Min(choices.Count - 1, (int)(site.Draws.W * choices.Count))]);
            })
            select new Planting(region.Plane, units, candidates.Choose(site => placed.Find(site.At).Map(plant => (region.World(site.At), plant))).Strict());

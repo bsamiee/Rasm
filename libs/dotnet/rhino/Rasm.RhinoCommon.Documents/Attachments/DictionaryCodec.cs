@@ -43,14 +43,16 @@ public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<Ar
     public Error Refusal(ArchivableDictionary stored) => Fault.Of(RhinoReason.Unreadable, (Name, Stored: stored.Version, Current: Version));
 
     internal Fin<Option<T>> Read(ArchivableDictionary source, Transform placement)
-        => source.Find<ArchivableDictionary>(Name).Bind(found => found.Match(
-            Some: stored => FromDictionary(stored).Bind(record => record switch {
-                Envelope<T, ArchivableDictionary>.Decoded { Value: var value } =>
-                    stored.Find<Transform>(Placement).Bind((Option<Transform> saved) => Followed(value, saved.IfNone(Transform.Identity), placement)).Map(Some),
-                Envelope<T, ArchivableDictionary>.Absent => Option<T>.None,
-                Envelope<T, ArchivableDictionary>.Newer { Raw: var raw } => Refusal(raw),
-            }),
-            None: static () => Option<T>.None));
+        => source.Find<ArchivableDictionary>(Name).Bind(found => found.Match<Fin<Option<T>>>(
+            Some: stored => Decoded(stored, placement), None: static () => Option<T>.None));
+
+    private Fin<Option<T>> Decoded(ArchivableDictionary stored, Transform placement)
+        => FromDictionary(stored).Bind<Option<T>>(record => record switch {
+            Envelope<T, ArchivableDictionary>.Decoded { Value: var value } => stored.Find<Transform>(Placement)
+                .Bind(saved => Followed(value, saved.IfNone(Transform.Identity), placement)).Map(Some),
+            Envelope<T, ArchivableDictionary>.Absent => Option<T>.None,
+            Envelope<T, ArchivableDictionary>.Newer { Raw: var raw } => Refusal(raw),
+        });
 
     internal Fin<Unit> Write(ArchivableDictionary target, Option<T> value, Transform placement)
         => from held in target.Find<ArchivableDictionary>(Name)

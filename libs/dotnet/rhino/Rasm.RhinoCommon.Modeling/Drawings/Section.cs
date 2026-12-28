@@ -118,19 +118,22 @@ public sealed record SectionShapes : Shapes {
                     _drawing.Profiled(conditions.Tolerances, Cuts.Map(static cut => cut.Station).Strict(), placed[row.Index], row.Index, cache).Map(made => (row.Index, Made: made))).Scoped(Some(parent))
                 from background in Cuts.MapM(cut => cut.Background.MapM(row => row.Lines.Revised(conditions, placed).Map(finish => (row.View, Finish: finish))))
                 let made = fresh.ToFrozenDictionary(static row => row.Index, static row => row.Made)
-                from updated in IO.lift<SectionShapes>(() =>
-                    from owned in Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated)))
-                    from drawn in Calls.Each(background, static (rows, _) => Calls.Each(rows, static ((SectionView View, Func<Fin<HiddenLineShapes>> Finish) row, int _) => row.Finish().Map((HiddenLineShapes lines) => (row.View, Lines: lines))))
-                    let cuts = Cuts.Map((SectionCut cut, int at) => {
-                        FrozenDictionary<int, SectionProfile> standing = cut.Profiles.ToFrozenDictionary(static profile => profile.Subject);
-                        return new SectionCut(cut.Station, held.Map((Option<int> old, int index) => old.Match<Option<SectionProfile>>(
-                            Some: was => Optional(standing.GetValueOrDefault(was)).Map(profile => profile with { Subject = index }),
-                            None: () => made[index][at])).Somes().Strict(), drawn[at]);
-                    }).Strict()
-                    select Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(
-                            cuts.Bind(static cut => cut.Profiles).Bind(static profile => profile.Geometry).AsEnumerable(), ReferenceEqualityComparer.Instance)))
-                        .Return(new SectionShapes(_drawing, placed, cuts)))
+                from updated in IO.lift(() => Redrawn(placed, held, made, background))
                 select updated).Bracket()).BracketFail();
+
+    private Fin<SectionShapes> Redrawn(Seq<PlacedSubject> placed, Seq<Option<int>> held, FrozenDictionary<int, Seq<Option<SectionProfile>>> made,
+        Seq<Seq<(SectionView View, Func<Fin<HiddenLineShapes>> Finish)>> background)
+        => from owned in Claim().ToFin(Fault.Of(RhinoReason.Unavailable, nameof(Updated)))
+           from drawn in background.Traverse(static rows => rows.Traverse(static row => row.Finish().Map(lines => (row.View, Lines: lines))).As()).As()
+           let cuts = Cuts.Map((cut, at) => {
+               FrozenDictionary<int, SectionProfile> standing = cut.Profiles.ToFrozenDictionary(static profile => profile.Subject);
+               return new SectionCut(cut.Station, held.Map((old, index) => old.Match(
+                   Some: was => Optional(standing.GetValueOrDefault(was)).Map(profile => profile with { Subject = index }),
+                   None: () => made[index][at])).Somes().Strict(), drawn[at]);
+           }).Strict()
+           select Calls.Disposed(toSeq(owned.AsEnumerable().Except<IDisposable>(
+                   cuts.Bind(static cut => cut.Profiles).Bind(static profile => profile.Geometry).AsEnumerable(), ReferenceEqualityComparer.Instance)))
+               .Return(new SectionShapes(_drawing, placed, cuts));
 }
 
 public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>, SectionShapes> {
@@ -240,16 +243,19 @@ public sealed record Section(FrameArray Planes) : IOperation<Seq<DrawingSubject>
                 && pattern.Scale is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, hatch))
             from local in IO.env
             from caps in Scopes.Acquired(Calls.Many(() => Brep.CreatePlanarBreps(loops, tolerance))).Scoped(Some(Caps ? parent : local))
-            from hatches in hatch.ToSeq().Bind(pattern => caps.Bind(cap => toSeq(Range(0, cap.Faces.Count)).Map(face => (Pattern: pattern, Cap: cap, Face: face)))).MapM(((SectionHatch Pattern, Brep Cap, int Face) row) =>
-                from active in token.Active
-                from made in Scopes.Acquired(Calls.Of<Hatch>(() => Hatch.CreateFromBrep(row.Cap, row.Face, row.Pattern.PatternIndex, 0d, row.Pattern.Scale, plane.Origin))).Scoped(Some(parent))
-                from rotated in IO.lift(() => {
-                    Vector3d direction = double.Cos(row.Pattern.Rotation) * plane.XAxis + double.Sin(row.Pattern.Rotation) * plane.YAxis;
-                    made.PatternRotation = double.Atan2(direction * made.Plane.YAxis, direction * made.Plane.XAxis);
-                })
-                select made)
+            from hatches in hatch.ToSeq().Bind(pattern => caps.Bind(cap => toSeq(Range(0, cap.Faces.Count)).Map(face => (Pattern: pattern, Cap: cap, Face: face))))
+                .MapM(row => Hatched(plane, row.Pattern, row.Cap, row.Face, token, parent))
             select cut with { Caps = Caps ? caps : [], Hatches = hatches }).Bracket());
     }
+
+    private static IO<Hatch> Hatched(Plane plane, SectionHatch pattern, Brep cap, int face, CancellationToken token, EnvIO parent)
+        => from active in token.Active
+           from made in Scopes.Acquired(Calls.Of<Hatch>(() => Hatch.CreateFromBrep(cap, face, pattern.PatternIndex, 0d, pattern.Scale, plane.Origin))).Scoped(Some(parent))
+           from rotated in IO.lift(() => {
+               Vector3d direction = double.Cos(pattern.Rotation) * plane.XAxis + double.Sin(pattern.Rotation) * plane.YAxis;
+               made.PatternRotation = double.Atan2(direction * made.Plane.YAxis, direction * made.Plane.XAxis);
+           })
+           select made;
 
     // --- [BACKGROUND]
 

@@ -44,9 +44,7 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
             (from tolerances in IO.lift(conditions.Tolerances.Scaled(1d / Unit))
              from stack in Stacked(conditions, held[0])
              from cut in Scopes.Acquired(new CurveProjection(stack.Mesh) { Along = Vector3d.ZAxis }.Run(tolerances, sheet))
-             from lines in IO.lift(() => Calls.Each(cut.Values, (Curve curve, int index) =>
-                 Fault.Unless(curve.TryGetPolyline(out Polyline line), RhinoReason.Mismatched, curve.ObjectType, index).Bind(_ => Calls.Each(toSeq(line), (Point3d point, int _) =>
-                     Lifted(held[0], stack.Mesh, point, stack.Gap).ToFin(Fault.Of(RhinoReason.Missing, point, index))))))
+             from lines in IO.lift(() => Calls.Each(cut.Values, (curve, index) => Lifted(held[0], stack.Mesh, curve, stack.Gap, index)))
              let drawn = cut.Sources.Zip(lines).ToLookup(static row => row.First[0], static row => row.Second)
              from laid in Scopes.Transfer(sheet.Map((_, index) =>
                  Scopes.Acquired(Calls.Many<Curve>(() => drawn[index].Select(static points => new PolylineCurve(points)), minimum: 0))
@@ -59,6 +57,10 @@ public sealed record UnfoldedMesh(Mesh Source, Mesh Flat, Seq<Plane> Frames, Seq
                from welded in IO.lift(() => stacked.Vertices.CombineIdentical(ignoreNormals: true, ignoreAdditional: true))
                select (stacked, gap);
     }
+
+    private static Fin<Seq<Point3d>> Lifted(Mesh source, Mesh stacked, Curve curve, double gap, int index)
+        => Fault.Unless(curve.TryGetPolyline(out Polyline line), RhinoReason.Mismatched, curve.ObjectType, index)
+            .Bind(_ => Calls.Each(toSeq(line), (point, _) => Lifted(source, stacked, point, gap).ToFin(Fault.Of(RhinoReason.Missing, point, index))));
 
     private static Option<Point3d> Lifted(Mesh source, Mesh stacked, Point3d point, double gap)
         => Optional(stacked.ClosestMeshPoint(point, gap / 2d)).Map(found => source.PointAt(found.FaceIndex, found.T[0], found.T[1], found.T[2], found.T[3]));
