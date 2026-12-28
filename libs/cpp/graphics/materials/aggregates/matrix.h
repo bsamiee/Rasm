@@ -96,7 +96,13 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
         const auto set = [&]() __attribute__((always_inline)) -> Particle_bed {
             const bool closed = skin.thickness > 0.0F;
             const Dual<2> depth = face.lost + max(held.surroundings.worn, 0.0F) + held.unit.break_depth.field();
-            const Relief_bands<> bands = pitch > 0.0F && (closed || relief > 0.0F || speckle > 0.0F) ? self_affine(at, float3(pitch), hurst, branch(seed, 1U), finest_relief, face.diameter) : Relief_bands<>{};
+            const auto fractured = [&] {
+                const uint field = branch(seed, 1U);
+                const auto drawn = self_affine<shading_octaves_limit_count>(placed(at.coordinates()), at.tile(), float3(pitch), hurst, finest_relief, face.diameter, facet_steepness, facet_noise(field));
+                const float grain = metal::min(pitch, metal::max(finest_relief, at.footprint()));
+                return Relief_bands<>{grain_height(at, drawn.height, grain, field), drawn.support};
+            };
+            const Relief_bands<> bands = pitch > 0.0F && (closed || relief > 0.0F || speckle > 0.0F) ? fractured() : Relief_bands<>{};
             const Dual<2> margin = closed ? (2.0F * (face.pressed - depth / skin.thickness) - 1.0F) * steadiness - bands.height : Dual<2>();
             const Dual<2> covered = closed ? positive_share(margin, 1.0F) : Dual<2>();
 

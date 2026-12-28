@@ -49,10 +49,10 @@ typedef struct SUBJECT(relief) material_plaster_coat {
     float mended PARAMETER(parameter_unit_year, 0.0F, 10000.0F, "Years since it mended the coats before it, filling their loss flush with the face, 0 for one over all the wall") USUAL(0.0F, 200.0F);
     float lap PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Distance such a mend runs out over the plaster that still held around it, thinning to nothing") USUAL(0.0F, 0.08F);
 #ifdef __METAL_VERSION__
-    auto laid(const Surface_state ground, const Layer_loss torn, const uint kind) const -> struct Plaster_sample;
+    auto laid(const Surface_state& ground, const Layer_loss torn, const uint kind) const -> struct Plaster_sample;
 
 private:
-    auto worked(const Surface_state ground, const Surface_location stock, const Dual<2> filled) const -> struct Plaster_face;
+    auto worked(const Surface_state& ground, const Surface_location stock, const Dual<2> filled) const -> struct Plaster_face;
 #endif
 } material_plaster_coat;
 
@@ -80,7 +80,7 @@ struct Plaster_sample {
 
 // --- [LAYING]
 
-[[gnu::always_inline]] inline auto material_plaster_coat::worked(const Surface_state ground, const Surface_location stock, const Dual<2> filled) const -> Plaster_face {
+[[gnu::always_inline]] inline auto material_plaster_coat::worked(const Surface_state& ground, const Surface_location stock, const Dual<2> filled) const -> Plaster_face {
     return by_reference([&]() __attribute__((always_inline)) -> Plaster_face {
         enum Stream : uint { catching = 3U, waving = 5U, batches = 6U };
 
@@ -99,7 +99,8 @@ struct Plaster_sample {
         const Dual<2> closed = hand.closed * contact;
         const Dual<2> deposit = hand.load * thickness + (struck > 0.0F ? cut.height - metal::min(level, 0.0F) : thrown.height + ridden);
         const float batch = variety > 0.0F && hand.day != 0U ? lognormal(variety, normal_quantile(unit_draws(hand.day, batches).x)) : 1.0F;
-        const auto paste = recolored(thrown.surface, thrown.surface.base.rgb * (batch * (1.0F + (hand.tone - 1.0F) * contact.value)), closed.value);
+        const float tone = surface_tone(ground, grain, safe_div(ridden.value, peak + waves.amplitude), mix.matrix.mottle * contact.value);
+        const auto paste = recolored(thrown.surface, thrown.surface.base.rgb * (tone * batch * (1.0F + (hand.tone - 1.0F) * contact.value)), closed.value);
         const auto set = thrown.with<&Surface_state::surface, &Surface_state::height, &Surface_state::coat>(paste, deposit, deposit)
                              .with<&Surface_state::pores, &Surface_state::hardness>(thrown.pores * (1.0F - closed), thrown.hardness + (1.0F - thrown.hardness) * thrown.hardness * closed)
                              .with<&Surface_state::pore_depth, &Surface_state::pore_light>(struck > 0.0F ? positive_part(plane - thrown.height) : Dual<2>(), Dual<2>());
@@ -109,7 +110,7 @@ struct Plaster_sample {
 
 // --- [COAT]
 
-[[gnu::always_inline]] inline auto material_plaster_coat::laid(const Surface_state ground, const Layer_loss torn, const uint kind) const -> Plaster_sample {
+[[gnu::always_inline]] inline auto material_plaster_coat::laid(const Surface_state& ground, const Layer_loss torn, const uint kind) const -> Plaster_sample {
     return by_reference([&]() __attribute__((always_inline)) -> Plaster_sample {
         enum Stream : uint { drumming = 4U };
 

@@ -129,16 +129,19 @@ MEANING("How far a cut or torn edge lies from its line, by the standard deviatio
     return deviation > 0.0F ? rough(at, 2.0F * deviation, brownian, seed) * deviation : Dual<2>();
 }
 
-inline auto material_roughness::operator()(const Surface_location& at, const uint seed) const -> Dual<2> {
-    const Dual<2> resolved = along(volume(at, seed), at);
+MEANING("Height averaged across a pixel, returning only the remaining height and slope variance to roughness. Grain pitch is in meters")
+static inline auto grain_height(const Surface_location& at, const Dual<2> resolved, const float pitch, const uint seed) -> Dual<2> {
     const auto scattered = [&] {
-        const float pitch = metal::min(wavelength, metal::max(finest, at.footprint()));
         const float area = metal::length(metal::cross(at.dx, at.dy));
-        const float share = safe_div(pitch * pitch, area + pitch * pitch);
-        const Dual<2> grain = grain_deviation(at, pitch, 0.0F, 0.0F, branch(seed, shading_octaves_limit_count));
-        return with<&Dual<2>::variance>(resolved + grain * metal::sqrt(resolved.variance), resolved.variance * (1.0F - share));
+        const Dual<2> grain = grain_deviation(at, pitch, 0.0F, 0.0F, branch(seed, shading_octaves_limit_count)) * metal::sqrt(resolved.variance);
+        const float left = metal::saturate(1.0F - safe_div(metal::length_squared(grain.slope), resolved.slope_variance()));
+        return with<&Dual<2>::variance, &Dual<2>::slope_covariance>(resolved + grain, resolved.variance * safe_div(area, area + pitch * pitch), resolved.slope_covariance * left);
     };
-    return resolved.variance > 0.0F ? scattered() : resolved;
+    return resolved.variance > 0.0F && pitch > 0.0F ? scattered() : resolved;
+}
+
+inline auto material_roughness::operator()(const Surface_location& at, const uint seed) const -> Dual<2> {
+    return grain_height(at, along(volume(at, seed), at), metal::min(wavelength, metal::max(finest, at.footprint())), seed);
 }
 
 inline auto material_roughness::volume(const Surface_location& at, const uint seed) const -> Dual<3> {
