@@ -1,7 +1,6 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include "graphics/shading/fields/paths.h"
 
@@ -17,10 +16,10 @@
 static void stated(const double number) { isfinite(number) ? printf("%.17g\n", number) : puts("null"); }
 
 static bool unread(const char* const path, const char* const place) {
-    const field_path_reading reading = field_path_read(path, strlen(path), nullptr, 0U);
+    const field_path_reading reading = field_path_read(path, nullptr, 0U);
     const uint32_t count = reading.stopped > 0U ? 0U : reading.count;
     field_waypoint* const rows = calloc(count + 1U, sizeof(field_waypoint));
-    field_path_read(path, strlen(path), rows, count);
+    field_path_read(path, rows, count);
     printf("[");
     for (uint32_t index = 0U; index < count; ++index) {
         const field_waypoint row = rows[index];

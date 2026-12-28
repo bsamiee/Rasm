@@ -634,8 +634,8 @@ auto response_members(Response& held, const material_parameter& parameter, std::
 }
 
 auto traced(const std::string& path, const std::string& place) -> std::expected<glz::generic, Refusal> {
-    std::vector<field_waypoint> rows(field_path_read(path.data(), path.size(), nullptr, 0U).count);
-    const auto reading = field_path_read(path.data(), path.size(), rows.data(), static_cast<std::uint32_t>(rows.size()));
+    std::vector<field_waypoint> rows(field_path_read(path.c_str(), nullptr, 0U).count);
+    const auto reading = field_path_read(path.c_str(), rows.data(), static_cast<std::uint32_t>(rows.size()));
     const auto lanes = [](packed_float3 at) static { return glz::generic(glz::generic::array_t{glz::generic(double{at.x}), glz::generic(double{at.y}), glz::generic(double{at.z})}); };
     const auto listed = [&](const field_waypoint& row) {
         glz::generic::object_t made{};

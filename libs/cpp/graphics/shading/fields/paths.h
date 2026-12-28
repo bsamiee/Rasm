@@ -11,6 +11,11 @@
 #else
 #include <stddef.h>
 #include <stdint.h>
+#if __STDC_HOSTED__
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#endif
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -547,7 +552,6 @@ typedef struct field_curve {
 
 typedef struct field_pen {
     const char* at;
-    const char* end;
     field_waypoint* _Nullable rows;
     uint32_t capacity;
     uint32_t count;
@@ -646,45 +650,25 @@ static inline void field_pen_lift(field_pen* const pen) {
 }
 
 static inline bool field_pen_waits(field_pen* const pen) {
-    while (pen->at < pen->end && (*pen->at == ' ' || *pen->at == ',' || (*pen->at >= '\t' && *pen->at <= '\r'))) {
-        pen->at++;
-    }
-    return pen->at < pen->end;
-}
-
-static inline double field_pen_digits(field_pen* const pen, const uint32_t most) {
-    double read = 0.0;
-    for (uint32_t digit = 0U; digit < most && pen->at < pen->end && *pen->at >= '0' && *pen->at <= '9'; digit++) {
-        read = 10.0 * read + (*pen->at++ - '0');
-    }
-    return read;
+    pen->at += strspn(pen->at, " ,\t\n\v\f\r");
+    return *pen->at != '\0';
 }
 
 static inline bool field_pen_number(field_pen* const pen, const bool flag, double* const number) {
-    const bool waits = field_pen_waits(pen);
-    const double sign = waits && *pen->at == '-' ? -1.0 : 1.0;
-    pen->at += waits && !flag && (*pen->at == '-' || *pen->at == '+') ? 1 : 0;
-    const char* const first = pen->at;
-    const double whole = field_pen_digits(pen, flag ? 1U : ~0U);
-    const bool pointed = !flag && pen->at < pen->end && *pen->at == '.';
-    pen->at += pointed ? 1 : 0;
-    const char* const point = pen->at;
-    const double part = pointed ? field_pen_digits(pen, ~0U) : 0.0;
-    const double places = STATIC_CAST(double, pen->at - point);
-    const bool read = pen->at - first > (pointed ? 1 : 0);
-    const bool raised = read && !flag && pen->at < pen->end && (*pen->at == 'e' || *pen->at == 'E');
-    pen->at += raised ? 1 : 0;
-    const bool signs = raised && pen->at < pen->end && (*pen->at == '-' || *pen->at == '+');
-    const double way = signs && *pen->at == '-' ? -1.0 : 1.0;
-    pen->at += signs ? 1 : 0;
-    *number = sign * (whole + part * pow(10.0, -places)) * (raised ? pow(10.0, way * field_pen_digits(pen, ~0U)) : 1.0);
-    pen->at = read ? pen->at : first;
+    const size_t most = field_pen_waits(pen) ? strspn(pen->at, "+-.0123456789eE") : 0U;
+    const bool digit = *pen->at >= '0' && *pen->at <= '9';
+    char* after = nullptr;
+    const double whole = strtod(pen->at, &after);
+    const size_t taken = flag ? STATIC_CAST(size_t, digit) : STATIC_CAST(size_t, after - pen->at);
+    const bool read = taken > 0U && taken <= most;
+    *number = flag ? *pen->at - '0' : whole;
+    pen->at += read ? taken : 0U;
     return read;
 }
 
 MEANING("Writes the places along SVG path data, as the d attribute of a path holds it, as many as capacity holds") static inline field_path_reading field_path_read(
-    const char* const text, const size_t length, field_waypoint* _Nullable const rows, const uint32_t capacity) {
-    field_pen pen = {text, text + length, rows, capacity, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
+    const char* const text, field_waypoint* _Nullable const rows, const uint32_t capacity) {
+    field_pen pen = {text, rows, capacity, 0U, 0U, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}};
     char command = 0;
     char before = 0;
     bool read = true;
