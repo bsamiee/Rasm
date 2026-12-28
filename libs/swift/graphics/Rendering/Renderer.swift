@@ -35,7 +35,7 @@ public final class Renderer: Sendable {
         ring = Mutex(try FrameRing(device: device, configuration: configuration))
     }
 
-    package var offscreen: FrameRing {
+    public var offscreen: FrameRing {
         ring.withLock { held in
             held = held.needsReplacement ? (try? FrameRing(device: device, configuration: configuration)) ?? held : held
             return held
