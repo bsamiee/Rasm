@@ -164,3 +164,57 @@ public sealed unsafe class MeshScene : MeshHandle {
                 NativeMethods.mesh_lines_measure((mesh_lines*)held, scene, first, count, reach, up, First(rows)))).Map(_ => (ReadOnlyMemory<mesh_line_reading>)rows);
         });
 }
+
+public sealed record MeshStroke(ReadOnlyMemory<mesh_line_point> Points) {
+    public bool Closed { get; init; }
+}
+
+public sealed unsafe class MeshLines : MeshHandle {
+    internal MeshLines(nint lines) : base(lines) { }
+
+    private protected override void Destroy(nint value) => NativeMethods.mesh_lines_destroy((mesh_lines*)value);
+
+    public static IO<MeshLines> Of(params Seq<MeshStroke> strokes)
+        => (from pinned in use(() => strokes.Map(static stroke => (Stroke: stroke, Pin: stroke.Points.Pin())).Strict(),
+                static rows => IO.lift(() => rows.Iter(static row => row.Pin.Dispose())))
+            from made in IO.lift(() => {
+                mesh_line[] stated = Rows<mesh_line>(pinned.Count);
+                pinned.Map(static row => new mesh_line {
+                    points = (mesh_line_point*)row.Pin.Pointer, count = (nuint)row.Stroke.Points.Length, closed = row.Stroke.Closed ? 1u : 0u,
+                }).AsSpan().CopyTo(stated);
+                mesh_lines* made = null;
+                mesh_lines** lines = &made;
+                Fin<Unit> created = Checked(NativeMethods.mesh_lines_create(First(stated), (nuint)stated.Length, lines), nameof(MeshStroke));
+                GC.KeepAlive(stated);
+                return created.Map(_ => new MeshLines((nint)(*lines)));
+            }).MapFail(Absent)
+            select made).Bracket();
+
+    public ReadOnlyMemory<mesh_segment> Segments
+        => Retained(static lines => {
+            mesh_segment* first = null;
+            nuint count = NativeMethods.mesh_lines_segments_read((mesh_lines*)lines, &first);
+            return (ReadOnlyMemory<mesh_segment>)new ReadOnlySpan<mesh_segment>(first, checked((int)count)).ToArray();
+        });
+}
+
+[Description("Water for rain of unit depth on open ground. Runoff is the volume that crosses a meter of width to the right and down the texture, arriving the depth that lands, and splash the depth thrown there by "
+    + "drops landing nearby")]
+public sealed record MeshWater(ReadOnlyMemory<Vector2> Runoff, ReadOnlyMemory<float> Arriving, ReadOnlyMemory<float> Splash);
+
+[Description("Rain followed over every body of a scene, for any tile of any of them")]
+public sealed unsafe class MeshDrainage : MeshHandle {
+    internal MeshDrainage(nint drainage) : base(drainage) { }
+
+    private protected override void Destroy(nint value) => NativeMethods.mesh_drainage_destroy((mesh_drainage*)value);
+
+    public IO<MeshWater> Water(ReadOnlyMemory<mesh_site> sites)
+        => IO.lift(() => {
+            (Vector2[] runoff, float[] arriving, float[] splash) = (Rows<Vector2>(sites.Length), Rows<float>(sites.Length), Rows<float>(sites.Length));
+            using MemoryHandle pinned = sites.Pin();
+            mesh_site* first = (mesh_site*)pinned.Pointer;
+            return Retained(held => Checked(
+                    NativeMethods.mesh_drainage_measure((mesh_drainage*)held, first, (nuint)sites.Length, First(runoff), First(arriving), First(splash)), nameof(MeshWater)))
+                .Map(_ => new MeshWater(runoff, arriving, splash));
+        });
+}
