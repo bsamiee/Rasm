@@ -557,7 +557,6 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         plane_of(harness, extent, MTLPixelFormatRGBA32Float),
-        plane_of(harness, extent, MTLPixelFormatRGBA32Float),
         image_of(harness, extent, 0U, Content::depth),
         image_of(harness, extent, 1U, Content::depth),
         image_of(harness, extent, 0U, Content::normals),

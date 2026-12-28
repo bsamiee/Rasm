@@ -133,7 +133,7 @@ internal static class Filtering {
             ImageFilter.Extremum extremum => Pass(target => Restoration.Extreme(target, extremum)),
             ImageFilter.NoiseReduction noise => Pass(target => Restoration.Quieted(target, noise)),
             ImageFilter.DefectRepair defects => Pass(target => Restoration.Repaired(target, defects)),
-            ImageFilter.HoleFill fill => Pass(target => target.Scope.Image(fill.Holes).Bind(holes => Restoration.Filled(target, holes))),
+            ImageFilter.Repair repair => Pass(target => target.Read(repair.Holes).Bind(holes => Restoration.Filled(target, repair.Filling, holes))),
             ImageFilter.FringeRemoval fringes => Pass(target => Restoration.Defringed(target, fringes)),
             ImageFilter.FlickerRemoval flicker => Pass(target => Restoration.Steadied(target, flicker)),
             ImageFilter.Foreground foreground => Pass(target => Restoration.Parted(target, foreground)),
