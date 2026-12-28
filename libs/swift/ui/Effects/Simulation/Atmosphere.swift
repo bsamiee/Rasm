@@ -276,7 +276,7 @@ private struct SkySurface: SurfaceEffect {
         try RenderingError.require(resolutionScale.isFinite && resolutionScale > 0 && resolutionScale <= 1, .parameters)
         let light = try light(sky, session: session, into: &graph)
         switch (resolutionScale, history) {
-        case (1, nil): return try march(to: output, at: time, history: nil, light: light, scene: scene, session: session, into: &graph)
+        case (1, nil): return try march(to: output, moments: nil, at: time, history: nil, light: light, scene: scene, session: session, into: &graph)
         default:
             let layer = try sampled(width: output.width, height: output.height, scale: resolutionScale, at: time, history: history, light: light, scene: scene, session: session, into: &graph)
             try EffectLibrary.encode([EffectLibrary.pass("cloud_resolve", textures: [output, layer.picture])], into: &graph, label: "Effects.CloudLayer.resolve")
@@ -310,7 +310,7 @@ private struct SkySurface: SurfaceEffect {
             return Haze(radiance: planes[0], transmission: planes[1], sunlight: planes[2])
         }
         let pass = EffectLibrary.pass(
-            scene.depth.pixelFormat.isDepth ? "air_layer_depth" : "air_layer",
+            "air_layer",
             textures: [haze.radiance, haze.transmission, haze.sunlight, scene.depth, light.optics.depth, light.optics.scattered, stored],
             buffers: [.value(record), .value(light.air), .value(scene.view)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.Air")
@@ -327,8 +327,16 @@ private struct SkySurface: SurfaceEffect {
         into graph: inout PassGraph
     ) throws(RenderingError) -> (picture: any MTLTexture, temporal: TemporalFrame?) {
         let (width, height) = (max(1, Int(Double(width) * scale)), max(1, Int(Double(height) * scale)))
-        let output = try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.Picture")
-        return (output, try march(to: output, at: time, history: history, light: light, scene: scene, session: session, into: &graph))
+        let frames = try session.resources(of: TemporalFrame.self, for: (width, height, history != nil), in: graph) { allocator throws(RenderingError) in
+            try (0..<(history == nil ? 1 : 2)).map { _ throws(RenderingError) in
+                (
+                    picture: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.Picture"),
+                    moments: try history.map { _ throws(RenderingError) in try allocator.texture(width: width, height: height, pixelFormat: .rg32Float, label: "Effects.CloudLayer.Moments") }
+                )
+            }
+        }
+        let target = frames.first { frame in frame.picture !== history?.previous?.picture } ?? frames[0]
+        return (target.picture, try march(to: target.picture, moments: target.moments, at: time, history: history, light: light, scene: scene, session: session, into: &graph))
     }
 
     private func record(at time: Double, light: (optics: ClearSky.Optics, air: shader_sky_air), camera: metal_camera_parameters? = nil, sample: UInt32 = 0) throws(RenderingError) -> metal_cloud_layer
@@ -364,7 +372,8 @@ private struct SkySurface: SurfaceEffect {
     }
 
     private func march(
-        to output: any MTLTexture, at time: Double, history: History?, light: (optics: ClearSky.Optics, air: shader_sky_air), scene: Scene?, session: ComputeEffectSession, into graph: inout PassGraph
+        to output: any MTLTexture, moments: (any MTLTexture)?, at time: Double, history: History?, light: (optics: ClearSky.Optics, air: shader_sky_air), scene: Scene?,
+        session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> TemporalFrame? {
         let view =
             scene?.view
@@ -389,9 +398,8 @@ private struct SkySurface: SurfaceEffect {
                 try allocator.texture(width: output.width, height: output.height, pixelFormat: .rgba16Float, label: "Effects.CloudLayer.Current")
             }
         }
-        let moments = try history.map { _ throws(RenderingError) in try session.makeTexture(width: output.width, height: output.height, pixelFormat: .rg32Float, label: "Effects.CloudLayer.Moments") }
         let march = EffectLibrary.pass(
-            scene?.depth.pixelFormat.isDepth == true ? "cloud_layer_depth" : "cloud_layer", textures: [current ?? output, shading, light.optics.depth, light.optics.scattered, scene?.depth, moments],
+            "cloud_layer", textures: [current ?? output, shading, light.optics.depth, light.optics.scattered, scene?.depth, moments],
             buffers: [.value(record), .value(light.air), .value(view)])
         let accumulate = previous.flatMap { previous in
             history.map { history in
