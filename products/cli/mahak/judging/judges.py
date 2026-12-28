@@ -1,4 +1,4 @@
-"""Judge panels: remote model APIs, browser/folder judges, response caching, and judgment aggregation."""
+"""Blind judgments from model services and local answer folders."""
 
 from abc import ABC, abstractmethod
 from base64 import b64encode
@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 import re
 import statistics
-from typing import Annotated, Final, get_args, override, Self
+from typing import Annotated, ClassVar, Final, get_args, override, Self
 
 import anyio
 from anyio import to_thread
@@ -58,7 +58,7 @@ _REASONING_EFFORT: Final = "medium"
 
 
 class Usage(msgspec.Struct, frozen=True, omit_defaults=True):
-    """Question, picture, and input/output token counts."""
+    """Shared questions count once across comparisons."""
 
     questions: int = 0
     pictures: int = 0
@@ -87,7 +87,7 @@ class _Reply(msgspec.Struct, frozen=True, kw_only=True):
 
 @dataclass(frozen=True, eq=False, kw_only=True)
 class Judge(ABC):
-    """Configured judge in one study run with per-question locks, terminal faults, and optional hand-answer folder."""
+    """The model and reasoning effort distinguish answers by the same judge."""
 
     name: str
     model: str
@@ -97,12 +97,14 @@ class Judge(ABC):
     closed: list[Faults] = field(default_factory=list)
     turns: defaultdict[str, anyio.Lock] = field(default_factory=partial(defaultdict, anyio.Lock))
 
+    _decoder: ClassVar[msgspec.json.Decoder[_Reply]] = msgspec.json.Decoder(_Reply)
+
     def record(self, session: Session, /) -> RecordFile[_Reply]:
-        """Answer cache file for `session` keyed by judge name, model, and reasoning effort."""
-        return RecordFile(path=self.study / "answers" / self.name / f"{session.identity(self.name, self.model, _REASONING_EFFORT)}.json", decoder=msgspec.json.Decoder(_Reply))
+        """Two comparisons can share a reply even when their file names differ."""
+        return RecordFile(path=self.study / "answers" / self.name / f"{session.identity(self.name, self.model, _REASONING_EFFORT)}.json", decoder=self._decoder)
 
     def unanswered(self, sessions: Iterable[Session], /) -> tuple[Session, ...]:
-        """Subset of `sessions` with no stored answer record yet."""
+        """A draft in the judge folder still counts as pending."""
         return tuple(session for session in sessions if not self.record(session).path.is_file())
 
     @abstractmethod
@@ -327,9 +329,39 @@ class _QuestionOutcome(msgspec.Struct, frozen=True, kw_only=True):
     usage: Usage = Usage()
     refused: str = ""
 
+    @classmethod
+    async def ask(cls, comparison: Comparison, judge: Judge, session: Session, /) -> "_QuestionOutcome":
+        record = judge.record(session)
+
+        def decode_reply(reply: _Reply, /) -> Outcome[_QuestionOutcome]:
+            decoded = catch(msgspec.json.Decoder(session.form).decode, exception=msgspec.DecodeError)(reply.answer)
+
+            def accept(answer: Answer, /) -> Outcome[_QuestionOutcome]:
+                errors = active_messages(session.contradictions(answer))
+                if errors:
+                    return Error(Fault.of(Reason.INVALID, reply.source, "; ".join(errors)))
+                return Ok(cls(session=session, answer=answer, model=reply.model, usage=reply.usage))
+
+            return decoded.map_error(partial(Fault.of, Reason.INVALID, reply.source)).bind(accept)
+
+        def persist_reply(reply: _Reply, /) -> Outcome[_QuestionOutcome]:
+            pictures = {name: (frame.file, frame.source_bounds) for name, frame in session.pictures.items()}
+            return decode_reply(reply).bind(lambda held: record.write(copy.replace(reply, question=session.question, pictures=pictures)).map(lambda _: held))
+
+        async with judge.turns[record.path.name]:
+            match await to_thread.run_sync(record.found):
+                case Ok(Some(reply)):
+                    outcome = decode_reply(copy.replace(reply, source=str(record.path)))
+                case Ok(_):
+                    ready = await to_thread.run_sync(write_session_images, comparison, (session,))
+                    outcome = (await ready.abind(lambda _: judge.fetch_reply(session))).bind(lambda found: found.map(persist_reply).default_value(Ok(cls(session=session))))
+                case Error() as refused:
+                    outcome = refused
+        return outcome.default_with(lambda faults: cls(session=session, refused="; ".join(fault.message for fault in faults)))
+
 
 class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """Aggregated ratings, pair choices, control checks, defects, and token usage from one judge."""
+    """The lowest supported rating on each side counts for each attribute."""
 
     model: str
     models: frozenset[str]
@@ -354,23 +386,37 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
     folder: str = ""
 
     @classmethod
-    def from_outcomes(cls, comparison: Comparison, judge: Judge, outcomes: tuple[_QuestionOutcome, ...], /) -> Self:
-        """Summarizes all collected session `outcomes` for `judge` on `comparison`."""
+    async def collect(cls, comparison: Comparison, judge: Judge, asked: tuple[Session, ...], /) -> Self:
+        """The reveal can explain or withdraw a mark. It cannot change a blind score."""
+
+        async def ask_all(sessions: Iterable[Session], /) -> tuple[_QuestionOutcome, ...]:
+            return await gathered(*(_QuestionOutcome.ask(comparison, judge, session) for session in sessions))
+
+        whole = await ask_all(asked)
+        seen = ((held.session, held.answer) for held in whole if isinstance(held.answer, Recognition))
+        closer = () if judge.folder or any(held.answer is None for held in whole) else closeup_sessions(comparison, seen)
+        blind = (*whole, *await ask_all(closer))
+        rated = tuple((held.session, held.session.sides[rating.position], rating) for held in blind if isinstance(held.answer, Assessment) for rating in held.answer.ratings)
+        first, second = (
+            {(session.about, side, rating.attribute): score for session, side, rating in rated if session.again is again and (score := rating.score) is not None} for again in (False, True)
+        )
+        lowest = {side: {item: min(held) for item, held in grouped((item, score) for (_, own, item), score in first.items() if own is side).items()} for side in Side}
+        recorded = comparison.anchor is not None or comparison.reference_provenance.route.recorded
+        originals = tuple(score for (_, side, _), score in first.items() if recorded and side is Side.REFERENCE)
+        defects = ((rating, session.map_defect(defect, comparison)) for session, side, rating in rated if side is Side.CANDIDATE and not session.again for defect in rating.defects)
+        ranked = sorted(defects, key=lambda row: (row[1].severity.leaves, row[0].score or 0.0))
+        marks = tuple(Difference(rating.attribute, defect, defect.loss, "", "", "", "") for rating, defect in ranked)
+        apart = tuple(held[0] for held in grouped(((mark.defect.picture, mark.defect.x, mark.defect.y), mark) for mark in marks).values())
+        lacking = sum(held.answer is None for held in blind)
+        reveal = () if lacking or comparison.anchor else diagnosis_sessions(comparison, apart)
+        outcomes = (*blind, *await ask_all(reveal))
+        waiting = tuple((held.session, held.refused) for held in outcomes if held.answer is None)
+        pending = await to_thread.run_sync(judge.write_pending, waiting, limiter=judge.limiter)
         given, said = tuple((held.session, held.answer) for held in outcomes), tuple(dict.fromkeys(held.model for held in outcomes if held.model))
         choices = {session.about: (session.sides.get(held.wanted), session.sides.get(held.real), held.told) for session, held in given if isinstance(held, Preference)}
         trials = grouped((pair.role, (pair, *choices[pair.file])) for pair in comparison.pairs if pair.file in choices)
         turned = tuple((choices[pair.twin], choices[pair.file]) for pair, *_ in trials.get(Role.SWAPPED, ()) if pair.twin in choices)
 
-        rated = tuple((session, session.sides[rating.position], rating) for session, held in given if isinstance(held, Assessment) for rating in held.ratings)
-        first, second = (
-            {(session.about, side, rating.attribute): score for session, side, rating in rated if session.again is again and (score := rating.score) is not None} for again in (False, True)
-        )
-        lowest = {side: {item: min(held) for item, held in grouped((item, score) for (_, own, item), score in first.items() if own is side).items()} for side in Side}
-        originals = tuple(score for (_, side, _), score in first.items() if side is Side.REFERENCE and (comparison.anchor is not None or comparison.reference_provenance.route.recorded))
-        blind = ((rating, session.map_defect(defect, comparison)) for session, side, rating in rated if side is Side.CANDIDATE and not session.again for defect in rating.defects)
-        ranked = sorted(blind, key=lambda row: (row[1].severity.leaves, row[0].score or 0.0))
-        marks = tuple(Difference(rating.attribute, defect, defect.loss, "", "", "", "") for rating, defect in ranked)
-        apart = tuple(held[0] for held in grouped(((mark.defect.picture, mark.defect.x, mark.defect.y), mark) for mark in marks).values())
         looked = tuple((session, held) for session, held in given if isinstance(held, Diagnosis))
         borne = tuple(copy.replace(own, defect=session.map_defect(own.defect, comparison)) for session, held in looked for own in held.differences) if looked else apart
         return cls(
@@ -395,8 +441,8 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
                 if not any(mark.defect.overlaps(held.defect, comparison.pictures) for held in borne)
             ),
             usage=Usage(*map(sum, zip(*(msgspec.structs.astuple(held.usage) for held in outcomes), strict=True))),
-            lacking=sum(held.answer is None for held in outcomes if held.session.form is not Diagnosis),
-            refusals=tuple(dict.fromkeys(held.refused for held in outcomes if held.refused)),
+            lacking=lacking,
+            refusals=(*dict.fromkeys(held.refused for held in outcomes if held.refused), *(fault.message for fault in pending.swap().default_value(()))),
             folder=judge.folder,
         )
 
@@ -405,7 +451,7 @@ class Judgment(msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 
 
 def panel(names: Iterable[str], study: Path, scope: AsyncExitStack, /) -> Outcome[tuple[Judge, ...]]:
-    """Resolves `NAME` or `NAME:MODEL` judge specifications, rejecting invalid folder names and model collisions."""
+    """A folder name can identify only one judge and model in a study."""
 
     def judge_for(text: str, /) -> Judge:
         name, _, model = (part.strip() for part in text.partition(":"))
@@ -427,54 +473,9 @@ def panel(names: Iterable[str], study: Path, scope: AsyncExitStack, /) -> Outcom
 
 
 async def consult_judges(comparison: Comparison, judges: tuple[Judge, ...], /) -> Mapping[str, Judgment]:
-    """Runs blind, closeup, and post-reveal sessions across `judges` independently, caching pictures and answers."""
+    """A comparison with surface faults goes to no judge."""
     if comparison.faults or not judges or not (asked := questions(comparison)):
         return {}
 
-    async def judge_one(judge: Judge, /) -> Judgment:
-        async def ask_all(sessions: Iterable[Session], /) -> tuple[_QuestionOutcome, ...]:
-            return await gathered(*(_ask_question(comparison, judge, session) for session in sessions))
-
-        whole = await ask_all(asked)
-        seen = ((held.session, held.answer) for held in whole if isinstance(held.answer, Recognition))
-        blind = (*whole, *await ask_all(() if judge.folder or any(held.answer is None for held in whole) else closeup_sessions(comparison, seen)))
-        judgment = Judgment.from_outcomes(comparison, judge, blind)
-        diagnoses = () if judgment.lacking or comparison.anchor else await ask_all(diagnosis_sessions(comparison, judgment.differences))
-        every = (*blind, *diagnoses)
-        pending = await to_thread.run_sync(judge.write_pending, tuple((held.session, held.refused) for held in every if held.answer is None), limiter=judge.limiter)
-        if diagnoses:
-            judgment = Judgment.from_outcomes(comparison, judge, every)
-        return copy.replace(judgment, refusals=(*judgment.refusals, *(fault.message for fault in pending.swap().default_value(()))))
-
     await to_thread.run_sync(write_session_images, comparison, tuple(chain.from_iterable(judge.unanswered(asked) for judge in judges)))
-    return dict(zip((judge.name for judge in judges), await gathered(*(judge_one(judge) for judge in judges)), strict=True))
-
-
-async def _ask_question(comparison: Comparison, judge: Judge, session: Session, /) -> _QuestionOutcome:
-    record = judge.record(session)
-
-    def decode_reply(reply: _Reply, /) -> Outcome[_QuestionOutcome]:
-        decoded = catch(msgspec.json.Decoder(session.form).decode, exception=msgspec.DecodeError)(reply.answer)
-
-        def accept(answer: Answer, /) -> Outcome[_QuestionOutcome]:
-            errors = active_messages(session.contradictions(answer))
-            if errors:
-                return Error(Fault.of(Reason.INVALID, reply.source, "; ".join(errors)))
-            return Ok(_QuestionOutcome(session=session, answer=answer, model=reply.model, usage=reply.usage))
-
-        return decoded.map_error(partial(Fault.of, Reason.INVALID, reply.source)).bind(accept)
-
-    def persist_reply(reply: _Reply, /) -> Outcome[_QuestionOutcome]:
-        pictures = {name: (frame.file, frame.source_bounds) for name, frame in session.pictures.items()}
-        return decode_reply(reply).bind(lambda held: record.write(copy.replace(reply, question=session.question, pictures=pictures)).map(lambda _: held))
-
-    async with judge.turns[record.path.name]:
-        match await to_thread.run_sync(record.found):
-            case Ok(Some(reply)):
-                outcome = decode_reply(copy.replace(reply, source=str(record.path)))
-            case Ok(_):
-                ready = await to_thread.run_sync(write_session_images, comparison, (session,))
-                outcome = (await ready.abind(lambda _: judge.fetch_reply(session))).bind(lambda found: found.map(persist_reply).default_value(Ok(_QuestionOutcome(session=session))))
-            case Error() as refused:
-                outcome = refused
-    return outcome.default_with(lambda faults: _QuestionOutcome(session=session, refused="; ".join(fault.message for fault in faults)))
+    return dict(zip((judge.name for judge in judges), await gathered(*(Judgment.collect(comparison, judge, asked) for judge in judges)), strict=True))
