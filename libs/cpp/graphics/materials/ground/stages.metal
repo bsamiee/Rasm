@@ -14,3 +14,4 @@ MATERIAL_STAGE(material_patching);
 MATERIAL_STAGE(material_lava);
 MATERIAL_STAGE(material_litter);
 MATERIAL_STAGE(material_snow);
+MATERIAL_LOSS(material_thaw);
