@@ -408,6 +408,15 @@
             "gathering": "packs",
             "seed": 5
         },
+        "colonial_brick": {
+            "synonyms": ["statute brick", "Georgian brick"],
+            "base": "brick",
+            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain, read against the rod in the picture: stretchers 213 by 69 mm, headers 95 to 102, courses of 84 with their beds, rising joints 12 to 21, studies/evidence/references/brickwork.md",
+            "bond": "flemish",
+            "size": [0.213, 0.069],
+            "breadth": 0.0985,
+            "joint": [0.0155, 0.015]
+        },
         "square_brick": {
             "base": "brick",
             "source": "Minaret of Sin, 1132-34: bricks 21 cm square and 4.5 thick in courses of 6.0 to 6.3, Smith in studies/evidence/masonry/bonds.md, Sizes by period. Rising joints of 10 to 15 mm by Bakirer 1980, METU JFA 6(2), pp. 149-153",
@@ -425,6 +434,13 @@
             "base": "handmade",
             "source": "Headers whose outer ends faced the fire hole, where wood ash glazed them black. Estimates",
             "kiln": { "flames": [{ "name": "lick" }, { "name": "firehole", "pieces": { "kind": "header", "sides": 2 }, "licked": { "share": 0.75, "size": 0.06, "hurst": 0.5, "border": 0.006, "seed": 10 }, "between": 0.5, "heat": 150.0, "reduction": 0.95, "depth": 0.002, "ash": 0.00015, "glass": [0.28, 0.32, 0.3] }] }
+        },
+        "worn_glazed_headers": {
+            "synonyms": ["lost header glaze", "headers that lost their glaze"],
+            "base": "glazed_headers",
+            "source": "Kiskiack, Virginia, HABS VA-183-6, public domain: many burnt headers are pale where the glaze has gone. At the Samuel Neave House, HABS PA-1018, 9 of 12 headers of a course carry glaze in part, studies/evidence/references/brickwork.md. Depth of the skin and size of the patches left are estimates",
+            "units": "colonial_brick",
+            "kiln": { "flames": { "firehole": { "shed": { "share": 0.75, "size": 0.045, "hurst": 0.5, "seed": 21 }, "scale": 0.0015 } } }
         },
         "rubbed_arch": {
             "base": "handmade",
@@ -528,6 +544,14 @@
             "synonyms": ["blackened headers", "Flemish checker"],
             "stages": [
                 { "stage": "material_fired_clay", "base": "glazed_headers" },
+                { "stage": "material_pointing", "base": "lime" }
+            ]
+        },
+        "worn_glazed_header_brick": {
+            "width": 2.0,
+            "synonyms": ["lost header glaze", "faded Flemish checker", "colonial Virginia brickwork"],
+            "stages": [
+                { "stage": "material_fired_clay", "base": "worn_glazed_headers" },
                 { "stage": "material_pointing", "base": "lime" }
             ]
         },
