@@ -453,6 +453,7 @@ struct Surface_state {
                 safe_div(wet.over(beneath).color(), wetted(film.over(ground), index, open), float3(1.0F)),
                 soaked.view * shown + metal::max(surface.conductor.a, surface.transmission.a) * metal::max(shown - passed(film), 0.0F),
                 soaked.view > 0.0F ? soaked.roughness : surface.roughness,
+                half3(float3(soaked.bend) * shown),
                 soaked.view > 0.0F           ? soaked.mirror * metal::max(crossed.color(), 0x1p-20F)
                 : surface.conductor.a > 0.0F ? metal::max((metal_bands() * crossed).color(), 0x1p-20F)
                                              : float3(0.0F)
@@ -476,30 +477,38 @@ struct Surface_state {
         float index;
         float cells = 0.0F;
 
-        auto filled(const bool full) const -> float { return full ? 1.0F : shading::filled_pores(moisture, metal::saturate(safe_div(cells, open))); }
+        auto filled(const float amount) const -> float { return shading::filled_pores(amount, metal::saturate(safe_div(cells, open))); }
     };
 
     auto water() const -> Pore_water { return {pores.value, moisture.value, moisture_ior, cells.value}; }
 
-    MEANING("Mean of what each face shows at its own moisture, over what the mixture shows wetted as one body. Where neither holds water yet the mean is for full pores") auto soaked_beside(
+    MEANING("Mean of what each face shows at its own moisture, over what the mixture shows wetted as one body. Dry faces carry both the damp and the saturated mean") auto soaked_beside(
         const shading_surface_properties& other, const shading::Soaked_face wet, const Pore_water across, const float share, const Surface_state& together) const -> shading::Soaked_face {
         const auto matte = [](const auto& at) { return (1.0F - at.conductor.a) * (1.0F - at.transmission.a) * at.base.a * at.opacity; };
         const Mixture sides = Mixture::of(share, {matte(surface), matte(other)});
-        const bool full = together.moisture.value <= 0x1p-10F;
-        const float filled = together.water().filled(full);
-        const auto drunk = [&](const auto& face, const Pore_water liquid, const float3 tint) {
-            const float amount = liquid.filled(full);
+        const bool dry = together.moisture.value <= 0x1p-10F;
+        const auto amounts = [&](const Pore_water liquid) { return dry ? 1.0F : liquid.filled(liquid.moisture); };
+        const float filled = amounts(together.water());
+        const auto drunk = [](const auto& face, const Pore_water liquid, const float amount) {
             const float clearing = shading::drinking_share(liquid.open) * (1.0F - face.thin_wall) * amount;
             const float3 scattered(shading::imbibed_scattering(face.ior, clearing, liquid.index));
-            return kubelka_munk_reflectance(kubelka_munk_ratio(face.base.rgb), scattered) * metal::mix(float3(1.0F), tint, amount);
+            return kubelka_munk_reflectance(kubelka_munk_ratio(face.base.rgb), scattered);
         };
-        const float3 own = drunk(surface, water(), soaked.tint);
-        const float3 beside = drunk(other, across, wet.tint);
-        const float3 alike = drunk(together.surface, together.water(), float3(1.0F));
-        const float3 tint = metal::max(1.0F + (safe_div(sides.mean(own, beside), alike, float3(1.0F)) - 1.0F) / filled, 0.0F);
-        const float2 view = Mixture::of(share, {surface.opacity, other.opacity}).weights * float2(soaked.view * water().filled(full), wet.view * across.filled(full)) / filled;
+        const auto ratio = [&](const float own, const float beside, const float alike) {
+            const float3 first = drunk(surface, water(), own) * soaked.at(own);
+            const float3 second = drunk(other, across, beside) * wet.at(beside);
+            return safe_div(sides.mean(first, second), drunk(together.surface, together.water(), alike), float3(1.0F));
+        };
+        const float2 shares(amounts(water()), amounts(across));
+        const float3 tint = metal::max(1.0F + (ratio(shares.x, shares.y, filled) - 1.0F) / filled, 0.0F);
+        const auto damp = [&] {
+            const float middle = together.water().filled(0.5F);
+            const float3 seen = ratio(water().filled(0.5F), across.filled(0.5F), middle);
+            return half3((seen - metal::mix(float3(1.0F), tint, middle)) / (middle * (1.0F - middle)));
+        };
+        const float2 view = Mixture::of(share, {surface.opacity, other.opacity}).weights * float2(soaked.view, wet.view) * shares / filled;
         const auto shown = metal::abs(view.y) > metal::abs(view.x) ? wet : soaked;
-        return {tint, view.x + view.y, shown.roughness, shown.mirror};
+        return {tint, view.x + view.y, shown.roughness, dry && together.pores.value > 0.0F ? damp() : half3(0.0H), shown.mirror};
     }
 
     auto dominated_by(const shading_surface_properties& other, const float share) const -> bool { return other.opacity * share > surface.opacity * (1.0F - share); }

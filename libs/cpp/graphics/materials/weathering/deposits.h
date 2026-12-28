@@ -222,7 +222,13 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
         const Dual<2> open = mix(held.pores, matter.porosity, hides);
         const auto cleared = [&] { return held.soaked_under(held.bands(), Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
         const auto veiled = [&]() -> shading::Soaked_face {
-            return {metal::mix(held.soaked.tint, float3(1.0F), hides.value), held.soaked.view * (1.0F - hides.value), held.soaked.roughness, held.soaked.mirror};
+            return {
+                metal::mix(held.soaked.tint, float3(1.0F), hides.value),
+                held.soaked.view * (1.0F - hides.value),
+                held.soaked.roughness,
+                half3(float3(held.soaked.bend) * (1.0F - hides.value)),
+                held.soaked.mirror
+            };
         };
         const auto wet = depth.value * matter.porosity > 0.0F ? cleared() : veiled();
         const Surface_state holding = held.replaced(cover, area, kind, open, 1.0F, wet).raised(lying * (1.0F - matter.loose));

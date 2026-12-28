@@ -1119,14 +1119,22 @@ template <typename Rich, typename... Around>
             const float covered = metal::max(sinking(grains.sizes), 0.0F) + (1.0F - exposure.proud) * grains.film;
             return (under + below - covered) / (tall * grains.sizes.diameter());
         };
-        const auto staggered = [&](const auto law, const float3 share) {
-            const float3 within = law(share - 0.5F * spread);
+        const float3 thickness = drop / float(sight_layers);
+        const auto staggered = [&](const Grade& grains, const auto law, const float3 share) {
+            const float pressed = grains.film / (tall * grains.sizes.diameter());
+            const float3 within = law(share - (0.5F + pressed) * spread);
             return within + (law(share) - within) / spread;
         };
         const auto sectioned = [](const float3 share) { return metal::smoothstep(float3(0.0F), float3(1.0F), share); };
-        const auto rimmed = [&](const float3 share) {
-            const float3 upper = metal::clamp(share / slowness, 0.0F, 0.5F);
-            return 4.0F * upper * (1.0F - upper);
+        const auto rimmed = [&](const float3 middle, const float3 span) {
+            const float3 lower = (middle - 0.5F * span) / slowness;
+            const float3 upper = (middle + 0.5F * span) / slowness;
+            const float3 first = metal::clamp(lower, 0.0F, 0.5F);
+            const float3 last = metal::clamp(upper, 0.0F, 0.5F);
+            const float3 mean = 2.0F * (first + last) - (4.0F / 3.0F) * (first * first + first * last + last * last);
+            const float3 width = span / slowness;
+            const float3 tail = metal::clamp(upper - 0.5F, float3(0.0F), width);
+            return safe_div(mean * (last - first) + tail, width, mean);
         };
         const auto number = [&](const material_grading::Sizes& sizes, const float3 below) {
             const float inverse = 1.0F / sizes.diameter();
@@ -1139,13 +1147,13 @@ template <typename Rich, typename... Around>
             const float3 share = portion(grains, below);
             const float3 filled = number(grains.sizes, below) * (grains.strayed > 0.0F ? metal::mix(grains.load, grains.filling, exposure.proud) : grains.load);
             const float3 crowded = filled / metal::max(1.0F - filled * sectioned(share), 1.0F - crowding);
-            return staggered(rimmed, share) * crowded * (outlined / grains.sizes.diameter());
+            const float3 span = thickness / (tall * grains.sizes.diameter());
+            return staggered(grains, [&](const float3 middle) { return rimmed(middle, span); }, share) * crowded * (outlined / grains.sizes.diameter());
         };
-        const auto opening = [&](const Grade& grains) { return staggered(sectioned, portion(grains, float3(0.0F))) * number(grains.sizes, float3(0.0F)) * (bed.volume * grains.sizes.share); };
+        const auto opening = [&](const Grade& grains) { return staggered(grains, sectioned, portion(grains, float3(0.0F))) * number(grains.sizes, float3(0.0F)) * (bed.volume * grains.sizes.share); };
 
         const bool blurred = each_grade(false, [&](const Grade& grains, const bool held) { return held || resolved(grains).value < 1.0F; });
         const Steps<sight_layers> layers(blurred && !flat ? sight_layers : 0U);
-        const float3 thickness = drop / float(sight_layers);
         const auto descended = [&](const uint index, const Sightline& held) __attribute__((always_inline)) {
             const float3 below = thickness * (float(index) + 0.5F);
             const float3 run = each_grade(float3(0.0F), [&](const Grade& grains, const float3 so) { return so + entering(grains, below); }) * thickness;

@@ -29,7 +29,10 @@ struct Soaked_face {
     float3 tint MEANING("Color once liquid fills the pores, over that of one body wetted alike, as a wash, a crust or scum turns clear over what it hides dry") = 1.0F;
     float view MEANING("Further share of the metal or the clear body beneath, or of the light that crosses a thin wall, that comes into view then") = 0.0F;
     float roughness MEANING("Roughness of that metal or clear body") = 0.0F;
+    half3 bend MEANING("Departure from a linear tint per filled share and unfilled share of the pores") = 0.0H;
     float3 mirror MEANING("Color of that metal by the light its films absorb on both ways, 0 where it is a clear body") = 0.0F;
+
+    auto at(const float filled) const -> float3 { return metal::mix(float3(1.0F), tint, filled) + float3(bend) * (filled * (1.0F - filled)); }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -226,7 +229,7 @@ MEANING("A face whose pores hold that share of a liquid, with what its films hid
             &shading_surface_properties::coat_ior,
             &shading_surface_properties::coat_roughness,
             &shading_surface_properties::coat_darkening>(body,
-            float4(metal::saturate(body.base.rgb * metal::mix(float3(1.0F), own.tint, filled)), body.base.a),
+            float4(metal::saturate(body.base.rgb * own.at(filled)), body.base.a),
             float4(coats.mean(surface.coat.rgb, float3(1.0F)), surface.coat.a + film),
             coats.mean(surface.coat_ior, liquid),
             variance_roughness(coats.weights.x * roughness_variance(surface.coat_roughness)),
