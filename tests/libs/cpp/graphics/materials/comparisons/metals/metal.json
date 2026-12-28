@@ -25,16 +25,24 @@
     {
         "name": "ambientcg-chainmail-004",
         "reference": "Chainmail 004_ambientCG#procedural",
-        "width": 0.0624,
+        "width": 0.063,
         "formed": [
-            { "stage": "material_mail", "base": "flat_riveted", "cell": [0.0083, 0.0066], "links": { "ring": { "lean": 0.48, "wire": { "width": 0.00108, "thickness": 0.00077 } } }, "slack": 0.032, "turned": 0.11, "answer": [0.5, 0.5] },
+            {
+                "stage": "material_mail",
+                "base": "flat_riveted",
+                "cell": [0.00812, 0.00536],
+                "links": { "ring": { "lean": 0.106, "radius": 0.00338, "wire": { "width": 0.00146, "thickness": 0.00032, "rounding": 0.4, "crown": 0.084 }, "join": { "rivet": 0.00028, "step": 0.16 } } },
+                "slack": 0.017,
+                "turned": 0.21,
+                "answer": [0.5, 0.5]
+            },
             { "stage": "material_alloy", "base": "chromium" },
             { "chain": "scuffed_finish" },
-            { "stage": "material_tarnish", "matter": "magnetite", "thickness": 0.164, "spread": 0.35, "size": 0.002 },
+            { "stage": "material_tarnish", "matter": { "base": "magnetite", "fresh": { "color": [0.174, 0.179, 0.183] } }, "thickness": 0.41, "spread": 0.19, "size": 0.002 },
             {
                 "stage": "material_corrosion",
                 "base": "flash_rust",
-                "age": 0.005,
+                "age": 0.014,
                 "system": {
                     "attack": { "sites": { "delay": 0.29, "speed": 0.013, "speed_spread": 0.45, "raggedness": 0.25, "sizes": { "least": 0.00002344, "most": 0.003, "exponent": 1.235, "reach": 0.007, "contrast": 0.36, "bare": 0.2 } }, "drift": [0, 0.0007] },
                     "bleed": 0.0002,
