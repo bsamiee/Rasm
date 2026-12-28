@@ -123,7 +123,7 @@ def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[Op
         answers = list[Outcome[OperatorResult]]()
         for index, item in enumerate(items):
             answers.append((yield from portion(continued(read(item), baked), start=index / len(items), share=1.0 / len(items))))
-        reports = tuple(entry for answer in answers for done in answer.to_list() if isinstance(done, Finished) for entry in done.reports)
+        reports = tuple(entry for answer in answers for done in answer.to_option().to_list() if isinstance(done, Finished) for entry in done.reports)
         return answers[0] if len(answers) == 1 else Finished.of(answers, unchanged="No object shows a design", reports=reports)
 
     def baked(whole: ObjectBake, /) -> Generator[float, None, Outcome[OperatorResult]]:
@@ -132,7 +132,7 @@ def bake_materials(call: Call[BakeChoices]) -> Generator[float, None, Outcome[Op
         if stale and live.shows(bake.item) == identity:
             return Ok(Finished())
         shown = yield from bake.show()
-        for held in shown.to_list() if identity else ():
+        for held in shown.to_option().to_list() if identity else ():
             live.note(bake.item, held, identity, in_place=len(bake.tiles) > 1)
         return shown.map(lambda held: _shown(held, bake.losses))
 

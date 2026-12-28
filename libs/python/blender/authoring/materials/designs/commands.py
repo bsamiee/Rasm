@@ -16,7 +16,6 @@ from rasm.addons.screens.node_editor import NodeEditor
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import ACTIVE_OBJECT, Condition
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.materials.designs.controls import stated
 from rasm.materials.designs.definitions import LIBRARY, Offered, offered_listing
 from rasm.materials.designs.materials import active_item, MaterialDesign, scene_unit
 from rasm.materials.designs.nodes import GroupNode, StageNode
@@ -26,7 +25,7 @@ from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.textures.materials.designs import Design
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Listing, Role
+from rasm.textures.materials.listing import Listing, Role, stated
 
 # --- [VALUES] ---------------------------------------------------------------------------
 

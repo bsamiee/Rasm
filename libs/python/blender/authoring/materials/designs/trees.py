@@ -17,7 +17,7 @@ import numpy
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.blocks import build_id
 from rasm.datablocks.rna.structs import bpy_type, PropertyCollection
-from rasm.materials.designs.controls import list_lengths, outline, stated
+from rasm.materials.designs.controls import list_lengths, outline
 from rasm.materials.designs.nodes import (
     ControlSocket,
     FieldSocket,
@@ -46,7 +46,7 @@ from rasm.records.iterables import reachable
 from rasm.records.transactions import commit, unwrap
 from rasm.textures.materials.designs import Design, Step
 from rasm.textures.materials.library import MaterialLibrary
-from rasm.textures.materials.listing import Role, SlotKind, Value
+from rasm.textures.materials.listing import Role, SlotKind, stated, Value
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
@@ -261,7 +261,7 @@ class DesignTree(MeasuredTree):
         with ExitStack() as scope:
             prior = Ok(dict[str, Text]()) if before is None else Text.read(before)
             placed = commit(Text.read(design).bind(lambda texts: prior.bind(lambda held: filled(texts, held, scope))), scope)
-        for _ in placed.to_list():
+        for _ in placed.to_option().to_list():
             self.notes = msgspec.json.encode({name: part for name, part in design.document.items() if name not in {"formed", "weathered", "fields", "chains"}}).decode()
         return placed
 

@@ -1,7 +1,7 @@
 """What a stage holds by path, and its controls as Blender properties in scene units."""
 
 from collections.abc import Iterator, Mapping
-from functools import lru_cache, reduce
+from functools import lru_cache
 from math import floor, log10
 from typing import Final, TYPE_CHECKING
 
@@ -11,7 +11,7 @@ import numpy
 
 from rasm.datablocks.rna.structs import BpyStruct
 from rasm.records.names import label
-from rasm.textures.materials.listing import Control, Part, path_steps, Slot, SlotKind, Stage, Value
+from rasm.textures.materials.listing import Control, Part, Slot, SlotKind, Stage, stated, Value
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -43,21 +43,6 @@ class Outline(msgspec.Struct, frozen=True, eq=False):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [DOCUMENTS]
-
-
-def stated(document: object, path: str, /) -> object:
-    """Reads what a record states at a path, `None` where it states nothing."""
-
-    def entered(held: object, step: str | int, /) -> object:
-        match held, step:
-            case Mapping(), str():
-                return held.get(step)
-            case list(), int() if step < len(held):
-                return held[step]
-            case _:
-                return None
-
-    return reduce(entered, path_steps(path), document)
 
 
 def list_lengths(stage: Stage, document: Mapping[str, object], /) -> tuple[tuple[str, int], ...]:
