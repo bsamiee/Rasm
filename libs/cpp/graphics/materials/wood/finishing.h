@@ -5,7 +5,7 @@
 #include "graphics/materials/structure/fractures.h"
 #include "graphics/materials/structure/strands.h"
 #include "graphics/materials/structure/tool_marks.h"
-#include "graphics/materials/weathering/leaks.h"
+#include "graphics/materials/weathering/liquids.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "log.h"
