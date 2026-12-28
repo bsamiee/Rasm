@@ -61,21 +61,6 @@ struct Dispose_session {
     }
 };
 
-class Display_updates {
-public:
-    static constexpr std::uint32_t pool_count{1U};
-
-    explicit Display_updates(std::uint32_t first_pool)
-        : updates_{first_pool} {}
-
-    auto begin(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rhino_handle, values::Rhino_error>;
-
-    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> { return data::outcomes::all(updates_.take(handle)); }
-
-private:
-    values::Slot_map<std::unique_ptr<CRhRdkDisplayUpdate>> updates_;
-};
-
 // --- [REALTIME_MODES]
 
 class Realtime_engine;
@@ -117,9 +102,9 @@ private:
 
 inline auto require_rdk(values::Rhino_error unavailable) noexcept -> std::expected<void, values::Rhino_error> { return data::outcomes::require(RhRdkIsAvailable(), unavailable); }
 
-inline auto Display_updates::begin(std::int32_t expected_changes, bool wait_cursor) -> std::expected<rhino_handle, values::Rhino_error> {
-    return data::outcomes::require(expected_changes >= -1, values::Rhino_error::out_of_range).and_then([] { return require_rdk(values::Rhino_error::declined); }).and_then([&] {
-        return updates_.add([&] { return std::make_unique<CRhRdkDisplayUpdate>(expected_changes, wait_cursor); });
+inline auto hold_content_changes(std::int32_t expected_changes, bool wait_cursor) -> std::expected<values::Lease, values::Rhino_error> {
+    return data::outcomes::require(expected_changes >= -1, values::Rhino_error::out_of_range).and_then([] { return require_rdk(values::Rhino_error::declined); }).transform([&] {
+        return values::Lease{.held = std::make_shared<const CRhRdkDisplayUpdate>(expected_changes, wait_cursor)};
     });
 }
 

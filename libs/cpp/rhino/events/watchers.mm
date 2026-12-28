@@ -336,29 +336,6 @@ private:
 
 }
 
-// --- [MAIN_LOOP]
-
-class Continuous_main_loop {
-public:
-    Continuous_main_loop() { static_cast<void>(::RhinoEnableContinuousMainLoop()); }
-
-    Continuous_main_loop(Continuous_main_loop&&) = delete("every hold shares the one continuous loop of the process");
-    auto operator=(Continuous_main_loop&&) -> Continuous_main_loop& = delete("every hold shares the one continuous loop of the process");
-
-    ~Continuous_main_loop() noexcept { values::contain(&::RhinoDisableContinuousMainLoop); }
-
-    static auto shared() -> std::shared_ptr<Continuous_main_loop> {
-        [[clang::no_destroy]] static constinit std::weak_ptr<Continuous_main_loop> current{};
-        const auto start = [] static {
-            auto loop = std::make_shared<Continuous_main_loop>();
-            current = loop;
-            return loop;
-        };
-        auto held = current.lock();
-        return held ? std::move(held) : start();
-    }
-};
-
 // --- [WATCHERS]
 
 namespace {
@@ -1067,7 +1044,7 @@ struct Watchers::Watch {
 auto Watchers::application() -> std::shared_ptr<CRhinoEventWatcher> { return Watcher::shared<Application_watcher>(); }
 
 Watchers::Watchers(const ON_UUID& product, std::uint32_t first_pool, std::stop_token closing)
-    : closing_{std::move(closing)}, product_{product}, watches_{first_pool}, loops_{first_pool + 1U} {}
+    : closing_{std::move(closing)}, product_{product}, watches_{first_pool} {}
 
 auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     const auto raised = ON_UuidIsNil(std::bit_cast<ON_UUID>(watch.subject)) ? shared_kinds : render_window_kinds;
@@ -1096,14 +1073,17 @@ auto Watchers::watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) 
         });
 }
 
-auto Watchers::continue_main_loop() -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::require_main_thread().and_then([this] { return loops_.emplace(Continuous_main_loop::shared()); });
-}
-
-auto Watchers::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-    const bool looping = handle.pool == loops_.serial();
-    return all(require(looping || handle.pool == watches_.serial(), values::Rhino_error::mismatched), values::require_main_thread()).and_then([&] {
-        return looping ? loops_.remove(handle) : watches_.remove(handle);
+auto continue_main_loop() -> std::expected<values::Lease, values::Rhino_error> {
+    return values::require_main_thread().transform([] static {
+        [[clang::no_destroy]] static constinit std::weak_ptr<const void> current{};
+        const auto start = [] static {
+            auto loop = values::held_until(&::RhinoDisableContinuousMainLoop);
+            static_cast<void>(::RhinoEnableContinuousMainLoop());
+            current = loop;
+            return loop;
+        };
+        auto held = current.lock();
+        return values::Lease{.held = held ? std::move(held) : start()};
     });
 }
 

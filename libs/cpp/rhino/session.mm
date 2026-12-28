@@ -55,6 +55,7 @@
 #include "rhino/widgets/interaction/gestures.hpp"
 #include "rhino/widgets/lists/display_lists.h"
 #include "rhino/widgets/lists/display_lists.hpp"
+#include "slot_map.hpp"
 #include "threads.hpp"
 
 using data::outcomes::all;
@@ -71,9 +72,8 @@ namespace {
 
 struct Session final : values::Protected_region::Retire_node {
     std::stop_source closing{};
-    const std::unique_ptr<rhino::document::Leases> document;
+    values::Slot_map<values::Lease> leases;
     const std::unique_ptr<rhino::events::Watchers> events;
-    const std::unique_ptr<rhino::render::Display_updates> render;
     const std::unique_ptr<rhino::render::Realtime_modes> realtime;
     const std::shared_ptr<rhino::viewport::Displays> viewport;
     const std::unique_ptr<rhino::shading::Shadings> shading;
@@ -141,9 +141,8 @@ auto pools_of(std::uint32_t& next) -> std::uint32_t {
 }
 
 Session::Session(const ON_UUID& product, std::uint32_t& next_pool)
-    : document{std::make_unique<rhino::document::Leases>(pools_of<rhino::document::Leases>(next_pool))},
+    : leases{pools_of<values::Slot_map<values::Lease>>(next_pool)},
       events{std::make_unique<rhino::events::Watchers>(product, pools_of<rhino::events::Watchers>(next_pool), closing.get_token())},
-      render{std::make_unique<rhino::render::Display_updates>(pools_of<rhino::render::Display_updates>(next_pool))},
       realtime{std::make_unique<rhino::render::Realtime_modes>(pools_of<rhino::render::Realtime_modes>(next_pool), closing.get_token())},
       viewport{std::make_shared<rhino::viewport::Displays>(pools_of<rhino::viewport::Displays>(next_pool), closing.get_token())},
       shading{std::make_unique<rhino::shading::Shadings>(pools_of<rhino::shading::Shadings>(next_pool), closing.get_token())},
@@ -158,9 +157,8 @@ auto release(Session& session, rhino_handle handle) -> std::expected<void, value
         return [&component, handle](
                    values::Rhino_error refusal) { return refusal == values::Rhino_error::mismatched ? component.release(handle) : std::expected<void, values::Rhino_error>{std::unexpected{refusal}}; };
     };
-    return session.document->release(handle)
+    return all(session.leases.take(handle))
         .or_else(otherwise(*session.events))
-        .or_else(otherwise(*session.render))
         .or_else(otherwise(*session.realtime))
         .or_else(otherwise(*session.viewport))
         .or_else(otherwise(*session.shading))
@@ -191,6 +189,11 @@ auto entry(const rhino_session* _Nullable session, std::optional<Out&> out, Work
     return values::boundary(out, with_session<Path...>(session, std::forward<Work>(work)), lent...);
 }
 
+template <auto Open, typename... Args>
+auto lease(const rhino_session* _Nullable session, rhino_handle* _Nullable handle, Args... args) noexcept -> rhino_status {
+    return entry(session, borrowed(handle), [args...](Session& held) { return held.leases.add([&] { return Open(args...); }); });
+}
+
 }
 
 // --- [INTERFACE]
@@ -217,23 +220,20 @@ extern "C" rhino_status rhino_session_release(rhino_session* session, rhino_hand
 
 // --- [DOCUMENT_STATE]
 
-extern "C" rhino_status rhino_snapshot_temporary_save(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
-    return entry<&Session::document>(session, borrowed(handle), std::bind_back(&document::Leases::save_snapshot, document));
-}
+extern "C" rhino_status rhino_snapshot_temporary_save(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept { return lease<document::save_snapshot>(session, handle, document); }
 
 extern "C" rhino_status rhino_snapshot_temporary_restore(rhino_session* session, rhino_handle handle) noexcept {
-    return entry<&Session::document>(session, std::bind_back(&document::Leases::restore_snapshot, handle));
+    return entry(session, [handle](const Session& held) {
+        return held.leases.copy(handle).and_then(
+            [](const values::Lease& saved) static { return require(static_cast<bool>(saved.restore), values::Rhino_error::mismatched).and_then([&saved] { return saved.restore(); }); });
+    });
 }
 
-extern "C" rhino_status rhino_history_recording_pause(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept {
-    return entry<&Session::document>(session, borrowed(handle), std::bind_back(&document::Leases::pause_history, document));
-}
+extern "C" rhino_status rhino_history_recording_pause(rhino_session* session, uint32_t document, rhino_handle* handle) noexcept { return lease<document::pause_history>(session, handle, document); }
 
 // --- [EVENTS]
 
-extern "C" rhino_status rhino_main_loop_hold_add(rhino_session* session, rhino_handle* handle) noexcept {
-    return entry<&Session::events>(session, borrowed(handle), &events::Watchers::continue_main_loop);
-}
+extern "C" rhino_status rhino_main_loop_hold_add(rhino_session* session, rhino_handle* handle) noexcept { return lease<events::continue_main_loop>(session, handle); }
 
 extern "C" rhino_status rhino_watch_register(rhino_session* session, const rhino_watch* watch, rhino_watch_callbacks callbacks, rhino_handle* handle) noexcept {
     return entry<&Session::events>(session, borrowed(handle), std::bind_back(&events::Watchers::watch, callbacks), borrowed(watch));
@@ -242,7 +242,7 @@ extern "C" rhino_status rhino_watch_register(rhino_session* session, const rhino
 // --- [RENDER_UPDATES]
 
 extern "C" rhino_status rhino_content_hold_add(rhino_session* session, int32_t expected_changes, bool wait_cursor, rhino_handle* handle) noexcept {
-    return entry<&Session::render>(session, borrowed(handle), std::bind_back(&render::Display_updates::begin, expected_changes, wait_cursor));
+    return lease<render::hold_content_changes>(session, handle, expected_changes, wait_cursor);
 }
 
 // --- [REALTIME_MODES]

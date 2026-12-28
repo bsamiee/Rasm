@@ -20,7 +20,6 @@
 #include <ranges>
 #include <span>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -37,10 +36,10 @@
 #include "rhino/geometry.hpp"
 #include "rhino/identities.h"
 #include "rhino/identities.hpp"
+#include "rhino/registrations.hpp"
 #include "rhino/text.hpp"
 #include "rhino/threads.hpp"
 
-using data::outcomes::all;
 using data::outcomes::borrowed;
 using data::outcomes::build_from;
 using data::outcomes::each;
@@ -368,30 +367,24 @@ extern "C" rhino_status rhino_snapshot_client_partial_restore_set(uint32_t docum
 namespace {
 
 auto held_until_released(std::uint32_t document, std::invocable<CRhinoDoc&> auto end) -> std::shared_ptr<const void> {
-    const auto leave = [document, end] noexcept { values::contain([&] { return values::open_document(document).transform(end); }); };
-    return std::make_shared<const boost::scope::scope_exit<std::remove_const_t<decltype(leave)>>>(leave);
+    return values::held_until([document, end] { return values::open_document(document).transform(end); });
 }
 
 }
 
-auto Leases::save_snapshot(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
-    return values::open_document(document)
-        .and_then(
-            [](CRhinoDoc& doc) static { return filled(ON_nil_uuid, values::Rhino_error::declined, [&doc](ON_UUID& id) { return doc.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id); }); })
-        .and_then([this, document](const ON_UUID& id) {
-            return leases_.emplace(Lease{.document = document, .snapshot = id, .hold = held_until_released(document, [id](CRhinoDoc& doc) { doc.Properties().SnapshotsDeleteTemporarySave(id); })});
-        });
-}
-
-auto Leases::restore_snapshot(rhino_handle handle) const -> std::expected<void, values::Rhino_error> {
-    return values::require_main_thread().and_then([this, handle] { return leases_.copy(handle); }).and_then([](const Lease& lease) static {
-        return build_from([](const ON_UUID& id, CRhinoDoc& doc) static { return require(doc.Properties().SnapshotsTemporaryRestore(id), values::Rhino_error::declined); },
-            present(lease.snapshot, values::Rhino_error::mismatched),
-            values::open_document(lease.document));
+auto save_snapshot(std::uint32_t document) -> std::expected<values::Lease, values::Rhino_error> {
+    const auto save = [](CRhinoDoc& doc) static {
+        return filled(ON_nil_uuid, values::Rhino_error::declined, [&doc](ON_UUID& id) { return doc.Properties().SnapshotsTemporarySave(id) && !ON_UuidIsNil(id); });
+    };
+    return values::open_document(document).and_then(save).transform([document](const ON_UUID& id) {
+        const auto restore = [id](CRhinoDoc& doc) { return require(doc.Properties().SnapshotsTemporaryRestore(id), values::Rhino_error::declined); };
+        return values::Lease{.held = held_until_released(document, [id](CRhinoDoc& doc) { doc.Properties().SnapshotsDeleteTemporarySave(id); }), .restore = [document, restore] {
+                                 return values::open_document(document).and_then(restore);
+                             }};
     });
 }
 
-auto Leases::pause_history(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
+auto pause_history(std::uint32_t document) -> std::expected<values::Lease, values::Rhino_error> {
     [[clang::no_destroy]] static ankerl::unordered_dense::map<std::uint32_t, std::weak_ptr<const void>> pauses;
     const auto pause = [document](CRhinoHistoryManager& history) {
         const bool next = history.RecordNextCommand();
@@ -416,11 +409,7 @@ auto Leases::pause_history(std::uint32_t document) -> std::expected<rhino_handle
             return found == pauses.end() ? present(RhinoHistoryManager(&doc), values::Rhino_error::missing).and_then(pause)
                                          : std::expected<std::shared_ptr<const void>, values::Rhino_error>{found->second.lock()};
         })
-        .and_then([this, document](std::shared_ptr<const void> hold) { return leases_.emplace(Lease{.document = document, .snapshot = std::nullopt, .hold = std::move(hold)}); });
-}
-
-auto Leases::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
-    return all(values::require_main_thread().and_then([this, handle] { return leases_.take(handle); }));
+        .transform([](std::shared_ptr<const void> hold) static { return values::Lease{.held = std::move(hold)}; });
 }
 
 }
