@@ -25,6 +25,7 @@ final class RetainedModel: Sendable {
         var drawn: (planes: SurfacePlanes, surfaces: Surfaces)?
     }
 
+    let memory = SurfaceMemory()
     private let state = Mutex(State())
 
     func bodies(of scene: ModelScene, from pose: CameraPose, on device: any MTLDevice) throws(RenderingError) -> ModelBodies {
@@ -133,31 +134,22 @@ struct ModelDrawing {
 
     private func surfaces(_ draw: Pass.Draw?, isCut: Bool, into planes: SurfacePlanes, on device: any MTLDevice) throws(RenderingError) -> Pass {
         let written: [MTLColorWriteMask] = [.all, .all, .all, []]
-        let nearer = RenderState(depthStencil: try Self.depthState(camera.order == .reversed ? .greater : .less, on: device))
+        let nearer = RenderState(depthStencil: try device.depthStencilState(camera.order == .reversed ? .greater : .less, writes: true))
         let caps = try isCut ? self.caps(writing: written, on: device) : []
         let shown = draw.map { draw in command("viewport_surface_vertex", "viewport_surface_fragment", draw, vertexBindings: vertexInputs, fragmentBindings: fragmentInputs, writing: written, state: nearer) }
         let commands: [Pass.RenderCommand] = caps + [shown].compactMap(\.self)
-        return .render(descriptor: planes.descriptor(counting: isCut, empty: empty), label: "Viewport.Surfaces") { commands }
+        return .render(descriptor: planes.pass(counting: isCut, empty: empty), label: "Viewport.Surfaces") { commands }
     }
 
     private func caps(writing written: [MTLColorWriteMask], on device: any MTLDevice) throws(RenderingError) -> [Pass.RenderCommand] {
         let counted: [MTLColorWriteMask] = [[], [], [], .all]
-        let filled = RenderState(depthStencil: try Self.depthState(.always, on: device))
+        let filled = RenderState(depthStencil: try device.depthStencilState(.always, writes: true))
         let open = fullscreen("viewport_section_open", with: [.buffer(0): section], writing: counted)
         let solids = draws.solids.map { draw in command("viewport_section_count_vertex", "viewport_section_count", draw, vertexBindings: vertexInputs, fragmentBindings: fragmentInputs, writing: counted) }
         let curves = draws.curves.map { draw in
             command("viewport_section_curve_vertex", "viewport_section_curve", draw, vertexBindings: vertexInputs, fragmentBindings: [.buffer(1): bodies], writing: counted)
         }
         return [open, solids, curves, fullscreen("viewport_section_fill", with: fragmentInputs, writing: written, state: filled)].compactMap(\.self)
-    }
-
-    private static func depthState(_ comparing: MTLCompareFunction, on device: any MTLDevice) throws(RenderingError) -> any MTLDepthStencilState {
-        let descriptor = MTLDepthStencilDescriptor()
-        (descriptor.depthCompareFunction, descriptor.isDepthWriteEnabled) = (comparing, true)
-        return switch device.makeDepthStencilState(descriptor: descriptor) {
-        case let state?: state
-        case nil: throw .unavailable(.depthStencilState)
-        }
     }
 
     // --- [LAYERS]
@@ -168,7 +160,7 @@ struct ModelDrawing {
         let gathered: [MTLColorWriteMask] = [[], .all, .all, .all, .all, .all]
         let resolved: [MTLColorWriteMask] = [.all, [], [], [], [], []]
         return zip(layers, draws.layers).compactMap { layer, draw in
-            draw.map { draw in
+            draw.map { draw -> Pass in
                 let record = Pass.Argument.value(layer.record(focusing: layer.focus.flatMap(bodies.parts) ?? 0..<UInt32.max, colors: UInt32(bodies.scene.materials.count)))
                 let read = fragmentInputs.merging([.buffer(2): record, .buffer(3): .buffer(bodies.colors), .texture(0): .texture(depth)]) { _, own in own }
                 return .render(descriptor: planes.descriptor(over: picture), label: "Viewport.Layers") {
@@ -198,9 +190,10 @@ extension ModelScene {
         let (width, height, device) = (target.width, target.height, session.device)
         let retained = try session.resources(of: RetainedModel.self, for: device.registryID, in: graph) { _ in RetainedModel() }
         let held = try session.resources(of: SurfacePlanes.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
-            let planes = try SurfacePlanes(width: width, height: height, on: device)
-            allocator.track(planes.kept)
-            return (planes: planes, picture: try allocator.texture(width: width, height: height, pixelFormat: .rgba16Float, label: "Viewport.Picture", usage: [.shaderRead, .shaderWrite, .renderTarget]))
+            let picture = SurfacePlanes.descriptor(.rgba16Float, width: width, height: height, usage: [.shaderRead, .shaderWrite, .renderTarget])
+            let textures = try retained.memory.textures(SurfacePlanes.descriptors(width: width, height: height) + [picture], on: device)
+            allocator.track(textures.map { texture in texture as any MTLAllocation })
+            return (planes: try SurfacePlanes(textures, on: device), picture: textures[4])
         }
 
         let layers = style.layers.map(\.subject)

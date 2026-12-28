@@ -216,8 +216,9 @@ public struct ModelView: View {
     }
 
     private func frameObject(at location: CGPoint) -> Bool {
-        let isTaken = isEnabled && navigation.smartZoom
-        (isTaken ? location : nil).map { location in
+        switch isEnabled && navigation.smartZoom {
+        case false: return false
+        case true:
             Task {
                 let object: ModelObject? =
                     switch await hits(at: location) {
@@ -228,8 +229,8 @@ public struct ModelView: View {
                 let isFramed = simd_distance(closer.target, camera.target) < 1e-3 * closer.visibleHeight && abs(closer.visibleHeight / camera.visibleHeight - 1) < 1e-3
                 camera = isFramed ? camera.fitted(to: scene.bounds, aspect: aspect) : closer
             }
+            return true
         }
-        return isTaken
     }
 
     // --- [KEYS]
