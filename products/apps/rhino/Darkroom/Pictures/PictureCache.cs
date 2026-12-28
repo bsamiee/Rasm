@@ -207,7 +207,7 @@ internal sealed class PictureCache : IDisposable {
                 try {
                     held = await making.WaitAsync(caller.Token).ConfigureAwait(false);
                 } catch (Exception) when (caller.Token.IsCancellationRequested) {
-                    _ = making.Map(static late => fun(late.Dispose)());
+                    _ = ReleaseAsync(making);
                     throw;
                 } catch (Exception left) when (!made && !wanted.IsCancellationRequested && Error.New(left).IsCancellation) {
                     return await HeldAsync().ConfigureAwait(false);
@@ -220,6 +220,14 @@ internal sealed class PictureCache : IDisposable {
                     held.Dispose();
                     _ = (Volatile.Read(ref _disposed) is not 0 || page.Exists(requested => !_active.Value.Exists(next => next.Value.Page == requested))) && cache.TryRemove(key);
                     throw;
+                }
+            }
+
+            static async Task ReleaseAsync(Task<Lifetime<T>> pending) {
+                try {
+                    (await pending.ConfigureAwait(false)).Dispose();
+                } catch (Exception error) {
+                    _ = Error.New(error).IsCancellation ? unit : Session.Failed(error);
                 }
             }
 
@@ -246,10 +254,9 @@ internal sealed class PictureCache : IDisposable {
 
     private CancellationToken Joined((object Cache, object Key) entry, CancellationToken ended) {
         lock (_gate) {
-            (int callers, CancellationTokenSource wanted) = _wanted.TryGetValue(entry, out (int Callers, CancellationTokenSource Wanted) held)
-                ? held : (0, CancellationTokenSource.CreateLinkedTokenSource(ended));
-            _wanted[entry] = (callers + 1, wanted);
-            return wanted.Token;
+            _wanted[entry] = _wanted.TryGetValue(entry, out (int Callers, CancellationTokenSource Wanted) held)
+                ? (held.Callers + 1, held.Wanted) : (1, CancellationTokenSource.CreateLinkedTokenSource(ended));
+            return _wanted[entry].Wanted.Token;
         }
     }
 
@@ -265,7 +272,6 @@ internal sealed class PictureCache : IDisposable {
             _ = _wanted.Remove(entry);
         }
 
-        wanted.Cancel();
-        wanted.Dispose();
+        using (wanted) wanted.Cancel();
     }
 }
