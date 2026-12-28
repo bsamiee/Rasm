@@ -387,18 +387,21 @@ template <typename Rich>
 }
 
 [[gnu::always_inline]] inline auto material_marks::operator()(const Surface_state held) const -> Surface_state {
-    const float thickness = held.surface.thickness;
-    const bool deeper = thickness > 0.0F && depth * size > thickness;
-    const Impression marks = landed(held.site, 0.0F, Even_content{}, 1.0F, deeper ? thickness : INFINITY, deeper ? 0.5F * size : 0.0F);
-    const Dual<2> rise = thickness > 0.0F ? max(marks.rise, -thickness) : marks.rise;
-    const Dual<2> sunk = min(rise, 0.0F);
-    const float2 extent = metal::exp2(-stretch) * size * float2(metal::max(depth, 0.0F), 1.0F);
-    const Dual<2> loose = held.surroundings.loose;
-    return pierced(held, marks)
-        .with<&Surface_state::recess, &Surface_state::recess_extent, &Surface_state::surroundings>(held.recess - sunk,
-            extent.x > held.recess_extent.x ? extent : held.recess_extent,
-            with<&Surface_surroundings::loose>(held.surroundings, extent.x > 0.0F && loose.value > extent.x ? max(loose + sunk, 0.0F) : loose))
-        .raised(rise);
+    const auto struck = [&] {
+        const float thickness = held.surface.thickness;
+        const bool deeper = thickness > 0.0F && depth * size > thickness;
+        const Impression marks = landed(held.site, 0.0F, Even_content{}, 1.0F, deeper ? thickness : INFINITY, deeper ? 0.5F * size : 0.0F);
+        const Dual<2> rise = thickness > 0.0F ? max(marks.rise, -thickness) : marks.rise;
+        const Dual<2> sunk = min(rise, 0.0F);
+        const float2 extent = metal::exp2(-stretch) * size * float2(metal::max(depth, 0.0F), 1.0F);
+        const Dual<2> loose = held.surroundings.loose;
+        return pierced(held, marks)
+            .with<&Surface_state::recess, &Surface_state::recess_extent, &Surface_state::surroundings>(held.recess - sunk,
+                extent.x > held.recess_extent.x ? extent : held.recess_extent,
+                with<&Surface_surroundings::loose>(held.surroundings, extent.x > 0.0F && loose.value > extent.x ? max(loose + sunk, 0.0F) : loose))
+            .raised(rise);
+    };
+    return held.ice.value >= 0.0F ? struck() : held;
 }
 
 [[gnu::always_inline]] static inline auto landed(const material_marks_rows causes, const Surface_location at, const float lay = 0.0F) -> Impression {
