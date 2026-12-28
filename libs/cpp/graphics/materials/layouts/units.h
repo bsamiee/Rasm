@@ -122,7 +122,7 @@ typedef struct ROLE(finish, 1.0F) material_units {
     template <typename Forming>
     auto laid(const Surface_state held, const Forming forming) const -> struct Laid_unit;
 
-    auto module(const float2 period) const -> struct Unit_module;
+    auto module(const Pattern_period period) const -> struct Unit_module;
 #endif
     STAGE
 } material_units;
@@ -580,15 +580,13 @@ static inline auto turned_by(const metal::float2x2 frame, const Surface_location
 static inline auto outline_variation(const material_tolerance tolerance, const float2 period, const Surface_location at, const uint seed) -> Dual_vector<2, 2> {
     const auto drawn = [&] {
         const float reach = metal::max(tolerance.reach, finest_relief);
-        const Lattice_repeat repeat = Lattice_repeat::fitted(period, float2(reach));
-        const float2 frequency = 1.0F / repeat.pitch;
         const float detail = metal::log2(reach / finest_relief);
         const float keep = tolerance.raggedness;
         const float gain = tolerance.wander * summed_octaves(keep, detail + 1.0F) / (noise_deviation * metal::sqrt(summed_octaves(keep * keep, detail + 1.0F)));
-        const metal::float2x2 pixel(at.dx.xy * frequency, at.dy.xy * frequency);
+        const metal::float2x2 pixel(at.dx.xy, at.dy.xy);
         const auto field = [&](const int lane) {
-            const auto wave = fbm(branch(seed, uint(lane)), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}).tiled(int2(repeat.count));
-            return wave(at.point.xy * frequency, pixel).pulled_back(pixel) * gain;
+            const auto wave = fbm(branch(seed, uint(lane)), {.detail = detail, .roughness = keep, .lacunarity = 2.0F}).repeating(period, reach);
+            return wave(at.point.xy, pixel).pulled_back(pixel) * gain;
         };
         return Dual_vector<2, 2>::made(field);
     };
@@ -1276,11 +1274,11 @@ struct Unit_layout {
 
 // --- [SURFACE_SAMPLING]
 
-inline auto material_units::module(const float2 period) const -> Unit_module {
+inline auto material_units::module(const Pattern_period period) const -> Unit_module {
     constexpr uint longest = 64U;
     const float2 asked = metal::max(size + joint, finest_relief);
     const bool celled = tessellation == material_tessellation_cell;
-    const bool woven = metal::any(float4(cell.along).zw != 0.0F) && metal::any(period > 0.0F);
+    const bool woven = metal::any(float4(cell.along).zw != 0.0F) && metal::any(period.length > 0.0F);
     const float ratio = !celled ? 0.0F : cell.ratio > 0.0F ? cell.ratio : woven ? metal::rint(asked.x / asked.y) : 0.0F;
     const float height = ratio > 0.0F ? metal::max(asked.y, asked.x / ratio) : asked.y;
     const float2 pitch(ratio > 0.0F ? ratio * height : asked.x, height);
@@ -1297,10 +1295,10 @@ inline auto material_units::module(const float2 period) const -> Unit_module {
         const uint rows = fold(Steps<longest>(), 1U, [](const uint, const uint held) { return held + 1U; }, open);
         return first.y == 0.0F ? metal::abs(first.x) : rows <= longest ? metal::abs(winding(rows) * first.x + float(rows) * second.x) : 0.0F;
     };
-    const bool2 requested = period > 0.0F && angle == 0.0F;
+    const bool2 requested = period.length > 0.0F && angle == 0.0F;
     const float2 repeat = celled && metal::any(requested) ? float2(closed(along, up), closed(along.yx, up.yx)) : pitch * (tessellation == material_tessellation_ashlar ? 2.0F : 1.0F);
-    const Lattice_repeat fitted = Lattice_repeat::fitted(metal::select(float2(0.0F), period, requested), repeat);
-    return {pitch, loose.spare, safe_div(fitted.pitch, repeat, float2(1.0F)), metal::select(float2(0.0F), period, fitted.count > 0.0F)};
+    const Lattice_repeat fitted = Lattice_repeat::fitted({metal::select(float2(0.0F), period.length, requested), period.stretch}, repeat);
+    return {pitch, loose.spare, safe_div(fitted.pitch, repeat, float2(1.0F)), metal::select(float2(0.0F), period.length, fitted.count > 0.0F)};
 }
 
 template <typename Forming>

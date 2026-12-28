@@ -223,11 +223,9 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const auto strained = [&](const float2 point) {
         const auto surface = Dual_vector<2, 2>::variables(point) * facing;
         const auto moved = [&] {
-            const Lattice_repeat swells = Lattice_repeat::fitted(held.period, float2(distortion_reach));
-            const auto at = placed(float2(0.0F), metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)).moved(surface * (1.0F / swells.pitch));
+            const auto at = placed(float2(0.0F), metal::float2x2(held.stock.dx.xy, held.stock.dy.xy)).moved(surface);
             return Dual_vector<2, 2>::made([&](const int axis) {
-                const auto field = gradient_noise(branch(seed, uint(axis) + 1U));
-                const auto wave = metal::any(swells.count > 0.0F) ? field.tiled(int2(swells.count))(at) : field(at);
+                const auto wave = gradient_noise(branch(seed, uint(axis) + 1U)).repeating(held.period.length, distortion_reach)(at);
                 return surface[axis] + wave.without_unresolved_variance() * (distortion / noise_deviation);
             });
         };

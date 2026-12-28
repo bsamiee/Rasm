@@ -112,6 +112,12 @@ struct Place {
         }
     }
 
+    [[gnu::always_inline]] auto repeating(const float2 span, const float reach) const -> Place<Rank, N, Filtered, true> {
+        const Lattice_repeat repeat = Lattice_repeat::fitted(span, float2(reach));
+        const auto frequency = lanes_of<lanes, float>([&](const int axis) { return 1.0F / (axis < 2 ? repeat.pitch[axis] : reach); });
+        return moved(at * frequency).tiled(lanes_of<lanes, int>([&](const int axis) { return axis < 2 ? repeat.count[axis] : 0.0F; }));
+    }
+
     // --- [COMPOSITION]
 
     [[gnu::always_inline]] auto local_place() const -> Place<Rank, lanes, Filtered, Tiled> { return {Dual_vector<lanes, lanes>::variables(at.value()), footprint(), period, stream, phase}; }
@@ -489,6 +495,10 @@ struct Field {
     template <typename Period>
     auto tiled(const Period period) const {
         return over([=](const auto& at) __attribute__((always_inline)) { return at.tiled(period); });
+    }
+
+    auto repeating(const float2 period, const float reach) const {
+        return over([=](const auto& at) __attribute__((always_inline)) { return at.repeating(period, reach); });
     }
 
     auto animated(const float turns) const {
