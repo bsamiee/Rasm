@@ -21,7 +21,7 @@ from rasm.compositing.color.transforms import AXES, extreme, nonnegative, preser
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix, Prepared, Stage, StagedEffect
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.panels.viewers import READ
+from rasm.compositing.panels.viewers import measuring
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.conditions import menu_switch, where
 from rasm.nodes.expressions.values import combine_matrix, combine_xyz, Expr, Input, invert_matrix, math, mix, positive, transform_direction, vector_math, vector_rotate
@@ -412,7 +412,7 @@ def measure_scene_white(placed: PlacedEffect[ToneCurve], file: ImageFile, /) -> 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-tone_curve: Final = READ.measuring(
+tone_curve: Final = measuring(
     CompositorEffect(
         ToneCurve,
         mix=Mix.STRAIGHT,

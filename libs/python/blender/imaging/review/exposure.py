@@ -26,7 +26,7 @@ from rasm.addons.layout.items import Label
 from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.lifecycle.resources import Resource
 from rasm.addons.operators.operator import Call, Operator
-from rasm.addons.operators.results import Finished, OperatorResult
+from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
@@ -39,7 +39,7 @@ from rasm.compositing.color.baking import ColorChain, ColorState, ColorSteps
 from rasm.compositing.effects.catalog import EffectCatalog
 from rasm.compositing.effects.declaration import CompositorEffect
 from rasm.compositing.effects.entries import placed_effects, PlacedEffect
-from rasm.compositing.panels.viewers import READ
+from rasm.compositing.preparation.graph import entering_picture
 from rasm.datablocks.ids.references import IdReference
 from rasm.datablocks.rna.conditions import Equals, JobRunning
 from rasm.datablocks.rna.descriptors import Descriptor
@@ -206,14 +206,15 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
         def meter_exposure(call: Call) -> Outcome[OperatorResult]:
             """Set the exposure so the metered picture averages middle gray."""
 
-            def metered(scene: bpy.types.Scene) -> Outcome[None]:
+            def metered(scene: bpy.types.Scene) -> Outcome[bool]:
                 placed = option.of_optional(next(iter(placed_effects(scene, self.exposure, call.addon.manifest.id)), None))
                 missing = partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=self.exposure.title)
-                return placed.to_result_with(missing).bind(lambda held: READ.entering(call.addon, scene, held.owner.name, self.consumed))
+                return placed.to_result_with(missing).bind(lambda held: entering_picture(held).bind(partial(self.metered, call.addon, held)))
 
-            return context_member(call.context, bpy.types.Scene).bind(metered).map(lambda _: Finished(reports=(("INFO", "Metering the picture before its exposure"),)))
+            changed = context_member(call.context, bpy.types.Scene).bind(metered)
+            return changed.map(lambda wrote: Finished() if wrote else Cancelled(reason=f"{self.exposure.title} suits the picture already"))
 
-        return Operator.of(condition=~JobRunning(kind="RENDER"), options=frozenset())(meter_exposure)
+        return Operator.of(condition=~JobRunning(kind="RENDER"))(meter_exposure)
 
     @cached_property
     def picking(self) -> Operator[PickPoint]:
@@ -236,7 +237,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """The meter's settings, its readings, and what they are measured with."""
-        return self.attachment, READINGS, REVISIONS, OFFSCREENS, LUMINANCE_REDUCERS, self.chain.preview, self.inverses, READ
+        return self.attachment, READINGS, REVISIONS, OFFSCREENS, LUMINANCE_REDUCERS, self.chain.preview, self.inverses
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Declarations]:
@@ -274,17 +275,16 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
 
     # --- [EXPOSURE]
 
-    def consumed(self, addon: Addon, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[Option[str]]:
-        """Writes the stops that bring the entry's input to middle gray, plus compensation, and names the undo step of a change."""
+    def metered(self, addon: Addon, placed: PlacedEffect, file: ImageFile, /) -> Outcome[bool]:
+        """Writes the stops that bring a picture to middle gray, plus compensation, answering whether they changed."""
 
         def entered(metering: Metering, measured: Option[float]) -> Outcome[bool]:
-            placed = PlacedEffect(effect=self.exposure, scene=scene, owner=entry, namespace=addon.manifest.id)
             return measured.map(lambda stops: placed.enter({self.stops: stops + metering.bias})).default_value(Ok(False))
 
-        def metered(metering: Metering) -> Outcome[bool]:
+        def stops(metering: Metering) -> Outcome[bool]:
             return metering.meter.stops(PyOpenColorIO.GetCurrentConfig(), file.pixels, working=file.colorspace).bind(partial(entered, metering))
 
-        return self.attachment.read(addon, scene).bind(metered).map(lambda changed: Some(self.title) if changed else NOTHING)
+        return self.attachment.read(addon, placed.scene).bind(stops)
 
     def nudged(self, addon: Addon, scene: bpy.types.Scene, metering: Metering, target: float, /) -> Outcome[None]:
         """Moves the first shown exposure effect a step toward the stops a viewport was metered at."""

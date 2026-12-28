@@ -15,7 +15,7 @@ from rasm.compositing.color.transforms import hsy, logarithmic
 from rasm.compositing.effects.declaration import CompositorEffect, CompositorRecord, Mix
 from rasm.compositing.effects.entries import PlacedEffect
 from rasm.compositing.effects.graphs import GraphInputs
-from rasm.compositing.panels.viewers import READ
+from rasm.compositing.panels.viewers import measuring
 from rasm.image_data.color import ColorspaceName
 from rasm.nodes.expressions.values import combine_color, Expr, Input, math
 from rasm.nodes.interfaces.controls import item_key
@@ -146,15 +146,17 @@ def add_hue_points(effect: PlacedEffect[HueCurves], file: ImageFile, /) -> Outco
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-curves: Final = READ.picking(
+curves: Final = measuring(
     CompositorEffect(Curves, mix=Mix.STRAIGHT, pointwise=True, synonyms=("curves", "rgb curves", "tone curve", "s-curve", "contrast curve", "master curve", "spline", "color curves", "custom curves")),
     add_curve_points,
+    spot=True,
 )
-hue_curves: Final = READ.picking(
+hue_curves: Final = measuring(
     CompositorEffect(
         HueCurves, mix=Mix.STRAIGHT, pointwise=True, synonyms=("hue curves", "hue vs hue", "hue vs sat", "hue vs lum", "lum vs sat", "hsy", "hsl", "selective color", "secondary", "hue correct")
     ),
     add_hue_points,
+    spot=True,
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------

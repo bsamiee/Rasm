@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from typing import Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, Ok, option, try_downcast
+from expression import Error, NOTHING, Ok, option, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -17,7 +17,7 @@ import OpenImageIO
 import PyOpenColorIO
 
 from rasm.compositing.effects.declaration import CompositorEffect, Entry, needs_preparation, StagedEffect
-from rasm.compositing.effects.entries import staged
+from rasm.compositing.effects.entries import PlacedEffect, staged
 from rasm.compositing.effects.graphs import CameraFrame
 from rasm.compositing.operations.coordinates import dimensions, FrameSpace
 from rasm.compositing.stacks.layers import StackLayer
@@ -35,11 +35,14 @@ from rasm.nodes.trees.editing import group_tree, new_node, set_group_tree
 from rasm.nodes.trees.keys import KeyedTree, runtime_properties
 from rasm.nodes.trees.links import endpoints, links_of, nested, new_link, socket_at
 from rasm.rasters.color.processors import color_space
+from rasm.rasters.color.viewing import captured_scene_source, converted_image
 from rasm.rasters.files.buffers import pixels
 from rasm.rasters.files.images import ImageFile
+from rasm.rasters.frames import Rectangle
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason, typed
 from rasm.records.fields import Identifier
 from rasm.records.transactions import remove_on_exit, unwrap
+from rasm.render.capture.color_origins import entering_space
 from rasm.render.capture.slots import private_slot
 from rasm.render.compositor_effects import COLOR_INPUT, COLOR_RESULT
 from rasm.render.execution.render import private, rendered_scenes
@@ -308,8 +311,30 @@ def evaluated_scene(scene: bpy.types.Scene, /) -> bpy.types.Scene:
 # --- [CAPTURE]
 
 
-def captured_input(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, space: str, /, *, namespace: str) -> Outcome[ImageFile]:
-    """Renders the entry input of the original group through isolated groups into an owned EXR in its captured encoding."""
+def entering_picture(placed: PlacedEffect, /, *, region: Rectangle | None = None, native: bool = False) -> Outcome[ImageFile]:
+    """Renders the picture that enters an effect a scene runs itself, after the effects the viewport shows before it, and leaves the scene as it was.
+
+    Returns:
+        The picture in the working space, or as it is encoded when `native`, and only what lies inside the region when one is given.
+    """
+    config = PyOpenColorIO.GetCurrentConfig()
+
+    def encoding(entry: bpy.types.SceneCompositorEffect) -> Outcome[str]:
+        found = KeyedTree.used_by(entry, placed.namespace).bind(lambda keys: keys.socket(INPUTS, COLOR_INPUT.key, output=True))
+        return found.bind(lambda source: entering_space(config, entry, source.identifier).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="encoding colorspace")))
+
+    def read(entry: bpy.types.SceneCompositorEffect, space: str) -> Outcome[ImageFile]:
+        source = Ok(NOTHING) if native else captured_scene_source(config, space)
+        return combined(source, _captured(placed.scene, entry, space, placed.namespace)).bind(
+            lambda light, file: converted_image(
+                config, bpy.data.colorspace.working_space, file if region is None else msgspec.structs.replace(file, pixels=file.pixels[region.window(*file.pixels.shape[:2])]), source=light
+            )
+        )
+
+    return typed(bpy.types.SceneCompositorEffect, placed.scene, placed.owner).bind(lambda entry: encoding(entry).bind(partial(read, entry)))
+
+
+def _captured(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, space: str, namespace: str, /) -> Outcome[ImageFile]:
     with ExitStack() as selected, TemporaryDirectory(dir=bpy.app.tempdir) as directory, bpy.context.temp_override(scene=scene):
         entries = tuple(scene.compositor_effects)
         selected_at = entries.index(entry)
@@ -347,4 +372,4 @@ def captured_input(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffec
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ()
+__all__ = ["entering_picture"]
