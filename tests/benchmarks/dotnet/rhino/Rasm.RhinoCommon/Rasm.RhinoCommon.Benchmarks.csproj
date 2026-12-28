@@ -14,11 +14,12 @@
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Traversals/Rasm.Traversals.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Display Harness">
-        <Compile Include="$(RepositoryRoot)tests/support/dotnet/RhinoHost/DisplayBenchHarness.cs" Link="Host/%(Filename)%(Extension)" />
+        <Compile Include="../../../../support/dotnet/RhinoHost/DisplayBenchHarness.cs" Link="Host/%(Filename)%(Extension)" />
     </ItemGroup>
 </Project>

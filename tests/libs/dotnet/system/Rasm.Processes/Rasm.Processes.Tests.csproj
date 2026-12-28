@@ -9,7 +9,6 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Packages">
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="Microsoft.Extensions.Configuration" />
         <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
         <PackageReference Include="Microsoft.Extensions.Hosting" />
@@ -24,6 +23,5 @@
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/system/Rasm.Processes/Rasm.Processes.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
-        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>

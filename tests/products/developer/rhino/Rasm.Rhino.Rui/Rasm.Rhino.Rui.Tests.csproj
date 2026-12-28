@@ -4,13 +4,11 @@
 
     <PropertyGroup>
         <Description>Exercises Rhino toolbar and menu publication, localization, platform-specific routing and command bindings.</Description>
+
+        <RhinoRuntimeAssetsOnly>true</RhinoRuntimeAssetsOnly>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
-
-    <ItemGroup Label="Packages">
-        <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
@@ -19,7 +17,6 @@
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
-        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Localization">

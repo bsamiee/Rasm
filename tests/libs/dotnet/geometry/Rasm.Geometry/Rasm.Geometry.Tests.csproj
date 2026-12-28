@@ -11,12 +11,10 @@
     <ItemGroup Label="Packages">
         <PackageReference Include="CsCheck" />
         <PackageReference Include="HyperJet" />
-        <PackageReference Include="LanguageExt.Core" />
         <PackageReference Include="MathNet.Numerics" />
     </ItemGroup>
 
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>

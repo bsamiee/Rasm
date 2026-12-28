@@ -1,0 +1,22 @@
+<Project>
+    <Import Project="RhinoInstallation.targets" />
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Runtime Assets">
+        <RuntimeIdentifiers>$(MacOSRuntimeIdentifier)</RuntimeIdentifiers>
+        <RuntimeIdentifier />
+        <RuntimeIdentifier Condition="$([MSBuild]::IsOSPlatform(`OSX`))">$(MacOSRuntimeIdentifier)</RuntimeIdentifier>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Host">
+        <Compile Include="$(MSBuildThisFileDirectory)RhinoProfile.cs" Link="Host/RhinoProfile.cs" />
+        <RuntimeHostConfigurationOption Include="RepositoryRoot" Value="$(RepositoryRoot)" />
+    </ItemGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="ResolveRhinoApplication" BeforeTargets="ComputeRunArguments" DependsOnTargets="RequireRhinoApplication" />
+</Project>

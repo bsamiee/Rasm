@@ -8,10 +8,6 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Packages">
-        <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
     <ItemGroup Label="Projects">
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Drafting/Rasm.Drafting.csproj" />
     </ItemGroup>
