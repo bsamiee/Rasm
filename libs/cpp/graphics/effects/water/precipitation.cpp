@@ -179,28 +179,25 @@ auto populations_of(const effect_precipitation_scene& scene, const shading_camer
 
 // --- [FRAME]
 
-auto frame_of(const effect_precipitation_scene& scene, std::span<const shading_weather_spell> spells, const Seen_scene& seen, std::size_t populations) -> effect_precipitation_frame {
+auto frame_of(effect_precipitation_scene scene, std::span<const shading_weather_spell> spells, const Seen_scene& seen, std::size_t populations) -> effect_precipitation_frame {
     const auto& look = scene.look;
     const auto& fall = spells.back().fall;
     const auto form = fall.frozen < 0.5F ? shading_weather_form_rain : shading_weather_form_snow;
     const auto over = overlapping(spells);
     const auto mean = [&](auto value) { return std::ranges::fold_left(over, 0.0F, [&](float held, const Falling& each) { return held + (each.share * value(each.spell.fall)); }); };
+    scene.view = seen.view;
+    scene.whole = seen.whole;
+    scene.lamps = nullptr;
     return {
-        .surroundings = scene.surroundings,
-        .view = seen.view,
+        .scene = scene,
         .seen = seen.seen,
-        .whole = seen.whole,
-        .shelter = scene.shelter,
-        .look = look,
         .wind = wind_of(spells),
         .carried = look.pace * shading_weather_mean_pace(form, shading_weather_drops_of(fall, form)).speed / standard_gravity,
         .mist = mean([](const shading_weather_precipitation& each) static { return each.mist; }),
         .veil = look.count * look.width * look.width * mean([](const shading_weather_precipitation& each) static { return shading_weather_extinction(each) - each.mist; }),
         .frozen = fall.frozen,
         .moment = wrapped(scene.time, effect_precipitation_cycle),
-        .populations = static_cast<std::uint32_t>(populations),
-        .lamps = scene.lamp_count,
-        .encoding = scene.encoding
+        .populations = static_cast<std::uint32_t>(populations)
     };
 }
 
@@ -229,7 +226,7 @@ auto planned(const effect_precipitation_scene& scene, const scheduling_request& 
         const auto populations = populations_of(scene, camera, spells);
         const auto frame = frame_of(scene, spells, seen, populations.size());
         const std::vector<Handle> handles{
-            {.record = 0U, .offset = offsetof(effect_precipitation_frame, surroundings) + offsetof(metal_environment, radiance), .texture = given_whole(plan, effect_precipitation_role_surroundings)}
+            {.record = 0U, .offset = offsetof(effect_precipitation_scene, surroundings) + offsetof(metal_environment, radiance), .texture = given_whole(plan, effect_precipitation_role_surroundings)}
         };
 
         const auto down = std::max(static_cast<std::uint32_t>(std::lround(static_cast<float>(across) * static_cast<float>(camera.lens.height) / static_cast<float>(camera.lens.width))), 2U);
