@@ -17,6 +17,7 @@
 #include "delivery.hpp"
 #include "domain.hpp"
 #include "graphics/materials/bake.h"
+#include "graphics/materials/comparison.h"
 #include "graphics/materials/library.hpp"
 #include "graphics/scheduling/outcome.hpp"
 #include "graphics/scheduling/pace.h"
@@ -54,7 +55,7 @@ struct material_bake {
     material_bake(std::shared_ptr<const graphics::materials::Program> stated,
         graphics::materials::Host_object owner,
         const material_domain& over,
-        const material_environment& around,
+        graphics::materials::Environment around,
         double bytes,
         scheduling_pace paced,
         float footprint = 0.0F);
@@ -76,6 +77,12 @@ struct material_bake {
     auto measure(std::uint64_t rows, graphics::materials::Progress progress = {}) -> std::expected<std::optional<material_measure>, graphics::scheduling::Failure>;
 
     auto write(const material_window& window, graphics::materials::Progress progress = {}) -> std::expected<void, graphics::scheduling::Failure>;
+
+    auto compare(const material_program& program,
+        std::optional<const material_instance&> instance,
+        const material_threshold& least,
+        id<MTLTexture> _Nullable difference,
+        graphics::materials::Progress progress = {}) -> std::expected<material_difference, graphics::scheduling::Failure>;
 
     auto record(const material_window& window, id<MTLCommandBuffer> commands) -> std::expected<void, graphics::scheduling::Failure>;
 
@@ -101,6 +108,7 @@ private:
     auto survey_steps(std::size_t index, const graphics::materials::Window& need) -> std::vector<graphics::materials::Forming_task>;
     auto measuring_steps(const graphics::materials::Window& window, std::size_t surface) -> std::vector<graphics::materials::Forming_task>;
     auto preparing_steps() -> std::vector<graphics::materials::Forming_task>;
+    auto comparing_steps(material_bake& other, const std::function<void(const graphics::materials::Window&)>& compared) -> std::vector<graphics::materials::Forming_task>;
 
     auto fit(std::uint32_t reduction, double beside = 0.0) -> void;
     auto fitted(std::uint32_t reduction, double beside = 0.0) -> std::expected<void, graphics::scheduling::Failure>;

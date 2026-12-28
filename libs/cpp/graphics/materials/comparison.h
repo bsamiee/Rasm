@@ -4,6 +4,13 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
+#ifndef __METAL_VERSION__
+#include "bake.h"
+#include "design.h"
+#include "library.h"
+#include "materials.h"
+#endif
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct material_threshold {
@@ -45,3 +52,36 @@ static inline material_threshold material_threshold_resolved(const material_thre
     held.gain = stated.gain > 0.0F ? stated.gain : usual.gain;
     return held;
 }
+
+#ifndef __METAL_VERSION__
+
+#pragma clang assume_nonnull begin
+
+#define MATERIAL_COMPARISON_OPERATIONS(OPERATION) \
+    OPERATION(bake_compare, \
+        material_status, \
+        (material_bake * bake, \
+            material_program * other MEANING("Program of the same library to form beside that of the bake"), \
+            const material_instance* _Nullable instance MEANING("Pictures, fields and numbers of the other surface alone, null for those of its program"), \
+            const material_threshold* _Nullable least MEANING("Null for the usual one"), \
+            void* difference MEANING("Texture of the size of the domain, in any floating point format compute shaders write. Its first channel takes the change in steps a person just sees"), \
+            const uint32_t* _Nullable cancelled MEANING("Another thread sets it to 1 to stop the call after the command in flight"), \
+            double* _Nullable share MEANING("Share done, written as it advances"), \
+            material_difference* found, \
+            const material_error* _Nullable* _Nullable error), \
+        MEANING("Forms the domain with two programs and finds where a person sees them differ. Both are closed along the cuts of the bake, so a repeating tile differs only where its material does. " \
+                "The bake goes on with its own program. An unfinished window ends, and a call that was stopped starts over"))
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+MATERIAL_COMPARISON_OPERATIONS(MATERIAL_DECLARATION)
+
+#ifdef __cplusplus
+}
+#endif
+
+#pragma clang assume_nonnull end
+
+#endif
