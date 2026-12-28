@@ -3,8 +3,10 @@ public import EffectsLayout
 internal import Foundation
 internal import Interface
 internal import MemberwiseInit
+@unsafe @preconcurrency internal import Metal
 internal import ShadingLayout
 public import SwiftUI
+public import Vector
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -37,6 +39,15 @@ public enum LayerCorners: Equatable, Sendable {
     public var form: effect_layer_tracing = .distance
     public var range: EffectLength = 1
     public var growth: EffectLength = 0
+}
+
+extension TracedOutline {
+    public init(of glyph: Int, in atlas: GlyphAtlas, frame: CGRect, growth: EffectLength = 0) {
+        let (tile, sheet) = (atlas.tile, atlas.texture)
+        let size = CGSize(width: CGFloat(tile.x) / CGFloat(sheet.width), height: CGFloat(tile.y) / CGFloat(sheet.height))
+        let part = CGRect(origin: CGPoint(x: CGFloat(glyph % atlas.columns) * size.width, y: CGFloat(glyph / atlas.columns) * size.height), size: size)
+        self.init(frame: frame, part: part, form: .multichannel, range: .points(Double(min(frame.width / CGFloat(tile.x), frame.height / CGFloat(tile.y)))), growth: growth)
+    }
 }
 
 public enum LayerFigure: Equatable, Sendable {

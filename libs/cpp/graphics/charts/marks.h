@@ -87,6 +87,12 @@ typedef struct chart_cushion {
     packed_float2 curvature MEANING("Change of that slope from the low ends to the high");
 } chart_cushion;
 
+typedef struct SUBJECT(light) chart_glow {
+    float radius PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Page from the edge over which it fades, 0 for none") USUAL(0.0F, 24.0F);
+    float strength PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Opacity at the edge");
+    float falloff PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Times it halves over that way") USUAL(1.0F, 6.0F);
+} chart_glow;
+
 typedef struct SUBJECT(form) chart_bars {
     chart_frame frame;
     chart_page page;
@@ -104,14 +110,14 @@ typedef struct SUBJECT(form) chart_bars {
     float outline_width PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Width of the outline, centered on the edge") USUAL(0.0F, 4.0F);
     float progress PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the way from the earlier columns to the rows. 1 reads the rows alone");
     chart_follow follow;
-    uint32_t reserved;
+    chart_glow glow MEANING("Light around each bar in its own color");
 } chart_bars;
 
 static_assert(sizeof(chart_shape) == 24U && alignof(chart_shape) == 4U);
 static_assert(sizeof(chart_mark_columns) == 624U && alignof(chart_mark_columns) == 8U && __builtin_offsetof(chart_mark_columns, radius) == 144U);
 static_assert(sizeof(chart_marks) == 1568U && __builtin_offsetof(chart_marks, rows) == 176U && __builtin_offsetof(chart_marks, lattice) == 1424U);
 static_assert(sizeof(chart_bar_columns) == 432U && alignof(chart_bar_columns) == 8U && sizeof(chart_cushion) == 16U);
-static_assert(sizeof(chart_bars) == 1128U && __builtin_offsetof(chart_bars, cushions) == 1040U && __builtin_offsetof(chart_bars, follow) == 1120U);
+static_assert(sizeof(chart_glow) == 12U && sizeof(chart_bars) == 1136U && __builtin_offsetof(chart_bars, cushions) == 1040U && __builtin_offsetof(chart_bars, follow) == 1120U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

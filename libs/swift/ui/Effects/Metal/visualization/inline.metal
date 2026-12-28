@@ -3,69 +3,13 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/visualization.h"
-#include "graphics/shading/color/blending.h"
-#include "graphics/shading/fields/shapes.h"
+#include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/parameter.h"
-#include "graphics/shading/textures.h"
+#include "graphics/shading/primitives.h"
+#include "graphics/vector/glyphs.h"
 #include "view.h"
-#include "visualization.h"
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-struct Gauge {
-    shader_radial_gauge held;
-
-    auto arc(const float2 local, const float turn, const float radius, const float sweep) const -> Shape_contour {
-        const float distance = metal::length(local);
-        const float2 start = local - radius * held.start_cap;
-        const float2 end = local - radius * held.end_cap;
-        const auto capped = [&] { return Shape_contour::around(metal::length_squared(start) < metal::length_squared(end) ? start : end, 0.5F * held.width); };
-        return turn <= sweep ? Shape_contour{metal::abs(distance - radius) - 0.5F * held.width, safe_normalize(local), held.width} : capped();
-    }
-
-    auto ticked(const float2 local, const float turn) const -> Shape_contour {
-        const float ticks = float(held.ticks);
-        const auto frame = rotation(math_tau * (held.start + metal::round(turn * ticks) / ticks));
-        const float2 point = local * frame - float2(held.radius + 0.5F * (held.width + held.tick_length), 0.0F);
-        return Shape_contour::of(rounded_box(0.5F * float2(held.tick_length, held.tick_width), 0.0F), point).turned(frame);
-    }
-
-    auto shown(const Site at) const -> float4 {
-        const float2 local = at.centered();
-        const float2 pixel(at.pixel);
-        const float turn = metal::fract(metal::precise::atan2(local.y, local.x) / math_tau - held.start);
-        const float2 sweep = metal::saturate(held.progress - float2(0.0F, 1.0F)) * float2(1.0F, held.inner_radius > 0.0F);
-        const auto drawn = [&] {
-            const Shape_contour none{INFINITY, float2(0.0F), 0.0F};
-            const Shape_contour outer = sweep.x > 0.0F ? arc(local, turn, held.radius, sweep.x) : none;
-            const Shape_contour inner = sweep.y > 0.0F ? arc(local, turn, held.inner_radius, sweep.y) : none;
-            const bool second = inner.distance < outer.distance;
-            const Shape_contour active = second ? inner : outer;
-            const float radius = second ? held.inner_radius : held.radius;
-            const float turns = second ? sweep.y : sweep.x;
-            const float seam = metal::min((0.5F * held.width + at.pixel) / metal::max(math_tau * radius, at.pixel), 0.5F);
-            const float whole = metal::mix(1.0F, turn, metal::smoothstep(0.0F, seam, turn));
-            const float partly = metal::select(metal::min(turn, turns), 0.0F, turn > 0.5F * (1.0F + turns));
-            const float place = float(second) + (turns >= 1.0F ? whole : partly);
-            const float glow = held.glow_radius > 0.0F ? held.glow_opacity * metal::exp2(-held.glow_falloff * metal::max(active.distance, 0.0F) / held.glow_radius) : 0.0F;
-            const float4 lit = ramp_sample(at.colors, 2U, held.colors, 0.0F, place / metal::max(held.progress, 1.0F)) * metal::max(active.area(pixel), sweep.x > 0.0F ? glow : 0.0F);
-            const float4 ticks = held.ticks > 0U ? float4(at.colors[1]) * ticked(local, turn).area(pixel) : float4(0.0F);
-            const float4 track =
-                float4(at.colors[0]) * (held.track_opacity * Shape_contour{metal::abs(metal::length(local) - held.radius) - 0.5F * held.width, safe_normalize(local), held.width}.area(pixel));
-            return source_over(source_over(source_over(at.color, ticks), track), lit);
-        };
-        return held.width > 0.0F ? drawn() : at.color;
-    }
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto drawn(const thread shader_radial_gauge& gauge, const Site at) -> float4 { return Gauge{gauge}.shown(at); }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
-
-INSTANTIATE_EFFECT(shader_radial_gauge);
-INSTANTIATE_VIEW(shader_radial_gauge);
 
 [[stitchable]] auto glyph_reveal(const float2 position,
     const SwiftUI::Layer layer,

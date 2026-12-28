@@ -6,17 +6,17 @@ internal import Rendering
 internal import Testing
 internal import simd
 
-@testable internal import Effects
+@testable internal import Vector
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-struct ColorGlyphTests {
+struct GlyphFieldTests {
     @Test(arguments: ["🎱", "🕶️", "🖤"]) func aDarkEmojiKeepsTheTonesItsFontDraws(_ emoji: String) throws {
         let font = CTFontCreateWithName("AppleColorEmoji" as CFString, 16, nil)
         let line = CTLineCreateWithAttributedString(NSAttributedString(string: emoji, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
         let scale: CGFloat = 16
-        let instances = try GlyphVisualization.instances(in: [(line: line, clipTransform: matrix_identity_float4x4)], source: emoji, color: .one, rasterScale: scale)
-        let glyph = try #require(instances.first?.bitmap)
+        let shaped = try GlyphField.shaped(in: [(line: line, clipTransform: matrix_identity_float4x4)], source: emoji, color: .one, rasterScale: scale)
+        let glyph = try #require(shaped.first?.shape.bitmap)
         let (width, height) = (Int(glyph.size.x), Int(glyph.size.y))
         let image = try CGImage.drawn(width: width, height: height) { context in
             context.scaleBy(x: scale, y: scale)
@@ -40,6 +40,6 @@ struct ColorGlyphTests {
 
     @Test(arguments: [CGColorSpace.genericCMYK as String, CGColorSpace.extendedLinearGray as String]) func aColorGlyphRefusesASpaceWithoutRedGreenAndBlue(_ name: String) throws {
         let space = try #require(CGColorSpace(name: name as CFString))
-        #expect(throws: RenderingError.self) { try GlyphVisualization.instances(in: [], source: "", color: .one, rasterColorSpace: space) }
+        #expect(throws: RenderingError.self) { try GlyphField.shaped(in: [], source: "", color: .one, rasterColorSpace: space) }
     }
 }

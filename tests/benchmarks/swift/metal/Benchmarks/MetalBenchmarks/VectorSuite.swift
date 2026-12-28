@@ -58,23 +58,22 @@ private func pageHeights(on device: any MTLDevice) throws(RenderingError) -> (te
     return (heights, try VectorDeposit.heights(of: picture, into: heights))
 }
 
-private func samplePlotTracks(_ count: Int, resolution: Resolution, frame: Int) -> [PathVisualization.Track] {
-    return (0..<count).map { index in
+private func sampleLines(_ count: Int, resolution: Resolution, frame: Int) -> [VectorLine] {
+    (0..<count).map { index in
         let baseline = Float(resolution.height) * (Float(index) + 0.5) / Float(max(1, count))
-        let points = (0..<12).map { step -> PlotStroke.Point in
+        let points = (0..<12).map { step in
             let progress = Float(step) / 11
-            let xCoord = Float(resolution.width) * (0.05 + 0.9 * progress)
-            let yCoord = baseline + sin(progress * 9 + Float(index + frame)) * 28
-            return PlotStroke.Point(SIMD2(xCoord, yCoord), radius: 2 + 2.5 * sin(progress * .pi))
+            let place = SIMD2(Float(resolution.width) * (0.05 + 0.9 * progress), baseline + sin(progress * 9 + Float(index + frame)) * 28)
+            return VectorLine.Point(place, width: 0.5 + 0.6 * sin(progress * .pi))
         }
-        let stroke = PlotStroke(points)
-        let treatment: PathVisualization.Treatment =
-            switch index % 3 {
-            case 0: .reveal(progress: frame == 0 ? 0.65 : 0.9, color: SIMD4(0.2, 0.75, 0.95, 1))
-            case 1: .pigment(medium: charcoal, color: SIMD4(0.18, 0.14, 0.12, 0.9), pressureRadius: 4, tilt: SIMD2(0.2, -0.15), progress: frame == 0 ? 0.75 : 1)
-            default: .link(color: SIMD4(0.95, 0.6, 0.2, 0.9), highlight: SIMD4(1, 0.95, 0.6, 1), spacing: 32, pulseLength: 10, speed: 60, time: Float(frame) * 0.4, arrow: SIMD2(6, 4))
-            }
-        return PathVisualization.Track(stroke, treatment: treatment)
+        return switch index % 3 {
+        case 0: VectorLine(points, stroke: VectorStroke(width: 8), color: SIMD4(0.2, 0.75, 0.95, 1), shown: frame == 0 ? 0.65 : 0.9)
+        case 1: VectorLine(points, stroke: VectorStroke(width: 8), color: SIMD4(0.18, 0.14, 0.12, 0.9), medium: charcoal, lean: SIMD2(0.2, -0.15), shown: frame == 0 ? 0.75 : 1)
+        default:
+            VectorLine(
+                points, stroke: VectorStroke(width: 8, style: VectorStrokeStyle(arrow: SIMD2(6, 4), arrowLean: 0.5)), color: SIMD4(0.95, 0.6, 0.2, 0.9),
+                pulses: .init(color: SIMD4(1, 0.95, 0.6, 1), spacing: 32, length: 10, passed: Double(frame) * 24))
+        }
     }
 }
 
@@ -127,7 +126,7 @@ private func registerGlyphs() {
         let built = try GlyphAtlas.build(sampleGlyphOutlines(atlasGlyphs), tile: SIMD2(64, 64), columns: 8, distanceRange: 6, on: output.device)
         let (session, frame) = (ComputeEffectSession(device: output.device), EffectFrame(covering: output))
         return Workload(into: output) { step, graph throws(RenderingError) in
-            let letter = solidLetter.with { letter in letter.outline = .figures([.traced(built.atlas.outline(of: step % atlasGlyphs, in: frame.bounds))]) }
+            let letter = solidLetter.with { letter in letter.outline = .figures([.traced(TracedOutline(of: step % atlasGlyphs, in: built.atlas, frame: frame.bounds))]) }
             try graph.encode([built.pass])
             try letter.encode(EffectTextures(picture: built.atlas.texture, destination: output, session: session), in: frame, into: &graph)
         } answer: { _, picture in
@@ -136,13 +135,13 @@ private func registerGlyphs() {
     }
 
     [64, 512].forEach { glyphCount in
-        registerMetalWorkload("GlyphVisualization.draw", tags: ["glyphs": "\(glyphCount)"]) { resolution async throws(RenderingError) in
+        registerMetalWorkload("GlyphField.pass", tags: ["glyphs": "\(glyphCount)"]) { resolution async throws(RenderingError) in
             let output = try resolution.output()
             let outlines = sampleGlyphOutlines(16)
-            let instances = [Float(0), 0.04].map { shift in
+            let fields = try [Float(0), 0.04].map { shift throws(RenderingError) in
                 let cols = outlines.count
                 let rows = max(1, (glyphCount + cols - 1) / cols)
-                return (0..<glyphCount).map { index in
+                let placed = (0..<glyphCount).map { index in
                     let col = Float(index % cols)
                     let row = Float(index / cols)
                     let scaleX = 1.6 / Float(cols)
@@ -150,11 +149,12 @@ private func registerGlyphs() {
                     let offsetX = -0.85 + col * (1.7 / Float(cols)) + shift
                     let offsetY = -0.85 + row * (1.7 / Float(rows))
                     let matrix = simd_float4x4(columns: (SIMD4(scaleX, 0, 0, 0), SIMD4(0, scaleY, 0, 0), SIMD4(0, 0, 1, 0), SIMD4(offsetX, offsetY, 0, 1)))
-                    return GlyphVisualization.Instance(outlines[index % outlines.count], clipTransform: matrix, color: SIMD4(0.92, 0.94, 0.98, 1))
+                    return (outline: outlines[index % outlines.count], clipTransform: matrix)
                 }
+                return try GlyphField(placed, color: SIMD4(0.92, 0.94, 0.98, 1), on: output.device)
             }
             return Workload(into: output) { step, graph throws(RenderingError) in
-                try graph.encode(GlyphVisualization.draw(instances[cycling: step], into: output, load: .clear))
+                try graph.encode(fields[cycling: step].pass(into: output, load: .clear))
             } answer: { _, picture in
                 let ink = picture.mean()
                 return [Claim("coverage", ink.w, in: 0.03...0.5), Claim("red over coverage", ink.x / ink.w, in: 0.9...0.94), Claim("blue over coverage", ink.z / ink.w, in: 0.96...1)]
@@ -164,12 +164,12 @@ private func registerGlyphs() {
 }
 
 private func registerStrokes() {
-    [32, 256].forEach { trackCount in
-        registerMetalWorkload("PathVisualization.draw", tags: ["tracks": "\(trackCount)"]) { resolution async throws(RenderingError) in
+    [32, 256].forEach { count in
+        registerMetalWorkload("VectorLine.pass", tags: ["lines": "\(count)"]) { resolution async throws(RenderingError) in
             let output = try resolution.output()
-            let tracks = (0...1).map { frame in samplePlotTracks(trackCount, resolution: resolution, frame: frame) }
+            let lines = (0...1).map { frame in sampleLines(count, resolution: resolution, frame: frame) }
             return Workload(into: output) { step, graph throws(RenderingError) in
-                try graph.encode(PathVisualization.draw(tracks[cycling: step], into: output, page: screenPage, load: .clear))
+                try graph.encode(VectorLine.pass(lines[cycling: step], into: output, page: screenPage, load: .clear, graph: &graph))
             } answer: { _, picture in
                 [picture.drawn(on: 0.005...0.98)]
             }

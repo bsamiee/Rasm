@@ -253,6 +253,25 @@ private func registerMarks() {
 private func registerRasters() {
     registerEffects(scaledColors)
 
+    let gauges = [0.35, 1.6].map { value in
+        RadialGauge(
+            value, width: 0.12, ramp: [SIMD4(0, 1, 1, 1), SIMD4(0, 0, 1, 1), SIMD4(0.2, 0, 0.2, 1)], track: SIMD4(0.2, 0.2, 0.2, 0.3), ticks: .init(count: 24, length: 0.05, color: .one),
+            glow: .init(radius: 24, strength: 0.5), margin: 0.05)
+    }
+    registerMetalWorkload("RadialGauge.layers", tags: [:]) { resolution async throws(RenderingError) in
+        let output = try resolution.output()
+        let session = ComputeEffectSession(device: output.device)
+        let size = CGSize(width: output.width, height: output.height)
+        return Workload(into: output) { step, graph throws(RenderingError) in
+            let gauge = gauges[cycling: step]
+            try gauge.frame.encode(gauge.layers, into: output, size: size, in: .extendedLinearSRGB, session: session, graph: &graph)
+        } answer: { step, picture in
+            let (side, value) = (Double(min(size.width, size.height)) / 2, step.isMultiple(of: 2) ? 0.35 : 1)
+            let ring = value * .pi * (0.9 * 0.9 - 0.78 * 0.78) * side * side / Double(size.width * size.height)
+            return [Claim("share of texels a full color covers against the ring", Float(Double(picture.share { texel in texel.w > 0.99 }) / ring), in: 0.9...1.8)]
+        }
+    }
+
     registerLayers("PictureLayer.passes", tags: ["cells": "128"]) { device throws(RenderingError) in
         var colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
         (colors.scale, colors.smoothing) = (colors.scale.banded(into: 8), 0.3)

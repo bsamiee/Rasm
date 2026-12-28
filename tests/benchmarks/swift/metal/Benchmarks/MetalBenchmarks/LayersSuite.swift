@@ -110,12 +110,6 @@ private let outlined = strokePositions.map { name, position in
     }
 }
 
-private let gauges = [Float(0.35), 1.6].map { value in
-    EffectCase(
-        RadialGaugeEffect(value: value, range: 0...1, width: 0.12, ramp: [.cyan, .blue, .purple], track: .gray.opacity(0.3), tickCount: 24, tickLength: 0.05, glowRadius: 0.05, glowOpacity: 0.5),
-        ["value": "\(value)"], answer: changes(light: 0.7...1.4, detail: 0.6...1.1, touched: 0.02...0.7, balance: 0.4...1.4))
-}
-
 private let sheet: EffectCase = {
     let cell = Resolution.fullHD.part(from: 0, spanning: 1 / 8)
     let cards = (0..<64).map { index in cell.offsetBy(dx: CGFloat(index % 8) * cell.width, dy: CGFloat(index / 8) * cell.height).insetBy(dx: cell.width / 4, dy: cell.height / 5) }
@@ -129,4 +123,4 @@ private let sheet: EffectCase = {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal func registerLayers() { registerEffects(glasses + bodies + lights + foils + finishes + joints + ants + outlined + gauges + [sheet]) }
+internal func registerLayers() { registerEffects(glasses + bodies + lights + foils + finishes + joints + ants + outlined + [sheet]) }

@@ -22,6 +22,7 @@ internal import simd
         public var turn: ChartChannel = .number(0)
         public var color: ChartChannel = .color(SIMD4(0, 0, 0, 1))
         public var opacity: ChartChannel = .number(1)
+        public var count: Int? = nil
     }
 
     @Init(label: "_") public var rows: Rows
@@ -39,8 +40,11 @@ internal import simd
         public var up: (low: ChartColumn, high: ChartColumn)
         public var color: ChartChannel = .color(SIMD4(0, 0, 0, 1))
         public var opacity: ChartChannel = .number(1)
+        public var count: Int? = nil
 
-        public static func == (lhs: Self, rhs: Self) -> Bool { lhs.across == rhs.across && lhs.up == rhs.up && lhs.color == rhs.color && lhs.opacity == rhs.opacity }
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.across == rhs.across && lhs.up == rhs.up && lhs.color == rhs.color && lhs.opacity == rhs.opacity && lhs.count == rhs.count
+        }
     }
 
     @MemberwiseInit(.public) public struct Cushions: Equatable, Sendable {
@@ -55,9 +59,12 @@ internal import simd
     public var follow: chart_follow = .row
     public var cushions: Cushions? = nil
     public var edge: chart_edge = chart_edge()
+    public var glow: chart_glow = chart_glow()
     public var outline: SIMD4<Float> = .zero
     public var outlineWidth: Float = 0
 }
+
+extension chart_glow: Equatable { public static func == (lhs: Self, rhs: Self) -> Bool { identical(lhs, rhs) } }
 
 extension chart_shape: Equatable {
     public static let disk = polygon(0)
@@ -83,7 +90,7 @@ extension MarkLayer.Rows {
 
     fileprivate var columns: [ChartColumn] { [across.counted(along: up), up.counted(along: across), shape] }
 
-    fileprivate var count: Int { (columns + channels.map(\.column)).compactMap(\.count).min() ?? 0 }
+    fileprivate var rows: Int { ((columns + channels.map(\.column)).map(\.count) + [count]).compactMap(\.self).min() ?? 1 }
 
     fileprivate func record(_ channels: ArraySlice<chart_channel>, on frame: ChartFrame) -> chart_mark_columns {
         let (first, columns) = (channels.startIndex, columns)
@@ -96,7 +103,7 @@ extension MarkLayer.Rows {
 extension MarkLayer {
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let states = [rows, earlier ?? rows]
-        let count = states.map(\.count).max() ?? 0
+        let count = states.map(\.rows).max() ?? 0
         return count == 0 ? [] : try drawn(states, count: count, on: page, graph: &graph)
     }
 
@@ -160,7 +167,7 @@ extension BarLayer.Rows {
         return stated.map { column in column.counted(from: first) }
     }
 
-    fileprivate var count: Int { (columns + channels.map(\.column)).compactMap(\.count).min() ?? 0 }
+    fileprivate var rows: Int { ((columns + channels.map(\.column)).map(\.count) + [count]).compactMap(\.self).min() ?? 1 }
 
     fileprivate func record(_ channels: ArraySlice<chart_channel>, on frame: ChartFrame) -> chart_bar_columns {
         let columns = columns
@@ -174,7 +181,7 @@ extension BarLayer {
     public func passes(on page: ChartPage, graph: inout PassGraph) throws(RenderingError) -> [Pass] {
         let states = [rows, earlier ?? rows]
         let (channels, answers) = try page.channels(states.flatMap(\.channels), graph: graph)
-        let count = states.map(\.count).max() ?? 0
+        let count = states.map(\.rows).max() ?? 0
         try RenderingError.require(cushions.map { cushions in cushions.rows.count >= count } ?? true, .parameters)
         let raised = try cushions.map { cushions throws(RenderingError) in
             let rows = cushions.rows.map { row in SIMD4(row.slope.x, row.slope.y, row.curvature.x, row.curvature.y) }
@@ -183,7 +190,7 @@ extension BarLayer {
         let record = unsafe chart_bars(
             frame: page.geometry, page: page.placement, rows: rows.record(channels.prefix(2), on: page.frame), earlier: states[1].record(channels.suffix(2), on: page.frame),
             cushions: raised?.gpuAddress ?? 0, edge: edge, light: packed_float3(simd_normalize(cushions?.light ?? SIMD3(0, 0, 1))), ambient: cushions?.ambient ?? 1, outline: outline,
-            outline_width: outlineWidth, progress: earlier == nil ? 1 : held(progress, in: 0...1), follow: follow, reserved: 0)
+            outline_width: outlineWidth, progress: earlier == nil ? 1 : held(progress, in: 0...1), follow: follow, glow: glow)
         let read = (answers + states.flatMap(\.columns).flatMap(\.buffers) + [raised].compactMap(\.self)).map { buffer in
             PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .fragment]))
         }
