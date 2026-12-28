@@ -1094,7 +1094,10 @@ template <typename Rich, typename... Around>
 
     const float spread = metal::max(exposure.proud, 0.01F);
     const auto sinking = [&](const material_grading::Sizes& sizes) { return drift(sizes.halvings) + exposure.proud * metal::fdim(metal::min(exposure.recess, grading.coarsest()), sizes.coarse); };
-    const auto portion = [&](const material_grading::Sizes& sizes, const float3 below) { return (under + below - metal::max(sinking(sizes), 0.0F)) / (tall * sizes.diameter()); };
+    const auto portion = [&](const Grade& grains, const float3 below) {
+        const float covered = metal::max(sinking(grains.sizes), 0.0F) + (1.0F - exposure.proud) * grains.film;
+        return (under + below - covered) / (tall * grains.sizes.diameter());
+    };
     const auto staggered = [&](const auto law, const float3 share) {
         const float3 within = law(share - 0.5F * spread);
         return within + (law(share) - within) / spread;
@@ -1112,9 +1115,9 @@ template <typename Rich, typename... Around>
         return amount * bedded * gathered * (1.0F + bed.rolled.fading(deep, sizes.halvings) * (bed.rolled.content - 1.0F));
     };
     const auto entering = [&](const Grade& grains, const float3 below) {
-        return staggered(rimmed, portion(grains.sizes, below)) * number(grains.sizes, below) * (grains.load * outlined / grains.sizes.diameter());
+        return staggered(rimmed, portion(grains, below)) * number(grains.sizes, below) * (grains.load * outlined / grains.sizes.diameter());
     };
-    const auto opening = [&](const Grade& grains) { return staggered(sectioned, portion(grains.sizes, float3(0.0F))) * number(grains.sizes, float3(0.0F)) * (bed.volume * grains.sizes.share); };
+    const auto opening = [&](const Grade& grains) { return staggered(sectioned, portion(grains, float3(0.0F))) * number(grains.sizes, float3(0.0F)) * (bed.volume * grains.sizes.share); };
 
     const bool blurred = each_grade(false, [&](const Grade& grains, const bool held) { return held || resolved(grains).value < 1.0F; });
     const Steps<sight_layers> layers(blurred && !flat ? sight_layers : 0U);
@@ -1122,7 +1125,7 @@ template <typename Rich, typename... Around>
     const auto descended = [&](const uint index, const Sightline& held) __attribute__((always_inline)) {
         const float3 below = thickness * (float(index) + 0.5F);
         const Crossed crossed = each_grade(Crossed{}, [&](const Grade& grains, const Crossed so) {
-            return Crossed{so.entering + entering(grains, below), so.solid + sectioned(portion(grains.sizes, below)) * number(grains.sizes, below) * (bed.volume * grains.sizes.share)};
+            return Crossed{so.entering + entering(grains, below), so.solid + sectioned(portion(grains, below)) * number(grains.sizes, below) * (bed.volume * grains.sizes.share)};
         });
         const float3 between = thickness / metal::max(1.0F - crossed.solid, 1.0F - crowding);
         const float3 run = crossed.entering * between;
