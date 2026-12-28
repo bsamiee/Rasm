@@ -67,7 +67,7 @@ public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>
             false => Subscribe(managed, headless, deliver),
             true when watched.IsEmpty => Subscribe(independent, headless, deliver),
             true => Scopes.Attached(EventWatches.Register(
-                Label, new rhino_watch { kinds = kinds, subject = Conversions.Unset(Subject), headless = (rhino_headless_flags)headless, answers = Inline },
+                Label, new rhino_watch { kinds = kinds, subject = Conversions.Unset(Subject), headless = (rhino_headless_flags)headless, delivery = Inline ? rhino_event_delivery.main_thread : rhino_event_delivery.posted },
                 raised => {
                     RaisedEvent copy = EventWatches.Read(raised);
                     return toSeq(readers[copy.Kind]).Choose(read => read(copy).Bind(static found => Optional(found as TCase)))
