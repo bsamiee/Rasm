@@ -30,6 +30,8 @@ constexpr constant float most_exchange = 0.2F;
 constexpr constant float wash_surroundings = 1.0e-3F;
 constexpr constant float grain_surroundings = 4.0e-4F;
 constexpr constant float crowding MEANING("Depth of paint whose grains lie too close to move on, over that of its dry film. Fitted to washes that grain by 15 to 25 % in scans") = 1.5F;
+constexpr constant float lodging MEANING("Micrometers of the grain that stays between the fibers where it sank as often as it slides into a hollow. Fitted to how much 131 watercolors of 11 pigments "
+                                         "grain, as Bruce MacEvoy rates them") = 1.5F;
 constexpr constant uint stroke_planes = 2U;
 constexpr constant uint stroke_side = 2U * imaging_paint_limit_reach + 1U;
 constexpr constant uint stroke_colors = 2U;
@@ -262,11 +264,14 @@ inline auto paint_column(const float prominence, const float depth) -> float {
     return 1.0F - safe_div(prominence * depth, around * around);
 }
 
-MEANING("Share of each pigment that comes to rest at a place. What travels lies as deep as the water, what sank as deep as the paint is when its grains crowd too close to move") inline auto
+MEANING("Share of each pigment that comes to rest at a place. What travels lies as deep as the water, what sank and slides as deep as the paint is when its grains crowd too close to move. What is "
+        "fine "
+        "stays where it sank") inline auto
 paint_resting(const Paints paints, const float rise, const float cell, const Paint_film film, const float water, const float column, const imaging_paint_water liquid) -> Paint_film {
     const float resolved = 1.0F - metal::smoothstep(grain_surroundings, 2.0F * grain_surroundings, cell);
     const float sunk = metal::mix(column, paint_column(rise, metal::min(crowding * paints.depth(film), water)), resolved);
-    return paints.traveling(liquid).mapped([&](const uint, const float4 carried) { return metal::mix(float4(sunk), float4(column), carried); });
+    const Paint_film sliding = paints.lanes(4U);
+    return paints.traveling(liquid).mapped([&](const uint plane, const float4 carried) { return metal::mix(metal::mix(float4(1.0F), float4(sunk), sliding[plane]), float4(column), carried); });
 }
 
 inline auto paint_contact(const float prominence, const float reach) -> float {
@@ -312,7 +317,10 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         const Pigment body = optics(index);
         const float radius = 0.5F * paint.grain;
         const float sinking = (paint.density - 1000.0F) * standard_gravity * radius * radius * (2.0F / (9.0F * water_viscosity * micrometers));
-        return float4(sinking, 1.0F - paint.staining, 1.0F / paint.share, float(metal_spectral_bands) / metal::max((body.absorption + body.scattering).total(), FLT_MIN));
+        const float coarse = paint.grain * paint.grain;
+        return metal::array<float, imaging_paint_table_columns>{
+            {sinking, 1.0F - paint.staining, 1.0F / paint.share, float(metal_spectral_bands) / metal::max((body.absorption + body.scattering).total(), FLT_MIN), coarse / (coarse + lodging * lodging)}
+        };
     };
     const auto lanes = [&] {
         const uint first = 4U * (at.y - imaging_paint_limit_pigments);
@@ -320,9 +328,9 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     };
     const auto bands = [&] {
         const Pigment body = optics(at.y);
-        return metal::float4x4(body.absorption.shorter, body.absorption.longer, body.scattering.shorter, body.scattering.longer)[int(at.x)];
+        return at.x < 4U ? metal::float4x4(body.absorption.shorter, body.absorption.longer, body.scattering.shorter, body.scattering.longer)[int(at.x)] : float4(0.0F);
     };
-    const float finish = float4(palette.binder, palette.body, palette.roughness, 0.0F)[at.x];
+    const float finish = at.x < 3U ? float3(palette.binder, palette.body, palette.roughness)[at.x] : 0.0F;
     output.write(at.y == imaging_paint_table_rows - 1U ? float4(finish) : at.y >= imaging_paint_limit_pigments ? lanes() : at.y < palette.count ? bands() : float4(0.0F), at);
 }
 
@@ -643,7 +651,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const float column = followed(float4(held.water), float4(before.sample(edge_linear, place, sheet).y)).x;
     const float rise = paint_prominence(painting, at, cell, grain_surroundings).x;
     const Paint_film resting = paint_resting(Paints{table, planes}, rise, cell, held.film(), held.water, column, liquid);
-    const auto settling = [&](const uint plane) { return metal::mix(followed(held.floating[plane], before.sample(edge_linear, place, plane)), resting[plane], mingled); };
+    const auto settling = [&](const uint plane) { return metal::mix(followed(held.floating[plane], before.sample(edge_linear, place, plane)), float(column > 0.0F) * resting[plane], mingled); };
     Painted{
         Paint_film::of(planes, [&](const uint plane) { return carried(held.floating[plane], plane, float4(room)); }),
         Paint_film::of(planes, [&](const uint plane) { return carried(held.settled[plane], planes + plane, settling(plane)); }),
