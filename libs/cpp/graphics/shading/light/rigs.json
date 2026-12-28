@@ -68,7 +68,7 @@
             "source": "Estimated. A key 0.35 m wide from the left, 2.6 stops over a fill 1.6 m wide from the right",
             "illuminance": 2145.7,
             "distance": 4,
-            "room": "metal_studio_photographic",
+            "room": { "sky": [0.39, 0.47, 0.59], "ground": 0.25, "horizon": [0.56, 0.42, 0.3], "horizon_height": -0.18, "softbox": [0.85, 0.85, 0.85], "softbox_side": -0.37, "horizon_width": 0.12, "softbox_width": 0.11 },
             "lamps": [
                 { "name": "key", "base": "square_softbox", "azimuth": -2.1587989, "elevation": 0.3942444, "distance": 3.90512, "size": 0.1787739, "stops": 0.7051 },
                 { "name": "fill", "base": "square_softbox", "role": "fill", "azimuth": 2.3961732, "elevation": 0.7032446, "distance": 4.63897, "size": 0.6642564, "edge": 0.4, "stops": -2.1344 }
