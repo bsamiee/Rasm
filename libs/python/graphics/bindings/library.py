@@ -147,6 +147,16 @@ class NativeLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
         handle = ctypes.POINTER(self.records.types.structure(kind)).from_buffer_copy(answer) if isinstance(answer, Buffer) else None
         return self._owned(kind, handle) if handle else None
 
+    def read(self, name: str, /, *arguments: object) -> ctypes.Structure:
+        """Calls a function that answers with a record, or with where one lies for as long as the object it belongs to lives."""
+        result = self.signatures[name].result
+        kind = self.records.types.structure(result.type)
+        with self.pool():
+            answer = self.functions[name](*arguments)
+        if not isinstance(answer, Buffer):
+            raise TypeError(name)
+        return ctypes.POINTER(kind).from_buffer_copy(answer).contents if result.pointer else kind.from_buffer_copy(answer)
+
     def address(self, name: str, /) -> int | None:
         """Returns where a function lies, for a library that calls it."""
         function = self.functions[name]

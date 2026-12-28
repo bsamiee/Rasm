@@ -1,7 +1,8 @@
 """The native material library of this machine, opened with its listing and the device it forms materials on."""
 
-from collections.abc import Iterable
+from collections.abc import Buffer, Iterable
 from contextlib import nullcontext
+import ctypes
 from pathlib import Path
 from typing import Self
 
@@ -53,10 +54,11 @@ class MaterialLibrary(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             device = Device.metal(queue) if sources else Device.processor(records)
             refusals = listing.interface.cases.get("material_refusal", {})
 
-            def failure(operation: str, status: str, error: Handle, /) -> NativeFailure:
-                if not error:
+            def failure(operation: str, status: str, error: object, /) -> NativeFailure:
+                told = ctypes.POINTER(records.types.structure("material_error")).from_buffer_copy(error) if isinstance(error, Buffer) else None
+                if not told:
                     return NativeFailure(operation=operation, status=status, message=f"It answered {status.replace('_', ' ')}")
-                held = error.contents
+                held = told.contents
                 limits = (held.least, held.most) if held.refusal == refusals.get("outside") else (None, None)
                 read = "invalid" if held.refusal else {"stalled": "timed_out"}.get(status, status)
                 return NativeFailure(operation=operation, status=read, message=held.message.decode(), control=held.place.decode() or None, least=limits[0], most=limits[1])

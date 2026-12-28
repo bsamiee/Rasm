@@ -10,6 +10,7 @@ from weakref import WeakKeyDictionary, WeakValueDictionary
 from expression import Ok
 import msgspec
 import numpy
+from numpy.typing import NDArray
 
 from rasm.bindings.listing import named, Record
 from rasm.bindings.metal import Pixels, Queue, Texture
@@ -70,7 +71,7 @@ class Device(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         known = self.domains.get(owner)
         return keyed((name, self.uploaded(plane)) for name, plane in planes.items()).map(lambda made: self.domains.setdefault(owner, made)) if known is None else Ok(known)
 
-    def uploaded(self, values: Pixels, /) -> Outcome[Texture]:
+    def uploaded(self, values: NDArray[numpy.generic], /) -> Outcome[Texture]:
         """Uploads a plane, integers as 32 bits unsigned and all else as single floats, the array itself where it is one without gaps."""
         rows, columns = values.shape[:2]
         kind = numpy.uint32 if numpy.issubdtype(values.dtype, numpy.integer) else numpy.float32

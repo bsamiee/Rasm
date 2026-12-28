@@ -85,10 +85,10 @@ class Step(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         return {path: msgspec.convert(held, Entry) for path, (_, held) in self._records.items()}
 
     @cached_property
-    def _records(self) -> Mapping[str, tuple[Part, Mapping[str, object]]]:
+    def _records(self) -> Mapping[str, tuple[Part, object]]:
         """The stage and every record the document states inside it, entries of lists of any length included."""
 
-        def inside(part: Part, document: Mapping[str, object], path: str, /) -> Iterator[tuple[str, tuple[Part, Mapping[str, object]]]]:
+        def inside(part: Part, document: object, path: str, /) -> Iterator[tuple[str, tuple[Part, object]]]:
             yield path, (part, document)
             for member in part.parts:
                 held = _descended(document, member.path)
@@ -345,7 +345,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
                     return "variant", name.encode(), None
                 case Design():
                     planes.update(value.planes)
-                    return "design", None, ctypes.cast(value.handle, ctypes.c_void_p).value
+                    return "design", None, ctypes.c_void_p.from_buffer_copy(value.handle).value
                 case _:
                     text, supplied = _encoded(value)
                     planes.update(supplied)
@@ -381,7 +381,7 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
         if other is None:
             return tuple(dict.fromkeys(f"{step.place}.{path}" for step in (*self.fields.values(), *self.steps) for path in sorted(step.changed)))
         read = self.library.native.functions["design_changes_read"]
-        count = read(self.handle, other.handle, None, 0)
+        count = msgspec.convert(read(self.handle, other.handle, None, 0), int)
         places = (ctypes.c_char_p * count)()
         read(self.handle, other.handle, places, count)
         return tuple(place.decode() for place in places if place is not None)
@@ -458,9 +458,9 @@ class Design(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     @classmethod
     def _opened(cls, library: MaterialLibrary, folder: Path, planes: Mapping[str, Plane], handle: Handle, /) -> Self:
         """Reads what an immutable native design holds, and none of its image files."""
-        functions, stages = library.native.functions, library.listing.stages
-        graph = functions["design_graph_read"](handle).contents
-        text = functions["design_text_read"](handle).decode()
+        native, stages = library.native, library.listing.stages
+        graph = native.read("design_graph_read", handle)
+        text = msgspec.convert(native.functions["design_text_read"](handle), bytes).decode()
         document = msgspec.json.decode(text, type=dict[str, object])
 
         def step(node: ctypes.Structure, /) -> Step:

@@ -1,6 +1,5 @@
 """Materials formed by the native shader library of this workspace."""
 
-from collections.abc import Callable
 from pathlib import Path
 import shutil
 import sys
@@ -10,13 +9,13 @@ import numpy
 import pytest
 
 from rasm.bindings.errors import NativeFailure
-from rasm.records.faults import Outcome, Reason
+from rasm.records.faults import Reason
 from rasm.testing.listings import material_library
 from rasm.testing.outcomes import refused, settled
 from rasm.textures.materials.designs import Design, Varying
 from rasm.textures.materials.library import MaterialLibrary
 from rasm.textures.materials.maps import Window
-from rasm.textures.materials.programs import Atlas, Raster, Tile
+from rasm.textures.materials.programs import Atlas, Tile
 
 pytestmark = [pytest.mark.skipif(sys.platform != "darwin" or material_library() is None, reason="Metal device and a built material library"), pytest.mark.timeout(30, method="thread")]
 
@@ -130,7 +129,7 @@ def test_designs_share_an_image_they_both_show(library: MaterialLibrary, tmp_pat
 def test_a_misspelled_option_is_refused_and_not_left_out(library: MaterialLibrary) -> None:
     """Name each wrong option, member and case together with what fits, before anything is formed."""
     program = settled(Design.read(library, {"formed": [{"stage": "material_plaster"}]}).bind(Design.program))
-    raster: Callable[..., Outcome[Raster]] = program.raster
-    assert "Fits: origin, turn, " in refused(raster(Tile(16), origine=(0.0, 0.0)), Reason.ABSENT, subject="raster")[0].message
+    options = msgspec.json.decode('{"origine": [0.0, 0.0]}')
+    assert "Fits: origin, turn, " in refused(program.raster(Tile(16), **options), Reason.ABSENT, subject="raster")[0].message
     faults = refused(program.raster(Tile(16, across="periodik"), passes={"exposure": {"raduis": 0.1}}), Reason.ABSENT, subject="passes.exposure")
     assert [fault.member for fault in faults] == ["periodik", "raduis"]

@@ -349,7 +349,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         match domain:
             case Tile():
                 supplied: Planes = {}
-                usual = native.functions["program_domain_read"](self.handle, domain.span or 0.0, columns, rows)
+                usual = native.read("program_domain_read", self.handle, domain.span or 0.0, columns, rows)
                 overlap, feather = (held if stated is None else stated for held, stated in ((usual.overlap, domain.overlap), (usual.feather, domain.feather)))
                 texel, edges = usual.placement.texel, {"across": domain.across, "down": domain.down, "overlap": overlap, "feather": feather, "stretch": domain.stretch}
             case Atlas():
@@ -430,7 +430,7 @@ class Program(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                         idle.put(held)
 
         def cost() -> Cost:
-            found = native.functions["bake_cost_read"](bake.handle)
+            found = native.read("bake_cost_read", bake.handle)
             return Cost(bytes=found.bytes, least=found.least, allowed=found.allowed, seconds=None if math.isnan(found.seconds) else found.seconds, parts=found.parts)
 
         def edited(program: Program, /) -> Outcome[Raster]:
