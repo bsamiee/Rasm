@@ -207,59 +207,6 @@ typedef struct imaging_codec {
     const void* _Nullable fields MEANING("Chain of the fields its controls follow, as field_graph_lower writes it for the stream with imaging_codec_measurement_type as its first added type");
 } imaging_codec;
 
-// --- [VALUES] --------------------------------------------------------------------------
-
-PRESET imaging_codec_motion imaging_codec_motion_picture = {
-    .field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .confident = 1U}, .pace = 1.0F, .known = 0.25F, .unknown = imaging_codec_unknown_motion_neighboring
-};
-
-PRESET imaging_codec_motion imaging_codec_motion_clip = {
-    .field = {.across = {1.0F, 0.0F}, .down = {0.0F, 1.0F}, .span = -1.0F, .confident = 1U, .fit = picture_fit_covering}, .pace = 1.0F, .known = 0.25F, .unknown = imaging_codec_unknown_motion_kept
-};
-
-PRESET imaging_codec_partition imaging_codec_partition_quadtree = {.largest = imaging_codec_limit_block, .smallest = imaging_codec_limit_cell, .spread = 1.0F, .precision = 4.0F};
-
-PRESET imaging_codec_partition imaging_codec_partition_macroblock = {.largest = imaging_codec_limit_macroblock, .smallest = imaging_codec_limit_macroblock, .precision = 2.0F};
-
-PRESET imaging_codec_stream imaging_codec_stream_clean = {
-    .motion = imaging_codec_motion_picture,
-    .drag = imaging_codec_motion_clip,
-    .partition = imaging_codec_partition_quadtree,
-    .correction = {.quality = 40, .color = jpeg_color_code_ratio420},
-    .tolerance = 4.0F,
-    .smoothing = 0.04F,
-    .group = 48U
-};
-
-PRESET imaging_codec_stream imaging_codec_stream_packet_loss = {
-    .motion = imaging_codec_motion_picture,
-    .drag = imaging_codec_motion_clip,
-    .partition = imaging_codec_partition_macroblock,
-    .damage = {.pictures = {0.004F, 0.008F}, .blocks = {0.004F, 0.008F}, .corrections = {0.002F, 0.004F}, .vectors = 0.002F, .heals = 0.02F, .stray = 24.0F, .drift = 0.05F, .slice = 40U},
-    .correction = {.quality = 30, .color = jpeg_color_code_ratio420},
-    .tolerance = 4.0F,
-    .smoothing = 0.04F,
-    .group = 48U
-};
-
-PRESET imaging_codec_stream imaging_codec_stream_stale_color = {
-    .motion = imaging_codec_motion_picture,
-    .drag = imaging_codec_motion_clip,
-    .partition = imaging_codec_partition_quadtree,
-    .damage = {.pictures = {0.0F, 1.0F}, .blocks = {0.0F, 1.0F}, .corrections = {0.0F, 1.0F}},
-    .correction = {.quality = 40, .color = jpeg_color_code_ratio420},
-    .tolerance = 4.0F
-};
-
-PRESET imaging_codec_stream imaging_codec_stream_datamosh = {
-    .motion = imaging_codec_motion_picture,
-    .drag = imaging_codec_motion_clip,
-    .partition = imaging_codec_partition_macroblock,
-    .damage = {.pictures = {1.0F, 1.0F}, .corrections = {1.0F, 1.0F}},
-    .correction = {.quality = 60, .color = jpeg_color_code_ratio420},
-    .tolerance = 8.0F
-};
-
 #pragma clang assume_nonnull end
 
 #endif

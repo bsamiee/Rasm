@@ -19,7 +19,6 @@ enum {
     video_phase_lanes = 32,
     video_sample_limit = 4096,
     video_line_limit = 2048,
-    video_settling_lines = 64,
     video_link_limit = 8,
     video_copy_limit = 64
 };
@@ -238,227 +237,6 @@ static_assert(sizeof(Video_transport) == 68U && alignof(Video_transport) == 4U);
 static_assert(sizeof(Video_tape) == 184U && alignof(Video_tape) == 4U);
 static_assert(sizeof(Video_link) == 296U && alignof(Video_link) == 4U);
 static_assert(sizeof(Video_path) == 2588U && alignof(Video_path) == 4U);
-
-// --- [VALUES] --------------------------------------------------------------------------
-
-// --- [STANDARDS]
-
-PRESET Video_raster video_raster_525 = {
-    .line = 63.5556e-6F, .picture = 52.6556e-6F, .lead = 9.4e-6F, .sync = 4.7e-6F, .lines = 525U, .active = 480U, .field_sync = 3U, .scan = video_scan_mode_top_first
-};
-PRESET Video_raster video_raster_262 = {
-    .line = 63.5556e-6F, .picture = 52.6556e-6F, .lead = 9.4e-6F, .sync = 4.7e-6F, .lines = 262U, .active = 240U, .field_sync = 3U, .scan = video_scan_mode_progressive
-};
-PRESET Video_raster video_raster_625 = {.line = 64e-6F, .picture = 51.95e-6F, .lead = 10.4e-6F, .sync = 4.7e-6F, .lines = 625U, .active = 576U, .field_sync = 3U, .scan = video_scan_mode_top_first};
-
-PRESET Video_carrier video_carrier_ntsc = {.system = video_color_system_ntsc, .cycles = 455U, .run = 2U};
-
-PRESET Video_band video_band_ntsc = {.luma = 4.2e6F, .chroma = {1.3e6F, 0.5e6F}, .axis = 0.5759587F, .lobes = 3.0F};
-PRESET Video_band video_band_pal = {.luma = 5e6F, .chroma = {1.3e6F, 1.3e6F}, .lobes = 3.0F};
-PRESET Video_band video_band_pal_narrow = {.luma = 4.2e6F, .chroma = {1.3e6F, 1.3e6F}, .lobes = 3.0F};
-PRESET Video_band video_band_secam = {.luma = 3.8e6F, .chroma = {1.3e6F, 1.3e6F}, .lobes = 4.0F};
-
-PRESET Video_standard video_standard_ntsc = {.raster = video_raster_525, .carrier = video_carrier_ntsc, .band = video_band_ntsc, .gamma = 2.2F};
-PRESET Video_standard video_standard_ntsc_progressive = {.raster = video_raster_262, .carrier = video_carrier_ntsc, .band = video_band_ntsc, .gamma = 2.2F};
-PRESET Video_standard video_standard_nes = {
-    .raster = {.line = 63.5114e-6F, .picture = 47.68e-6F, .lead = 11.9e-6F, .sync = 4.7e-6F, .lines = 262U, .active = 240U, .field_sync = 3U, .scan = video_scan_mode_progressive},
-    .carrier = {.system = video_color_system_ntsc, .cycles = 682U, .run = 3U},
-    .gamma = 2.2F
-};
-PRESET Video_standard video_standard_pal = {.raster = video_raster_625, .carrier = {.system = video_color_system_pal, .cycles = 709379U, .run = 2500U}, .band = video_band_pal, .gamma = 2.2F};
-PRESET Video_standard video_standard_pal_m = {.raster = video_raster_525, .carrier = {.system = video_color_system_pal, .cycles = 909U, .run = 4U}, .band = video_band_pal_narrow, .gamma = 2.2F};
-PRESET Video_standard video_standard_pal_n = {.raster = video_raster_625, .carrier = {.system = video_color_system_pal, .cycles = 573129U, .run = 2500U}, .band = video_band_pal_narrow, .gamma = 2.2F};
-PRESET Video_standard video_standard_secam = {.raster = video_raster_625, .carrier = {.system = video_color_system_secam, .cycles = 272U, .run = 1U}, .band = video_band_secam, .gamma = 2.2F};
-
-// --- [CAMERAS]
-
-PRESET Video_camera video_camera_studio = {.clip = 1.1F, .detail = 0.6F, .detail_time = 1.4e-7F, .noise = 0.003F};
-PRESET Video_camera video_camera_vidicon = {.clip = 1.0F, .detail = 0.3F, .detail_time = 2e-7F, .lag = 0.09F, .noise = 0.012F, .red = {0.0015F, 0.0F}, .blue = {-0.002F, 0.001F}};
-PRESET Video_camera video_camera_camcorder = {.clip = 0.95F, .detail = 1.1F, .detail_time = 3e-7F, .noise = 0.02F};
-
-// --- [PATCHES]
-
-PRESET Video_patch video_patch_inverted = {.gain = -2.0F, .bias = 0.4F};
-PRESET Video_patch video_patch_folded = {.gain = 1.2F, .fold = 0.55F, .kept_sync = 1U};
-PRESET Video_patch video_patch_smeared = {.smear = 1.6F, .smear_time = 4e-6F};
-PRESET Video_patch video_patch_ringing = {.smear = 0.7F, .smear_time = 1.2e-6F, .ringing = 1.8e6F};
-PRESET Video_patch video_patch_oscillating = {.oscillator = 0.35F, .frequency = 94.4e3F, .kept_sync = 1U};
-PRESET Video_patch video_patch_pulled = {.pull = 6e-6F, .kept_sync = 1U};
-PRESET Video_patch video_patch_feedback = {.mix = 0.85F, .kept_sync = 1U};
-
-// --- [CHANNELS]
-
-PRESET Video_channel video_channel_cable = {.noise = 0.002F};
-PRESET Video_channel video_channel_long_cable = {.loss = 0.5F, .noise = 0.01F, .bandwidth = 3.2e6F, .hum = 0.03F, .mains = 60.0F};
-PRESET Video_channel video_channel_antenna = {.carrier_noise = 0.025F, .bandwidth = 4.2e6F, .echo = 0.18F, .echo_delay = 1.6e-6F, .echo_phase = 0.4F};
-PRESET Video_channel video_channel_fringe = {
-    .carrier_noise = 0.2F, .bandwidth = 4.2e6F, .echo = 0.12F, .echo_delay = 2.4e-6F, .echo_phase = 2.6F, .beat = 0.03F, .beat_frequency = 0.92e6F, .hum = 0.02F, .mains = 60.0F
-};
-PRESET Video_channel video_channel_empty = {.carrier_noise = 100.0F, .bandwidth = 4.2e6F};
-
-// --- [DECODERS]
-
-PRESET Video_decoder video_decoder_trap = {.band = {.luma = 3e6F, .chroma = {5e5F, 5e5F}, .lobes = 2.0F, .delay = 1.2e-7F}};
-PRESET Video_decoder video_decoder_comb = {.band = {.luma = 4.2e6F, .chroma = {6e5F, 6e5F}, .lobes = 2.0F}, .comb = 1.0F, .comb_luma = 1.0F, .comb_caution = 8.0F};
-PRESET Video_decoder video_decoder_delay_line = {.band = {.luma = 3.8e6F, .chroma = {8e5F, 8e5F}, .lobes = 2.0F}, .comb = 1.0F};
-PRESET Video_decoder video_decoder_studio = {.band = {.luma = 6e6F, .chroma = {1.3e6F, 1.3e6F}, .lobes = 2.0F}, .comb = 1.0F, .comb_luma = 1.0F, .comb_caution = 12.5F};
-
-// --- [TAPES]
-
-PRESET Video_transport video_transport_vhs = {.head_step = 4e-6F, .head_lines = 7.0F, .jitter = 2e-8F, .wow = 4e-8F, .wow_lines = 60.0F};
-PRESET Video_transport video_transport_vhs_long_play = {.head_step = 7e-6F, .head_lines = 7.0F, .jitter = 5e-8F, .wow = 1.2e-7F, .wow_lines = 60.0F};
-
-PRESET Video_tape video_tape_vhs = {
-    .input = video_decoder_trap,
-    .band = {.luma = 3e6F, .chroma = {4e5F, 4e5F}, .lobes = 2.0F, .delay = 2.5e-7F},
-    .transport = video_transport_vhs,
-    .deviation = 0.714e6F,
-    .emphasis = 4.0F,
-    .emphasis_time = 1.3e-6F,
-    .clip = 1.6F,
-    .carrier_noise = 0.03F,
-    .chroma_noise = 0.0126F,
-    .hue_noise = 0.04F,
-    .comb = 0.5F,
-    .dropouts = 6.0F,
-    .dropout_length = 8e-6F,
-    .compensation = 0.9F
-};
-PRESET Video_tape video_tape_vhs_long_play = {
-    .input = video_decoder_trap,
-    .band = {.luma = 2.4e6F, .chroma = {3e5F, 3e5F}, .lobes = 2.0F, .delay = 4e-7F},
-    .transport = video_transport_vhs_long_play,
-    .deviation = 0.714e6F,
-    .emphasis = 4.0F,
-    .emphasis_time = 1.3e-6F,
-    .clip = 1.5F,
-    .carrier_noise = 0.065F,
-    .chroma_noise = 0.025F,
-    .hue_noise = 0.08F,
-    .comb = 0.5F,
-    .dropouts = 60.0F,
-    .dropout_length = 1e-5F,
-    .compensation = 0.7F
-};
-PRESET Video_tape video_tape_super_vhs = {
-    .input = video_decoder_comb,
-    .band = {.luma = 5e6F, .chroma = {4e5F, 4e5F}, .lobes = 2.0F, .delay = 1.5e-7F},
-    .transport = video_transport_vhs,
-    .deviation = 1.14e6F,
-    .emphasis = 4.0F,
-    .emphasis_time = 1.3e-6F,
-    .clip = 2.1F,
-    .carrier_noise = 0.022F,
-    .chroma_noise = 0.01F,
-    .hue_noise = 0.03F,
-    .comb = 0.5F,
-    .dropouts = 3.0F,
-    .dropout_length = 8e-6F,
-    .compensation = 0.95F
-};
-PRESET Video_tape video_tape_betacam_sp = {
-    .input = video_decoder_studio,
-    .band = {.luma = 4.5e6F, .chroma = {1.5e6F, 1.5e6F}, .lobes = 3.0F},
-    .transport = {.correction = 1.0F},
-    .deviation = 1.43e6F,
-    .emphasis = 2.0F,
-    .emphasis_time = 6e-7F,
-    .clip = 2.5F,
-    .carrier_noise = 0.0095F,
-    .chroma_noise = 0.0022F,
-    .dropouts = 0.5F,
-    .dropout_length = 6e-6F,
-    .compensation = 1.0F
-};
-
-// --- [RECEIVERS]
-
-PRESET Video_receiver video_receiver_portable = {
-    .decoder = {.band = {.luma = 3e6F, .chroma = {5e5F, 5e5F}, .lobes = 2.0F, .delay = 1.2e-7F}, .peaking = 0.5F},
-    .leveling = 0.8F,
-    .color_gain = 4.0F,
-    .killer = 0.12F,
-    .saturation = 0.14F,
-    .gamma = 2.4F,
-    .flywheel = 6.0F,
-    .vertical_slip = 9.0F
-};
-PRESET Video_receiver video_receiver_comb = {
-    .decoder = {.band = {.luma = 4.2e6F, .chroma = {6e5F, 6e5F}, .lobes = 2.0F}, .comb = 1.0F, .comb_luma = 1.0F, .comb_caution = 8.0F, .peaking = 0.3F},
-    .leveling = 0.9F,
-    .color_gain = 4.0F,
-    .killer = 0.12F,
-    .gamma = 2.4F,
-    .flywheel = 6.0F,
-    .vertical_slip = 9.0F
-};
-PRESET Video_receiver video_receiver_pal = {
-    .decoder = {.band = {.luma = 3.8e6F, .chroma = {8e5F, 8e5F}, .lobes = 2.0F}, .comb = 1.0F, .peaking = 0.3F},
-    .leveling = 0.9F,
-    .color_gain = 4.0F,
-    .killer = 0.12F,
-    .gamma = 2.4F,
-    .flywheel = 6.0F,
-    .vertical_slip = 9.0F
-};
-PRESET Video_receiver video_receiver_monitor = {.decoder = video_decoder_studio, .color_gain = 1.0F, .killer = 0.05F, .gamma = 2.4F, .flywheel = 6.0F, .vertical_slip = 9.0F};
-
-// --- [PATHS]
-
-PRESET Video_path video_path_ntsc = {.standard = video_standard_ntsc, .links = {{.channel = video_channel_cable, .copies = 1U}}, .receiver = video_receiver_portable};
-PRESET Video_path video_path_comb = {.standard = video_standard_ntsc, .links = {{.channel = video_channel_cable, .copies = 1U}}, .receiver = video_receiver_comb};
-PRESET Video_path video_path_console = {.standard = video_standard_nes, .links = {{.channel = video_channel_cable, .copies = 1U}}, .receiver = video_receiver_portable};
-PRESET Video_path video_path_pal = {.standard = video_standard_pal, .links = {{.channel = video_channel_cable, .copies = 1U}}, .receiver = video_receiver_pal};
-PRESET Video_path video_path_secam = {.standard = video_standard_secam, .links = {{.channel = video_channel_cable, .copies = 1U}}, .receiver = video_receiver_pal};
-PRESET Video_path video_path_antenna = {
-    .standard = video_standard_ntsc, .camera = video_camera_studio, .links = {{.channel = video_channel_antenna, .copies = 1U}}, .receiver = video_receiver_portable
-};
-PRESET Video_path video_path_fringe = {.standard = video_standard_ntsc, .camera = video_camera_studio, .links = {{.channel = video_channel_fringe, .copies = 1U}}, .receiver = video_receiver_portable};
-PRESET Video_path video_path_empty = {.standard = video_standard_ntsc, .links = {{.channel = video_channel_empty, .copies = 1U}}, .receiver = video_receiver_portable};
-PRESET Video_path video_path_vhs = {
-    .standard = video_standard_ntsc,
-    .links = {{.channel = {.wiring = video_wiring_component}, .tape = video_tape_vhs, .copies = 1U}, {.channel = video_channel_cable, .copies = 1U}},
-    .receiver = video_receiver_portable
-};
-PRESET Video_path video_path_vhs_long_play = {
-    .standard = video_standard_ntsc,
-    .links = {{.channel = {.wiring = video_wiring_component}, .tape = video_tape_vhs_long_play, .copies = 1U}, {.channel = video_channel_cable, .copies = 1U}},
-    .receiver = video_receiver_portable
-};
-PRESET Video_path video_path_super_vhs = {
-    .standard = video_standard_ntsc,
-    .links = {{.channel = {.wiring = video_wiring_component}, .tape = video_tape_super_vhs, .copies = 1U}, {.channel = {.wiring = video_wiring_separate, .noise = 0.002F}, .copies = 1U}},
-    .receiver = video_receiver_comb
-};
-PRESET Video_path video_path_betacam_sp = {
-    .standard = video_standard_ntsc,
-    .links = {{.channel = {.wiring = video_wiring_component}, .tape = video_tape_betacam_sp, .copies = 1U}, {.channel = {.wiring = video_wiring_component, .noise = 0.002F}, .copies = 1U}},
-    .receiver = video_receiver_monitor
-};
-PRESET Video_path video_path_taped_broadcast = {
-    .standard = video_standard_ntsc,
-    .camera = video_camera_studio,
-    .links = {{.channel = video_channel_antenna, .tape = video_tape_vhs, .copies = 1U}, {.channel = video_channel_cable, .copies = 1U}},
-    .receiver = video_receiver_portable
-};
-PRESET Video_path video_path_third_generation = {
-    .standard = video_standard_ntsc,
-    .camera = video_camera_camcorder,
-    .links =
-        {{.channel = {.wiring = video_wiring_component}, .tape = video_tape_vhs, .copies = 1U},
-            {.channel = video_channel_cable, .tape = video_tape_vhs_long_play, .copies = 2U},
-            {.channel = video_channel_cable, .copies = 1U}},
-    .receiver = video_receiver_portable
-};
-PRESET Video_path video_path_inverted_sync = {
-    .standard = video_standard_ntsc, .links = {{.patch = video_patch_inverted, .channel = video_channel_cable, .copies = 1U}}, .receiver = video_receiver_portable
-};
-PRESET Video_path video_path_feedback = {
-    .standard = video_standard_ntsc,
-    .camera = video_camera_vidicon,
-    .links = {{.patch = video_patch_feedback, .channel = video_channel_cable, .drive = video_drive_shown, .copies = 1U}},
-    .receiver = video_receiver_portable
-};
 
 #ifdef __METAL_VERSION__
 
@@ -868,31 +646,28 @@ static inline auto folded_level(const float level, const float limit) -> float {
 // --- [TAPE]
 
 struct Head_pass {
-    uint head;
     float share;
+    float strength;
 
-    [[gnu::always_inline]] static auto of(const Raster_clock clock, const Video_transport transport, const uint line) -> Head_pass {
+    [[gnu::always_inline]] static auto of(const Raster_clock clock, const Video_transport transport, const uint line, const float driving) -> Head_pass {
         constexpr float slowest = 0.2F;
         const uint field = clock.field(line);
         const uint count = metal::max(transport.passes, 1U);
+        const float lines = float(clock.field_lines(field));
+        const float down = float(clock.within(line)) + 0.5F;
         const float swing = 0.5F / (metal::max(transport.switch_rate, slowest) * clock.signal.standard.raster.line);
         const float place = transport.head_lines + clock.wander(Disturbance::head_switch, transport.switch_sway, swing, clock.field_start(field));
-        const float passes = (float(clock.within(line)) + 0.5F + place) * float(count) / float(clock.field_lines(field));
+        const float passes = (down + place) * float(count) / lines;
         const float ended = metal::floor(passes);
-        return {(clock.signal.frame * clock.fields() + field) * count + uint(int(ended)), passes - ended};
+        const uint head = ((clock.signal.frame * clock.fields() + field) * count + uint(int(ended))) % metal::max(transport.heads, 2U);
+        const float away = down / lines - transport.tracking_position;
+        const float reach = 2.0F * metal::abs(away - metal::rint(away)) / metal::max(transport.tracking_height, FLT_EPSILON);
+        const float tracked = (1.0F - transport.tracking * (1.0F - metal::smoothstep(0.0F, 1.0F, reach))) * (1.0F - transport.driven_tracking * metal::saturate(driving));
+        return {passes - ended, head == 1U ? tracked * (1.0F - transport.clog) : tracked};
     }
-
-    auto clogged(const Video_transport transport) const -> bool { return head % metal::max(transport.heads, 2U) == 1U; }
 
     auto error(const Video_transport transport) const -> float { return (1.0F - share) * (transport.head_step - 4.0F * share * transport.head_bow); }
 };
-
-[[gnu::always_inline]] static inline auto tracked(const Raster_clock clock, const Video_transport transport, const uint line, const float driving) -> float {
-    const float away = (float(clock.within(line)) + 0.5F) / float(clock.field_lines(clock.field(line))) - transport.tracking_position;
-    const float reach = 2.0F * metal::abs(away - metal::rint(away)) / metal::max(transport.tracking_height, FLT_EPSILON);
-    const float strength = (1.0F - transport.tracking * (1.0F - metal::smoothstep(0.0F, 1.0F, reach))) * (1.0F - transport.driven_tracking * metal::saturate(driving));
-    return Head_pass::of(clock, transport, line).clogged(transport) ? strength * (1.0F - transport.clog) : strength;
-}
 
 [[gnu::always_inline]] static inline auto dropout(const Raster_clock clock, const Video_tape tape, const float rate, const int column, const uint line) -> uint {
     constexpr uint bins = 4U;
@@ -932,7 +707,7 @@ struct Head_pass {
     const float luma = tape.clip > 0.0F ? metal::clamp(boosted, 1.0F + sync_level - tape.clip, tape.clip) : boosted;
     const float rate = tape.dropouts + tape.driven_dropouts * metal::saturate(driving);
     const uint state = rate > 0.0F && tape.dropout_length > 0.0F ? dropout(clock, tape, rate, at.column, at.line) : 0U;
-    const float strength = (state & 1U) != 0U ? 0.0F : tracked(clock, tape.transport, at.line, driving);
+    const float strength = (state & 1U) != 0U ? 0.0F : Head_pass::of(clock, tape.transport, at.line, driving).strength;
     const float clarity = strength / metal::max(tape.carrier_noise, FLT_EPSILON);
     const float spread = M_SQRT1_2_F * tape.carrier_noise * metal::sqrt(clock.rate / ((1.0F - sync_level) * tape.deviation + 2.0F * clock.width(tape.band.luma)));
     const float4 grain = clock.grain(Disturbance::carrier, at.column, at.line);
@@ -955,8 +730,9 @@ struct Head_pass {
         return float4(2.0F * pass.cutoff.x * direct.x + late, direct.yzw);
     };
     const Filter filter{-pass.reach(), metal::max(pass.reach(), tape.emphasis > 0.0F ? int(metal::min(settling * lag, float(2 * video_reach_limit))) : 0), response};
-    const float envelope = metal::max(tracked(clock, transport, at.line, driving), FLT_EPSILON);
-    const float error = Head_pass::of(clock, transport, at.line).error(transport) + clock.wander(Disturbance::wow, transport.wow, transport.wow_lines, at.line)
+    const Head_pass head = Head_pass::of(clock, transport, at.line, driving);
+    const float envelope = metal::max(head.strength, FLT_EPSILON);
+    const float error = head.error(transport) + clock.wander(Disturbance::wow, transport.wow, transport.wow_lines, at.line)
                         + clock.wander(Disturbance::jitter, transport.jitter / (envelope * envelope), 1.0F, at.line) + transport.driven_time * driving;
     const float period = clock.signal.standard.raster.line;
     const float late = metal::clamp((1.0F - transport.correction) * error, -period, period);
@@ -984,31 +760,43 @@ struct Oscillators {
     uint field;
     float2 levels;
     float2 burst;
+    float before MEANING("Mean level of the line before");
+    bool heard MEANING("Whether a field pulse has reached the set");
 
-    [[gnu::always_inline]] static auto resting(const Raster_clock clock, const uint line) -> Oscillators {
-        return {0.0F, float(clock.within(line)) - 1.0F, float(clock.field_lines(clock.field(line))), clock.field(line), float2(sync_level, 0.0F), clock.burst()};
+    [[gnu::always_inline]] static auto resting(const Raster_clock clock, const Video_receiver receiver, const float before) -> Oscillators {
+        const uint last = clock.fields() - 1U;
+        const float lines = float(clock.field_lines(last));
+        const uint turned = 2U * uint(int(receiver.horizontal_slip * 0x1p31F)) * (uint(clock.order(0U)) - clock.signal.standard.raster.lines);
+        return {float(int(turned)) * 0x1p-32F, lines - 1.0F, lines, last, float2(sync_level, 0.0F), clock.burst(), before, false};
+    }
+
+    [[gnu::always_inline]] auto running(const Raster_clock clock, const Video_receiver receiver) const -> Oscillators {
+        const auto lasting = [&](const uint swept) { return float(clock.field_lines(swept)) + receiver.vertical_slip; };
+        const float round = lasting(0U) + (clock.fields() > 1U ? lasting(1U) : 0.0F);
+        const ulong ticks = ulong(metal::max(round, 1.0F) * float(ticks_per_line));
+        const float passed = float(clock.order(0U) * ticks_per_line % ticks) / float(ticks_per_line);
+        const uint swept = uint(clock.fields() > 1U && passed >= lasting(0U));
+        const auto free = [&] { return Oscillators{phase, passed - (swept == 0U ? 0.0F : lasting(0U)) - 1.0F, lasting(swept), swept, levels, burst, before, false}; };
+        return heard ? *this : free();
     }
 
     static auto depth(const float2 levels) -> float { return metal::max(levels.y - levels.x, 0.02F); }
 
-    template <typename Pulses>
-    [[gnu::always_inline]] auto followed(const Raster_clock clock, const Video_receiver receiver, const uint line, const Pulses pulses) const -> Oscillators {
+    [[gnu::always_inline]] auto followed(const Raster_clock clock, const Video_receiver receiver, const uint line, const float4 pulse, const float2 seen_burst) const -> Oscillators {
         constexpr float level_lines = 16.0F;
         constexpr float burst_lines = 8.0F;
         constexpr float pull_in = 0.85F;
-        const float4 pulse = pulses(0U, line);
         const float firmness = metal::saturate((pulse.z - pulse.y) / depth(levels));
         const float2 seen = metal::mix(levels, pulse.yz, firmness / level_lines);
         const float away = pulse.x - phase;
         const float next = phase + receiver.horizontal_slip + firmness * (away - metal::rint(away)) / (1.0F + receiver.flywheel);
-        const auto broad = [&](const uint at) { return seen.y - pulses(0U, at).w > 0.5F * depth(seen); };
-        const uint raster_lines = clock.signal.standard.raster.lines;
+        const auto broad = [&](const float mean) { return seen.y - mean > 0.5F * depth(seen); };
         const float lines = float(clock.field_lines(field));
         const float place = down + 1.0F;
         const bool ending = place > 0.5F * lines;
-        const bool heard = (receiver.vertical_flywheel > 0.0F || place > pull_in * lines) && broad(line) && !broad((line + raster_lines - 1U) % raster_lines);
-        const float ends = heard ? lines + (place - (ending ? lines : 0.0F)) / (1.0F + receiver.vertical_flywheel) : end;
-        const uint swept = heard ? (clock.field(line) + (ending ? clock.fields() - 1U : 0U)) % clock.fields() : field;
+        const bool locks = (receiver.vertical_flywheel > 0.0F || place > pull_in * lines) && broad(pulse.w) && !broad(before);
+        const float ends = locks ? lines + (place - (ending ? lines : 0.0F)) / (1.0F + receiver.vertical_flywheel) : end;
+        const uint swept = locks ? (clock.field(line) + (ending ? clock.fields() - 1U : 0U)) % clock.fields() : field;
         const uint following = (swept + 1U) % clock.fields();
         const bool turned_over = place >= ends;
         return {
@@ -1017,7 +805,9 @@ struct Oscillators {
             turned_over ? float(clock.field_lines(following)) + receiver.vertical_slip : ends,
             turned_over ? following : swept,
             seen,
-            metal::mix(burst, pulses(1U, line).xy, 1.0F / burst_lines)
+            metal::mix(burst, seen_burst, 1.0F / burst_lines),
+            pulse.w,
+            heard || locks
         };
     }
 

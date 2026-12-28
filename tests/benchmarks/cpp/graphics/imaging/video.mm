@@ -15,6 +15,7 @@
 
 #include "graphics/imaging/video/codecs.h"
 #include "graphics/imaging/video/glitch.h"
+#include "graphics/imaging/video/presets.h"
 #include "metal/compute.hpp"
 #include "metal/runner.hpp"
 #include "plans.hpp"
@@ -59,6 +60,7 @@ auto codec(const Compute_harness& harness, const benchmark::State& state) -> std
     stream.frame = 1U;
     stream.partition = imaging_codec_partition_quadtree;
     stream.partition.form = static_cast<float>(state.range(2));
+    stream.drag.pace = 1.0F;
     stream.drag.field = {.across = {4.0F, 0.0F}, .down = {0.0F, 4.0F}, .span = -stream.interval, .moment = 0.0F, .confident = 0U, .fit = picture_fit_covering};
     return lift(
         [&](id<MTLBuffer> record, id<MTLBuffer> before, id<MTLBuffer> blocks, id<MTLTexture> dance, id<MTLTexture> held, id<MTLTexture> clean, id<MTLTexture> shown) {

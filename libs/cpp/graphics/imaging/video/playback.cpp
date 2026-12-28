@@ -22,8 +22,11 @@ namespace {
 
 using scheduling::as_role;
 using scheduling::each_row;
+using scheduling::every;
+using scheduling::greatest_finite;
 using scheduling::halved;
 using scheduling::Kept;
+using scheduling::least_normal;
 using scheduling::Plan;
 using scheduling::plane;
 using scheduling::Reads;
@@ -34,8 +37,6 @@ using scheduling::within;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-constexpr auto least = std::numeric_limits<float>::min();
-constexpr auto most = std::numeric_limits<float>::max();
 constexpr auto settling = 4.2F;
 constexpr auto any_picture = plane(scheduling_format_any, 0U, 0U);
 
@@ -89,6 +90,30 @@ struct Lit {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+// --- [MACHINES]
+
+auto transmits(const imaging_video& video) -> bool { return video.path.standard.raster.lines > 0U; }
+
+auto displays(const imaging_video& video) -> bool { return video.display.screen.face.size.y > 0.0F; }
+
+auto fields_of(const Video_raster& raster) -> std::uint32_t { return raster.scan == video_scan_mode_progressive ? 1U : 2U; }
+
+auto period_of(const Video_raster& raster) -> double { return double{raster.line} * raster.lines; }
+
+auto resolved(imaging_video video) -> imaging_video {
+    const auto& raster = video.path.standard.raster;
+    const auto scanned = [&](imaging_display tube) {
+        tube.screen.rate = static_cast<float>(1.0 / period_of(raster));
+        tube.beam.lines = raster.active;
+        tube.beam.fields = fields_of(raster);
+        tube.beam.first = raster.scan == video_scan_mode_bottom_first ? 1U : 0U;
+        return tube;
+    };
+    video.view = std::abs(video.view.distance) > 0.0F ? video.view : imaging_display_view(video.display);
+    video.display = transmits(video) && video.display.beam.lines > 0U ? scanned(video.display) : video.display;
+    return video;
+}
+
 // --- [REFUSALS]
 
 auto samples_in_line(const Video_path& path) -> double {
@@ -96,30 +121,26 @@ auto samples_in_line(const Video_path& path) -> double {
     return std::ceil((path.samples > 0.0F ? double{path.samples} : 4.0) * carrier.cycles / carrier.run);
 }
 
-auto transmits(const imaging_video& video) -> bool { return video.path.standard.raster.lines > 0U; }
-
-auto displays(const imaging_video& video) -> bool { return video.display.screen.face.size.y > 0.0F; }
-
 auto playable(const Video_path& path) -> std::expected<void, scheduling_refusal> {
     const auto& raster = path.standard.raster;
-    const auto fields = raster.scan == video_scan_mode_progressive ? 1U : 2U;
-    return within("path.standard.carrier.run", path.standard.carrier.run, 1.0, std::numeric_limits<std::uint32_t>::max())
-        .and_then([&] { return within("path.samples", samples_in_line(path), video_lanes, video_sample_limit); })
-        .and_then([&] { return within("path.standard.raster.lines", raster.lines, 1.0, video_line_limit); })
-        .and_then([&] { return within("path.standard.raster.active", raster.active, 1.0, static_cast<double>(raster.lines) - static_cast<double>(fields * raster.field_sync)); })
-        .and_then([&] { return within("path.standard.raster.picture", double{raster.lead} + double{raster.picture}, 0.0, raster.line); })
-        .and_then([&] { return each_row(path.links, [](const auto& link, std::uint32_t row) static { return within("path.links.copies", link.copies, 0.0, video_copy_limit, row); }); });
+    return every(within("path.standard.carrier.run", path.standard.carrier.run, 1.0, std::numeric_limits<std::uint32_t>::max()),
+        within("path.samples", samples_in_line(path), video_lanes, video_sample_limit),
+        within("path.standard.raster.line", raster.line, least_normal, greatest_finite),
+        within("path.standard.raster.lines", raster.lines, 1.0, video_line_limit),
+        within("path.standard.raster.active", raster.active, 1.0, static_cast<double>(raster.lines) - static_cast<double>(fields_of(raster) * raster.field_sync)),
+        within("path.standard.raster.picture", double{raster.lead} + double{raster.picture}, 0.0, raster.line),
+        each_row(path.links, [](const auto& link, std::uint32_t row) static { return within("path.links.copies", link.copies, 0.0, video_copy_limit, row); }));
 }
 
 auto viewable(const imaging_video& video) -> std::expected<void, scheduling_refusal> {
     const auto& screen = video.display.screen;
     const auto rows = screen.wall.repeated != 0U ? 1U : std::max(screen.wall.rows, 1U);
-    return within("display.screen.face.size.x", screen.face.size.x, least, most)
-        .and_then([&] { return within("display.screen.face.size.y", screen.face.size.y, least, most); })
-        .and_then([&] { return within("display.screen.layout.count", screen.layout.count, 0.0, display_aperture_capacity); })
-        .and_then([&] { return within("display.beam.lines", video.display.beam.lines, 0.0, 8192.0 / rows); })
-        .and_then([&] { return within("view.distance", video.view.distance, least, most); })
-        .and_then([&] { return within("view.zoom", video.view.zoom, least, most); });
+    return every(within("display.screen.face.size.x", screen.face.size.x, least_normal, greatest_finite),
+        within("display.screen.face.size.y", screen.face.size.y, least_normal, greatest_finite),
+        within("display.screen.layout.count", screen.layout.count, 0.0, display_aperture_capacity),
+        within("display.beam.lines", video.display.beam.lines, 0.0, 8192.0 / rows),
+        within("view.distance", video.view.distance, least_normal, greatest_finite),
+        within("view.zoom", video.view.zoom, least_normal, greatest_finite));
 }
 
 auto accepted(const imaging_video& video) -> std::expected<void, scheduling_refusal> {
@@ -207,12 +228,11 @@ auto studio_of(const imaging_video& video) -> Studio {
     const auto& path = video.path;
     const auto& raster = path.standard.raster;
     const auto width = samples_in_line(path);
-    const auto frames = std::max(std::floor(video.seconds / (double{raster.line} * raster.lines)), 0.0);
     return {
         .path = path,
         .signal = plane(scheduling_format_rgba32_float, static_cast<std::uint32_t>(width), raster.lines),
         .picture = plane(scheduling_format_rgba16_float, static_cast<std::uint32_t>(std::ceil(width * double{raster.picture} / double{raster.line})), raster.active),
-        .frame = static_cast<std::uint32_t>(std::fmod(frames, 0x1p32))
+        .frame = display_pictures_shown(video.seconds / period_of(raster))
     };
 }
 
@@ -331,7 +351,8 @@ auto averaged(Plan& plan, Resource picture, const scheduling_resource& image, co
     constexpr auto longest_mean = 31U;
     const auto fits = image.extent[0] <= longest_mean * wanted.extent[0] && image.extent[1] <= longest_mean * wanted.extent[1];
     const auto next = fits ? wanted : halved(image);
-    const auto reduced = plan.run({.function = "imaging_display_respond", .weight = fits ? 64.0F : 4.0F}, next, {.resources = {picture, Resource::none}, .records = {Record{Display_response{}}}});
+    const auto reduced =
+        plan.run({.function = "imaging_display_respond", .weight = fits ? 64.0F : 4.0F}, next, {.resources = {picture, Resource::none}, .records = {Record{Display_response{}}, Record{0.0F}}});
     return fits ? reduced : averaged(plan, reduced, next, wanted);
 }
 
@@ -391,15 +412,16 @@ auto scanned_by_beam(Plan& plan, const Room& room, Resource picture) -> void {
 auto held_by_cells(Plan& plan, const Room& room, Resource picture) -> void {
     const auto& cells = room.video.display.cells;
     const auto [columns, rows] = Tiling{.columns = cells.backlight.columns, .rows = cells.backlight.rows};
-    auto response = cells.response;
-    response.interval = room.video.interval;
-    const auto follows =
-        response.residue > 0.0F || (response.interval > 0.0F && any_set(std::array{response.rise.x, response.rise.y, response.rise.z, response.fall.x, response.fall.y, response.fall.z}));
+    const auto& response = cells.response;
+    const auto interval = room.video.interval;
+    const auto follows = response.residue > 0.0F || (interval > 0.0F && any_set(std::array{response.rise.x, response.rise.y, response.rise.z, response.fall.x, response.fall.y, response.fall.z}));
     const auto pulses = room.video.view.shutter > 0.0F;
     const auto responded = [&] {
         const auto held = plan.kept(imaging_video_pair_light, plane(scheduling_format_rgba16_float, room.sent.extent[0], room.sent.extent[1]));
-        plan.update(
-            over("imaging_display_respond", room.sent), held.next, {.resources = {picture, follows ? held.previous : Resource::none}, .records = {Record{response}}}, scheduling_access_written);
+        plan.update(over("imaging_display_respond", room.sent),
+            held.next,
+            {.resources = {picture, follows ? held.previous : Resource::none}, .records = {Record{response}, Record{interval}}},
+            scheduling_access_written);
         return held;
     };
     const auto state = follows || pulses ? responded() : Kept{.previous = Resource::none, .next = Resource::none};
@@ -434,5 +456,9 @@ auto planned(const imaging_video& video, const scheduling_request& request) -> P
 // --- [EXPORTED]
 
 extern "C" auto imaging_video_plan(const imaging_video* video, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept -> std::size_t {
-    return graphics::scheduling::stated([&] { return graphics::imaging::accepted(*video).transform([&] { return graphics::imaging::planned(*video, *request); }); }, storage, size, refusal);
+    const auto planned = [&] {
+        const auto played = graphics::imaging::resolved(*video);
+        return graphics::imaging::accepted(played).transform([&] { return graphics::imaging::planned(played, *request); });
+    };
+    return graphics::scheduling::stated(planned, storage, size, refusal);
 }

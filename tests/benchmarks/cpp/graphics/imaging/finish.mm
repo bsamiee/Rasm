@@ -22,6 +22,7 @@ extern "C" {
 #include "graphics/imaging/color/dither.h"
 #include "graphics/imaging/film/grain.h"
 #include "graphics/imaging/film/presets.h"
+#include "graphics/imaging/video/presets.h"
 #include "graphics/imaging/video/signals.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/primitives.h"
