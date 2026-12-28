@@ -38,6 +38,7 @@ from rasm.editors.interface.tables import SettingsTable
 from rasm.records.faults import accumulated, combined, Outcome
 from rasm.records.fields import Identifier
 from rasm.records.trees import Changed
+from rasm.render.sets.cameras import render_set_cameras
 from rasm.render.sets.conversion import Converting, render_set_convert
 from rasm.render.sets.copies import render_set_add, render_set_adopt, render_set_remove, render_set_restore
 from rasm.render.sets.effects import Capture, SetupScope
@@ -87,6 +88,7 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         """Set commands keyed by their step, each binding the set's members on call."""
         icons: tuple[tuple[Callable[[Members, Call], Outcome[OperatorResult]], rna_enums.IconItems], ...] = (
             (render_set_add, "ADD"),
+            (render_set_cameras, "CAMERA_DATA"),
             (render_set_adopt, "IMPORT"),
             (render_set_restore, "SCENE_DATA"),
             (render_set_unsync, "LOOP_BACK"),
@@ -132,7 +134,15 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
     def listed(self) -> tuple[Operator | Operator[Converting], ...]:
         """Commands in menu order."""
         commands = self.commands
-        return (commands[render_set_add], commands[render_set_adopt], commands[render_set_restore], *self.syncs, commands[render_set_unsync], commands[render_set_convert])
+        return (
+            commands[render_set_add],
+            commands[render_set_cameras],
+            commands[render_set_adopt],
+            commands[render_set_restore],
+            *self.syncs,
+            commands[render_set_unsync],
+            commands[render_set_convert],
+        )
 
     # --- [SECTIONS]
 
