@@ -279,9 +279,10 @@ public final class ImagingQueue: Sendable {
     // --- [TEXTURES]
 
     public func makeTexture(
-        width: Int, height: Int, role: ColorRole = .working, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget], storageMode: MTLStorageMode = .private
+        width: Int, height: Int, role: ColorRole = .working, pixelFormat: MTLPixelFormat? = nil, usage: MTLTextureUsage = [.shaderRead, .shaderWrite, .renderTarget],
+        storageMode: MTLStorageMode = .private
     ) throws(RenderingError) -> any MTLTexture {
-        try makeTexture(width: width, height: height, pixelFormat: colorContract.pixelFormat(for: role), usage: usage, storageMode: storageMode, surface: nil)
+        try ImageGPU.texture(on: device, width: width, height: height, format: pixelFormat ?? colorContract.pixelFormat(for: role), storage: storageMode, usage: usage)
     }
 
     public func makeTexture(
@@ -291,27 +292,7 @@ public final class ImagingQueue: Sendable {
         try RenderingError.require((0..<max(planes, 1)).contains(planeIndex), .parameters)
         let (width, height) = planes > 0 ? (IOSurfaceGetWidthOfPlane(surface, planeIndex), IOSurfaceGetHeightOfPlane(surface, planeIndex)) : (IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface))
         let format = pixelFormat ?? metalFormat(for: IOSurfaceGetPixelFormat(surface), plane: planeIndex) ?? colorContract.pixelFormat(for: .working)
-        return try makeTexture(width: width, height: height, pixelFormat: format, usage: usage, storageMode: .shared, surface: surface, planeIndex: planeIndex)
-    }
-
-    private func makeTexture(
-        width: Int, height: Int, pixelFormat: MTLPixelFormat, usage: MTLTextureUsage, storageMode: MTLStorageMode, surface: IOSurfaceRef?, planeIndex: Int = 0
-    ) throws(RenderingError) -> any MTLTexture {
-        let limit = device.maximumTexture2DExtent
-        try RenderingError.require(width > 0 && height > 0, .parameters)
-        try RenderingError.require(max(width, height) <= limit, .capacity(max(width, height), limit: limit))
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
-        descriptor.storageMode = storageMode
-        descriptor.usage = usage
-        let texture: (any MTLTexture)? =
-            switch surface {
-            case let surface?: device.makeTexture(descriptor: descriptor, iosurface: surface, plane: planeIndex)
-            case nil: device.makeTexture(descriptor: descriptor)
-            }
-        return switch texture {
-        case let texture?: texture
-        case nil: throw .unavailable(.texture(width: width, height: height))
-        }
+        return try ImageGPU.texture(on: device, width: width, height: height, format: format, storage: .shared, usage: usage, over: (surface, planeIndex))
     }
 
     public func makeMetalTexture(

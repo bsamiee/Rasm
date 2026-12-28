@@ -1,4 +1,5 @@
 internal import Foundation
+internal import IOSurface
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import ShadingLayout
@@ -51,11 +52,12 @@ enum ImageGPU {
         return target
     }
 
-    static func texture(on device: any MTLDevice, width: Int, height: Int, format: MTLPixelFormat, storage: MTLStorageMode, usage: MTLTextureUsage) throws(RenderingError) -> any MTLTexture {
+    static func texture(
+        on device: any MTLDevice, width: Int, height: Int, format: MTLPixelFormat, storage: MTLStorageMode, usage: MTLTextureUsage, over plane: (surface: IOSurfaceRef, index: Int)? = nil
+    ) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: width, height: height, mipmapped: false)
-        descriptor.storageMode = storage
-        descriptor.usage = usage
-        return try device.texture(descriptor)
+        (descriptor.storageMode, descriptor.usage) = (storage, usage)
+        return try device.texture(descriptor, over: plane)
     }
 
     // --- [VALIDATION]
