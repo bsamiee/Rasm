@@ -79,6 +79,9 @@ public sealed record RenderedView(IRenderedFrame Frame, RhinoDoc Document, Camer
     [Description("Reads the shot the picture is a frame of")]
     public IO<Option<FrameSequence>> Shot { get; init; } = IO.pure(Option<FrameSequence>.None);
 
+    [Description("Hears why an effect was left out where the picture is graded without it, in place of the log")]
+    public Option<Func<Error, IO<Unit>>> Noted { get; init; }
+
     internal static IO<RenderedView> Of(RhinoDoc doc, RenderJob job, RenderSession session)
         => from camera in session.Camera
            from previous in IO.lift(job.PreviousCamera.Traverse(view => session.Reframe(view, camera)).As())

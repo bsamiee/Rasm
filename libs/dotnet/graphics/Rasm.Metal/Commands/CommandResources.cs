@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using Metal;
 using ObjCRuntime;
+using Rasm.Imaging;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pictures;
 using Rasm.Metal.Textures;
@@ -15,6 +16,7 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
     private readonly Dictionary<TextureKey, CachedTexture> _made = [];
     private readonly System.Collections.Generic.HashSet<NativeHandle> _own = [];
     private readonly List<IDisposable> _owners = [];
+    private readonly Dictionary<UInt128, IMTLTexture> _opened = [];
     private HashMap<UInt128, UInt128> _observed;
     private bool _released;
 
@@ -51,6 +53,11 @@ internal sealed class CommandResources(TexturePool textures, Action finished) {
         _made[key] = made;
         return Own(made.Texture);
     }
+
+    [Description("Cells of a volume that is opened as it is drawn, once for these commands and held until they end")]
+    internal IO<IMTLTexture> Opened(KernelVolume.Deferred volume)
+        => IO.lift(() => Optional(_opened.GetValueOrDefault(volume.Key))).Bind(held => held.Match(Some: IO.pure, None: () => volume.Opened.Bind(cells => IO.lift(() => cells is TextureLease lease
+            ? Fin.Succ(_opened[volume.Key] = Hold(lease).Texture) : Fault.Of(ImagingReason.Unsupported, cells.GetType())))));
 
     // --- [SCRATCH]
 

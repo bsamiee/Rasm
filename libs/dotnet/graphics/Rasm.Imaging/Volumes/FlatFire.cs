@@ -72,8 +72,8 @@ public sealed record FlatFire : IEffect<FlatFire> {
            let behind = Shimmer.Filter(static air => !air.Idle).Fold(input, (held, air) => held.Through(new Warp(new WarpMap.Drawn(
                air, context.Seeded(air.Seed), air.Noise.Animated ? air.Clock.At(context).Held.TotalSeconds : 0d) { Share = new VaryingNumber(1f, Coverage: Some(heat)) }) { Sampler = air.Sampler }))
            from colors in Colors.Traverse(context.Ramp).As()
-           let burning = colors.Match(
-               Some: ramp => toSeq(Flames.OrderByDescending(static flame => flame.Floor.Y)).Fold(behind, (under, flame) => BlendingMode.Normal.Composite(under, Painted(flame, ramp, frame, context), 1f, [])),
+           from burning in colors.Match(
+               Some: ramp => Fin.Succ(toSeq(Flames.OrderByDescending(static flame => flame.Floor.Y)).Fold(behind, (under, flame) => BlendingMode.Normal.Composite(under, Painted(flame, ramp, frame, context), 1f, []))),
                None: () => Scene.Seen(behind, camera, None, context))
            from sparks in Sparks.Traverse(scatter => Thrown(scatter, input, heat, colors, context)).As()
            select Some<EffectResult>(sparks.Fold(burning, (under, thrown) => BlendingMode.Normal.Layered(under, thrown, 1f, [], context.Blending, addsLight: true)));

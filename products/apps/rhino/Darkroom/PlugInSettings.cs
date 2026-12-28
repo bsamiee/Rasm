@@ -17,7 +17,6 @@ internal sealed record PlugInSettings : IDomains<PlugInSettings> {
         static _ => new FileRules(FileChoice.Folder))];
 
     public QueueSettings Queue { get; init; } = new();
-    [Range(1, int.MaxValue)] public int Samples { get; init; } = 32;
     [Display(Name = "Denoise completed renders")] public bool DenoiseCompleted { get; init; } = true;
     [Display(Name = "Studio looks folder")] public Option<FolderPath> Looks { get; init; }
 

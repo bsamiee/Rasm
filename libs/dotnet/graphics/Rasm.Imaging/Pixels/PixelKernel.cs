@@ -76,6 +76,12 @@ public closed class KernelVolume : KernelResource {
     public sealed class Held(IGpuResource resource) : KernelVolume {
         public IGpuResource Resource { get; } = resource;
     }
+
+    [Description("Cells known by a key, opened once something that reads them is drawn and let go as its commands end. Equal keys hold equal cells. Commands a host lends never wait, so they take cells that stand already")]
+    public sealed class Deferred(UInt128 key, IO<IGpuResource> opened) : KernelVolume {
+        public UInt128 Key { get; } = key;
+        public IO<IGpuResource> Opened { get; } = opened;
+    }
 }
 
 // --- [KERNELS]

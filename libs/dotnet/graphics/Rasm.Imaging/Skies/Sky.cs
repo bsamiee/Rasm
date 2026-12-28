@@ -74,10 +74,8 @@ public sealed partial record SkyNight : IDomains<SkyNight> {
 // --- [CLOUDS]
 
 public sealed partial record CloudDeck {
-    private Option<uint> Grid => Body is CloudVolume { Grid: var number } ? Some(number) : None;
-
-    [Description("Whether the volume it is read from is among so many given with the picture")]
-    internal bool Given(int volumes) => Grid.ForAll(number => number > 0u && number <= volumes);
+    [Description("Number of the volume it is read from")]
+    internal Option<uint> Grid => Body is CloudVolume { Grid: var number } ? Some(number) : None;
 
     internal bool Moves
         => Grid.IsSome || WindX != UnitsNet.Speed.Zero || WindZ != UnitsNet.Speed.Zero || Edge.Boiling > UnitsNet.Speed.Zero || Life.Growing > NodaTime.Duration.Zero || Life.Lasting > NodaTime.Duration.Zero;
@@ -165,13 +163,15 @@ public sealed record Sky : IEffect<Sky> {
            select Some<EffectResult>(Distance ? behind : BlendingMode.Normal.Mixed(input, behind.Opaque, 1f, open).IfNone(input));
 
     private Fin<ProceduralField.SkyView> Seen(EffectContext context) {
-        CloudDrawing drawing = Drawing.IfNone(context.Rendering ? CloudDrawing.Still : CloudDrawing.Live);
+        CloudDrawing drawing = Drawing.IfNone(context.Live ? CloudDrawing.Live : CloudDrawing.Still);
         Option<AuroraCurrent> current = Aurora.Bind(static aurora => aurora.Current);
-        return (context.View, Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
+        Fin<Unit> given = Clouds.Choose(static deck => deck.Grid).Find(number => number < 1u || number > context.Volumes.Count)
+            .Match<Fin<Unit>>(Some: static number => Fault.Of(ImagingReason.Missing, (nameof(CloudVolume), number)), None: static () => unit);
+        return given.Bind(_ => (context.View, Lights.Traverse(light => Pictured(light.Face)).As(), Pictured(Night.Bind(static night => night.Galaxy)), Pictured(current.Map(static held => held.Picture)), Pictured(current.Bind(static held => held.Energy)))
             .Apply((camera, faces, galaxy, electrons, energy) => new ProceduralField.SkyView(
-                this with { Clouds = Clouds.Filter(deck => deck.Given(context.Volumes.Count)).Strict() }, context.Time.IsSome && !context.Rendering ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
+                this, context.Live && context.Time.IsSome ? drawing : drawing with { HalfLife = NodaTime.Duration.Zero }, camera, Clock.At(context).Time.TotalSeconds, context.Stream) {
                 Faces = faces, Galaxy = galaxy, Electrons = electrons, Energy = energy, Volumes = context.Volumes.Map(static grid => grid.Cells),
-            }).As();
+            }).As());
 
         Fin<Option<Picture>> Pictured(Option<string> path) => path.Traverse(file => context.Image(file).Map(static frame => Picture.Of(frame, s_light))).As();
     }

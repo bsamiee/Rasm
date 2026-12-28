@@ -35,13 +35,12 @@ internal static class LitVolumes {
 
     internal static unsafe effect_volume_scene Stated(ProceduralField.Volumes held, PinnedMemory pins) {
         VolumeScene scene = held.Settings;
-        Seq<Volume> given = scene.Volumes.Filter(volume => volume.Given(held.Grids.Count)).Strict();
         return new() {
             view = scene.View.Parameters(camera: Atmospheres.Upright(held.Camera), seed: new HashSeed(0, 0u, held.Stream).Parameters(), frame: 0u),
-            volumes = pins.Of<effect_volume>(given.Map(volume => {
+            volumes = pins.Of<effect_volume>(scene.Volumes.Map(volume => {
                 effect_volume placed = Placed(volume, held.Time, held.Stream, held.Grids);
                 return placed with { fire = placed.fire with { brightness = placed.fire.brightness / (float)scene.White.CandelasPerSquareMeter } };
-            }).ToArray()), volume_count = (uint)given.Count,
+            }).ToArray()), volume_count = (uint)scene.Volumes.Count,
             lamps = pins.Of<metal_light>(scene.Lamps.Map(Atmospheres.Upright).ToArray()), lamp_count = (uint)scene.Lamps.Count,
             accumulation = new metal_accumulation { exposure = 1f },
         };

@@ -69,11 +69,13 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public HashMap<string, ColorTransform> Luts { get; init; }
     public HashMap<string, PictureSequence> Clips { get; init; }
 
-    [Description("Volumes on the graphics card that settings name by number, counted from 1, as solved smoke in a box or a plume among the clouds of a sky")]
-    public Seq<VolumeGrid> Volumes { get; init; }
+    [Description("Volumes and seas a host solves for an effect, by the id of the effect, at the moment of the picture that asks. Its settings name them by number, counted from 1. An effect whose solve failed is left out of the picture, and the failure tells why")]
+    public HashMap<Guid, Fin<Func<EffectContext, (Seq<VolumeGrid> Volumes, Seq<SeaRelief> Seas)>>> Solved { get; init; }
 
-    [Description("Seas on the graphics card that settings name by number, counted from 1")]
-    public Seq<SeaRelief> Seas { get; init; }
+    [Description("Those of the effect drawn")]
+    internal Seq<VolumeGrid> Volumes { get; init; }
+
+    internal Seq<SeaRelief> Seas { get; init; }
 
     [Description("Regions found in the picture, as the stones of a wall, which CoverageSource.Regions follows")]
     public Option<RegionMap> Regions { get; init; }
@@ -93,8 +95,10 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     [Description("Names a frame of the shot as the effect drawn finds it, with the settings it is drawn by")]
     internal Func<int, UInt128> Key { get; init; } = static _ => UInt128.Zero;
 
-    public int Samples { get; init; } = 32;
     public bool Rendering { get; init; }
+
+    [Description("Whether the picture is one of a view that moves on, drawn quickly and from what the one before it left. Any other is finished, and the same whatever was drawn before")]
+    public bool Live { get; init; }
 
     [Description("How far the denoiser that draws this reads around a pixel, unset where a window cannot be cleaned on its own")]
     public Option<Func<GuidePrefilter, Fin<EffectReach>>> Denoiser { get; init; }
@@ -209,7 +213,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
 
     [Description("Names what holds for every frame of a shot at any size: the colors and the files its effects read")]
     internal XxHash128 Settled(XxHash128 digest) {
-        XxHash128 written = digest.Integer(BitConverter.DoubleToUInt64Bits(Exposure)).Integer(Samples).Flag(Rendering).Flag(DisplayReferred).Single(ReferenceWhite)
+        XxHash128 written = digest.Integer(BitConverter.DoubleToUInt64Bits(Exposure)).Flag(Rendering).Flag(Live).Flag(DisplayReferred).Single(ReferenceWhite)
             .Optional(PrintWidth, static (held, width) => held.Integer(BitConverter.DoubleToUInt64Bits(width.Meters))).Integer(BitConverter.DoubleToUInt64Bits(Display.Peak.Nits)).Matrix(Display.LimitingGamut.ToXyz);
         Encoding.AppendDigest(written);
         Display.Encoding.AppendDigest(written);

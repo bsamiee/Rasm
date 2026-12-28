@@ -467,6 +467,8 @@ internal sealed class CommandScope {
         => volume switch {
             KernelVolume.Written => Texture(volume),
             KernelVolume.Held held => IO.lift(() => held.Resource.Texture(Stream.Resources)),
+            KernelVolume.Deferred when Stream.Purpose is CommandPurpose.Lent => IO.fail<IMTLTexture>(Fault.Of(MetalReason.Unsupported, nameof(KernelVolume.Deferred))),
+            KernelVolume.Deferred deferred => Stream.Resources.Opened(deferred),
         };
 
     internal IO<KernelBuffer> Rows(KernelRows rows)

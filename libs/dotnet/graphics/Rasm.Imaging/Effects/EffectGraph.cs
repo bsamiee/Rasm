@@ -82,14 +82,20 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
     }
 
     internal static Fin<EffectGraph> Stepped(EffectGraph initial, Seq<Effect> effects)
-        => effects.Filter(static effect => effect.Runs)
-            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Found with { Depth = graph.Context.DisplayReferred ? graph.Start.Depth : None, Key = graph.Named(effect) }, graph.At)
+        => effects.Filter(effect => effect.Runs && !initial.Start.Solved.Find(effect.Id).Exists(static made => made.IsFail))
+            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Supplied(effect), graph.At)
                 .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph) with { Applied = graph.Applied.Add(effect) }))
             .As()
             .Map(static graph => graph with { Through = StageOf(graph.Context) });
 
     [Description("What is known of the picture as the next effect finds it")]
     private EffectContext Found => Context with { Surveyed = Surveyed, Swept = (key, sweep) => Start.Sweeps.Map(draw => draw(this, key, sweep)) };
+
+    [Description("The same with what is solved for that effect")]
+    private EffectContext Supplied(Effect effect) {
+        EffectContext found = Found with { Depth = Context.DisplayReferred ? Start.Depth : None, Key = Named(effect) };
+        return Start.Solved.Find(effect.Id).Bind(static made => made.ToOption()).Map(made => made(found)).Fold(found, static (context, given) => context with { Volumes = given.Volumes, Seas = given.Seas });
+    }
 
     [Description("The effects that have led here")]
     internal EffectChain Before => new(Applied, []);
@@ -114,6 +120,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
                Denoiser = Start.Denoiser,
                Sweeps = size.IsSome ? None : Start.Sweeps,
                Shot = Start.Shot,
+               Solved = Start.Solved,
                Images = Start.Images,
                Luts = Start.Luts,
                Clips = Start.Clips,
@@ -129,6 +136,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pic
         => Start.Overview.Traverse(whole => {
             EffectContext start = whole.Context with {
                 Shot = whole.Context.Shot || Start.Shot.Map(shot => shot with { Frame = (_, _) => (whole.Input, whole.Context) }),
+                Solved = Start.Solved,
                 Images = Start.Images,
                 Luts = Start.Luts,
                 Clips = Start.Clips,

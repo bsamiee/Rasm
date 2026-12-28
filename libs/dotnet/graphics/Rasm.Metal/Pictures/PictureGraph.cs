@@ -269,6 +269,7 @@ internal sealed class PictureGraph {
                 (written, handle) => HashRead((written.Digest.Integer(handle.Offset), written.Edges), handle.Source)).As(),
             KernelRows.Held rows => (held.Digest.Integer(5).Integer(rows.Resource.Identity).Integer(rows.Offset).Integer(rows.Count).Integer(rows.Stride), held.Edges),
             KernelVolume.Held volume => (held.Digest.Integer(6).Integer(volume.Resource.Identity), held.Edges),
+            KernelVolume.Deferred volume => (held.Digest.Integer(8).Integer(volume.Key), held.Edges),
             _ => (held.Digest.Integer(7), held.Edges),
         };
 

@@ -15,8 +15,8 @@ namespace Rasm.Metal;
 
 public static class SurroundingLight {
     extension(VolumeScene scene) {
-        [Description("Light of the volumes apart from what stands in them, with its slices of distance, so particles and sprites are lit and hidden inside the smoke. One drawing gives it all")]
-        public SurroundingVolumes Around(Camera camera, NodaTime.Duration time, Option<Picture> depth = default, params Seq<VolumeGrid> grids) {
+        [Description("Light of the volumes apart from what stands in them, with its slices of distance, so particles and sprites are lit and hidden inside the smoke. One drawing gives it all. A volume that names a grid not given is refused by its number")]
+        public Fin<SurroundingVolumes> Around(Camera camera, NodaTime.Duration time, Option<Picture> depth = default, params Seq<VolumeGrid> grids) => scene.Given(grids.Count).Map(_ => {
             ProceduralField.Volumes held = new(scene, camera, time.TotalSeconds, 0u) { Depth = depth, Grids = grids };
             PixelExtent extent = camera.Lens.Extent;
             effect_froxels cut = Cut(held);
@@ -28,7 +28,7 @@ public static class SurroundingLight {
             return new SurroundingVolumes(run.Picture(0), run.Picture(1)) {
                 Slices = new VolumeSlices(run.Volume(2), run.Volume(3), UnitsNet.Length.FromMeters(cut.reach)) { Growth = cut.growth, Fluence = run.Volume(4) },
             };
-        }
+        });
     }
 
     private static unsafe effect_froxels Cut(ProceduralField.Volumes held) {

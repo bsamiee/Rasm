@@ -108,7 +108,6 @@ internal sealed class GradeEffect : DefinedEffect<GradeEffect, EffectChain>, IDe
         => from settings in PlugInSettings.Stored.Read
            from renderer in Renderer
            select new StackRun(document, stack) {
-               Samples = settings.Samples,
                Renderer = renderer,
                SourceDenoise = Conversions.Present(settings.DenoiseCompleted, new Denoise()),
            };
