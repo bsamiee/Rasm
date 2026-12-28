@@ -11,13 +11,13 @@ import PyOpenColorIO
 from rasm.compositing.operations.emission import Gradient, Incandescence, Tint
 from rasm.compositing.operations.masks import LUMINANCE, luminance_group
 from rasm.datablocks.rna.enums import DescribedEnum
+from rasm.nodes.expressions.conditions import menu_switch
 from rasm.nodes.expressions.values import Expr, Input, math, mix, vector_math
 from rasm.nodes.groups.definitions import NodeGroup
+from rasm.nodes.interfaces.sockets import PanelToggle
 from rasm.rasters.color.processors import Stops
 from rasm.records.faults import Outcome
 from rasm.render.compositor_effects import COLOR_INPUT
-
-from .nodes import color_ramp, menu_switch, PanelToggle
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ class Emission(msgspec.Struct, frozen=True, kw_only=True):
                 colors = {
                     SpectrumKind.TINT: mix(tone, self.tint.start, self.tint.end),
                     SpectrumKind.INCANDESCENCE: vector_math("DIVIDE", glowing, level),
-                    SpectrumKind.GRADIENT: color_ramp(self.gradient.ramp, tone),
+                    SpectrumKind.GRADIENT: self.gradient.ramp.node(tone),
                 }
                 return vector_math("SCALE", menu_switch(self.kind, colors), brightness)
 
