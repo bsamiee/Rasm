@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "data/outcomes/borrowed.hxx"
 #include "data/outcomes/traversal.hxx"
 #include "graphics/emulation/formats.hxx"
 #include "graphics/emulation/image.hxx"
@@ -84,11 +85,8 @@ auto matched(std::span<const id<MTLLibrary>> before, const id<MTLLibrary>& holde
 
 auto level_rows(id<MTLTexture> texture, std::size_t length) {
     const auto& level = *texture.object()->image().level;
-    return std::views::indices(level.height) | std::views::transform([&level, length](std::uint32_t row) {
-#pragma clang unsafe_buffer_usage begin
-        return std::span{static_cast<std::byte*>(level.first) + row * level.row, length};
-#pragma clang unsafe_buffer_usage end
-    });
+    const auto bytes = data::outcomes::borrowed(static_cast<std::byte*>(level.first), texture.object()->occupied().length);
+    return std::views::indices(level.height) | std::views::transform([bytes, stride = level.row, length](std::uint32_t row) { return bytes.subspan(row * stride, length); });
 }
 
 }
