@@ -126,11 +126,12 @@ auto steps_of(const imaging_color_work& work) -> std::vector<Step> {
                 .lacks_table = lacks
             };
         };
-        const auto brought = [&] {
-            const auto& [name, alpha] = functions[index];
-            return Step{.function = name, .forms = {.takes = alpha, .leaves = alpha}, .start = start, .bytes = bytes, .turns = false, .presents = false, .lacks_table = false};
+        const auto brought = [&](const char& name) {
+            const auto alpha = functions[index].alpha;
+            return Step{.function = &name, .forms = {.takes = alpha, .leaves = alpha}, .start = start, .bytes = bytes, .turns = false, .presents = false, .lacks_table = false};
         };
-        return !functions.empty() && functions[index].name != nullptr ? brought() : own();
+        const auto name = borrowed(functions.empty() ? nullptr : functions[index].name);
+        return name ? brought(*name) : own();
     };
     return std::views::indices(std::size_t{work.step_count}) | std::views::transform(step) | std::ranges::to<std::vector>();
 }
