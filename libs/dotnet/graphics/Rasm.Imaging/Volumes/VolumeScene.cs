@@ -23,6 +23,10 @@ public sealed record VolumeGrid(KernelVolume Cells, field_picture Reading) {
         => new(cells, new field_picture {
             picture = new field_picture_slot { form = field_picture_form.volume }, sampling = field_sampling.linear, place = new field_placement { basis = field_basis.site, origin = corner }, extent = size,
         });
+
+    [Description("The same cells over the whole of what reads them, each number so many times as great. A box that is moved or turned takes them along, where it was solved in its own axes")]
+    public VolumeGrid Spread(float gain = 1f)
+        => this with { Reading = Reading with { extent = default, scale = gain * (Reading is { scale: 0f, offset: 0f } ? 1f : Reading.scale), offset = gain * Reading.offset } };
 }
 
 public sealed partial record Volume {
@@ -67,6 +71,12 @@ public sealed partial record Volume {
             SizeZ = UnitsNet.Length.Zero,
         };
 
+    [Description("A way of the world along the axes of its box, y up, as a scene solved for that box alone takes its wind and its weight")]
+    public Vector3 Inward(Vector3 way) {
+        Vector3 turned = Vector3.Transform(way, Quaternion.Conjugate(Turn));
+        return new(turned.X, turned.Z, -turned.Y);
+    }
+
     [Description("Numbers of the volumes it is read from")]
     internal Seq<int> Grids => Seq(Density, Temperature, Burning, Color).Somes();
 
@@ -83,6 +93,7 @@ public sealed record VolumeScene : IEffect<VolumeScene> {
     public static VolumeScene Default { get; } = Bank(Volume.Fog);
     public static VolumeScene Wisps { get; } = Bank(Volume.Wisps);
     public static VolumeScene Dust { get; } = Bank(Volume.Dust);
+    public static VolumeScene Smoke { get; } = new() { Volumes = [Volume.Smoke with { SizeX = UnitsNet.Length.FromMeters(3), SizeY = UnitsNet.Length.FromMeters(5), SizeZ = UnitsNet.Length.FromMeters(3), Feather = UnitsNet.Length.FromMeters(0.5) }] };
     public static VolumeScene Campfire { get; } = new() { Volumes = [Volume.Campfire with { Rise = 1.5f, Turnover = 1f }] };
     public static VolumeScene Bonfire { get; } = new() { Volumes = [Volume.Bonfire with { Rise = 3.5f, Turnover = 1f }] };
     public static VolumeScene Torch { get; } = Burning(Volume.Torch with { Rise = 2f, Turnover = 1.5f }, 5_000d);

@@ -46,7 +46,7 @@ public sealed record WaveScene(
 // --- [FOAM]
 
 [Description("White water left where crests break, kept on square rings around one middle, each twice as wide as the one inside it")]
-public sealed record OceanFoam([property: Description("Sea it lies on, made in the same world before it")] Solver<OceanSea> Sea) {
+public sealed record OceanFoam {
     [Description("Side of the first ring. A sea that repeats over a tile keeps its foam on that tile")]
     public UnitsNet.Length Size { get; init; } = UnitsNet.Length.FromMeters(120);
 
@@ -68,7 +68,7 @@ public sealed record OceanFoam([property: Description("Sea it lies on, made in t
         => new() { window = new effect_water_window { center = Center, size = (float)Size.Meters, rings = Rings }, breaking = Breaking, drift = Drift, half_life = (float)HalfLife.TotalSeconds };
 
     internal unsafe BoundScene Bound
-        => new((ocean, pins) => (nint)pins.Of<simulation_foam_scene>(new[] { new simulation_foam_scene { ocean = (simulation_ocean*)ocean, foam = Record } })) { Followed = Sea.Read };
+        => new((ocean, pins) => (nint)pins.Of<simulation_foam_scene>(new[] { new simulation_foam_scene { ocean = (simulation_ocean*)ocean, foam = Record } }));
 }
 
 // --- [GROWTH]
