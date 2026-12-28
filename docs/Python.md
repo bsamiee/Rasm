@@ -309,7 +309,9 @@ Release rules:
 - First PyPI release of a project needs a pending trusted publisher registered under its name
 - `@rasm/nx-blender` version actions write `version` in `blender_manifest.toml`, and `BLENDER_EXTENSIONS_TOKEN` authenticates the upload
 - Library wheels carry importable sources and `py.typed`. Native stub wheels carry generated `.pyi` files
-- A native Hatch hook names its CMake projects, configuration and host platform in `pyproject.toml`. Nx schedules those builds on that host and Hatch includes the resulting binaries in its distribution. `WHEEL_PLATFORM=any` asks the hook for the wheel without them
+- Packages that ship a native library link `libs/python/graphics/bindings/hatch_build.py`. `[tool.hatch.build.hooks.custom]` states its CMake projects, their configuration and platform, and the headers its listing comes from where nothing is built
+- Nx schedules those builds on that platform, and the hook packs each library under its short name with what the build wrote beside it. `WHEEL_PLATFORM=any` asks the hook for the wheel without them, which holds the listing
+- An editable install gets the listing in its environment. Read it through `rasm.bindings.listing.installed`, as it lies apart from the modules there
 - `uv build --no-create-gitignore` leaves the archive directory to the root ignore rules
 
 Extension archives of `pack`:
