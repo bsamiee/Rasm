@@ -909,47 +909,49 @@ template <typename Number, typename Pictures = No_pictures>
     const Shape_sample<Number> below,
     const Pictures pictures = {},
     const metal::float3x2 place = metal::float3x2(float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(0.0F))) -> Shape_sample<Number> {
-    const float4 first = instruction.first;
-    const float4 second = instruction.second;
-    const float narrow = metal::min(first.x, first.y);
-    const auto drawn = [&](const auto shape) {
-        const auto frame = affine_product(transform(instruction.frame), place);
-        return shape(x * frame[0].x + y * frame[1].x + frame[2].x, x * frame[0].y + y * frame[1].y + frame[2].y);
-    };
-    switch (instruction.operation) {
-    case shading_distance_field_empty:
-        return {};
-    case shading_distance_field_ellipse:
-        return drawn(superellipse(first.xy, first.z, first.w));
-    case shading_distance_field_box:
-        return drawn(Rounded_rectangle{first.xy, float4(first.z * narrow), first.w});
-    case shading_distance_field_polygon:
-        return drawn(star_polygon(first.xy, first.z, first.w, second.x));
-    case shading_distance_field_cross:
-        return drawn(cross_bars(first.xy, (1.0F - first.z) * narrow, first.w * (1.0F - first.z) * narrow));
-    case shading_distance_field_heart:
-        return drawn(heart(first.xy));
-    case shading_distance_field_triangle:
-        return drawn(triangle(first.xy, first.z, first.w));
-    case shading_distance_field_capsule:
-        return drawn(capsule(first.xy, first.zw, second.x, second.y));
-    case shading_distance_field_picture:
-        return drawn([&](const Number across, const Number up) { return Shape_sample<Number>{pictures(instruction, across, up), INFINITY}; });
-    case shading_distance_field_repeated:
-        return top;
-    case shading_distance_field_inverted:
-        return shape_inverted(top);
-    case shading_distance_field_banded:
-        return top.outlined(first.x);
-    case shading_distance_field_union:
-        return shape_union(below, top, first.x);
-    case shading_distance_field_difference:
-        return shape_inverted(shape_union(shape_inverted(below), top, first.x));
-    case shading_distance_field_intersection:
-        return shape_inverted(shape_union(shape_inverted(below), shape_inverted(top), first.x));
-    case shading_distance_field_morph:
-        return shape_morph(below, top, first.x);
-    }
+    return by_reference([&]() __attribute__((always_inline)) -> Shape_sample<Number> {
+        const float4 first = instruction.first;
+        const float4 second = instruction.second;
+        const float narrow = metal::min(first.x, first.y);
+        const auto drawn = [&](const auto shape) {
+            const auto frame = affine_product(transform(instruction.frame), place);
+            return shape(x * frame[0].x + y * frame[1].x + frame[2].x, x * frame[0].y + y * frame[1].y + frame[2].y);
+        };
+        switch (instruction.operation) {
+        case shading_distance_field_empty:
+            return {};
+        case shading_distance_field_ellipse:
+            return drawn(superellipse(first.xy, first.z, first.w));
+        case shading_distance_field_box:
+            return drawn(Rounded_rectangle{first.xy, float4(first.z * narrow), first.w});
+        case shading_distance_field_polygon:
+            return drawn(star_polygon(first.xy, first.z, first.w, second.x));
+        case shading_distance_field_cross:
+            return drawn(cross_bars(first.xy, (1.0F - first.z) * narrow, first.w * (1.0F - first.z) * narrow));
+        case shading_distance_field_heart:
+            return drawn(heart(first.xy));
+        case shading_distance_field_triangle:
+            return drawn(triangle(first.xy, first.z, first.w));
+        case shading_distance_field_capsule:
+            return drawn(capsule(first.xy, first.zw, second.x, second.y));
+        case shading_distance_field_picture:
+            return drawn([&](const Number across, const Number up) { return Shape_sample<Number>{pictures(instruction, across, up), INFINITY}; });
+        case shading_distance_field_repeated:
+            return top;
+        case shading_distance_field_inverted:
+            return shape_inverted(top);
+        case shading_distance_field_banded:
+            return top.outlined(first.x);
+        case shading_distance_field_union:
+            return shape_union(below, top, first.x);
+        case shading_distance_field_difference:
+            return shape_inverted(shape_union(shape_inverted(below), top, first.x));
+        case shading_distance_field_intersection:
+            return shape_inverted(shape_union(shape_inverted(below), shape_inverted(top), first.x));
+        case shading_distance_field_morph:
+            return shape_morph(below, top, first.x);
+        }
+    });
 }
 
 template <typename Number = float, typename Slots = metal::make_integer_sequence<ushort, field_limit_stack_depth>, typename Carried = Uncarried>
