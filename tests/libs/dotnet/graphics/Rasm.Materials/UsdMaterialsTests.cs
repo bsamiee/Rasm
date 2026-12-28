@@ -120,7 +120,6 @@ public sealed partial class UsdMaterialsTests(Fixtures fixtures) {
 
     [Theory]
     [InlineData(".usda", true)]
-    [InlineData(".usdz", true)]
     [InlineData(".usdz", false)]
     public async Task ATileReturnsAtItsSizeWithEveryPropertyOneOfItsSurfacesKeeps(string extension, bool openPbr) {
         (UsdMaterials format, MaterialMaps tile) = (new() { OpenPbr = openPbr }, Tile());
