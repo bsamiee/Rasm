@@ -55,14 +55,6 @@
         "name": "polyhaven-tatami-mat",
         "title": "Tatami Mat_Poly Haven",
         "missing": "Cloth border strips along the edges of a mat, which a layout of units gives",
-        "formed": [
-            {
-                "stage": "material_weave",
-                "base": "wicker",
-                "warp": { "yarn": { "color": [0.36, 0.31, 0.19], "diameter": 0.001 }, "pitch": 0.015 },
-                "weft": { "yarn": { "color": [0.3, 0.26, 0.13], "diameter": 0.0014, "shade": 0.12 }, "pitch": 0.00125, "compression": 0.1 },
-                "ground": { "crossings": [9], "ends": 2, "picks": 2 }
-            }
-        ]
+        "formed": [{ "stage": "material_plaiting", "base": "tatami", "ways": { "warps": { "pitch": 0.015 }, "rushes": { "cord": { "strand": { "color": [0.3, 0.26, 0.13], "shade": 0.12 } } } } }]
     }
 ]

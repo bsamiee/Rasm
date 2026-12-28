@@ -88,6 +88,61 @@
             "over": 1,
             "turn": 0.0099,
             "compression": 0.75
+        },
+        "willow": {
+            "source": "Side weavers of 2.5 to 3 mm over stakes of 5 to 6 mm, homemade.education/wood-natural-craft/willow-herb-trug",
+            "strand": {
+                "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
+                "color": [0.46, 0.27, 0.12],
+                "diameter": 0.0028,
+                "unevenness": 0.08,
+                "reach": 0.08,
+                "drift": 5.3,
+                "shade": 0.16,
+                "wander": 0.03
+            }
+        },
+        "cane": {
+            "source": "Peel of rattan, medium at 3 mm wide, seatweaving.org/chair-caning. The thickness is an estimate",
+            "strand": {
+                "fiber": { "diameter": 0.0001, "roughness": 0.26, "ior": 1.53, "disorder": 0.02, "mottle": 0.05, "relief": 0.03, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
+                "color": [0.66, 0.47, 0.22],
+                "diameter": 0.00182,
+                "unevenness": 0.02,
+                "reach": 0.2,
+                "drift": 5.3,
+                "shade": 0.08,
+                "wander": 0.02
+            },
+            "compression": 0.633
+        },
+        "bamboo_strip": {
+            "source": "The section is an estimate",
+            "strand": {
+                "fiber": { "diameter": 0.00025, "roughness": 0.35, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.04, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
+                "color": [0.6, 0.42, 0.21],
+                "diameter": 0.0022,
+                "unevenness": 0.03,
+                "reach": 0.1,
+                "drift": 5.3,
+                "shade": 0.08,
+                "wander": 0.02
+            },
+            "compression": 0.85
+        },
+        "rush": {
+            "source": "Igusa of 1 mm, tatamize.com/tatamiseikatunosusume/tatmiomotenosyurui",
+            "strand": {
+                "fiber": { "diameter": 9e-5, "roughness": 0.42, "ior": 1.53, "disorder": 0.02, "mottle": 0.08, "relief": 0.06, "clumping": 0.6, "tuft": 2.0, "run": 300.0, "roundness": 0.35 },
+                "color": [0.3, 0.26, 0.13],
+                "diameter": 0.001,
+                "unevenness": 0.08,
+                "reach": 0.12,
+                "drift": 5.3,
+                "shade": 0.12,
+                "wander": 0.02
+            },
+            "compression": 0.3
         }
     }
 }
