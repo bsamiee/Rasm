@@ -44,6 +44,7 @@ public sealed record PieceDrawing(Seq<DrawnPiece> Pieces) {
         internal Option<double> Around(Point3d at, Rhino.Geometry.Plane plane, double tolerance)
             => Rings.Zip(Areas).Filter(ring => ring.First.IsClosed && ring.First.Contains(at, plane, tolerance) is PointContainment.Inside).Strict() switch {
                 var held => Conversions.Present(Rule switch {
+                    VectorFillRule.Nonoverlapping => !held.IsEmpty,
                     VectorFillRule.EvenOdd => held.Count % 2 is 1,
                     VectorFillRule.Nonzero => held.Sum(ring => (int)ring.First.ClosedCurveOrientation(plane)) is not 0,
                 }, held.Map(static ring => ring.Second).Min(double.PositiveInfinity)),
