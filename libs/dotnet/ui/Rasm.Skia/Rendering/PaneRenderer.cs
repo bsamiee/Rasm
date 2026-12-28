@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Rasm.Editing;
 using Rasm.Editing.Fields;
 using Rasm.Skia.Figures;
 using Rasm.Skia.Hosting;
@@ -7,6 +8,7 @@ using Rasm.Skia.Media;
 using Rasm.Skia.Motion;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Text;
+using Rasm.Traversals;
 using Rasm.Typography;
 using SkiaSharp;
 using SuperLinq;
