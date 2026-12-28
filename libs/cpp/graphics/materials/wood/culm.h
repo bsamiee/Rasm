@@ -179,8 +179,8 @@ struct Culm_node {
     };
     const Dual<2> crack = jointed && splitting * split > 0.0F ? parted() : Dual<2>();
     const Dual<2> open = share * exposed;
-    const Lumen_sample pore =
-        Lumen_sample{open, cut.depth * exposed / max(cut.share, 1.0F), inner_light(strands.diameter, light_spread * fibers.light_depth)}.crossed({crack, crack * metal::min(4.0F * split, wall)});
+    const Dual<2> sunken = cut.depth * exposed / max(cut.share, 1.0F);
+    const Lumen_sample pore = Lumen_sample{open, sunken, lit_depth(sunken, inner_light(strands.diameter, light_spread * fibers.light_depth))}.crossed({crack, crack * metal::min(4.0F * split, wall)});
     const Dual<2> solid = saturate(mix(ground_density * (1.0F + bundle * fibers.contrast), Dual<2>(strand_density), max(share, covered)) * (1.0F / wall_density));
 
     // --- [COLOR]

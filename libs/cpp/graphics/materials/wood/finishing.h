@@ -253,7 +253,7 @@ static inline auto charcoal(const float heat) -> float { return metal::saturate(
         const auto weakened = [&](const float share) { return max(held.hardness * (1.0F - weakening * share), wood_hardness.x); };
         const Dual<2> firm = saturate((weakened(coal) - wood_hardness.x) * (1.0F / wood_hardness.y));
         const Surface_rind rind = front.value > 0.0F ? Surface_rind{Differential(weakened(1.0F)), Differential(held.hardness), Differential(held.taken.field() + front)} : held.rind;
-        const Lumen_sample dark{wood.pore.share, wood.pore.depth, wood.pore.light * (1.0F - coal)};
+        const Lumen_sample dark{wood.pore.share, wood.pore.depth, lit_depth(wood.pore.depth, safe_div(wood.pore.lit.value, wood.pore.depth.value) * (1.0F - coal))};
         return Wood_sample{firm, dark}.in(toned).with<&Surface_state::surface, &Surface_state::heat, &Surface_state::local_visibility, &Surface_state::rind>(
             face, metal::max(held.heat, heat), held.local_visibility * metal::mix(1.0F, cracked(held).slot.light, degree), rind);
     };

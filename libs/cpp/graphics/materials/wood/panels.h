@@ -236,8 +236,9 @@ inline auto material_lathe_checks::opened(const Surface_location& sheet, const f
     // --- [PLIES]
 
     const auto bound = [](const material_constituent adhesive, const Surface_state beneath) __attribute__((always_inline)) {
-        return beneath.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::pore_depth, &Surface_state::hardness>(
-            adhesive.surface(), uint(material_wood_joint), 0.0F, Dual<2>(), 0.0F, adhesive.resistance(beneath.hardness));
+        return beneath
+            .with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::cells, &Surface_state::pore_depth, &Surface_state::pore_light, &Surface_state::hardness>(
+                adhesive.surface(), uint(material_wood_joint), 0.0F, Dual<2>(), 0.0F, 0.0F, adhesive.resistance(beneath.hardness));
     };
     const auto laid = [&](const uint step, const Surface_state body) __attribute__((always_inline)) -> Surface_state {
         const bool outer = step > 0U;

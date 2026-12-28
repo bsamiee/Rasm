@@ -69,8 +69,8 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_oiling {
         const Dual<2> pores = (held.pores - (1.0F - cells) * pored) * (1.0F - cut);
         const Dual<2> drinking = max(pores - held.pores * (1.0F - covered), 0.0F) * safe_div(1.0F, covered.value);
         return held.replaced(filler.surface(held.surface), covered, held.constituent, drinking)
-            .with<&Surface_state::pores, &Surface_state::cells, &Surface_state::hardness, &Surface_state::recess>(
-                pores, cells * (1.0F - cut), mix(held.hardness, filler.resistance(held.hardness), filled), held.recess - groove)
+            .with<&Surface_state::pores, &Surface_state::cells, &Surface_state::pore_light, &Surface_state::hardness, &Surface_state::recess>(
+                pores, cells * (1.0F - cut), held.pore_light * (1.0F - area * entered(held.pore_depth)), mix(held.hardness, filler.resistance(held.hardness), filled), held.recess - groove)
             .raised(risen(held.pore_depth, sinking) * pored + groove);
     };
     return filler.stated() && covered.value > 0.0F ? level() : held;

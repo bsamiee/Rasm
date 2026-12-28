@@ -367,16 +367,15 @@ struct Stem_point {
 struct Lumen_sample {
     Dual<2> share MEANING("Share of the face they open") = 0.0F;
     Dual<2> depth MEANING("Mean meters they reach below the whole face") = 0.0F;
-    float light MEANING("Share of that depth light fills from inside the body") = 0.0F;
+    Dual<2> lit MEANING("Meters of that depth light fills from inside the body, its hidden part what that takes off the relief") = 0.0F;
 
     friend auto operator*(const Lumen_sample& a, const Dual<2> weight) -> Lumen_sample { return {a.share * weight, a.depth * weight}; }
 
     friend auto operator+(const Lumen_sample& a, const Lumen_sample b) -> Lumen_sample { return {a.share + b.share, a.depth + b.depth}; }
 
     auto crossed(const Lumen_sample later) const -> Lumen_sample {
-        const Dual<2> left = depth * (1.0F - later.share);
-        const Dual<2> reached = left + later.depth;
-        return {share + later.share * (1.0F - share), reached, safe_div(left.value * light + later.depth.value * later.light, reached.value)};
+        const Dual<2> left = 1.0F - later.share;
+        return {share + later.share * (1.0F - share), depth * left + later.depth, lit * left + later.lit};
     }
 };
 
@@ -426,7 +425,7 @@ struct Wood_sample {
 
     [[gnu::always_inline]] auto in(const Surface_state held) const -> Surface_state {
         return held.with<&Surface_state::pores, &Surface_state::cells, &Surface_state::pore_depth, &Surface_state::pore_light, &Surface_state::hardness>(
-            mix(1.0F - solid, 1.0F, pore.share), 1.0F - solid, safe_div(pore.depth, pore.share.without_unresolved_variance()), pore.light, wood_hardness.x + solid * wood_hardness.y);
+            mix(1.0F - solid, 1.0F, pore.share), 1.0F - solid, safe_div(pore.depth, pore.share.without_unresolved_variance()), pore.lit, wood_hardness.x + solid * wood_hardness.y);
     }
 
     auto softness() const -> Dual<2> {
@@ -461,6 +460,11 @@ static inline auto lumen_mouth(const float slant, const float depth, const float
 MEANING("Share of the depth of an opening that light fills from inside the body, as it soaks through walls that stand closer than it wanders") static inline auto inner_light(
     const float width, const float reach) -> float {
     return 4.0F * reach * reach / (width * width + 4.0F * reach * reach + FLT_MIN);
+}
+
+MEANING("What light fills of openings of that depth, to that share of it") static inline auto lit_depth(const Dual<2> depth, const float light) -> Dual<2> {
+    const float hidden = light * (2.0F - light);
+    return {depth.value * light, depth.slope * light, depth.curvature * light, depth.variance * hidden, depth.slope_covariance * hidden};
 }
 
 static inline auto lumen_light(const float3 wall, const float mouth) -> float3 { return wall * mouth / (1.0F - wall * (1.0F - mouth)); }
@@ -1112,7 +1116,7 @@ inline auto material_log_stain::reached(const Grain_point& at, const float radiu
         const Dual<2> tubes = vessels.depth * ((1.0F - radiating) * sound * (1.0F - wood.deposit_share));
         const Dual<2> bores = tunnel.depth * ((1.0F - parted) * (1.0F - defects.borers.packed));
         const Dual<2> hollow = tubes + bores + split.depth;
-        const float lit = safe_div(tubes.value * inner_light(opening.diameter, reach) + bores.value * inner_light(defects.borers.diameter, reach), hollow.value);
+        const Dual<2> lit = lit_depth(tubes, inner_light(opening.diameter, reach)) + lit_depth(bores, inner_light(defects.borers.diameter, reach));
         const Lumen_sample pore{saturate(porous + eaten + parted), hollow, lit};
 
         // --- [COLOR]

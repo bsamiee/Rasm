@@ -434,7 +434,7 @@ template <typename Body>
             ground.soaked_beside(face, hollow.value > 0.0F ? cleared() : shading::Soaked_face{}, hollow.value > 0.0F ? left.value : 0.0F, left.value, area.value),
             left,
             mix(ground.pore_depth, depth, area),
-            ground.pore_light * (1.0F - opaque.value),
+            ground.pore_light * (1.0F - opaque),
             film.hardness > 0.0F ? mix(ground.hardness, film.hardness, area) : ground.hardness,
             ground.oxide * open.value,
             ground.deposit * open.value,

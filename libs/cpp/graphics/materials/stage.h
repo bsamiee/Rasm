@@ -330,8 +330,8 @@ struct Surface_state {
     float4 spread MEANING("Variance over the texel of oxide, deposit, wear and heat, where a mixture averaged them") = 0.0F;
     float gap_depth MEANING("Meters the joint lies below the faces, above 0 where it waits to be cut and below 0 once it was");
     Filtered cells MEANING("Share of the body hollow in cells too fine for a filler, a scratch or the eye, which pores counts too"){};
-    float pore_light MEANING("Share of the depth of its open pores that light fills from inside the body, where it wanders farther than their walls stand apart. It shows in no stage, only in the "
-                             "relief a texel gives") = 0.0F;
+    Dual<2> pore_light MEANING("Meters light fills of its open pores from inside the body, where it wanders farther than their walls stand apart, its hidden part what that takes off the relief. It "
+                               "shows in no stage, only in the relief a texel gives") = 0.0F;
     float moisture_ior MEANING("Refractive index of that liquid") = 1.333F;
     shading::Soaked_face soaked MEANING("What the face shows once that liquid fills its pores"){};
     float local_visibility = 1.0F;
@@ -487,7 +487,7 @@ struct Surface_state {
                 color_ior_beside(index, open.value, share.value),
                 left,
                 cells.field() * kept,
-                pore_light * (1.0F - share.value),
+                pore_light * (1.0F - share),
                 soaked_beside(other, {}, open.value, left.value, share.value));
         });
     }
@@ -631,10 +631,10 @@ static inline auto number_of(const float held) -> float {
 [[gnu::always_inline]] static inline auto texel_of(const Surface_state held, const float coverage) -> material_texel {
     return by_reference([&]() __attribute__((always_inline)) -> material_texel {
         const auto& around = held.surroundings;
-        const Dual<2> lit = held.opened() * held.pore_depth * held.pore_light;
+        const Dual<2> lit = held.pore_light;
         const auto shown = [&](const Dual<2> relief, const float faced) -> Dual<2> {
             const float raised = 1.0F - held.surface.coat.a;
-            const float taken = metal::min(faced * safe_div(2.0F - held.pore_light, held.pore_light), safe_div(relief.slope_variance(), lit.slope_variance()));
+            const float taken = metal::min(faced, safe_div(relief.slope_variance(), lit.slope_variance()));
             return {
                 relief.value + lit.value * raised,
                 relief.slope + lit.slope * faced,

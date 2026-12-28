@@ -323,6 +323,7 @@ inline auto material_etching::bitten(const Surface_state& held) const -> Dual<2>
         &Surface_state::coat,
         &Surface_state::pores,
         &Surface_state::pore_depth,
+        &Surface_state::pore_light,
         &Surface_state::wear,
         &Surface_state::edge,
         &Surface_state::element>(finished,
@@ -330,6 +331,7 @@ inline auto material_etching::bitten(const Surface_state& held) const -> Dual<2>
         height + max(held.coat - held.height, 0.0F),
         mix(held.pores, max(held.pores * (1.0F - closing * worked), second.pores * touched.share), area),
         mix(held.pore_depth, max(held.pore_depth * (1.0F - pressure * worked), second.pore_depth * (depth * pressure)), area),
+        held.pore_light * (1.0F - area * (pressure * worked)),
         metal::max(held.wear, second.wear * borne),
         bears ? max(held.edge, second.edge) : held.edge,
         bears && second.element != 0U ? second.element : held.element);

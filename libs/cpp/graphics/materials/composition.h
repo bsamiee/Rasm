@@ -245,19 +245,15 @@ inline auto material_contribution::lanes() const -> bool4 {
         const auto relieved = [&]() __attribute__((always_inline)) {
             const Dual<2> raised = second.height + (counted ? Dual<2>() : lift);
             const Dual<2> height = met(held.height, raised);
-            const auto moved = held.with<&Surface_state::height, &Surface_state::coat>(height, counted ? met(held.coat, raised) : height + (held.coat - held.height).without_unresolved_variance());
+            const auto moved = held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::pore_light>(height,
+                counted ? met(held.coat, raised) : height + (held.coat - held.height).without_unresolved_variance(),
+                replaces || counted ? met(held.pore_light, second.pore_light) : held.pore_light);
             return replaces ? moved.with<&Surface_state::recess, &Surface_state::recess_extent>(mix(held.recess, second.recess, share), share.value > 0.5F ? second.recess_extent : held.recess_extent)
                             : moved;
         };
         const auto glinting = [&](const uint fine, const uint coarse, const float2 own, const float2 other)
                                   __attribute__((always_inline)) { return metal::select(own, float2(met(own.x, other.x), met(own.y, other.y)), bool2(named == fine, named == coarse)); };
         const auto stated = [&]() __attribute__((always_inline)) {
-            const auto lit_by = [&](const Dual<2> own, const Dual<2> other) { return Mixture::of(share.value, {own.value, other.value}).mean(held.pore_light, second.pore_light); };
-            const auto lit = [&] {
-                return named == uint(material_property_pores)        ? lit_by(held.pores, second.pores)
-                       : named == uint(material_property_pore_depth) ? lit_by(held.pore_depth, second.pore_depth)
-                                                                     : held.pore_light;
-            };
             const auto area = [&](const uint wanted, const auto own, const auto other) { return named == wanted ? met(own, other) : own; };
             const auto front = [&](const uint wanted, const auto own, const auto other) { return named == wanted && share.value > 0.5F ? other : own; };
             const auto own = front;
@@ -285,7 +281,6 @@ inline auto material_contribution::lanes() const -> bool4 {
             const float4 changed = float4(uint4(material_property_oxide, material_property_deposit, material_property_wear, material_property_heat) == named) * float(replaces);
             return held.with<&Surface_state::surroundings,
                 &Surface_state::cells,
-                &Surface_state::pore_light,
                 &Surface_state::moisture_ior,
                 &Surface_state::spread,
                 &Surface_state::element,
@@ -295,7 +290,6 @@ inline auto material_contribution::lanes() const -> bool4 {
                 &Surface_state::flakes MATERIAL_PROPERTIES(HELD_POINTER, NOTHING, NOTHING),
                 &Surface_state::coat>(around,
                 area(material_property_pores, held.cells, second.cells),
-                replaces ? lit() : held.pore_light,
                 front(material_property_moisture, held.moisture_ior, second.moisture_ior),
                 spread_of(held, second, share.value * changed, share.variance * changed),
                 front(material_property_element, held.element, second.element),
@@ -360,7 +354,7 @@ template <typename Join, typename = decltype(Join::gives)>
         surroundings,
         Band_spectrum(),
         Dual<2>(),
-        property == uint(material_property_pore_depth) ? 0.0F : held.pore_light,
+        Dual<2>(),
         0.0F,
         name,
         name,
@@ -432,7 +426,7 @@ MEANING("One property stated without a second surface, an identity by its name")
             around,
             first.surface.conductor.a + second.surface.conductor.a > 0.0F ? alloyed() : seen.conductor,
             area(first.cells, second.cells),
-            Mixture::of(share.value, {first.pores.value * first.pore_depth.value, second.pores.value * second.pore_depth.value}).mean(first.pore_light, second.pore_light),
+            area(first.pore_light, second.pore_light),
             first.color_ior_beside(second.color_ior, second.pores.value, share.value),
             Mixture::of(share.value, {first.pores.value * first.moisture.value, second.pores.value * second.moisture.value}).mean(first.moisture_ior, second.moisture_ior),
             first.soaked_beside(second.surface, second.soaked, second.pores.value, metal::mix(first.pores.value, second.pores.value, share.value), share.value),
