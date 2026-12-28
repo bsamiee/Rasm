@@ -13,7 +13,6 @@
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/motion.h"
-#include "graphics/shading/primitives.h"
 
 namespace graphics::imaging {
 

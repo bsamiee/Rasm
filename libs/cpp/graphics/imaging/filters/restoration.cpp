@@ -13,7 +13,6 @@
 #include "graphics/imaging/analysis/pyramids.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
-#include "graphics/shading/kernel.h"
 #include "morphology.hpp"
 
 namespace graphics::imaging {
