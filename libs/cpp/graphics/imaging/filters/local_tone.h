@@ -67,6 +67,8 @@ typedef struct Local_tone_pass {
     uint32_t levels MEANING("Levels read for their averages, each half the size of the one before");
     uint32_t base MEANING("Level that decides which area a texel belongs to for the tone curve, 0 for each texel alone");
     uint32_t veil MEANING("Level whose texels of like light share one haze, 0 to take a given veil as it is");
+    metal_grid_origin origin MEANING("Pixel of the whole picture at the first pixel of this one");
+    metal_grid_origin whole MEANING("Pixels of the whole picture, over which areas and the light of the air lie");
 } Local_tone_pass;
 
 typedef struct Depth_veil {
@@ -82,7 +84,7 @@ typedef struct Nearby_tone {
 static_assert(sizeof(Tone_equalization) == 24U && alignof(Tone_equalization) == 4U);
 static_assert(sizeof(Haze) == 44U && alignof(Haze) == 4U);
 static_assert(sizeof(Local_tone) == 128U && alignof(Local_tone) == 4U);
-static_assert(sizeof(Local_tone_pass) == 144U && alignof(Local_tone_pass) == 4U);
+static_assert(sizeof(Local_tone_pass) == 160U && alignof(Local_tone_pass) == 4U);
 static_assert(sizeof(Depth_veil) == 4U && alignof(Depth_veil) == 4U);
 static_assert(sizeof(Nearby_tone) == 136U && alignof(Nearby_tone) == 4U);
 
@@ -111,10 +113,14 @@ typedef struct Tone_by_area {
     float veil PARAMETER(parameter_unit_short_side, 0.0F, 1.0F, "Width over which like light shares one haze, 0 to take a given veil as it is") USUAL(0.0F, 0.1F);
     float density PARAMETER(parameter_unit_per_meter, 0.0F, __FLT_MAX__, "Extinction for each unit of distance, where distances are given") USUAL(0.0F, 0.1F);
     uint32_t measures_air MEANING("1 finds the light of the air in the picture, 0 takes the one stated");
+    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    metal_grid_origin whole SUPPLIED(
+        "Pixels of the whole picture where this one is a part of it, 0 where it is all of it. Widths are shares of the whole. A part takes the curves of the whole, and its air "
+        "where that is measured, which the plan finds in a copy of the whole at any size");
 } Tone_by_area;
 
 static_assert(sizeof(Detail_gain) == 8U && alignof(Detail_gain) == 4U);
-static_assert(sizeof(Tone_by_area) == 160U && alignof(Tone_by_area) == 8U);
+static_assert(sizeof(Tone_by_area) == 176U && alignof(Tone_by_area) == 8U);
 #endif
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

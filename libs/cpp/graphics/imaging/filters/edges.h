@@ -28,6 +28,10 @@ enum { edge_constant_down MEANING("1 to follow the columns of what the rows gave
 
 enum { line_profile_taps = 64, line_trace_taps = 32, edge_trace_tile = 16, edge_trace_reach = 192 };
 
+PRESET float imaging_line_deviation = 0.7F;
+PRESET float imaging_line_surround_deviation = 1.12F;
+PRESET float imaging_line_surround_reach = 2.8F;
+
 // --- [TYPES] ---------------------------------------------------------------------------
 
 // --- [EDGES]
@@ -82,6 +86,13 @@ typedef struct SUBJECT(pattern) imaging_contour_sheet {
     imaging_canvas canvas MEANING("Lengths and time the fields are read in. Their third length is the depth of the mark in meters, so a line can thin or fade with it");
     packed_float4 paper MEANING("Light under the lines where no picture lies there, premultiplied");
     float kept PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the picture under the lines that stays");
+    float widest PARAMETER(parameter_unit_pixel,
+        0.0F,
+        16384.0F,
+        "Most width and most stray a line takes from the fields it follows, by which a large picture is drawn in parts. 0 for any, so that all of the "
+        "picture decides each part") USUAL(8.0F, 64.0F);
+    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. The lens, the fields and their pictures are those of the whole");
 } imaging_contour_sheet;
 
 typedef struct imaging_contour_search {
@@ -104,6 +115,8 @@ typedef struct SUBJECT(pattern) imaging_coherent_lines {
     float coherence PARAMETER(parameter_unit_one, 0.0F, __FLT_MAX__, "Reach of the smoothing each way along a line in line widths, 0 to keep every break") USUAL(0.0F, 2.0F);
     float fill PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light below which the paper fills with ink, 0 for lines alone") USUAL(0.0F, 0.5F);
     imaging_structure structure MEANING("How the directions along which lines join are gathered, where no form is supplied");
+    metal_grid_origin origin SUPPLIED("Pixel of the whole picture at the first pixel of this one");
+    metal_grid_origin whole SUPPLIED("Pixels of the whole picture where this one is a part of it, 0 where it is all of it. A part takes the form of the whole, gathered from a copy of any size");
 } imaging_coherent_lines;
 
 typedef struct Edge_matte {
@@ -124,9 +137,9 @@ typedef struct Adaptive_sharpen_parameters {
 static_assert(sizeof(imaging_edge_source) == 16U && alignof(imaging_edge_source) == 4U);
 static_assert(sizeof(imaging_edge_trace) == 32U && alignof(imaging_edge_trace) == 4U);
 static_assert(sizeof(imaging_contour_line) == 44U && alignof(imaging_contour_line) == 4U && __builtin_offsetof(imaging_contour_line, width) == 16U);
-static_assert(sizeof(imaging_contour_sheet) == 108U && alignof(imaging_contour_sheet) == 4U && __builtin_offsetof(imaging_contour_sheet, canvas) == 72U);
+static_assert(sizeof(imaging_contour_sheet) == 128U && alignof(imaging_contour_sheet) == 4U && __builtin_offsetof(imaging_contour_sheet, canvas) == 72U);
 static_assert(__builtin_offsetof(imaging_contour_sheet, paper) == 88U && sizeof(imaging_contour_search) == 20U && alignof(imaging_contour_search) == 4U);
-static_assert(sizeof(imaging_coherent_lines) == 72U && alignof(imaging_coherent_lines) == 4U && __builtin_offsetof(imaging_coherent_lines, structure) == 64U);
+static_assert(sizeof(imaging_coherent_lines) == 88U && alignof(imaging_coherent_lines) == 4U && __builtin_offsetof(imaging_coherent_lines, structure) == 64U);
 static_assert(sizeof(Edge_matte) == 56U && alignof(Edge_matte) == 4U);
 static_assert(sizeof(Adaptive_sharpen_parameters) == 28U && alignof(Adaptive_sharpen_parameters) == 4U);
 
@@ -138,7 +151,7 @@ static_assert(sizeof(Adaptive_sharpen_parameters) == 28U && alignof(Adaptive_sha
 
 typedef enum __attribute__((enum_extensibility(closed))) imaging_coherent_lines_role : uint32_t {
     imaging_coherent_lines_role_picture,
-    imaging_coherent_lines_role_form MEANING("Structure tensor of another form for the lines to join along"),
+    imaging_coherent_lines_role_form MEANING("Structure tensor of another form for the lines to join along, over the whole picture at any size"),
     imaging_coherent_lines_role_drawing
 } imaging_coherent_lines_role;
 

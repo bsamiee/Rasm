@@ -76,8 +76,12 @@ extension imaging_contour_line {
 }
 
 extension imaging_contour_sheet {
-    public init(paper: SIMD4<Float>, kept: Float = 1, lens: shading_camera_lens = .init(), canvas: imaging_canvas = .pixels) {
-        self.init(lens: lens, canvas: canvas, paper: .init(x: paper.x * paper.w, y: paper.y * paper.w, z: paper.z * paper.w, w: paper.w), kept: kept)
+    public init(
+        paper: SIMD4<Float>, kept: Float = 1, widest: Float = 0, lens: shading_camera_lens = .init(), canvas: imaging_canvas = .pixels, from origin: metal_grid_origin = .init(),
+        in whole: metal_grid_origin = .init()
+    ) {
+        self.init(
+            lens: lens, canvas: canvas, paper: .init(x: paper.x * paper.w, y: paper.y * paper.w, z: paper.z * paper.w, w: paper.w), kept: kept, widest: widest, origin: origin, whole: whole)
     }
 }
 
