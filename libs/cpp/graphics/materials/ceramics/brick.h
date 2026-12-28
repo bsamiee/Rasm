@@ -13,6 +13,7 @@
 #include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
+#include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
@@ -82,7 +83,7 @@ typedef struct material_kiln {
 #ifdef __METAL_VERSION__
     auto exposure(const uint element, const float2 center, const float2 period) const -> struct Kiln_exposure;
     auto distorted(const uint element, const float2 center, const float2 period) const -> Unit_distortion;
-    auto distorted(const uint4 elements, const Unit_points centers, const float2 period) const -> Unit_points;
+    auto distorted(const uint4 elements, const Point_lanes centers, const float2 period) const -> Point_lanes;
     auto fired(const Surface_state held, const struct Kiln_exposure kiln) const -> Surface_state;
 #endif
 } material_kiln;
@@ -194,7 +195,7 @@ inline auto material_kiln::distorted(const uint element, const float2 center, co
     return metal::any(float2(shrinkage) > 0.0F || float2(bow) != 0.0F) ? exposure(element, center, period).distortion(*this) : Unit_distortion{};
 }
 
-inline auto material_kiln::distorted(const uint4 elements, const Unit_points centers, const float2 period) const -> Unit_points {
+inline auto material_kiln::distorted(const uint4 elements, const Point_lanes centers, const float2 period) const -> Point_lanes {
     const auto heated = [&] {
         const uint4 roots = mixed_word(cell_root(seed) + elements);
         const auto draws = [&](const uint stream) { return mixed_word(mixed_word(mixed_word(roots + stream))); };
@@ -244,9 +245,9 @@ inline auto material_kiln::distorted(const uint4 elements, const Unit_points cen
         const float4 lot = total > 0.0F ? allotted() : float4(0.0F);
         const float4 stray = strays > 0.0F ? metal::max(1.0F - ranked(unit_draws(cell_word(draw, 2)), 7U) / strays, 0.0F) : float4(0.0F);
         const float4 temperature = heat + lot + spread * normal_quantile(unit_draws(cell_word(draw, 0))) + stray;
-        return Unit_points::along(float2(shrinkage), metal::saturate(temperature));
+        return Point_lanes::along(float2(shrinkage), metal::saturate(temperature));
     };
-    return metal::any(float2(shrinkage) > 0.0F) ? heated() : Unit_points{};
+    return metal::any(float2(shrinkage) > 0.0F) ? heated() : Point_lanes{};
 }
 
 inline auto material_kiln::fired(const Surface_state held, const Kiln_exposure kiln) const -> Surface_state {
