@@ -62,7 +62,8 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
                    Session = view,
                    Controls = controls,
                }, doc, store)
-           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, model.Pictures,
+           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets,
+               state.Read.Map(targets => targets.Bind(declared.Subjects).Filter(static box => box.IsValid).Strict()), model.Pictures,
                signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(value: false)))))
            from host in use(() => new ViewportPaneHost(control.Host, doc, area) { PointerDepth = declared.PointerDepth })
            from preference in declared.Layout
@@ -94,12 +95,15 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from measured in sized
            from resized in HostEvent.Of<EventArgs>(handler => control.SizeChanged += handler, handler => control.SizeChanged -= handler).Within(_ => sized)
            from changed in HostEvent.Of(session.Changed).Within(_ => refresh >> sized)
+           from aimed in HostEvent.Of(state.Changed).PerTurn().Within(_ => area.Aimed)
            from scope in IO.env
            let shownInterface = new ShownInterface<TState>(session, model, control, area, dock, scope)
            from registered in when(panel.IsSome, declared.Register(doc)
                >> DocumentEvents.Closing.WithHeadless().In(doc).Within(_ => IO.lift(shownInterface.Dispose))).As()
            from observed in when(panel.IsSome, declared.Observe(doc, new(view.ValueIO, HostEvent.Of(view).Signal().Feed))).As()
            select shownInterface;
+
+    public IO<Unit> Arrange(Func<SessionLayout, SessionLayout> change) => (_area.Aimed >> Dock.Change(change)).OnMainThread;
 
     public IO<SKImage> Picture(ViewCaptureSettings settings)
         => (from captured in use(IO.lift(() => Optional(ViewCapture.CaptureToBitmap(settings)).ToFin(Fault.Of(RhinoReason.Missing, settings))))
