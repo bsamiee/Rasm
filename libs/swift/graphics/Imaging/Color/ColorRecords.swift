@@ -200,7 +200,7 @@ extension Picture_grain {
 
 extension Bright_pass_parameters { public static let standard = Self(threshold: 0.65, knee: 0.15) }
 
-extension Edge_source_luma_parameters { public static let standard = Self(luminance: .init(Gamut.sRGB.luminanceWeights)) }
+extension imaging_edge_source { public init(_ measure: imaging_measure) { self.init(measure: measure, light: .init(Gamut.sRGB.luminanceWeights)) } }
 
 extension Lens_focus {
     public init(focalLength: Float, fNumber: Float, sensorHeight: Float, at distance: Float, tilt: SIMD2<Float> = .zero, curvature: Float = 0) {

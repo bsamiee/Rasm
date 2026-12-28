@@ -14,8 +14,8 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/metals/heat.h"
-#include "graphics/materials/structure/constituents.h"
 #include "graphics/materials/structure/fractures.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -93,8 +93,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const Dual<2> roped = crest * ropes.height() + (ropes.active() && refolding > 0.0F ? refolded() : Dual<2>());
 
         const float weathered = age * (1.0F + crest.value);
-        const auto body = color.knots.count > 0U ? with<&material_constituent::color>(crust.body, color(weathered).rgb) : crust.body;
-        const auto made = with<&material_matrix::body, &material_matrix::seed>(crust, body, branch(crust.seed, piece.name));
+        const auto made = with<&material_matrix::seed>(color.knots.count > 0U ? crust.colored(color(weathered).rgb) : crust, branch(crust.seed, piece.name));
         const auto filmed = [&](const Surface_state skin) {
             const auto film = with<&material_rind::loss>(glass, with<&material_detachment::age>(glass.loss, age));
             const auto colored =
@@ -108,7 +107,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const material_fractures network = cracked ? cracks.cracks(depth, piece.name) : material_fractures{};
         const Fractured found = cracked ? cracks.split(network, bare, 1.0F) : Fractured{.edge = INFINITY, .stock = flow};
         const auto skinned = [&](const Surface_state plate) {
-            const Surface_state chilled = made(plate.with<&Surface_state::stock>(with<&Surface_location::curvature>(plate.stock, flow.curvature + found.bend)));
+            const Surface_state chilled = made(plate);
             return glass.thickness > 0.0F ? filmed(chilled) : chilled;
         };
         const Surface_state cooled = cracked ? fractured(network, found, bare, skinned) : skinned(bare);
@@ -131,7 +130,7 @@ inline auto material_lava::operator()(const Surface_state substrate) const -> Su
         const Surface_state laid =
             glowing.with<&Surface_state::stock, &Surface_state::height, &Surface_state::coat, &Surface_state::edge, &Surface_state::age, &Surface_state::element, &Surface_state::constituent>(
                 at, height, height, spread ? beneath.edge : edge, age, spread ? beneath.element : piece.name, 0U);
-        return spread ? laid : covered(beneath, laid, coverage(edge) * reach.seen(at));
+        return spread ? laid : covered(beneath, laid, shape_coverage(edge) * reach.seen(at));
     };
     return fold(Steps<material_heap_layers + 1>(count + sheets), substrate, flowing);
 }

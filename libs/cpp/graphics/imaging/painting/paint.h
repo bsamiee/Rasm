@@ -24,7 +24,7 @@ typedef enum imaging_paint_limit : uint32_t {
     imaging_paint_limit_planes MEANING("Planes of four pigments") = 2U,
     imaging_paint_limit_scales = 14U,
     imaging_paint_limit_levels = 16U,
-    imaging_paint_limit_rounds = 8U,
+    imaging_paint_limit_rounds = 6U,
     imaging_paint_limit_drawings = 16U
 } imaging_paint_limit;
 
@@ -56,7 +56,8 @@ typedef struct imaging_paint_sheet {
     packed_float2 relief_size MEANING("Width and height the picture of its relief covers, meters. The picture repeats beyond them");
     float relief_angle PARAMETER(parameter_unit_radian, -3.1415927F, 3.1415927F, "Turn of that picture on the sheet");
     float tooth PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Height of one unit of that picture, 1 for a picture that holds meters") USUAL(2.0e-5F, 5.0e-4F);
-    float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its pores the size closes. A sheet with little drinks a wash and lets it bleed past its edge") USUAL(0.6F, 1.0F);
+    float sizing PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of its pores the size closes. A sheet with little drinks a wash, lets it bleed past its edge and dries without a rim")
+        USUAL(0.6F, 1.0F);
 } imaging_paint_sheet;
 
 // --- [WATER]
@@ -65,7 +66,8 @@ typedef struct imaging_paint_water {
     float viscosity PARAMETER(parameter_unit_pascal_second, 5.0e-4F, 1.0e+7F, "Viscosity of the wet paint at rest, 0.001 for water and over 1000 for paint that holds a brush mark")
         USUAL(1.0e-3F, 1.0e+4F);
     float drying PARAMETER(parameter_unit_second, 1.0F, 1.0e+8F, "Time a film 100 um deep takes to dry") USUAL(200.0F, 2000.0F);
-    float rim PARAMETER(parameter_unit_one, 0.0F, 16.0F, "How much faster water leaves at the edge of a wash than in its middle, which draws pigment to a dark edge") USUAL(0.5F, 4.0F);
+    float rim PARAMETER(parameter_unit_one, 0.0F, 16.0F, "Share by which water leaves faster a millimeter from the edge of a wash than in its middle, which draws pigment to a dark edge")
+        USUAL(0.2F, 1.5F);
     float spreading PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Distance colors spread into each other in still water") USUAL(0.0F, 5.0e-3F);
     float straying PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Unevenness of the way water takes, at every size, which breaks fronts and rims") USUAL(0.2F, 0.9F);
     float tilt PARAMETER(parameter_unit_radian, 0.0F, 1.5F, "Angle the sheet is tilted by") USUAL(0.0F, 0.6F);
@@ -74,9 +76,11 @@ typedef struct imaging_paint_water {
 } imaging_paint_water;
 
 typedef struct imaging_paint_round {
-    float cell MEANING("Side of a cell at this scale, meters");
+    float cell MEANING("Side of a cell of the grid, meters");
     float seconds MEANING("Time that passes in one round");
-    uint32_t scale MEANING("Doublings of a pixel in a cell");
+    float kept MEANING("Share of the water that may stay at most, 0 for the round that dries the sheet");
+    uint32_t stride MEANING("Cells between two that exchange paint");
+    uint32_t scale MEANING("Draw of the ways, one for each scale");
 } imaging_paint_round;
 
 // --- [WORK]
@@ -135,7 +139,7 @@ typedef enum __attribute__((enum_extensibility(closed))) imaging_paint_role : ui
 } imaging_paint_role;
 
 static_assert(sizeof(imaging_paint_pigment) == sizeof(metal_pigment) + 16U && sizeof(imaging_paint_palette) == 8U * sizeof(imaging_paint_pigment) + 16U && alignof(imaging_paint_palette) == 4U);
-static_assert(sizeof(imaging_paint_sheet) == 36U && sizeof(imaging_paint_water) == 32U && sizeof(imaging_paint_round) == 12U && sizeof(imaging_paint_wash) == 68U);
+static_assert(sizeof(imaging_paint_sheet) == 36U && sizeof(imaging_paint_water) == 32U && sizeof(imaging_paint_round) == 20U && sizeof(imaging_paint_wash) == 68U);
 static_assert(sizeof(imaging_paint_step) == 12U + sizeof(imaging_paint_wash) + sizeof(imaging_paint_brush) && alignof(imaging_paint_step) == 4U);
 static_assert(imaging_paint_role_drawings + 2U * imaging_paint_limit_drawings <= 64U);
 
@@ -326,6 +330,11 @@ static inline auto paint_prominence(const metal::texture2d_array<float, metal::a
         return held + painting.read(uint2(place), sheet).x / float(taps);
     });
     return painting.read(at, sheet).x - around;
+}
+
+static inline auto paint_column(const float prominence, const float water) -> float {
+    const float around = water + metal::abs(prominence);
+    return 1.0F - safe_div(prominence * water, around * around);
 }
 
 static inline auto paint_contact(const float prominence, const float reach) -> float {

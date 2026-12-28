@@ -406,7 +406,7 @@ let layouts: [Target] = [
             "analysis", "camera", "color", "depth", "film", "masks", "painting", "patterns", "print", "procedural", "relief", "video", "warping", "filters/affine_grid.metal",
             "filters/antialiasing.metal", "filters/blur.metal", "filters/convolution.metal", "filters/debanding.metal", "filters/deconvolution.metal", "filters/distance_transform.metal",
             "filters/downsampling.metal", "filters/edges.metal", "filters/guided.metal", "filters/local_tone.metal", "filters/morphology.metal", "filters/neural_network.metal",
-            "filters/outlines.metal", "filters/repair.metal", "filters/restoration.metal", "presentation.metal", "relighting.cpp", "relighting.metal"
+            "filters/outlines.metal", "filters/repair.metal", "filters/restoration.metal", "filters/sharpening.metal", "presentation.metal", "relighting.cpp", "relighting.metal"
         ], sources: ["pixel_format.m", "filters/blur.cpp"], publicHeadersPath: ".", cSettings: cSettings + [.unsafeFlags([nativeInclude])],
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
     .systemLibrary(name: "MaterialsLayout", path: "libs/cpp/graphics/materials"), .systemLibrary(name: "ReconstructionLayout", path: "libs/cpp/graphics/reconstruction"),
@@ -421,9 +421,15 @@ let layouts: [Target] = [
     .target(
         name: "VectorLayout", dependencies: ["SchedulingLayout", "ShadingLayout"], path: "libs/cpp/graphics/vector",
         exclude: ["chains.metal", "compositing.metal", "contours.metal", "coverage.metal", "glyphs.metal", "media.json", "media.metal", "nearest.metal", "outlines.metal", "paints.metal", "picture.mm", "ribbons.metal", "tiles.metal"],
-        sources: ["contours.cpp", "drawings.cpp", "glyphs.cpp", "hatching.cpp", "nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
+        sources: ["contours.cpp", "drawings.cpp", "fitting.cpp", "glyphs.cpp", "hands.cpp", "hatching.cpp", "nearest.cpp", "paths.cpp", "windows.cpp"], publicHeadersPath: ".",
         cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")]),
-    .systemLibrary(name: "ViewportLayout", path: "libs/cpp/graphics/viewport")
+    .target(
+        name: "ViewportLayout", dependencies: ["ImagingLayout", "SchedulingLayout", "ShadingLayout", "VectorLayout"], path: "libs/cpp/graphics/viewport",
+        exclude: [
+            "exposure.metal", "layers.metal", "lines.metal", "marks.metal", "measures.metal", "normals.metal", "runs.metal", "sections.metal", "terrain.metal", "tones.metal", "view.metal",
+            "visibility.metal"
+        ], sources: ["lines.cpp", "marks.cpp", "measures.cpp", "normals.cpp", "terrain.cpp", "tones.cpp", "visibility.cpp"], publicHeadersPath: ".",
+        cxxSettings: cxxSettings + [.unsafeFlags([nativeInclude, "-fcxx-modules"]), .disableWarning("nullability-extension")])
 ]
 
 let plugins: [Target] = [

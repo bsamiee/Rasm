@@ -6,7 +6,6 @@
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/instantiation.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/textures.h"
@@ -79,11 +78,11 @@ template <typename Marks, typename Guide>
     output.write(float4(metal::max(held.xy, sides), metal::fmin(held.z, metal::fmin(nearest.x, nearest.y)), 0.0F), position);
 }
 
-INSTANTIATE_KERNEL("outlines_identity", outline_marks, Outlines_identity_parameters, float);
-INSTANTIATE_KERNEL("outlines_uint_identity", outline_marks, Outlines_identity_parameters, uint);
-INSTANTIATE_KERNEL("outlines_int_identity", outline_marks, Outlines_identity_parameters, int);
-INSTANTIATE_KERNEL("outlines_crease", outline_marks, Outlines_crease_parameters, float);
-INSTANTIATE_KERNEL("outlines_silhouette", outline_marks, Outlines_silhouette_parameters, float);
+INSTANTIATE("outlines_identity", kernel, outline_marks, Outlines_identity_parameters, float);
+INSTANTIATE("outlines_uint_identity", kernel, outline_marks, Outlines_identity_parameters, uint);
+INSTANTIATE("outlines_int_identity", kernel, outline_marks, Outlines_identity_parameters, int);
+INSTANTIATE("outlines_crease", kernel, outline_marks, Outlines_crease_parameters, float);
+INSTANTIATE("outlines_silhouette", kernel, outline_marks, Outlines_silhouette_parameters, float);
 
 [[kernel]] void outline_claim(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> marks [[texture(1)]],

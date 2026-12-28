@@ -158,9 +158,13 @@ auto fits(const material_parameter& parameter, double value) -> bool {
     });
 }
 
+auto is_combined(const material_parameter& parameter) -> bool { return (parameter.flags & material_parameter_flags_combined) != 0U; }
+
 auto is_case(const material_parameter& parameter, double value) -> bool {
-    return parameter.case_count == 0U
-           || std::ranges::any_of(viewed(parameter.cases, parameter.case_count), [&](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
+    const auto cases = viewed(parameter.cases, parameter.case_count);
+    const auto every = std::ranges::fold_left(cases | std::views::transform(&material_case::value), std::int64_t{}, std::bit_or{});
+    const bool sums = is_combined(parameter) && value >= 0.0 && value <= static_cast<double>(every) && std::is_eq(std::trunc(value) <=> value) && (static_cast<std::int64_t>(value) & ~every) == 0;
+    return cases.empty() || sums || std::ranges::any_of(cases, [&](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
 }
 
 auto nearest(const material_parameter& parameter, double value) -> double {
@@ -178,7 +182,13 @@ auto entry_of(auto& rows, const Record& wanted, std::size_t index) -> decltype(r
 auto number_json(const material_parameter& parameter, double value) -> glz::generic {
     const auto cases = viewed(parameter.cases, parameter.case_count);
     const auto choice = std::ranges::find_if(cases, [&](const material_case& held) { return std::is_eq(static_cast<double>(held.value) <=> value); });
-    return choice != cases.end() ? glz::generic(std::string_view{choice->name}) : glz::generic(value);
+    const auto sum = [&] {
+        const auto held = static_cast<std::int64_t>(value);
+        return cases | std::views::filter([&](const material_case& one) { return one.value != 0 && (one.value & held) == one.value; }) | std::views::transform([](const material_case& one) static {
+            return glz::generic(std::string_view{one.name});
+        }) | std::ranges::to<glz::generic::array_t>();
+    };
+    return choice != cases.end() ? glz::generic(std::string_view{choice->name}) : is_combined(parameter) && is_case(parameter, value) ? glz::generic(sum()) : glz::generic(value);
 }
 
 auto lanes_json(const material_parameter& parameter, const std::array<double, 4U>& value, std::uint32_t lanes) -> glz::generic {
@@ -489,17 +499,24 @@ auto number(const glz::generic& value, const std::string& place, parameter_scala
 }
 
 auto lane_of(const material_parameter& parameter, const glz::generic& value, const std::string& place) -> std::expected<double, Refusal> {
+    const auto* const names = is_combined(parameter) ? value.get_if<glz::generic::array_t>() : nullptr;
+    const auto sum = [&] {
+        return data::outcomes::fold(std::views::indices(names->size()), std::int64_t{}, [&](std::int64_t held, std::size_t index) {
+            return lane_of(parameter, (*names)[index], indexed(place, index)).transform([&](double one) { return held | static_cast<std::int64_t>(one); });
+        }).transform([](std::int64_t held) static { return static_cast<double>(held); });
+    };
     const auto* const text = value.get_if<std::string>();
     const auto cases = viewed(parameter.cases, parameter.case_count);
     const auto choice = std::ranges::find_if(cases, [&](const material_case& held) { return text != nullptr && *text == held.name; });
-    return text == nullptr         ? number(value, place, parameter.scalar)
+    return names != nullptr        ? sum()
+           : text == nullptr       ? number(value, place, parameter.scalar)
            : cases.empty()         ? refused(material_refusal_unfit, place, std::format("is {}, no number", shown(value)))
            : choice == cases.end() ? refused(material_refusal_unknown, place, std::format("is {}, no choice of it. {}", shown(value), offered(*text, cases_of(parameter))))
                                    : std::expected<double, Refusal>{static_cast<double>(choice->value)};
 }
 
 auto lanes_of(const material_parameter& parameter, const glz::generic& value, std::uint32_t lanes, const std::string& place) -> std::expected<std::array<double, 4U>, Refusal> {
-    const auto* const row = value.get_if<glz::generic::array_t>();
+    const auto* const row = is_combined(parameter) ? nullptr : value.get_if<glz::generic::array_t>();
     std::array<double, 4U> made{};
     const auto lane = [&](std::uint32_t index) {
         return lane_of(parameter, row != nullptr ? (*row)[index] : value, row != nullptr ? indexed(place, index) : place).transform([&](double held) { made[index] = held; });
@@ -676,7 +693,7 @@ struct Record_decoder {
 
     auto control(Control& held, const material_parameter& parameter, const glz::generic& value, const std::string& place, const Control* _Nullable standing) const -> std::expected<void, Refusal> {
         const auto* const text = value.get_if<std::string>();
-        const auto* const row = value.get_if<glz::generic::array_t>();
+        const auto* const row = is_combined(parameter) ? nullptr : value.get_if<glz::generic::array_t>();
         const auto* const object = value.get_if<glz::generic::object_t>();
         const auto fixed = [&](std::uint32_t lane, const glz::generic& item, const std::string& at) {
             return lane_of(parameter, item, at).transform([&](double number) {
@@ -714,9 +731,10 @@ struct Record_decoder {
         const bool names = parameter.kind == material_parameter_kind_entry || parameter.kind == material_parameter_kind_surface || parameter.kind == material_parameter_kind_word;
         const bool lanes_changed = object != nullptr && !object->empty() && object->begin()->first.starts_with('[');
         const bool complete = row != nullptr && (row->size() == parameter.lanes || (parameter.kind == material_parameter_kind_color && row->size() + 1U == parameter.lanes));
-        return value.is_null()                                 ? restore()
-               : names && text != nullptr                      ? name()
-               : names && object != nullptr                    ? refused(material_refusal_unfit, place, "names something and follows no field")
+        return value.is_null()                                                                   ? restore()
+               : names && text != nullptr                                                        ? name()
+               : names && object != nullptr && member(value, "value") && !member(value, "field") ? control(held, parameter, *member(value, "value"), place, standing)
+               : names && object != nullptr                                                      ? refused(material_refusal_unfit, place, "names something and follows no field")
                : lanes_changed                                 ? each(*object, [&](const auto& item) { return lane(index_of(item.first), item.second, joined(place, item.first)); })
                : object != nullptr                             ? follow(held, parameter, *object, place, 0U, parameter.lanes)
                : text != nullptr && parameter.case_count == 0U ? pass()
@@ -1022,7 +1040,12 @@ struct Writer {
 
     static auto allowed(const material_parameter& parameter, double value, const std::string& place) -> std::expected<void, Refusal> {
         const auto unit = std::string_view{parameter.code} == "1" || std::string_view{parameter.code}.empty() ? std::string{} : std::format(" {}", parameter.code);
-        return !is_case(parameter, value) ? refused(material_refusal_unknown, place, std::format("is {}, no choice of it. {}", printed_number(value), offered({}, cases_of(parameter))))
+        const auto [least, most] =
+            parameter.case_count > 0U ? std::ranges::minmax(viewed(parameter.cases, parameter.case_count) | std::views::transform(&material_case::value)) : std::ranges::min_max_result<std::int64_t>{};
+        return !is_case(parameter, value) ? refused(material_refusal_outside,
+                                                place,
+                                                std::format("is {}, no choice of it. {}", printed_number(value), offered({}, cases_of(parameter))),
+                                                {static_cast<double>(least), static_cast<double>(most)})
                : !fits(parameter, value)  ? refused(material_refusal_outside,
                                                 place,
                                                 std::format("is {}{}, outside {} to {}", printed_number(value), unit, printed_number(parameter.least), printed_number(parameter.most)),

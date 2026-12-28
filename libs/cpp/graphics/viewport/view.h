@@ -5,14 +5,24 @@
 #endif
 
 #include "graphics/shading/camera.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/surfaces/location.h"
 #include "graphics/shading/textures.h"
 #include "graphics/shading/visibility.h"
 
+// --- [VALUES] --------------------------------------------------------------------------
+
+enum : uint32_t { viewport_surface_roles MEANING("Roles every operation on a surface starts with, those of viewport_surface_role") = 4U };
+
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_surface_role : uint32_t {
+    viewport_surface_role_positions MEANING("Point each pixel sees in meters, its coverage in alpha"),
+    viewport_surface_role_normals MEANING("Unit directions in the world. Left out, each flat face gives its own"),
+    viewport_surface_role_identities MEANING("Object, material and cut, as viewport_identity_packed holds them"),
+    viewport_surface_role_depths MEANING("Depths as the camera codes them, read where no positions are bound")
+} viewport_surface_role;
 
 typedef struct viewport_plane {
     packed_float3 origin;

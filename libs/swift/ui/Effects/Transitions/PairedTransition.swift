@@ -101,7 +101,7 @@ extension PictureTransition where Geometry: LayerGeometry {
         let mask = stage.changes ? guide?.coverage?.picture(in: frame.bounds.size)?.image : nil
         let seen: [Shader.Argument] = [.float3(extent.x, extent.y, Float(frame.context.pixelLength)), .image(mask ?? EffectDraw.blank)]
         let lane: (function: String, size: CGSize, arguments: [Shader.Argument])? =
-            switch (stage.changes ? record.waiting : nil, destination, mask) {
+            switch (stage.changes ? record.waiting(over: extent) : nil, destination, mask) {
             case (let prisms?, _, _): ("effect_prism_delays_view", prisms, records + TransitionFieldGrid.arguments(guide?.grid) + seen)
             case (nil, .some, .some): ("effect_transition_guide_view", whole, [record.scene.data] + seen)
             default: nil
@@ -133,9 +133,10 @@ extension TransitionFieldGrid {
 extension effect_transition_scene { fileprivate var data: Shader.Argument { .data(Data(elements: [self])) } }
 
 extension effect_transition {
-    fileprivate var waiting: CGSize? {
+    fileprivate func waiting(over extent: SIMD2<Float>) -> CGSize? {
         let readsLayer = scene.wipe.influence > 0 && scene.wipe.guide.kind == .light
-        return geometry == .prisms && scene.timing.stagger > 0 && !readsLayer ? CGSize(width: CGFloat(max(1, prisms.count.x)), height: CGFloat(max(1, prisms.count.y))) : nil
+        let count = effect_transition_counted(prisms.count, extent)
+        return geometry == .prisms && scene.timing.stagger > 0 && !readsLayer ? CGSize(width: CGFloat(max(1, count.x)), height: CGFloat(max(1, count.y))) : nil
     }
 }
 

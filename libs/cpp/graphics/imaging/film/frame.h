@@ -22,6 +22,11 @@ struct Film_place {
     float2 at;
     int turn;
 };
+
+struct Film_picture {
+    float2 texel;
+    float share;
+};
 #endif
 
 typedef struct Film_frame {
@@ -37,6 +42,7 @@ typedef struct Film_frame {
     auto texel(float2 point) const -> float2;
     auto strip(float2 point, float period, int first = 0) const -> Film_place;
     auto after(int first, float2 point) const -> float2;
+    auto picture(float2 film) const -> Film_picture;
     auto draws(uint stream) const -> uint;
     auto drift(uint stream, float pace) const -> float;
 #endif
@@ -52,6 +58,14 @@ typedef struct Film_span {
 #endif
 } Film_span;
 
+typedef struct imaging_film_stop {
+    float start PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time of the shot at which the film stops in the gate");
+    float length PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time it stands there before it runs on, 0 to the end of the shot") USUAL(0.0F, 30.0F);
+    float crawl PARAMETER(parameter_unit_micrometer, -1.0e+5F, 1.0e+5F, "Um a second at which the stopped film creeps on at first, above 0 toward the next frame") USUAL(0.0F, 3000.0F);
+    float settling PARAMETER(parameter_unit_second, 0.0F, 1.0e+5F, "Time in which that creep slows to 37 percent. It rests where it ends and does not come back") USUAL(0.2F, 5.0F);
+} imaging_film_stop;
+
+static_assert(sizeof(imaging_film_stop) == 16U && alignof(imaging_film_stop) == 4U);
 static_assert(sizeof(Film_gauge) == 20U && alignof(Film_gauge) == 4U);
 static_assert(sizeof(Film_frame) == 44U && alignof(Film_frame) == 4U);
 static_assert(sizeof(Film_span) == 12U && alignof(Film_span) == 4U);
@@ -88,6 +102,15 @@ static inline int32_t film_frame_index(const Film_gauge gauge, const double seco
     const int32_t whole = (int32_t)held;
     const int32_t index = held < (double)whole ? whole - 1 : whole;
     return gauge.rate < 0.0F ? -index : index;
+}
+
+static inline double imaging_film_stood(const imaging_film_stop stop, const double seconds) {
+    const double since = seconds > (double)stop.start ? seconds - (double)stop.start : 0.0;
+    return stop.length > 0.0F && since > (double)stop.length ? (double)stop.length : since;
+}
+
+static inline float imaging_film_crawled(const imaging_film_stop stop, const double seconds) {
+    return stop.settling > 0.0F ? -stop.crawl * stop.settling * __builtin_expm1f(-(float)imaging_film_stood(stop, seconds) / stop.settling) : 0.0F;
 }
 
 static inline Film_gauge imaging_film_gauge_covering(const Film_gauge gauge, const packed_float2 picture) {
@@ -140,6 +163,14 @@ inline auto Film_frame::strip(const float2 point, const float period, const int 
 }
 
 inline auto Film_frame::after(const int first, const float2 point) const -> float2 { return rotation(gauge.travel) * point + float2(0.0F, float(long(index) - long(first)) * gauge.pitch); }
+
+inline auto Film_frame::picture(const float2 film) const -> Film_picture {
+    const metal::float2x2 axes = rotation(gauge.travel);
+    const float2 framed(film.x, film.y - gauge.pitch * metal::rint(film.y / gauge.pitch));
+    const float2 half_frame = 0.5F * metal::float2x2(metal::abs(axes[0]), metal::abs(axes[1])) * float2(gauge.picture);
+    const float2 covered = metal::saturate(0.5F + (half_frame - metal::abs(framed)) / pixel);
+    return {texel(metal::transpose(axes) * framed), covered.x * covered.y};
+}
 
 inline auto Film_frame::draws(const uint stream) const -> uint { return imaging_film_draws(*this, stream); }
 

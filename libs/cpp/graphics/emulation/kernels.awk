@@ -29,12 +29,18 @@ function registered(form, called, name) {
     return "template struct metal::Registered_kernel<[] { " called "(); }, " name ", " (reads[form] ? "true" : "false") ", " (sizes[form] != "" ? sizes[form] : "0") ">;"
 }
 
+function listed(row) {
+    if (library || !marked) {
+        print row
+    }
+}
+
 function read_kernel(text, templated, form, name) {
     form = declared(text)
     name = within(text, "host_name")
     if (text ~ /;$/) {
         form = text ~ /decltype\(/ ? substr(within(text, "decltype"), 1, index(within(text, "decltype"), "<") - 1) : form
-        print registered(form, instantiated(text, form), name)
+        listed(registered(form, instantiated(text, form), name))
         return
     }
     sizes[form] = within(text, "required_threads_per_threadgroup")
@@ -103,7 +109,24 @@ declaring {
 
 { print }
 
-/^#/ || /^[ \t]*$/ { next }
+/^#/ {
+    marked = 1
+    library = library || /metal_kernels"/
+    next
+}
+
+/^[ \t]*$/ { next }
+
+!open && /^ *template .*;$/ && /\[\[[^]]*kernel[^]]*\]\]/ {
+    total = split($0, statements, ";")
+    for (at_statement = 1; at_statement < total; ++at_statement) {
+        if (statements[at_statement] ~ /\[\[[^]]*kernel/) {
+            read_kernel(statements[at_statement] ";", 0)
+        }
+    }
+    previous = $0
+    next
+}
 
 !open && /\[\[[^]]*kernel[^]]*\]\]/ {
     open = 1
@@ -123,6 +146,6 @@ open {
 
 END {
     for (at = 1; at <= count; ++at) {
-        print plain[at]
+        listed(plain[at])
     }
 }

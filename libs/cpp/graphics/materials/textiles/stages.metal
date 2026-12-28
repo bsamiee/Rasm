@@ -1,0 +1,25 @@
+#include "cutwork.h"
+#include "graphics/materials/program.h"
+#include "graphics/materials/stated_steps.h"
+#include "laid_work.h"
+#include "netting.h"
+#include "plaiting.h"
+#include "sequins.h"
+#include "stitching.h"
+
+// --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+MATERIAL_JOIN(material_applique);
+MATERIAL_STAGE(material_beadwork);
+MATERIAL_STAGE(material_cutwork);
+MATERIAL_STAGE(material_drawn_cloth);
+MATERIAL_STAGE(material_laid_work);
+MATERIAL_STAGE(material_netting);
+MATERIAL_STAGE(material_plaiting);
+MATERIAL_STAGE(material_quilting);
+MATERIAL_STAGE(material_sequins);
+MATERIAL_STAGE(material_stitching);
+
+MATERIAL_SPACINGS(material_laid_work);
+MATERIAL_SPACINGS(material_plaiting);
+MATERIAL_SPACINGS(material_sequins);

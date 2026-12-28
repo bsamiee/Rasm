@@ -42,7 +42,7 @@ struct EffectBudgetTests {
         expectKept(BlurEffect.Gaussian(), shader_field_blur.self)
         expectKept(BlurEffect.Backdrop(), shader_backdrop_blur.self)
         expectKept(OpticsEffect.VelocityMotionBlur(), shader_directional_blur.self)
-        expectKept(LightingEffect.LayerStyles(stroke: .init(width: 4)), shader_layer_styles.self)
+        expectKept(LayerBody.clearGlass, metal_surface_properties.self)
         expectKept(FinishingEffect.Deband(), Deband.self)
         expectKept(MediaEffect.BlockGlitch(), Glitch.self)
     }

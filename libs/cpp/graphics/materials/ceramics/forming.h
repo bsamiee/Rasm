@@ -35,6 +35,7 @@ typedef struct material_clay_crack {
 } material_clay_crack;
 
 typedef struct material_forming {
+    uint32_t name WORD("Name a lot finds it by");
     material_clay_mark_rows marks MEANING("Marks of the tools and the hand, in any number");
     material_guide press MEANING("Relief of the mold, a roller or a stamp in the frame of each piece, in meters proud of the face");
     uint32_t pressed PARAMETER(parameter_unit_one, 0, 7, "Sides that relief is on, 1 the laid face, 2 the ends and 4 the beds added together, 0 for all");
@@ -50,6 +51,8 @@ typedef struct material_forming {
     auto shaped(const Surface_state held, const float skin, const float cracked = 0.0F) const -> Surface_state;
 #endif
 } material_forming;
+
+ROWS(material_forming);
 
 #ifdef __METAL_VERSION__
 
@@ -67,7 +70,18 @@ struct Opened_body {
 
 // --- [PIECES]
 
+template <typename Entry, typename Rows>
+[[gnu::always_inline]] static inline auto entry_named(const Rows rows, const uint name) -> Entry {
+    const auto held = [&]() -> Entry {
+        const uint found = row_named<&Entry::name>(rows, name);
+        return rows.first[found < rows.count ? found : 0U];
+    };
+    return rows.count > 0U ? held() : Entry{};
+}
+
 static inline auto cut_through(const Surface_unit unit) -> bool { return unit.face != 0U && unit.sawn != 0U; }
+
+static inline auto on_side(const Surface_unit unit, const uint sides) -> bool { return sides == 0U || ((sides >> unit.face) & 1U) != 0U; }
 
 inline auto Opened_body::of(const Surface_state held) -> Opened_body {
     const Surface_unit unit = held.unit;
@@ -97,12 +111,12 @@ inline auto material_clay_crack::opened(const Surface_state held, const float cr
     return draw.x < share + cracked && gape > 0.0F && metal::all(metal::isfinite(half_extent)) ? split() : Dual<2>();
 }
 
-inline auto material_forming::shaped(const Surface_state held, const float skin, const float cracked) const -> Surface_state {
+[[gnu::always_inline]] inline auto material_forming::shaped(const Surface_state held, const float skin, const float cracked) const -> Surface_state {
     const Surface_unit unit = held.unit;
     const Dual<2> worn = held.surroundings.worn;
     const Dual<2> left = worn.value > 0.0F ? unit_coverage(worn - metal::max(skin, finest_relief)) : Dual<2>(1.0F);
     const Dual<2> face = cut_through(unit) ? Dual<2>() : (1.0F - unit.broken.field()) * left;
-    const auto touched = [&](const uint sides) { return face.value > 0.0F && (sides == 0U || ((sides >> unit.face) & 1U) != 0U); };
+    const auto touched = [&](const uint sides) { return face.value > 0.0F && on_side(unit, sides); };
     const Dual<2> struck = fold(Steps<field_rows_limit>(marks.count), Dual<2>(), [&](const uint index, const Dual<2> before) {
         const material_clay_mark mark = marks.first[index];
         const float run = mark.strands.length;

@@ -11,6 +11,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -72,7 +73,7 @@ inline auto material_drywall::operator()(const Surface_state substrate) const ->
         const float width = 0.5F * tape + (widest - 0.5F * tape) * float(index + 1U) / float(layers.count);
         const float fade = feather * width;
         const Dual<2> laid = unit_coverage(away - width + 0.5F * fade, fade);
-        return Joint_filler{below.build + laid / float(layers.count), below.ridges + band_coverage(away - width, 0.5F * finest_relief + 0.1F * fade) * ridge};
+        return Joint_filler{below.build + laid / float(layers.count), below.ridges + outline_coverage(away - width, finest_relief + 0.2F * fade) * ridge};
     });
     const Board_mark fixing = fixings.nearest(hung);
     const float fixed = float(unit_draws(uint2(fixing.key)).x < popped);
@@ -81,7 +82,7 @@ inline auto material_drywall::operator()(const Surface_state substrate) const ->
     const Dual<2> sheet = hung.height;
     const Surface_state filler = filled.value > 0.0F ? compound(hung) : hung;
     const Dual<2> bedded = hung.bed + (filler.height - hung.height) + build + (butted ? crown : 0.0F);
-    const Dual<2> taping = taped && print > 0.0F ? coverage(away - 0.5F * tape, 0.1F * tape) * print : Dual<2>();
+    const Dual<2> taping = taped && print > 0.0F ? shape_coverage(away - 0.5F * tape, 0.1F * tape) * print : Dual<2>();
     const Dual<2> rubbed = sanding.active() && filled.value > 0.0F ? sanding.relief(straight_guide(at, 0.0F)) * filled : Dual<2>();
     const Dual<2> body = mix(sheet, bedded, joint.build, 1.0F) + joint.ridges + taping + spotted * metal::mix(dish, pop, fixed) + rubbed;
     const Surface_state finished = hung.with<&Surface_state::surface,

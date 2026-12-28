@@ -92,12 +92,6 @@ typedef struct shading_slab_input {
     float cosine;
 } shading_slab_input;
 
-typedef struct shading_lens_input {
-    packed_float2 point;
-    float corner_radius;
-    uint32_t continuous;
-} shading_lens_input;
-
 typedef struct shading_film_input {
     metal_colorant colorants[2];
     float binder;
@@ -115,7 +109,6 @@ static_assert(sizeof(shading_sample_input) == 20 && alignof(shading_sample_input
 static_assert(sizeof(shading_mix_input) == 36 && alignof(shading_mix_input) == 4);
 static_assert(sizeof(shading_noise_input) == 152 && alignof(shading_noise_input) == 4);
 static_assert(sizeof(shading_segment_input) == 16 && sizeof(shading_slab_input) == 12);
-static_assert(sizeof(shading_lens_input) == 16 && alignof(shading_lens_input) == 4);
 static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) == 116);
 
 #ifdef __METAL_VERSION__
@@ -420,34 +413,21 @@ static_assert(sizeof(shading_film_input) == 144 && sizeof(shading_lamp_input) ==
     output[index] = packed_float4(passed.transmission.x, passed.radiance.x, passed.distance().x, shading::exponential_depth(input.extinction, 0.0F, input.slope, {0.0F, input.length}));
 }
 
-[[kernel]] void local_light_probe(device float* output [[buffer(0)]],
-    constant metal_local_light& light [[buffer(1)]],
+[[kernel]] void lamp_scattering_probe(device float* output [[buffer(0)]],
+    constant metal_light& light [[buffer(1)]],
     constant shading_segment_input& input [[buffer(2)]],
     constant uint& draws [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
     const shading::Medium medium{float3(0.0F), float3(input.extinction), float3(0.0F)};
     const auto open = [](const float3, const float3, const float) { return shading::Optical_depths{float3(0.0F), float3(0.0F), 1.0F, 1.0F}; };
-    const auto source = shading::local_scattering(light, metal_phase_parameters{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, float3(0.0F), float3(0.0F, 0.0F, 1.0F), open);
+    const Ray sight{float3(0.0F), float3(0.0F, 0.0F, 1.0F)};
+    const auto source = shading::in_scattering(shading::Light{light}, metal_phase_parameters{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, sight, fibonacci_point(index, draws).square, open);
     const auto media = [&](const float, const float) { return medium; };
     const float2 draw(0.5F, (float(index) + 0.5F) / float(draws));
     output[index] = shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, draw, media, source).radiance.x;
 }
 
 // --- [OPTICS]
-
-[[kernel]] void lens_probe(
-    device packed_float4* output [[buffer(0)]], const device shading_lens_input* inputs [[buffer(1)]], constant float& reach [[buffer(2)]], uint index [[thread_position_in_grid]]) {
-    const auto item = inputs[index];
-    const float2 point(item.point);
-    const Rounded_lens lens{float2(60.0F, 40.0F), item.corner_radius, 20.0F, item.continuous != 0U};
-    const auto height = [&](const float2 at) {
-        const float distance = Rounded_rectangle{lens.half_size, float4(item.corner_radius), float(lens.continuous)}(at.x, at.y).distance;
-        const float radial = metal::smoothstep(-item.corner_radius, 0.0F, distance);
-        return lens.thickness * metal::sqrt(1.0F - radial * radial);
-    };
-    const float3 normal = convex_lens_surface(lens, lens.contour(point), 1.0F).normal;
-    output[index] = packed_float4(float4(normal.xy / normal.z, central_difference(height, point, reach) / (-2.0F * reach)));
-}
 
 [[kernel]] void spectral_probe(device packed_float4* output [[buffer(0)]], const device metal_lens_glass* glasses [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const metal_lens_glass glass = glasses[index];

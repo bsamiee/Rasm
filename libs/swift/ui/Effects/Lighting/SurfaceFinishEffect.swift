@@ -11,19 +11,18 @@ public import SwiftUI
 internal enum FinishFunction: String, EffectFunction {
     case foil
     case glitter
-    case coat = "metallic_coat"
     case sweep = "specular_sweep"
 
     var usage: Shader.UsageType {
         switch self {
         case .foil, .glitter: .layerEffect
-        case .coat, .sweep: .colorEffect
+        case .sweep: .colorEffect
         }
     }
 
     var dithersColor: Bool {
         switch self {
-        case .foil, .coat: true
+        case .foil: true
         case .glitter, .sweep: false
         }
     }
@@ -51,36 +50,6 @@ public enum SurfaceFinishEffect: Sendable {
                 case .drag(let resting): context.interaction.location(resting: resting, whilePressed: true)
                 }
             return SIMD2(Float(point.x.isFinite ? min(max(point.x, 0), 1) : 0.5), Float(point.y.isFinite ? min(max(point.y, 0), 1) : 0.5))
-        }
-    }
-
-    public enum MetallicPreset: Hashable, CaseIterable, Sendable {
-        case chrome
-        case brushedAluminum
-        case titanium
-        case gold
-        case roseGold
-        case copper
-        case bronze
-        case gunmetal
-        case anodizedBlue
-        case satinSteel
-        case obsidian
-
-        public var parameters: (roughness: CGFloat, metalness: CGFloat, brushAmount: CGFloat, tint: SIMD4<Float>, specular: SIMD4<Float>) {
-            switch self {
-            case .chrome: (0.08, 0.98, 0.05, SIMD4(0.86, 0.88, 0.90, 1), SIMD4(1, 1, 1, 1))
-            case .brushedAluminum: (0.28, 0.88, 0.65, SIMD4(0.78, 0.80, 0.83, 1), SIMD4(0.95, 0.97, 1, 1))
-            case .titanium: (0.34, 0.82, 0.45, SIMD4(0.56, 0.55, 0.53, 1), SIMD4(0.88, 0.87, 0.85, 1))
-            case .gold: (0.20, 0.95, 0.20, SIMD4(0.92, 0.72, 0.24, 1), SIMD4(1.0, 0.92, 0.65, 1))
-            case .roseGold: (0.22, 0.92, 0.22, SIMD4(0.86, 0.58, 0.52, 1), SIMD4(1.0, 0.84, 0.78, 1))
-            case .copper: (0.26, 0.90, 0.35, SIMD4(0.84, 0.46, 0.28, 1), SIMD4(1.0, 0.76, 0.58, 1))
-            case .bronze: (0.36, 0.82, 0.40, SIMD4(0.60, 0.44, 0.24, 1), SIMD4(0.86, 0.72, 0.48, 1))
-            case .gunmetal: (0.38, 0.78, 0.30, SIMD4(0.24, 0.26, 0.30, 1), SIMD4(0.62, 0.66, 0.72, 1))
-            case .anodizedBlue: (0.30, 0.84, 0.42, SIMD4(0.20, 0.46, 0.78, 1), SIMD4(0.62, 0.82, 1.0, 1))
-            case .satinSteel: (0.32, 0.85, 0.50, SIMD4(0.66, 0.69, 0.73, 1), SIMD4(0.92, 0.94, 0.96, 1))
-            case .obsidian: (0.14, 0.62, 0.08, SIMD4(0.10, 0.11, 0.14, 1), SIMD4(0.70, 0.74, 0.82, 1))
-            }
         }
     }
 
@@ -148,43 +117,6 @@ public enum SurfaceFinishEffect: Sendable {
                 spike_reach: max(spikeReach, 0), spike_angle: Float(spikeAngle.radians))
             return EffectDraw(
                 FinishFunction.glitter, record, colors: [light.beam(tint, in: frame.context)], images: flakes.pictures(in: frame.bounds.size), reach: scatter.reach(in: frame.bounds.size))
-        }
-    }
-
-    @MemberwiseInit(.public) public struct MetallicCoat: DrawnEffect {
-        public var roughness: CGFloat = 0.28
-        public var metalness: CGFloat = 0.75
-        public var brushAmount: CGFloat = 0.35
-        public var tint: Color = .white
-        public var specularColor: Color = .white
-        public var highlight: Position = .pointer()
-        public var brushFrequency: SIMD2<Float> = SIMD2(180, 12)
-        public var brushAngle: Angle = .zero
-        public var highlightStrength: Float = 0.45
-        public var light: MaterialLighting.Light = .key
-        public var dome: Float = 0.55
-        public var relief: Float = 0.28
-        public var seed: UInt32 = 0
-
-        public init(_ preset: MetallicPreset) {
-            let look = preset.parameters
-            self.init(
-                roughness: look.roughness, metalness: look.metalness, brushAmount: look.brushAmount, tint: EffectContext.color(inLinearDisplayP3: look.tint),
-                specularColor: EffectContext.color(inLinearDisplayP3: look.specular))
-        }
-
-        public var drivers: EffectDriver { highlight.drivers }
-        public var authoredColors: Set<Color> { [tint, specularColor, light.color] }
-
-        public func draw(in frame: EffectFrame) -> EffectDraw {
-            let lamp = MaterialLighting.Light(
-                direction: light.direction, intensity: 1, color: EffectContext.color(inLinearDisplayP3: light.beam(specularColor, in: frame.context)), angularRadius: light.angularRadius)
-            let room = MaterialLighting(roughness: Float(roughness), environment: 1, lights: [lamp]).illumination(in: frame.context)
-            let record = shader_coat(
-                room: room.record, center: highlight.resolve(frame.context), pitch: pointwiseMax(.zero, brushFrequency), angle: Float(brushAngle.radians),
-                roughness: Float(min(max(roughness, 0.02), 1)), metalness: Float(min(max(metalness, 0), 1)), brush: Float(min(max(brushAmount, 0), 0.99)), intensity: max(0, highlightStrength),
-                dome: max(0, dome), relief: max(0, relief), seed: seed)
-            return EffectDraw(FinishFunction.coat, record, payload: room.lamps, colors: [frame.context.resolveRGBA(tint)])
         }
     }
 
@@ -286,9 +218,5 @@ extension Scatter {
 
 extension SurfaceEffect where Self == SurfaceFinishEffect.Foil { public static var foil: Self { Self() } }
 extension SurfaceEffect where Self == SurfaceFinishEffect.Glitter { public static var glitter: Self { Self() } }
-extension SurfaceEffect where Self == SurfaceFinishEffect.MetallicCoat {
-    public static var metallicCoat: Self { Self() }
-    public static func metallicCoat(_ preset: SurfaceFinishEffect.MetallicPreset) -> Self { Self(preset) }
-}
 extension SurfaceEffect where Self == SurfaceFinishEffect.SpecularSweep { public static var specularSweep: Self { Self() } }
 extension SurfaceEffect where Self == SurfaceFinishEffect.PointGlare { public static var pointGlare: Self { Self() } }

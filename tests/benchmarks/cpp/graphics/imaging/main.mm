@@ -25,6 +25,7 @@ auto bench::register_benchmarks() -> void {
                 imaging::register_finish,
                 imaging::register_analysis,
                 imaging::register_color,
+                imaging::register_masks,
                 imaging::register_print,
                 imaging::register_present
             },

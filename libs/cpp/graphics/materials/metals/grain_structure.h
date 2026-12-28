@@ -19,6 +19,7 @@ typedef struct ROLE(finish, 0.1F) material_grain_structure {
     float dull_roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of that flank") USUAL(0.3F, 0.6F);
     packed_float3 dull_tint COLOR("Share of its light the metal keeps there, linear Rec.709");
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto bared(const struct Surface_state held, const float open) const -> struct Surface_state;
 #endif
     STAGE
@@ -68,9 +69,9 @@ static inline auto low_flank(const Crystallite crystal, const material_crystal_h
             const Lamella branches = crystal.lamella(arm, 0.5F * habit.branching * habit.size, variation, 0.0F, at);
             const Dual<2> reach = along(crystal.along_axis(arm), at) * (fork.y / fork.x);
             const Dual<2> tooth = abs(branches.place * 2.0F - 1.0F) * 2.0F - 1.0F;
-            return coverage(border + reach * tooth * branches.resolved, reach.value * (1.0F - branches.resolved));
+            return shape_coverage(border + reach * tooth * branches.resolved, reach.value * (1.0F - branches.resolved));
         };
-        return (habit.branching > 0.0F ? feathered() : coverage(border)).value;
+        return (habit.branching > 0.0F ? feathered() : shape_coverage(border)).value;
     };
     return own == beside ? float(own) : bordered();
 }

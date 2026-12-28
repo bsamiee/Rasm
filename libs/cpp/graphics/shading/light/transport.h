@@ -7,6 +7,7 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/random/sequences.h"
 #include "media.h"
+#include "sources.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -337,38 +338,45 @@ static inline auto dome_scattering(const metal_dome_light dome, const float3 up,
 }
 
 template <typename Phase, typename Shadow>
-static inline auto local_scattering(const metal_local_light light, const Phase phase, const uint octaves, const float3 origin, const float3 ray, const Shadow shadow) {
+static inline auto in_scattering(const Light light, const Phase phase, const uint octaves, const Ray sight, const float2 random, const Shadow shadow) {
     return [=](const Medium<> medium, const Segment<> segment) {
-        const float3 offset = float3(light.position) - origin;
-        const float nearest = metal::dot(offset, ray);
-        const float squared = metal::length_squared(offset - nearest * ray) + metal::max(light.radius * light.radius, FLT_EPSILON);
-        const float reach = metal::sqrt(squared);
-        const float before = segment.first - nearest;
-        const float angle = metal::precise::atan2(reach * segment.width, metal::fma(before, before + segment.width, squared));
-        const float mean_depth = channel_mean(segment.depth);
-        const float survival = exprel(-mean_depth);
-        const float draw = metal::fract(2.0F * segment.draw);
-        const float2 turn = bearing(draw * angle);
-        const float swept = metal::fma(before, before, squared) * turn.y / (reach * turn.x - before * turn.y);
-        const float flown = mean_depth > 0.0F ? -segment.width * log1p(-draw * mean_depth * survival) / mean_depth : draw * segment.width;
-        const float inside = metal::clamp(segment.draw < 0.5F ? swept : flown, 0.0F, segment.width);
-        const float relative = inside / segment.width;
-        const float falloff = 1.0F / metal::fma(before + inside, before + inside, squared);
-        const float density = 0.5F * (reach * falloff / angle + metal::exp(-mean_depth * relative) / (segment.width * survival));
-        const float3 scattered = medium.scattering * float3(light.intensity);
-        const auto lit = [&] {
-            const float3 point = origin + ray * (segment.first + inside);
-            const float3 toward = float3(light.position) - point;
-            const float3 heading = safe_normalize(toward);
-            const float cone = smootherstep(light.outer_cosine, light.inner_cosine, -metal::dot(heading, float3(light.axis)));
-            const auto glowing = [&] {
-                const Optical_depths<> depths = shadow(point, heading, metal::length(toward));
+        const float2 drawn = metal::fract(random + segment.draw);
+        const auto arriving = [&](const float3 point, const Segment<> across, const auto glow) {
+            const Light_sample found = light.sample(point, drawn);
+            const auto lit = [&] {
+                const Optical_depths<> depths = shadow(point, found.direction, found.distance);
                 const auto diffusion = diffusion_of(medium, phase.asymmetry());
-                return scattered_toward(phase, diffusion, depths, metal::dot(ray, heading), octaves, [&] { return point_glow(diffusion, depths); }, segment.within(relative));
+                return found.radiance / found.density
+                       * scattered_toward(phase, diffusion, depths, metal::dot(sight.direction, found.direction), octaves, [&] { return glow(diffusion, depths); }, across);
             };
-            return cone > 0.0F ? cone * glowing() * (falloff / density) : float3(0.0F);
+            return found.density > 0.0F && metal::any(found.radiance > 0.0F) ? medium.scattering * lit() : float3(0.0F);
         };
-        return metal::any(scattered > 0.0F) ? scattered * lit() : float3(0.0F);
+        const auto distant = [&] {
+            return arriving(sight.origin + sight.direction * segment.place, segment, [](const auto diffusion, const auto depths) { return slab_of(diffusion, depths).beam(); });
+        };
+        const auto local = [&] {
+            const float across = metal::length(float3(light.held.across));
+            const float up = metal::length(float3(light.held.up));
+            const float breadth = light.flat() ? across * up : light.held.shape == metal_light_shape_tube ? up * up : across * across;
+            const float3 offset = float3(light.held.center) - sight.origin;
+            const float nearest = metal::dot(offset, sight.direction);
+            const float squared = metal::length_squared(offset - nearest * sight.direction) + metal::max(breadth, FLT_EPSILON);
+            const float reach = metal::sqrt(squared);
+            const float before = segment.first - nearest;
+            const float angle = metal::precise::atan2(reach * segment.width, metal::fma(before, before + segment.width, squared));
+            const float mean_depth = channel_mean(segment.depth);
+            const float survival = exprel(-mean_depth);
+            const float draw = metal::fract(2.0F * segment.draw);
+            const float2 turn = bearing(draw * angle);
+            const float swept = metal::fma(before, before, squared) * turn.y / (reach * turn.x - before * turn.y);
+            const float flown = mean_depth > 0.0F ? -segment.width * log1p(-draw * mean_depth * survival) / mean_depth : draw * segment.width;
+            const float inside = metal::clamp(segment.draw < 0.5F ? swept : flown, 0.0F, segment.width);
+            const float relative = inside / segment.width;
+            const float density = 0.5F * (reach / (angle * metal::fma(before + inside, before + inside, squared)) + metal::exp(-mean_depth * relative) / (segment.width * survival));
+            const float3 point = sight.origin + sight.direction * (segment.first + inside);
+            return arriving(point, segment.within(relative), [](const auto diffusion, const auto depths) { return point_glow(diffusion, depths); }) / density;
+        };
+        return metal::any(medium.scattering > 0.0F) ? (light.distant() ? distant() : local()) : float3(0.0F);
     };
 }
 

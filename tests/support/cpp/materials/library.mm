@@ -54,9 +54,16 @@ auto Library::open(std::span<const std::filesystem::path> beside) -> std::expect
     });
 }
 
+Library::Library(std::shared_ptr<material_library> library)
+    : library_{std::move(library)} {
+    stages_.assign_range(records() | std::views::filter([](const material_stage& held) static { return held.role != material_role_part && held.role != material_role_field; }));
+}
+
 auto Library::handle() const -> material_library& { return *library_; }
 
-auto Library::stages() const -> std::span<const material_stage> {
+auto Library::stages() const -> std::span<const material_stage> { return stages_; }
+
+auto Library::records() const -> std::span<const material_stage> {
     const material_stage* listed = nullptr;
     const std::size_t count = material_library_stages_read(&handle(), &listed);
     return span_of(listed, count);
@@ -72,45 +79,41 @@ auto Library::usage() const -> material_usage { return material_library_usage_re
 
 // --- [PROGRAMS]
 
-auto Library::formed(std::string_view steps, std::span<const Node> under) const -> std::expected<std::vector<Node>, Compute_error> {
-    const auto text = std::format(R"({{"formed": {}}})", steps);
-    material_design* made = nullptr;
-    return accepted(answer([&](const material_error** error) { return material_design_read(&handle(), text.data(), text.size(), &made, error); })).transform([&] {
-        const std::shared_ptr<material_design> design{made, material_design_destroy};
-        const material_graph& graph = *material_design_graph_read(design.get());
-        const auto below = static_cast<std::uint32_t>(under.size());
-        auto nodes = under | std::ranges::to<std::vector>();
-        nodes.append_range(span_of(graph.nodes, graph.count) | std::views::transform([&](const material_node& node) {
-            return Node{
-                .stage = node.stage,
-                .record = span_of(static_cast<const std::byte*>(node.record), node.size) | std::ranges::to<std::vector>(),
-                .before = below + node.before,
-                .second = node.second > 0U ? below + node.second : 0U,
-                .holder = design
-            };
-        }));
-        return nodes;
-    });
-}
-
 auto Library::chain(std::string_view name) const -> std::expected<std::vector<Node>, Compute_error> {
     const auto step = [](auto&& part) static {
         const std::string_view link{part};
         const auto cut = link.find('/');
-        return cut == std::string_view::npos ? std::format(R"({{"chain": "{}"}})", link) : std::format(R"({{"stage": "{}", "base": "{}"}})", link.substr(0U, cut), link.substr(cut + 1U));
+        return cut == std::string_view::npos ? Node{.text = std::format(R"({{"chain": "{}"}})", link)}
+                                             : Node{.stage = std::string{link.substr(0U, cut)}, .text = std::format(R"({{"stage": "{}", "base": "{}"}})", link.substr(0U, cut), link.substr(cut + 1U))};
     };
-    const auto steps = std::views::split(name, '+') | std::views::transform(step) | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>();
-    return formed(std::format("[{}]", steps));
+    auto steps = std::views::split(name, '+') | std::views::transform(step) | std::ranges::to<std::vector>();
+    return design(steps).transform([&](const std::shared_ptr<material_design>&) { return std::move(steps); });
+}
+
+auto Library::design(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_design>, Compute_error> {
+    const auto text = std::format(R"({{"formed": [{}]}})", chain | std::views::transform(&Node::text) | std::views::join_with(std::string_view{", "}) | std::ranges::to<std::string>());
+    material_design* made = nullptr;
+    return accepted(answer([&](const material_error** error) { return material_design_read(&handle(), text.data(), text.size(), &made, error); })).transform([&] {
+        return std::shared_ptr<material_design>{made, material_design_destroy};
+    });
 }
 
 auto Library::program(std::span<const Node> chain) const -> std::expected<std::shared_ptr<material_program>, Compute_error> {
-    const auto nodes = native_nodes(chain);
-    const material_graph graph{.nodes = nodes.data(), .count = nodes.size(), .formed = 0U};
-    std::unique_ptr<material_design, std::constant_wrapper<material_design_destroy>> design;
+    return design(chain).and_then([](const std::shared_ptr<material_design>& made) static { return compiled(*made); });
+}
+
+auto edited(const material_design& design, std::span<const material_edit> edits) -> std::expected<std::shared_ptr<material_design>, Compute_error> {
+    material_design* made = nullptr;
+    return accepted(answer([&](const material_error** error) { return material_design_edit(&design, edits.data(), edits.size(), &made, error); })).transform([&] {
+        return std::shared_ptr<material_design>{made, material_design_destroy};
+    });
+}
+
+auto compiled(const material_design& design) -> std::expected<std::shared_ptr<material_program>, Compute_error> {
     material_program* made = nullptr;
-    return accepted(answer([&](const material_error** error) { return material_design_create(&handle(), &graph, std::out_ptr(design), error); }))
-        .and_then([&] { return accepted(answer([&](const material_error** error) { return material_design_compile(design.get(), nullptr, 0U, nullptr, &made, error); })); })
-        .transform([&] { return std::shared_ptr<material_program>{made, material_program_destroy}; });
+    return accepted(answer([&](const material_error** error) { return material_design_compile(&design, nullptr, 0U, nullptr, &made, error); })).transform([&] {
+        return std::shared_ptr<material_program>{made, material_program_destroy};
+    });
 }
 
 // --- [BAKING]
@@ -134,7 +137,8 @@ auto bake(material_program& program, Region region, id<MTLTexture> output, const
         .across = wrap,
         .down = wrap,
         .overlap = region.overlap,
-        .feather = 0.25F * region.overlap
+        .feather = 0.25F * region.overlap,
+        .stretch = 1.0F
     };
     const material_window window{.rows = (__bridge void*)output, .row_mask = region.row_mask, .first = region.first, .reduction = region.reduction};
     std::unique_ptr<material_bake, std::constant_wrapper<material_bake_destroy>> made;
@@ -221,14 +225,8 @@ auto note_stall(std::string_view message) -> void {
     [metal::ns_string(line) writeToFile:metal::ns_string(stall_note) atomically:NO encoding:NSUTF8StringEncoding error:nil];
 }
 
-auto node_of(const material_stage& stage, const material_preset& preset) -> Node {
-    return {.stage = stage.name, .record = span_of(static_cast<const std::byte*>(preset.node->record), preset.node->size) | std::ranges::to<std::vector>()};
-}
-
-auto native_nodes(std::span<const Node> chain) -> std::vector<material_node> {
-    return chain | std::views::transform([](const Node& link) static {
-        return material_node{.stage = link.stage.c_str(), .record = link.record.data(), .size = link.record.size(), .before = link.before, .second = link.second};
-    }) | std::ranges::to<std::vector>();
+auto node_of(const material_stage& stage, const material_preset& preset, std::string_view rest) -> Node {
+    return {.stage = stage.name, .text = std::format(R"({{"stage": "{}", "base": "{}"{}}})", stage.name, preset.name, rest)};
 }
 
 auto color_and_roughness(const Baked& baked, std::size_t x, std::size_t y) -> std::array<float, 4> {

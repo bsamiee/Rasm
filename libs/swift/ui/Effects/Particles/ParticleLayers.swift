@@ -192,7 +192,7 @@ public enum ParticleLayers: Sendable {
             let motion = shader_image_particle_motion(
                 progress: min(max(0, progress), 1), excursion: turbulence * side, radius: radius * side, shrink: shrink, turbulence_scale: turbulenceScale, slots: pairing.halfSlots, seed: seed)
             let function = "image_particles"
-            let pipeline = try EffectLibrary.computePipeline(function, device: device, constants: [2: .uint32(pairing.mode.rawValue)])
+            let pipeline = try EffectLibrary.computePipeline(function, device: device, constants: [2: .bool(pairing.mode == .covered), 3: .bool(pairing.mode == .authored)])
             let grid = MTLSize(width: count, height: 1, depth: 1)
             let group = try Renderer.threadgroupSize(for: .threads(grid), pipeline: pipeline)
             let sortPasses =

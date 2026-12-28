@@ -245,6 +245,7 @@ struct Layer_group {
     Dual_vector<4, 3> unseen;
     float4 enrichment;
     float unevenness;
+    float drawn;
     Dual<3> resolved;
     int index;
     uint key;
@@ -264,6 +265,7 @@ struct Layer {
     int index;
     uint key;
     uint beside;
+    float2 drawn MEANING("Meters thick this layer was laid and the one beside it, before either pinches");
     Dual<3> inside;
 
     auto above() const -> Dual<3> { return nearest == index ? contact : -contact; }
@@ -416,6 +418,7 @@ static inline auto sample_layer_group(const material_rhythm sequence, const Laye
         .unseen = Dual_vector<4, 3>::made([&](const int axis) { return enrichment[axis] - rich[axis] * squared(whole); }),
         .enrichment = enrichment - rich,
         .unevenness = unevenness - loose,
+        .drawn = size,
         .resolved = whole,
         .index = int(first),
         .key = branch(field, as_type<uint>(int(first)))
@@ -428,7 +431,10 @@ static inline auto sample_layer_group(const material_rhythm sequence, const Laye
         const float4 mineral = portioned(held.enrichment, gradings.coherence, step + 1U);
         const float spread = portioned(held.unevenness, sequence.correlation, step + 1U);
         const Dual<3> change = sequence.pinching > 0.0F ? at.drift(sequence.extent * size * metal::exp2(-float(step)), held.key) * sequence.pinching : Dual<3>(0.0F);
-        const Dual<3> share = saturate((change + standard(unit_draws(uint2(held.key)).x)) * (0.5F * gain * deviation(spread)) + 0.5F);
+        const float laid = standard(unit_draws(uint2(held.key)).x);
+        const float swelling = 0.5F * gain * deviation(spread);
+        const float even = metal::saturate(laid * swelling + 0.5F);
+        const Dual<3> share = saturate((change + laid) * swelling + 0.5F);
         const Dual<3> contact = held.base + body * share;
         const Dual<3> offset = depth - contact;
         const bool upper = offset.value >= 0.0F;
@@ -454,6 +460,7 @@ static inline auto sample_layer_group(const material_rhythm sequence, const Laye
             .unseen = Dual_vector<4, 3>::made([&](const int axis) { return held.unseen[axis] - mineral[axis] * visible; }),
             .enrichment = held.enrichment - mineral,
             .unevenness = held.unevenness - spread,
+            .drawn = held.drawn * (upper ? 1.0F - even : even),
             .resolved = resolved,
             .index = 2 * held.index + int(upper),
             .key = branch(held.key, uint(upper))
@@ -492,6 +499,7 @@ static inline auto layer(const material_rhythm sequence, const Layer_grading gra
         .index = own.index,
         .key = own.key,
         .beside = other.key,
+        .drawn = float2(own.drawn, other.drawn),
         .inside = inside
     };
 }

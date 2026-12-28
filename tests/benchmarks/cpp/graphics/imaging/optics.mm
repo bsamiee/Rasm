@@ -27,6 +27,7 @@
 
 extern "C" {
 #include "graphics/imaging/analysis/pyramids.h"
+#include "graphics/imaging/camera/aperture.h"
 #include "graphics/imaging/camera/bloom.h"
 #include "graphics/imaging/camera/defocus.h"
 #include "graphics/imaging/camera/point_spread.h"
@@ -39,7 +40,6 @@ extern "C" {
 #include "graphics/imaging/painting/kuwahara.h"
 #include "graphics/imaging/painting/region_mask.h"
 #include "graphics/imaging/warping/coordinate_maps.h"
-#include "graphics/imaging/camera/aperture.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/primitives.h"
@@ -167,20 +167,20 @@ auto convolution_workload(const Compute_harness& harness, const benchmark::State
         std::views::indices(row.size() * row.size()) | std::views::transform([&row](std::size_t at) { return row[at / row.size()] * row[at % row.size()]; }) | std::ranges::to<std::vector>();
     return lift(
         [&](id<MTLBuffer> settings, id<MTLBuffer> taps) {
-            return filter_of(harness, extent, {.entry = "convolution", .buffers = {{.index = 0, .buffer = settings}, {.index = 2, .buffer = taps}}, .threadgroup = tile_group}, {});
+            return filter_of(harness, extent, {.entry = "imaging_correlation", .buffers = {{.index = 0, .buffer = settings}, {.index = 2, .buffer = taps}}, .threadgroup = tile_group}, {});
         },
         harness.upload(std::views::single(window)),
         harness.upload(weights));
 }
 
-auto convolution_edges_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
+auto edge_response_workload(const Compute_harness& harness, const benchmark::State& state) -> std::expected<Gpu_workload, Compute_error> {
     const Extent extent = extent_of(state);
     const auto filters = static_cast<std::uint32_t>(state.range(2));
-    const Convolution_edges record{.window = centered(3U, 3U), .response = {.strongest = 0U, .gain = 1.0F}, .count = filters};
+    const imaging_edge_filters record{.window = centered(3U, 3U), .count = filters, .strongest = 0U, .gain = 1.0F};
     const auto weights = std::views::indices(filters * 9U) | std::views::transform([](std::size_t at) { return scharr_gradients[at % scharr_gradients.size()]; }) | std::ranges::to<std::vector>();
     return lift(
         [&](id<MTLBuffer> settings, id<MTLBuffer> taps) {
-            return filter_of(harness, extent, {.entry = "convolution_edges", .buffers = {{.index = 0, .buffer = settings}, {.index = 2, .buffer = taps}}, .threadgroup = tile_group}, {});
+            return filter_of(harness, extent, {.entry = "imaging_edge_response", .buffers = {{.index = 0, .buffer = settings}, {.index = 2, .buffer = taps}}, .threadgroup = tile_group}, {});
         },
         harness.upload(std::views::single(record)),
         harness.upload(weights));
@@ -346,8 +346,8 @@ auto kuwahara_sectors_workload(const Compute_harness& harness, const benchmark::
             const auto frame = [&](id<MTLTexture> source) -> std::vector<Step> {
                 return {
                     kernel({.entry = "imaging_structure_tensor"}, extent, tensor, {source}),
-                    kernel({.entry = "convolution", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, row, {tensor}, {across_window}),
-                    kernel({.entry = "convolution", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, smooth, {row}, {down_window}),
+                    kernel({.entry = "imaging_correlation", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, row, {tensor}, {across_window}),
+                    kernel({.entry = "imaging_correlation", .buffers = {{.index = 2, .buffer = blur}}, .threadgroup = tile_group}, extent, smooth, {row}, {down_window}),
                     kernel({.entry = "kuwahara_sectors", .constants = {{.index = region_constant_numbers, .value = 0U}, {.index = region_constant_labels, .value = 0U}}},
                         extent,
                         paint,
@@ -410,14 +410,16 @@ auto outlines_workload(const Compute_harness& harness, const benchmark::State& s
             id<MTLTexture> first_ids,
             id<MTLTexture> second_ids) {
             const auto frame = [&](id<MTLTexture> depth, id<MTLTexture> normals, id<MTLTexture> ids) {
-                return std::vector<Step>{kernel({.entry = "outlines_identity"}, extent, even_marks, {ids, depth, depth}, {identity_settings}),
+                return std::vector<Step>{
+                    kernel({.entry = "outlines_identity"}, extent, even_marks, {ids, depth, depth}, {identity_settings}),
                     kernel({.entry = "outlines_crease"}, extent, odd_marks, {normals, depth, even_marks}, {crease_settings}),
                     kernel({.entry = "outlines_silhouette"}, extent, even_marks, {depth, depth, odd_marks}, {silhouette_settings}),
                     kernel({.entry = "outline_claim"}, extent, claim, {even_marks, even_marks}, {claimed}),
                     kernel({.entry = "imaging_distance_rows"}, {.width = extent.height, .height = 2U}, claim, {}, {storage, sides}),
                     kernel({.entry = "imaging_distance_columns"}, {.width = extent.width, .height = 2U}, claim, {}, {storage, sides}),
                     kernel({.entry = "imaging_distance_sites"}, extent, sites, {}, {storage, sides}),
-                    kernel({.entry = "outlines"}, extent, output, {sites, claim, light, light, light}, {paint})};
+                    kernel({.entry = "outlines"}, extent, output, {sites, claim, light, light, light}, {paint})
+                };
             };
             return Gpu_workload{.frames = {frame(first_depth, first_normals, first_ids), frame(second_depth, second_normals, second_ids)}, .output = output};
         },
@@ -566,7 +568,11 @@ auto lens_program_workload(const Compute_harness& harness, const benchmark::Stat
                     step("unpremultiply"),
                     step("lens_vignette",
                         Lens_vignette{
-                            .color = table_handle(shade), .lens = {.projection = default_projection(extent), .focus = {}, .pupil = {}, .exposure = {}}, .opacity = 0.35F, .strength = 1.0F, .highlights = 0.0F
+                            .color = table_handle(shade),
+                            .lens = {.projection = default_projection(extent), .focus = {}, .pupil = {}, .exposure = {}},
+                            .opacity = 0.35F,
+                            .strength = 1.0F,
+                            .highlights = 0.0F
                         },
                         {shade}),
                     Program_step{
@@ -596,7 +602,7 @@ auto register_optics(const std::expected<std::shared_ptr<Bench_context>, std::st
         sized(*benchmark::RegisterBenchmark(std::string{name}, [context, build](benchmark::State& state) { workload_case(state, context, build); }), full_hd_only, parameter);
     };
     register_workload(context, "imaging/filters/convolution", convolution_workload, Parameter{.name = "side", .values = convolution_sides});
-    register_workload(context, "imaging/optics/convolution_edges", convolution_edges_workload, Parameter{.name = "filters", .values = edge_filter_counts});
+    register_workload(context, "imaging/optics/edge_response", edge_response_workload, Parameter{.name = "filters", .values = edge_filter_counts});
     register_workload(context, "imaging/optics/bloom", std::bind_back(bloom_workload, Commit_mode::unmeasured), Parameter{.name = "levels", .values = bloom_levels});
     full_hd("imaging/optics/bloom/pass_timing", std::bind_back(bloom_workload, Commit_mode::pass_timestamps), {.name = "levels", .values = timing_bloom_levels});
     full_hd("imaging/optics/bokeh", bokeh_workload, {.name = "cap", .values = bokeh_caps});

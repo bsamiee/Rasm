@@ -374,7 +374,7 @@ public enum ColorGradeEffect: Sendable {
             case .edgeContour:
                 let edges = Edge_matte(matte: matte(in: frame.context, for: frame.context.destination.stored(in: source.pixelFormat).linear), reach: radius)
                 try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
-                    [Pass("edge_matte", bindings: Pass.bindings([output, input], buffers: [.value(edges)]), library: .imaging)]
+                    [Pass("imaging_edge_matte", bindings: Pass.bindings([output, input], buffers: [.value(edges)]), library: .imaging)]
                 }
             }
         }

@@ -6,6 +6,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -107,8 +108,8 @@ inline auto material_tension::pulled(const Surface_location at) const -> Taut_sh
         };
         const Dual<2> folds = away.value > tie.radius && tie.pull * gathering > 0.0F ? gathered() : Dual<2>();
         const float hollow = opening * tie.radius;
-        const Dual<2> hole = opening > 0.0F ? coverage(away - hollow) : Dual<2>();
-        const Dual<2> metal_ring = opening > 0.0F ? coverage(away - tie.radius) * (1.0F - hole) : Dual<2>();
+        const Dual<2> hole = opening > 0.0F ? shape_coverage(away - hollow) : Dual<2>();
+        const Dual<2> metal_ring = opening > 0.0F ? shape_coverage(away - tie.radius) * (1.0F - hole) : Dual<2>();
         const Dual<2> crown = 1.0F - squared((away * 2.0F - (tie.radius + hollow)) / (tie.radius - hollow));
         const Dual<2> raised = opening > 0.0F ? max(crown, 0.0F) * (0.25F * (tie.radius - hollow)) : Dual<2>();
         return tie.radius > 0.0F ? Taut_sheet{held.rise + folds + raised, held.strain + tie.pull * eased, max(held.hole, hole), max(held.ring, metal_ring)} : held;

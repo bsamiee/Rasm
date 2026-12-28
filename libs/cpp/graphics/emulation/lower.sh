@@ -39,31 +39,18 @@ case ${output} in
         launcher=()
         ! command -v sccache >/dev/null || launcher=(sccache)
         case ${source} in
-            *.ii) language=("${metal[@]}" -x c++-cpp-output) ;;
+            *.ii) language=("${metal[@]}") ;;
             *) language=(-std=c++2d) ;;
         esac
         "${launcher[@]}" "${compiler}" "${language[@]}" "${placed[@]}" "$@" -c "${source}" -o "${work}/output"
         ;;
     *)
-        units=("${folder}"/{groups,kernel,rows}.cpp)
-        objects=()
-        flags=()
-        for word in "$@"; do
-            case ${word} in
-                *.ii | *.cpp) units+=("${word}") ;;
-                *.o | *.obj) objects+=("${word}") ;;
-                *) flags+=("${word}") ;;
-            esac
-        done
-        jobs=()
-        for unit in "${!units[@]}"; do
-            bash "$0" "${work}/${unit}.o" "${units[unit]}" "${flags[@]}" &
-            jobs+=("$!")
-        done
-        for job in "${jobs[@]}"; do
-            wait "${job}"
-        done
-        "${compiler}" -shared "${flags[@]}" "${objects[@]}" "${work}"/*.o "${runtime[@]}" -o "${work}/output"
+        own=("${work}"/{groups,kernel,rows}.o)
+        case " $* " in
+            *kernel.o*) own=() ;;
+            *) (cd "${work}" && "${compiler}" -std=c++2d "${placed[@]}" -O2 -c "${folder}"/{groups,kernel,rows}.cpp) ;;
+        esac
+        "${compiler}" "${metal[@]}" "${placed[@]}" -shared "$@" "${own[@]}" "${runtime[@]}" -o "${work}/output"
         ;;
 esac
 mv -- "${work}/output" "${output}"

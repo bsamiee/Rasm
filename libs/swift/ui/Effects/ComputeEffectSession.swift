@@ -6,42 +6,101 @@ internal import Synchronization
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-private protocol Evolving: Sendable { var progress: ComputeEffectSession.Progress { get } }
-
 public final class ComputeEffectSession: Sendable {
     fileprivate final class Progress: Sendable {
-        private struct Reached {
-            var submitted: SimulationStep?
-            var recorded: SimulationStep?
-            var clock: SimulationClock?
+        struct Origin: Sendable {
+            let memory: [any MTLAllocation]
+            let extent: [Int]
+            let last: SimulationStep
         }
 
-        private let reached = Mutex(Reached())
+        private struct Position {
+            var timeline: SimulationClock.Timeline
+            var missed: Double?
+            var time = 0.0
+            var frame = -Double.infinity
+        }
 
-        func last(whileRecording isRecording: Bool) -> SimulationStep? { reached.withLock { held in isRecording ? held.recorded : held.submitted } }
+        private struct Reached {
+            var submitted: Position
+            var recorded: Position
+            var origin: Origin?
+            var clock = SimulationClock()
+            var taken = 0
+        }
 
-        func follow(_ clock: SimulationClock?) { reached.withLock { held in held.clock = clock } }
+        private let reached: Mutex<Reached>
 
-        func record(_ step: SimulationStep?) { reached.withLock { held in held.recorded = step } }
+        init(room: Int, origin: Origin?) {
+            let start = Position(timeline: SimulationClock.Timeline(room: room))
+            reached = Mutex(Reached(submitted: start, recorded: start, origin: origin))
+        }
 
-        func submit() { reached.withLock { held in held.submitted = held.recorded } }
+        func origin(in memory: [any MTLAllocation], over extent: [Int]) -> Origin? {
+            reached.withLock { held in held.origin ?? held.submitted.timeline.last.map { last in Origin(memory: memory, extent: extent, last: last) } }
+        }
 
-        func next(since last: Double, before time: Double) -> Double? {
-            reached.withLock { held in held.clock.flatMap { clock in held.submitted.flatMap { step in clock.next(after: step, since: last, before: time) } } }
+        func begin(
+            at time: Double, of frame: Double, by clock: SimulationClock, isRecorded: Bool
+        ) -> (timeline: SimulationClock.Timeline, origin: Origin?, back: Double?, owed: Double, taken: Int) {
+            reached.withLock { held in
+                let before = isRecorded ? held.recorded : held.submitted
+                held.recorded = before
+                held.recorded.time = isRecorded ? max(before.time, time) : time
+                held.recorded.frame = frame
+                held.taken = isRecorded ? held.taken : 0
+                held.clock = clock
+                let owed = held.submitted.timeline.owed(at: held.submitted.time, by: clock)
+                return (before.timeline, before.timeline.last == nil ? held.origin : nil, frame < before.frame ? frame : nil, owed, held.taken)
+            }
+        }
+
+        func record(_ timeline: SimulationClock.Timeline, taking step: SimulationStep? = nil, missesInput: Bool = false) {
+            reached.withLock { held in
+                let last = timeline.last?.time ?? 0
+                let missed = held.recorded.missed ?? (missesInput ? last : nil)
+                held.recorded.timeline = timeline
+                held.recorded.missed = missed.flatMap { missed in missed <= last ? missed : nil }
+                held.taken += step.map { step in step.index > 0 ? 1 : 0 } ?? 0
+            }
+        }
+
+        func submit() {
+            reached.withLock { held in
+                held.submitted = held.recorded
+                held.origin = held.recorded.timeline.last == held.origin?.last ? held.origin : nil
+            }
+        }
+
+        func isExact(at time: Double) -> Bool { reached.withLock { held in held.recorded.timeline.isExact(at: time, by: held.clock, missing: held.recorded.missed) } }
+
+        var isBehind: Bool { reached.withLock { held in held.submitted.timeline.owed(at: held.submitted.time, by: held.clock) > 0 } }
+
+        func next(before time: Double) -> Double? {
+            reached.withLock { held in held.submitted.timeline.next(before: time, by: held.clock, isBack: time < held.submitted.frame, missing: held.submitted.missed) }
         }
     }
 
-    private struct Evolution<State: Sendable>: Evolving {
+    private struct Evolution<State: Sendable>: Sendable {
+        let identity: [ConcurrencyExtras.AnyHashableSendable]
+        let extent: [Int]
         let state: State
-        let anchor: any MTLAllocation
-        let progress = Progress()
+        let memory: [any MTLAllocation]
+        let kept: [[any MTLAllocation]]
+        let progress: Progress
     }
 
     public final class Allocator: Sendable {
         public let device: any MTLDevice
         private let recorded = Mutex<SubmissionRetentions?>(.init())
+        private let continued = Mutex<[any MTLAllocation]>([])
 
         fileprivate init(device: any MTLDevice) { self.device = device }
+
+        public fileprivate(set) var earlier: [any MTLAllocation] {
+            get { continued.withLock(\.self) }
+            set { continued.withLock { memory in memory = newValue } }
+        }
 
         public func track(_ allocation: any MTLAllocation) { recorded.withLock { $0?.allocations.append(allocation) } }
 
@@ -99,7 +158,7 @@ public final class ComputeEffectSession: Sendable {
             return try buffer(copying: records.span, label: label)
         }
 
-        fileprivate var anchor: (any MTLAllocation)? { recorded.withLock { $0?.allocations.first } }
+        fileprivate var memory: [any MTLAllocation] { recorded.withLock { $0?.allocations ?? [] } }
 
         fileprivate func seal() -> SubmissionRetentions { recorded.withLock { $0.take() ?? SubmissionRetentions() } }
     }
@@ -124,7 +183,11 @@ public final class ComputeEffectSession: Sendable {
         var revision: UInt64 = 0
         var epoch: UInt64 = 0
         var isResident = false
+        var history = 0
         var resources: [ResourceSlot: CachedEntry] = [:]
+        var evolved: [(scope: [ConcurrencyExtras.AnyHashableSendable], progress: Progress)] = []
+        var frame: Double?
+        var missesInput = false
 
         var residentRoots: [ObjectIdentifier: any MTLAllocation] {
             isResident ? ResidencyLedger.roots(of: resources.values.lazy.flatMap(\.retentions.allocations)).keyed(by: ObjectIdentifier.init) : [:]
@@ -137,6 +200,7 @@ public final class ComputeEffectSession: Sendable {
         mutating func evict(scope: [ConcurrencyExtras.AnyHashableSendable]) {
             epoch &+= 1
             resources = resources.filter { slot, _ in !slot.scope.starts(with: scope) }
+            evolved = evolved.filter { entry in !entry.scope.starts(with: scope) }
         }
     }
 
@@ -161,6 +225,8 @@ public final class ComputeEffectSession: Sendable {
         }
     }
 
+    private static let mostKept = 64
+
     public let device: any MTLDevice
     private let storage: Storage
     private let scope: [ConcurrencyExtras.AnyHashableSendable]
@@ -177,9 +243,16 @@ public final class ComputeEffectSession: Sendable {
 
     public func instance(_ id: some Hashable & Sendable) -> ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, scope: scope + [ConcurrencyExtras.AnyHashableSendable(id)]) }
 
+    public var shared: ComputeEffectSession { ComputeEffectSession(device: device, storage: storage, scope: []) }
+
     public var isResident: Bool {
         get { storage.held.withLock(\.isResident) }
         set { storage.held.withLock { state in storage.change(&state) { $0.isResident = newValue } } }
+    }
+
+    public var history: Int {
+        get { storage.held.withLock(\.history) }
+        set { storage.held.withLock { state in state.history = max(0, newValue) } }
     }
 
     // --- [RESOURCES]
@@ -248,38 +321,118 @@ public final class ComputeEffectSession: Sendable {
     // --- [TIME]
 
     public func evolve<each Key: Hashable & Sendable, State: Sendable>(
-        _ owner: Any.Type, for key: (repeat each Key), clock: SimulationClock, in frame: EffectFrame, into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State,
-        step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void
-    ) throws(RenderingError) -> (state: State, last: SimulationStep, isAdvanced: Bool) {
-        try RenderingError.require(clock.isValid, .parameters)
-        let evolution = try resources(of: owner, for: (repeat each key), in: graph) { allocator throws(RenderingError) -> Evolution<State> in
+        _ owner: Any.Type, for key: (repeat each Key), over extent: [Int] = [], keeping parts: [Int] = [], clock: SimulationClock, to time: Double,
+        into graph: inout PassGraph, make: (Allocator) throws(RenderingError) -> State, step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> Void
+    ) throws(RenderingError) -> (state: State, last: SimulationStep, share: Double) {
+        try RenderingError.require(clock.isValid && time.isFinite, .parameters)
+        let identity = Self.signature(of: repeat each key)
+        let slot = ResourceSlot(scope: scope, effect: ObjectIdentifier(owner))
+        let revision = graph.historyRevision
+        let (prior, history, frame) = storage.held.withLock { state in (state.revision == revision ? state.resources[slot]?.value as? Evolution<State> : nil, state.history, state.frame) }
+        let earlier = prior.flatMap { prior in prior.identity == identity && !prior.memory.isEmpty ? prior.progress.origin(in: prior.memory, over: prior.extent) : nil }
+        let evolution = try resources(of: owner, for: (identity, extent, parts, history), in: graph) { allocator throws(RenderingError) -> Evolution<State> in
+            allocator.earlier = earlier.flatMap { earlier in earlier.extent == extent ? earlier.memory : nil } ?? []
             let state = try make(allocator)
-            switch allocator.anchor {
-            case let anchor?: return Evolution(state: state, anchor: anchor)
-            case nil: throw .unmet(.requiredInput)
+            allocator.earlier = []
+            let memory = allocator.memory
+            let bytes = memory.reduce(0) { total, allocation in total + allocation.allocatedSize }
+            let kept = try (0..<(bytes > 0 ? min(history / bytes, Self.mostKept) : 0)).map { _ throws(RenderingError) -> [any MTLAllocation] in
+                let first = allocator.memory.count
+                _ = try make(allocator)
+                return Array(allocator.memory.dropFirst(first))
             }
+            return Evolution(identity: identity, extent: extent, state: state, memory: memory, kept: kept, progress: Progress(room: kept.count, origin: memory.isEmpty ? nil : earlier))
         }
         let progress = evolution.progress
-        let isPaused = frame.budget.isPaused
-        let held = progress.last(whileRecording: graph.isPrepared(evolution.anchor))
-        let due = clock.steps(after: held, to: frame.context.time)
-        let taken = isPaused ? Array(due.prefix(held == nil ? 1 : 0)) : due
-        progress.follow(isPaused ? nil : clock)
-        progress.record(held)
-        switch taken.isEmpty {
-        case true: ()
-        case false: try graph.prepare(evolution.anchor, onSubmission: { progress.submit() }) { _ in }
+        let isRecorded = graph.isPrepared(progress)
+        let isFirst = !graph.isPrepared(storage)
+        let turn = progress.begin(at: time, of: frame ?? time, by: clock, isRecorded: isRecorded)
+        storage.held.withLock { state in
+            state.evolved = (isFirst ? [] : state.evolved) + (isRecorded ? [] : [(scope: scope, progress: progress)])
+            state.frame = frame ?? time
         }
-        _ = try taken.map { next throws(RenderingError) in
-            try step(evolution.state, next, &graph)
-            progress.record(next)
+        defer { storage.held.withLock { state in state.frame = frame } }
+        graph.onSubmission(of: storage) { [storage] in withExtendedLifetime(storage) {} }
+        graph.onSubmission(of: progress) { progress.submit() }
+        let start = try turn.origin.map { origin throws(RenderingError) -> SimulationClock.Timeline in
+            let first = [SimulationStep(index: 0, time: origin.last.time, seconds: 0), SimulationStep(index: 1, time: origin.last.time, seconds: 1 / clock.stepsPerSecond)]
+            _ = try (origin.extent == extent ? [] : first).map { next throws(RenderingError) in try step(evolution.state, next, &graph) }
+            try Self.copy(origin.memory, to: evolution.memory, into: &graph)
+            return turn.timeline.reaching(origin.last)
+        } ?? turn.timeline
+        progress.record(start, missesInput: turn.origin != nil)
+        let moves = start.moves(to: time, by: clock, back: turn.back, owing: turn.owed, taken: turn.taken)
+        _ = try moves.map { move, timeline throws(RenderingError) in
+            switch move {
+            case .restore(let slot):
+                try Self.copy(evolution.kept[slot], to: evolution.memory, into: &graph)
+                progress.record(timeline)
+            case .take(let next):
+                let missesInput = try missingInput { () throws(RenderingError) in try step(evolution.state, next, &graph) }
+                progress.record(timeline, taking: next, missesInput: missesInput)
+            case .keep(let slot):
+                try Self.copy(evolution.memory, to: evolution.kept[slot], into: &graph)
+                progress.record(timeline)
+            }
         }
-        return (evolution.state, taken.last ?? held ?? SimulationStep(index: 0, time: frame.context.time, seconds: 0), !taken.isEmpty)
+        let reached = moves.last?.timeline ?? start
+        let isExact = progress.isExact(at: time)
+        storage.held.withLock { state in state.missesInput = state.missesInput || !isExact }
+        return (evolution.state, reached.last ?? SimulationStep(index: 0, time: time, seconds: 0), reached.share(at: time, by: clock))
     }
 
-    public func nextStep(after last: Double, before time: Double) -> Double? {
-        storage.held.withLock { state in
-            state.resources.compactMap { slot, entry in slot.scope.starts(with: scope) ? (entry.value as? any Evolving)?.progress.next(since: last, before: time) : nil }.min()
+    private func missingInput(_ step: () throws(RenderingError) -> Void) throws(RenderingError) -> Bool {
+        let outer = storage.held.withLock { state in exchange(&state.missesInput, with: false) }
+        defer { storage.held.withLock { state in state.missesInput = outer } }
+        try step()
+        return storage.held.withLock(\.missesInput)
+    }
+
+    private static func copy(_ sources: [any MTLAllocation], to targets: [any MTLAllocation], into graph: inout PassGraph) throws(RenderingError) {
+        func label(of allocation: any MTLAllocation) -> String? { (allocation as? any MTLResource)?.label }
+        let held = Dictionary(grouping: sources, by: label)
+        let pairs = Dictionary(grouping: targets, by: label).flatMap { label, targets in zip(held[label] ?? [], targets) }.filter { source, target in source !== target }
+        let usages = pairs.flatMap { source, target in [PassResourceUsage(resource: source, access: .read(stages: .blit)), PassResourceUsage(resource: target, access: .write(stages: .blit))] }
+        try graph.computePass(label: "Effects.Simulation.copy", usages: usages) { scope throws(RenderingError) in
+            pairs.forEach { source, target in
+                switch (source, target) {
+                case (let source as any MTLBuffer, let target as any MTLBuffer) where source.length == target.length:
+                    scope.encoder.copy(sourceBuffer: source, sourceOffset: 0, destinationBuffer: target, destinationOffset: 0, size: source.length)
+                case (let source as any MTLTexture, let target as any MTLTexture) where source.pixelFormat == target.pixelFormat:
+                    let (width, height, depth) = (min(source.width, target.width), min(source.height, target.height), min(source.depth, target.depth))
+                    product(0..<min(source.mipmapLevelCount, target.mipmapLevelCount), 0..<min(source.arrayLength, target.arrayLength)).forEach { level, slice in
+                        scope.encoder.copy(
+                            sourceTexture: source, sourceSlice: slice, sourceLevel: level, sourceOrigin: MTLOrigin(x: 0, y: 0, z: 0),
+                            sourceSize: MTLSize(width: max(1, width >> level), height: max(1, height >> level), depth: max(1, depth >> level)), destinationTexture: target, destinationSlice: slice,
+                            destinationLevel: level, destinationOrigin: MTLOrigin(x: 0, y: 0, z: 0))
+                    }
+                default: ()
+                }
+            }
+        }
+    }
+
+    // --- [EXPORT]
+
+    private var evolved: [Progress] { storage.held.withLock { state in state.evolved.compactMap { entry in entry.scope.starts(with: scope) ? entry.progress : nil } } }
+
+    public var isBehind: Bool { evolved.contains(where: \.isBehind) }
+
+    public func nextStep(before time: Double) -> Double? { evolved.compactMap { progress in progress.next(before: time) }.min() }
+
+    @discardableResult public func render<Value, Failure: Error>(_ frame: EffectFrame, _ submit: (EffectFrame) async throws(Failure) -> Value) async throws(Failure) -> Value {
+        let first = nextStep(before: frame.context.time) ?? frame.context.time
+        var shown = (time: first, value: try await submit(frame.at(first)))
+        while let next = try await following(shown.time, to: frame, submit) { shown = next }
+        return shown.value
+    }
+
+    private func following<Value, Failure: Error>(
+        _ shown: Double, to frame: EffectFrame, _ submit: (EffectFrame) async throws(Failure) -> Value
+    ) async throws(Failure) -> (time: Double, value: Value)? {
+        switch nextStep(before: frame.context.time) ?? (shown == frame.context.time ? nil : frame.context.time) {
+        case let time?: (time, try await submit(frame.at(time)))
+        case nil: nil
         }
     }
 

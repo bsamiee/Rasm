@@ -10,8 +10,11 @@
 
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/random/hash.h"
+#else
+#include <stddef.h>
+
+#include "graphics/scheduling/plan.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -19,6 +22,11 @@
 enum : uint32_t { viewport_most_marks = 64U, viewport_every_surface = 0xFFFFFFFFU };
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum __attribute__((enum_extensibility(closed))) viewport_mark_role : uint32_t {
+    viewport_mark_role_tone MEANING("Light or measure the ink follows. Left out, every mark is full") = viewport_surface_roles,
+    viewport_mark_role_picture
+} viewport_mark_role;
 
 typedef enum __attribute__((enum_extensibility(closed))) viewport_paper : uint32_t {
     viewport_paper_model MEANING("The three planes of the frame, each on the surfaces that face it"),
@@ -41,6 +49,7 @@ typedef struct viewport_marks {
     float unit PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Length of one unit of the pattern, in pixels on the screen") USUAL(0.000001F, 1.0F);
     float least PARAMETER(parameter_unit_pixel, 0.0F, INFINITY, "Size below which a unit of the pattern grows by its next step. 0 keeps one size at every distance") USUAL(0.0F, 32.0F);
     float growth PARAMETER(parameter_unit_one, 2.0F, INFINITY, "Whole number a unit grows by at each step, so that lines stay where they are") USUAL(2.0F, 10.0F);
+    float steps PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Steps a unit may grow by, infinity for any number. A pattern moved by a repeat of its last step looks the same at every one");
     float aspect PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Least share of the wider step across a pixel the narrower one counts for, so marks stay apart at a glancing angle") USUAL(0.1F, 0.5F);
     float sharpness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Power by which one plane of the frame gives way to the next on a turning surface. 0 changes at once") USUAL(0.0F, 16.0F);
     float softness PARAMETER(parameter_unit_one, 0.0F, INFINITY, "Units of the pattern over which an edge of a mark fades") USUAL(0.0F, 0.5F);
@@ -55,14 +64,38 @@ typedef struct viewport_marks {
     uint32_t seed;
 } viewport_marks;
 
-static_assert(sizeof(viewport_mark) == 120U && alignof(viewport_mark) == 4U);
-static_assert(__builtin_offsetof(viewport_mark, ink) == 96U && __builtin_offsetof(viewport_mark, material) == 112U);
-static_assert(sizeof(viewport_marks) == 312U && alignof(viewport_marks) == 4U);
-static_assert(__builtin_offsetof(viewport_marks, paper) == 212U && __builtin_offsetof(viewport_marks, weights) == 240U && __builtin_offsetof(viewport_marks, ground) == 264U);
+#ifndef __METAL_VERSION__
+typedef struct viewport_marking {
+    viewport_marks marks;
+    const viewport_mark* _Nonnull rows;
+    const viewport_plane* _Nullable cuts MEANING("Planes of the section, for marks that lie in each cut");
+    uint32_t cut_count;
+    uint32_t reserved;
+} viewport_marking;
+#endif
+
+static_assert(sizeof(viewport_mark) == 140U && alignof(viewport_mark) == 4U);
+static_assert(__builtin_offsetof(viewport_mark, ink) == 116U && __builtin_offsetof(viewport_mark, material) == 132U);
+static_assert(sizeof(viewport_marks) == 316U && alignof(viewport_marks) == 4U);
+static_assert(__builtin_offsetof(viewport_marks, paper) == 212U && __builtin_offsetof(viewport_marks, weights) == 244U && __builtin_offsetof(viewport_marks, ground) == 268U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-#ifdef __METAL_VERSION__
+#ifndef __METAL_VERSION__
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+[[gnu::nothrow]] MEANING("Passes that lay hatches, dots and strokes on a surface") size_t
+    viewport_mark_plan(const viewport_marking* _Nonnull marking, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+[[gnu::nothrow]] MEANING("Passes that lay the same marks on the plane of their frame, behind the surfaces in front of it") size_t
+    viewport_grid_plan(const viewport_marking* _Nonnull marking, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+
+#ifdef __cplusplus
+}
+#endif
+#else
 namespace viewport {
 
 template <typename Plate>
@@ -72,7 +105,7 @@ template <typename Plate>
     const float wide = 0.5F * (sides.x + sides.y);
     const float pixel = metal::max(0.5F * (sides.x - sides.y), marks.aspect * wide);
     const float ratio = metal::max(marks.growth, 2.0F);
-    const float level = metal::max(metal::log2(metal::max(marks.least * pixel / marks.unit, FLT_MIN)) / metal::log2(ratio), 0.0F);
+    const float level = metal::clamp(metal::log2(metal::max(marks.least * pixel / marks.unit, FLT_MIN)) / metal::log2(ratio), 0.0F, metal::floor(marks.steps));
     const auto drawn = [&](const float size) {
         const metal::float2x2 across = step * (1.0F / size);
         const float reach = metal::length(across[0]) + metal::length(across[1]);

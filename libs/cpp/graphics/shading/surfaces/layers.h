@@ -3,7 +3,6 @@
 #ifdef __METAL_VERSION__
 #include "diffuse.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/numerics/dual.h"

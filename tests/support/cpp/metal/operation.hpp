@@ -60,7 +60,7 @@ struct Operation_stage {
     auto plane(Picture_size extent) const -> id<MTLTexture> _Nonnull {
         MTLTextureDescriptor* const descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:extent.width height:extent.height mipmapped:NO];
         descriptor.storageMode = MTLStorageModeShared;
-        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageRenderTarget;
         const id<MTLTexture> made = [device newTextureWithDescriptor:descriptor];
         REQUIRE(made != nil);
         return made;

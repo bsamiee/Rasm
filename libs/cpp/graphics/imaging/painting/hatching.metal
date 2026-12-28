@@ -17,6 +17,7 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
     metal::texture2d<float> relief [[texture(2)]],
     metal::array<metal::texture2d<float, metal::access::read>, hatch_most_layers> stripes [[texture(3)]],
     metal::array<metal::texture2d<float, metal::access::read>, hatch_most_layers> waves [[texture(19)]],
+    metal::texture2d<float, metal::access::read> outlines [[texture(35)]],
     const constant Hatching& record [[buffer(0)]],
     const constant Hatch_layer* const layers [[buffer(1)]]) {
     const uint2 position = grid_position();
@@ -27,11 +28,10 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
         const float darkness = 1.0F - metal::saturate(luminance(color, float3(record.luminance)));
         const float2 shift = relief_shift(point, record, [&](const float2 at) { return relief.sample(relief_uv, at * pixel); });
         const auto rows = [&](const uint index, const Hatch_layer layer) {
-            const auto solved = [&] {
-                const Solved_rows found = solved_rows(stripes[index], waves[index], point * pixel, pixel, layer.stagger);
-                return Hatched_rows{found.place, found.strayed};
-            };
-            return metal::is_null_texture(stripes[index]) ? straight_hatching(record, layer, point, 1.0F) : solved();
+            const auto followed = [&] { return solved_rows(stripes[index], waves[index], point * pixel, pixel, layer.stagger, Outline_marks{outlines}); };
+            const Solved_rows found = metal::is_null_texture(stripes[index]) ? straight_hatching(record, layer, point, 1.0F).rows : followed();
+            const float2 moved(metal::dot(found.place.along, shift), metal::dot(found.place.across, shift));
+            return Hatched_rows<Stripe_numbers>{found, {stripes[index], waves[index], found.place, moved, point * pixel, pixel, layer.stagger}};
         };
         const float ink = hatched(record, [&](const uint index) { return Hatch_layer(layers[index]); }, rows, shift, darkness);
         return metal::mix(float4(record.paper), float4(record.ink), ink) * color.a;

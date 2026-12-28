@@ -11,8 +11,8 @@
 #include <stddef.h>
 
 #include "graphics/shading/fields/pictures.h"
-#include "graphics/simulation/library.h"
 #include "graphics/simulation/potentials/poisson.h"
+#include "graphics/simulation/world.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
@@ -98,20 +98,18 @@ typedef struct simulation_fluid simulation_fluid;
 typedef struct simulation_resolution {
     float cell PARAMETER(parameter_unit_meter, 0.0F, __FLT_MAX__, "Side of a velocity cell. An axis shorter than one cell is flat");
     uint32_t refinement PARAMETER(parameter_unit_one, 1, simulation_most_refinement, "Cells of the matter along one velocity cell");
-    float frame PARAMETER(parameter_unit_second, 0.0F, __FLT_MAX__, "Time between two states a caller can ask for");
     float courant PARAMETER(parameter_unit_one, 0.1F, 10.0F, "Most cells matter crosses in one step") USUAL(1.0F, 3.0F);
     uint32_t steps PARAMETER(parameter_unit_one, 1, simulation_most_steps, "Most steps one frame is divided into");
     uint32_t cycles PARAMETER(parameter_unit_one, 1, simulation_most_cycles, "Multigrid cycles that solve the pressure of one step") USUAL(1.0F, 4.0F);
     simulation_solver solver MEANING("Automatic takes the transform while no wall stands in the flow and all of it is about as heavy. The transform refuses a scene with walls, and moves hot and cold "
                                      "matter alike");
-    uint32_t reserved;
-    uint64_t history MEANING("Bytes kept for states along the way, which make earlier times quick to reach");
 } simulation_resolution;
 
 typedef struct simulation_fluid_scene {
     simulation_fluid_parameters fluid;
     simulation_air air MEANING("What fills the box at rest, and stands outside its open sides");
     uint32_t tracked MEANING("Quantities kept though no source needs them, a bit for each. Color and age are kept only where asked, and begin with the smoke as it then stands, white and new");
+    uint32_t passing MEANING("1 where a texture named here is written again after the frame it served. Its frames are then solved once, and a time that needs them again is refused");
     const simulation_fluid_source* _Nullable sources MEANING("What feeds the flow. The field of a stored shape holds the address of its texture object");
     size_t source_count PARAMETER(parameter_unit_one, 0, simulation_most_sources, "Sources given");
     const simulation_body* _Nullable bodies MEANING("What stands in the flow, with fields as in sources");
@@ -192,21 +190,18 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] scheduling_status simulation_fluid_create(simulation_library* library,
+[[gnu::nothrow]] scheduling_status simulation_fluid_create(simulation_world* world,
     const simulation_domain* domain,
     const simulation_resolution* resolution,
     const simulation_fluid_scene* scene,
     simulation_fluid* _Nullable* _Nonnull fluid,
     void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Holds from the time the fluid stands at. Earlier times keep the scenes they ran with") scheduling_status
+[[gnu::nothrow]] MEANING("Holds from the next frame the world solves. Earlier ones keep the scenes they ran with") scheduling_status
     simulation_fluid_edit(simulation_fluid* fluid, const simulation_fluid_scene* scene, void* _Nullable* _Nullable error);
 
-[[gnu::nothrow]] MEANING("Reaches the frame nearest to a time, earlier or later") scheduling_status
-    simulation_fluid_advance(simulation_fluid* fluid, double time, scheduling_pace pace, void* _Nullable* _Nullable error);
-
-[[gnu::nothrow]] MEANING("Fills a volume with a quantity where the fluid stands, at the slot the volume already names. Its texture stays whole until the next advance has ended") scheduling_status
-    simulation_fluid_field_read(const simulation_fluid* fluid, simulation_quantity quantity, field_volume* volume, void* _Nullable* _Nullable error);
+[[gnu::nothrow]] MEANING("Fills a volume with a quantity of a frame, at the slot the volume already names. The frame keeps its texture") scheduling_status
+    simulation_fluid_field_read(const simulation_fluid* fluid, const simulation_frame* frame, simulation_quantity quantity, field_volume* volume, void* _Nullable* _Nullable error);
 
 [[gnu::nothrow]] void simulation_fluid_destroy(simulation_fluid* _Nullable fluid);
 

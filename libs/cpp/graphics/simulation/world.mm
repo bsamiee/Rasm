@@ -54,6 +54,16 @@ auto Pool::trim(std::uint64_t rest) -> void {
     std::erase_if(entries_, [](const auto& alike) static { return alike.second.empty(); });
 }
 
+// --- [PLANS] ---------------------------------------------------------------------------
+
+auto Step::run(scheduling::Operation operation, Fresh& fresh) -> std::expected<void, Failure> {
+    operation.allocate = [&](const scheduling_resource& content, const Shape& shape) { return fresh.kept(content, shape); };
+    return executor.steps(std::span{&operation, 1UZ}).and_then([&](const scheduling::Recording& recording) {
+        retained.push_back(recording.retained);
+        return schedule.run(recording.steps);
+    });
+}
+
 // --- [MEMBERS] -------------------------------------------------------------------------
 
 // --- [SCENES]
@@ -315,29 +325,42 @@ auto World::runs(std::int64_t target) const -> std::vector<Run> {
 }
 
 auto World::solved(Schedule& schedule, std::span<const Run> runs, std::int64_t target, double* _Nullable share) -> std::expected<void, Failure> {
+    std::vector<std::shared_ptr<const void>> retained{};
     const auto step = [&](const Run& run, std::int64_t frame) {
-        return Step{.schedule = schedule, .pool = pool_, .moment = {.frame = frame, .interval = clock_->frame}, .order = run.member->order(), .begins = true};
+        return Step{
+            .executor = library_.executor,
+            .schedule = schedule,
+            .pool = pool_,
+            .retained = retained,
+            .moment = {.frame = frame, .interval = clock_->frame},
+            .order = run.member->order(),
+            .begins = true
+        };
+    };
+    const auto finished = [&](std::ranges::input_range auto& due, auto work) {
+        auto outcome = schedule.finish([&] { return each(due, work); }).and_then([&] { return each(due, [](const Run& run) static { return run.member->keep(); }); });
+        retained.clear();
+        return outcome;
     };
     const auto first = std::ranges::fold_left(runs, target, [](std::int64_t held, const Run& run) static { return std::min(held, run.start.frame); });
     const auto opened = [&](const Run& run) {
         auto begun = step(run, run.start.frame);
         return run.member->open(begun, run.start.settled);
     };
-    const auto keep = [](const Run& run) static { return run.member->keep(); };
     const auto passed = [&](std::int64_t frame) {
         const auto done = frame < target ? static_cast<double>(frame - first) / static_cast<double>(target - first) : 1.0;
         std::ranges::for_each(borrowed(share), [&](double& told) { std::atomic_ref<double>{told}.store(done, std::memory_order_relaxed); });
         std::ranges::for_each(frame < target ? std::optional{std::array{standing_, frame}} : std::nullopt, [&](const std::array<std::int64_t, 2>& present) { settle(present); });
     };
     passed(first);
-    return schedule.finish([&] { return each(runs, opened); }).and_then([&] { return each(runs, keep); }).and_then([&] {
+    return finished(runs, opened).and_then([&] {
         return each(std::views::iota(first + 1, target + 1), [&](std::int64_t frame) {
             auto due = runs | std::views::filter([&](const Run& run) { return run.start.frame < frame; });
             const auto reached = [&](const Run& run) {
                 auto next = step(run, frame);
                 return run.member->reach(next);
             };
-            return schedule.finish([&] { return each(due, reached); }).and_then([&] { return each(due, keep); }).transform([&] { passed(frame); });
+            return finished(due, reached).transform([&] { passed(frame); });
         });
     });
 }
@@ -360,8 +383,7 @@ auto World::advance(double time, scheduling_pace pace, const std::uint32_t* _Nul
         };
         const auto solve = [&] {
             std::ranges::for_each(target > standing_ ? std::optional{std::array{standing_, standing_}} : std::nullopt, [&](const std::array<std::int64_t, 2>& present) { settle(present); });
-            auto schedule = library_.schedule(pace, cancelled);
-            return solved(schedule, planned, target, share).transform([&] {
+            return library_.queue().submit([&](Schedule& schedule) { return solved(schedule, planned, target, share); }, {.pace = pace, .cancelled = cancelled}).transform([&] {
                 standing_ = target;
                 publish();
                 prune();

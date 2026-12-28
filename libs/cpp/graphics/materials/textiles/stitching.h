@@ -5,7 +5,6 @@
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
-#include "motif.h"
 #include "yarn.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/strands.h"
@@ -24,21 +23,6 @@
 enum { material_stitches_beside = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct ROLE(finish, 0.05F) material_embroidery {
-    material_yarn yarn;
-    material_weave_figure figure MEANING("Area the stitches cover");
-    material_weave_figure cut MEANING("Holes cut through cloth and stitches, over the same ground");
-    float heading PARAMETER(parameter_unit_radian, -3.1416F, 3.1416F, "Direction the stitches run in");
-    float spacing PARAMETER(parameter_unit_meter, 0.00005F, 0.01F, "Distance from one thread to the next") USUAL(0.0002F, 0.0005F);
-    float stitch PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Length of a stitch of a filled area, 0 for satin stitch from edge to edge") USUAL(0.003F, 0.004F);
-    float stagger PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Shift of each row of stitches over the one before, in stitches") USUAL(0.2F, 0.5F);
-    float loft PARAMETER(parameter_unit_meter, 0.0F, 0.02F, "Height the threads stand at in the middle of the area, over the padding below") USUAL(0.0002F, 0.002F);
-    float compression PARAMETER(parameter_unit_one, 0.0F, 0.99F, "Thickness a thread loses to its width") USUAL(0.2F, 0.6F);
-    float unevenness PARAMETER(parameter_unit_one, 0.0F, 2.0F, "Standard deviation of where a thread ends, in spacings") USUAL(0.1F, 0.5F);
-    uint32_t seed MEANING("Draw of the threads");
-    STAGE
-} material_embroidery;
 
 // --- [STITCHES]
 
@@ -71,12 +55,12 @@ typedef struct ROLE(finish, 0.05F) material_stitching {
 
     auto drawing() const -> Path_tree { return {reinterpret_cast<const device field_tree*>(path.waypoints.first)}; }
 
-    auto points() const -> uint { return stitch.count; }
+    auto points() const -> uint { return stitch.points.count; }
 
-    auto point(const uint index) const -> float3 { return float3(stitch.points[index]); }
+    auto point(const uint index) const -> float3 { return float3(stitch.points.first[index].at); }
 
     auto spread() const -> float {
-        return fold(Steps<material_course_points>(points()), 0.0F, [&](const uint index, const float held) { return metal::max(held, metal::abs(point(index).y)); });
+        return fold(Steps<field_rows_limit>(points()), 0.0F, [&](const uint index, const float held) { return metal::max(held, metal::abs(point(index).y)); });
     }
 
     auto breadth() const -> float;
@@ -112,11 +96,6 @@ typedef struct ROLE(finish, 0.3F) material_quilting {
 } material_quilting;
 
 #ifdef __METAL_VERSION__
-
-struct Stitch {
-    Dual<2> height;
-    Dual<2> shown;
-};
 
 struct Stitch_lines {
     metal::array<Laid_rows, 2> rows;
@@ -174,82 +153,6 @@ struct Stitch_branches {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-// --- [STITCH_PROFILE]
-
-static inline auto sample_stitch(const Dual<2> along, const float length, const float covering, const float diameter, const float pixel) -> Stitch {
-    const auto dived = [&]() -> Stitch {
-        const float rate = 2.0F / (covering * length);
-        const Dual<2> place = (along - (metal::floor(along.value / length) + 0.5F) * length) * rate;
-        const Dual<2> dip = min(squared(place), 1.0F);
-        const float blur = metal::max(0.5F * pixel * rate, 0x1p-12F);
-        return {-squared(dip) * diameter, smoothstep(-blur, blur, 1.0F - abs(place))};
-    };
-    return length * covering > 0.0F ? dived() : Stitch{0.0F, float(length == 0.0F)};
-}
-
-// --- [EMBROIDERY]
-
-inline auto material_embroidery::operator()(const Surface_state held) const -> Surface_state {
-    constexpr float edge = 0.5F;
-    const auto turn = rotation(heading);
-    const float cell = figure.cell();
-    const auto padded = [&](const Dual<2> ink) {
-        const Dual<2> inside = saturate(ink / edge - 1.0F);
-        return loft * sqrt(inside * (2.0F - inside));
-    };
-    const auto near = [&](const float2 point, const metal::float2x2 footprint) {
-        const float pixel = metal::length(turn[0] * footprint);
-        const float2 local = point * turn;
-        const float first = metal::floor(local.y / spacing - 0.5F);
-        const auto sewn = [&](const uint index) {
-            const float row = first + float(index);
-            const uint key = pcg(uint3(as_type<uint>(int(row)), seed, 1U)).x;
-            const Yarn_irregularity wander = Yarn_irregularity::drawn(key, local.x / cell);
-            const Dual<2> along(local.x, turn[0]);
-            const Dual<2> shifted = along + unevenness * spacing * wander.at(along / cell, 0U);
-            const float center = (row + 0.5F) * spacing;
-            const Dual_vector<2, 2> site{{{shifted * turn[0].x + center * turn[1].x, shifted * turn[0].y + center * turn[1].y}}};
-            const Dual<2> ink = composed<2>(figure.share(site.value()), site);
-            const float reach = metal::max(pixel / cell, 0x1p-12F);
-            const Dual<2> mask = smoothstep(edge - reach, edge + reach, ink);
-            const Stitch lay = sample_stitch(along + stagger * row * stitch, stitch, 1.0F, yarn.diameter, pixel);
-            const auto threaded = [&] {
-                return yarn_section(yarn,
-                    {.along = along,
-                        .across = {local.y - center, turn[1]},
-                        .heading = turn[0],
-                        .lift = padded(ink) + lay.height,
-                        .flatness = 1.0F - compression,
-                        .radius = 0.5F * yarn.diameter,
-                        .key = key},
-                    footprint)
-                    .covered(lay.shown * mask);
-            };
-            return mask.value * lay.shown.value > 0.0F ? threaded() : Yarn_section{};
-        };
-        const metal::array<Yarn_section, 2> sections{{sewn(0U), sewn(1U)}};
-        return composite_yarn_sections(sections, [&](const uint index) { return shade_yarn_section(yarn, sections[index], float3(yarn.color), footprint); }, footprint);
-    };
-    const auto far = [&](const float width) {
-        const float2 point = held.stock.point.xy;
-        const Cloth_sample level = average_yarn_appearance(yarn, float3(yarn.color), turn[0], 0.0F, compression);
-        const float packing = metal::saturate(average_yarn_width(yarn) * metal::rsqrt(1.0F - compression) / spacing);
-        const Dual<2> ink = figure.share(point);
-        const Dual<2> lift = padded(ink);
-        return with<&Cloth_sample::height, &Cloth_sample::grade>(level, lift.value, lift.slope) * (packing * figure.inside(ink, width));
-    };
-    const Surface_state sewn = figure.drawn() ? sample_filtered_cloth<3U>(held.stock, spacing, near, far).bedded(held) : held;
-    const auto pierced = [&] {
-        const float width = held.stock.footprint();
-        const float2 frayed = held.stock.point.xy + unevenness * spacing * Yarn_irregularity::drawn(seed, metal::dot(held.stock.point.xy, float2(1.0F, M_SQRT2_F)) / spacing).value.xy;
-        const float span = metal::max(width / cut.cell(), 0x1p-12F);
-        const Dual<2> ink = cut.share(frayed);
-        const float open = metal::mix(metal::saturate(edge + (ink.value - edge) / span), cut.inside(ink, width).value, metal::smoothstep(0.5F, 1.0F, span));
-        return sewn.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(sewn.surface, sewn.surface.opacity * (1.0F - open)));
-    };
-    return cut.drawn() ? pierced() : sewn;
-}
 
 // --- [LINES]
 
@@ -372,7 +275,7 @@ inline auto material_stitching::drawn(const Surface_state held) const -> Drawn_c
         const auto punctured = [&] {
             const float first = metal::floor(line.along.value / line.stitch) - 1.0F;
             const uint segments = points() > 0U ? points() - 1U : 0U;
-            return fold(Steps<uint(material_stitches_beside) * material_course_points>(uint(material_stitches_beside) * segments), below.holes, [&](const uint index, const Dual<2> open) {
+            return fold(Steps<uint(material_stitches_beside) * uint(field_rows_limit)>(uint(material_stitches_beside) * segments), below.holes, [&](const uint index, const Dual<2> open) {
                 const float number = first + float(index / segments);
                 const float3 from = point(index % segments);
                 const float3 to = point(index % segments + 1U);
@@ -483,7 +386,7 @@ inline auto material_stitching::threaded(const Surface_state ground) const -> Su
             const float2 moment = float2(way.x * way.x - way.y * way.y, 2.0F * way.x * way.y) * safe_div(1.0F, length);
             return from.z + 0.5F * way.z > 0.0F ? sum + float3(length, moment) : sum;
         };
-        const float3 shown = fold(Steps<material_course_points>(sewing ? points() - 1U : 0U), float3(0.0F), seen_length);
+        const float3 shown = fold(Steps<field_rows_limit>(sewing ? points() - 1U : 0U), float3(0.0F), seen_length);
         const float leaning = metal::any(shown.yz != 0.0F) ? 0.5F * metal::precise::atan2(shown.z, shown.y) : 0.0F;
         const float across = 2.0F * edge * size.y + 2.0F * form.breadth;
         const float filled = metal::saturate(shown.x * 2.0F * form.breadth / (size.x * across));

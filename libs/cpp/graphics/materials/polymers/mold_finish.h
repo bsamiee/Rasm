@@ -5,6 +5,7 @@
 #include "graphics/shading/parameter.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -53,7 +54,7 @@ typedef struct ROLE(finish, 0.1F) material_bosses {
     const float2 draw = unit_draws(pressed.element, 1U).xy;
     const auto sunken = [&] {
         const Dual<2> rise = pressed.height - held.height;
-        const Dual<2> given = crumple > 0.0F ? coverage(-undulation(held.stock, float3(crumple), pressed.element), farthest_deviation) : Dual<2>(draw.y);
+        const Dual<2> given = crumple > 0.0F ? shape_coverage(-undulation(held.stock, float3(crumple), pressed.element), farthest_deviation) : Dual<2>(draw.y);
         return pressed.raised(rise * abs(rise) * given * (-slump / shapes.gauge));
     };
     return shapes.gauge * slump > 0.0F && draw.x < failing ? sunken() : pressed;

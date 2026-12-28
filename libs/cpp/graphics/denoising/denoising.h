@@ -73,8 +73,9 @@ typedef struct denoising_filter denoising_filter;
 #define DENOISING_OPERATIONS(OPERATION) \
     OPERATION(filter_create, \
         scheduling_status, \
-        (METAL_OBJECT(MTLCommandQueue) queue MEANING( \
-             "Queue every request runs on, in order with the work the caller commits there. For a picture drawn on a Metal 4 queue, commit a buffer here first that waits for its event"), \
+        (METAL_OBJECT(MTLCommandQueue) queue MEANING("Queue every request runs on, in order with the work the caller commits there. Frames on it wait behind a large picture, so a view that goes on " \
+                                                     "drawing keeps another. A picture drawn on another " \
+                                                     "queue, Metal 4 included, is awaited by a buffer committed here first that waits for its event"), \
             denoising_filter* _Nullable* _Nonnull filter, \
             void* _Nullable* _Nullable error)) \
     OPERATION(filter_execute, \

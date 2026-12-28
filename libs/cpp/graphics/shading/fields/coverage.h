@@ -139,6 +139,13 @@ static inline auto pulse_mean(const periodic_pulse pulse, const T turns, const f
 
 static inline auto shape_coverage(const float distance, const float band) -> float { return band > 0.0F ? metal::saturate(0.5F - distance / band) : float(distance <= 0.0F); }
 
+template <int N, typename Blend = float>
+[[gnu::always_inline]] static inline auto shape_coverage(const Dual<N>& distance, const Blend blend = 0.0F) -> Dual<N> {
+    const auto width = length(length(gradient(distance.without_unresolved_variance())), Dual<N>(blend));
+    const auto edge = [&] { return smoothstep(-0.5F, 0.5F, -distance / max(width, 0x1p-60F)); };
+    return metal::abs(distance.value) > 0.5F * width.value ? Dual<N>(float(distance.value < 0.0F)) : edge();
+}
+
 static inline auto shape_coverage(const Shape_sample<float> shape, const float growth, const float band) -> float {
     const float distance = shape.distance - growth;
     const float width = shape.width + 2.0F * growth;
@@ -176,6 +183,30 @@ template <typename Shape>
 static inline auto outline_coverage(const float distance, const float width, const float band) -> float {
     const float overlap = 0.5F * (width + band) - metal::abs(distance);
     return band > 0.0F ? metal::saturate(metal::min(width, overlap) / band) : float(width > 0.0F && overlap >= 0.0F);
+}
+
+template <int N, typename Width, typename Blend = float>
+[[gnu::always_inline]] static inline auto outline_coverage(const Dual<N>& center, const Width width, const Blend blend = 0.0F) -> Dual<N> {
+    const Dual<N> radius = 0.5F * Dual<N>(width);
+    const auto projected = [](const Dual<N>& field) { return length(gradient(field.without_unresolved_variance())); };
+    const auto footprint = length(Dual_vector<3, N>{{{projected(center), projected(radius), Dual<N>(blend)}}});
+    const float distance = metal::abs(center.value);
+    const float edge = distance - radius.value;
+    const auto partial = [&] {
+        const Dual<N> span = max(footprint, 0x1p-60F);
+        const auto narrow = [&] {
+            const auto coordinates = Dual_vector<3, N>{{{center, radius, span}}} * (1.0F / span.value);
+            const float2 at = coordinates.value().xy;
+            const float area = metal::saturate(at.y * (3.0F - 12.0F * at.x * at.x - 4.0F * at.y * at.y));
+            const float2 rate(-24.0F * at.x * at.y, 3.0F - 12.0F * metal::length_squared(at));
+            const auto bend = -24.0F * metal::float2x2(at.yx, at);
+            const float2 varying = -rate - bend * at;
+            const metal::float3x3 curvature(float3(bend[0], varying.x), float3(bend[1], varying.y), float3(varying, metal::dot(at, rate - varying)));
+            return composed<3>(Dual<3>(area, float3(rate, -metal::dot(at, rate)), curvature), coordinates);
+        };
+        return distance + radius.value < 0.5F * footprint.value ? narrow() : smoothstep(-0.5F, 0.5F, (radius - abs(center)) / span);
+    };
+    return radius.value <= 0.0F || edge > 0.5F * footprint.value ? Dual<N>() : edge < -0.5F * footprint.value ? Dual<N>(1.0F) : partial();
 }
 
 static inline auto defocus_fraction(const float distance, const float feather, const float power) -> float {

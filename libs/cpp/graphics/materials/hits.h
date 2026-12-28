@@ -6,7 +6,6 @@
 #include <metal_stdlib>
 
 #include "graphics/shading/camera.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/surfaces/lit_surface.h"
 #include "paths.h"
 

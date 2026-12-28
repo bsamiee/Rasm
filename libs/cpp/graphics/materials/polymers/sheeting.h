@@ -12,6 +12,7 @@
 #include "graphics/materials/structure/impressions.h"
 #include "graphics/materials/structure/ridges.h"
 #include "graphics/materials/weathering/liquids.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -170,7 +171,7 @@ inline auto material_lapping::wound(const Surface_location at, const uint seed) 
             const float2 draw = stray * (2.0F * unit_draws(as_type<uint>(int(number)), seed).xy - 1.0F);
             const Dual<2> above = climb - (number * advance + draw.x);
             const Dual<2> inside = min(above, width + draw.y - draw.x - above);
-            return {held.layers + coverage(-inside), held.ridge + mound(inside, Dual<2>(3.0F * bead), Dual<2>(at.footprint())) * bead, min(held.edge, abs(inside))};
+            return {held.layers + shape_coverage(-inside), held.ridge + mound(inside, Dual<2>(3.0F * bead), Dual<2>(at.footprint())) * bead, min(held.edge, abs(inside))};
         });
         return with<&Lapped_sheet::layers>(found, max(found.layers, 1.0F));
     };
@@ -203,8 +204,8 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const Lapped_sheet wound = laps.wound(at, branch(seed, 4U));
         const Dual<2> edge = strip.edge(own, scrim, branch(seed, 1U));
         const Dual<2> left = max(thickness - held.surroundings.worn, 0.0F);
-        const Dual<2> unworn = coverage(held.surroundings.worn - thickness);
-        const Dual<2> cover = strip.width > 0.0F ? coverage(edge) * unworn : unworn;
+        const Dual<2> unworn = shape_coverage(held.surroundings.worn - thickness);
+        const Dual<2> cover = strip.width > 0.0F ? shape_coverage(edge) * unworn : unworn;
         const Dual<2> threads = scrim(own);
         const float mass = left.value * wound.layers.value + metal::max(threads.value, 0.0F);
 
@@ -217,7 +218,7 @@ inline auto material_sheeting::operator()(const Surface_state held) const -> Sur
         const float lean = normal_quantile(metal::clamp(air, FLT_EPSILON, 1.0F - FLT_EPSILON)) + surest * (metal::saturate(bridge.value / parting) - tight);
         const float resolved = frequency_clamp(at.footprint() / pocket);
         const Dual<2> trapped = air > 0.0F ? ruggedness(at, float3(pocket), raggedness, branch(seed, 2U)) + lean : Dual<2>(lean);
-        const Dual<2> pockets = air > 0.0F ? mix(Dual<2>(normal_survival(-lean)), coverage(-trapped), resolved) : Dual<2>(float(lean > 0.0F));
+        const Dual<2> pockets = air > 0.0F ? mix(Dual<2>(normal_survival(-lean)), shape_coverage(-trapped), resolved) : Dual<2>(float(lean > 0.0F));
         const Dual<2> lifted = pockets + (1.0F - pockets) * tents.pressed;
         const Dual<2> pillow = lift * air > 0.0F ? -expm1(max(trapped, 0.0F) * -2.0F) * (lift * resolved) : Dual<2>();
 

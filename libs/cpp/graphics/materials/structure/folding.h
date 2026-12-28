@@ -17,6 +17,7 @@ typedef struct material_broken_face {
     float tuft PARAMETER(parameter_unit_meter, 1.0e-6F, 0.1F, "Distance between the tufts a break frays into") USUAL(0.0003F, 0.0008F);
     float nap PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Height broken fibers stand") USUAL(0.0F, 0.0001F);
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto operator()(const metal_surface_properties sheet, const float broken) const -> metal_surface_properties;
 
     auto frayed(const Surface_location at, const Dual<2> share, const uint field) const -> Dual<2>;
@@ -144,7 +145,7 @@ inline auto material_folding::operator()(const Surface_state held) const -> Surf
     const Dual<2> pressed = pressing > 0.0F && within(sheet.crossing) ? proud * nearing(sheet.crossing) * pressing : Dual<2>();
 
     const Dual<2> gap = split.distance(found, branch(seed, splitting_stream));
-    const Dual<2> open = metal::isfinite(gap.value) ? coverage(gap) : Dual<2>();
+    const Dual<2> open = metal::isfinite(gap.value) ? shape_coverage(gap) : Dual<2>();
     const float rim = metal::isfinite(gap.value) ? metal::exp(-metal::max(gap.value, 0.0F) / face.tuft) * metal::saturate((metal::abs(found.away.value) - gap.value) / face.tuft) : 0.0F;
     const float bent = crease_wear * metal::saturate(safe_div(fallen.value, creases.depth));
     const float worn = 1.0F - (1.0F - found.strain) * (1.0F - bent) * (1.0F - crossing_wear * found.crossing) * (1.0F - rim);

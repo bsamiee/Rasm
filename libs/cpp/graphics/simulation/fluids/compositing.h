@@ -1,53 +1,54 @@
 #pragma once
 
+#include "graphics/effects/volumes/froxels.h"
 #include "graphics/shading/camera.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifndef __METAL_VERSION__
-#include "fire.h"
-#include "flow.h"
 #include "graphics/simulation/library.h"
 #include "graphics/simulation/particles/system.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-enum { picture_widest_grain = 32, picture_widest_row = 48, picture_strip_columns = 1024, picture_most_side = 16384, simulation_most_light_cells = 48 };
+enum { picture_widest_grain = 32, picture_widest_row = 48, picture_strip_columns = 1024, picture_most_side = 16384 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
 typedef struct picture_grains {
-    packed_float3 albedo PARAMETER("1", 0.0F, 1.0F, "Share of the light on a grain it sends back");
-    float emissivity PARAMETER("1", 0.0F, 1.0F, "Share of blackbody light a hot grain gives off");
-    float shutter PARAMETER("s", 0.0F, 10.0F, "Time the picture is exposed, which draws a moving grain as a streak") USUAL(0.0F, 0.04F);
-    uint32_t samples PARAMETER("1", 0, metal_march_most_samples, "Steps through the smoke between the camera and a grain") USUAL(4, 32);
+    packed_float3 albedo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the light on a grain it sends back");
+    float emissivity PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of blackbody light a hot grain gives off");
+    float shutter PARAMETER(parameter_unit_second, 0.0F, 10.0F, "Time the picture is exposed, which draws a moving grain as a streak") USUAL(0.0F, 0.04F);
 } picture_grains;
 
-typedef struct picture_layers {
+typedef struct picture_scene {
     metal_depth_view view;
-    uint32_t grains MEANING("1 where the buffer holds the marks of grains");
-} picture_layers;
+    packed_float3 origin PARAMETER(parameter_unit_meter, -INFINITY, INFINITY, "First corner of the domain in the scene");
+    metal_distant_light sun MEANING("Light of the sun, in lux");
+    metal_dome_light dome MEANING("Light of the sky, in cd/m2");
+    picture_grains grains;
+    effect_froxels froxels MEANING("How the slices of the smoke around the grains are cut");
+} picture_scene;
 
-static_assert(sizeof(picture_grains) == 24U && alignof(picture_grains) == 4U);
-static_assert(sizeof(picture_layers) == 180U && alignof(picture_layers) == 4U);
+static_assert(sizeof(picture_grains) == 20U && alignof(picture_grains) == 4U);
+static_assert(sizeof(picture_scene) == 264U && alignof(picture_scene) == 4U && __builtin_offsetof(picture_scene, grains) == 236U);
 
 #ifndef __METAL_VERSION__
 
 #pragma clang assume_nonnull begin
 
 typedef struct simulation_drawing {
-    fire_layer layer MEANING("Camera, light and matter. A fluid brings its own domain");
-    picture_grains grains;
-    uint32_t light_cells PARAMETER("1", 1, simulation_most_light_cells, "Cells along the longest side of the grid that carries light from the flame to the smoke");
-    const simulation_fluid* _Nullable fluid;
-    const simulation_particles* _Nullable particles MEANING("Grains in the coordinates of the domain");
-    METAL_OBJECT(MTLTexture) _Nullable target MEANING("Image that receives the finished picture in scene light, premultiplied");
-    METAL_OBJECT(MTLTexture) _Nullable background MEANING("Image of what lies behind, which hot air bends");
+    picture_scene scene;
+    const simulation_particles* particles MEANING("Grains in the coordinates of the domain");
+    METAL_OBJECT(MTLTexture) target MEANING("Image that receives the finished picture in scene light, premultiplied");
+    METAL_OBJECT(MTLTexture) _Nullable background MEANING("Image of what lies behind");
     METAL_OBJECT(MTLTexture) _Nullable depth MEANING("Image of depth, coded as the view states, that hides what lies beyond it");
-    METAL_OBJECT(MTLTexture) _Nullable radiance MEANING("Image that receives the light of fire and smoke alone, in cd/m2");
-    METAL_OBJECT(MTLTexture) _Nullable transmission MEANING("Image that receives the share of light behind that fire and smoke let pass");
-    METAL_OBJECT(MTLTexture) _Nullable deflection MEANING("Image that receives how far hot air bends each ray, in radians across and up");
+    METAL_OBJECT(MTLTexture) _Nullable light MEANING("Light of the volumes around the grains, effect_volume_role_light");
+    METAL_OBJECT(MTLTexture) _Nullable transmission MEANING("What passes them, effect_volume_role_transmission");
+    METAL_OBJECT(MTLTexture) _Nullable froxel_light MEANING("Their light up to each slice, effect_volume_role_froxel_light");
+    METAL_OBJECT(MTLTexture) _Nullable froxel_transmission MEANING("What passes up to each slice, effect_volume_role_froxel_transmission");
+    METAL_OBJECT(MTLTexture) _Nullable froxel_fluence MEANING("Light that arrives inside them, effect_volume_role_froxel_fluence. It takes the place of the sun and the sky");
 } simulation_drawing;
 
 #pragma clang assume_nonnull end
@@ -64,7 +65,7 @@ extern "C" {
 
 #pragma clang assume_nonnull begin
 
-[[gnu::nothrow]] MEANING("Draws a fluid, its fire and grains in one picture, any of them left out") scheduling_status
+[[gnu::nothrow]] MEANING("Draws grains over a picture and inside the smoke of an effect_volume_plan") scheduling_status
     simulation_draw(simulation_library* library, const simulation_drawing* drawing, scheduling_pace pace, void* _Nullable* _Nullable error);
 
 #pragma clang assume_nonnull end

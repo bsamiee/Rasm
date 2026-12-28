@@ -341,8 +341,8 @@ void field_tree_write(const field_waypoint* _Nullable const waypoints, const uin
             };
         };
         along[row] = start + whole;
-        leaves.push_back(leaf(halves[0], {0.0F, share}, start, start + first));
-        leaves.push_back(leaf(halves[1], {share, 1.0F}, start + first, start + whole));
+        leaves.push_back(leaf(halves[0], packed_float2{0.0F, share}, start, start + first));
+        leaves.push_back(leaf(halves[1], packed_float2{share, 1.0F}, start + first, start + whole));
     });
     const auto farthest = std::ranges::fold_left(
         paths.rows, 0.0F, [](float most, const field_waypoint& row) static { return std::max({most, std::abs(row.position.x), std::abs(row.position.y), std::abs(row.position.z)}); });

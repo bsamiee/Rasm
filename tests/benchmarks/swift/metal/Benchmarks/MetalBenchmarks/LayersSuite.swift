@@ -11,27 +11,33 @@ internal import SwiftUI
 
 // --- [GLASS]
 
-private let flint = metal_lens_glass(curve: dielectric_n_sf11.index, index: 0, spread: 2.5)
+private let lamps = [LayerLamp.key, .fill, LayerLamp(placement: .near(.sphere(radius: 24), at: .fixed(.center), height: 160), intensity: 1), LayerLamp(placement: LayerLamp.key.placement, intensity: 0.5)]
 
-private let glasses = [
-    EffectCase(GlassEffect.Clear(refraction: .dome(glass: flint), frost: 0), ["frost": "0"], answer: changes(light: 0.6...1.8, detail: 0.1...1.6, touched: 0.4...1, balance: 0.1...1.8)),
-    EffectCase(GlassEffect.Clear(refraction: .dome(glass: flint), frost: 12), ["frost": "12"], answer: changes(light: 0.6...1.8, detail: 0...0.5, touched: 0.4...1, balance: 0.1...1.8)),
-    EffectCase(GlassEffect.Lens(thickness: 28), answer: changes(light: 0.6...1.8, detail: 0.2...1.6, touched: 0.2...1)),
-    EffectCase(GlassEffect.Bevel(), answer: changes(light: 0.7...1.6, detail: 0.5...1.5, touched: 0.2...1)),
-    EffectCase(GlassEffect.Relief(), over: .cutout, answer: changes(light: 0.7...1.8, detail: 0.7...1.6, touched: 0.0005...1, balance: 0.6...1.6))
-]
-
-private let ribProfiles: KeyValuePairs<String, (crown: Float, shoulder: Float)> = ["rounded": (0, 1), "reeded": (1, 1), "block": (0, 0.28)]
-
-private let ribs = ribProfiles.map { profile, rib in
-    EffectCase(FlutedGlassEffect(crown: rib.crown, shoulder: rib.shoulder), ["profile": profile], answer: changes(light: 0.5...1.5, detail: 0.05...1.2, balance: 0.4...1.6))
+private func clearGlass(frost: EffectLength = 0, lamps count: Int = 2) -> LayerBody {
+    .clearGlass.with { body in
+        body.surface?.backing.frost = frost
+        body.surface?.lighting = LayerLighting(lamps: Array(lamps.prefix(count)))
+    }
 }
 
+private let glasses =
+    [1, 2, 4].map { count in
+        EffectCase(
+            clearGlass(lamps: count), ["variant": "clearGlass", "frost": "0", "lamps": "\(count)"], answer: changes(light: 0.6...1.8, detail: 0.1...1.6, touched: 0.4...1, balance: 0.1...1.8))
+    } + [
+        EffectCase(
+            clearGlass(frost: 12), ["variant": "clearGlass", "frost": "12", "lamps": "2"], answer: changes(light: 0.6...1.8, detail: 0...0.5, touched: 0.4...1, balance: 0.1...1.8)),
+        EffectCase(LayerBody.liquidLens, ["variant": "liquidLens"], answer: changes(light: 0.6...1.8, detail: 0.2...1.6, touched: 0.2...1)),
+        EffectCase(LayerBody.enclosureBevel, ["variant": "enclosureBevel"], answer: changes(light: 0.7...1.6, detail: 0.5...1.5, touched: 0.2...1)),
+        EffectCase(LayerBody.reliefSurface, ["variant": "reliefSurface"], over: .cutout, answer: changes(light: 0.7...1.8, detail: 0.7...1.6, touched: 0.0005...1, balance: 0.6...1.6)),
+        EffectCase(LayerBody.flutedGlass, ["variant": "flutedGlass"], answer: changes(light: 0.5...1.5, detail: 0.05...1.2, balance: 0.4...1.6))
+    ]
+
 private let bodies = [
-    EffectCase(LiquidDynamicsEffect.OrganicGlass(), answer: changes(light: 0.6...1.8, touched: 0.3...1, balance: 0.4...1.8)),
-    EffectCase(LiquidDynamicsEffect.OrbitingDrops(), answer: changes(light: 0.98...1.02, detail: 0.97...1.03, touched: 0.0004...0.02, balance: 0.97...1.03)),
+    EffectCase(LayerBody.organicLiquidGlass, ["variant": "organicLiquidGlass"], answer: changes(light: 0.6...1.8, touched: 0.3...1, balance: 0.4...1.8)),
+    EffectCase(LayerBody.orbitingDrops, ["variant": "orbitingDrops"], answer: changes(light: 0.98...1.02, detail: 0.97...1.03, touched: 0.0004...0.02, balance: 0.97...1.03)),
     EffectCase(LiquidDynamicsEffect.Droplets(), answer: changes(light: 0.7...1.4, touched: 0.002...0.7)),
-    EffectCase(LiquidDynamicsEffect.Jelly(), answer: changes(light: 0.6...1.8, touched: 0.2...0.95, balance: 0.4...1.8)),
+    EffectCase(LayerBody.volumetricJelly, ["variant": "volumetricJelly"], answer: changes(light: 0.6...1.8, touched: 0.2...0.95, balance: 0.4...1.8)),
     EffectCase(LiquidDynamicsEffect.Caustics(), answer: changes(light: 0.7...1.5, detail: 0.2...2, touched: 0.8...1))
 ]
 
@@ -40,11 +46,11 @@ private let bodies = [
 private let wash = LightingEffect.AmbientWash()
 
 private let lights = [
-    EffectCase(LightingEffect.RimLight(), over: .cutout, answer: changes(light: 1.0005...1.1, detail: 0.9...1.3, touched: 0.0005...0.02)),
+    EffectCase(LayerBody.rimLight, ["variant": "rimLight"], over: .cutout, answer: changes(light: 1.0005...1.1, detail: 0.9...1.3, touched: 0.0005...0.02)),
     EffectCase(
-        LightingEffect.LayerStyles(outerGlow: .init(radius: 6, opacity: 0.65), innerGlow: .init(radius: 6, opacity: 0.25)), over: .cutout,
+        LayerBody.glowing, ["variant": "glowing"], over: .cutout,
         answer: changes(light: 1.0005...1.1, detail: 0.9...1.3, touched: 0.002...0.05)),
-    EffectCase(LightingEffect.BacklitIconTile(), over: .cutout, answer: changes(light: 1...3, detail: 0.8...1.2, touched: 0.3...0.8, balance: nil)),
+    EffectCase(LayerBody.backlitIconTile, ["variant": "backlitIconTile"], over: .cutout, answer: changes(light: 1...3, detail: 0.8...1.2, touched: 0.3...0.8, balance: nil)),
     EffectCase(wash) { source, output in
         let kept = 1 - Float(wash.intensity)
         return changes(light: 0.75...1.4, detail: 0.7...0.8, touched: 0.8...1, balance: nil)(source, output) + [
@@ -62,17 +68,10 @@ private let foils = reliefs.map { name, relief in
     EffectCase(SurfaceFinishEffect.Foil(relief: relief, stars: .foilStars), ["pattern": name], answer: changes(light: 0.7...3, detail: 0.4...4, touched: 0.2...1, balance: nil))
 }
 
-private let coat = SurfaceFinishEffect.MetallicCoat(.brushedAluminum)
-
 private let finishes = [
     EffectCase(SurfaceFinishEffect.Glitter(), answer: changes(light: 1.0001...1.8, detail: 0.95...3, touched: 0.002...0.8)),
-    EffectCase(coat, ["preset": "brushedAluminum"]) { source, output in
-        let kept = 1 - coat.highlightStrength
-        return [
-            Claim("share of the picture's texture under the coat", output.kept(of: source), in: (kept - 0.02)...(kept + 0.02)),
-            Claim("light of the coat", (output.light - kept * source.light) / coat.highlightStrength, in: 0.02...3)
-        ]
-    }, EffectCase(SurfaceFinishEffect.SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
+    EffectCase(LayerBody.metallicCoat, ["variant": "metallicCoat"], answer: changes(light: 0.02...3, touched: 0.2...1, balance: nil)),
+    EffectCase(SurfaceFinishEffect.SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
     EffectCase(SurfaceFinishEffect.PointGlare(), answer: changes(light: 1.0001...1.2, detail: 0.9...1.2, touched: 0.001...0.4))
 ]
 
@@ -124,4 +123,4 @@ private let gauges = [Float(0.35), 1.6].map { value in
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-internal func registerLayers() { registerEffects(glasses + ribs + bodies + lights + foils + finishes + joints + ants + outlined + gauges) }
+internal func registerLayers() { registerEffects(glasses + bodies + lights + foils + finishes + joints + ants + outlined + gauges) }

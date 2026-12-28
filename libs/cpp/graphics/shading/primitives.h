@@ -161,20 +161,6 @@ static inline auto safe_normalize(const T vector, const float minimum_squared = 
 
 static inline auto coordinate_remainder(const float point, const float period) -> float { return metal::abs(point) < period ? point : metal::precise::fmod(point, period); }
 
-template <typename T, typename Average>
-static inline auto periodic_box_average(const float phase, const float span, const T mean, const T reflection, const Average average) -> T {
-    const float point = metal::fract(phase);
-    const float tail = metal::fract(span);
-    const auto partial = [&] {
-        const float start = point - 0.5F * coordinate_remainder(span, 2.0F);
-        const float first = metal::min(tail, start < 0.0F ? -start : 1.0F - start);
-        const auto weighted = [&](const float at, const float length) { return length > 0.0F ? (length / span) * average(at, length) : T(0.0F); };
-        const T leading = start < 0.0F ? reflection * weighted(-start - first, first) : weighted(start, first);
-        return ((span - tail) / span) * mean + leading + weighted(0.0F, tail - first);
-    };
-    return tail > 0.0F ? partial() : span > 0.0F ? mean : average(point, 0.0F);
-}
-
 template <typename T>
 static inline auto linearstep(const T low, const T high, const T value) -> T {
 #pragma METAL fp math_mode(safe)

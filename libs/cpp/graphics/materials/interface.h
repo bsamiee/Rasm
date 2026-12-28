@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 
+#include "comparison.h"
 #include "design.h"
 #include "layouts/unit_list.h"
 #include "library.h"
@@ -25,6 +26,7 @@ extern "C" {
     MATERIAL_PROGRAM_OPERATIONS(OPERATION) \
     MATERIAL_SPACINGS_OPERATIONS(OPERATION) \
     MATERIAL_BAKE_OPERATIONS(OPERATION) \
+    MATERIAL_COMPARISON_OPERATIONS(OPERATION) \
     MATERIAL_UNIT_OPERATIONS(OPERATION) \
     MATERIAL_SCENE_OPERATIONS(OPERATION)
 

@@ -1,6 +1,178 @@
 {
     "material_mail": {
-        "riveted": { "radius": 0.0042, "gauge": 0.00145, "column": 1.9, "row": 0.95, "lean": 0.34, "tolerance": 0.05, "coil": 6.0, "slack": 0.08, "lap": 2.4, "rivet": 0.34, "seed": 1 },
-        "butcher": { "radius": 0.002, "gauge": 0.0006, "column": 1.8, "row": 0.92, "lean": 0.34, "tolerance": 0.02, "coil": 6.0, "slack": 0.03, "seed": 2 }
+        "riveted": {
+            "source": "Flattened links closed by a lap and a wedge rivet, four through one. Sizes are estimates for links 10.6 mm across, packed so none passes through another",
+            "links": [
+                { "name": "proud", "wire": { "width": 0.0016, "thickness": 0.0009, "rounding": 0.6, "crown": 0.25 }, "place": [0.25, 0.25], "radius": 0.0045, "lean": 0.65, "join": { "place": 0.12, "stray": 0.03, "length": 0.0042, "swell": 0.45, "step": 0.45, "rivet": 0.00055, "head": 0.45 } },
+                { "name": "shy", "wire": { "width": 0.0016, "thickness": 0.0009, "rounding": 0.6, "crown": 0.25 }, "place": [0.75, 0.75], "radius": 0.0045, "lean": -0.65, "join": { "place": 0.12, "stray": 0.03, "length": 0.0042, "swell": 0.45, "step": 0.45, "rivet": 0.00055, "head": 0.45 } }
+            ],
+            "cell": [0.0108, 0.0056],
+            "tolerance": 0.00012,
+            "slack": 0.05,
+            "irregularity": 0.012,
+            "drift": 0.0006,
+            "reach": 0.06,
+            "worn": 0.6,
+            "rub": 0.0005,
+            "coil": 6.0,
+            "seed": 1
+        },
+        "alternating": {
+            "source": "Rows punched whole between rows riveted, links 7 mm across of 1 to 2 mm metal, Caerleon, Amgueddfa Cymru",
+            "links": [
+                { "name": "punched", "wire": { "width": 0.0011, "thickness": 0.0009, "rounding": 0.15 }, "place": [0.25, 0.25], "radius": 0.0029, "lean": 0.55 },
+                { "name": "riveted", "wire": { "width": 0.001, "thickness": 0.001, "rounding": 1.0 }, "place": [0.75, 0.75], "radius": 0.0029, "lean": -0.55, "join": { "place": 0.12, "stray": 0.05, "length": 0.0026, "swell": 0.6, "step": 0.35, "rivet": 0.00035, "head": 0.6 } }
+            ],
+            "cell": [0.0071, 0.0038],
+            "tolerance": 8e-5,
+            "slack": 0.05,
+            "irregularity": 0.015,
+            "drift": 0.0005,
+            "reach": 0.05,
+            "worn": 0.5,
+            "rub": 0.0003,
+            "coil": 6.0,
+            "seed": 2
+        },
+        "butted": {
+            "source": "Links of 1.6 mm wire wound on an 8 mm rod and pressed shut, four through one",
+            "links": [
+                { "name": "proud", "wire": { "width": 0.0016, "thickness": 0.0016, "rounding": 1.0 }, "place": [0.25, 0.25], "radius": 0.0048, "lean": 0.55, "join": { "place": 0.2, "stray": 0.2, "gap": 0.00015 } },
+                { "name": "shy", "wire": { "width": 0.0016, "thickness": 0.0016, "rounding": 1.0 }, "place": [0.75, 0.75], "radius": 0.0048, "lean": -0.55, "join": { "place": 0.2, "stray": 0.2, "gap": 0.00015 } }
+            ],
+            "cell": [0.0114, 0.0074],
+            "tolerance": 0.0001,
+            "slack": 0.04,
+            "irregularity": 0.006,
+            "worn": 0.3,
+            "rub": 0.0004,
+            "coil": 6.0,
+            "seed": 3
+        },
+        "butcher": {
+            "source": "Welded links 4.2 mm across in 0.55 mm stainless wire, Niroflex 2000",
+            "links": [
+                { "name": "proud", "wire": { "width": 0.00055, "thickness": 0.00055, "rounding": 1.0 }, "place": [0.25, 0.25], "radius": 0.001825, "lean": 0.65 },
+                { "name": "shy", "wire": { "width": 0.00055, "thickness": 0.00055, "rounding": 1.0 }, "place": [0.75, 0.75], "radius": 0.001825, "lean": -0.65 }
+            ],
+            "cell": [0.0043, 0.0024],
+            "tolerance": 3e-5,
+            "slack": 0.03,
+            "irregularity": 0.004,
+            "worn": 0.4,
+            "rub": 0.00012,
+            "coil": 6.0,
+            "seed": 4
+        },
+        "six_in_one": {
+            "source": "Six links through one, as in standards and collars. Neighbors shingle, so each link turns out of its row. Sizes are estimates",
+            "links": [
+                { "name": "proud", "wire": { "width": 0.0014, "thickness": 0.0014, "rounding": 1.0 }, "place": [0.25, 0.25], "radius": 0.0066, "lean": 0.63, "direction": 0.53, "join": { "place": 0.2, "stray": 0.2, "gap": 0.0001 } },
+                { "name": "shy", "wire": { "width": 0.0014, "thickness": 0.0014, "rounding": 1.0 }, "place": [0.25, 0.75], "radius": 0.0066, "lean": -0.63, "direction": 0.53, "join": { "place": 0.2, "stray": 0.2, "gap": 0.0001 } }
+            ],
+            "cell": [0.0074, 0.0086],
+            "tolerance": 8e-5,
+            "slack": 0.02,
+            "irregularity": 0.006,
+            "worn": 0.5,
+            "rub": 0.0004,
+            "coil": 6.0,
+            "seed": 5
+        },
+        "paired": {
+            "source": "Two links wherever four through one has one, called king's mail. Sizes are estimates",
+            "links": [
+                { "name": "proud_upper", "wire": { "width": 0.0011, "thickness": 0.0011, "rounding": 1.0 }, "place": [0.25, 0.211], "radius": 0.0052, "lean": 0.6, "rise": 0.000479, "join": { "place": 0.2, "stray": 0.2, "gap": 0.0001 } },
+                { "name": "proud_lower", "wire": { "width": 0.0011, "thickness": 0.0011, "rounding": 1.0 }, "place": [0.25, 0.289], "radius": 0.0052, "lean": 0.6, "rise": -0.000479, "join": { "place": 0.2, "stray": 0.2, "gap": 0.0001 } },
+                { "name": "shy_upper", "wire": { "width": 0.0011, "thickness": 0.0011, "rounding": 1.0 }, "place": [0.75, 0.789], "radius": 0.0052, "lean": -0.6, "rise": 0.000479, "join": { "place": 0.2, "stray": 0.2, "gap": 0.0001 } },
+                { "name": "shy_lower", "wire": { "width": 0.0011, "thickness": 0.0011, "rounding": 1.0 }, "place": [0.75, 0.711], "radius": 0.0052, "lean": -0.6, "rise": -0.000479, "join": { "place": 0.2, "stray": 0.2, "gap": 0.0001 } }
+            ],
+            "cell": [0.0126, 0.0084],
+            "tolerance": 4e-5,
+            "slack": 0.015,
+            "irregularity": 0.004,
+            "worn": 0.4,
+            "rub": 0.0003,
+            "coil": 6.0,
+            "seed": 6
+        },
+        "square_kusari": {
+            "source": "So-gusari: round links of 1.4 to 1.5 mm wire lying flat, 3 to 3.5 mm inside, each tied to four others by standing ovals, myArmoury on Japanese armour",
+            "links": [
+                { "name": "round", "wire": { "width": 0.00145, "thickness": 0.00145, "rounding": 1.0 }, "place": [0.25, 0.25], "radius": 0.0026 },
+                { "name": "along", "wire": { "width": 0.001, "thickness": 0.001, "rounding": 1.0 }, "place": [0.75, 0.25], "radius": 0.0014, "lean": 1.570796, "length": 0.00164 },
+                { "name": "across", "wire": { "width": 0.001, "thickness": 0.001, "rounding": 1.0 }, "place": [0.25, 0.75], "radius": 0.0014, "lean": 1.570796, "length": 0.00164, "direction": 1.570796 }
+            ],
+            "cell": [0.007, 0.007],
+            "tolerance": 5e-5,
+            "slack": 0.05,
+            "irregularity": 0.01,
+            "worn": 0.3,
+            "rub": 0.0003,
+            "coil": 6.0,
+            "seed": 7
+        },
+        "hexagonal_kusari": {
+            "source": "Hachiman-gusari: each round link tied to six. Sizes are estimates",
+            "links": [
+                { "name": "round", "wire": { "width": 0.0012, "thickness": 0.0012, "rounding": 1.0 }, "place": [0.0, 0.25], "radius": 0.0032 },
+                { "name": "along", "wire": { "width": 0.001, "thickness": 0.001, "rounding": 1.0 }, "place": [0.5, 0.25], "radius": 0.0013, "lean": 1.570796, "length": 0.0012 },
+                { "name": "rising", "wire": { "width": 0.001, "thickness": 0.001, "rounding": 1.0 }, "place": [0.25, 0.75], "radius": 0.0013, "lean": 1.570796, "length": 0.0012, "direction": 1.047198 },
+                { "name": "falling", "wire": { "width": 0.001, "thickness": 0.001, "rounding": 1.0 }, "place": [-0.25, 0.75], "radius": 0.0013, "lean": 1.570796, "length": 0.0012, "direction": 2.094395 }
+            ],
+            "cell": [0.0078, 0.006755],
+            "shift": 0.5,
+            "tolerance": 5e-5,
+            "slack": 0.05,
+            "irregularity": 0.01,
+            "worn": 0.3,
+            "rub": 0.0003,
+            "coil": 6.0,
+            "seed": 8
+        },
+        "chain": {
+            "source": "Short link chain of 6 mm steel, pitch 18.5 mm and 20.4 mm across, DIN 766. Links lie at 45 degrees as on a floor",
+            "links": [
+                { "name": "first", "wire": { "width": 0.006, "thickness": 0.006, "rounding": 1.0 }, "place": [0.25, 0.5], "radius": 0.0072, "lean": 0.785398, "length": 0.0101, "join": { "place": 0.13, "length": 0.007, "swell": 0.07 } },
+                { "name": "second", "wire": { "width": 0.006, "thickness": 0.006, "rounding": 1.0 }, "place": [0.75, 0.5], "radius": 0.0072, "lean": -0.785398, "length": 0.0101, "join": { "place": 0.63, "length": 0.007, "swell": 0.07 } }
+            ],
+            "cell": [0.037, 0.05],
+            "slack": 0.06,
+            "drift": 0.0012,
+            "reach": 0.2,
+            "worn": 0.8,
+            "rub": 0.0015,
+            "coil": 6.0,
+            "seed": 9
+        },
+        "chain_curtain": {
+            "source": "Rows of 2 mm chain, links 12 mm by 8 mm inside, DIN 5685 A, hung side by side. Their distance is an estimate",
+            "links": [
+                { "name": "first", "wire": { "width": 0.002, "thickness": 0.002, "rounding": 1.0 }, "place": [0.25, 0.5], "radius": 0.003, "lean": 0.785398, "length": 0.008, "join": { "place": 0.14, "gap": 0.0002 } },
+                { "name": "second", "wire": { "width": 0.002, "thickness": 0.002, "rounding": 1.0 }, "place": [0.75, 0.5], "radius": 0.003, "lean": -0.785398, "length": 0.008, "join": { "place": 0.64, "gap": 0.0002 } }
+            ],
+            "cell": [0.024, 0.011],
+            "direction": 1.570796,
+            "tolerance": 0.0002,
+            "slack": 0.12,
+            "drift": 0.001,
+            "reach": 0.12,
+            "worn": 0.3,
+            "rub": 0.0005,
+            "coil": 6.0,
+            "seed": 10
+        },
+        "scales": {
+            "source": "Scales in rows that each cover the gaps of the row below. Sizes are estimates after Roman scale armour",
+            "links": [{ "name": "scale", "wire": { "width": 0.0006, "thickness": 0.0006, "rounding": 0.3 }, "plate": { "width": 0.0152, "length": 0.028, "point": 0.25, "dish": 0.035, "keel": 0.03 }, "place": [0.5, 0.5], "lean": 0.12 }],
+            "cell": [0.0156, 0.014],
+            "shift": 0.5,
+            "tolerance": 0.0002,
+            "slack": 0.012,
+            "worn": 0.3,
+            "rub": 0.0006,
+            "coil": 6.0,
+            "seed": 11
+        }
     }
 }

@@ -985,6 +985,7 @@ private:
 // --- [IMAGES]
 
 using graphics::emulation::Image;
+using graphics::emulation::Image_lane;
 using graphics::emulation::Image_level;
 using graphics::emulation::Image_scalar;
 
@@ -1054,7 +1055,9 @@ protected:
         return with_image_scalar(image->scalar, [&]<typename Stored>(const Stored, const float full) -> Texel {
             const Stored* const stored = this->template place<Stored>(x, y, z, at);
             const auto lane = [&](const uint index) -> T {
-                return index >= image->lanes ? T(index == 3U ? 1 : 0) : full != 1.0F ? T(float(stored[index]) / full) : T(stored[index]);
+                const Image_lane from = image->swizzle[index];
+                const uint at = uint(from);
+                return at >= image->lanes ? T(from == Image_lane::alpha || from == Image_lane::one ? 1 : 0) : full != 1.0F ? T(float(stored[at]) / full) : T(stored[at]);
             };
             return stored != nullptr ? Texel(lane(0U), lane(1U), lane(2U), lane(3U)) : Texel(T(0));
         });

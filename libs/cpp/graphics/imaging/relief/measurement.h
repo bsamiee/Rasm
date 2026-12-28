@@ -26,7 +26,8 @@ typedef enum imaging_relief_role : uint32_t {
     imaging_relief_role_heights MEANING("Heights in meters, NaN where the picture has none. A caller without them holds normals or levels") = 0U,
     imaging_relief_role_normals MEANING("Unit normals of those heights, y up, and 1 in alpha where there is a height. A caller without heights holds these, and the plan finds the heights from them") =
         1U,
-    imaging_relief_role_levels MEANING("Those heights in red at every mip level, each texel the mean of the heights under it, holes left out") = 2U,
+    imaging_relief_role_levels MEANING("Those heights in red at every mip level, each texel the mean of the heights under it. Holes count for nothing and are filled from the level above, so what is "
+                                       "measured beside one sees no edge") = 2U,
     imaging_relief_role_normal_levels MEANING("Those normals at every mip level, each the mean slope of the texels under it, and in alpha the share of them that has a height") = 3U,
     imaging_relief_role_spread_levels MEANING("Variance of the slope each texel of those levels hides, y up: across in red, between the axes in green and down in blue. The roughness of a far view, "
                                               "or of a texture coarser than its relief, "

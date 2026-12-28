@@ -64,6 +64,7 @@ static inline auto returned_light(const effect_sky_source body, const float3 sig
     metal::texture2d<float> depths [[texture(1)]],
     metal::texture2d<float> cover [[texture(2)]],
     metal::texture2d<float> clear [[texture(3)]],
+    metal::texture2d<float> aurora [[texture(4)]],
     constant effect_sky_medium& medium [[buffer(0)]],
     constant effect_sky_sight& sight [[buffer(1)]],
     constant effect_sky_night& night [[buffer(2)]],
@@ -76,10 +77,16 @@ static inline auto returned_light(const effect_sky_source body, const float3 sig
     const float4 lit = fold(Steps<effect_sky_most_bodies>(lens.discs != 0U ? sight.count : 0U), sky_light(clear, ray, medium, sight), [&](const uint index, const float4 held) {
         return held + body_light(place, ray, sight.bodies[index], sight.altitude, atmosphere);
     });
-    const auto dark = [&] { return atmosphere.passed(float3(0.0F, sight.altitude, 0.0F), ray) * night_light(ray, brightest_body(sight), night); };
-    const float4 light = night.airglow + night.zodiacal + night.starlight > 0.0F ? lit + dark() : lit;
-    const float shown = metal::is_null_texture(cover) ? 1.0F : metal::saturate(cover.sample(smooth, shading::sample_position(position) / float2(texture_extent(output))).x);
-    output.write(present(ray) ? premultiply(float4(finished(air_seen(light) * sight.exposure, lens), shown)) : float4(0.0F), position);
+    const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
+    const bool dark = night.airglow + night.zodiacal + night.starlight > 0.0F;
+    const auto above = [&] {
+        const float4 glowing = dark ? sight.exposure * night_light(ray, brightest_body(sight), night) : float4(0.0F);
+        const float4 curtains = metal::is_null_texture(aurora) ? float4(0.0F) : aurora.sample(smooth, uv);
+        return atmosphere.passed(float3(0.0F, sight.altitude, 0.0F), ray) * (glowing + curtains);
+    };
+    const float4 light = dark || !metal::is_null_texture(aurora) ? sight.exposure * lit + above() : sight.exposure * lit;
+    const float shown = metal::is_null_texture(cover) ? 1.0F : metal::saturate(cover.sample(smooth, uv).x);
+    output.write(present(ray) ? premultiply(float4(finished(air_seen(light), lens), shown)) : float4(0.0F), position);
 }
 
 [[kernel]] void effect_air(metal::texture2d<float, metal::access::write> light [[texture(0)]],

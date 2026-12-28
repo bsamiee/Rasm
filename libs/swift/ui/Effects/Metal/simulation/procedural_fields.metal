@@ -7,10 +7,11 @@
 #include "graphics/effects/particles/populations.h"
 #include "graphics/effects/procedural.h"
 #include "graphics/effects/sky/lightning.h"
+#include "graphics/effects/volumes/flames.h"
 #include "graphics/imaging/filters/distance_transform.h"
 #include "graphics/imaging/patterns/density.h"
 #include "graphics/imaging/procedural/atmosphere.h"
-#include "graphics/imaging/procedural/flames.h"
+#include "graphics/imaging/procedural/embers.h"
 #include "graphics/imaging/procedural/patterns.h"
 #include "graphics/imaging/procedural/shapes.h"
 #include "graphics/shading/color/blending.h"
@@ -135,7 +136,7 @@ struct Alpha_outline {
 
 INSTANTIATE_NAMED_VIEW("starfield", Starfield);
 INSTANTIATE_NAMED_VIEW("imaging_density_step", Layer_view<density_layer<Table_texels>>);
-INSTANTIATE_NAMED_VIEW("flame", Layer_view<flame_from<Table_texels>>);
+INSTANTIATE_NAMED_VIEW("flame", Layer_view<flame_drawn<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("embers", Layer_view<embers_from<Table_texels>>);
 INSTANTIATE_NAMED_VIEW("lightning", Bolt);
 INSTANTIATE_NAMED_EFFECT("image_lightning", Bolt);

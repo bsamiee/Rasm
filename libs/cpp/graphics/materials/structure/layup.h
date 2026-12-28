@@ -9,6 +9,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/stage.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
@@ -209,8 +210,8 @@ template <typename Form>
     const uint beside = raised ? own.index - 1U : own.index + 1U;
 
     const float seen = stack.count > 1U ? frequency_clamp(safe_div(metal::length(level.slope), own.ply.thickness)) : 1.0F;
-    const Dual<2> beyond = coverage(contact + 0.5F * bond);
-    const Dual<2> filled = coverage(contact - 0.5F * bond) - beyond;
+    const Dual<2> beyond = shape_coverage(contact + 0.5F * bond);
+    const Dual<2> filled = shape_coverage(contact - 0.5F * bond) - beyond;
     const Dual<2> glued = filled * seen + metal::min(safe_div(bond, own.ply.thickness), 1.0F) * (1.0F - seen);
     const Dual<2> other = beyond / max(1.0F - filled, FLT_EPSILON) * seen + 0.5F * (1.0F - seen);
 
@@ -227,7 +228,7 @@ template <typename Form>
         const Ply_piece piece = ply.piece(seat, branch(pressed, 2U * ply.index));
         const Surface_location within = {seat.point - float3(piece.middle, 0.0F), seat.dx, seat.dy};
         const auto unit = with<&Surface_unit::within>(held.unit, within * float3(1.0F, -1.0F, 1.0F));
-        const Dual<2> open = coverage(piece.inside) - coverage(piece.inside + ply.ply.opening);
+        const Dual<2> open = shape_coverage(piece.inside) - shape_coverage(piece.inside + ply.ply.opening);
         const Surface_state solid = form(ply, held.with<&Surface_state::stock, &Surface_state::element, &Surface_state::unit>(seat, piece.key, unit));
         const Surface_state made = open.value > 0.0F ? covered(solid, unfilled(ply.index, 1.0F), open) : solid;
         return step > 0U ? covered(section, made, other) : made;

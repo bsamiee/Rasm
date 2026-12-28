@@ -1,0 +1,96 @@
+public import CoreGraphics
+public import EffectsLayout
+internal import MemberwiseInit
+public import ShadingLayout
+public import SwiftUI
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+@MemberwiseInit(.public) public struct LayerRibs: Equatable, Sendable {
+    public static let reeded: [field_section_corner] = []
+
+    public static func shouldered(_ share: Float) -> [field_section_corner] {
+        let width = min(max(share, 0), 1) / 2
+        let top = [field_section_corner(place: width, height: 1, rounding: width / 2), field_section_corner(place: 1 - width, height: 1, rounding: width / 2)]
+        return [field_section_corner(place: 0, height: 0, rounding: width / 2)] + (width < 0.5 ? top : Array(top.prefix(1)))
+    }
+
+    public static func prism(_ crest: Float = 0.5, rounding: Float = 0) -> [field_section_corner] {
+        [field_section_corner(place: 0, height: 0, rounding: rounding), field_section_corner(place: min(max(crest, 0), 1), height: 1, rounding: rounding)]
+    }
+
+    public var pitch: CGSize = .zero
+    public var depth: CGFloat = 0
+    public var corners: [field_section_corner] = Self.reeded
+    public var angle: Angle = .zero
+    public var origin: CGPoint = .zero
+    public var fillet: CGFloat = 0
+    public var crossing: Float = 0
+    public var alternation: Float = 0
+}
+
+@MemberwiseInit(.public) public struct LayerFace: Equatable, Sendable {
+    public static let plain = Self()
+
+    public var ribs: LayerRibs = LayerRibs()
+    public var swell: effect_layer_swell = effect_layer_swell()
+    public var brushing: effect_layer_brushing = effect_layer_brushing()
+    public var relief: effect_layer_relief = effect_layer_relief()
+    public var foldsPerSecond: SIMD2<Double> = .zero
+    public var changesPerSecond: Double = 0
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [FIGURES]
+
+extension LayerFace {
+    public static func ribbed(_ pitch: CGFloat, along: CGFloat = 0, depth: CGFloat, corners: [field_section_corner] = LayerRibs.reeded, turned angle: Angle = .zero) -> Self {
+        Self(ribs: LayerRibs(pitch: CGSize(width: pitch, height: along), depth: depth, corners: corners, angle: angle))
+    }
+
+    public static func folded(_ pitch: CGFloat, along: CGFloat = 0, depth: CGFloat, turned angle: Angle = .zero, foldsPerSecond: SIMD2<Double> = .zero) -> Self {
+        var swell = effect_layer_swell()
+        (swell.pitch, swell.depth, swell.angle) = (SIMD2(Float(pitch), Float(along)), Float(depth), Float(angle.radians))
+        return Self(swell: swell, foldsPerSecond: foldsPerSecond)
+    }
+
+    public static func brushed(_ pitch: CGFloat, along: CGFloat, depth: CGFloat, turned angle: Angle = .zero, seed: UInt32 = 0) -> Self {
+        let octaves = metal_octaves_parameters(detail: 1, roughness: 0.5, lacunarity: 2, damping: 0, advection: 0, turn: 0)
+        return Self(brushing: effect_layer_brushing(pitch: SIMD2(Float(pitch), Float(along)), depth: Float(depth), angle: Float(angle.radians), octaves: octaves, seed: seed))
+    }
+
+    public static func embossed(_ source: effect_layer_relief_source = .alpha, depth: CGFloat, softness: CGFloat = 0) -> Self {
+        Self(relief: effect_layer_relief(source: source, depth: Float(depth), softness: Float(max(softness, 0))))
+    }
+
+    public static func == (left: Self, right: Self) -> Bool {
+        left.ribs == right.ribs && left.foldsPerSecond == right.foldsPerSecond && left.changesPerSecond == right.changesPerSecond && identical(left.swell, right.swell)
+            && identical(left.brushing, right.brushing) && identical(left.relief, right.relief)
+    }
+}
+
+extension field_section_corner: @retroactive Equatable { public static func == (left: Self, right: Self) -> Bool { identical(left, right) } }
+
+// --- [RECORDS]
+
+extension LayerFace {
+    internal var drivers: EffectDriver { foldsPerSecond != .zero || changesPerSecond != 0 ? .clock : [] }
+
+    internal func record(in context: EffectContext, corners offset: Int) -> effect_layer_face {
+        var moved = swell
+        moved.phase = swell.phase + SIMD2(Float(context.cycle(foldsPerSecond.x)), Float(context.cycle(foldsPerSecond.y)))
+        let change = Float(context.cycle(changesPerSecond))
+        (moved.wide.turn, moved.narrow.turn) = (swell.wide.turn + change, swell.narrow.turn + change)
+        return unsafe effect_layer_face(pressing: ribs.record(corners: offset), swell: moved, brushing: brushing, relief: relief)
+    }
+}
+
+extension LayerRibs {
+    fileprivate func record(corners offset: Int) -> field_pressing {
+        let rows = unsafe field_section_corner_rows(first: nil, count: UInt32(corners.count), offset: UInt32(offset))
+        return unsafe field_pressing(
+            corners: rows, pitch: SIMD2(Float(max(pitch.width, 0)), Float(max(pitch.height, 0))), origin: SIMD2(Float(origin.x), Float(origin.y)), turn: Float(angle.radians), depth: Float(depth),
+            fillet: Float(max(fillet, 0)), crossing: min(max(crossing, 0), 1), alternation: min(max(alternation, 0), 1))
+    }
+}

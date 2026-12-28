@@ -13,6 +13,7 @@ typedef struct material_contribution {
     material_property property MEANING("Stored property the second surface gives. A slope comes with its height, and a distance or an identity is taken as it is");
     field_operation operation MEANING("How it meets what the first surface holds");
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto joined(const Surface_state held, const Surface_state second, const Dual<2> share, const Dual<2> lift) const -> Surface_state;
 #endif
 } material_contribution;
@@ -78,6 +79,7 @@ static inline auto surface_lanes(const uint property) -> uint {
     case material_property_emission:
     case material_property_haze:
     case material_property_fluorescence:
+    case material_property_metamerism:
         return 4U;
     case material_property_edge_tint:
     case material_property_scattering:
@@ -127,6 +129,14 @@ static inline auto surface_lanes(const uint property) -> uint {
     const auto filmed = [&] { return counted ? mixed_by(held.coat, raised) : height + (held.coat - held.height).without_unresolved_variance(); };
     const auto way = [](const float2 moved) { return Field_sample(float4(moved, 0.0F, 0.0F)); };
     const auto moved = [&] { return replaces ? metal::mix(held.displacement, second.displacement, share.value) : meeting(way(held.displacement), way(second.displacement), share).value.xy; };
+    const auto varied = [&](const uint wanted, const auto number, const auto variance) {
+        const auto sampled = [&](const thread Surface_state& side) { return Dual<2>(side.*number, float2(0.0F), metal::float2x2(0.0F), side.spread.*variance); };
+        return field(wanted, sampled(held), sampled(second));
+    };
+    const Dual<2> oxide = varied(material_property_oxide, &Surface_state::oxide, &Surface_spread::oxide);
+    const Dual<2> deposit = varied(material_property_deposit, &Surface_state::deposit, &Surface_spread::deposit);
+    const Dual<2> wear = varied(material_property_wear, &Surface_state::wear, &Surface_spread::wear);
+    const Dual<2> heat = varied(material_property_heat, &Surface_state::heat, &Surface_spread::heat);
     return held.with<&Surface_state::surface,
         &Surface_state::conductor,
         &Surface_state::height,
@@ -135,6 +145,7 @@ static inline auto surface_lanes(const uint property) -> uint {
         &Surface_state::recess_extent,
         &Surface_state::displacement,
         &Surface_state::pores,
+        &Surface_state::cells,
         &Surface_state::pore_depth,
         &Surface_state::moisture,
         &Surface_state::moisture_ior,
@@ -143,9 +154,11 @@ static inline auto surface_lanes(const uint property) -> uint {
         &Surface_state::deposit,
         &Surface_state::wear,
         &Surface_state::heat,
+        &Surface_state::spread,
         &Surface_state::age,
         &Surface_state::edge,
         &Surface_state::gap,
+        &Surface_state::leveled,
         &Surface_state::element,
         &Surface_state::constituent,
         &Surface_state::lot,
@@ -154,21 +167,24 @@ static inline auto surface_lanes(const uint property) -> uint {
         named == uint(material_property_conductor) ? banded() : held.conductor,
         height,
         relief ? filmed() : field(material_property_coat_height, held.coat, second.coat + (counted ? Dual<2>() : lift)),
-        relief && replaces ? mix(held.recess, second.recess, share) : held.recess,
+        relief && replaces ? mix(held.recess, second.recess, share) : field(material_property_recess, held.recess, second.recess),
         relief && replaces && share.value > 0.5F ? second.recess_extent : held.recess_extent,
         named == uint(material_property_displacement) ? moved() : held.displacement,
         field(material_property_pores, held.pores, second.pores),
+        field(material_property_pores, held.cells.field(), second.cells.field()),
         field(material_property_pore_depth, held.pore_depth, second.pore_depth),
         field(material_property_moisture, held.moisture.field(), second.moisture.field()),
         taken(material_property_moisture, held.moisture_ior, second.moisture_ior),
         field(material_property_hardness, held.hardness, second.hardness),
-        field(material_property_oxide, held.oxide, second.oxide).value,
-        field(material_property_deposit, held.deposit, second.deposit).value,
-        field(material_property_wear, held.wear, second.wear).value,
-        field(material_property_heat, held.heat, second.heat).value,
+        oxide.value,
+        deposit.value,
+        wear.value,
+        heat.value,
+        Surface_spread{oxide.variance, deposit.variance, wear.variance, heat.variance},
         taken(material_property_age, held.age, second.age),
         taken(material_property_edge_distance, held.edge, second.edge),
         taken(material_property_joint_width, held.gap, second.gap),
+        field(material_property_leveled, held.leveled.field(), second.leveled.field()),
         taken(material_property_element, held.element, second.element),
         taken(material_property_constituent, held.constituent, second.constituent),
         taken(material_property_lot, held.lot, second.lot),
@@ -202,6 +218,11 @@ static inline auto surface_lanes(const uint property) -> uint {
     const thread Surface_state& seen = first.dominated_by(second.surface, share.value) ? second : first;
     const auto borne = [](const thread Surface_state& held) { return held.body_hardness > 0.0F ? held.body_hardness : held.hardness.value; };
     const auto alloyed = [&] { return mix(first.metal_bands(), second.metal_bands(), weighed(first.surface.conductor.a, second.surface.conductor.a).weights.y); };
+    const Mixture fired = weighed(float(first.heat > 0.0F), float(second.heat > 0.0F));
+    const auto parted = [&](const auto number, const auto variance, const Dual<2>& by) {
+        const auto held = [&](const thread Surface_state& side) { return Dual<2>(side.*number, float2(0.0F), metal::float2x2(0.0F), side.spread.*variance); };
+        return mix(held(first), held(second), by).variance;
+    };
     const float density = mean(first.glint_density, second.glint_density);
     const float width = safe_div(mean(first.glint_density * first.glint_roughness * first.glint_roughness, second.glint_density * second.glint_roughness * second.glint_roughness), density);
     const auto& a = first.surroundings;
@@ -240,6 +261,7 @@ static inline auto surface_lanes(const uint property) -> uint {
         &Surface_state::recess_extent,
         &Surface_state::conductor,
         &Surface_state::pores,
+        &Surface_state::cells,
         &Surface_state::pore_depth,
         &Surface_state::moisture,
         &Surface_state::moisture_ior,
@@ -249,6 +271,7 @@ static inline auto surface_lanes(const uint property) -> uint {
         &Surface_state::oxide,
         &Surface_state::deposit,
         &Surface_state::wear,
+        &Surface_state::spread,
         &Surface_state::taken,
         &Surface_state::leveled,
         &Surface_state::local_visibility,
@@ -262,15 +285,22 @@ static inline auto surface_lanes(const uint property) -> uint {
         (1.0F - share.value) * first.recess_extent.x < share.value * second.recess_extent.x ? second.recess_extent : first.recess_extent * float(share.value < 1.0F),
         first.surface.conductor.a + second.surface.conductor.a > 0.0F ? alloyed() : seen.conductor,
         mix(first.pores, second.pores, share),
+        mix(first.cells.field(), second.cells.field(), share),
         mix(first.pore_depth, second.pore_depth, open),
-        blended_field(first.moisture, second.moisture, open),
+        mix(first.moisture.field(), second.moisture.field(), open),
         Mixture::of(share.value, {first.pores.value * first.moisture.value, second.pores.value * second.moisture.value}).mean(first.moisture_ior, second.moisture_ior),
         mix(first.hardness, second.hardness, solid),
         first.body_hardness + second.body_hardness > 0.0F ? metal::mix(borne(first), borne(second), solid.value) : 0.0F,
-        weighed(float(first.heat > 0.0F), float(second.heat > 0.0F)).mean(first.heat, second.heat),
+        fired.mean(first.heat, second.heat),
         mean(first.oxide, second.oxide),
         mean(first.deposit, second.deposit),
         mean(first.wear, second.wear),
+        Surface_spread{
+            parted(&Surface_state::oxide, &Surface_spread::oxide, share),
+            parted(&Surface_state::deposit, &Surface_spread::deposit, share),
+            parted(&Surface_state::wear, &Surface_spread::wear, share),
+            parted(&Surface_state::heat, &Surface_spread::heat, Dual<2>(fired.weights.y, float2(0.0F), metal::float2x2(0.0F), fired.weights.x * fired.weights.y))
+        },
         mean(first.taken, second.taken),
         blended_field(first.leveled, second.leveled, share),
         mean(first.local_visibility, second.local_visibility),
@@ -304,7 +334,7 @@ inline auto material_layer::operator()(const Surface_state held, const Surface_s
     const float carried = 1.0F - leveling;
     const Dual<2> left = thickness - held.surroundings.worn;
     const Dual<2> lift = held.coat * carried + left;
-    const Dual<2> covering = area * coverage(held.coat * leveling - second.coat - left, blend) * second.surface.opacity;
+    const Dual<2> covering = area * shape_coverage(held.coat * leveling - second.coat - left, blend) * second.surface.opacity;
     const auto solid = with<&metal_surface_properties::opacity>(second.surface, 1.0F);
     const Surface_state over = second.with<&Surface_state::surface>(solid);
     return gives.count > 0U ? contributed(gives, held, over, with<&Dual<2>::variance>(covering, covering.value * (1.0F - covering.value)), lift) : covered(held, over.raised(lift), covering, carried);

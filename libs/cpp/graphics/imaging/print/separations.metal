@@ -229,9 +229,9 @@ inline auto plate_tone(const device Print_plate& plate, const float solved, cons
         metal::array<Layer_rate, plate_limit_count> rates;
         metal::array<float4, plate_limit_count> changes;
         const float3 seen = press.stacked(tones, [&](const uint index, const Layer_rate rate) { rates[index] = rate; });
-        const float3 cones = rgb_to_lms * seen;
+        const float3 cones = rgb_to_cones(seen);
         const float3 roots = metal::precise::powr(metal::max(metal::abs(cones), 0x1p-20F), 1.0F / 3.0F);
-        const auto perceived = [&](const Band_spectrum change) { return lms_to_lab * ((rgb_to_lms * safe_div(change.color(), press.white)) / (3.0F * roots * roots)); };
+        const auto perceived = [&](const Band_spectrum change) { return float3(shading_oklab_of_cones(packed_float3(rgb_to_cones(safe_div(change.color(), press.white)) / (3.0F * roots * roots)))); };
         const auto slope = [&](const uint index) {
             const float level = levels[leads[index]];
             const float2 span(metal::max(level - step, 0.0F), metal::min(level + step, 1.0F));

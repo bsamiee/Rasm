@@ -7,6 +7,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
@@ -1247,7 +1248,7 @@ inline auto material_aggregate::mineral(const uint element, const uint grade, co
         const float3 frequency = 1.0F / (stone.pitch * float3(metal::max(stone.stretch, 1.0F), 1.0F, 1.0F));
         const auto field = pattern.fields(found.stock * frequency, words.y, 0.0F, found.origin * frequency);
         const float width = stone.veining * draw.y;
-        const Dual<2> vein = width > 0.0F ? band_coverage(field[0], width * max(1.0F + field[2], 0.0F)) : Dual<2>();
+        const Dual<2> vein = width > 0.0F ? outline_coverage(field[0], 2.0F * width * max(1.0F + field[2], 0.0F)) : Dual<2>();
         return max(saturate(2.0F * stone.clouding * draw.z + metal::sqrt(stone.clouding * (1.0F - stone.clouding)) * field[1]), vein);
     };
     const Dual<2> share = stone.pitch > 0.0F ? figured() : Dual<2>();

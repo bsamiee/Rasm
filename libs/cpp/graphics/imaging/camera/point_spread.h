@@ -61,13 +61,13 @@ typedef struct Diffraction_spread {
     metal_working_gamut gamut;
 } Diffraction_spread;
 
-typedef enum __attribute__((enum_extensibility(closed))) diffraction_role : uint32_t {
-    diffraction_role_aperture MEANING("Picture hung in the opening, by whose mean light passes: a cut shape, eyelashes, scratches"),
-    diffraction_role_pupil MEANING("Waves each point of the opening lets through, in red, and their power, in blue"),
-    diffraction_role_picture MEANING("Where the light of one point lands, in red, green and blue, around column width / 2 and row height / 2")
-} diffraction_role;
+typedef enum __attribute__((enum_extensibility(closed))) imaging_diffraction_role : uint32_t {
+    imaging_diffraction_role_aperture MEANING("Picture hung in the opening, by whose mean light passes: a cut shape, eyelashes, scratches"),
+    imaging_diffraction_role_pupil MEANING("Waves each point of the opening lets through, in red, and their power, in blue"),
+    imaging_diffraction_role_picture MEANING("Where the light of one point lands, in red, green and blue, around column width / 2 and row height / 2")
+} imaging_diffraction_role;
 
-typedef struct Diffraction {
+typedef struct imaging_diffraction {
     metal_iris_parameters iris;
     Lens_glass glass MEANING("What stands in the opening beside the blades. A ring, a grain of dust and a soft edge each bend light their own way");
     float radius PARAMETER(parameter_unit_pixel, 0.0F, 65536.0F, "Distance from the middle to the first dark ring of an equally wide round opening, at 0.55 um") USUAL(0.5F, 16.0F);
@@ -76,21 +76,22 @@ typedef struct Diffraction {
 #ifdef __METAL_VERSION__
     auto narrowest() const -> float;
 #endif
-} Diffraction;
+} imaging_diffraction;
 
-typedef struct Diffraction_axis {
+typedef struct imaging_diffraction_axis {
     float spacing MEANING("Pixels of the spread from one row of the result to the next");
     float middle MEANING("Row of the result where the spread has its middle");
     float squeeze MEANING("Size of the opening down its texture over its size along the lines this pass sums");
-} Diffraction_axis;
+} imaging_diffraction_axis;
 
-typedef struct Diffraction_view {
+typedef struct imaging_diffraction_view {
     uint32_t rays MEANING("Directions the light leaves in");
     uint32_t taps MEANING("Steps along each of them");
     float threshold PARAMETER(parameter_unit_one, 0.0F, 65504.0F, "Light at which a highlight starts to spread, 0 for all of it") USUAL(0.0F, 4.0F);
-} Diffraction_view;
+} imaging_diffraction_view;
 
-static_assert(sizeof(Diffraction_axis) == 12U && sizeof(Diffraction_view) == 12U && __builtin_offsetof(Diffraction, glass) == 24U && __builtin_offsetof(Diffraction, radius) == 60U);
+static_assert(sizeof(imaging_diffraction_axis) == 12U && sizeof(imaging_diffraction_view) == 12U && __builtin_offsetof(imaging_diffraction, glass) == 24U
+              && __builtin_offsetof(imaging_diffraction, radius) == 60U);
 static_assert(sizeof(Spread_block) == 16U && sizeof(Eye_spread) == 20U && sizeof(Defocus_spread) == 80U && sizeof(Diffraction_spread) == 120U);
 static_assert(__builtin_offsetof(Defocus_spread, radii) == 64U && __builtin_offsetof(Diffraction_spread, radius) == 40U && __builtin_offsetof(Diffraction_spread, gamut) == 48U);
 
@@ -257,9 +258,9 @@ template <typename Power>
     return float4(area > 0.0F ? diffracted_energy(spread.radius, spread.dispersion, spread.gamut, offset, power) : float3(0.0F), float(center));
 }
 
-inline auto Diffraction::narrowest() const -> float { return radius * metal::mix(1.0F, visible_light.shortest / photopic_wavelength, dispersion); }
+inline auto imaging_diffraction::narrowest() const -> float { return radius * metal::mix(1.0F, visible_light.shortest / photopic_wavelength, dispersion); }
 
-[[gnu::always_inline]] static inline auto diffraction_intensity(const Diffraction record, const float2 offset, const metal::texture2d<float, metal::access::sample> waves, const uint2 extent)
+[[gnu::always_inline]] static inline auto diffraction_intensity(const imaging_diffraction record, const float2 offset, const metal::texture2d<float, metal::access::sample> waves, const uint2 extent)
     -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const float narrowest = airy_zero / record.narrowest();
@@ -279,7 +280,7 @@ inline auto Diffraction::narrowest() const -> float { return radius * metal::mix
 // --- [VIEWS]
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto diffracted(const Diffraction_view view, const float2 position, const device float4* const profile, const Tap tap) -> float4 {
+[[gnu::always_inline]] static inline auto diffracted(const imaging_diffraction_view view, const float2 position, const device float4* const profile, const Tap tap) -> float4 {
     const float4 center = tap(position);
     const auto exposed = [&](const float4 light) { return bright_light(light.rgb, view.threshold * light.a, 0.0F); };
     const float3 direct = exposed(center);
@@ -309,7 +310,7 @@ extern "C" {
 // --- [PLANS]
 
 [[gnu::nothrow]] MEANING("Passes that draw the star a point becomes as its light bends around the edge of the opening and all that stands in it, as the spread of a convolution") size_t
-    imaging_diffraction_plan(const Diffraction* diffraction, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
+    imaging_diffraction_plan(const imaging_diffraction* diffraction, const scheduling_request* request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);
 
 #pragma clang assume_nonnull end
 

@@ -229,7 +229,10 @@ final class SurfaceRenderer<State: Equatable & Sendable>: NSObject, CAMetalDispl
             let accepted = held.withLock { current in
                 requests.claim(attempt, during: current.schedule.encoding, for: active.content.cadence).map { claimed in
                     current.clock = draft.clock
-                    current.schedule.accept(claimed)
+                    switch session.isBehind {
+                    case true: ()
+                    case false: current.schedule.accept(claimed)
+                    }
                     return claimed
                 }
             }

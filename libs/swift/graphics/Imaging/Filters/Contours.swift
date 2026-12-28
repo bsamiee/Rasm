@@ -34,29 +34,23 @@ public enum ImageEdges: Sendable {
 
     public static func response(of source: any MTLTexture, operators: [ImageConvolution], magnitude: Magnitude, gain: Float, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireMatchingExtent([source], target)
-        try RenderingError.require(!operators.isEmpty && gain.isFinite, .parameters)
-        try ImageGPU.requireWork(operators.reduce(0) { sum, held in sum + held.weights.count }, into: target)
+        let bank = ImageConvolution.sharingWindow(operators)
+        let weights = bank.flatMap(\.weights)
+        try RenderingError.require(gain.isFinite && operators.dropFirst().allSatisfy { held in held.across == operators[0].across && held.down == operators[0].down }, .parameters)
+        try RenderingError.require(weights.count <= Convolution.tapLimit, .capacity(weights.count, limit: Convolution.tapLimit))
         let strongest: UInt32 =
             switch magnitude {
             case .maximum: 1
             case .rootSumOfSquares: 0
             }
-        let resolved = Edge_response_parameters(strongest: strongest, gain: gain)
-        switch (operators.first, UInt32(exactly: operators.count)) {
-        case (let first?, let count?)
-        where first.tile != nil && operators.reduce(0, { sum, held in sum + held.weights.count }) <= Convolution.tapLimit && operators.dropFirst().allSatisfy(first.sharesWindow):
-            let record = Convolution_edges(window: first.window, response: resolved, count: count)
-            let weights = try target.device.buffer(copying: operators.flatMap(\.weights).span)
-            return [try first.sweep(weights: weights, into: target, reading: source, function: "convolution_edges", parameters: .value(record))]
-        default:
-            let response = try ImageGPU.surface(target)
-            let totals = try [ImageGPU.surface(target), ImageGPU.surface(target)]
-            let stages = try operators.enumerated().map { index, operation throws(RenderingError) in
-                let record = Edge_fold(strongest: strongest, first: index == 0 ? 1 : 0)
-                let prior = index == 0 ? response : totals[(index - 1) % 2]
-                return try operation.passes(from: source, into: response) + [ImageGPU.kernel("edge_fold", into: totals[index % 2], reading: [response, prior], buffers: [.value(record)])]
-            }
-            return stages.flatMap(\.self) + [ImageGPU.kernel("edge_response", into: target, reading: [totals[(stages.count - 1) % 2]], buffers: [.value(resolved)])]
+        return switch (bank.first, UInt32(exactly: bank.count)) {
+        case (let first?, let count?):
+            [
+                try first.sweep(
+                    weights: target.device.buffer(copying: weights.span), into: target, reading: source, function: "imaging_edge_response",
+                    parameters: .value(imaging_edge_filters(window: first.window, count: count, strongest: strongest, gain: gain)))
+            ]
+        default: throw .unmet(.parameters)
         }
     }
 
@@ -73,7 +67,7 @@ public enum ImageEdges: Sendable {
         let parameters = ImageGPU.attach(
             Lines_parameters(width: .init(coverage: .init(), value: width, least: least), floor: minimumOpacity, width_by_strength: widthByStrength), [(\.width.coverage, coverage)])
         return try imaging_distance_transform(threshold: threshold, first: 0b0111).passes(from: edges, sites: sites) + [
-            ImageGPU.kernel("lines", into: target, reading: [sites, strength ?? edges] + colors, buffers: [.value(parameters)], indirectReads: reads)
+            ImageGPU.kernel("imaging_lines", into: target, reading: [sites, strength ?? edges] + colors, buffers: [.value(parameters)], indirectReads: reads)
         ]
     }
 }

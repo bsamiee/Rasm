@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "chains.hpp"
+#include "contours.h"
 #include "contours.hpp"
 #include "graphics/scheduling/ordering.h"
 #include "graphics/shading/kernel.h"

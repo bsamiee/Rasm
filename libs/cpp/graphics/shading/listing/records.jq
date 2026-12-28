@@ -1,5 +1,6 @@
 include "declarations";
 include "presets";
+include "interface";
 include "listing";
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -16,12 +17,12 @@ def member($book; $record): .key as $name | .value as $member | $member.scalar a
         least: ($member.least | measured($lane)), most: ($member.most | measured($lane)),
         usual_least: ($member.usual_least | measured($lane)), usual_most: ($member.usual_most | measured($lane)),
         input: ($member.input | if . == null then null else {unit, code: $book.codes[.unit], least: (.least | measured("float32")), most: (.most | measured("float32"))} | present end),
-        enumeration: $member.enumeration, flags: $member.flags, cases: ($member.cases | if . == null then null else map({name, title: (.notes.title[0] // (.name | titled)), value, meaning: .notes.meaning[0]} | present) end),
+        when: $member.when, enumeration: $member.enumeration, flags: $member.flags, cases: ($member.cases | if . == null then null else map({name, title: (.notes.title[0] // (.name | titled)), value, meaning: .notes.meaning[0]} | present) end),
         share: $member.share, seed: $member.seed, per_piece: $member.per_piece, supplied: $member.supplied,
         subject: $member.subject, meaning: (if $member.meaning == "" then null else $member.meaning end)
     } | present;
 
-(book($documents; $homes; $packages) | .claims = (reduce ($documents[] | .path as $path | .content | to_entries[] | select(.key | IN(claimed[])) | {key, path: $path, value}) as $claim ({}; .[$claim.key] += [$claim]))) as $book
+(book($documents; $homes; $packages; $calls) | .digest = $interface | .claims = (reduce ($documents[] | .path as $path | .content | to_entries[] | select(.key | IN(claimed[])) | {key, path: $path, value}) as $claim ({}; .[$claim.key] += [$claim]))) as $book
 | ([$documents[] | select(.path | startswith("\($book.package)/")) | .content | keys_unsorted[]] | unique - ["$schema", "synonyms"] - claimed) as $own
 | ($own - ($book.records | keys)) as $strangers
 | if $strangers != [] then error("\($strangers | join(", ")) name no record of the headers beside them") else . end
@@ -36,4 +37,4 @@ def member($book; $record): .key as $name | .value as $member | $member.scalar a
         parameters: [.value | to_entries[] | member($book; $name)],
         presets: ([$book.constants[$name] // {} | to_entries[] | (.key | ltrimstr("\($name)_")) as $look | {name: $look, title: ($look | titled), source: .value.source, values: ([constant_lanes($book; $name; .key; "")] | from_entries)} | present] + ($presets[$name] // []))
     } | present]
-} + extended($book)
+} + (if exported == [] then {} else interface($book; exported; []; []) end) + extended($book)

@@ -2,7 +2,6 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/spectra.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/light/surroundings.h"
 #include "graphics/shading/primitives.h"
 #include "layers.h"

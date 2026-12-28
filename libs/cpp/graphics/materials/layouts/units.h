@@ -8,6 +8,7 @@
 #include "graphics/materials/loss.h"
 #include "graphics/materials/stated_steps.h"
 #include "graphics/materials/structure/ridges.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/outlines.h"
 #include "graphics/shading/fields/repeats.h"
@@ -276,7 +277,7 @@ static inline auto unit_box(const Surface_location at, const float2 half_extent,
 
 // --- [FACE_PROFILES]
 
-static inline auto unit_coverage(const Dual<2> edge, const float blend = 0.0F) -> Dual<2> { return coverage(edge, metal::sqrt(blend * blend + metal::max(edge.slope_variance(), 0.0F))); }
+static inline auto unit_coverage(const Dual<2> edge, const float blend = 0.0F) -> Dual<2> { return shape_coverage(edge, metal::sqrt(blend * blend + metal::max(edge.slope_variance(), 0.0F))); }
 
 [[gnu::always_inline]] static inline auto broken_off(const Surface_state held, const Chipped chip) -> Surface_state {
     const Dual<2> broken = mix(held.unit.broken.field(), 1.0F, chip.share);
@@ -1160,7 +1161,7 @@ inline auto material_units::module(const Pattern_period period) const -> Unit_mo
 }
 
 [[gnu::always_inline]] static inline auto pierced(const Surface_state unit, const float solid = 1.0F) -> Surface_state {
-    return unit.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(unit.surface, unit.surface.opacity * coverage(-unit.unit.opening).value * solid));
+    return unit.with<&Surface_state::surface>(with<&metal_surface_properties::opacity>(unit.surface, unit.surface.opacity * shape_coverage(-unit.unit.opening).value * solid));
 }
 
 [[gnu::always_inline]] static inline auto site_in_view(const Surface_state held) -> Surface_location {

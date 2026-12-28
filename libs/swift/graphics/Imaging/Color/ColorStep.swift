@@ -145,10 +145,6 @@ extension ImageColorStep {
     public static let negativeDesaturation = Self(calling: "negative_desaturation")
     public static let pbrNeutral = Self(Tone_curve_parameters.standard)
     public static let gamutCheck = Self(calling: "gamut_check")
-    public static let edgeHue = Self(calling: "edge_source_hue")
-    public static let edgeSaturation = Self(calling: "edge_source_saturation")
-    public static let edgeValue = Self(calling: "edge_source_value")
-    public static let edgeAlpha = Self(calling: "edge_source_alpha")
 
     public init<Record: ColorRecord & BitwiseCopyable>(
         _ record: Record, function: String = Record.function, attaching handles: [(WritableKeyPath<Record, metal_table_texture>, (any MTLTexture)?)] = []
@@ -337,7 +333,7 @@ extension Night_sight: ColorRecord { public static let function = "night_sight" 
 
 extension Quantized: ColorRecord { public static let function = "quantized" }
 
-extension Edge_source_luma_parameters: ColorRecord { public static let function = "edge_source_luma" }
+extension imaging_edge_source: ColorRecord { public static let function = "imaging_edge_source" }
 
 extension World_position_parameters: ColorRecord { public static let function = "world_position" }
 

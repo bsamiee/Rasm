@@ -2666,6 +2666,7 @@ PRESET
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+#if defined(__METAL_VERSION__) || defined(__cplusplus)
 #ifdef __METAL_VERSION__
 static inline auto film_stock(const film_stock_code code, const constant Film_stock* const measured) -> const constant Film_stock* {
 #else
@@ -2707,3 +2708,4 @@ static inline const Film_stock* _Nullable film_stock(const film_stock_code code,
         return measured;
     }
 }
+#endif

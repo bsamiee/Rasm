@@ -64,7 +64,7 @@ TEST_CASE("A lens turned to a leaning facade is sharp from pavement to cornice, 
             const auto distance = double{lens.focus.distance} * normal[2] / (normal[2] - across * normal[0] - up * normal[1]);
             return std::array{static_cast<float>(distance), 0.0F, 0.0F, 1.0F};
         });
-        const Defocus_shot shot{
+        const imaging_defocus_shot shot{
             .fields = nullptr,
             .defocus = {
                 .lens = lens,
@@ -80,7 +80,7 @@ TEST_CASE("A lens turned to a leaning facade is sharp from pavement to cornice, 
                 .border = metal_wrap_mode_code_clamp
             }
         };
-        const auto radii = stage.picture(imaging_defocus_plan, shot, defocus_role_radius, {{.role = defocus_role_depth, .object = facade}});
+        const auto radii = stage.picture(imaging_defocus_plan, shot, imaging_defocus_role_radius, {{.role = imaging_defocus_role_depth, .object = facade}});
         CHECK(std::ranges::all_of(radii, [](const auto& texel) static { return std::abs(texel[0]) < 0.02F; }));
     }
 }

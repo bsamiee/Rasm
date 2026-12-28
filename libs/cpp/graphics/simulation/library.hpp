@@ -8,15 +8,15 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <ranges>
 #include <utility>
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
+#include "graphics/scheduling/operations.hpp"
 #include "graphics/scheduling/outcome.hpp"
-#include "graphics/scheduling/pace.h"
+#include "graphics/scheduling/queue.hpp"
 #include "graphics/scheduling/schedule.hpp"
 #include "graphics/scheduling/transients.hpp"
 #include "library.h"
@@ -25,28 +25,17 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-namespace graphics::simulation {
-
-struct Combustion_spectrum {
-    std::vector<std::byte> parameters;
-    id<MTLTexture> lookup;
-};
-
-struct Spectrum_cache {
-    std::mutex mutex;
-    std::optional<Combustion_spectrum> spectrum;
-};
-
-}
-
 struct simulation_library {
-    std::shared_ptr<graphics::scheduling::Machine> machine;
-    id<MTL4CommandQueue> queue;
-    std::shared_ptr<graphics::simulation::Spectrum_cache> spectra{std::make_shared<graphics::simulation::Spectrum_cache>()};
+    graphics::scheduling::Executor executor;
 
-    auto device() const -> id<MTLDevice> { return machine->device(); }
+    auto queue() const -> graphics::scheduling::Queue& { return executor.queue(); }
 
-    auto schedule(scheduling_pace pace, const std::uint32_t* _Nullable cancelled = nullptr) const -> graphics::scheduling::Schedule { return {*machine, queue, pace, nil, {.cancelled = cancelled}}; }
+    auto device() const -> id<MTLDevice> { return queue().device(); }
+
+    auto storing() const -> graphics::scheduling::Storing {
+        const auto memory = queue().memory();
+        return {.device = memory.device, .host = memory.host};
+    }
 };
 
 namespace graphics::simulation {

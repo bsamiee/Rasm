@@ -25,6 +25,7 @@ struct Groups {
     auto over(scheduling_pass pass) const -> scheduling_pass {
         std::ranges::copy(std::array{most, 1U, 1U}, std::begin(pass.grid));
         pass.unit = scheduling_unit_groups;
+        pass.cut = scheduling_axis_flags_x;
         pass.counted = std::to_underlying(counted);
         return pass;
     }
@@ -105,7 +106,10 @@ inline auto indexed(Plan& plan, Resource unsorted, const scheduling_index& index
     const auto last = static_cast<std::uint32_t>(std::bit_width(index.buckets));
     const auto ordered = sorted(plan, unsorted, {.capacity = index.capacity, .first = 0U, .last = last, .descending = 0U}, count, into);
     const auto starts = bounded == Resource::none ? plan.scratch(bounds(index.buckets)) : bounded;
-    plan.update({.function = "scheduling_starts", .grid = {index.buckets + 1U, 1U, 1U}}, starts, counting({.resources = {ordered}}, index.capacity, count), scheduling_access_written);
+    plan.update({.function = "scheduling_starts", .grid = {index.buckets + 1U, 1U, 1U}, .cut = scheduling_axis_flags_x},
+        starts,
+        counting({.resources = {ordered}}, index.capacity, count),
+        scheduling_access_written);
     return {.starts = starts, .sorted = ordered};
 }
 

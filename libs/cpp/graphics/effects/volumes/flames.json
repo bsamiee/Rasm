@@ -1,0 +1,62 @@
+{
+    "effect_flame": {
+        "candle": {
+            "seed": 1,
+            "width": 0.009,
+            "height": 0.036,
+            "root": 0.12,
+            "lean": [0.0, 0.0],
+            "climb": 0.0,
+            "churn": 0.0,
+            "fold": 0.012,
+            "stretch": 3.0,
+            "octaves": { "detail": 1.0, "roughness": 0.5, "lacunarity": 2.0, "damping": 0.0, "advection": 0.0, "turn": 0.6 },
+            "turbulence": 0.03,
+            "sway": 0.02,
+            "sheet": 0.2,
+            "soot": 0.003,
+            "clear": 0.22,
+            "burning": 4.0,
+            "temperature": 2100.0,
+            "cooling": 0.12,
+            "source": "https://www.sciencedirect.com/science/article/abs/pii/S0894177716303053"
+        },
+        "lighter": { "base": "candle", "width": 0.007, "height": 0.028, "root": 0.08, "turbulence": 0.06, "soot": 0.002, "clear": 0.3, "burning": 6.0 },
+        "gas_jet": { "base": "candle", "synonyms": ["burner", "stove"], "width": 0.006, "height": 0.03, "root": 0.05, "turbulence": 0.08, "sheet": 0.12, "soot": 0.0, "clear": 1.0, "burning": 14.0, "temperature": 2200.0, "cooling": 0.0 },
+        "torch": {
+            "base": "candle",
+            "width": 0.09,
+            "height": 0.38,
+            "fold": 0.05,
+            "stretch": 2.2,
+            "octaves": { "detail": 2.0, "roughness": 0.5, "lacunarity": 2.0, "damping": 0.0, "advection": 0.0, "turn": 0.6 },
+            "turbulence": 0.7,
+            "sway": 0.3,
+            "sheet": 0.18,
+            "soot": 0.0025,
+            "clear": 0.08,
+            "burning": 0.6,
+            "temperature": 1850.0,
+            "cooling": 0.25
+        },
+        "campfire": {
+            "base": "torch",
+            "synonyms": ["hearth"],
+            "width": 0.5,
+            "height": 0.9,
+            "root": 0.16,
+            "fold": 0.16,
+            "stretch": 1.8,
+            "octaves": { "detail": 3.0, "roughness": 0.5, "lacunarity": 2.0, "damping": 0.0, "advection": 0.0, "turn": 0.6 },
+            "turbulence": 1.0,
+            "sway": 0.35,
+            "sheet": 0.16,
+            "soot": 0.0012,
+            "clear": 0.03,
+            "burning": 0.04,
+            "temperature": 1550.0,
+            "cooling": 0.3
+        },
+        "bonfire": { "base": "campfire", "width": 2.4, "height": 4.0, "fold": 0.55, "octaves": { "detail": 4.0, "roughness": 0.5, "lacunarity": 2.0, "damping": 0.0, "advection": 0.0, "turn": 0.6 }, "turbulence": 1.2, "sheet": 0.14, "soot": 0.0009, "burning": 0.015, "temperature": 1500.0 }
+    }
+}

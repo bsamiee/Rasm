@@ -29,6 +29,7 @@ typedef struct material_ground {
     material_grain grain MEANING("Crystals that interlock where the rock grew anew");
     uint32_t seed MEANING("Draw of the block");
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     template <typename Flecks>
     auto under(const struct Rock_place& at, const Flecks flecks) const -> struct Overlay;
 #endif
@@ -88,7 +89,7 @@ inline auto material_ground::under(const Rock_place& at, const Flecks flecks) co
         const auto enriched = [&] {
             const Dual<2> load = content.content(foliation, restored(foliation, place), at.strain, seed) * own;
             const float left = metal::exp(-load.value);
-            return load.mapped(shading::removed_share(load.value, left), left, -left);
+            return load.mapped(-expm1(-load.value, left), left, -left);
         };
         const Dual<2> fraction = own > 0.0F ? enriched() : Dual<2>();
         const auto body = fraction.value > 0.0F ? mixed<Mixing::intimate>(bed, impurity, fraction.value) : bed;
@@ -155,10 +156,10 @@ inline auto material_flecks::cover(const Surface_location at) const -> Dual<2> {
                 return raggedness * max(-1.0F, min(wave.uneven(0, at).standard, 1.0F));
             };
             const Dual<2> radius = raggedness > 0.0F ? max(1.0F - offset(), 0.0F) : Dual<2>(1.0F);
-            return shell < 1.0F ? band_coverage(edge - middle * radius, 0.5F * shell * radius, 2.0F * grading) : coverage(edge - radius, 2.0F * grading);
+            return shell < 1.0F ? outline_coverage(edge - middle * radius, shell * radius, 2.0F * grading) : shape_coverage(edge - radius, 2.0F * grading);
         };
         const Dual<2> seen = edge.value < INFINITY ? outlined() : 0.0F;
-        const Dual<2> covered = mix(shading::removed_share(level.share * filled_share), seen, level.seen);
+        const Dual<2> covered = mix(-expm1(-level.share * filled_share), seen, level.seen);
         return mix(total, 1.0F, covered);
     });
 }

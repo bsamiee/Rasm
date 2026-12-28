@@ -30,8 +30,8 @@ typedef struct hatch_family {
     float lengths PARAMETER(parameter_unit_drawing, -INFINITY, INFINITY, "Lengths along the line in order, drawn above 0, left open below 0, and a round dot at 0")[hatch_most_dashes];
 } hatch_family;
 
-static_assert(sizeof(hatch_family) == 96U && alignof(hatch_family) == 4U);
-static_assert(__builtin_offsetof(hatch_family, marks) == 32U && __builtin_offsetof(hatch_family, lengths) == 72U);
+static_assert(sizeof(hatch_family) == 116U && alignof(hatch_family) == 4U);
+static_assert(__builtin_offsetof(hatch_family, marks) == 32U && __builtin_offsetof(hatch_family, lengths) == 92U);
 
 #ifdef __METAL_VERSION__
 namespace shading {
@@ -50,9 +50,8 @@ namespace shading {
     const float2 reach(metal::abs(place.along.x) + metal::abs(place.along.y), metal::abs(place.across.x) + metal::abs(place.across.y));
     const float period = inverse * fold(Steps<hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + metal::abs(family.lengths[index]); });
     const float crowded = metal::smoothstep(0.5F, 1.0F, metal::max(reach.x / metal::max(period, FLT_MIN), reach.y));
-    const auto row = [&](const float line) {
+    const auto row = [&](const float line, const float spread) {
         const float along = place.cell.x - skew * line;
-        const float spread = reach.x + metal::abs(skew) * metal::max(reach.y - 1.0F, 0.0F);
         const float beside = place.cell.y - line;
         const auto dot = [&](const float start) {
             const auto resolved = [&] {
@@ -70,11 +69,10 @@ namespace shading {
     };
     const auto ruled = [&](const float line, const Drawn drawn) { return outline_coverage(place.cell.y - line, width, reach.y) * drawn.lines + drawn.dots; };
     const float lower = metal::floor(place.cell.y);
-    const Drawn below = row(lower);
-    const auto resolved = [&] { return ruled(lower, below) + ruled(lower + 1.0F, row(lower + 1.0F)); };
+    const auto resolved = [&] { return ruled(lower, row(lower, reach.x)) + ruled(lower + 1.0F, row(lower + 1.0F, reach.x)); };
     const auto averaged = [&] {
         const float dots = fold(Steps<hatch_most_dashes>(family.dashes), 0.0F, [&](const uint index, const float sum) { return sum + float(family.lengths[index] == 0.0F); });
-        return strip_coverage(place.cell.y, reach.y, width) * below.lines + dots * disc_coverage(round, period);
+        return strip_coverage(place.cell.y, reach.y, width) * row(place.cell.y, reach.x + metal::abs(skew) * reach.y).lines + dots * disc_coverage(round, period);
     };
     return metal::saturate(crowded <= 0.0F ? resolved() : crowded >= 1.0F ? averaged() : metal::mix(resolved(), averaged(), crowded));
 }

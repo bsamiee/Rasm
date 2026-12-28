@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/gaussian_field.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -47,7 +48,15 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
     float reach PARAMETER(parameter_unit_meter, 0.0F, 0.2F, "Distance a smear spreads from the joint") USUAL(0.004F, 0.03F);
     float raggedness PARAMETER(parameter_unit_one, 0.0F, 0.95F, "Departure of a hole and of a smear each halving keeps") USUAL(0.4F, 0.7F);
     float tooling PARAMETER(parameter_unit_one, 0.0F, 1.0F, "How firmly a jointer compacts the wet paste and drags exposed sand");
+    material_guide adhesion PARAMETER(parameter_unit_one,
+        0.0F,
+        10.0F,
+        "Strength of the mortar over that of the units, read once for a whole unit. A crack goes round a unit the weaker its mortar is, and cuts straight through from 1, as where it follows nothing")
+        USUAL(0.1F, 1.0F);
     uint32_t seed MEANING("Draw of the hand that pointed it");
+#ifdef __METAL_VERSION__
+    auto bonded(const Surface_state held, const Surface_state wall) const -> Surface_state;
+#endif
     STAGE
 } material_pointing;
 
@@ -85,7 +94,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
     const auto filled = [&] {
         const Surface_state faces = faced(unit);
         const Dual<2> below = faces.coat - filling.coat;
-        const Dual<2> over = coverage(below, metal::sqrt(12.0F * below.variance));
+        const Dual<2> over = shape_coverage(below, metal::sqrt(12.0F * below.variance));
         return covered(faces, filling, max(unit_coverage(-unit.edge), over)).with<&Surface_state::edge, &Surface_state::gap_depth>(unit.edge, 0.0F);
     };
     return metal::isfinite(unit.bed.value) ? filled() : unit;
@@ -103,6 +112,21 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
     };
     const bool stated = joint == 0U || joint == held.unit.joint;
     return stated && area.value > 0.0F && metal::isfinite(held.bed.value) ? filled() : held;
+}
+
+[[gnu::always_inline]] inline auto material_pointing::bonded(const Surface_state held, const Surface_state wall) const -> Surface_state {
+    const auto strength = [&](const float3 middle, const float3 half_extent, const float3 along) {
+        const float2 lengthwise = 2.0F * half_extent.x * float2(along.x, -along.y);
+        const float2 upright = 2.0F * half_extent.y * float2(along.y, along.x);
+        return adhesion.mean(float2(middle.x, -middle.y), metal::float2x2(lengthwise, upright));
+    };
+    const auto told = [&] {
+        const float own = strength(held.unit.center, held.unit.half_extent, held.unit.along);
+        const float other = held.unit.neighbor.element != 0U ? strength(held.unit.neighbor_center, held.unit.neighbor_half_extent, held.unit.neighbor_along) : own;
+        return wall.with<&Surface_state::unit, &Surface_state::pieces>(
+            with<&Surface_unit::adhesion>(wall.unit, metal::packed_float2(own, other)), own < 1.0F ? held.pieces.parted(held.unit.piece(held.edge)) : wall.pieces);
+    };
+    return adhesion.stated() && held.unit.own.element != 0U ? told() : wall;
 }
 
 [[gnu::always_inline]] inline auto material_pointing::operator()(const Surface_state held) const -> Surface_state {
@@ -141,7 +165,7 @@ typedef struct ROLE(finish, 0.5F) material_pointing {
         const Surface_state face = beside ? smeared() : held;
         return filled ? pointed(face, filling) : face;
     };
-    return metal::isfinite(held.bed.value) ? (filled || beside ? worked() : held).with<&Surface_state::gap_depth>(0.0F) : held;
+    return metal::isfinite(held.bed.value) ? bonded(held, (filled || beside ? worked() : held).with<&Surface_state::gap_depth>(0.0F)) : held;
 }
 
 #endif

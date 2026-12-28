@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -81,11 +82,29 @@ TEST_CASE("A wash runs as far and as long at twice the pixels", "[painting]") {
     };
     const auto coarse = runs(1024U);
     const auto fine = runs(2048U);
-    const auto widest = [](const auto& rounds) static { return std::ranges::max(rounds | std::views::transform(&imaging_paint_round::cell)); };
-    const auto time = [](const auto& rounds) static { return std::ranges::fold_left(rounds | std::views::transform(&imaging_paint_round::seconds), 0.0F, std::plus{}); };
-    CHECK_THAT(widest(fine), Catch::Matchers::WithinRel(widest(coarse), 1e-5F));
-    CHECK_THAT(time(fine), Catch::Matchers::WithinRel(time(coarse), 1e-4F));
+    const auto farthest = [](const auto& rounds) static {
+        return std::ranges::max(rounds | std::views::transform([](const imaging_paint_round& round) static { return round.cell * static_cast<float>(round.stride); }));
+    };
+    CHECK_THAT(farthest(fine), Catch::Matchers::WithinRel(farthest(coarse), 1e-5F));
     CHECK(fine.size() == coarse.size() + imaging_paint_limit_rounds);
+    CHECK(std::ranges::equal(
+        coarse, fine | std::views::take(coarse.size()), [](float a, float b) static { return std::abs(a - b) <= 1e-5F * a; }, &imaging_paint_round::seconds, &imaging_paint_round::seconds));
+}
+
+TEST_CASE("A wash left for a stated time keeps running for that time and stays wet", "[painting]") {
+    const std::array steps{wash(1.0e-4F, 150.0F)};
+    const auto rounds = Stated::of(studio(1.0e-4F), steps, {.width = 512U, .height = 512U}).rounds();
+    const auto passed = std::ranges::fold_left(rounds | std::views::transform(&imaging_paint_round::seconds), 0.0F, std::plus{});
+    const auto kept = std::ranges::fold_left(rounds | std::views::transform(&imaging_paint_round::kept), 1.0F, std::multiplies{});
+    CHECK_THAT(passed, Catch::Matchers::WithinRel(150.0F, 1e-3F));
+    CHECK_THAT(kept, Catch::Matchers::WithinRel(0.75F, 1e-3F));
+}
+
+TEST_CASE("A wash left until it dries keeps no water after its last round alone", "[painting]") {
+    const std::array steps{wash(1.0e-4F, std::numeric_limits<float>::infinity())};
+    const auto rounds = Stated::of(studio(1.0e-4F), steps, {.width = 512U, .height = 512U}).rounds();
+    CHECK(rounds.back().kept == 0.0F);
+    CHECK(std::ranges::count(rounds, 0.0F, &imaging_paint_round::kept) == 1);
 }
 
 TEST_CASE("Paint too stiff to run dries where it lies", "[painting]") {

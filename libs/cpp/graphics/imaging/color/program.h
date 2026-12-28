@@ -60,6 +60,7 @@
     STEP(tone_neutral, "pbr_neutral", straight, pbr_neutral_applied, pbr_neutral_applied) \
     STEP(fill, "color_fill", premultiplied, color_fill_applied, color_fill_applied) \
     STEP(chroma_key, "chroma_key", premultiplied, chroma_key_applied, chroma_key_applied) \
+    STEP(screen_key, "imaging_screen_key", premultiplied, screen_key_applied, screen_key_applied) \
     STEP(threshold_matte, "threshold_matte", premultiplied, threshold_matte_applied, threshold_matte_applied) \
     STEP(quantized, "quantized", straight, quantized_applied, quantized_applied)
 

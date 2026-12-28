@@ -76,7 +76,8 @@ typedef enum __attribute__((flag_enum)) material_parameter_flags : uint32_t {
     material_parameter_flags_share MEANING("Weight among the entries of the list that holds the record") = 1U << 0U,
     material_parameter_flags_seed MEANING("Draw of a population, any number as good as another") = 1U << 1U,
     material_parameter_flags_piece MEANING("Read once for a whole piece") = 1U << 2U,
-    material_parameter_flags_supplied MEANING("Filled by the operation, no control") = 1U << 3U
+    material_parameter_flags_supplied MEANING("Filled by the operation, no control") = 1U << 3U,
+    material_parameter_flags_combined MEANING("Cases that add up, any number of them at once") = 1U << 4U
 } material_parameter_flags;
 
 typedef struct material_case {

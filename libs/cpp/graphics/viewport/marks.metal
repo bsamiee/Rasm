@@ -40,6 +40,7 @@
 
 [[kernel]] void viewport_plane_marked(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> depths [[texture(2)]],
     const constant viewport_marks& settings [[buffer(0)]],
     constant viewport_mark* const rows [[buffer(1)]]) {
     const uint2 pixel = grid_position();
@@ -55,5 +56,6 @@
         const viewport::Surface surface = viewport::Surface::on(view, here, float4(point, 1.0F), metal::faceforward(normal, ray.direction, normal), viewport_identity{});
         return viewport::marked(marks, rows, nullptr, surface, pixel, 1.0F) * viewport::faded(marks.reach, view.distance(point));
     };
-    output.write(met && view.distance(point) <= view.distance(positions.read(pixel)) ? drawn() : float4(0.0F), pixel);
+    const float4 scene = viewport::Surfaces{positions, {}, {}, depths, marks.camera.depth}.placed(view)(int2(pixel));
+    output.write(met && view.distance(point) <= view.distance(scene) ? drawn() : float4(0.0F), pixel);
 }

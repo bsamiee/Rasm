@@ -46,7 +46,8 @@ typedef enum __attribute__((enum_extensibility(closed))) metal_medium_code : uin
     metal_medium_code_coefficients,
     metal_medium_code_tint,
     metal_medium_code_free_path,
-    metal_medium_code_droplets
+    metal_medium_code_droplets,
+    metal_medium_code_smoke
 } metal_medium_code;
 
 typedef struct metal_medium_coefficients {
@@ -73,6 +74,13 @@ typedef struct metal_medium_droplets {
     packed_float3 liquid_absorption PARAMETER("1/m", 0.0F, INFINITY, "Absorption inside the liquid");
 } metal_medium_droplets;
 
+typedef struct metal_medium_smoke {
+    float extinction PARAMETER(parameter_unit_square_meter_per_kilogram, 0.0F, 50000.0F, "Light at 0.55 um that one kilogram takes away. The density then counts kilograms in a cubic meter")
+        USUAL(1000.0F, 10000.0F);
+    float exponent PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Power of wavelength by which that falls. 1 for fine soot, which looks brown against the light, 0 for large drops");
+    packed_float3 albedo PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of it sent on. 0.2 for soot and near 1 for steam and the smoke of oil") USUAL(0.1F, 1.0F);
+} metal_medium_smoke;
+
 typedef struct metal_medium_parameters {
     metal_medium_code code;
     metal_phase_parameters phase MEANING("Directions the medium scatters into. Droplets derive theirs from the diameter");
@@ -83,11 +91,13 @@ typedef struct metal_medium_parameters {
         metal_medium_tint tint;
         metal_medium_free_path free_path;
         metal_medium_droplets droplets;
+        metal_medium_smoke smoke;
     };
 } metal_medium_parameters;
 
 static_assert(sizeof(metal_phase_parameters) == 20U && alignof(metal_phase_parameters) == 4U);
-static_assert(sizeof(metal_medium_coefficients) == 24U && sizeof(metal_medium_tint) == 28U && sizeof(metal_medium_free_path) == 24U && sizeof(metal_medium_droplets) == 28U);
+static_assert(
+    sizeof(metal_medium_coefficients) == 24U && sizeof(metal_medium_tint) == 28U && sizeof(metal_medium_free_path) == 24U && sizeof(metal_medium_droplets) == 28U && sizeof(metal_medium_smoke) == 20U);
 static_assert(sizeof(metal_medium_parameters) == 64U && alignof(metal_medium_parameters) == 4U);
 static_assert(__builtin_offsetof(metal_medium_parameters, emission) == 24U && __builtin_offsetof(metal_medium_parameters, coefficients) == 36U);
 
@@ -223,6 +233,10 @@ static inline auto medium_of(const metal_medium_parameters medium) -> Medium<> {
         const float3 scattering = (1.5F * fraction / metal::max(drops.diameter, FLT_MIN)) * extinction_efficiency(drops.diameter, drops.liquid_ior, 1.0e-6F * rgb_wavelengths);
         return Medium{fraction * float3(drops.liquid_absorption), scattering, float3(0.0F)};
     };
+    const auto smoked = [smoke = medium.smoke] {
+        constexpr float measured = 0.55F;
+        return extinguishing(smoke.extinction * metal::powr(measured / rgb_wavelengths, float3(smoke.exponent)), float3(smoke.albedo));
+    };
     const auto read = [&]() -> Medium<> {
         switch (medium.code) {
         case metal_medium_code_tint:
@@ -231,6 +245,8 @@ static inline auto medium_of(const metal_medium_parameters medium) -> Medium<> {
             return flown();
         case metal_medium_code_droplets:
             return misted();
+        case metal_medium_code_smoke:
+            return smoked();
         case metal_medium_code_coefficients:
             return Medium{float3(medium.coefficients.absorption), float3(medium.coefficients.scattering), float3(0.0F)};
         }

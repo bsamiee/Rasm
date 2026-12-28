@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "graphics/imaging/masks/chains.hpp"
 #include "metal/image.hpp"
 #include "testing/tolerance.hpp"
 
@@ -37,7 +38,8 @@ constexpr Imaging_selective_grade untouched{
     .stops = 0,
     .space = imaging_hue_space_hexagonal,
     .shown = imaging_selective_view_graded,
-    .terms = 0,
+    .fields = 0U,
+    .canvas = {},
     .light = {.rgb = {.x = 0.2126F, .y = 0.7152F, .z = 0.0722F}},
     .style = {.saturation_scale = 1, .style = grading_style_code_video, .encoding = {}}
 };
@@ -53,23 +55,11 @@ auto stepped(const Image& image, std::string function, const auto& record, std::
     return image.color_program(std::vector{std::move(function)}, checked(image.gpu.upload(bytes)), colors);
 }
 
-constexpr auto hue_term(Selection_measure measure, float low, float high, float softness) -> Instruction<Selection_term> {
-    return {
-        .parameters = {
-            .key = {.picture = {}, .measure = measure, .answer = selection_answer_window, .low = low, .high = high, .softness = softness, .axis = {}},
-            .join = selection_join_start,
-            .from = 0,
-            .earlier = 0,
-            .share = 1,
-            .inverted = 0,
-            .place = selection_place_canvas
-        }
-    };
-}
+auto picked(imaging_measure measure, float low, float high, float softness) -> std::vector<std::byte> { return chained(picture_field(nil), window_key(1U, measure, low, high, softness)); }
 
-auto selective(const Image& image, Imaging_selective_grade grade, const Instruction<Selection_term>& term, std::span<const std::array<float, 4>> colors) {
-    grade.terms = 1;
-    return stepped(image, "imaging_selective_grade", grade, std::as_bytes(std::span{&term, 1UZ}), colors);
+auto selective(const Image& image, Imaging_selective_grade grade, std::span<const std::byte> selection, std::span<const std::array<float, 4>> colors) {
+    grade.fields = 1U;
+    return stepped(image, "imaging_selective_grade", grade, selection, colors);
 }
 
 auto carried(const Image& image, std::span<const Imaging_color_move> moves, std::span<const std::array<float, 4>> colors) {
@@ -82,7 +72,7 @@ TEST_CASE("A selection shown as a matte keeps hues inside its window, fades thro
     auto matte = untouched;
     matte.shown = imaging_selective_view_matte;
     with_image(hue_wheel.size(), 1, [&](const Image& image) {
-        image.each_pixel(selective(image, matte, hue_term(selection_measure_hue, -0.25F, 0.25F, 1.0F / 6), hue_wheel), [](NSUInteger x, NSUInteger, const auto& pixel) static {
+        image.each_pixel(selective(image, matte, picked(imaging_measure_hue, -0.25F, 0.25F, 1.0F / 6), hue_wheel), [](NSUInteger x, NSUInteger, const auto& pixel) static {
             const float weight = weights[x];
             CAPTURE(x, hue_wheel[x]);
             CHECK_THAT(pixel, Catch::Matchers::RangeEquals(std::array{weight, weight, weight, 1.0F}, test::Tolerance{1e-6}));
@@ -98,7 +88,7 @@ TEST_CASE("A selective grade fades the rest to gray when isolated and otherwise 
     grade.stops = 1;
     grade.shown = isolated ? imaging_selective_view_isolated : imaging_selective_view_graded;
     with_image(hue_wheel.size(), 1, [&](const Image& image) {
-        image.each_pixel(selective(image, grade, hue_term(selection_measure_hue, -0.25F, 0.25F, 1.0F / 6), hue_wheel), [&](NSUInteger x, NSUInteger, const auto& pixel) {
+        image.each_pixel(selective(image, grade, picked(imaging_measure_hue, -0.25F, 0.25F, 1.0F / 6), hue_wheel), [&](NSUInteger x, NSUInteger, const auto& pixel) {
             constexpr simd_float3 luma{untouched.light.rgb.x, untouched.light.rgb.y, untouched.light.rgb.z};
             const auto [red, green, blue, alpha] = hue_wheel[x];
             const simd_float3 rgb{red, green, blue};
@@ -125,7 +115,7 @@ TEST_CASE("A step mixes in light with the share of the color it keeps", "[gpu][c
 
 TEST_CASE("Dye added to a picked red darkens it, dye taken away leaves its light white, and the orange beside it and grays stay", "[gpu][color]") {
     constexpr auto colors = std::to_array<std::array<float, 4>>({{0.6F, 0.08F, 0.06F, 1}, {0.75F, 0.28F, 0.05F, 1}, {0.4F, 0.4F, 0.4F, 1}});
-    const auto around_red = hue_term(selection_measure_perceived_hue, 0.04F, 0.1F, 0.01F);
+    const auto around_red = picked(imaging_measure_perceived_hue, 0.04F, 0.1F, 0.01F);
     const auto dyed = [&](float density) {
         auto grade = untouched;
         grade.density = density;

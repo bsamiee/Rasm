@@ -9,14 +9,14 @@
 
 typedef struct Video_transport {
     float head_step PARAMETER(parameter_unit_second, -3e-5F, 3e-5F, "Time a line jumps by where one head takes over from the other, which stretched tape gives back over the field");
-    float head_lines PARAMETER(parameter_unit_one, 0.0F, 100.0F, "Lines before the end of a field where the heads switch");
+    float head_lines PARAMETER(parameter_unit_one, 0.0F, 2048.0F, "Lines before the end of a field where one head takes over from the other, at any height of the picture") USUAL(0.0F, 20.0F);
     float jitter PARAMETER(parameter_unit_second, 0.0F, 1e-5F, "Deviation of line timing");
     float wow PARAMETER(parameter_unit_second, 0.0F, 3e-5F, "Slow swing of line timing from stretched tape");
     float wow_lines PARAMETER(parameter_unit_one, 1.0F, 1000.0F, "Lines one swing spans");
     float tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost where the head leaves its track");
     float tracking_position PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Height of that band down the field");
     float tracking_height PARAMETER(parameter_unit_one, 1e-4F, 1.0F, "Extent of that band as a share of the field");
-    float clog PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost by one of the two heads, which leaves every other field in noise");
+    float clog PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost by one of the two heads, which leaves every other pass from switch to switch in noise");
     float correction PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Share of the timing error a time base corrector takes out");
     float driven_time PARAMETER(parameter_unit_second, -1e-4F, 1e-4F, "Time a line is moved by where the driving picture is white along it") USUAL(-1e-5F, 1e-5F);
     float driven_tracking PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Signal lost where the driving picture is white");
@@ -123,20 +123,30 @@ namespace video {
 
 // --- [TRANSPORT]
 
+struct Head_pass {
+    uint head;
+    float share;
+};
+
+[[gnu::always_inline]] static inline auto head_pass(const Raster_clock clock, const float head_lines, const uint line) -> Head_pass {
+    const uint field = clock.field(line);
+    const float passes = (float(clock.within(line)) + 0.5F + head_lines) / float(clock.field_lines(field));
+    const float ended = metal::floor(passes);
+    return {clock.signal.frame * clock.fields() + field + uint(ended), passes - ended};
+}
+
 [[gnu::always_inline]] static inline auto tracked(const Raster_clock clock, const Video_transport transport, const uint line, const float driving) -> float {
     const uint field = clock.field(line);
     const float away = (float(clock.within(line)) + 0.5F) / float(clock.field_lines(field)) - transport.tracking_position;
     const float reach = 2.0F * metal::abs(away - metal::rint(away)) / metal::max(transport.tracking_height, FLT_EPSILON);
-    const bool clogged = ((clock.signal.frame * clock.fields() + field) & 1U) != 0U;
+    const bool clogged = (head_pass(clock, transport.head_lines, line).head & 1U) != 0U;
     const float strength = (1.0F - transport.tracking * (1.0F - metal::smoothstep(0.0F, 1.0F, reach))) * (1.0F - transport.driven_tracking * metal::saturate(driving));
     return clogged ? strength * (1.0F - transport.clog) : strength;
 }
 
 [[gnu::always_inline]] static inline auto line_error(const Raster_clock clock, const Video_transport transport, const uint line, const float driving) -> float {
     const float period = clock.signal.standard.raster.line;
-    const float lines = float(clock.field_lines(clock.field(line)));
-    const float since = float(clock.within(line)) + transport.head_lines - lines;
-    const float swing = transport.head_step * (1.0F - (since < 0.0F ? since + lines : since) / lines);
+    const float swing = transport.head_step * (1.0F - head_pass(clock, transport.head_lines, line).share);
     const float envelope = metal::max(tracked(clock, transport, line, driving), FLT_EPSILON);
     const float error = swing + clock.wander(Disturbance::wow, transport.wow, transport.wow_lines, line) + clock.wander(Disturbance::jitter, transport.jitter / (envelope * envelope), 1.0F, line)
                         + transport.driven_time * driving;

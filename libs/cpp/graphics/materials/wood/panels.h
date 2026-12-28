@@ -15,6 +15,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/materials/composition.h"
 #include "graphics/shading/color/pigment.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
@@ -133,7 +134,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const Dual<2> reach = (1.0F - squared(2.0F * (along - row) - 1.0F)) * (depth * thickness * (0.5F + draw.x));
     const auto parted = [&] {
         const Dual<2> gape = (1.0F - from / reach) * width;
-        return band_coverage(across - (column + 0.25F + 0.5F * draw.y) * spacing, 0.5F * gape);
+        return outline_coverage(across - (column + 0.25F + 0.5F * draw.y) * spacing, gape);
     };
     const Dual<2> near = reach.value > metal::max(from.value, 0.0F) ? parted() : Dual<2>();
     const Dual<2> mean = max(1.0F - from / (depth * thickness), 0.0F) * (width / (3.0F * spacing));
@@ -250,7 +251,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const float2 climb = metric_relief(at, inward).slope;
     const float3 across = safe_normalize(axes[0] * climb.x + axes[1] * climb.y);
     const bool edged = band.plies.count > 0U && metal::length_squared(across) > 0.0F;
-    const Dual<2> strip = edged ? coverage(inward - strips.depth) : Dual<2>();
+    const Dual<2> strip = edged ? shape_coverage(inward - strips.depth) : Dual<2>();
     const auto turned = [&] { return Surface_location::of({{{at.along(metal::cross(axes[2], across)), at.along(axes[2]), -inward}}}); };
 
     // --- [PLIES]
@@ -281,7 +282,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
         const auto glued = [&] {
             const Surface_state glue = held.with<&Surface_state::surface, &Surface_state::constituent, &Surface_state::pores, &Surface_state::hardness>(
                 band.adhesive.surface(), uint(material_wood_joint), 0.0F, band.adhesive.resistance(held.hardness));
-            return covered(covered(body, cut, strip), glue, band_coverage(inward - strips.depth, 0.5F * band.bond));
+            return covered(covered(body, cut, strip), glue, outline_coverage(inward - strips.depth, band.bond));
         };
         return outer ? glued() : cut;
     };
@@ -292,7 +293,7 @@ inline auto material_lathe_checks::opened(const Surface_location sheet, const fl
     const auto blistered = [&] {
         const float sheet = layup.laid(0U, stack).ply.thickness;
         const auto domed = with<&material_layup::dry>(layup, with<&material_patches::border>(layup.dry, 0.25F * layup.dry.size));
-        return domed.missed(at, held.element, 0U, parting) * coverage(level - sheet) * damp.blister;
+        return domed.missed(at, held.element, 0U, parting) * shape_coverage(level - sheet) * damp.blister;
     };
     const Dual<2> lifted = damp.blister > 0.0F && stack.count > 1U ? blistered() : Dual<2>();
     return whole.raised((swollen * (middle - level) + sanded.level + lifted) * (upright * (1.0F - strip)));

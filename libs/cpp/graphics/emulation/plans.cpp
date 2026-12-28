@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "data/outcomes/traversal.hpp"
+#include "formats.hpp"
 #include "graphics/scheduling/plan.hpp"
 #include "kernel.hpp"
 #include "raster.hpp"
@@ -46,43 +47,6 @@ struct Storage {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [RESOURCES]
-
-auto pixels_of(scheduling_format format) -> Raster_shape {
-    switch (format) {
-    case scheduling_format_r8_unorm:
-        return {.scalar = Image_scalar::unorm8, .lanes = 1U};
-    case scheduling_format_r16_unorm:
-        return {.scalar = Image_scalar::unorm16, .lanes = 1U};
-    case scheduling_format_r16_uint:
-        return {.scalar = Image_scalar::uint16, .lanes = 1U};
-    case scheduling_format_r16_float:
-        return {.scalar = Image_scalar::float16, .lanes = 1U};
-    case scheduling_format_r32_uint:
-        return {.scalar = Image_scalar::uint32, .lanes = 1U};
-    case scheduling_format_r32_float:
-    case scheduling_format_depth32_float:
-        return {.scalar = Image_scalar::float32, .lanes = 1U};
-    case scheduling_format_rg16_float:
-        return {.scalar = Image_scalar::float16, .lanes = 2U};
-    case scheduling_format_rgba8_unorm:
-        return {.scalar = Image_scalar::unorm8, .lanes = 4U};
-    case scheduling_format_rg11b10_float:
-    case scheduling_format_rgba16_float:
-        return {.scalar = Image_scalar::float16, .lanes = 4U};
-    case scheduling_format_rg32_uint:
-        return {.scalar = Image_scalar::uint32, .lanes = 2U};
-    case scheduling_format_rg32_float:
-        return {.scalar = Image_scalar::float32, .lanes = 2U};
-    case scheduling_format_rgba16_unorm:
-        return {.scalar = Image_scalar::unorm16, .lanes = 4U};
-    case scheduling_format_rgba32_uint:
-        return {.scalar = Image_scalar::uint32, .lanes = 4U};
-    case scheduling_format_any:
-    case scheduling_format_rgba32_float:
-        return {.scalar = Image_scalar::float32, .lanes = 4U};
-    }
-    return {.scalar = Image_scalar::float32, .lanes = 4U};
-}
 
 auto stored(Storage& storage, const scheduling_resource& resource) -> Held {
     const auto buffer = [&] { return Held{.buffer = storage.buffers.emplace_back(resource.bytes).data()}; };
@@ -193,13 +157,16 @@ auto formed(const scheduling_pass& pass, std::span<const Held> held, std::uint32
 // --- [SHAPES]
 
 auto shape_of(const scheduling_resource& resource) -> Raster_shape {
-    auto shape = pixels_of(resource.format);
-    shape.width = resource.extent[0];
-    shape.height = std::max(resource.extent[1], 1U);
-    shape.depth = std::max(resource.extent[2], 1U);
-    shape.levels = std::max(resource.levels, 1U);
-    shape.volume = resource.kind == scheduling_resource_kind_volume;
-    return shape;
+    const auto [scalar, lanes] = layout_of(resource.format).value_or(Texel_layout{});
+    return {
+        .scalar = scalar,
+        .lanes = lanes,
+        .width = resource.extent[0],
+        .height = std::max(resource.extent[1], 1U),
+        .depth = std::max(resource.extent[2], 1U),
+        .levels = std::max(resource.levels, 1U),
+        .volume = resource.kind == scheduling_resource_kind_volume
+    };
 }
 
 // --- [PLANS]

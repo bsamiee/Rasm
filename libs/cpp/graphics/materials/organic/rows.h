@@ -5,6 +5,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -172,7 +173,7 @@ inline auto material_rows::nearest(const Skin_place& skin, const Row_outline out
             const auto covered = [&] {
                 const uint index = order.visit(uint(rank));
                 const Contour shape = outlined(cells[index]);
-                const Dual<2> area = coverage(measured(shape.radius - 1.0F, shape.outward));
+                const Dual<2> area = shape_coverage(measured(shape.radius - 1.0F, shape.outward));
                 const Dual<2> shown = held.clear * area;
                 const Dual<2> lifted = saturate(0.5F + 0.5F * shape.along / cells[index].half_extent.x);
                 return Pile{shown.value > held.shown ? index : held.home, held.clear * (1.0F - area), held.rise + shown * lifted, metal::max(shown.value, held.shown)};

@@ -2,7 +2,6 @@
 Name: ImagingLayout
 Tags:
     - { Name: Print_limit, EnumKind: CFClosedEnum }
-    - { Name: defocus_role, EnumKind: CFClosedEnum }
     - { Name: Diffusion_tile, EnumKind: CFClosedEnum }
     - { Name: Screen_tile, EnumKind: CFClosedEnum }
     - { Name: Mark_outline, EnumKind: CFClosedEnum }
@@ -12,11 +11,6 @@ Tags:
     - { Name: Plate_limit, EnumKind: CFClosedEnum }
     - { Name: Plate_source, EnumKind: CFClosedEnum }
     - { Name: Paper_limit, EnumKind: CFClosedEnum }
-    - { Name: Selection_measure, EnumKind: CFClosedEnum }
-    - { Name: Selection_answer, EnumKind: CFClosedEnum }
-    - { Name: Selection_join, EnumKind: CFClosedEnum }
-    - { Name: Selection_place, EnumKind: CFClosedEnum }
-    - { Name: Selection_limit, EnumKind: CFClosedEnum }
     - { Name: Sort_metric, EnumKind: CFClosedEnum }
     - { Name: Span_place, EnumKind: CFClosedEnum }
     - { Name: Reduction, EnumKind: CFClosedEnum }
@@ -27,7 +21,6 @@ Tags:
     - { Name: Repair_stage, EnumKind: CFClosedEnum }
     - { Name: Pyramid_reading, EnumKind: CFClosedEnum }
     - { Name: Channel_source_code, EnumKind: CFClosedEnum }
-    - { Name: Layer_limit, EnumKind: CFClosedEnum }
     - { Name: Lut_interpolation_code, EnumKind: CFClosedEnum }
     - { Name: Color_planes_limit, EnumKind: CFClosedEnum }
     - { Name: Lower_segment_code, EnumKind: CFClosedEnum }
@@ -45,9 +38,7 @@ Tags:
     - { Name: Film_damage_limit, EnumKind: CFClosedEnum }
     - { Name: film_mark_code, EnumKind: CFClosedEnum }
     - { Name: film_place_code, EnumKind: CFClosedEnum }
-    - { Name: Glitch_limit, EnumKind: CFClosedEnum }
     - { Name: Hatch_layer, SwiftConformsTo: Swift.Equatable }
-    - { Name: Imaging_flow_role, EnumKind: CFClosedEnum }
     - { Name: Video_color_system, EnumKind: CFClosedEnum }
     - { Name: Video_wiring, EnumKind: CFClosedEnum }
     - { Name: Video_scan_mode, EnumKind: CFClosedEnum }
@@ -381,6 +372,8 @@ Functions:
     - { Name: film_frame_index, SwiftName: 'Film_gauge.index(self:at:)' }
     - { Name: film_frame_shown, SwiftName: 'Film_gauge.frame(self:width:height:at:)' }
     - { Name: imaging_film_gauge_covering, SwiftName: 'Film_gauge.covering(self:picture:)' }
+    - { Name: imaging_film_stood, SwiftName: 'imaging_film_stop.stood(self:at:)' }
+    - { Name: imaging_film_crawled, SwiftName: 'imaging_film_stop.crawled(self:at:)' }
     - { Name: imaging_film_draws, SwiftName: 'Film_frame.draws(self:stream:)' }
     - { Name: imaging_film_drift, SwiftName: 'Film_frame.drift(self:stream:pace:)' }
     - { Name: imaging_film_frame_printed, SwiftName: 'Film_frame.printed(self:on:enlargement:)' }

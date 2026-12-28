@@ -1,16 +1,18 @@
 #include <metal_stdlib>
 
+#include "graphics/scheduling/ordering.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/blending.h"
 #include "graphics/shading/color/spaces.h"
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/signed_distance.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "media.h"
 #include "paints.h"
 #include "paths.h"
 #include "ribbons.h"
+#include "ribbons.hpp"
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -63,6 +65,19 @@ constexpr constant uint ribbon_beneath = 1U << 0U;
 constexpr constant uint ribbon_resolves = 1U << 1U;
 constexpr constant uint ribbon_opens = 1U << 2U;
 constexpr constant uint ribbon_closes = 1U << 3U;
+
+// --- [DISTANCES]
+
+struct Ribbon_sum {
+    float length;
+    bool restarted;
+
+    static auto of(const uint stored) -> Ribbon_sum { return {as_type<float>(stored & ~uint(vector_ribbon_restart)), (stored & vector_ribbon_restart) != 0U}; }
+
+    auto stored() const -> uint { return as_type<uint>(length) | (restarted ? uint(vector_ribbon_restart) : 0U); }
+
+    auto then(const Ribbon_sum next) const -> Ribbon_sum { return {next.restarted ? next.length : length + next.length, restarted || next.restarted}; }
+};
 
 // --- [RUNS]
 
@@ -288,6 +303,50 @@ struct Ribbon_line {
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
+
+// --- [DISTANCES]
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_ribbon_steps(
+    device uint* const steps [[buffer(0)]], const device vector_joint* const joints [[buffer(1)]], constant uint& count [[buffer(2)]], const uint joint [[thread_position_in_grid]]) {
+    const auto stepped = [&] {
+        const float length = joint > 0U ? metal::distance(float3(joints[joint - 1U].position), float3(joints[joint].position)) : 0.0F;
+        steps[joint] = Ribbon_sum{length, false}.stored();
+    };
+    joint < count ? stepped() : void();
+}
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_ribbon_starts(
+    device uint* const steps [[buffer(0)]], const device vector_ribbon_path* const paths [[buffer(1)]], constant uint& count [[buffer(2)]], const uint path [[thread_position_in_grid]]) {
+    path < count&& paths[path].joint_count > 0U ? void(steps[paths[path].first_joint] = Ribbon_sum{0.0F, true}.stored()) : void();
+}
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_ribbon_totals(
+    device uint* const totals [[buffer(0)]], const device uint* const steps [[buffer(1)]], constant uint& count [[buffer(2)]], const uint block [[thread_position_in_grid]]) {
+    const uint first = block * vector_ribbon_block;
+    const auto summed = [&] {
+        totals[block] =
+            fold(Steps<vector_ribbon_block>(count - first), Ribbon_sum{0.0F, false}, [&](const uint at, const Ribbon_sum held) { return held.then(Ribbon_sum::of(steps[first + at])); }).stored();
+    };
+    first <= count ? summed() : void();
+}
+
+[[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void vector_ribbon_sums(device float* const sums [[buffer(0)]],
+    const device uint* const steps [[buffer(1)]],
+    const device float* const carries [[buffer(2)]],
+    constant uint& count [[buffer(3)]],
+    const uint block [[thread_position_in_grid]]) {
+    const uint first = block * vector_ribbon_block;
+    const auto summed = [&] {
+        fold(Steps<vector_ribbon_block>(count - first), Ribbon_sum{block > 0U ? carries[block - 1U] : 0.0F, false}, [&](const uint at, const Ribbon_sum held) {
+            const Ribbon_sum next = held.then(Ribbon_sum::of(steps[first + at]));
+            sums[first + at] = next.length;
+            return next;
+        });
+    };
+    first < count ? summed() : void();
+}
+
+// --- [LINES]
 
 [[object, max_total_threadgroups_per_mesh_grid(vector_ribbon_group_limit)]] void vector_ribbon_object(object_data Ribbon_payload& payload [[payload]],
     metal::mesh_grid_properties grid,

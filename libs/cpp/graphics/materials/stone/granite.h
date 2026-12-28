@@ -72,6 +72,7 @@ typedef struct ROLE(substance, 0.3F) material_granite {
 
 #ifdef __METAL_VERSION__
 
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/surfaces/location.h"
@@ -103,7 +104,7 @@ static inline auto sample_parting(const material_crystal_planes planes, const Cr
     const float mean = metal::min(safe_div(opening, planes.pitch), 0.5F);
     const auto split = [&] {
         const Lamella leaf = crystal.lamella(axis, planes.pitch, planes.variation, mottle * planes.bend, at);
-        const float opened = (band_coverage(leaf.contact, opening)).value * metal::saturate(0.5F + 2.0F * mottle.value);
+        const float opened = (outline_coverage(leaf.contact, 2.0F * opening)).value * metal::saturate(0.5F + 2.0F * mottle.value);
         return Parting{metal::mix(mean, opened, leaf.resolved), leaf.resolved * planes.turn * (float(leaf.index & 1) - 0.5F)};
     };
     return planes.pitch > 0.0F && crystal.reach > 0.0F ? split() : Parting{mean, 0.0F};
@@ -128,7 +129,7 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
     const Parting cross = sample_parting(mineral.crossing, crystal, float3(0.0F, 1.0F, 0.0F), mottle, at);
     const Dual<2> edge = along(crystal.edge, at);
     const float inside = 1.0F - metal::min(safe_div(mineral.rim_width, -edge.value, 1.0F), 1.0F);
-    const float rim = mineral.rim_width <= 0.0F ? 0.0F : distinct ? coverage(-edge - mineral.rim_width).value : 1.0F - inside * inside;
+    const float rim = mineral.rim_width <= 0.0F ? 0.0F : distinct ? shape_coverage(-edge - mineral.rim_width).value : 1.0F - inside * inside;
 
     const float4 tones = 1.0F + float4(mineral.cleavage.tone * broad.opened, mineral.crossing.tone * cross.opened, grain.strings * strung, mineral.rim * rim);
     const float tone = exponential_draw(mineral.spread * metal::rsqrt(crystal.population), crystal.draw.x) * metal::exp(grain.mottle * mottle.value) * tones.x * tones.y * tones.z * tones.w;

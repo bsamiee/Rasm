@@ -222,41 +222,16 @@ inline auto worn(const metal::texture2d<float> dose, const Display_face face, co
     constant Display_panel& panel [[buffer(0)]],
     constant Display_view& view [[buffer(1)]]) {
     const uint2 at = grid_position();
-    const Display_face face = panel.screen.face;
-    const Display_wall wall = panel.screen.wall;
-    const Display_projection projection = panel.projection;
-    const float2 size = face.size;
+    const float2 size = panel.screen.face.size;
     const float2 texels = float2(texture_extent(picture));
-    const float2 pixel = float2(at) + 0.5F;
-    const float2 extent = float2(texture_extent(output));
     const display::Mask mask{&panel.screen, display::Pictured_tile{tile}};
+    const auto read = [&](const display::Wall_face shown, const display::Footprint cell, const bool older) {
+        const auto source = older && !metal::is_null_texture(prior) ? prior : picture;
+        const float3 light = area_average(source, shown.place(cell.center) * texels, cell.extent / shown.span * texels).rgb;
+        return worn(dose, panel.screen.face, panel.screen.wall, panel.screen.life, shown.index, cell.center) * light;
+    };
     const auto dimmed = [&](const float2 place) { return metal::is_null_texture(zones) ? 1.0F : metal::saturate(cubic_bspline(zones, place * float2(texture_extent(zones))).r); };
-    const auto lit = [&](const display::Sight sight, const display::Wall_face shown) {
-        const auto read = [&](const display::Footprint cell, const bool older) {
-            const auto source = older && !metal::is_null_texture(prior) ? prior : picture;
-            const auto grown = [&](const float growth) {
-                const float2 point = (cell.center - 0.5F * size) / (1.0F + growth) + 0.5F * size;
-                return area_average(source, shown.place(point) * texels, cell.extent / shown.span * texels).rgb;
-            };
-            const float3 light = grown(0.0F);
-            return worn(dose, face, wall, panel.screen.life, shown.index, cell.center) * (projection.fringe != 0.0F ? float3(grown(projection.fringe).r, light.g, grown(-projection.fringe).b) : light);
-        };
-        return display::panel_light(&panel, view, sight, shown, mask, read, dimmed);
-    };
-    const auto glow = [&](const float2 point, const display::Wall_face shown) {
-        return panel.screen.layout.indexed != 0U ? float3(0.0F) : halo.sample(bordered, shown.place(point + 0.5F * size), metal::level(0.0F)).rgb;
-    };
-    const auto direct = [&] {
-        return display::viewed(face, wall, view, pixel, extent, [&](const display::Sight sight, const display::Wall_face shown) { return float4(lit(sight, shown), 1.0F); }, glow);
-    };
-    const auto cast = [&] {
-        const Display_face flat = with<&Display_face::curvature>(face, packed_float2(0.0F));
-        const auto seen = display::sighted(flat, face.size[1], view, float2(view.center), pixel, extent);
-        const auto beamed = display::projected(projection, face, panel.screen.pitch, seen);
-        const float3 under = float3(projection.wall) * (metal::is_null_texture(surface) ? float3(1.0F) : surface.sample(smooth, pixel / extent, metal::level(0.0F)).rgb);
-        const float3 arriving = beamed.light > 0.0F ? beamed.light * lit(beamed.sight, display::wall_face(face, wall, uint2(0U))) : float3(0.0F);
-        const bool met = metal::all(metal::isfinite(seen.point));
-        return met ? float4(metal::exp2(view.exposure) * under * (view.ambient + projection.gain * arriving), 1.0F) : float4(0.0F);
-    };
-    output.write(projection.distance > 0.0F ? cast() : direct(), at);
+    const auto glow = [&](const float2 point, const display::Wall_face shown) { return halo.sample(bordered, shown.place(point + 0.5F * size), metal::level(0.0F)).rgb; };
+    const auto under = [&](const float2 share) { return metal::is_null_texture(surface) ? float3(1.0F) : surface.sample(smooth, share, metal::level(0.0F)).rgb; };
+    output.write(display::panel_seen(&panel, view, float2(at) + 0.5F, float2(texture_extent(output)), mask, read, dimmed, glow, under), at);
 }

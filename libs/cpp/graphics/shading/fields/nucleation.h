@@ -3,6 +3,7 @@
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 #ifdef __METAL_VERSION__
+#include "coverage.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/numerics/special_functions.h"
@@ -196,7 +197,7 @@ inline auto Nucleation::front(const Dual<2> dose, const Dual<2> rate, const Colo
     const auto entered = [&]() -> Front {
         const Dual<2> passed = exposure - entry.arrival;
         const Dual<2> depth = passed * sites.speed;
-        return {.age = passed / rate, .depth = depth, .seam = depth, .radius = entry.path, .covered = coverage(-passed), .parent = entry.name, .since = dose.value - entry.wait / rate.value};
+        return {.age = passed / rate, .depth = depth, .seam = depth, .radius = entry.path, .covered = shape_coverage(-passed), .parent = entry.name, .since = dose.value - entry.wait / rate.value};
     };
     const auto spread = [&]() -> Front {
         const Steps<nucleation_generations> sizes(metal::max(sites.generations, 1U));
@@ -210,7 +211,7 @@ inline auto Nucleation::front(const Dual<2> dose, const Dual<2> rate, const Colo
             const Dual<2> x = beside - min(max(beside, -colony.cut.x), colony.cut.y);
             const Dual<2> y = across - colony.origin.y;
             const Front_outline rim(away(beside, y, site.z), outline);
-            const Dual<2> closed = 1.0F - coverage(rim.away - 0.5F * (support.x + support.y), support.y - support.x) * resolved(site.z);
+            const Dual<2> closed = 1.0F - shape_coverage(rim.away - 0.5F * (support.x + support.y), support.y - support.x) * resolved(site.z);
             const Dual<2> path = max(drift_adjusted_distance(x, y, carry), FLT_EPSILON * sites.spacing);
             const Dual<2> bent = rim.distance(path);
             const Dual<2> arrival = bent * (1.0F / colony.pace) + colony.wait;
@@ -280,7 +281,7 @@ inline auto Nucleation::front(const Dual<2> dose, const Dual<2> rate, const Colo
         };
         const Mean_front mean = metal::min(lost.value, exposure.value) > FLT_EPSILON ? averaged() : Mean_front{};
         const Dual<2> passed = exposure - first.arrival;
-        const Dual<2> reached = coverage(-passed);
+        const Dual<2> reached = shape_coverage(-passed);
         const Dual<2> spotted = (1.0F - reached) * mean.share;
         const Dual<2> covered = reached + spotted;
         const Dual<2> minority = min(reached, spotted);

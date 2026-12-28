@@ -12,14 +12,6 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef struct material_population {
-    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance between changes in the local population, 0 for independent pieces");
-    float coherence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Correlation of a piece's draw with the population at its position");
-#ifdef __METAL_VERSION__
-    auto rank(const float own, const float2 center, const float2 period, const uint seed) const -> float;
-#endif
-} material_population;
-
 typedef enum material_identity_source : uint32_t {
     material_identity_source_element MEANING("One brick, board, tile or crystal"),
     material_identity_source_part MEANING("Part of the unit within its pattern"),
@@ -35,7 +27,8 @@ typedef struct ROLE(field, 1.0F) material_identity {
     material_identity_source source;
     uint32_t named WORD("Lot, kind or other key that gives 1 and every other 0, none to draw a number for each");
     uint32_t seed SEED("Draw of the whole population");
-    material_population population MEANING("How closely the draw of a piece keeps to those around it");
+    float reach PARAMETER(parameter_unit_meter, 0.0F, 100.0F, "Distance over which pieces draw alike, 0 for independent ones") USUAL(0.0F, 5.0F);
+    float coherence PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Correlation of the draw of a piece with those around it");
     uint32_t surface SURFACE("Surface whose pieces are drawn for");
 #ifdef __METAL_VERSION__
     auto key(const thread Surface_state& held) const -> uint;
@@ -49,10 +42,6 @@ static_assert(sizeof(material_identity) == 24U);
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-inline auto material_population::rank(const float own, const float2 center, const float2 period, const uint seed) const -> float {
-    return gathered_draw(own, center, float2(reach), coherence, period, seed);
-}
 
 inline auto material_identity::key(const thread Surface_state& held) const -> uint {
     switch (source) {
@@ -82,7 +71,7 @@ inline auto material_identity::operator()(const Field_site, const Read read) con
     const auto drawn = [&] {
         const uint owner = mixed_word(mixed_word(held.object.object) + held.object.instance);
         const float4 draw = unit_draws(own, seed, uint(source), owner);
-        const float rank = population.rank(draw.x, float3(held.unit.center).xy, float2(held.unit.period), branch(seed, 1U));
+        const float rank = gathered_draw(draw.x, float3(held.unit.center).xy, float2(reach), coherence, float2(held.unit.period), branch(seed, 1U));
         return float4(rank, normal_quantile(rank), draw.y, draw.z);
     };
     return Field_sample(named != 0U ? float4(float(own == named), 0.0F, 0.0F, 0.0F) : drawn());

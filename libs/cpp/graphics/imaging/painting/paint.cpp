@@ -15,6 +15,8 @@
 
 #include "graphics/imaging/analysis/pyramids.h"
 #include "graphics/imaging/analysis/pyramids.hpp"
+#include "graphics/imaging/filters/distance_transform.h"
+#include "graphics/imaging/filters/distance_transform.hpp"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "region_mask.h"
@@ -76,15 +78,12 @@ auto planes(scheduling_format format, std::uint32_t width, std::uint32_t height,
 
 // --- [WATER]
 
-auto running_time(const imaging_paint_water& water, float depth, float seconds) -> float {
-    constexpr auto lasting = 1.5F;
-    return std::min(seconds, lasting * water.drying * depth / dried_film);
-}
+auto drying_time(const imaging_paint_water& water, float depth) -> float { return water.drying * depth / dried_film; }
 
 auto scales(const Studio& studio, float depth, float seconds) -> std::uint32_t {
     constexpr auto weight = 9810.0F;
     const auto& water = studio.work.water;
-    const auto time = running_time(water, depth, seconds);
+    const auto time = std::min(seconds, drying_time(water, depth));
     const auto speed = weight * depth * depth / (3.0F * water.viscosity);
     const auto reach = std::max(std::sqrt(speed * depth * time), speed * std::sin(water.tilt) * time) / (2.0F * studio.work.sheet.pixel);
     const auto side = std::bit_width(std::max(std::min(studio.paint.extent[0], studio.paint.extent[1]) / 4U, 1U));
@@ -92,38 +91,58 @@ auto scales(const Studio& studio, float depth, float seconds) -> std::uint32_t {
     return reach > 0.0F ? std::min({wanted, static_cast<std::uint32_t>(side), std::uint32_t{imaging_paint_limit_scales}}) : 0U;
 }
 
-auto seconds_at(float seconds, std::uint32_t scale, std::uint32_t count) -> float {
-    const auto remaining = [](std::uint32_t passed) static { return std::exp2(-0.5F * static_cast<float>(passed)); };
-    const auto passed = count - 1U - scale;
-    return seconds * (remaining(passed) - remaining(passed + 1U)) / (1.0F - remaining(count)) / static_cast<float>(imaging_paint_limit_rounds);
+auto hastened(Plan& plan, const Studio& studio, const Resource passages) -> Resource {
+    const imaging_distance_transform edges{.threshold = 0.5F, .first = 1U << 2U, .across = metal_wrap_mode_code_clamp, .down = metal_wrap_mode_code_clamp, .texel_size = {.x = 1.0F, .y = 1.0F}};
+    const auto sites = Nearest_sites::of(plan, edges, passages, studio.passages.extent[0], studio.passages.extent[1]);
+    return plan.run(
+        {.function = "imaging_paint_hasten"}, studio.passages, {.resources = {passages, sites.storage}, .records = {Record{sites.transform}, Record{studio.work.water}, Record{studio.work.sheet}}});
 }
 
 auto run(Plan& plan, const Studio& studio, const Resource wet, const Resource passages, float depth, float seconds, const scheduling_resource& finished) -> Resource {
     const auto& water = studio.work.water;
+    const auto pixel = studio.work.sheet.pixel;
     const auto count = scales(studio, depth, seconds);
-    const auto time = running_time(water, depth, seconds);
-    std::vector<Scale> levels{{.paint = wet, .passages = passages, .content = studio.paint}};
-    std::ranges::for_each(std::views::indices(count - 1U), [&](std::uint32_t) {
+    const auto time = drying_time(water, depth);
+    const bool dries = seconds >= time;
+    const auto left = dries ? std::exp2(-0.5F) : std::pow(1.0F - (seconds / time), 1.0F / static_cast<float>(count));
+    std::vector<Scale> levels{{.paint = wet, .passages = hastened(plan, studio, passages), .content = studio.paint}};
+    std::ranges::for_each(std::views::indices(std::max(count, 2U) - 2U), [&](std::uint32_t) {
         const auto& finer = levels.back();
         const auto content = halved(finer.content);
         const std::array outputs{content, plane(studio.passages.format, content.extent[0], content.extent[1])};
         const auto coarse = plan.run({.function = "imaging_paint_halve"}, outputs, {.resources = {finer.paint, finer.passages}});
         levels.push_back({.paint = coarse[0], .passages = coarse[1], .content = content});
     });
-    const auto settled_at = [&](std::uint32_t scale, Resource start) {
-        const auto& level = levels[scale];
-        const imaging_paint_round round{.cell = std::ldexp(studio.work.sheet.pixel, static_cast<int>(scale)), .seconds = seconds_at(time, scale, count), .scale = scale};
+    const auto refined = [&](std::uint32_t level, Resource coarse) {
+        const auto& fine = levels[level];
+        const auto& wider = levels[level + 1U];
+        const auto cell = std::ldexp(pixel, static_cast<int>(level));
+        const auto rough =
+            plan.run({.function = "imaging_paint_refine"}, fine.content, {.resources = {fine.paint, fine.passages, wider.paint, coarse, wider.passages}, .records = {Record{water}, Record{cell}}});
+        const auto shares = plan.run({.function = "imaging_paint_weigh"}, wider.content, {.resources = {rough, coarse}});
+        return plan.run({.function = "imaging_paint_balance"}, fine.content, {.resources = {rough, shares}});
+    };
+    const auto settled = [&](std::uint32_t scale, Resource start) {
+        constexpr auto share = 1.0F / static_cast<float>(imaging_paint_limit_rounds);
+        const auto& level = levels[std::max(scale, 1U) - 1U];
+        const auto widest = scale > 0U ? 2U : 1U;
+        const auto lasting = time * std::pow(left, static_cast<float>(count - 1U - scale)) * (1.0F - left) * share;
         return std::ranges::fold_left(std::views::indices(std::uint32_t{imaging_paint_limit_rounds}), start, [&](Resource held, std::uint32_t index) {
-            const auto& output = scale == 0U && index + 1U == imaging_paint_limit_rounds ? finished : level.content;
-            return plan.run({.function = "imaging_paint_run"}, output, {.resources = {held, level.passages, studio.optics, studio.air}, .records = {Record{water}, Record{round}}});
+            const bool last = scale == 0U && index + 1U == imaging_paint_limit_rounds;
+            const imaging_paint_round round{
+                .cell = std::ldexp(pixel, static_cast<int>(scale + 1U - widest)),
+                .seconds = lasting,
+                .kept = last && dries ? 0.0F : std::pow(left, share),
+                .stride = std::max(widest >> (index % 2U), 1U),
+                .scale = scale
+            };
+            return plan.run(
+                {.function = "imaging_paint_run"}, last ? finished : level.content, {.resources = {held, level.passages, studio.optics, studio.air}, .records = {Record{water}, Record{round}}});
         });
     };
-    const auto coarsest = count - 1U;
-    return std::ranges::fold_left(std::views::indices(coarsest) | std::views::reverse, settled_at(coarsest, levels[coarsest].paint), [&](Resource coarse, std::uint32_t scale) {
-        const auto& fine = levels[scale];
-        const auto& wider = levels[scale + 1U];
-        const auto refined = plan.run({.function = "imaging_paint_refine"}, fine.content, {.resources = {fine.paint, fine.passages, wider.paint, coarse, wider.passages, studio.optics}});
-        return settled_at(scale, refined);
+    return std::ranges::fold_left(std::views::indices(count) | std::views::reverse, levels.back().paint, [&](Resource held, std::uint32_t scale) {
+        const bool widened = scale > 0U && scale + 1U < count;
+        return settled(scale, widened ? refined(scale - 1U, held) : held);
     });
 }
 

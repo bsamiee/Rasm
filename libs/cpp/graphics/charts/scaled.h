@@ -102,9 +102,9 @@ static_assert(sizeof(chart_cells) == 64U && alignof(chart_cells) == 8U);
 static_assert(sizeof(chart_ranking) == 20U && alignof(chart_ranking) == 4U);
 static_assert(sizeof(chart_lattice) == 88U && alignof(chart_lattice) == 4U);
 static_assert(sizeof(chart_isolines) == 36U && alignof(chart_isolines) == 4U);
-static_assert(sizeof(chart_scaled) == 496U && alignof(chart_scaled) == 8U);
+static_assert(sizeof(chart_scaled) == 520U && alignof(chart_scaled) == 8U);
 static_assert(__builtin_offsetof(chart_scaled, scale) == 188U && __builtin_offsetof(chart_scaled, edge) == 260U && __builtin_offsetof(chart_scaled, ranks) == 296U);
-static_assert(__builtin_offsetof(chart_scaled, hatch) == 360U && __builtin_offsetof(chart_scaled, tones) == 456U && __builtin_offsetof(chart_scaled, encoding) == 492U);
+static_assert(__builtin_offsetof(chart_scaled, hatch) == 360U && __builtin_offsetof(chart_scaled, tones) == 476U && __builtin_offsetof(chart_scaled, encoding) == 512U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -170,7 +170,7 @@ typedef struct chart_scaled_drawing {
     size_t knot_count;
 } chart_scaled_drawing;
 
-static_assert(sizeof(chart_scaled_drawing) == 520U && alignof(chart_scaled_drawing) == 8U);
+static_assert(sizeof(chart_scaled_drawing) == 544U && alignof(chart_scaled_drawing) == 8U);
 
 [[gnu::nothrow]] MEANING("Passes that color a picture of values on its scale") size_t
     chart_scaled_plan(const chart_scaled_drawing* _Nonnull drawing, const scheduling_request* _Nonnull request, void* _Nullable storage, size_t size, scheduling_refusal* _Nullable refusal);

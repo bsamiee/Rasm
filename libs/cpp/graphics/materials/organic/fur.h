@@ -2,6 +2,7 @@
 
 #include "graphics/materials/stage.h"
 #include "graphics/materials/structure/strands.h"
+#include "graphics/materials/textiles/hairs.h"
 #include "graphics/materials/textiles/yarn.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
@@ -9,6 +10,7 @@
 #ifdef __METAL_VERSION__
 #include "graphics/shading/color/pigment.h"
 #include "graphics/shading/fields/boolean_model.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/signed_distance.h"
@@ -26,11 +28,6 @@
 enum { material_hair_sections = 4, material_fur_tops = 3 };
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-typedef struct material_hair_section {
-    packed_float3 color COLOR("Color of this length of the hair, linear Rec.709");
-    float end PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Place along the hair where the next color takes over, 0 for one that runs on to the tip");
-} material_hair_section;
 
 typedef struct material_pelage {
     material_fiber fiber;
@@ -137,7 +134,7 @@ struct Lock_place {
         return half_width * squared(open) * (max(run * (1.0F - run), 0.0F) * (4.0F * roundness));
     }
 
-    auto area() const -> Dual<2> { return band_coverage(across, half_width) * band_coverage(run - 0.5F, 0.5F); }
+    auto area() const -> Dual<2> { return outline_coverage(across, 2.0F * half_width) * outline_coverage(run - 0.5F, 2.0F * 0.5F); }
 
     auto direction(const Surface_location at) const -> float2 {
         const float2 aside = metric_relief(at, beside).slope;
@@ -351,7 +348,7 @@ inline auto material_fur::operator()(const Surface_state held) const -> Surface_
                 const float2 draw = unit_draws(hair, 1U).xy;
                 const float end = 1.0F - 0.5F * coat.raggedness * (draw.x * draw.x + beside * beside);
                 const float left = coat.raggedness > 0.0F ? metal::sqrt(metal::saturate(2.0F * (1.0F - run) / coat.raggedness - beside * beside)) : 1.0F;
-                const Dual<2> area = place.area() * mix(Dual<2>(left), coverage(place.run - end), seen);
+                const Dual<2> area = place.area() * mix(Dual<2>(left), shape_coverage(place.run - end), seen);
                 const float grown = metal::mix(run, metal::saturate(run / end), seen);
                 const float2 root = lock.center + rotation(lock.heading) * float2(-0.5F * extent * lock.size, beside * open);
                 const float marking = marked(root);

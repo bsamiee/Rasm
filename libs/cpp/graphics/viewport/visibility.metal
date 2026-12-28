@@ -1,8 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/analysis/pyramids.h"
+#include "graphics/shading/camera.h"
 #include "graphics/shading/color/spaces.h"
-#include "graphics/shading/geometry.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/light/optics.h"
 #include "graphics/shading/random/sequences.h"
@@ -100,10 +99,11 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
     const metal::texture2d<float, metal::access::write> open [[texture(5)]],
     const metal::texture2d<float, metal::access::write> bounced [[texture(6)]],
+    const metal::texture2d<uint, metal::access::read> identities [[texture(7)]],
     const constant viewport_occlusion& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(settings.camera);
-    const viewport::Surfaces surfaces{positions, normals, {}, depths, settings.camera.depth};
+    const viewport::Surfaces surfaces{positions, normals, identities, depths, settings.camera.depth};
     const viewport::Surface surface = surfaces.at(pixel, view);
     const float3 normal = surface.normal;
     const auto place = surfaces.placed(view);
@@ -127,7 +127,7 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const metal::texture2d<float, metal::access::read> positions [[texture(2)]],
     const metal::texture2d<float, metal::access::read> source [[texture(3)]],
     const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
-    const constant viewport_occlusion_filter& settings [[buffer(0)]]) {
+    const constant viewport_occlusion& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(settings.camera);
     const viewport::Surfaces surfaces{positions, {}, {}, depths, settings.camera.depth};
@@ -147,10 +147,11 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const metal::texture2d<float, metal::access::read> source [[texture(2)]],
     const metal::texture2d<float, metal::access::read> normals [[texture(3)]],
     const metal::texture2d<float, metal::access::read> depths [[texture(4)]],
+    const metal::texture2d<uint, metal::access::read> identities [[texture(5)]],
     const constant viewport_shadow& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(settings.camera);
-    const viewport::Surfaces surfaces{positions, normals, {}, depths, settings.camera.depth};
+    const viewport::Surfaces surfaces{positions, normals, identities, depths, settings.camera.depth};
     const viewport::Surface surface = surfaces.at(pixel, view);
     const auto cast = [&] {
         const float3 normal = surface.normal;
@@ -176,18 +177,14 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
 
 // --- [REFLECTION]
 
-[[kernel, required_threads_per_threadgroup(pyramid_tile_threads, pyramid_tile_threads, 1)]] void viewport_depth_pyramid(
-    const metal::array<metal::texture2d<float, metal::access::write>, pyramid_level_slots> levels [[texture(0)]],
-    const metal::texture2d<float, metal::access::read> positions [[texture(pyramid_level_slots)]],
-    const constant metal_depth_view& camera [[buffer(0)]],
-    coherent(device) device Pyramid_scratch* const scratch [[buffer(2)]],
-    threadgroup pyramids::Tile_memory& memory [[threadgroup(0)]],
-    const uint2 group [[threadgroup_position_in_grid]],
-    const uint2 position [[thread_position_in_threadgroup]]) {
-    const pyramids::Tile tile{levels, memory, position, pyramids::Reduction::of(pyramid_reduction_least)};
+[[kernel]] void viewport_distances(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<float, metal::access::read> positions [[texture(1)]],
+    const metal::texture2d<float, metal::access::read> depths [[texture(2)]],
+    const constant metal_depth_view& camera [[buffer(0)]]) {
+    const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(camera);
-    const auto depth = [&view](const float4 point) { return float4(view.distance(point)); };
-    pyramids::pyramid(tile, pyramids::texels(tile, positions, depth), texture_extent(positions), group, scratch);
+    const viewport::Surfaces surfaces{positions, {}, {}, depths, camera.depth};
+    output.write(float4(view.distance(surfaces.placed(view)(int2(pixel)))), pixel);
 }
 
 [[kernel]] void viewport_reflected(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -196,12 +193,13 @@ inline auto shaded(const metal::texture2d<float, metal::access::read> source, co
     const metal::texture2d<float, metal::access::read> depth_pyramid [[texture(3)]],
     const metal::texture2d<float, metal::access::sample> color_pyramid [[texture(4)]],
     const metal::texture2d<float, metal::access::read> depths [[texture(5)]],
+    const metal::texture2d<uint, metal::access::read> identities [[texture(6)]],
     const constant viewport_reflection& settings [[buffer(0)]]) {
     constexpr metal::sampler blurred(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::linear);
     const uint2 pixel = grid_position();
     const viewport::View view = viewport::View::from(settings.camera);
     const viewport_plane plane = settings.plane;
-    const viewport::Surface surface = viewport::Surfaces{positions, normals, {}, depths, settings.camera.depth}.at(pixel, view);
+    const viewport::Surface surface = viewport::Surfaces{positions, normals, identities, depths, settings.camera.depth}.at(pixel, view);
     const float3 orientation = plane.normal();
     const bool mirrors = surface.coverage > 0.0F && metal::abs(metal::dot(surface.position - float3(plane.origin), orientation)) < settings.tolerance
                          && metal::abs(metal::dot(surface.normal, orientation)) >= settings.alignment;

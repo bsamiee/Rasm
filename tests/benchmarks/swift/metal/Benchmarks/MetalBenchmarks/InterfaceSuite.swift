@@ -27,7 +27,7 @@ private let interfaceEffects = [
         InterfaceEffect.Spotlight(regions: [SurfaceRegion(CGRect(x: 0.3 * extent.width, y: 0.3 * extent.height, width: 0.4 * extent.width, height: 0.4 * extent.height), radius: 12)]),
         answer: changes(light: 0.15...0.7, detail: 0.1...0.8, touched: 0.7...0.95, balance: 0.05...0.9)),
     EffectCase(InterfaceEffect.VoiceOrb(activity: VoiceOrbActivity(state: .speaking, level: 0.6)), answer: changes(light: 0.5...2, detail: 0.3...1.1, touched: 0.05...0.98, balance: 0.2...1.6)),
-    EffectCase(PixelLoupe(center: center, zoom: 8), answer: changes(light: 0.8...1.2, detail: 0.7...1.1, touched: 0.0005...0.5)),
+    EffectCase(PixelLoupe(lenses: [.init(center: .at(center), zoom: 8)]), answer: changes(light: 0.8...1.2, detail: 0.7...1.1, touched: 0.0005...0.5)),
     EffectCase(LiquidLevel(level: 0.55), answer: changes(light: 0.4...1.6, detail: 0.3...1.1, touched: 0.4...0.75, balance: 0.2...1.4)),
     EffectCase(InterfaceEffect.HoldFill(progress: 0.6, press: center), answer: changes(light: 0.4...1.8, detail: 0.2...1.1, touched: 0.05...0.98, balance: 0.1...1.4)),
     EffectCase(

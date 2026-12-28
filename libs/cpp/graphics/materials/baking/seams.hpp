@@ -43,6 +43,11 @@ struct Seams {
 
     auto form(const Tile& tile, std::size_t count) -> id<MTLBuffer>;
 
+    auto follow(const Seams& first) -> void {
+        cuts_ = first.cuts_;
+        found = first.found;
+    }
+
     auto forget() -> void {
         cuts_ = {};
         found = false;

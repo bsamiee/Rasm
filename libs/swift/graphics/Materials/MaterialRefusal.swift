@@ -41,19 +41,12 @@ extension RenderingError {
 extension MaterialDesign {
     public func titles(at place: String) -> [String] {
         (steps + fields).first { step in place == step.place || place.hasPrefix("\(step.place).") }.map { step in
-            [step.stage.title] + library.titles(along: place.dropFirst(step.place.count + 1), in: step.stage)
-        } ?? []
-    }
-}
-
-extension MaterialLibrary {
-    fileprivate func titles(along path: Substring, in stage: Stage) -> [String] {
-        let named = stage.parameters.values.filter { parameter in path.hasPrefix(parameter.name) && [nil, ".", "["].contains(path.dropFirst(parameter.name.count).first) }
-        return named.max { one, other in one.name.count < other.name.count }.map { parameter in
-            let rest = path.dropFirst(parameter.name.count)
-            let row = Int(rest.prefix { character in character != "." }.dropFirst().dropLast())
-            let inner = rest.drop { character in character != "." }.dropFirst()
-            return [row.map { index in "\(parameter.title) \(index + 1)" } ?? parameter.title] + (parameter.part.flatMap { name in stages[name] }.map { part in titles(along: inner, in: part) } ?? [])
+            place.dropFirst(step.place.count).split(separator: ".").reduce((stage: Optional(step.stage), titles: [step.stage.title])) { held, name in
+                let parameter = held.stage?.parameters[String(name.prefix { character in character != "[" })]
+                let row = Int(name.drop { character in character != "[" }.dropFirst().dropLast())
+                let title = parameter.map { parameter in row.map { index in "\(parameter.title) \(index + 1)" } ?? parameter.title }
+                return (parameter?.part.flatMap { part in library.stages[part] }, held.titles + [title].compactMap(\.self))
+            }.titles
         } ?? []
     }
 }

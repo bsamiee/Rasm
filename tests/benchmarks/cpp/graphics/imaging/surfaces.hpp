@@ -257,6 +257,8 @@ auto register_analysis(const std::expected<std::shared_ptr<Bench_context>, std::
 
 auto register_color(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
+auto register_masks(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
+
 auto register_print(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;
 
 auto register_present(const std::expected<std::shared_ptr<Bench_context>, std::string>& context) -> void;

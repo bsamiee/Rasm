@@ -142,10 +142,7 @@ template <typename Older>
     const auto plated = [&] {
         const material_fractures set = cracks();
         const Fractured crack = split(set, with<&Fracture_ground::worn>(Fracture_ground::on(found), held.surroundings.worn.value), share);
-        const Filled laid = filled(set, crack, share);
-        const Surface_state plates =
-            mineralized(held, laid, uint2(1U, 2U)).with<&Surface_state::site, &Surface_state::stock, &Surface_state::pieces>(found.site, found.stock, parted_by(set, held.pieces, crack));
-        return bordered(set, crack, plates.raised(laid.taken));
+        return bordered(set, crack, set.finished(held, found, crack, share));
     };
     return share.value > 0.0F && active() ? plated() : held;
 }

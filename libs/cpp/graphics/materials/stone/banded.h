@@ -35,7 +35,8 @@ typedef struct material_porosity {
 
 typedef struct material_stratum {
     uint32_t name WORD("Name of the kind, as crust, shrub or mud. Its beds stay where they are when the list is reordered");
-    float share PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Weight of this kind among the beds") SHARE("beds");
+    float share PARAMETER(parameter_unit_one, 0.0F, 1000.0F, "Part of the rock its beds take against the other kinds") SHARE("beds");
+    float thickness PARAMETER(parameter_unit_meter, 0.0F, 10.0F, "Usual thickness of its beds, which it takes from the rhythm of the rock, 0 for beds of any thickness") USUAL(0.002F, 0.3F);
     packed_float3 content PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Volume shares of the second, third and fourth mineral, the first taking what they leave");
     float lamination PARAMETER(parameter_unit_one, 0.0F, 4.0F, "Contrast of its laminae over the one its minerals state, 0 for a bed without them");
     material_accretion growth MEANING("Crusts, bushes or domes that grew up from its base");
@@ -444,7 +445,7 @@ inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> join
         };
         return kind.draping > 0.0F && present(kind) ? formed() : Inclusion_population{};
     };
-    const auto around = collected([&](const uint index) { return draping(index, point); }, metal::make_integer_sequence<uint, material_banded_inclusions>{});
+    const auto around = collected<material_banded_inclusions>([&](const uint index) { return draping(index, point); });
     const Strata_point laid = fold(Steps<material_banded_inclusions>(), point, [&](const uint index, const Strata_point place) {
         const auto body = place.depth.value == point.depth.value ? around[index].first : draping(index, place).first;
         return draped(inclusions[index], place, body);
@@ -456,7 +457,17 @@ inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> join
     const float4 gathering = (mottle.size > 0.0F ? mottle.contrast : 0.0F) * float4(minerals[1].gathering, minerals[2].gathering, minerals[3].gathering, porosity.gathering);
     const bool bedded = layering.beds.thickness > 0.0F && strata.count > 1U;
     const auto stratum = [&](const uint index) { return index < strata.count ? material_stratum(strata.first[index]) : material_stratum{}; };
-    const auto kind_of = [&](const uint key) { return bedded ? row_drawn<&material_stratum::share, &material_stratum::name>(strata, [&](const uint name) { return unit_draws(key, name).x; }) : 0U; };
+    const auto kind_of = [&](const uint key, const float drawn) {
+        constexpr float sorting = 2.0F;
+        constexpr float farthest = 4.0F;
+        constexpr float unsorted = 1.26F;
+        const auto likely = [&](const uint index) {
+            const material_stratum kind = strata.first[index];
+            const float apart = kind.thickness > 0.0F ? metal::min(metal::abs(metal::log(drawn / kind.thickness)) * sorting, farthest) : unsorted;
+            return kind.share * metal::exp(-0.5F * apart * apart);
+        };
+        return bedded ? row_drawn<&material_stratum::name>(strata, likely, [&](const uint name) { return unit_draws(key, name).x; }) : 0U;
+    };
     const auto averaged = [&] {
         const float4 sum = fold(Steps<field_rows_limit>(strata.count), float4(0.0F), [&](const uint index, const float4 held) {
             const material_stratum kind = strata.first[index];
@@ -471,7 +482,7 @@ inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> join
             return with<&Strata_point::depth>(held, with<&Dual<3>::variance>(held.depth, held.depth.variance + blur * blur * metal::length_squared(held.depth.slope)));
         };
         const Layer bed = layering.bed(softened(place), bedding);
-        const material_stratum kind = stratum(kind_of(bed.key));
+        const material_stratum kind = stratum(kind_of(bed.key, bed.drawn.x));
         const bool bushy = kind.growth.active();
         const Strata_point base = with<&Strata_point::depth, &Strata_point::origin>(place, bed.height, float3(place.origin.x, 0.0F, place.origin.z));
         const Strata_point within = bushy ? kind.growth.grown(base, branch(bed.key, bushes)) : place;
@@ -480,7 +491,7 @@ inline auto material_banded_stone::read(const Rock_place& at, const Dual<2> join
         const Stratigraphy_sample layers = layering.laminated(softened(nucleus), bed, Layer_grading{lamination.contrast * kind.lamination, lamination.coherence}, bushy);
 
         const float3 own(kind.content);
-        const float3 across = bedded && bed.inside.value < 1.0F ? float3(stratum(kind_of(bed.beside)).content) : own;
+        const float3 across = bedded && bed.inside.value < 1.0F ? float3(stratum(kind_of(bed.beside, bed.drawn.y)).content) : own;
         const float3 mean = bedded && bed.resolved.value < 1.0F ? averaged() : own;
         const Dual<2> inside = bed.inside.pulled_back(place.pixel);
         const Dual<2> seen = bed.resolved.pulled_back(place.pixel);

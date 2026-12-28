@@ -8,6 +8,7 @@
 
 #ifdef __METAL_VERSION__
 #include "graphics/materials/structure/ridges.h"
+#include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/guides.h"
 #include "graphics/shading/fields/noise.h"
 #endif
@@ -165,11 +166,11 @@ inline auto material_molding::sink() const -> float {
         const Surface_location beside = at.moved(float3(float2(split.center), 0.0F), -1.0F);
         const auto squeezed = [&](const Dual<2> from, const float odd) {
             const Dual<2> ragged = uneven(at, straying * metal::max(split.gap, pixel), split.torn, branch(seed, 3U));
-            return mound(from, split.gap, pixel) * (split.flash * ragged) + (coverage(-from, split.gap) * (1.0F - 2.0F * odd) + odd) * split.mismatch;
+            return mound(from, split.gap, pixel) * (split.flash * ragged) + (shape_coverage(-from, split.gap) * (1.0F - 2.0F * odd) + odd) * split.mismatch;
         };
         const auto ended = [&] {
             const Strand_guide line = straight_guide(beside, split.turn);
-            return squeezed(line.across, 0.0F) * coverage(abs(line.along) - 0.5F * split.length, 2.0F * split.gap);
+            return squeezed(line.across, 0.0F) * shape_coverage(abs(line.along) - 0.5F * split.length, 2.0F * split.gap);
         };
         const auto repeated = [&] {
             const float halves = split.mismatch != 0.0F ? 2.0F : 1.0F;
@@ -197,7 +198,7 @@ inline auto material_molding::sink() const -> float {
             const Dual<2> along = offset[0] * heading.x + offset[1] * heading.y;
             const Dual<2> across = offset[1] * heading.x - offset[0] * heading.y;
             const float square = pin.radius * pin.radius;
-            return max(line, mound(across, weld_width, pixel) * coverage(-along, pin.radius) * (square / (squared(along) + square)));
+            return max(line, mound(across, weld_width, pixel) * shape_coverage(-along, pin.radius) * (square / (squared(along) + square)));
         };
         return pin.radius > 0.0F && melt.poured() ? trailing() : line;
     };
@@ -227,8 +228,8 @@ inline auto material_molding::sink() const -> float {
         const Dual<2> phase = path.along * (2.0F / jet.fold);
         const Dual<2> steep = cospi(phase) * (math_tau * jet.swing / jet.fold);
         const Dual<2> beside = abs((path.across - cospi(phase - 0.5F) * jet.swing) / sqrt(1.0F + squared(steep))) - 0.5F * jet.width;
-        const Dual<2> shot = coverage(-path.along) * coverage(path.along - jet.length, jet.fold);
-        return so.with<&Surface_state::surface>(dulled(so.surface, jet.dulling, (coverage(beside) * shot).value)).raised(mound(beside, weld_width, pixel) * shot * -weld_depth);
+        const Dual<2> shot = shape_coverage(-path.along) * shape_coverage(path.along - jet.length, jet.fold);
+        return so.with<&Surface_state::surface>(dulled(so.surface, jet.dulling, (shape_coverage(beside) * shot).value)).raised(mound(beside, weld_width, pixel) * shot * -weld_depth);
     };
 
     // --- [MARKS]
@@ -237,7 +238,7 @@ inline auto material_molding::sink() const -> float {
         const material_mold_gate inlet = gates[index];
         const auto scarred = [&] {
             const Dual<2> from = length(position - float2(inlet.position));
-            const Dual<2> stub = scar.radius > 0.0F ? coverage(from - scar.radius, 0.25F * scar.radius) : Dual<2>();
+            const Dual<2> stub = scar.radius > 0.0F ? shape_coverage(from - scar.radius, 0.25F * scar.radius) : Dual<2>();
             const Dual<2> tooth = scar.raggedness > 0.0F ? 1.0F + undulation(at, float3(0.5F * scar.radius), branch(seed, 16U + index)) * (0.5F * scar.raggedness) : Dual<2>(1.0F);
             const auto halo = dulled(so.surface, scar.dulling, mound(from, scar.blush, pixel).value);
             return so.with<&Surface_state::surface>(turbid(halo, float3(0.0F), scar.raggedness * stub.value)).raised(stub * tooth * scar.height);
@@ -250,13 +251,13 @@ inline auto material_molding::sink() const -> float {
         const Dual<2> from = length(placed - metal::rint(placed.value() / pitch) * pitch) - ejectors.radius;
         const float bruised = ejectors.bruise * mound(from, 0.5F * ejectors.radius, pixel).value;
         return so.with<&Surface_state::surface>(turbid(so.surface, float3(0.0F), bruised))
-            .raised(coverage(from, ejectors.clearance) * ejectors.step + mound(from, ejectors.clearance, pixel) * ejectors.fin);
+            .raised(shape_coverage(from, ejectors.clearance) * ejectors.step + mound(from, ejectors.clearance, pixel) * ejectors.fin);
     };
     const auto pierced = [&](const uint index, const Surface_state so) {
         const material_mold_core pin = cores[index];
         const auto opened = [&] {
             const Dual<2> inside = pin.radius - length(position - float2(pin.position));
-            const auto cut = with<&metal_surface_properties::opacity>(so.surface, so.surface.opacity * (1.0F - coverage(-inside).value));
+            const auto cut = with<&metal_surface_properties::opacity>(so.surface, so.surface.opacity * (1.0F - shape_coverage(-inside).value));
             return so.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::boundary_distance>(cut, max(so.edge, inside), metal::min(so.boundary_distance, metal::abs(inside.value)));
         };
         return pin.radius > 0.0F ? opened() : so;

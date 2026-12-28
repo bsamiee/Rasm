@@ -39,6 +39,7 @@ typedef enum __attribute__((enum_extensibility(closed))) effect_sky_role : uint3
     effect_sky_role_air_scattering MEANING("Light the air sends on many times, by height and angle to a body"),
     effect_sky_role_light MEANING("Light of the clear sky in every direction, without the bodies themselves. sky_light reads it"),
     effect_sky_role_stars MEANING("Stars of a catalog, rows of effect_sky_star, which the caller gives. Without them they are drawn at random"),
+    effect_sky_role_aurora MEANING("Light of an aurora at the four wavelengths, before the air takes any, as effect_aurora_role_light holds it"),
     effect_sky_role_clouds MEANING("The clouds behind the air in front of them, premultiplied and linear. The fifty roles from here on belong to them")
 } effect_sky_role;
 

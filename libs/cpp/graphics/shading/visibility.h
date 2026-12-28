@@ -4,7 +4,6 @@
 #include "primitives.h"
 #ifdef __METAL_VERSION__
 #include "camera.h"
-#include "geometry.h"
 #include "graphics/shading/light/transport.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/sequences.h"

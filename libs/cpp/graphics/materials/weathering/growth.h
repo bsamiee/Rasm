@@ -14,6 +14,7 @@ typedef struct material_tone {
     packed_float3 color COLOR("Color of a hiding layer, linear Rec.709");
     float roughness PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Roughness of its face") USUAL(0.3F, 0.95F);
 #ifdef __METAL_VERSION__
+#include "graphics/shading/fields/coverage.h"
     auto turned(const material_tone other, const float share) const -> material_tone;
 #endif
 } material_tone;
@@ -279,7 +280,7 @@ static inline auto phase_progress(const float years, const float time, const flo
         const Dual<2> edge = half_width - length(max(half_width - inward, 0.0F), max(half_width - depth, 0.0F));
         const float seen = frequency_clamp(metal::length(away.slope) / width);
         const Dual<2> mean = 1.0F - apart * gap;
-        return {front.covered * mix(mean, coverage(-edge), seen), mix(Dual<2>(1.0F), domed(edge * (1.0F / half_width)), seen), mix(plain.inside, min(edge, front.seam), seen)};
+        return {front.covered * mix(mean, shape_coverage(-edge), seen), mix(Dual<2>(1.0F), domed(edge * (1.0F / half_width)), seen), mix(plain.inside, min(edge, front.seam), seen)};
     };
     return metal::min(width, reach) > 0.0F && away.value > 0.0F && front.covered.value > 0.0F ? parted() : plain;
 }
@@ -367,7 +368,7 @@ static inline auto stained(const Surface_state held, const material_deposit matt
     const float years = regrowth > 0.0F ? metal::min(since.value, fallen_by) : since.value;
     const Deposit even{progress * left * zoned * body.section * (1.0F + edge * edge * rim) * thickness, years, {}, 0.0F};
     const Deposit skin = thickness > 0.0F ? grow_crust(crust, fronts, held, since, even) : even;
-    const material_deposit toned = hem > 0.0F ? matter.hemmed(margin, coverage(body.inside - hem).value) : matter;
+    const material_deposit toned = hem > 0.0F ? matter.hemmed(margin, shape_coverage(body.inside - hem).value) : matter;
     const auto bleached = [&] {
         return with<&metal_surface_properties::base>(held.surface, float4(reflectance_scaled(held.surface.base.rgb, float3(1.0F - fading * progress.value)), held.surface.base.a));
     };

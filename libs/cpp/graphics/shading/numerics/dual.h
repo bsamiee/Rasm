@@ -437,35 +437,4 @@ template <int N>
     return &a == &b ? M_SQRT2_F * abs(a) : length(Dual_vector<2, N>{{{a, b}}});
 }
 
-template <int N, typename Blend = float>
-[[gnu::always_inline]] static inline auto coverage(const Dual<N>& distance, const Blend blend = 0.0F) -> Dual<N> {
-    const auto width = length(length(gradient(distance.without_unresolved_variance())), Dual<N>(blend));
-    const auto edge = [&] { return smoothstep(-0.5F, 0.5F, -distance / max(width, 0x1p-60F)); };
-    return metal::abs(distance.value) > 0.5F * width.value ? Dual<N>(float(distance.value < 0.0F)) : edge();
-}
-
-template <int N, typename Width, typename Blend = float>
-[[gnu::always_inline]] static inline auto band_coverage(const Dual<N>& center, const Width half_width, const Blend blend = 0.0F) -> Dual<N> {
-    const Dual<N> radius(half_width);
-    const auto projected = [](const Dual<N>& field) { return length(gradient(field.without_unresolved_variance())); };
-    const auto width = length(Dual_vector<3, N>{{{projected(center), projected(radius), Dual<N>(blend)}}});
-    const float distance = metal::abs(center.value);
-    const float edge = distance - radius.value;
-    const auto partial = [&] {
-        const Dual<N> span = max(width, 0x1p-60F);
-        const auto narrow = [&] {
-            const auto coordinates = Dual_vector<3, N>{{{center, radius, span}}} * (1.0F / span.value);
-            const float2 at = coordinates.value().xy;
-            const float area = metal::saturate(at.y * (3.0F - 12.0F * at.x * at.x - 4.0F * at.y * at.y));
-            const float2 rate(-24.0F * at.x * at.y, 3.0F - 12.0F * metal::length_squared(at));
-            const auto bend = -24.0F * metal::float2x2(at.yx, at);
-            const float2 varying = -rate - bend * at;
-            const metal::float3x3 curvature(float3(bend[0], varying.x), float3(bend[1], varying.y), float3(varying, metal::dot(at, rate - varying)));
-            return composed<3>(Dual<3>(area, float3(rate, -metal::dot(at, rate)), curvature), coordinates);
-        };
-        return distance + radius.value < 0.5F * width.value ? narrow() : smoothstep(-0.5F, 0.5F, (radius - abs(center)) / span);
-    };
-    return radius.value <= 0.0F || edge > 0.5F * width.value ? Dual<N>() : edge < -0.5F * width.value ? Dual<N>(1.0F) : partial();
-}
-
 #endif

@@ -49,13 +49,15 @@
 }
 
 [[kernel]] void field_reaction_diffusion_display(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::sample> field [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> before [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> after [[texture(2)]],
     constant float4& pigment [[buffer(0)]],
     constant float4& wash [[buffer(1)]],
+    constant float& share [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
-    const float2 extent = float2(texture_extent(output));
-    const float2 concentration = field.sample(linear, shading::sample_position(gid) / extent).xy;
+    const float2 place = shading::sample_position(gid) / float2(texture_extent(output));
+    const float2 concentration = metal::mix(before.sample(linear, place).xy, after.sample(linear, place).xy, share);
     const float dye = metal::saturate(4.0F * concentration.y);
     const float base = metal::saturate(2.0F * (1.0F - concentration.x));
     output.write(metal::mix(wash * base, pigment, dye), gid);
