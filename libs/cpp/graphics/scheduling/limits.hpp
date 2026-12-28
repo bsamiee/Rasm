@@ -34,7 +34,7 @@ struct Control_name {
 
     template <typename Words>
         requires std::is_array_v<Words>
-    consteval Control_name(const Words& words)
+    explicit(false) consteval Control_name(const Words& words)
         : text{std::data(words)} {}
 };
 
@@ -69,13 +69,13 @@ auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusa
 // --- [STATED_IN_HEADERS]
 
 template <typename Number>
-constexpr auto limit(const char* control, std::size_t offset, std::uint32_t count, auto least, auto most) -> Limit {
+constexpr auto limit(Control_name control, std::size_t offset, std::uint32_t count, auto least, auto most) -> Limit {
     constexpr auto number = [](std::span<const std::byte> place) static {
         Number held{};
         std::ranges::copy(place.first(sizeof(held)), std::as_writable_bytes(std::span{&held, 1UZ}).begin());
         return static_cast<double>(held);
     };
-    return {.control = control, .offset = offset, .stride = sizeof(Number), .count = count, .number = number, .least = static_cast<double>(least), .most = static_cast<double>(most)};
+    return {.control = control.text, .offset = offset, .stride = sizeof(Number), .count = count, .number = number, .least = static_cast<double>(least), .most = static_cast<double>(most)};
 }
 
 template <typename Record>
