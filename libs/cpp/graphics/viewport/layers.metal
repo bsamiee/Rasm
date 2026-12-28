@@ -95,7 +95,8 @@ struct Held_layers {
     const bool outside = clockwise == viewport::Placement::of(body).mirrored;
     const float reach = metal::max(metal::dot(in.world - ray.origin, ray.direction), FLT_MIN);
     const Layer layer{half4(float4(color.rgb, opacity)), outside ? reach : -reach};
-    return opacity > 0.0F && !viewport::taken(section, in.world, notched) ? held.with_layer(layer, layers) : held;
+    const bool removed = notched && viewport::taken(section, in.world, true);
+    return opacity > 0.0F && !removed ? held.with_layer(layer, layers) : held;
 }
 
 [[fragment]] float4 viewport_layers_resolve(const float4 behind [[color(0)]], const Held_layers held, constant viewport_layers& layers [[buffer(2)]]) {
