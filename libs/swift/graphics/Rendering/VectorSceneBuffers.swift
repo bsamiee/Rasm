@@ -135,21 +135,24 @@ actor VectorPreparation {
         case let held? where held.arrangement === scene.arrangement && held.library === library && held.tolerance == scene.view.tolerance: return held
         default:
             let records = scene.records
-            let storage = scene.arrangement.storage
-            try RenderingError.require(vector_drawable(scene.view, storage) && records.contours.allSatisfy { $0.curve_count <= vector_contour_limit }, .parameters)
+            let arrangement = scene.arrangement
+            let storage = arrangement.storage
+            try RenderingError.require(vector_drawable(scene.view, storage), .parameters)
             func pipeline(_ name: String) async throws(RenderingError) -> any MTLComputePipelineState { try await library.pipeline(for: ComputeRequest(name)) }
             let shapes = try device.buffer(copying: records.shapes.span, label: "VectorShapes")
-            let placements = try device.buffer(copying: scene.arrangement.placements.span, label: "VectorPlacements")
+            let placements = try device.buffer(copying: arrangement.placements.span, label: "VectorPlacements")
             let curves = try device.buffer(copying: records.curves.span, label: "VectorCurves")
             let contours = try device.buffer(copying: records.contours.span, label: "VectorContours")
             let strokes = try device.buffer(copying: records.strokes.span, label: "VectorStrokes")
-            let stations = try device.buffer(of: vector_station.self, count: max(records.curves.count, 1), label: "VectorStations")
+            let spans = try device.buffer(copying: arrangement.spans.span, label: "VectorSpans")
+            let placedSpans = try device.buffer(copying: arrangement.placedSpans.span, label: "VectorPlacedSpans")
             let tiles = try device.buffer(of: vector_tile.self, count: Int(storage.tiles) + 1, label: "VectorTiles")
             let dense = try device.buffer(of: vector_tile_reference.self, count: Int(storage.tiles) + 1, label: "VectorDenseTiles")
             let totals = try device.buffer(of: vector_totals.self, count: 1, options: .storageModeShared, label: "VectorTotals")
             let dashes = try device.buffer(copying: records.dashes.span, label: "VectorDashes")
             let widths = try device.buffer(copying: records.widths.span, label: "VectorWidths")
             let uncounted = try device.buffer(of: vector_segment.self, count: 1, label: "VectorUncountedSegments")
+            let arcsPerPiece: UInt32 = 4
 
             func placed(_ arcs: any MTLBuffer, count: Int, into segments: any MTLBuffer, capacity: UInt32) async throws(RenderingError) -> Pass {
                 var view = scene.view
@@ -171,23 +174,24 @@ actor VectorPreparation {
                 _ = try await ring.awaitCompletion(submission)
             }
 
-            func traced(capacity: UInt32, measured: Bool) async throws(RenderingError) -> (arcs: any MTLBuffer, totals: vector_totals) {
+            let outline: [Pass.Binding: Pass.Argument] = [
+                .buffer(0): .buffer(try device.buffer(copying: scene.view, label: "VectorView")), .buffer(1): .buffer(shapes), .buffer(2): .buffer(placements), .buffer(3): .buffer(totals),
+                .buffer(5): .buffer(curves), .buffer(6): .buffer(contours), .buffer(7): .buffer(spans), .buffer(8): .buffer(strokes), .buffer(11): .buffer(placedSpans)
+            ]
+
+            func traced(pieces listed: UInt32, arcs capacity: UInt32) async throws(RenderingError) -> (arcs: any MTLBuffer, totals: vector_totals) {
+                let pieces = try device.buffer(of: vector_piece.self, count: Int(listed), label: "VectorPieces")
                 let arcs = try device.buffer(of: vector_arc.self, count: Int(capacity), label: "VectorArcs")
                 let cleared = [Pass.fill(tiles, range: 0..<tiles.length, value: 0), Pass.fill(totals, range: 0..<totals.length, value: 0)]
-                let measuring =
-                    measured ? [] : [try await rows("vector_measure", [.buffer(0): .buffer(contours), .buffer(1): .buffer(curves), .buffer(2): .buffer(stations)], count: records.contours.count)]
-                let drawing = Pass(
-                    pipeline: try await pipeline("vector_arcs"),
-                    bindings: [
-                        .buffer(0): .buffer(try device.buffer(copying: scene.view, label: "VectorView")), .buffer(1): .buffer(shapes), .buffer(2): .buffer(placements), .buffer(3): .buffer(totals),
-                        .buffer(4): .buffer(arcs), .buffer(5): .buffer(curves), .buffer(6): .buffer(contours), .buffer(7): .buffer(stations), .buffer(8): .buffer(strokes), .buffer(9): .buffer(dashes),
-                        .buffer(10): .buffer(widths), .buffer(11): .value(capacity)
-                    ], grid: .threads(MTLSize(width: Int(storage.curves), height: Int(storage.dash_slices), depth: 1)))
+                let listing = outline.merging([.buffer(4): .buffer(pieces), .buffer(9): .buffer(dashes), .buffer(12): .value(listed)]) { shared, _ in shared }
+                let drawing = outline.merging([.buffer(4): .buffer(arcs), .buffer(9): .buffer(pieces), .buffer(10): .buffer(widths), .buffer(12): .value(capacity)]) { shared, _ in shared }
                 let counting =
                     storage.curves == 0
                     ? cleared
-                    : cleared + measuring + [
-                        drawing, try await placed(arcs, count: Int(capacity), into: uncounted, capacity: 0),
+                    : cleared + [
+                        Pass(pipeline: try await pipeline("vector_pieces"), bindings: listing, grid: .threads(MTLSize(width: Int(storage.curves), height: 1, depth: 1))),
+                        Pass(pipeline: try await pipeline("vector_arcs"), bindings: drawing, grid: .threads(MTLSize(width: Int(listed), height: 1, depth: 1))),
+                        try await placed(arcs, count: Int(capacity), into: uncounted, capacity: 0),
                         try await rows(
                             "vector_tiles",
                             [.buffer(2): .buffer(placements), .buffer(3): .buffer(tiles), .buffer(4): .buffer(totals), .buffer(5): .buffer(dense), .buffer(6): .value(storage.tiles + 1)],
@@ -196,14 +200,17 @@ actor VectorPreparation {
                 try await ran(counting, "VectorCounts")
                 let found = unsafe totals.contents().load(as: vector_totals.self)
                 try RenderingError.require(found.most != vector_shape.absent, .capacity(Int(found.most), limit: Int(vector_shape.absent) - 1))
-                return found.arcs > capacity ? try await traced(capacity: found.arcs, measured: true) : (arcs, found)
+                return found.pieces > listed || found.arcs > capacity
+                    ? try await traced(pieces: max(found.pieces, listed), arcs: max(found.arcs, arcsPerPiece * min(found.pieces, vector_shape.absent / arcsPerPiece))) : (arcs, found)
             }
 
-            let (arcs, found) = try await traced(capacity: max(4 * storage.curves, 1), measured: false)
+            let known = outlines.flatMap { held in held.arrangement === arrangement ? held.totals : nil } ?? vector_totals()
+            let listed = max(known.pieces, storage.curves, min(arrangement.mostPieces, 1 << 16), 1)
+            let (arcs, found) = try await traced(pieces: listed, arcs: max(known.arcs, arcsPerPiece * min(listed, vector_shape.absent / arcsPerPiece)))
             let segments = try device.buffer(of: vector_segment.self, count: Int(max(found.segments, 1)), label: "VectorSegments")
             try await ran(found.segments == 0 ? [] : [try await placed(arcs, count: Int(found.arcs), into: segments, capacity: found.segments)], "VectorSegments")
             let result = VectorOutlineBuffers(
-                arrangement: scene.arrangement, library: library, tolerance: scene.view.tolerance, totals: found, placements: placements, tiles: tiles, dense: dense, segments: segments)
+                arrangement: arrangement, library: library, tolerance: scene.view.tolerance, totals: found, placements: placements, tiles: tiles, dense: dense, segments: segments)
             outlines = result
             return result
         }
