@@ -3,13 +3,16 @@
         "peeling_steel": {
             "base": "weathered_steel",
             "paint": {
-                "primer": { "film": { "unevenness": 0.16, "reach": 0.064, "roughness_spread": 0.12, "mottle_size": 0.012 } },
-                "color": {
-                    "base": "chipped_red",
-                    "film": { "leveling": 0.0011, "unevenness": 0.14, "reach": 0.085, "roughness_spread": 0.27, "mottle_size": 0.028, "hunger": 0.08 },
-                    "strokes": { "stipple": [0.0032, 0.0026], "relief": 5e-6, "persistence": 0.48 },
-                    "cracks": { "network": { "share": 0.55, "aperture": 9e-5, "aperture_spread": 0.6, "finest": 0.0021 }, "motion": { "curl": 0.00014, "curl_reach": 0.0008 } },
-                    "loss": { "dose": 0.0, "breakage": 0.18, "scatter": 0.0012, "crazing": 0.002 }
+                "coats": {
+                    "primer": {},
+                    "color": {
+                        "base": "chipped_red",
+                        "film": { "leveling": 0.0011 },
+                        "pigments": { "hunger": 0.08 },
+                        "strokes": { "stipple": [0.0032, 0.0026], "relief": 5e-6, "persistence": 0.48 },
+                        "cracks": { "network": { "share": 0.55, "aperture": 9e-5, "aperture_spread": 0.6, "finest": 0.0021 }, "motion": { "curl": 0.00014, "curl_reach": 0.0008 } },
+                        "loss": { "breakage": 0.18, "scatter": 0.0012, "crazing": 0.002, "age": 0.0 }
+                    }
                 }
             },
             "corrosion": { "climate": "indoor" },
@@ -19,8 +22,12 @@
             "bare": 0.65
         },
         "weathered_steel": {
-            "metal": { "alloy": "carbon_steel", "finish": "rolled" },
-            "paint": { "primer": { "base": "red_oxide", "loss": { "dose": 0.0 } }, "color": { "base": "enamel", "loss": { "dose": 0.0 } } },
+            "paint": {
+                "coats": [
+                    { "name": "primer", "base": "red_oxide", "loss": { "age": 0.0 } },
+                    { "name": "color", "base": "enamel", "loss": { "age": 0.0 } }
+                ]
+            },
             "corrosion": { "system": "steel", "climate": "urban" },
             "leaks": { "base": "rust", "age": 0.0 },
             "failure": { "preference": { "edge": 1.0, "seam": 3.2, "runoff": 1.0, "reach": 0.015, "clustering": 1.0, "cluster": 0.3 }, "sites": { "spacing": 0.2, "delay": 12.0, "speed": 0.003, "speed_spread": 1.5, "raggedness": 0.35, "generations": 5 }, "seed": 61, "wander": 0.003 },
@@ -31,11 +38,14 @@
         "scored_enamel": {
             "base": "weathered_steel",
             "paint": {
-                "color": {
-                    "film": { "roughness": 0.72, "chalking": 0.085, "unevenness": 0.29, "reach": 0.28 },
-                    "cracks": { "network": { "aperture": 0.00014 }, "motion": { "curl": 0.00035, "curl_reach": 0.0015 } },
-                    "blisters": { "share": 0.035, "rise": 0.00035, "burst": 0.08 },
-                    "loss": { "breakage": 0.06, "scatter": 0.002, "crazing": 0.004 }
+                "coats": {
+                    "color": {
+                        "film": { "roughness": 0.72 },
+                        "pigments": { "chalking": 0.085 },
+                        "cracks": { "network": { "aperture": 0.00014 }, "motion": { "curl": 0.00035, "curl_reach": 0.0015 } },
+                        "blisters": { "share": 0.035, "rise": 0.00035, "burst": 0.08 },
+                        "loss": { "breakage": 0.06, "scatter": 0.002, "crazing": 0.004 }
+                    }
                 }
             },
             "corrosion": { "system": "underfilm_steel" },
@@ -53,8 +63,12 @@
             "bare": 0.92
         },
         "chipped_enamel": {
-            "metal": { "alloy": "carbon_steel", "finish": "rolled" },
-            "paint": { "primer": "ground_enamel", "color": "white_enamel" },
+            "paint": {
+                "coats": [
+                    { "name": "primer", "base": "ground_enamel" },
+                    { "name": "color", "base": "white_enamel" }
+                ]
+            },
             "corrosion": { "system": "steel", "climate": "indoor" },
             "leaks": { "base": "rust", "age": 0.0 },
             "failure": { "preference": { "edge": 3.0, "seam": 2.0, "reach": 0.006, "clustering": 1.0, "cluster": 0.4 }, "sites": { "spacing": 0.25, "delay": 60.0, "speed": 0.0012, "speed_spread": 1.5, "raggedness": 0.5, "generations": 4 }, "grain": 0.012, "seed": 67 },
@@ -63,40 +77,33 @@
             "bare": 0.6
         },
         "distressed_black": {
-            "metal": { "alloy": "carbon_steel", "finish": "rolled" },
             "paint": {
-                "primer": {
-                    "film": {
-                        "colorants": [
-                            { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.193 },
-                            { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.03 }
-                        ],
-                        "thickness": 4e-5,
-                        "leveling": 0.001,
-                        "cling": 0.4,
-                        "roughness": 0.65,
-                        "ior": 1.5
+                "coats": [
+                    {
+                        "name": "primer",
+                        "film": { "thickness": 4e-5, "leveling": 0.001, "cling": 0.4, "roughness": 0.65, "ior": 1.5 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "iron_oxide_red", "pigment": "pigment_iron_oxide_red", "share": 0.193 },
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.03 }
+                            ]
+                        },
+                        "seed": 71
                     },
-                    "seed": 71
-                },
-                "color": {
-                    "film": {
-                        "colorants": [
-                            { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.12 },
-                            { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.004 }
-                        ],
-                        "thickness": 6e-5,
-                        "leveling": 0.0012,
-                        "cling": 0.3,
-                        "unevenness": 0.15,
-                        "reach": 0.3,
-                        "roughness": 0.4,
-                        "ior": 1.5,
-                        "chalking": 0.05
-                    },
-                    "strokes": "spray",
-                    "seed": 72
-                }
+                    {
+                        "name": "color",
+                        "film": { "thickness": 6e-5, "leveling": 0.0012, "cling": 0.3, "roughness": 0.4, "ior": 1.5 },
+                        "pigments": {
+                            "colorants": [
+                                { "name": "ivory_black", "pigment": "pigment_ivory_black", "share": 0.12 },
+                                { "name": "titanium_white", "pigment": "pigment_titanium_white", "share": 0.004 }
+                            ],
+                            "chalking": 0.05
+                        },
+                        "strokes": "spray",
+                        "seed": 72
+                    }
+                ]
             },
             "corrosion": { "system": "steel", "climate": "indoor" },
             "failure": { "preference": { "edge": 4.0, "seam": 3.0, "reach": 0.004, "clustering": 0.9, "cluster": 0.25 }, "sites": { "spacing": 0.03, "delay": 90.0, "speed": 0.0003, "speed_spread": 2.0, "raggedness": 0.6, "generations": 5 }, "grain": 0.01, "seed": 73 },

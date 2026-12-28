@@ -129,7 +129,16 @@
             { "stage": "material_corrosion", "base": "pitted_rust" }
         ]
     },
-    { "name": "polyhaven-green-metal-rust", "title": "Green Metal Rust_Poly Haven", "width": 1.0, "formed": [{ "stage": "material_painted_metal", "base": "weathered_steel" }] },
+    {
+        "name": "polyhaven-green-metal-rust",
+        "title": "Green Metal Rust_Poly Haven",
+        "width": 1.0,
+        "formed": [
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
+            { "stage": "material_painted_metal", "base": "weathered_steel" }
+        ]
+    },
     {
         "name": "ambientcg-rust-004",
         "title": "Rust 004_ambientCG",
@@ -207,6 +216,8 @@
         "width": 0.5,
         "formed": [
             { "stage": "material_stamping", "base": "teardrop" },
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
             { "stage": "material_painted_metal", "base": "weathered_steel" },
             { "stage": "material_dust", "base": "household", "up": [0.0, 0.0, 1.0] }
         ]

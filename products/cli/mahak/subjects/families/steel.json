@@ -24,6 +24,8 @@
         "width": 2.5,
         "formed": [
             { "stage": "material_profile", "base": "riveted_bands" },
+            { "stage": "material_alloy", "base": "carbon_steel" },
+            { "stage": "material_metal_finish", "base": "roll_ground" },
             { "stage": "material_painted_metal", "base": "distressed_black" }
         ]
     },
