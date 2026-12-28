@@ -129,32 +129,41 @@
         "width": 2.5,
         "formed": [
             {
-                "stage": "material_bed",
-                "base": "river_pebbles",
-                "fines": { "body": { "color": [0.061, 0.065, 0.019] }, "pitch": 0.007, "relief": 0.001, "speckle": 0.3 },
-                "stones": {
-                    "exposure": { "recess": 0.017, "cut": 0.027, "proud": 0.095, "fillet": 0.01, "residue": 0.08 },
-                    "aggregate": {
-                        "packing": {
-                            "volume": 0.61,
-                            "grading": { "sieves": [{ "opening": 0.172, "passing": 1 }, { "opening": 0.124, "passing": 0.72 }, { "opening": 0.081, "passing": 0.34 }, { "opening": 0.047, "passing": 0.091 }, { "opening": 0.032 }] },
-                            "film": 0.004,
-                            "shape": { "base": "river", "raggedness": 0.014, "fraying": 0.18, "roundness": 0.91 }
-                        },
-                        "parts": [
-                            { "name": "sandstone", "share": 0.69, "kind": { "base": "sandstone", "body": { "color": [0.123, 0.082, 0.051] }, "clouding": 0.083, "variety": 0.24 } },
-                            { "name": "basalt", "share": 0.16, "kind": { "base": "basalt", "body": { "color": [0.065, 0.056, 0.044] } } },
-                            { "name": "siltstone", "share": 0.15, "kind": { "base": "sandstone", "body": { "color": [0.138, 0.103, 0.078] }, "clouding": 0.071, "variety": 0.13 } }
-                        ]
-                    },
-                    "roughness": 0.52,
-                    "face": { "amplitude": 0.00011, "wavelength": 0.05 }
-                }
+                "stage": "material_units",
+                "base": "cobble_pitching",
+                "lots": [
+                    { "name": "sand", "share": 0.43 },
+                    { "name": "blue", "share": 0.19 },
+                    { "name": "ochre", "share": 0.17 },
+                    { "name": "flint", "share": 0.14 },
+                    { "name": "rose", "share": 0.07 }
+                ],
+                "size": [0.079, 0.066],
+                "joint": [0.009, 0.009],
+                "edge": { "width": 0.0162, "depth": 0.0094, "corner": 0.034, "fullness": 2.13, "chips": { "share": 0.21, "size": 0.021, "slope": 0.23, "jag": 0.32 } },
+                "crown": { "rise": [0.0079, 0.0071] },
+                "tolerance": { "thickness": 0.0024 },
+                "bond": { "base": "crazy_paving", "pinnings": 0.24, "tiling": { "scatter": [0.418, 0.451] } }
             },
+            { "stage": "material_matrix", "body": { "color": [0.392, 0.293, 0.207], "ior": 1.56, "roughness": 0.72 }, "mottle": 0.101, "pitch": 0.009, "relief": 0.00059, "speckle": 0.172, "patch": 0.83, "hurst": 0.71 },
+            {
+                "stage": "material_shade_variation",
+                "base": "iron_stained",
+                "shades": [
+                    { "name": "pieces", "spread": [0.262, 0.24, 0.218], "roughness": 0.05, "stain": [0.71, 0.62, 0.59] },
+                    { "name": "sand", "lot": "sand", "tint": [0.434, 0.46, 0.47] },
+                    { "name": "blue", "lot": "blue", "tint": [0.259, 0.303, 0.342] },
+                    { "name": "ochre", "lot": "ochre", "tint": [0.429, 0.412, 0.374] },
+                    { "name": "flint", "lot": "flint", "tint": [0.238, 0.264, 0.248] },
+                    { "name": "rose", "lot": "rose", "tint": [0.362, 0.355, 0.302] }
+                ],
+                "reach": 0.024
+            },
+            { "stage": "material_pointing", "base": "sanded", "mortar": { "matrix": { "body": { "color": [0.073, 0.069, 0.03] }, "mottle": 0.12, "pitch": 0.027, "speckle": 0.35, "relief": 0.0015 } }, "joint": { "recess": 0.0054, "hollow": 0 }, "smear": 0.41, "reach": 0.018 },
             {
                 "stage": "material_growth",
                 "base": "moss",
-                "cover": { "fronts": { "preference": { "least": 1.63, "moisture": 0.38, "pit": 6.7, "seam": 2.4 }, "sites": { "sizes": { "reach": 0.072, "contrast": 0.52 } } }, "thickness": 0.0074, "matter": { "fresh": { "color": [0.068, 0.083, 0.013] }, "aged": { "color": [0.038, 0.033, 0.009] } } }
+                "cover": { "fronts": { "preference": { "least": 0.61, "moisture": 0.38, "pit": 5.8, "seam": 4.2 }, "sites": { "sizes": { "reach": 0.072, "contrast": 0.52 } } }, "thickness": 0.0055, "matter": { "fresh": { "color": [0.061, 0.082, 0.027] }, "aged": { "color": [0.042, 0.034, 0.016] } } }
             }
         ]
     },

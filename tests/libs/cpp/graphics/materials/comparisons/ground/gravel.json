@@ -75,13 +75,20 @@
             {
                 "stage": "material_bed",
                 "base": "crushed_stone",
-                "fines": { "body": { "color": [0.269, 0.188, 0.133] }, "speckle": 0.26, "pitch": 0.008, "relief": 0.00033, "mottle": 0.23 },
+                "fines": { "body": { "color": [0.21, 0.139, 0.09] }, "speckle": 0.26, "pitch": 0.008, "relief": 0.00033, "mottle": 0.23 },
                 "stones": {
                     "aggregate": {
-                        "packing": { "volume": 0.6, "clustering": { "contrast": 0.29 }, "grading": { "sieves": [{ "opening": 0.204, "passing": 1 }, { "opening": 0.127, "passing": 0.73 }, { "opening": 0.058, "passing": 0.31 }, { "opening": 0.029, "passing": 0.11 }, { "opening": 0.011 }] } },
-                        "parts": [{ "name": "limestone", "share": 1, "kind": { "base": "limestone", "body": { "color": [0.611, 0.504, 0.39] }, "variety": 0.37 } }]
+                        "packing": {
+                            "shape": { "base": "river", "roundness": 0.59, "raggedness": 0.082, "flatness": 0.79 },
+                            "volume": 0.74,
+                            "film": 0.00019,
+                            "alignment": 0.67,
+                            "clustering": { "contrast": 1.09, "reach": [0.52, 0.45, 0.38] },
+                            "grading": { "sieves": [{ "opening": 0.097, "passing": 1 }, { "opening": 0.06, "passing": 0.51 }, { "opening": 0.034, "passing": 0.21 }, { "opening": 0.016, "passing": 0.039 }, { "opening": 0.005 }] }
+                        },
+                        "parts": [{ "name": "limestone", "share": 1, "kind": { "base": "limestone", "body": { "color": [0.414, 0.356, 0.317] }, "variety": 0.28, "clouding": 0.169 } }]
                     },
-                    "exposure": { "recess": 0.008, "cut": 0.0048, "proud": 0.16, "fillet": 0.0026, "residue": 0.11 }
+                    "exposure": { "cut": 0.0037, "proud": 0.16, "fillet": 0.0021, "recess": 0.0036, "residue": 0.07 }
                 }
             }
         ]

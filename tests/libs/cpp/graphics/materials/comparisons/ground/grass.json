@@ -292,39 +292,33 @@
             { "stage": "material_bed", "base": "silt", "fines": { "body": { "color": [0.036, 0.038, 0.013] }, "pitch": 0.0065, "relief": 0.00029, "mottle": 0.054, "patch": 0.14, "speckle": 0.18 }, "swell": { "amplitude": 0.00049, "wavelength": 0.083, "finest": 0.022, "hurst": 0.55, "skew": -1.5 } },
             {
                 "stage": "material_litter",
-                "base": "clover_lawn",
+                "base": "grass",
                 "leaves": [
                     {
                         "base": "ryegrass",
                         "name": "blade",
-                        "heap": { "share": 2.86, "depth": 0.00056, "blades": 7, "seed": 5, "clustering": { "reach": [0.034, 0.034, 0], "contrast": 0.72 }, "draping": 0.33 },
+                        "heap": { "share": 2.74, "depth": 0.00041, "blades": 7, "seed": 5, "clustering": { "reach": [0.034, 0.034, 0], "contrast": 0.75 }, "draping": 0.33 },
                         "leaf": {
-                            "form": { "length": 0.037, "width": 0.0028, "bow": 0.0021, "cup": 0.0000896 },
-                            "living": { "air": 0.23, "chlorophyll": 0.00032, "browning": 0.015, "carotenoid": 0.000092 },
-                            "young": { "air": 0.425, "chlorophyll": 0.000097, "browning": 0.011, "carotenoid": 0.000071 },
+                            "form": { "length": 0.03, "width": 0.00245, "bow": 0.0021, "cup": 0.0000896 },
+                            "living": { "air": 0.31, "chlorophyll": 0.000163, "browning": 0.015, "carotenoid": 0.000092 },
+                            "young": { "air": 0.41, "chlorophyll": 0.000124, "browning": 0.011, "carotenoid": 0.000045 },
                             "upper": { "roughness": 0.78 },
                             "lower": { "roughness": 0.78 },
                             "wood": { "air": 0.26, "chlorophyll": 0.000258, "browning": 0.0868 },
-                            "youth": 0.92
+                            "youth": 0.81
                         },
-                        "lift": 0.034
+                        "lift": 0.059
                     },
-                    { "base": "clover", "name": "clover", "heap": { "share": 0.46, "depth": 0.0012, "clustering": { "reach": [0.113, 0.14, 0], "contrast": 1.36 } } },
                     {
                         "name": "shoot",
                         "base": "ryegrass",
-                        "heap": { "share": 0.58, "depth": 0.00058, "blades": 3, "seed": 66, "clustering": { "reach": [0.095, 0.14, 0], "contrast": 1.32 } },
-                        "leaf": { "form": { "length": 0.077, "width": 0.0038, "bow": 0.0032 }, "living": { "chlorophyll": 0.00045, "browning": 0.018, "air": 0.16 }, "young": { "chlorophyll": 0.0003, "air": 0.26, "browning": 0.004 }, "youth": 0.62 },
-                        "lift": 0.018
-                    },
-                    {
-                        "name": "dry",
-                        "base": "ryegrass",
-                        "heap": { "share": 0.25, "depth": 0.00058, "blades": 3, "seed": 34, "clustering": { "reach": [0.095, 0.12, 0], "contrast": 1.18 } },
-                        "leaf": { "form": { "length": 0.069, "width": 0.0038, "bow": 0.0027 }, "living": { "chlorophyll": 0.000085, "browning": 0.35, "air": 0.31 }, "young": { "chlorophyll": 0.000041, "browning": 0.24, "air": 0.63 }, "youth": 0.68 },
-                        "lift": 0.018
+                        "heap": { "share": 1.4, "depth": 0.00041, "blades": 5, "seed": 66, "clustering": { "reach": [0.095, 0.14, 0], "contrast": 1.31 } },
+                        "leaf": { "form": { "length": 0.039, "width": 0.0022, "bow": 0.0032 }, "living": { "air": 0.44, "chlorophyll": 0.00025, "browning": 0.006, "carotenoid": 0.000023 }, "young": { "chlorophyll": 0.000134, "air": 0.48, "browning": 0.003, "carotenoid": 0.00003 }, "youth": 0.87 },
+                        "lift": 0.059
                     }
-                ]
+                ],
+                "moisture": 0.24,
+                "age": 0.029
             },
             {
                 "stage": "material_litter",

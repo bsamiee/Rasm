@@ -122,19 +122,9 @@
                 "base": "fresh",
                 "age": 0.012,
                 "dirt": [1.6, 1.65, 1.71],
-                "snow": {
-                    "body": { "color": [0.76, 0.76, 0.769], "roughness": 0.66 },
-                    "pitch": 0.0042,
-                    "relief": 0.00036,
-                    "mottle": 0.007,
-                    "patch": 0.12,
-                    "mottle_hurst": 0.58,
-                    "speckle": 0.009,
-                    "spots": { "roughness": 0.66, "color": [0.76, 0.76, 0.769], "dark": [0.76, 0.76, 0.769], "opacity": 0.22, "marks": { "base": "specks", "share": 0.41, "size": 0.093, "depth": 0.05, "raggedness": 0.274, "easing": 0.58, "halvings": 2, "stretch": 0.61, "turn": 1.1 } }
-                },
-                "swell": { "amplitude": 0.0036, "wavelength": 0.281, "finest": 0.021, "hurst": 0.97, "ductility": 0.38 }
-            },
-            { "stage": "material_thaw", "base": "suncups", "cups": { "pitch": [0.153, 0.153], "depth": -0.0142, "rounding": 0.05, "spread": 0.52 }, "melt": 0.00045, "wetness": 0.013 }
+                "snow": { "body": { "color": [0.76, 0.76, 0.769], "roughness": 0.66 }, "pitch": 0.0042, "relief": 0.000324, "mottle": 0.007, "patch": 0.12, "mottle_hurst": 0.58, "speckle": 0.009 },
+                "swell": { "amplitude": 0.0076, "wavelength": 0.4, "finest": 0.217, "hurst": 0.97, "ductility": 1, "skew": -2.63, "stretch": 1.14 }
+            }
         ]
     },
     {

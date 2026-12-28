@@ -9,16 +9,16 @@
             {
                 "stage": "material_lava",
                 "base": "streaming",
-                "cooling": 9.8,
-                "renewal": 2.61,
-                "core": 1925,
-                "folds": { "wavelength": 0.021, "steepness": 0.103, "run": 32, "spread": 0.031, "sharpness": -0.81, "direction": 1.55 },
-                "crossflow": 0.039,
-                "drag": 0.107,
-                "refolding": 9,
-                "lobe": 1.51,
-                "crust": { "body": { "free_path": [0.00104, 0.00057, 0.00034] } },
-                "swell": { "wavelength": 0.85, "finest": 0.231, "amplitude": 0.0133, "hurst": 0.87 }
+                "cooling": 14.1,
+                "renewal": 3.7,
+                "core": 1995,
+                "folds": { "wavelength": 0.013, "steepness": 0.078, "run": 18, "spread": 0.064, "sharpness": -0.61, "direction": 1.18 },
+                "crossflow": 0.03,
+                "drag": 0.084,
+                "refolding": 9.9,
+                "lobe": 1.61,
+                "crust": { "body": { "free_path": [0.00069, 0.00046, 0.00031] } },
+                "swell": { "wavelength": 0.706, "amplitude": 0.012, "finest": 0.22, "hurst": 0.8 }
             }
         ]
     },

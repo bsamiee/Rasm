@@ -83,9 +83,10 @@
             {
                 "stage": "material_bed",
                 "base": "rained_sand",
-                "fines": { "body": { "color": [0.188, 0.134, 0.091] }, "mottle": 0.067, "pitch": 0.0033, "speckle": 0.11, "relief": 0.000069, "spots": { "marks": { "base": "specks", "size": 0.024, "halvings": 2, "share": 0.011, "depth": 0.056 }, "color": [0.043, 0.022, 0.01], "opacity": 0.8 } },
-                "swell": { "amplitude": 0.0033, "wavelength": 0.195, "skew": -0.41, "hurst": 0.94, "ductility": 0.57, "finest": 0.095, "stretch": 1.38, "direction": -0.44 },
-                "stones": { "aggregate": { "packing": { "volume": 0.055 }, "parts": { "quartz": { "kind": { "body": { "color": [0.288, 0.185, 0.108] } } } } } }
+                "fines": { "body": { "color": [0.188, 0.134, 0.091] }, "mottle": 0.011, "pitch": 0.0048, "speckle": 0.023, "relief": 0.00042, "spots": { "marks": { "base": "specks", "size": 0.013, "halvings": 2, "share": 0.0025, "depth": 0.056 }, "color": [0.043, 0.022, 0.01], "opacity": 0.8 } },
+                "swell": { "amplitude": 0.006, "wavelength": 0.395, "finest": 0.191, "stretch": 1.31, "skew": -1.19, "hurst": 0.86, "direction": 0.53, "ductility": 0.92 },
+                "stones": { "aggregate": { "packing": { "volume": 0.055 }, "parts": { "quartz": { "kind": { "body": { "color": [0.288, 0.185, 0.108] } } } } } },
+                "loose": 0.018
             }
         ]
     },
