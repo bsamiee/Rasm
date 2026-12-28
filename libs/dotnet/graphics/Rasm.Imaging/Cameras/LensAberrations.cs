@@ -33,13 +33,13 @@ public sealed record LensProfile([property: Usual(0d, 0.15d)] double Dispersion 
             .Bind(rendering => new Warp(Map(rendering)) { Sampler = Sampler, Fringe = Dispersion is 0d ? None : Some(Fringe(rendering)) }.Result);
 
     [Description("Way between the picture a perfect lens gives and the one this lens gives")]
-    public WarpMap.Lens Map(Projection.Rectilinear rendering) {
-        Projection.Rectilinear distorted = rendering with { Window = rendering.Window.Scaled(new Vector2(1f / Squeeze, 1f)), Distortion = Lens };
-        Projection.Fitted straight = new(distorted, Fit);
+    public WarpMap.Lens Map(LensProjection.Rectilinear rendering) {
+        LensProjection.Rectilinear distorted = rendering with { Window = rendering.Window.Scaled(new Vector2(1f / Squeeze, 1f)), Distortion = Lens };
+        LensProjection.Fitted straight = new(distorted, Fit);
         return Undistorts ? new WarpMap.Lens(straight, distorted, Quaternion.Identity) : new WarpMap.Lens(distorted, straight, Quaternion.Identity);
     }
 
-    private (float Amount, float Power, Vector2 Axis) Fringe(Projection.Rectilinear rendering) {
+    private (float Amount, float Power, Vector2 Axis) Fringe(LensProjection.Rectilinear rendering) {
         ViewWindow window = rendering.Window;
         double reach = rendering.Extent.ShortSide * window.Size.X / rendering.Extent.Width / 2d;
         return ((float)((Undistorts ? -Dispersion : Dispersion) / 4d * double.Pow(reach, Order)), Order,

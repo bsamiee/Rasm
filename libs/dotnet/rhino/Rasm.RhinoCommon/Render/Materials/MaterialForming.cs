@@ -36,7 +36,7 @@ public sealed class MaterialForming(TimeProvider clock) : DesignForming {
         MaterialScene scene = MaterialScene.Swatch(design, asked.Width, asked.Extent, asked.Margin);
         return asked.Orthographic
             ? ViewWindow.Centered((float)asked.Width.Meters.ToDouble(), asked.Extent).Map(window => scene with {
-                Cameras = [new Camera(Matrix4x4.CreateTranslation(Vector3.UnitZ), new Projection.Orthographic(asked.Extent, window), None)],
+                Cameras = [new Camera(Matrix4x4.CreateTranslation(Vector3.UnitZ), new LensProjection.Orthographic(asked.Extent, window), None)],
             })
             : scene;
     }

@@ -35,7 +35,7 @@ namespace MaterialStudio.Library;
 
 internal sealed record MaterialQuery {
     public Option<PhotoRegion> Photo { get; init; }
-    public Option<Appearance> Seen { get; init; }
+    public Option<PictureAppearance> Seen { get; init; }
     public Option<Palette> Colors { get; init; }
     public AppearanceSearch Likeness { get; init; } = AppearanceSearch.Default;
     public UnitsNet.Length Width { get; init; } = UnitsNet.Length.FromMeters(1d);
@@ -44,9 +44,9 @@ internal sealed record MaterialQuery {
 
     internal bool IsVisual => Photo.IsSome || Colors.IsSome;
 
-    internal Option<Appearance> Look(Option<Photo> opened)
+    internal Option<PictureAppearance> Look(Option<Photo> opened)
         => Photo.Bind(region => opened.Filter(photo => photo.File == region.File).Match(Some: photo => photo.Look(region).ToOption(), None: () => Seen))
-            .Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)) || (Photo.IsNone ? Colors.Map(Appearance.Of) : None);
+            .Map(look => Colors.Map(colors => look with { Palette = colors }).IfNone(look)) || (Photo.IsNone ? Colors.Map(PictureAppearance.Of) : None);
 
     // --- [CHOICES]
 

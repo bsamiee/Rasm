@@ -28,7 +28,7 @@ public sealed partial class ChannelSource {
 }
 
 public closed record PullField {
-    public sealed record Illumination(Projection.Rectilinear Lens, float Reach) : PullField;
+    public sealed record Illumination(LensProjection.Rectilinear Lens, float Reach) : PullField;
     public sealed record Coverage(DistanceField Field, float Band) : PullField;
 }
 

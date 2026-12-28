@@ -166,7 +166,8 @@ public sealed record Toolbar<TState>(Seq<Row<TState>> Rows, Snapshot<TState> Sta
 
     internal static Seq<Command<Unit>> Listed(Seq<Command<TState>> commands, Snapshot<TState> state)
         => commands.Filter(command => CommandState.Targets(state).ForAll(command.Shown))
-            .Bind(command => CommandState.ChoicesFor(command, state).Map(static rows => toSeq(rows.Bind(static row => row.Preorder()).OfType<Command<TState>>())).IfNone([command]))
+            .Bind(command => CommandState.Resolve(command, state) is CommandState<TState>.Offered { Choices: var rows }
+                ? toSeq(rows.Bind(static row => row.Preorder()).OfType<Command<TState>>()) : [command])
             .Map(command => (Command<Unit>)new Command<Unit>.Run(_ => CommandState.Resolve(command, state) switch {
                 CommandState<TState>.Executable { Run: var run } => run,
                 CommandState<TState>.Refused { Reason: var reason } => reason,

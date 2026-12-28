@@ -48,13 +48,20 @@ public sealed record ListedMaterial([property: Description("Tells it from every 
     public Seq<string> Terms { get; init; }
 
     [Description("How it looks at its own width. A finish or wear has the colors it brings, and none where it only shows what lies under it")]
-    public Option<Appearance> Appearance { get; init; }
+    public Option<PictureAppearance> Appearance { get; init; }
 
     [Description("Its base color without light, which repeats at all four edges: the name of a file beside the file of looks, and the real size of what it covers")]
     public Option<(string File, UnitsNet.Length Width, UnitsNet.Length Height)> Picture { get; init; }
 
     [Description("Text of its design, none for a material that has a name alone")]
     public Option<string> Design { get; init; }
+
+    [Description("Where a design takes it over the body it has, none for a body of its own")]
+    public Option<StageList> List => Role.Bind(static role => role switch {
+        material_role.finish => Some(StageList.Formed),
+        material_role.wear => Some(StageList.Weathered),
+        material_role.part or material_role.substance or material_role.join or material_role.field => None,
+    });
 
     [Description("The material as a design to edit, save and form")]
     public Fin<MaterialDesign> Open(MaterialLibrary? library = null) => Design.ToFin(Fault.Of(MaterialReason.Missing, Title)).Bind(text => MaterialDesign.Read(text, library));
@@ -312,7 +319,7 @@ internal sealed record MaterialPreset {
     public string Family { get; init; } = "";
     public Option<string> Source { get; init; }
     public Seq<string> Synonyms { get; init; }
-    public Option<Appearance> Appearance { get; init; }
+    public Option<PictureAppearance> Appearance { get; init; }
 
     [Description("What a chain does in a design, none for the preset of a record, which does what the record does")]
     public Option<material_role> Role { get; init; }
@@ -351,7 +358,7 @@ internal sealed record MaterialRecord(string Name, string Title, int Size) {
 
 [Description("Pictures a library made of its own presets, each measured, and what lay under the finishes and wears")]
 internal sealed record MaterialLooks {
-    internal sealed record Look(Appearance Appearance, string Picture, ImmutableArray<double> Extent);
+    internal sealed record Look(PictureAppearance Appearance, string Picture, ImmutableArray<double> Extent);
 
     [Description("Difference under which a measured picture holds two colors as one")]
     private const float Alike = 0.03f;
@@ -363,7 +370,7 @@ internal sealed record MaterialLooks {
     public ImmutableDictionary<string, Look> Chains { get; init; } = [];
 
     [Description("Colors a finish or wear has of its own, none for one that shows the ground alone, as a clear glaze does")]
-    internal Option<Appearance> Own(Option<material_role> role, Appearance look)
+    internal Option<PictureAppearance> Own(Option<material_role> role, PictureAppearance look)
         => (Ground, role.Exists(static held => held is material_role.finish or material_role.wear)) switch {
             ([_, _, _], true) when Palette.Of(MaterialParameter.Color.From(toArray(Ground))).Colors[0].Oklab is var under
                 => Palette.Of(look.Palette.Colors.Filter(color => ShadingTypes.shading_oklab_difference(color.Oklab, under) >= Alike)
@@ -404,9 +411,8 @@ public sealed record MaterialListing {
     [Description("That of the library every design can use, on every system and without its native part")]
     public static MaterialListing Current { get; } = Read(Source.Span);
 
-    private static readonly FrozenDictionary<string, MaterialChannel> s_channels = Current.Channels.ToFrozenDictionary(static channel => channel.Exchange, StringComparer.Ordinal);
-
-    internal static Option<MaterialChannel> Channel(string exchange) => Optional(s_channels.GetValueOrDefault(exchange));
+    [Description("Property by the name files give it")]
+    internal static Option<MaterialChannel> Channel(string exchange) => toSeq(Current.Channels).Find(channel => string.Equals(channel.Exchange, exchange, StringComparison.Ordinal));
 
     [Description("Reads what a library states about itself, with the file of looks it made of its presets where there is one. A preset that file leaves out has no look")]
     public static MaterialListing Read(ReadOnlySpan<byte> source, ReadOnlySpan<byte> looks = default)

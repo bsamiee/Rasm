@@ -31,7 +31,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
     public Seq<string> Terms { get; init; }
     public Option<MaterialEntry> Entry { get; init; }
     public Option<PresetEntry<SavedDesign>> Kept { get; init; }
-    public Option<Appearance> Given { get; init; }
+    public Option<PictureAppearance> Given { get; init; }
     public bool IsListed { get; init; }
     public bool IsLaid { get; init; }
 
@@ -87,12 +87,12 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
 
     private Option<SavedDesign> Earlier => Kept.Bind(static preset => preset.Value.ToOption());
 
-    internal IO<Appearance> Look(RhinoDoc doc)
+    internal IO<PictureAppearance> Look(RhinoDoc doc)
         => MaterialBake.InBackground(Entry.Filter(_ => !IsDesign).Match(
             Some: entry => Surface(doc, entry),
             None: () => Sample(doc).Bind(static sample => Measured(sample.Picture, Some(sample.Width)))));
 
-    internal IO<(Option<Appearance> Look, Option<string> Picture)> Seen(RhinoDoc doc)
+    internal IO<(Option<PictureAppearance> Look, Option<string> Picture)> Seen(RhinoDoc doc)
         => Earlier.Filter(static saved => saved.Picture.IsSome).Map(static saved => IO.pure((saved.Look, saved.Picture))).IfNone(() => DesignMaterial.Forming.IsSucc
             ? MaterialBake.InBackground(from sample in Sample(doc)
                                         from look in Measured(sample.Picture, Some(sample.Width))
@@ -113,10 +113,10 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
            from picture in IO.lift(drawn.ToFin(Errors.Cancelled))
            select picture;
 
-    private static IO<Appearance> Measured(PixelFrame picture, Option<UnitsNet.Length> width)
-        => IO.lift(() => Appearance.Measured(picture, PictureRegion.Whole(picture.Size) with { Width = width }));
+    private static IO<PictureAppearance> Measured(PixelFrame picture, Option<UnitsNet.Length> width)
+        => IO.lift(() => PictureAppearance.Measured(picture, PictureRegion.Whole(picture.Size) with { Width = width }));
 
-    private static IO<Appearance> Surface(RhinoDoc doc, MaterialEntry entry)
+    private static IO<PictureAppearance> Surface(RhinoDoc doc, MaterialEntry entry)
         => from content in entry.Content(doc)
            from surface in MaterialAppearance.Read(content)
            from look in surface switch {
@@ -127,7 +127,7 @@ internal sealed record MaterialTile(Key Key, string Name, string Source, object 
            }
            select look;
 
-    private static Appearance Plain(Color4f color) => Appearance.Of(Palette.Of(RhinoTheme.ToUnicolour(color)));
+    private static PictureAppearance Plain(Color4f color) => PictureAppearance.Of(Palette.Of(RhinoTheme.ToUnicolour(color)));
 
     // --- [PICTURES]
 

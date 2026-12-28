@@ -60,18 +60,18 @@ public closed record PanoramaProjection {
         [Range(0d, double.Tau)] public Angle Field { get; init; } = Angle.FromDegrees(60);
     }
 
-    public Fin<Projection> Of(Projection.Rectilinear rendering) {
+    public Fin<LensProjection> Of(LensProjection.Rectilinear rendering) {
         PixelExtent extent = rendering.Extent;
         return this switch {
             Rectilinear => rendering,
-            Equirectangular => new Projection.Equirectangular(extent),
+            Equirectangular => new LensProjection.Equirectangular(extent),
             Cylindrical cylindrical => ViewWindow.Centered((float)cylindrical.Sweep.Radians, extent).Bind(window => window.Raised(cylindrical.Height))
-                .Map(Projection (window) => new Projection.Cylindrical(extent, window)),
-            Equidistant equidistant => Projection.Equidistant.Validated(extent, equidistant.Sweep).Map(static Projection (projection) => projection),
-            Equisolid equisolid => Projection.Equisolid.Validated(extent, equisolid.Sweep, equisolid.FullTurn * Projection.Equisolid.MirrorBall(extent).FocalRatio)
-                .Map(static Projection (projection) => projection),
-            Stereographic stereographic => Projection.Stereographic.Validated(extent, stereographic.Sweep).Map(static Projection (projection) => projection),
-            Panini panini => Projection.Panini.Validated(extent, panini.Field, panini.Distance, panini.Compression).Map(static Projection (projection) => projection),
+                .Map(LensProjection (window) => new LensProjection.Cylindrical(extent, window)),
+            Equidistant equidistant => LensProjection.Equidistant.Validated(extent, equidistant.Sweep).Map(static LensProjection (projection) => projection),
+            Equisolid equisolid => LensProjection.Equisolid.Validated(extent, equisolid.Sweep, equisolid.FullTurn * LensProjection.Equisolid.MirrorBall(extent).FocalRatio)
+                .Map(static LensProjection (projection) => projection),
+            Stereographic stereographic => LensProjection.Stereographic.Validated(extent, stereographic.Sweep).Map(static LensProjection (projection) => projection),
+            Panini panini => LensProjection.Panini.Validated(extent, panini.Field, panini.Distance, panini.Compression).Map(static LensProjection (projection) => projection),
         };
     }
 }

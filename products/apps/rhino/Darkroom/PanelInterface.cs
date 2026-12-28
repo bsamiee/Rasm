@@ -221,7 +221,7 @@ internal static class PanelInterface {
                 Role = TypeRole.Title,
                 Accessibility = new() { Role = AccessibilityRole.Heading },
             },
-            new View.Text(Wording.Write(culture, look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
+            new View.Text(Wording.Write(culture, workspace.Picture.Opening ? "Picture.Opening" : look ? "Picture.EmptyHint" : "Picture.RenderHint")) { Role = TypeRole.Note },
             .. look ? Seq((Find.Styled(icon: Overlays.IconFor("Looks")) with { Name = Wording.Write(culture, "Picture.Browse") }).Button(state))
                 : [],
         ]) { Gap = Gap.Inset };

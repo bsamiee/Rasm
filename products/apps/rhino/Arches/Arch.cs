@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
@@ -8,7 +9,6 @@ using BitFaster.Caching.Lru;
 using Rasm.Geometry.Curves;
 using Rasm.Masonry;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
@@ -155,17 +155,26 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
 
     internal Option<Arch> Standard => Stood.At(Row.Lead);
 
-    internal Fin<Arch> Varied(int bay, Func<Arch, Fin<Arch>> change)
+    internal Fin<Arch> Varied(params Seq<(int Bay, Func<Arch, Fin<Arch>> Change)> changes)
         => from bays in Bays
-           from held in bays.At(bay).ToFin(Fault.Of(ArchReason.NoArch, bay))
-           from next in change(held)
-           from varied in Owning(bays, bay, Some(next with { Row = new(), Wall = None, Walls = [] }))
+           from own in changes.Traverse(row => bays.At(row.Bay).ToFin(Fault.Of(ArchReason.NoArch, row.Bay)).Bind(row.Change)
+               .Map(next => (row.Bay, Own: Some(next with { Row = new(), Wall = None, Walls = [] }).Filter(Differs)))).As()
+           from varied in Owning(bays, own)
            select varied;
 
-    internal Fin<Arch> Matched(int bay) => Bays.Bind(bays => Owning(bays, bay, None));
+    internal Fin<Arch> Matched(int bay) => Bays.Bind(bays => Owning(bays, [(bay, None)]));
 
-    private Fin<Arch> Owning(Seq<Arch> bays, int bay, Option<Arch> own) {
-        Arcade row = Row with { Own = toSeq(Range(0, Row.Bays)).Map(index => index == bay ? own : Row.OwnAt(index)).Strict() };
+    [Description("The pier after a bay moved along the row, as far as its opening grows. The openings on both sides give and take the way, and all others stay")]
+    internal Fin<Arch> Shifted(int bay, double by)
+        => Varied((bay, arch => arch.Reaching(arch.Length + by, 0d)), (bay + 1, arch => arch.Reaching(arch.Length - by, 1d)));
+
+    private Fin<Arch> Reaching(double length, double still) => Span.Reaching(length, still).Map(span => this with { Span = span });
+
+    private bool Differs(Arch other)
+        => (other.Shape, other.Ring, other.Stilt) != (Shape, Ring, Stilt) || double.Abs(other.Length - Length) > RhinoMath.SqrtEpsilon * Length;
+
+    private Fin<Arch> Owning(Seq<Arch> bays, Seq<(int Bay, Option<Arch> Own)> changes) {
+        Arcade row = Row with { Own = toSeq(Range(0, Row.Bays)).Map(index => changes.Find(change => change.Bay == index).Map(static change => change.Own).IfNone(() => Row.OwnAt(index))).Strict() };
         return from lead in bays.At(row.Lead).ToFin(Fault.Of(ArchReason.NoArch, row.Lead))
                from span in row.Lead == Row.Lead ? Fin.Succ(Span) : lead.Span.Reaching(Length, 0d)
                from fitted in (this with { Span = span }).Rowed(row)
@@ -223,7 +232,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         return from count in Fault.Unless(row.Bays > 0, ArchReason.NoArch, row.Bays)
                from capacity in Fault.Unless(row.Bays <= next.RowCapacity, ArchReason.TooManyBays, row.Bays)
                from fitted in row.Rail.Match(
-                   Some: rail => from chords in rail.Bays(row.Widths, next.Piers, Conversions.Present(row.Widths.ForAll(static width => width.IsSome), Length))
+                   Some: rail => from chords in rail.Bays(row.Widths, next.Piers)
                                  from lead in chords.At(row.Lead).ToFin(Fault.Of(ArchReason.NoArch, row.Bays))
                                  from first in Span.Along(lead)
                                  from spans in chords.Map(static (chord, bay) => (Chord: chord, Bay: bay))

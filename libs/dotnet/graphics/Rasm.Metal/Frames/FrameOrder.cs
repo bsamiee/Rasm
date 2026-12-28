@@ -1,12 +1,30 @@
 using System.ComponentModel;
+using System.Drawing;
 using Metal;
 using Rasm.Imaging;
+using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
+using Rasm.Metal.Pictures;
 using Rasm.Metal.Reconstruction;
+using Rasm.Metal.Textures;
 
 namespace Rasm.Metal.Frames;
 
 // --- [TYPES] ---------------------------------------------------------------------------
+
+[Description("Texture a frame reads or writes. A lease is held until the GPU ends and can state what it holds, so pictures made from it are kept for reuse. A plain texture is its caller's to keep")]
+public readonly union FrameTexture(IMTLTexture, TextureLease) {
+    public IMTLTexture Texture
+        => this switch {
+            IMTLTexture texture => texture,
+            TextureLease lease => lease.Texture,
+        };
+
+    internal Option<UInt128> Digest => this is TextureLease lease ? lease.Digest : None;
+
+    internal Fin<Unit> Kept(CommandResources resources)
+        => this is TextureLease lease ? lease.Retain().ToFin(Fault.Of(MetalReason.Missing, lease.Shape)).Map(resources.Keep) : unit;
+}
 
 [Description("Place of a frame among other work on the GPU: what it waits for, what waits for it, and the frames it goes on from")]
 public record FrameOrder {
@@ -47,4 +65,26 @@ public record FrameOrder {
     internal Unit Raised() => Signals.Filter(static signal => signal.Event.SignaledValue < signal.Value).Iter(static signal => signal.Event.SignaledValue = signal.Value);
 
     internal virtual Fin<Unit> Kept(CommandResources resources) => Turn.Iter(turn => resources.Keep(turn.Event));
+}
+
+public sealed record FrameTextures(FrameTexture Read, FrameTexture Write, FrozenDictionary<PlaneRole, FrameTexture> Guides) : FrameOrder {
+    public Option<Rectangle> Region { get; init; }
+
+    [Description("Whether the textures already hold their pictures. One that does not state its content is then read where that finds work kept from an earlier frame")]
+    public bool Settled { get; init; }
+
+    internal bool Writable(IMTLDevice device) {
+        IMTLTexture target = Write.Texture;
+        return (target.Drawn ? target.Supports(device, MTLTextureUsage.RenderTarget)
+                : target.Supports(device, MTLTextureUsage.ShaderWrite) && CommandStream.PresentationFormat(target.PixelFormat))
+            && !Guides.Values.AsIterable().Exists(guide => guide.Texture.SharesStorage(target)) && !Read.Texture.SharesStorage(target);
+    }
+
+    internal Option<FrameTexture> Bound(Work.Supplied work)
+        => work.Role.Match(
+            Some: role => Guides.TryGetValue(role, out FrameTexture guide) ? Some(guide) : None,
+            None: () => Some(Read));
+
+    internal override Fin<Unit> Kept(CommandResources resources)
+        => (Seq(Read, Write) + toSeq(Guides.Values)).Traverse(texture => texture.Kept(resources)).As().Bind(_ => base.Kept(resources));
 }

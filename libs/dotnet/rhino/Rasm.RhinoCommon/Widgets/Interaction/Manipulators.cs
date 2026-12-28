@@ -1,7 +1,9 @@
+using System.ComponentModel;
 using NodaTime;
 using Rasm.Editing;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Quantities;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets.Drawing;
@@ -182,6 +184,62 @@ public static class Manipulators {
                 Repeat = Some<(Scalar Count, ScalarPoint Offset, Scalar Rotation)>((count - 1d, ScalarPoint.Origin.Offset(plane, spacing, 0d), 0d)),
                 Motions = [step],
             };
+    }
+
+    // --- [MOTION]
+
+    [Description("What a move or a turn measures while an object follows it: the way it went, or the angle it turned through about the point it turned about, drawn as far out as the object reaches")]
+    public static Widget Motion(Plane from, Plane to, double reach, RhinoViewport viewport, DocumentUnits units, Seq<Graduation> angles) {
+        Vector3d shift = to.Origin - from.Origin;
+        return Quaternion.Rotation(from, to).GetRotation(out double angle, out Vector3d axis) && !axis.IsTiny()
+            && double.Ieee754Remainder(angle, double.Tau) is var turn && double.Abs(turn) > RhinoMath.SqrtEpsilon
+                ? Swept(axis, turn) + Travelled(to.Origin - shift * axis * axis) : Travelled(from.Origin);
+
+        Widget Travelled(Point3d start) {
+            double length = start.DistanceTo(to.Origin);
+            return length > RhinoMath.ZeroTolerance
+                ? new Widget(
+                    Measured(WidgetRole.Trace, new Primitive.Ruler(new Track(new Primitive.Path(start, to.Origin), 0d, length), Graduation.Linear(units)) { TickSpacing = 12d, Spacing = 56d, Ends = false }),
+                    Measured(WidgetRole.Line, new Primitive.Path(start, to.Origin) { End = DimensionStyle.ArrowType.SolidTriangle }),
+                    Said(to.Origin, Readout.Of($"{Readout.Length(length).Sized(20d)}  Move\nX  {Readout.Length(to.OriginX)}   Y  {Readout.Length(to.OriginY)}   Z  {Readout.Length(to.OriginZ)}")))
+                : Widget.Empty;
+        }
+
+        Widget Swept(Vector3d about, double turned) {
+            Vector3d planar = shift - shift * about * about;
+            Point3d pivot = from.Origin + (planar + Vector3d.CrossProduct(about, planar) / double.Tan(turned / 2d)) / 2d;
+            Vector3d radial = Seq(from.Origin - pivot, from.XAxis, from.YAxis, from.ZAxis)
+                .Map(direction => direction - direction * about * about).Find(static direction => direction.Length > RhinoMath.SqrtEpsilon).IfNone(Vector3d.Zero);
+            Plane plane = new(pivot, radial, Vector3d.CrossProduct(about, radial));
+            double radius = reach + from.Origin.DistanceTo(pivot);
+            (double low, double high) = (double.Min(0d, turned), double.Max(0d, turned));
+            double margin = double.Min(double.DegreesToRadians(28d), reach / radius);
+            Rhino.Geometry.Interval extent = new(low - margin, high + margin);
+            Point3d end = At(turned);
+            (Readout kind, double shown) = (about.IsParallelTo(from.XAxis), about.IsParallelTo(Vector3d.ZAxis)) switch {
+                (not 0 and var along, _) => ("Tilt", along * turned),
+                (_, not 0 and var up) => ("Turn", up * turned),
+                _ => ("Rotate", double.Abs(turned)),
+            };
+            (Point2d center, Point2d tip) = (viewport.WorldToClient(pivot), viewport.WorldToClient(end));
+            return new Widget(
+                Measured(WidgetRole.Trace, new Primitive.Ruler(Track.Along(new Arc(new Circle(plane, radius), extent)) with { From = extent.T0, To = extent.T1 }, angles) {
+                    Facing = RulerFacing.In(plane), Side = RulerSide.Right, Major = 7d, Medium = 7d, Minor = 3d, Ends = false,
+                }),
+                Measured(WidgetRole.Sweep, new Primitive.Sector(plane, 0d, radius, low, high)),
+                Measured(WidgetRole.Line, new Primitive.Sector(plane, radius, low, high)),
+                Measured(WidgetRole.Trace, new Primitive.Path(pivot, At(0d))),
+                Measured(WidgetRole.Line, new Primitive.Path(pivot, end)),
+                Said(center.IsValid && tip.IsValid && center.DistanceTo(tip) > 18d ? end : to.Origin, Readout.Of($"{Readout.Angle(shown).Sized(20d)}  {kind}")));
+
+            Point3d At(double radians) => plane.PointAt(radius * double.Cos(radians), radius * double.Sin(radians));
+        }
+
+        static WidgetPart Measured(WidgetRole role, Primitive primitive) => new(primitive) { Role = role, Style = new WidgetStyle { Reveal = WidgetReveal.Always, HaloWidth = 0d } };
+
+        static WidgetPart Said(Point3d at, Readout words) => new(new Primitive.Label(words, at) {
+            Places = [new(new Vector2d(0d, 24d)) { Vertical = TextVerticalAlignment.Bottom }, .. LabelPlace.Beside], Priority = 30,
+        }) { Role = WidgetRole.Measure, Style = new WidgetStyle { Weight = Font.FontWeight.Normal, Reveal = WidgetReveal.Always } };
     }
 
     // --- [CHOICES]

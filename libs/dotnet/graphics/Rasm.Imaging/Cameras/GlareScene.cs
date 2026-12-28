@@ -56,7 +56,7 @@ public sealed partial record GlareScene : IEffect<GlareScene>, IDomains<GlareSce
     [Description("Rain on the front of the lens. The light around each lamp shows in the drops")]
     public static GlareScene WetLens { get; } = new() {
         Glare = Glare.Default with { Restraint = 1, Dirt = 8f },
-        Soil = new CoverageSource.Scattered(new Scatter(ShortSideLength.Create(0.11f), ShortSideLength.Create(0.03f)) { Density = 0.75f, Sizes = Patterns.Distribution.PerLevel(1f, 2) }, Softness: 0.35f),
+        Soil = new CoverageSource.Scattered(new Scatter(ShortSideLength.Create(0.11f), ShortSideLength.Create(0.03f)) { Density = 0.75f, Sizes = Distribution.PerLevel(1f, 2) }, Softness: 0.35f),
     };
 
     public static Seq<EffectLook<GlareScene>> Looks

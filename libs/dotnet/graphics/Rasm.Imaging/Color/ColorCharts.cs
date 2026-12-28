@@ -117,7 +117,7 @@ public sealed record ChartPlacement {
     public float Footprint { get; }
 
     [Description("View the chart is placed in, taken out of a picture that goes all the way around. None places it in the picture itself")]
-    public Option<(PanoramaView View, Projection.Rectilinear Lens)> Panorama { get; init; }
+    public Option<(PanoramaView View, LensProjection.Rectilinear Lens)> Panorama { get; init; }
 
     [MethodShape]
     public static Fin<ChartPlacement> Validated(ColorChart chart, FrameQuad quad, float footprint)

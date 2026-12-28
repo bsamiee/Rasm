@@ -80,8 +80,8 @@ internal sealed record PhotoRegion(FilePath File) {
 internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Picture) {
     private const double LongSide = 2000d;
 
-    private readonly Atom<Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, Fin<Appearance> Look)>> _measured =
-        Atom(Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, Fin<Appearance> Look)>.None);
+    private readonly Atom<Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, Fin<PictureAppearance> Look)>> _measured =
+        Atom(Option<(Seq<UnitPoint> Corners, Option<KnownLine> Known, Fin<PictureAppearance> Look)>.None);
 
     internal static IO<Photo> Open(FilePath file)
         => MaterialBake.InBackground(from pixels in PictureFile.Open(file.To(), static image => image.Pixels(new())
@@ -95,12 +95,12 @@ internal sealed record Photo(FilePath File, PixelFrame Pixels, ImageSource Pictu
             .Bind(size => whole.Converted(ColorEncoding.Linear(Gamut.StandardRgb)).Reduced(size));
     }
 
-    internal Fin<Appearance> Whole(PhotoRegion region)
+    internal Fin<PictureAppearance> Whole(PhotoRegion region)
         => _measured.Swap(held => held.Filter(last => last.Corners == region.Corners && last.Known == region.Known)
-                || Some((region.Corners, region.Known, Look: region.Within(Pixels.Size).Bind(part => Appearance.Measured(Pixels, part)))))
+                || Some((region.Corners, region.Known, Look: region.Within(Pixels.Size).Bind(part => PictureAppearance.Measured(Pixels, part)))))
             .Map(static last => last.Look).IfNone(() => Fault.Of(RhinoReason.Missing, region.File));
 
-    internal Fin<Appearance> Look(PhotoRegion region)
+    internal Fin<PictureAppearance> Look(PhotoRegion region)
         => from whole in Whole(region)
            from palette in region.LeftOut.FoldM(whole.Palette, static (held, left) =>
                held.Colors.Find(color => color.Oklab == left.Oklab).Map(held.Without).IfNone(() => held)).As()

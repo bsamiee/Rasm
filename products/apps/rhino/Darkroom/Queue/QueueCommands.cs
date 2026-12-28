@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using Darkroom.Looks;
 using Darkroom.Pictures;
+using NodaTime;
 using NodaTime.Text;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
@@ -54,8 +55,8 @@ internal static class QueueCommands {
                    Property.Of(static (Menu menu) => menu.Draft.Region),
                    .. (QueuedRender.Stated(static entry => entry.Clay, new Clay()) + QueuedRender.Stated(static entry => entry.Quality, quality))
                        .Map(static setting => setting.Under(Property.Of(static (Menu menu) => menu.Draft))),
-                   Typed(Property.Of(static (Menu menu) => menu.Draft.Sun), LocalDateTimePattern.VariablePrecisionIso),
-                   Typed(Property.Of(static (Menu menu) => menu.Queue.Starts), LocalTimePattern.CreateWithInvariantCulture("HH:mm")),
+                   Typed(Property.Of(static (Menu menu) => menu.Draft.Sun), LocalDateTimePattern.VariablePrecisionIso, DarkroomPlugIn.Today.At(new LocalTime(14, 30))),
+                   Typed(Property.Of(static (Menu menu) => menu.Queue.Starts), LocalTimePattern.CreateWithInvariantCulture("HH:mm"), new LocalTime(22, 30)),
                    Property.Of(static (Menu menu) => menu.Queue.Priority),
                ],
                Rows = [.. Settings(menu, looks, environments), .. Commands(doc)],
@@ -75,9 +76,11 @@ internal static class QueueCommands {
                                .Map(_ => queue with { Entries = next.Queue.Entries, Starts = next.Queue.Starts, Priority = next.Queue.Priority })))).As()
                    >> Refreshed(doc, next.Draft)));
 
-    private static Property<Menu, string> Typed<T>(Property<Menu, Option<T>> member, IPattern<T> pattern) where T : notnull
+    [Description("A value typed as text. One that cannot be read is refused with an example of how to write it")]
+    private static Property<Menu, string> Typed<T>(Property<Menu, Option<T>> member, IPattern<T> pattern, T example) where T : notnull
         => member.Mapped(held => Conversions.Unset(held.Map(pattern.Format)),
-            text => Conversions.Present(text).Traverse(typed => pattern.Parse(typed) is { Success: true } parsed ? Fin.Succ(parsed.Value) : Fault.Of(RhinoReason.Invalid, typed)).As(),
+            text => Conversions.Present(text).Traverse(typed => pattern.Parse(typed) is { Success: true } parsed ? Fin.Succ(parsed.Value)
+                : Error.New(Wording.Write(LocalText.Culture, "Queue.Typed", ("example", pattern.Format(example))), Fault.Of(RhinoReason.Invalid, typed))).As(),
             Some<Func<Menu, Domain<string>>>(static _ => new Domain<string>.Text(new TextRules())));
 
     private static IO<Menu> Reload(RhinoDoc doc, Option<QueuedRender> draft)

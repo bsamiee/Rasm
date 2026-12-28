@@ -206,8 +206,8 @@ public sealed class ArchTests {
         using LineCurve shortRail = new(Point3d.Origin, new Point3d(6d, 0d, 0d));
         ArcadeRail rail = ArcadeRail.Of(shortRail).ThrowIfFail();
         Expect.FailedReason(Springings.Semicircle.Rowed(new Arcade(4) { Piers = [2d], Rail = rail }), ArchReason.CurveShort);
-        Assert.Equal(6d, rail.Span([None], []).ThrowIfFail(), 1e-12);
-        Assert.Equal(2.5, rail.Span([None, None], [1d]).ThrowIfFail(), 1e-12);
+        Assert.Equal(6d, rail.Bays([None], []).ThrowIfFail()[0].Length, 1e-12);
+        Assert.Equal(2.5, rail.Bays([None, None], [1d]).ThrowIfFail()[1].Length, 1e-12);
         Expect.FailedReason(Springings.Semicircle.Rowed(new Arcade(0) { Piers = [1d], Rail = rail }), ArchReason.NoArch);
     }
 

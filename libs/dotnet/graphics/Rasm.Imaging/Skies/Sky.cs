@@ -141,7 +141,7 @@ public sealed record Sky : IEffect<Sky> {
     [Description("Light from every direction, clouds included, for lighting a scene. Equirectangular, with the world's first axis in the middle and the second to its left")]
     public Fin<Picture> Panorama(EffectContext context)
         => from shape in Fault.Unless(context.Extent.Width == 2 * context.Extent.Height, ImagingReason.Range, context.Extent)
-           from seen in Seen(context with { Camera = Some(new Camera(s_middle, new Projection.Equirectangular(context.Extent), None)) })
+           from seen in Seen(context with { Camera = Some(new Camera(s_middle, new LensProjection.Equirectangular(context.Extent), None)) })
            select context.Field(seen).Converted(s_light, context.Encoding);
 
     [Description("Air and clouds lie along the ray of each pixel, so a window reads its own pixels and those a smaller drawing of the clouds is laid back from")]

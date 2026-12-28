@@ -92,8 +92,11 @@ public static partial class ShaderTypes {
 
     public static Lens_glass Parameters(this LensGlass glass) => glass.Parameters(new HashSeed(glass.Seed, 0u, 0u).Parameters());
 
-    public static imaging_diffraction Parameters(this Diffraction star, PixelExtent frame, Gamut working)
-        => star.Parameters(star.Iris.Circumradius, new HashSeed(star.Glass.Seed, 0u, 0u).Parameters(), frame.ShortSide, working);
+    public static imaging_diffraction Parameters(this Diffraction star, PixelExtent frame, Gamut working) {
+        imaging_diffraction stated = star.Parameters(star.Iris.Circumradius, new HashSeed(star.Glass.Seed, 0u, 0u).Parameters(), frame.ShortSide, working);
+        return star.Lens.Map(lens => StarTypes.imaging_diffraction_through(
+            stated, lens.Parameters(default(shading_camera_lens), lens.Pupil.Iris.Circumradius, new HashSeed(lens.Glass.Seed, 0u, 0u).Parameters()), (float)frame.Height / frame.ShortSide)).IfNone(stated);
+    }
 
     extension(GamutCompression compression) {
         internal Vector3 Scale {
@@ -111,24 +114,24 @@ public static partial class ShaderTypes {
             encoding = style.Encoding.Map(static encoding => encoding.Parameters()).IfNone(new Log_curve_parameters()),
         };
 
-    public static shading_camera_lens Parameters(this Projection lens)
+    public static shading_camera_lens Parameters(this LensProjection lens)
         => (lens, new shading_camera_lens { width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height }) switch {
-            (Projection.Rectilinear shape, var header) => Windowed(header with { kind = shading_camera_projection.rectilinear }, shape.Window, shape.Distortion),
-            (Projection.Fitted shape, _) => ShadingTypes.shading_camera_straightened(shape.Distorted.Parameters(), shape.Alpha),
-            (Projection.Orthographic shape, var header) => Windowed(header with { kind = shading_camera_projection.orthographic }, shape.Window, None),
-            (Projection.Equirectangular, var header) => header with { kind = shading_camera_projection.equirectangular, size = new Vector2(float.Tau, float.Pi) },
-            (Projection.Cylindrical shape, var header) => Windowed(header with { kind = shading_camera_projection.cylindrical }, shape.Window, None),
-            (Projection.Equidistant shape, var header) => ShadingTypes.shading_camera_spanning(
+            (LensProjection.Rectilinear shape, var header) => Windowed(header with { kind = shading_camera_projection.rectilinear }, shape.Window, shape.Distortion),
+            (LensProjection.Fitted shape, _) => ShadingTypes.shading_camera_straightened(shape.Distorted.Parameters(), shape.Alpha),
+            (LensProjection.Orthographic shape, var header) => Windowed(header with { kind = shading_camera_projection.orthographic }, shape.Window, None),
+            (LensProjection.Equirectangular, var header) => header with { kind = shading_camera_projection.equirectangular, size = new Vector2(float.Tau, float.Pi) },
+            (LensProjection.Cylindrical shape, var header) => Windowed(header with { kind = shading_camera_projection.cylindrical }, shape.Window, None),
+            (LensProjection.Equidistant shape, var header) => ShadingTypes.shading_camera_spanning(
                 header with { kind = shading_camera_projection.fisheye, sweep = (float)shape.Sweep.Radians }, (float)shape.Sweep.Radians, shape.Extent.ShortSide),
-            (Projection.Equisolid shape, var header) => header with {
+            (LensProjection.Equisolid shape, var header) => header with {
                 kind = shading_camera_projection.fisheye,
                 factor = -0.5f,
                 sweep = (float)shape.Sweep.Radians,
                 size = new Vector2(1f, (float)shape.Extent.Height / shape.Extent.Width) / (float)shape.FocalRatio,
             },
-            (Projection.Stereographic shape, var header) => ShadingTypes.shading_camera_spanning(
+            (LensProjection.Stereographic shape, var header) => ShadingTypes.shading_camera_spanning(
                 header with { kind = shading_camera_projection.fisheye, factor = 0.5f }, (float)shape.Sweep.Radians, shape.Extent.Width),
-            (Projection.Panini shape, var header) => ShadingTypes.shading_camera_spanning(
+            (LensProjection.Panini shape, var header) => ShadingTypes.shading_camera_spanning(
                 header with { kind = shading_camera_projection.panini, panini = new Vector2(shape.Distance, shape.Compression) }, (float)shape.Field.Radians, shape.Extent.Width),
         };
 

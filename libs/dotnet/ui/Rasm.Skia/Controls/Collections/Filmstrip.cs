@@ -90,34 +90,19 @@ internal sealed record Filmstrip<T>(CollectionView<T> Collection, CollectionRows
             && frame.Count * rest + (frame.Lead.IsSome ? float.Max(0f, selected - rest) : 0f) > Extents.WithoutGaps(size.Width, gap, frame.Count);
         float spacing = dense ? film.DenseGap.Map(theme.Points).IfNone(gap) : gap;
         float room = float.Max(0f, Extents.WithoutGaps(size.Width, spacing, frame.Count) - (adding ? size.Height + spacing : 0f));
-        double totalWeight = frame.Weights.Sum(static weight => (double)weight);
-        float Clamped(float width) => float.Clamp(width, least, float.Max(rest, least));
-        int siblings = frame.Count - (frame.Lead.IsSome ? 1 : 0);
-        float selectedWidth = dense && film.Widths != FramePolicy.PinnedChosen && frame.Lead.IsSome
-            ? float.Clamp(room - siblings * least, least, float.Max(least, selected)) : selected;
-        float reserve = frame.Lead.IsSome ? selectedWidth : 0f;
-        float basis = Clamped((room - reserve) / int.Max(1, siblings));
-        int? hovered = frame.Over.ToNullable();
-        Seq<Option<float>> fixedWidths = frame.Weights.Map((weight, index) => (weighed, frame.Lead == Some(index), dense, hovered) switch {
-            (true, _, _, _) => Some((float)(room * (weight / totalWeight))),
-            (false, true, _, _) => Some(selectedWidth),
-            (false, false, false, int at) when at == index => Some(hoveredWidth),
-            (false, false, false, _) => Some(rest),
-            (false, false, true, int at) when at == index => Some(float.Max(basis, magnifiedWidth)),
-            (false, false, true, int at) => neighbors.At(int.Abs(index - at) - 1).Map(neighbor => float.Max(basis, neighbor)),
-            (false, false, true, null) => None,
-        }).Strict();
-
-        (int elastic, float fixedTotal) = fixedWidths.Fold((Elastic: 0, Fixed: 0f), static (totals, width) =>
-            (totals.Elastic + (width.IsNone ? 1 : 0), totals.Fixed + width.IfNone(0f)));
-        float normal = elastic is 0 ? rest : Clamped((room - fixedTotal) / elastic);
-        float excess = fixedTotal - reserve - (siblings - elastic) * least;
-        float reduction = dense && excess > 0f ? float.Clamp((room - reserve - siblings * least) / excess, 0f, 1f) : 1f;
-        float Reduced(float width) => float.Lerp(least, float.Max(least, width), reduction);
-        Seq<float> widths = fixedWidths.Map((width, index) => weighed ? width.IfNone(0f) : float.Max(least,
-            (dense && frame.Lead != Some(index) ? width.Map(Reduced) : width).IfNone(normal))).Strict();
+        float share = float.Clamp((room - (frame.Lead.IsSome ? selected : 0f)) / int.Max(1, frame.Count - (frame.Lead.IsSome ? 1 : 0)), least, float.Max(rest, least));
+        Seq<float> widths = TrackSize.Distributed(frame.Weights.Map((weight, index) =>
+            (weighed, frame.Lead == Some(index), frame.Over.Map(at => int.Abs(index - at)).ToNullable()) switch {
+                (true, _, _) => new TrackSize(0f, Weight: weight),
+                (false, true, _) => Yielding(selected, tier: 2, firm: film.Widths == FramePolicy.PinnedChosen),
+                (false, false, 0) => Yielding(dense ? float.Max(share, magnifiedWidth) : hoveredWidth, tier: 1),
+                (false, false, int away) when dense && neighbors.At(away - 1).ToNullable() is float near => Yielding(float.Max(share, near), tier: 1),
+                (false, false, _) => Yielding(rest, tier: 0),
+            }), weighed || dense ? room : float.PositiveInfinity);
         float declared = float.Max(float.Max(selected, hoveredWidth), float.Max(magnifiedWidth, neighbors.Max(rest)));
         return (spacing, widths, new SKSize(float.Max(widths.Max(0f), float.Min(size.Width, declared)), size.Height));
+
+        TrackSize Yielding(float width, int tier, bool firm = false) => new(float.Max(least, width), Floor: firm ? float.Max(least, width) : least, Tier: tier);
     }
 
     // --- [COMPARISON]

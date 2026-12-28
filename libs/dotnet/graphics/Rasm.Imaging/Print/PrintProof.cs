@@ -71,9 +71,9 @@ public sealed partial record PagePhotograph {
     public PanoramaProjection Lens { get; init; } = new PanoramaProjection.Rectilinear();
 
     [Description("The lens as it draws a photograph of this many pixels")]
-    public Fin<Projection> Projected(PixelExtent extent)
+    public Fin<LensProjection> Projected(PixelExtent extent)
         => from window in ViewWindow.Centered((float)(Focus.SensorHeight / Focus.FocalLength) * extent.Width / extent.Height, extent)
-           from seen in Lens.Of(new Projection.Rectilinear(extent, window))
+           from seen in Lens.Of(new LensProjection.Rectilinear(extent, window))
            select seen;
 }
 

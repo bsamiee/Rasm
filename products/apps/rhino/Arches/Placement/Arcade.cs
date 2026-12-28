@@ -1,8 +1,7 @@
+using System.ComponentModel;
 using System.Text.Json.Serialization;
-using MathNet.Numerics.RootFinding;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Rhino.FileIO;
@@ -108,6 +107,9 @@ internal sealed record Arcade(int Bays = 1) {
     [JsonIgnore]
     public int Lead => toSeq(Range(0, Bays)).Find(bay => OwnAt(bay).IsNone).IfNone(0);
 
+    [Description("Arches of the row altered on their own")]
+    internal Seq<int> Altered => toSeq(Range(0, Bays)).Filter(bay => OwnAt(bay).IsSome).Strict();
+
     internal Seq<Option<double>> Widths => toSeq(Range(0, Bays)).Map(bay => OwnAt(bay).Map(static own => own.Length)).Strict();
 
     public Option<Arch> OwnAt(int bay) => Own.At(bay).Flatten();
@@ -118,7 +120,7 @@ internal sealed record Arcade(int Bays = 1) {
            let piers = arch.Piers
            from finite in Fault.Unless(piers.ForAll(static pier => pier is >= 0d and < double.PositiveInfinity), ArchReason.Degenerate, piers)
            from spans in Rail.Match(
-               Some: rail => rail.Bays(Widths, piers, arch.Length).Bind(bays => bays.Traverse(arch.Span.Along).As()),
+               Some: rail => rail.Bays(Widths.Map(width => width || Some(arch.Length)).Strict(), piers).Bind(bays => bays.Traverse(arch.Span.Along).As()),
                None: () => Straight(arch, Widths.Map(width => width.IfNone(arch.Length)).Strict(), piers))
            select spans;
 
@@ -136,71 +138,6 @@ internal sealed record Arcade(int Bays = 1) {
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class ArcadeRail {
-    private sealed class Division(Curve curve, Seq<Option<double>> widths, Seq<double> piers) {
-        private readonly Line _ends = new(curve.PointAtStart, curve.PointAtEnd);
-        private readonly Option<Arc> _circle = curve.TryGetArc(out Arc arc) ? arc : None;
-
-        private Seq<(double Length, bool Opening)> Steps(double span)
-            => widths.Map((width, bay) => Seq((width.IfNone(span), true), (piers.At(bay).IfNone(0d), false))).Flatten()
-                .Filter(static step => step.Item1 > 0d).Strict();
-
-        public Fin<Seq<Line>> Bays(double span) {
-            Seq<(double Length, bool Opening)> steps = Steps(span);
-            return from open in Fault.Unless(span is > RhinoMath.ZeroTolerance and < double.PositiveInfinity, ArchReason.Degenerate, span)
-                   from points in widths is [_]
-                       ? Fault.Unless(double.Abs(span - _ends.Length) <= span * RhinoMath.SqrtEpsilon, ArchReason.CurveShort, span).Map(_ => Seq(_ends.From, _ends.To))
-                       : _circle.Match(Some: circle => Turned(circle, steps), None: () => Walked(curve, steps, 4d * steps.Count * RhinoMath.SqrtEpsilon).Map(stations => stations.Map(curve.PointAt)))
-                   from whole in Fault.Unless(points.Count > steps.Count, ArchReason.CurveShort, steps.Count)
-                   select steps.Map(static (step, index) => (step.Opening, Index: index)).Filter(static row => row.Opening)
-                       .Map(row => new Line(points[row.Index], points[row.Index + 1])).Strict();
-        }
-
-        private static Fin<Seq<Point3d>> Turned(Arc circle, Seq<(double Length, bool Opening)> steps)
-            => from turns in steps.Traverse(step => Angle(step.Length, circle)).As()
-               let starts = turns.Scan(0d, static (at, turn) => at + turn).Strict()
-               from room in Fault.Unless(starts[^1] <= circle.Angle * (1d + RhinoMath.SqrtEpsilon), ArchReason.CurveShort, (starts[^1], circle.Angle))
-               select starts.Map(at => circle.PointAt(circle.AngleDomain.T0 + double.Min(circle.Angle, at))).Strict();
-
-        private static Fin<double> Angle(double chord, Arc circle) {
-            double ratio = chord / (2d * circle.Radius);
-            return Fault.Unless(ratio is >= 0d and <= 1d + RhinoMath.ZeroTolerance, ArchReason.CurveShort, chord)
-                .Map(_ => 2d * double.Asin(double.Min(1d, ratio)));
-        }
-
-        public Fin<double> Span() {
-            Seq<double> held = (piers + widths.Somes()).Strict();
-            int sharing = widths.Count(static width => width.IsNone);
-            return widths is [_] ? Positive(_ends.Length) : _circle.Match(
-                Some: circle => from turns in held.Traverse(length => Angle(length, circle)).As()
-                                let opening = (circle.Angle - turns.Sum(static turn => turn)) / sharing
-                                from room in Fault.Unless(opening > 0d, ArchReason.CurveShort, held)
-                                from width in Positive(2d * circle.Radius * double.Sin(opening / 2d))
-                                select width,
-                None: () => Positive((curve.GetLength() - held.Sum(static length => length)) / sharing).Bind(Fitted));
-        }
-
-        private static Fin<double> Positive(double width)
-            => Fault.Unless(width is > RhinoMath.ZeroTolerance and < double.PositiveInfinity, ArchReason.CurveShort, width).Map(_ => width);
-
-        private Fin<double> Fitted(double widest) {
-            Point3d end = curve.PointAtEnd;
-            Fin<double> Overshoot(double span) {
-                Seq<(double Length, bool Opening)> steps = Steps(span);
-                return Walked(curve, steps.Init, RhinoMath.SqrtEpsilon).Map(stations =>
-                    stations.At(steps.Count - 1).Map(start => end.DistanceTo(curve.PointAt(start)) - steps[^1].Length).IfNone(-span));
-            }
-
-            double tolerance = widest * RhinoMath.SqrtEpsilon;
-            return Overshoot(widest).Bind(last => last >= -tolerance ? widest
-                : Try.lift<double>(() => Brent.TryFindRoot(span => Overshoot(span).ThrowIfFail(), tolerance, widest, tolerance, 100, out double root)
-                    ? root : Fault.Of(ArchReason.CurveShort, widest)).Run());
-        }
-
-        private static Fin<Seq<double>> Walked(Curve curve, Seq<(double Length, bool Opening)> steps, double share)
-            => Tolerances.Validated(steps.Min(static step => step.Length) * share, RhinoMath.SqrtEpsilon, RhinoMath.DefaultAngleTolerance)
-                .Bind(tolerances => new Spacing.Chords(steps.Map(static step => step.Length).Strict()) { Maximum = steps.Count }.On(tolerances, curve));
-    }
-
     public static Fin<ArcadeRail> Of(Curve curve)
         => Fault.Unless(curve.IsValid, RhinoReason.Invalid, curve.ObjectType).Bind(_ =>
             Conversions.Present(curve.ToJSON(new SerializationOptions())).Map(Create).ToFin(Fault.Of(RhinoReason.Unwritable, curve.ObjectType)));
@@ -213,11 +150,6 @@ internal sealed partial class ArcadeRail {
     public Fin<ArcadeRail> Moved(Transform motion)
         => Read(curve => Fault.Unless(curve.Transform(motion), RhinoReason.Declined, motion).Bind(_ => Of(curve)));
 
-    internal Fin<double> Span(Seq<Option<double>> widths, Seq<double> piers) => Read(curve => new Division(curve, widths, piers).Span());
-
-    internal Fin<Seq<Line>> Bays(Seq<Option<double>> widths, Seq<double> piers, Option<double> span = default)
-        => Read(curve => {
-            Division division = new(curve, widths, piers);
-            return span.Match(division.Bays, () => division.Span().Bind(division.Bays));
-        });
+    internal Fin<Seq<Line>> Bays(Seq<Option<double>> widths, Seq<double> piers)
+        => Read(curve => new CurveBays(widths, piers).On(curve).MapFail(inner => Fault.Of(ArchReason.CurveShort, widths.Count, inner: inner)));
 }

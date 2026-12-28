@@ -40,7 +40,7 @@ public sealed record FlatFire : IEffect<FlatFire> {
 
     [Description("Sparks that rise with the folds of the flames and go out where the hot air ends")]
     public Option<Scatter> Sparks { get; init; } = new Scatter(ShortSideLength.Create(0.032f), ShortSideLength.Create(0.0018f)) {
-        Density = 0.16f, Brightness = 3f, Sizes = Patterns.Distribution.PerLevel(0.75f, 1), Life = NodaTime.Duration.FromSeconds(1.1d), Onset = 0.08f,
+        Density = 0.16f, Brightness = 3f, Sizes = Distribution.PerLevel(0.75f, 1), Life = NodaTime.Duration.FromSeconds(1.1d), Onset = 0.08f,
     };
 
     [Description("Heat sparks glow at, from those that have cooled to fresh ones, where the flames have no colors of their own")]

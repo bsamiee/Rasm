@@ -220,6 +220,11 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     [Description("Draws a picture of the frame, or as much of it as a key lets through, over another picture or over nothing")]
     public IO<TextureLease> Run(FramePicture picture, PixelExtent size, MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default,
         Option<ColorEncoding> output = default, Option<(FrameKey Key, Option<FramePicture> Under)> keyed = default)
+        => Run(picture, size, static _ => Reading.Pure(unit).As(), format, crop, output, keyed).Map(static ran => ran.Picture);
+
+    [Description("Draws the same, and reads what it measures of the drawn picture in the same pass")]
+    public IO<(TextureLease Picture, T Value)> Run<T>(FramePicture picture, PixelExtent size, Func<Picture, Reading<T>> read, MTLPixelFormat format = MTLPixelFormat.RGBA16Float,
+        Option<Rectangle> crop = default, Option<ColorEncoding> output = default, Option<(FrameKey Key, Option<FramePicture> Under)> keyed = default)
         => Stable(frame => {
             PixelExtent extent = crop.IsSome ? Extent : size;
             return from top in Pictured(frame, picture, extent)
@@ -228,8 +233,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                    from root in keyed.Match(
                        Some: held => Keyed(frame, top, held.Key, held.Under, extent, linear).Map(pass => pass.Converted(linear, target)),
                        None: () => IO.pure(top.Pass.Converted(top.Encoding, target)))
-                   from ran in Targeted(frame, root, extent, size, Reading.Pure(unit).As(), format, crop)
-                   select ran.Picture;
+                   from ran in Targeted(frame, root, extent, size, read(root), format, crop)
+                   select ran;
         });
 
     private IO<Picture> Keyed(Exposure frame, (Picture Pass, ColorEncoding Encoding) top, FrameKey key, Option<FramePicture> under, PixelExtent extent, ColorEncoding linear)

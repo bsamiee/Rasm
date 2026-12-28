@@ -65,7 +65,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
         bool viewed = Surfaces.Exists(static row => row.Role == PlaneRole.Depth) || Strokes.Exists(static stroke => stroke.World.IsSome);
         return Strokes.IsEmpty && Paper.IsNone ? Option<EffectResult>.None :
             from depth in Measured ? context.Required(PlaneRole.Depth).Map(Some) : Fin.Succ(context.Guide(PlaneRole.Depth))
-            from lens in viewed ? context.View.Map(static camera => Some(camera.Lens)) : Fin.Succ(Option<Projection>.None)
+            from lens in viewed ? context.View.Map(static camera => Some(camera.Lens)) : Fin.Succ(Option<LensProjection>.None)
             from surfaces in Surfaces.Traverse(row => context.Required(row.Role).Map(guide => (row.Line, Source: (row.Marks, Guide: guide)))).As()
             from masked in Masked.Traverse(mask => mask.Place.Plane(input, context)
                 .Map(plane => plane.Map(covered => (mask.Line, Source: (Marks: (ContourMarks)new ContourMarks.Identity(), Guide: Halved(covered, context)))))).As()
