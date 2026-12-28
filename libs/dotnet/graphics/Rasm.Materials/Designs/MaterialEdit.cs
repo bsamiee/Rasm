@@ -221,6 +221,9 @@ public sealed class MaterialEdit {
             Fail: Failed);
     }
 
+    [Description("Weaves a cloth as the text of a Weaving Information File states it, and keeps the yarns it has")]
+    public static MaterialEdit Weave(string place, string file) => Of(new Change.Text(place, file));
+
     // --- [STATES]
 
     [Description("Makes these edits part of a named state of the design, as after 30 years, and leaves the design as it is")]
