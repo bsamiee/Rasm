@@ -230,7 +230,7 @@
         "reference": "Peeling Painted Wood Wall_10005_Poliigon",
         "width": 2.5,
         "formed": [
-            { "stage": "material_units", "base": "fence", "size": [1.05, 0.091], "joint": [0.0012, 0.0015], "depth": 0.007, "tolerance": { "size": [0, 0.00055], "thickness": 0.0006 }, "edge": { "width": 0.001, "depth": 0.001 } },
+            { "stage": "material_units", "base": "fence", "size": [1.05, 0.096], "joint": [0.0012, 0.0015], "depth": 0.007, "tolerance": { "size": [0, 0.00055], "thickness": 0.0006 }, "edge": { "width": 0.001, "depth": 0.001 } },
             { "stage": "material_sawing", "base": "plain" },
             { "stage": "material_log", "wood": "larch", "stem": "conifer", "grain": "straight", "trees": 12 },
             { "stage": "material_tooling", "base": "bandsawn" },
@@ -238,34 +238,55 @@
             {
                 "stage": "material_paint",
                 "coats": [
-                    { "name": "first", "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.7, "ior": 1.5 }, "pigments": { "colorants": [{ "name": "sage", "pigment": { "color": [0.15, 0.19, 0.135], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 }, "strokes": "brush", "seed": 87 },
+                    {
+                        "name": "first",
+                        "film": { "thickness": 0.0002, "leveling": 0.002, "cling": 0.3, "roughness": 0.7, "ior": 1.5 },
+                        "pigments": { "colorants": [{ "name": "sage", "pigment": { "color": [0.103, 0.125, 0.102], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
+                        "strokes": "brush",
+                        "seed": 87
+                    },
                     {
                         "name": "second",
-                        "film": { "thickness": 0.00035, "leveling": 0.002, "cling": 0.3, "roughness": 0.8, "ior": 1.5 },
+                        "film": { "thickness": 0.00035, "leveling": 0.002, "cling": 0.3, "roughness": 0.88, "ior": 1.5 },
                         "pigments": { "colorants": [{ "name": "umber", "pigment": { "color": [0.052, 0.029, 0.022], "scattering": 250000 }, "share": 0.32 }], "chalking": 0.025 },
-                        "strokes": "brush",
+                        "strokes": { "base": "brush", "missed": 0.0012, "compliance": 0.011, "load": 0.126, "wiping": 0.055 },
                         "seed": 88,
                         "loss": {
-                            "fronts": { "preference": { "reach": 0.01, "clustering": 0.8, "cluster": 0.8, "seam": 3.8 }, "sites": { "spacing": 0.5, "delay": 9, "speed": 0.012, "speed_spread": 1.5, "raggedness": 0.5, "generations": 4 }, "seed": 85 },
-                            "breakage": 0.09,
-                            "scatter": 0.002,
-                            "crazing": 0.003,
-                            "age": 0.32
+                            "age": 2.08,
+                            "fronts": { "sites": { "spacing": 0.29, "delay": 25, "speed": 0.0039, "speed_spread": 0.8, "raggedness": 0.37, "generations": 3 }, "preference": { "reach": 0.018, "clustering": 0.37, "cluster": 0.41, "seam": 1.5 }, "seed": 13 },
+                            "breakage": 0.023,
+                            "scatter": 0.00045,
+                            "crazing": 0.0011
                         },
                         "cracks": {
                             "base": "aged_paint",
                             "pattern": {
-                                "network": { "walls": { "amplitude": 0.000447, "wavelength": 0.112, "hurst": 0.9 }, "spacing": 0.03, "length": 0.09, "attitude": { "strike": 1.5708 }, "turn": 0.2, "spread": 0.8, "bend": 0.5, "share": 1, "aperture_spread": 0.6, "scaling": 0.7, "finest": 0.013, "division": 1, "seed": 84 }
+                                "network": {
+                                    "walls": { "amplitude": 0.000447, "wavelength": 0.112, "hurst": 0.9 },
+                                    "spacing": 0.03,
+                                    "length": 0.09,
+                                    "attitude": { "strike": 1.5708 },
+                                    "turn": 0.2,
+                                    "spread": 0.8,
+                                    "bend": 0.5,
+                                    "share": 0.37,
+                                    "aperture_spread": 0.6,
+                                    "scaling": 0.7,
+                                    "finest": 0.013,
+                                    "division": 1,
+                                    "seed": 84,
+                                    "maturity": 0.88
+                                }
                             },
                             "depth": 0,
                             "spacing": 0.371,
                             "closest": 20,
-                            "loss": 0.013
+                            "loss": 0.004,
+                            "loosened": 12
                         }
                     }
                 ]
-            },
-            { "stage": "material_growth", "base": "moss", "cover": { "fronts": { "sites": { "delay": 990 } } } }
+            }
         ]
     }
 ]
