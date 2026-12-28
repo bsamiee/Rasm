@@ -17,7 +17,16 @@ public struct Evolved<State: Sendable>: Sendable {
     public let share: Double
 }
 
+private struct SolverLane: Hashable, Sendable { let index: Int }
+
+internal struct SolverSeat: Hashable, Sendable {
+    let slot: ComputeEffectSession.Slot
+    let place: ComputeEffectSession.Identity
+    let reader: ComputeEffectSession.Slot?
+}
+
 internal struct SolverReader: Sendable {
+    let slot: ComputeEffectSession.Slot
     let time: Double
     let takes: Bool
     var isExact = true
@@ -57,25 +66,45 @@ extension ComputeEffectSession {
         step: (State, SimulationStep, inout PassGraph) throws(RenderingError) -> [Pass]
     ) throws(RenderingError) -> Evolved<State> {
         try RenderingError.require(clock.isValid && time.isFinite, .parameters)
-        let (state, run) = try running(owner, for: Identity(repeat each key), over: extent, keeping: parts, in: graph, make: make)
+        let (reader, sought) = storage.held.withLock { held in (held.reader, held.sought) }
+        let seat = SolverSeat(slot: Slot(scope: scope, owner: ObjectIdentifier(owner)), place: stage.place, reader: reader?.slot)
+        let taken = storage.held.withLock { held in held.seats[seat] }
+        let (shown, aim) = (reader?.time ?? time, sought.map { screen in stage.time(at: screen) })
+        let lane = taken?.lane ?? 0
+        let own = sought == nil || lane == 0 ? self : instance(SolverLane(index: lane))
+        let (state, run) = try own.running(owner, for: Identity(repeat each key), over: extent, keeping: parts, in: graph, make: make)
         let (isOpen, again) = (graph.isPrepared(storage), graph.isPrepared(run))
-        let (reader, sought) = storage.held.withLock { held in
-            held.evolved = (isOpen ? held.evolved : []) + (again ? [] : [(scope: scope, run: run)])
-            return (held.reader, held.sought)
+        var course = run.courses.withLock { courses in again ? courses.recorded : courses.submitted }
+        let (goal, moment) = (aim ?? shown, aim ?? time)
+        let isBack: Bool = moment < (taken?.moment ?? course.aim)
+        let isAwaited: Bool = aim.map { aim in reader?.takes ?? (clock.tick(reaching: time) >= clock.tick(reaching: aim)) } ?? false
+        let isPassed: Bool = isAwaited && !isBack && course.isAhead(of: time, by: clock)
+        let isShared = storage.held.withLock { held in
+            held.seats[seat] = (lane: lane, moment: moment)
+            return held.seats.contains { other, held in other.slot == seat.slot && other != seat && held.lane == lane }
         }
+        switch isPassed && isShared {
+        case true:
+            storage.held.withLock { held in
+                let lanes = held.seats.compactMap { other, held in other.slot == seat.slot ? held.lane : nil }
+                held.seats[seat] = (lane: (lanes.max() ?? 0) + 1, moment: moment)
+            }
+            return try evolve(owner, for: key, over: extent, keeping: parts, clock: clock, to: time, retakes: retakes, decidedBy: past, into: &graph, make: make, step: step)
+        case false: ()
+        }
+        storage.held.withLock { held in held.evolved = (isOpen ? held.evolved : []) + (again ? [] : [(scope: own.scope, run: run)]) }
         graph.onSubmission(of: storage) { [storage] in withExtendedLifetime(storage) {} }
         graph.onSubmission(of: run) { run.courses.withLock { courses in courses.submitted = courses.recorded } }
-        let (seeks, aim, shown) = (sought != nil, sought.map { screen in stage.time(at: screen) }, reader?.time ?? time)
-        var course = run.courses.withLock { courses in again ? courses.recorded : courses.submitted }
-        let isStill = !again && course.aim == aim ?? shown
+        let isStill = !again && course.aim == goal
         func passes(of next: SimulationStep, takes: Bool = true) throws(RenderingError) -> (passes: [Pass], isExact: Bool) {
-            let outer = storage.held.withLock { held in exchange(&held.reader, with: SolverReader(time: shown, takes: takes)) }
+            let asking = SolverReader(slot: Slot(scope: own.scope, owner: ObjectIdentifier(owner)), time: shown, takes: takes)
+            let outer = storage.held.withLock { held in exchange(&held.reader, with: asking) }
             defer { storage.held.withLock { held in held.reader = outer } }
             let passes = try step(state, next, &graph)
             return (passes, storage.held.withLock { held in held.reader?.isExact ?? true })
         }
         func take(_ next: SimulationStep, along way: SolverCourse.Way? = nil) throws(RenderingError) {
-            let read = try passes(of: next)
+            let read = try passes(of: next, takes: way?.counts ?? true)
             try EffectLibrary.encode(read.passes, into: &graph, label: String(describing: owner))
             course.take(next, along: way, isExact: read.isExact)
         }
@@ -86,9 +115,15 @@ extension ComputeEffectSession {
             try Self.copy(origin.memory, to: run.memory, into: &graph)
         }
         course.origin = nil
-        course.begin(at: time, of: shown, aiming: aim, by: clock, on: stage, again: again, needed: seeks && reader?.takes == true)
-        let way = course.way(to: time, seeks: seeks, remembering: past)
-        let steps = way.map { way in course.steps(along: way, until: time, reading: seeks && reader != nil) } ?? []
+        let latest: Double? =
+            switch (isBack, isAwaited, isPassed) {
+            case (true, true, _), (false, _, true): time
+            case (true, false, _): max(time, goal)
+            case (false, _, false): nil
+            }
+        course.begin(at: time, aiming: goal, by: clock, on: stage, toward: sought, again: again, backTo: latest)
+        let way = course.way(to: time, needed: isAwaited && reader != nil, remembering: past)
+        let steps = way.map { way in course.steps(along: way, until: time, needed: sought == nil ? nil : reader?.takes) } ?? []
         switch (way?.begins, way?.slot) {
         case (true?, _): course.leave()
         case (_, let slot?):
@@ -103,12 +138,13 @@ extension ComputeEffectSession {
                 course.keep(in: slot)
             }
         }
-        switch (steps.isEmpty, seeks && !course.isExact(at: time, seeks: seeks), course.reached) {
+        let isWaiting: Bool = sought != nil && !course.isExact(at: time) && !course.isAhead(of: time, by: clock)
+        switch (steps.isEmpty, isWaiting, course.reached) {
         case (true, true, _): _ = try passes(of: clock.step(reaching: time), takes: false)
         case (true, false, let state?) where retakes && isStill: try take(state.step)
         case _: ()
         }
-        let isExact = course.isExact(at: time, seeks: seeks)
+        let isExact = course.isExact(at: time)
         run.courses.withLock { [course] courses in courses.recorded = course }
         storage.held.withLock { held in held.reader?.isExact = isExact && held.reader?.isExact == true }
         return Evolved(state: state, last: course.reached?.step ?? SimulationStep(index: 0, time: time, seconds: 0), share: course.share(at: time))

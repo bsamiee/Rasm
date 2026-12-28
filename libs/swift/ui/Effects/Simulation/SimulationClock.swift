@@ -61,6 +61,7 @@ public struct SimulationStep: Hashable, Sendable {
 internal struct StageTime: Sendable {
     var shift = 0.0
     var turn: Int? = nil
+    var place = ComputeEffectSession.Identity.root
     var paced: (@Sendable (Double) -> Double)? = nil
 
     func shown(at screen: Double) -> Double { paced?(screen) ?? screen }
@@ -89,7 +90,6 @@ internal struct SolverCourse: Sendable {
         let step: SimulationStep
         var start: Double
         var whole = Double.infinity
-        var frame = 0.0
 
         func serves(from first: Double) -> Bool { start <= first || whole <= step.time }
     }
@@ -97,6 +97,7 @@ internal struct SolverCourse: Sendable {
     struct Way: Sendable {
         var slot: Int? = nil
         var begins = false
+        var counts = true
         var whole = Double.infinity
         let next: Double
     }
@@ -104,6 +105,7 @@ internal struct SolverCourse: Sendable {
     private struct Search: Sendable {
         static let mostBeginnings = 3
 
+        let screen: Double
         let goal: Double
         var first: Double? = nil
         var beginnings = 0
@@ -118,7 +120,7 @@ internal struct SolverCourse: Sendable {
     private(set) var kept: [State?] = []
     var origin: (memory: [any MTLAllocation], extent: [Int])? = nil
     private(set) var aim = -Double.infinity
-    private var frame = 0.0
+    private var screen: Double? = nil
     private var stage = StageTime()
     private var time = 0.0
     private var owed = 0.0
@@ -138,47 +140,57 @@ internal struct SolverCourse: Sendable {
         return reached?.step.index == 0 ? 1 : min(max(0, share), 1)
     }
 
-    func isExact(at time: Double, seeks: Bool) -> Bool {
-        let first: Double = seeks ? clock.time(of: search?.first ?? 0) : 0
-        let isSettled: Bool = seeks && search?.isSettled == true
-        return reached.map { state in
-            let isShown: Bool = frame >= state.frame || clock.spans(time, endingAt: state.step)
-            let isReached: Bool = isShown && clock.tick(of: state.step) >= clock.tick(reaching: time)
-            return isReached && (isSettled || state.serves(from: first))
-        } ?? false
+    func isExact(at time: Double) -> Bool {
+        reached.map { state in clock.spans(time, endingAt: state.step) && clock.tick(of: state.step) >= clock.tick(reaching: time) && isWhole(state) } ?? false
     }
 
-    private func restarted(at step: SimulationStep, in frame: Double) -> State { State(step: step, start: clock.time(of: clock.tick(of: step) + 1), frame: frame) }
+    func isAhead(of time: Double, by clock: SimulationClock) -> Bool { reached.map { state in !clock.spans(time, endingAt: state.step) && isWhole(state) } ?? false }
+
+    private func isWhole(_ state: State) -> Bool {
+        let first: Double = screen == nil ? 0 : clock.time(of: search?.first ?? 0)
+        let isSettled: Bool = screen != nil && search?.isSettled == true
+        return isSettled || state.serves(from: first)
+    }
+
+    private func restarted(at step: SimulationStep) -> State { State(step: step, start: clock.time(of: clock.tick(of: step) + 1)) }
 
     // --- [WAYS]
 
-    mutating func begin(at time: Double, of frame: Double, aiming aim: Double? = nil, by clock: SimulationClock, on stage: StageTime, again: Bool = false, needed: Bool = false) {
+    mutating func begin(at time: Double, aiming aim: Double, by clock: SimulationClock, on stage: StageTime, toward screen: Double? = nil, again: Bool = false, backTo latest: Double? = nil) {
         let backlog = behind
-        let sought: Double? = needed ? nil : aim
-        let latest: Double = sought ?? max(time, frame)
-        reached = reached.flatMap { state in sought ?? frame >= state.frame || clock.spans(latest, endingAt: state.step) ? state : nil }
+        reached = reached.flatMap { state in
+            let isKept: Bool = latest.map { latest in clock.spans(latest, endingAt: state.step) } ?? true
+            return isKept ? state : nil
+        }
         owed = again ? owed : reached == nil ? 0 : backlog
         (self.time, taken) = again ? (max(self.time, time), taken) : (time, 0)
-        (self.clock, self.stage, self.aim, self.frame) = (clock, stage, aim ?? frame, frame)
+        (self.clock, self.stage, self.aim, self.screen) = (clock, stage, aim, screen)
         search?.isTurn = again && search?.isTurn == true
     }
 
-    mutating func way(to time: Double, seeks: Bool = false, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil) -> Way? {
+    mutating func way(to time: Double, needed isNeeded: Bool = false, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)? = nil) -> Way? {
         forgets = past != nil
-        return seeks ? sought(at: clock.tick(reaching: time), remembering: past) : shown(at: clock.tick(reaching: time), remembering: past)
+        let target = clock.tick(reaching: time)
+        switch screen {
+        case let screen?: return sought(at: target, toward: screen, needed: isNeeded, remembering: past)
+        case nil: return shown(at: target, remembering: past)
+        }
     }
 
-    private mutating func sought(at target: Double, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)?) -> Way? {
-        var search = search(for: clock.tick(reaching: aim))
+    private mutating func sought(
+        at target: Double, toward screen: Double, needed isNeeded: Bool, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)?
+    ) -> Way? {
+        var search = search(toward: screen, for: clock.tick(reaching: aim))
         let first = search.first ?? past.map { past in first(toward: search.goal, remembering: past) } ?? 0
         let way = resumed(to: target, from: first, in: search)
         search.first = first
         let isDue: Bool = search.asked.map { asked in target >= asked } ?? (target == way?.next)
-        search.isTurn = search.isTurn || isDue
+        let isNear: Bool = way.map { way in !way.begins || target - way.next < clock.reach } ?? false
+        search.isTurn = search.isTurn || isDue || isNeeded && isNear
         let next = way.flatMap { way in search.isTurn && way.next <= target ? way : nil }
         search.beginnings += next?.begins == true ? 1 : 0
         self.search = search
-        return next ?? (reached == nil ? Way(begins: true, next: target) : nil)
+        return next ?? (reached == nil ? Way(begins: true, counts: false, next: target) : nil)
     }
 
     private func shown(at target: Double, remembering past: (@Sendable (SimulationStep) -> Pass.Plan.Past?)?) -> Way {
@@ -208,20 +220,25 @@ internal struct SolverCourse: Sendable {
         }
     }
 
-    func steps(along way: Way, until time: Double, reading isRead: Bool = false) -> [SimulationStep] {
+    func steps(along way: Way, until time: Double, needed isNeeded: Bool? = nil) -> [SimulationStep] {
         let last: State? = way.slot.flatMap { slot in kept[slot] } ?? reached
         let index = way.begins ? 0 : last.map { state in state.step.index + 1 } ?? 0
-        let limit: Double = isRead ? clock.reach : max(0, clock.most - Double(taken))
         let owed: Double = clock.tick(reaching: time) - way.next + 1
+        let limit: Double =
+            switch (isNeeded, way.begins) {
+            case (true?, false): owed
+            case (.some, _): clock.reach
+            case (nil, _): max(0, clock.most - Double(taken))
+            }
         let count = Int(max(0, min(owed, way.begins ? limit + 1 : limit)))
         return (0..<count).map { offset in clock.step(index + offset, at: way.next + Double(offset)) }
     }
 
     // --- [SEEKING]
 
-    private func search(for goal: Double) -> Search {
+    private func search(toward screen: Double, for goal: Double) -> Search {
         let beginnings = search?.isSettled == true ? Search.mostBeginnings : 0
-        return search.flatMap { search in search.goal == goal ? search : nil } ?? Search(goal: goal, beginnings: beginnings)
+        return search.flatMap { search in search.screen == screen ? search : nil } ?? Search(screen: screen, goal: goal, beginnings: beginnings)
     }
 
     private func first(toward goal: Double, remembering past: @escaping @Sendable (SimulationStep) -> Pass.Plan.Past?) -> Double {
@@ -234,16 +251,17 @@ internal struct SolverCourse: Sendable {
 
     mutating func next(toward screen: Double, looping seconds: Double?, after shown: Double?) -> Double? {
         let time = stage.time(at: screen)
-        var search = search(for: clock.tick(reaching: time))
+        let goal = clock.tick(reaching: time)
+        var search = search(toward: screen, for: goal)
         var seen = self
-        seen.begin(at: time, of: time, aiming: time, by: clock, on: stage)
-        let way = seen.resumed(to: search.goal, from: search.first ?? 0, in: search)
+        seen.begin(at: time, aiming: time, by: clock, on: stage, toward: screen, backTo: time < aim ? time : nil)
+        let way = seen.resumed(to: goal, from: search.first ?? 0, in: search)
         let isKnown = search.first != nil || !forgets || way?.begins != true
         let round: Double = seconds.map { seconds in (stage.shown(at: screen) / seconds).rounded(.down) } ?? 0
         let isShown = stage.turn.map { turn in Double(turn) >= round } ?? true
         let next = way.map { way in stage.screen(reaching: clock.time(of: way.next), until: screen) }
         let isStuck = next != nil && next == shown && search.asked == way?.next
-        search.asked = isKnown ? way?.next ?? search.goal + 1 : nil
+        search.asked = isKnown ? way?.next ?? goal + 1 : nil
         self.search = search
         return isKnown && isShown && !isStuck ? next : nil
     }
@@ -258,15 +276,15 @@ internal struct SolverCourse: Sendable {
 
     mutating func take(_ step: SimulationStep, along way: Way? = nil, isExact: Bool) {
         let earlier = reached.flatMap { state in step == state.step || step.follows(state.step) ? state : nil }
-        let next = State(step: step, start: earlier?.start ?? step.time, whole: earlier?.whole ?? way?.whole ?? .infinity, frame: frame)
-        reached = isExact ? next : restarted(at: step, in: frame)
+        let next = State(step: step, start: earlier?.start ?? step.time, whole: earlier?.whole ?? way?.whole ?? .infinity)
+        reached = isExact ? next : restarted(at: step)
         taken += step.index > 0 ? 1 : 0
     }
 
     func moved(from memory: [any MTLAllocation], over extent: [Int], keeping room: Int) -> Self {
         var course = self
         course.origin = reached.flatMap { _ in origin ?? (memory: memory, extent: extent) }
-        (course.reached, course.kept) = (reached.map { state in restarted(at: state.step, in: state.frame) }, Array(repeating: nil, count: room))
+        (course.reached, course.kept) = (reached.map { state in restarted(at: state.step) }, Array(repeating: nil, count: room))
         return course
     }
 
