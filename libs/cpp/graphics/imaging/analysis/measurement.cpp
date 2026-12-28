@@ -58,7 +58,7 @@ auto planned(const imaging_measurement& measurement, const scheduling_request& r
             const auto finished = measurement.followed != nullptr ? imaging_measurement_role_followed : imaging_measurement_role_readings;
             Plan plan{request, finished};
             const auto content = plane(scheduling_format_any, request.width, request.height);
-            const auto table = plane(scheduling_format_rgba32_float, measured_columns, static_cast<std::uint32_t>(rows.size()));
+            const auto table = plane(scheduling_format_rgba32_float, measurement.single != 0U ? 1U : std::uint32_t{measured_columns}, static_cast<std::uint32_t>(rows.size()));
             Measured_pictures pictures{
                 .picture = plan.supplied(imaging_measurement_role_picture, content),
                 .other = plan.supplied(imaging_measurement_role_other, content),

@@ -96,14 +96,14 @@ inline auto allocatable(MTLSize cells) -> std::expected<MTLSize, scheduling::Fai
 
 // --- [FIELDS]
 
-inline auto field_of(id<MTLTexture> texture, const simulation_domain& domain, std::uint32_t slot, double time) -> field_volume {
+inline auto field_of(id<MTLTexture> texture, const simulation_domain& domain, std::uint32_t slot, double time) -> field_picture {
     const auto beyond = [&](std::size_t axis) {
         const auto lower = std::span{domain.lower}[axis];
         const bool held = along(extent(texture), axis) == 1U || (lower == simulation_side_closed && std::span{domain.upper}[axis] == simulation_side_closed);
         return lower == simulation_side_periodic ? metal_wrap_mode_code_periodic : held ? metal_wrap_mode_code_clamp : metal_wrap_mode_code_black;
     };
     return {
-        .volume = {.texture = (__bridge void*)texture, .content = field_picture_content_data, .slot = slot},
+        .picture = {.texture = (__bridge void*)texture, .content = field_picture_content_data, .form = field_picture_form_volume, .slot = slot},
         .place = {.basis = field_basis_site},
         .extent = domain.size,
         .sides = {beyond(0U), beyond(1U), beyond(2U)},

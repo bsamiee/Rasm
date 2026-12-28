@@ -28,9 +28,8 @@ inline auto picture_field(id<MTLTexture> _Nullable picture) -> field_picture {
         .picture = {.texture = (__bridge void*)picture, .path = nullptr, .content = field_picture_content_data, .form = field_picture_form_single, .slot = 0U},
         .place = {},
         .extent = {},
+        .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
         .fit = picture_fit_stretched,
-        .across = metal_wrap_mode_code_clamp,
-        .down = metal_wrap_mode_code_clamp,
         .sampling = field_sampling_nearest,
         .texel = {},
         .layer = 0.0F

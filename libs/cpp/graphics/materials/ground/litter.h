@@ -11,6 +11,7 @@
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
+#include "graphics/materials/coatings/dye.h"
 #include "graphics/materials/composition.h"
 #include "graphics/materials/structure/blades.h"
 #include "graphics/materials/structure/constituents.h"
@@ -267,13 +268,9 @@ inline auto material_litter::operator()(const Surface_state ground) const -> Sur
     const uint spreads = load > faintest && !heap.sealed(count) ? kinds.count : 0U;
     const float halo = leaching > 0.0F ? metal::exp(-metal::max(heap.edge, 0.0F) / leaching) : float(heap.edge < 0.0F);
     const float soaked = metal::max(halo, hidden_area);
-    const auto stained = [&] {
-        const Pigment dissolved{Pigment::from(float3(tannin)).absorption * (staining * soaked), 0.0F};
-        const float3 color = (Pigment::from(ground.surface.base.rgb) + dissolved).opaque().color();
-        return with<&metal_surface_properties::base>(ground.surface, float4(color, ground.surface.base.a));
-    };
-    const Surface_state damp =
-        ground.with<&Surface_state::surface, &Surface_state::moisture>(staining * soaked > 0.0F ? stained() : ground.surface, max(ground.moisture.field(), Dual<2>(moisture * soaked)));
+    const Band_spectrum leached = Pigment::from(float3(tannin)).absorption * (staining * soaked);
+    const Surface_state damp = (staining * soaked > 0.0F ? redyed(ground, [&](const Band_spectrum own) { return own + leached; }) : ground)
+                                   .with<&Surface_state::moisture>(max(ground.moisture.field(), Dual<2>(moisture * soaked)));
     const auto laying = [&](const uint index, const Laying held) {
         const bool spread = index < spreads;
         const Heaped piece = spread ? heap_of(index).typical(reach_of(index), index) : heap.pieces[count + spreads - 1U - index];

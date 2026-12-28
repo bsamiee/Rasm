@@ -102,7 +102,7 @@ void vector_outline_tree_write(const vector_arc* _Nullable const arcs, const uin
                     .control = part.control.packed(),
                     .end_along = 0.0F,
                     .end = part.end.packed(),
-                    .source = arc.shape,
+                    .source = arc.placed,
                     .widths = {0.0F, 0.0F},
                     .shares = {0.0F, 1.0F},
                     .contour = field_none,

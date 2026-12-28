@@ -95,7 +95,7 @@ typedef struct Dither_parameters {
 
 #ifdef __METAL_VERSION__
     template <typename Screen>
-    auto offset(const uint2 position, const Screen screen) const -> float3 {
+    auto threshold(const uint2 position, const Screen screen) const -> float3 {
         const uint2 at = uint2(shading::sample_position(position) / metal::max(cell, 1.0F));
         const uint2 start = metal::select(uint2(0U), pcg(uint3(period, 0U, 0U)).xy >> 16U, period != 0U);
         switch (source) {
@@ -114,7 +114,7 @@ typedef struct Dither_parameters {
         }
     }
 
-    auto operator()(const uint2 position) const -> float3 { return offset(position, thresholds); }
+    auto operator()(const uint2 position) const -> float3 { return threshold(position, thresholds); }
 #endif
 } Dither_parameters;
 

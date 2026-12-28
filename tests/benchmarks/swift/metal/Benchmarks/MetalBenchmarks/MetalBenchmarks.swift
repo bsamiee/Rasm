@@ -15,6 +15,7 @@ let benchmarks: @Sendable () -> Void = {
     registerGround()
     registerInterface()
     registerLayers()
+    registerModels()
     registerPainting()
     registerParticles()
     registerPipelines()

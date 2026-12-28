@@ -71,7 +71,7 @@ public:
     auto domain() const -> const simulation_domain& { return domain_; }
 
     auto scene(const simulation_fluid_scene& stated, float frame) const -> std::expected<Scene, scheduling::Failure>;
-    auto field(const State& state, simulation_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_volume, scheduling::Failure>;
+    auto field(const State& state, simulation_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, scheduling::Failure>;
 
     auto blank(Step& step, const Scene& scene) const -> std::expected<State, scheduling::Failure>;
     auto stepped(Step& step, const Scene& scene, const State& before) const -> std::expected<State, scheduling::Failure>;

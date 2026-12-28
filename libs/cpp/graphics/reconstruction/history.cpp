@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "accumulation.h"
 #include "graphics/scheduling/plan.h"
 #include "graphics/scheduling/plan.hpp"
 #include "graphics/shading/camera.h"

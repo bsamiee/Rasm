@@ -7,8 +7,7 @@
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "paths.h"
-#include "tiles.h"
-#include "windows.h"
+#include "tiles.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -54,6 +53,22 @@ struct Pixel_samples {
 
     auto shared(const thread Pixel_samples& other) const -> Pixel_samples {
         return of([&](const uint group) { return rows[group] & other.rows[group]; });
+    }
+
+    auto without(const thread Pixel_samples& other) const -> Pixel_samples {
+        return of([&](const uint group) { return rows[group] & ~other.rows[group]; });
+    }
+
+    auto row(const uint at) const -> uint { return rows[at / groups][at % groups]; }
+
+    auto holds(const uint sample) const -> bool { return ((row(sample / width) >> (sample % width)) & 1U) != 0U; }
+
+    auto first() const -> uint {
+        return fold(
+            Steps<height>(),
+            uint(vector_none),
+            [&](const uint at, const uint) { return row(at) != 0U ? at * width + metal::ctz(row(at)) : uint(vector_none); },
+            [](const uint held) { return held == vector_none; });
     }
 
     auto any() const -> bool { return metal::any((rows[0U] | rows[1U] | rows[2U] | rows[3U]) != 0U); }
@@ -170,7 +185,7 @@ struct Pixel_winding {
         const float settled = metal::abs(mean - nearest) <= noise ? nearest : mean;
         const float least = metal::floor(settled);
         const auto filled = [&](const int above) { return float(winding_filled(int(least) + above, rule)); };
-        return rule == vector_fill_rule_disjoint ? metal::saturate(metal::abs(settled)) : metal::mix(filled(0), filled(1), settled - least);
+        return rule == vector_fill_rule_nonoverlapping ? metal::saturate(metal::abs(settled)) : metal::mix(filled(0), filled(1), settled - least);
     }
 };
 
@@ -212,7 +227,7 @@ struct Winding_counts {
         return fold(Steps<capacity>(depth), beyond, [&](const uint plane, const uint4 held) { return held | (planes[plane] ^ (0U - ((offset >> plane) & 1U))); });
     }
 
-    auto filled(const vector_fill_rule rule) const -> uint4 { return rule == vector_fill_rule_even_odd ? planes[0U] ^ (0U - (base & 1U)) : differing(0); }
+    auto filled(const vector_fill_rule rule) const -> uint4 { return rule == vector_fill_rule_evenodd ? planes[0U] ^ (0U - (base & 1U)) : differing(0); }
 };
 
 struct Sample_group {
@@ -222,34 +237,30 @@ struct Sample_group {
 
 // --- [OUTLINES]
 
-struct Shape_outlines {
-    constant vector_view& view;
-    const device vector_shape* shapes;
-    const device vector_placement* placements;
+struct Tile_outlines {
+    constant vector_window& window;
     const device vector_tile* tiles;
     const device vector_segment* segments;
     const device uint* areas;
 
-    auto reference(const uint shape, const uint2 pixel) const -> vector_tile_reference { return {shape, outline_tile(placements[shape], pixel / view.tile_size)}; }
-
-    auto stored(const vector_tile tile, const uint2 pixel) const -> size_t {
-        const uint2 at = pixel % view.tile_size;
-        return size_t(tile.dense) * view.tile_size * view.tile_size + (size_t(at.y) * view.tile_size + at.x) * coverage_planes(tile.count);
+    static auto stored(const vector_tile tile, const uint2 pixel) -> size_t {
+        const uint2 at = pixel % vector_tile_side;
+        return size_t(tile.dense) * vector_tile_pixels + (size_t(at.y) * vector_tile_side + at.x) * area_words(tile.count);
     }
 
     template <uint Most, typename State, typename Step>
     [[gnu::always_inline]] auto over_segments(const vector_tile tile, const State state, const Step step, const uint first = 0U) const -> State {
-        const uint held = metal::min(tile.count, metal::subsat(view.segment_capacity, tile.first));
+        const uint held = metal::min(tile.count, metal::subsat(window.segments, tile.first));
         return fold(Steps<Most>(metal::min(metal::subsat(held, first), Most)), state, [&](const uint index, const State before) { return step(segments[tile.first + first + index], before); });
     }
 
     [[gnu::noinline]] auto counted(const vector_tile tile, const float2 pixel, const uint group, const vector_fill_rule rule, const thread Pixel_winding* const measured = nullptr) const
         -> Sample_group {
-        const uint varying = measured != nullptr ? measured->unsettled : rule == vector_fill_rule_even_odd ? 1U : tile.count;
+        const uint varying = measured != nullptr ? measured->unsettled : rule == vector_fill_rule_evenodd ? 1U : tile.count;
         const uint depth = metal::numeric_limits<uint>::digits - metal::clz(metal::max(varying, 1U));
         Winding_counts counts{{}, uint4(uint(tile.backdrop)), depth};
         const float4 y = Pixel_samples::down(group);
-        const uint held = metal::min(tile.count, metal::subsat(view.segment_capacity, tile.first));
+        const uint held = metal::min(tile.count, metal::subsat(window.segments, tile.first));
         each(Steps<vector_dense_window>(held), [&](const uint index) { counts.add(Pixel_segment(segments[tile.first + index], pixel), group, y); });
         const auto outside = [&] {
             const int least = int(metal::floor(measured->mean));
@@ -275,20 +286,18 @@ struct Shape_outlines {
             });
             return totals.y == 0U ? held.area(rule) : float(totals.x) / float(Pixel_samples::width * Pixel_samples::height);
         };
-        return rule == vector_fill_rule_disjoint || held.divided_once() ? held.area(rule) : overlapped();
+        return rule == vector_fill_rule_nonoverlapping || held.divided_once() ? held.area(rule) : overlapped();
     }
 
-    [[gnu::noinline]] auto samples(const vector_tile_reference at, const uint2 pixel) const -> Pixel_samples {
-        const vector_tile tile = tiles[at.tile];
-        const vector_fill_rule rule = shapes[at.shape].fill_rule;
+    [[gnu::noinline]] auto samples(const uint row, const vector_fill_rule rule, const uint2 pixel) const -> Pixel_samples {
+        const vector_tile tile = tiles[row];
         return tile.count == 0U                   ? (winding_filled(tile.backdrop, rule) ? Pixel_samples::whole() : Pixel_samples{})
                : tile.count > vector_dense_window ? Pixel_samples::read(areas + stored(tile, pixel) + 1U)
                                                   : Pixel_samples::of([&](const uint group) { return counted(tile, float2(pixel), group, rule).rows; });
     }
 
-    [[gnu::noinline]] auto area(const vector_tile_reference at, const uint2 pixel) const -> float {
-        const vector_tile tile = tiles[at.tile];
-        const vector_fill_rule rule = shapes[at.shape].fill_rule;
+    [[gnu::noinline]] auto area(const uint row, const vector_fill_rule rule, const uint2 pixel) const -> float {
+        const vector_tile tile = tiles[row];
         return tile.count == 0U            ? float(winding_filled(tile.backdrop, rule))
                : tile.dense != vector_none ? as_type<float>(areas[stored(tile, pixel)])
                                            : exact_area<vector_tile_segments>(tile, rule, pixel);

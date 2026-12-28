@@ -16,8 +16,6 @@ enum : uint32_t {
     shader_comparison_most_reach = 8U,
     shader_most_series_samples = 1U << 19U,
     shader_most_stroke_columns = 256U,
-    shader_most_convolution_steps = 32U,
-    shader_convolution_tile = 256U,
     shader_most_extrusion_steps = 256U,
     shader_most_tube_breaks = 64U,
     shader_most_bevel_heights = 256U
@@ -84,23 +82,6 @@ typedef struct shader_image_comparison {
     uint32_t reach PARAMETER(parameter_unit_one, 0U, shader_comparison_most_reach, "Texels around a pixel searched for the match of a shifted edge");
     uint32_t colors;
 } shader_image_comparison;
-
-typedef struct shader_convolution_field {
-    float lowest MEANING("Length at the start of the ramp");
-    float span MEANING("Lengths from there to its end");
-    uint32_t axes MEANING("Whether a vector and its opposite mean the same");
-} shader_convolution_field;
-
-typedef struct shader_line_convolution {
-    simd_float2 grain MEANING("Repeats of the noise tile across the output");
-    float length MEANING("Pixels followed to each side");
-    float drift MEANING("Tiles the noise has moved");
-    float contrast;
-    float tint PARAMETER(parameter_unit_one, 0.0F, 1.0F, "Change of the color between a dark and a light streak");
-    uint32_t steps PARAMETER(parameter_unit_one, 1U, shader_most_convolution_steps, "Steps to each side, and weights bound");
-    uint32_t axes MEANING("Whether a vector and its opposite mean the same");
-    uint32_t colors;
-} shader_line_convolution;
 
 // --- [GLYPHS]
 
@@ -309,8 +290,6 @@ static_assert(sizeof(shader_series_column) == 32U && alignof(shader_series_colum
 static_assert(sizeof(shader_series_style) == 64U && alignof(shader_series_style) == 16U);
 static_assert(sizeof(shader_waveform_style) == 64U && alignof(shader_waveform_style) == 16U);
 static_assert(sizeof(shader_image_comparison) == 52U && alignof(shader_image_comparison) == 4U);
-static_assert(sizeof(shader_convolution_field) == 12U && alignof(shader_convolution_field) == 4U);
-static_assert(sizeof(shader_line_convolution) == 40U && alignof(shader_line_convolution) == 8U);
 static_assert(sizeof(shader_glyph_tile) == 20U && alignof(shader_glyph_tile) == 4U);
 static_assert(sizeof(shader_glyph_halo) == 12U && alignof(shader_glyph_halo) == 4U);
 static_assert(sizeof(shader_glyph_solid) == 256U && alignof(shader_glyph_solid) == 16U);

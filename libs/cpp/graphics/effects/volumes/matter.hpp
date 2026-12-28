@@ -62,12 +62,12 @@ struct Volume_grid {
     uint32_t weight;
     uint32_t sides[3];
 #ifdef __METAL_VERSION__
-    static auto of(const field_volume field) -> Volume_grid {
+    static auto of(const field_picture field) -> Volume_grid {
         return {
             Volume_box::of(field.place, float3(field.extent)),
-            field.scale,
+            field.gain(),
             field.offset,
-            field.volume.slot,
+            field.picture.slot,
             field.first,
             field.weight,
             {uint(field.sides[0]), uint(field.sides[1]), uint(field.sides[2])}

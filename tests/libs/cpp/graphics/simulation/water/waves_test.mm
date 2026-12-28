@@ -44,9 +44,9 @@ TEST_CASE_METHOD(Library, "ripples leave through open sides and stay between clo
     const auto steepness_at = [&](int reached) {
         world.reach(reached * frame);
         const auto shown = world.frame();
-        field_volume slope{};
+        field_picture slope{};
         done([&](void** error) { return simulation_waves_field_read(waves.get(), shown.get(), simulation_wave_quantity_slope, &slope, error); });
-        return std::ranges::fold_left(read((__bridge id<MTLTexture>)slope.volume.texture), 0.0, [](double held, const auto& surface) static {
+        return std::ranges::fold_left(read((__bridge id<MTLTexture>)slope.picture.texture), 0.0, [](double held, const auto& surface) static {
             return held + std::pow(static_cast<double>(surface[1]), 2.0) + std::pow(static_cast<double>(surface[2]), 2.0);
         });
     };
@@ -74,9 +74,9 @@ TEST_CASE_METHOD(Library, "a surface starts from the heights it is given at any 
     const auto height_at = [&](double time) {
         world.reach(time);
         const auto shown = world.frame();
-        field_volume slope{};
+        field_picture slope{};
         done([&](void** error) { return simulation_waves_field_read(waves.get(), shown.get(), simulation_wave_quantity_slope, &slope, error); });
-        return read((__bridge id<MTLTexture>)slope.volume.texture)[cells * cells / 2U][0];
+        return read((__bridge id<MTLTexture>)slope.picture.texture)[cells * cells / 2U][0];
     };
     CHECK(height_at(0.0) == 0.25F);
     CHECK(height_at(0.5) == 0.25F);

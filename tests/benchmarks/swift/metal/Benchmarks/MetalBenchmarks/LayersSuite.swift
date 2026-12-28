@@ -62,17 +62,17 @@ private let lights = [
 
 // --- [FINISHES]
 
-private let reliefs: KeyValuePairs<String, shader_foil_relief> = ["flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst]
+private let reliefs: KeyValuePairs<String, effect_foil_relief> = ["flat": .flat, "etched": .etched, "liquid": .liquid, "crackedIce": .crackedIce, "spiral": .spiral, "sunburst": .sunburst]
 
 private let foils = reliefs.map { name, relief in
-    EffectCase(SurfaceFinishEffect.Foil(relief: relief, stars: .foilStars), ["pattern": name], answer: changes(light: 0.7...3, detail: 0.4...4, touched: 0.2...1, balance: nil))
+    EffectCase(LayerBody.foil(relief), ["variant": "foil", "relief": name], answer: changes(light: 0.7...3, detail: 0.4...4, touched: 0.2...1, balance: nil))
 }
 
 private let finishes = [
-    EffectCase(SurfaceFinishEffect.Glitter(), answer: changes(light: 1.0001...1.8, detail: 0.95...3, touched: 0.002...0.8)),
+    EffectCase(LayerBody.glitter, ["variant": "glitter"], answer: changes(light: 1.0001...1.8, detail: 0.95...3, touched: 0.002...0.8)),
     EffectCase(LayerBody.metallicCoat, ["variant": "metallicCoat"], answer: changes(light: 0.02...3, touched: 0.2...1, balance: nil)),
-    EffectCase(SurfaceFinishEffect.SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
-    EffectCase(SurfaceFinishEffect.PointGlare(), answer: changes(light: 1.0001...1.2, detail: 0.9...1.2, touched: 0.001...0.4))
+    EffectCase(SpecularSweep(), answer: changes(light: 1.001...1.6, touched: 0.02...0.95, balance: nil)),
+    EffectCase(PointGlare(), answer: changes(light: 1.0001...1.2, detail: 0.9...1.2, touched: 0.001...0.4))
 ]
 
 // --- [OUTLINES]

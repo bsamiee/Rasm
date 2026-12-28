@@ -52,7 +52,7 @@ static inline float material_fading_dose(const float lightfastness, const float 
     const float3 toward = around.toward(lean, heading);
     const float open = metal::saturate(around.visibility.value * held.local_visibility);
     const float past = metal::dot(toward * float3(1.0F, -1.0F, 1.0F), around.sky) - metal::sqrt(1.0F - open);
-    const float struck = metal::max(metal::dot(slope_normal(metric_slope(held.site, held.height).xy), toward), 0.0F) * smootherstep(-path, path, past);
+    const float struck = metal::max(metal::dot(slope_normal(metric_relief(held.site, held.height).slope), toward), 0.0F) * smootherstep(-path, path, past);
     return metal::mix(open, struck, sun);
 }
 

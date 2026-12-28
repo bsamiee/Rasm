@@ -208,7 +208,7 @@ static inline auto either(const Dual<2> a, const Dual<2> b) -> Dual<2> { return 
     };
     const Embedded_body loose = blow.cone > 0.0F && pane.ply > 0.0F ? coned() : before.within;
     const auto hollowed = [&] {
-        const float steepness = metal::length(metric_slope(at, spalled.without_unresolved_variance()).xy);
+        const float steepness = metal::length(metric_relief(at, spalled).slope);
         return loose.behind(float3(1.0F), glint * air_gap_reflectance(steepness, pane.index), metal::max(pane.body - spalled.value, 0.0F));
     };
     const float powder = blow.crushed > 0.0F ? metal::exp(-metal::max(rim.value, 0.0F) / blow.crushed) : 0.0F;

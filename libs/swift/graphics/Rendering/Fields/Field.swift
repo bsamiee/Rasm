@@ -43,7 +43,6 @@ extension field_stroke: FieldRecord {}
 extension field_time: FieldRecord {}
 extension field_touches: FieldRecord {}
 extension field_value: FieldRecord {}
-extension field_volume: FieldRecord {}
 
 // --- [SOURCES]
 
@@ -63,9 +62,16 @@ extension Field {
     }
 
     public static func picture(
-        _ picture: FieldPicture, at place: field_placement = .init(basis: .frame, origin: .init(), turn: .init()), extent: SIMD2<Float> = .zero, fit: picture_fit = .stretched,
-        across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp, sampling: field_sampling = .linear, layer: Float = 0
-    ) -> Self { unsafe Self(field_picture(picture: .init(), place: place, extent: extent, fit: fit, across: across, down: down, sampling: sampling, texel: .zero, layer: layer), .picture(picture, at: \.picture)) }
+        _ picture: FieldPicture, at place: field_placement = .init(basis: .frame, origin: .init(), turn: .init()), extent: SIMD3<Float> = .zero, fit: picture_fit = .stretched,
+        across: metal_wrap_mode_code = .clamp, down: metal_wrap_mode_code = .clamp, through: metal_wrap_mode_code = .clamp, sampling: field_sampling = .linear, layer: Float = 0,
+        unit: parameter_unit = parameter_unit_one, scale: Float = 1, offset: Float = 0, lanes: Range<Int> = 0..<4, weight: Int? = nil, isStaggered: Bool = false, time: Double = 0
+    ) -> Self {
+        unsafe Self(
+            field_picture(
+                picture: .init(), place: place, extent: packed_float3(extent), sides: (across, down, through), fit: fit, sampling: sampling, texel: .zero, layer: layer, unit: unit, scale: scale,
+                offset: offset, first: UInt32(lanes.lowerBound), lanes: UInt32(lanes.count), weight: weight.map { lane in UInt32(lane + 1) } ?? 0, staggered: isStaggered ? 1 : 0, time: Float(time)),
+            .picture(picture, at: \.picture))
+    }
 
     public static func shape(_ figures: [field_figure], at place: field_placement = .init(basis: .site, origin: .init(), turn: .init()), joined: Float = 0, depth: Int = 0) -> Self {
         unsafe Self(field_shape(figures: .init(), place: place, joined: joined, depth: UInt32(max(0, depth))), .rows(figures, at: \.figures))

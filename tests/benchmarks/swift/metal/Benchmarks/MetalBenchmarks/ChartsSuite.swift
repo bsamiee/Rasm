@@ -227,18 +227,14 @@ private func registerRasters() {
         return [Claim("coverage against cells less their gaps", picture.mean().w / filled, in: 0.8...1.15), Claim("light", picture.light, in: 0.05...1)]
     }
 
-    [UInt8(8), 32].forEach { steps in
-        registerMetalWorkload("RasterVisualization.lineConvolution", tags: ["steps": "\(steps)"]) { resolution async throws(RenderingError) in
-            let output = try resolution.output()
-            let ramp = try defaultVisualizationRamp()
-            let vectors = try resolution.textures(on: output.device, velocity2DTexture)
-            return Workload(into: output) { step, graph throws(RenderingError) in
-                try graph.encode(
-                    RasterVisualization.lineConvolution(
-                        vectors[cycling: step], into: output, direction: .vectors, ramp: ramp, magnitude: 0...1, length: 18, noiseScale: 4, steps: steps, phase: Float(step % 2) * 0.2))
-            } answer: { _, picture in
-                [Claim("light", picture.light, in: 0.01...1), Claim("detail", picture.detail, in: 1e-4...0.5)]
+    [8, 32].forEach { steps in
+        registerLayers("StreakLayer.passes", tags: ["steps": "\(steps)"]) { device throws(RenderingError) in
+            let colors = ColorScale(0...1, colors: try defaultVisualizationRamp().stops)
+            return try Resolution.fullHD.textures(on: device, velocity2DTexture).enumerated().map { index, vectors in
+                StreakLayer(FlowField(vectors, across: 0...1, up: 0...1), colors: colors, length: 18, grain: 4, steps: steps, phase: Float(index) * 0.2)
             }
+        } answer: { _, picture in
+            [Claim("light", picture.light, in: 0.01...1), Claim("detail", picture.detail, in: 1e-4...0.5)]
         }
     }
 }

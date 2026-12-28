@@ -29,6 +29,7 @@
 #define REFLECTANCE(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 1.1F, meaning)
 #define TINT(meaning) ANNOTATED("color", parameter_unit_one, 0.0F, 16.0F, meaning)
 #define MEANING(text) ANNOTATED("meaning", text)
+#define SOURCE(text) ANNOTATED("source", text)
 #define TITLED(text) ANNOTATED("title", text)
 #define LANES(...) ANNOTATED("lanes", __VA_ARGS__)
 #define SUBJECT(subject) ANNOTATED("subject", parameter_subject_##subject)

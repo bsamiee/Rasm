@@ -34,11 +34,6 @@ public enum RasterVisualization: Sendable {
         }
     }
 
-    public enum Direction: Sendable {
-        case vectors
-        case axes
-    }
-
     public static func compare(
         _ reference: any MTLTexture, with candidate: any MTLTexture, into target: any MTLTexture, mode: Comparison, ramp: VisualizationRamp, alignment: simd_float3x3 = matrix_identity_float3x3
     ) throws(RenderingError) -> [Pass] {
@@ -113,35 +108,6 @@ public enum RasterVisualization: Sendable {
             return SIMD4(color.lowHalf * color.w, SIMD2(color.z * color.w, color.w))
         }
         return try ImageColorTable(colors.map { SIMD4(0, 0, 0, $0.w) } + colors, on: device, rowWidth: columns).texture
-    }
-
-    public static func lineConvolution(
-        _ vectors: any MTLTexture, into target: any MTLTexture, direction: Direction, ramp: VisualizationRamp, magnitude: ClosedRange<Float>, length: Float, noiseScale: Float, steps: UInt8 = 16,
-        phase: Float = 0, contrast: Float = 1, tintVariation: Float = 0.5, ripple: Float = 0.3, seed: UInt32 = 0
-    ) throws(RenderingError) -> [Pass] {
-        let scale = try magnitude.axis()
-        let most = Int(shader_most_convolution_steps)
-        try RenderingError.require(Int(steps) <= most, .capacity(Int(steps), limit: most))
-        let count = max(1, Int(steps))
-        let turn = phase.isFinite ? phase.truncatingRemainder(dividingBy: 1) : 0
-        let share = unit(ripple)
-        let axes: UInt32 = direction == .axes ? 1 : 0
-        let weights = (1...count).map { step -> SIMD2<Float> in
-            let place = Float(step) / Float(count + 1)
-            let waves = SIMD2(cos(2 * .pi * (-place - turn)), cos(2 * .pi * (place - turn)))
-            return (0.5 + 0.5 * cos(.pi * place)) * (1 - share + share * waves)
-        }
-        let tile = Int(shader_convolution_tile)
-        let noise = try scratch(on: target.device, .r8Unorm, width: tile, height: tile, label: "ConvolutionNoise")
-        let field = try scratch(on: target.device, .rgba16Float, width: vectors.width, height: vectors.height, label: "ConvolutionField")
-        let record = shader_line_convolution(
-            grain: extent(target) / (max(0.5, noiseScale) * Float(tile)), length: max(0, length), drift: turn / Float(tile), contrast: max(0, contrast), tint: unit(tintVariation),
-            steps: UInt32(count), axes: axes, colors: ramp.count)
-        return [
-            EffectLibrary.pass("convolution_noise", textures: [noise], buffers: [.value(seed)]),
-            EffectLibrary.pass("convolution_field", textures: [field, vectors], buffers: [.value(shader_convolution_field(lowest: scale.x, span: scale.y, axes: axes))]),
-            EffectLibrary.pass("line_convolution", textures: [target, field, noise], buffers: [.value(record), .array(ramp.stops, accesses: []), .array(weights, accesses: [])])
-        ]
     }
 }
 

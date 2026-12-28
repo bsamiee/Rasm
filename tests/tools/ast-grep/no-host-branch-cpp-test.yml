@@ -2,6 +2,10 @@ id: no-host-branch-cpp
 valid:
     - 'void f(std::optional<Row> row) { std::ranges::for_each(row, [](const Row& held) { draw(held); }); }'
     - 'int f(bool wide) { return wide ? 2 : 1; }'
+    - |
+        #ifdef __METAL_VERSION__
+        void f(const bool drawn, device uint& held) { drawn ? void(held = 1U) : void(); }
+        #endif
 invalid:
     - 'void f(bool drawn) { drawn ? draw() : void(); }'
     - 'template <typename T> int f(T held) { if constexpr (sizeof(T) > 4U) { return 1; } else { return 0; } }'

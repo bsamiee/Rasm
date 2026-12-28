@@ -150,7 +150,7 @@ static inline auto sample_crystal_section(const material_granite_phase phase, co
     const auto lustrous = [&] {
         const float escape = ior - metal::sqrt(ior * ior - 1.0F) + mineral.luster_roughness * mineral.luster_roughness;
         const Facet planes = crystal.facet(metal::normalize(float3(broad.turn, cross.turn, 1.0F)), escape, at);
-        const float steep = metal::length(metric_slope(at, planes.plane).xy);
+        const float steep = metal::length(metric_relief(at, planes.plane).slope);
         const float sine = metal::min(1.0F, 2.0F * ior * steep / (1.0F + steep * steep));
         const float mirrored = safe_div(sine / (1.0F + metal::sqrt(1.0F - sine * sine)), steep, ior);
         const float returned = mineral.glance * planes.seen * metal::saturate(1.0F + 2.0F * grain.mottle * mottle.value) * (1.0F - metal::max(broad.opened, cross.opened)) * (1.0F - rim);

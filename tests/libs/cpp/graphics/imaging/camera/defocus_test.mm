@@ -178,9 +178,8 @@ TEST_CASE("A radius that follows a painted picture blurs where the paint lies al
             .picture = {.texture = (__bridge void*)paint, .path = nullptr, .content = field_picture_content_data, .slot = 0U},
             .place = {},
             .extent = {},
+            .sides = {metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp},
             .fit = picture_fit_stretched,
-            .across = metal_wrap_mode_code_clamp,
-            .down = metal_wrap_mode_code_clamp,
             .sampling = field_sampling_nearest,
             .texel = {}
         };

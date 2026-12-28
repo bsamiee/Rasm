@@ -34,6 +34,6 @@ internal import ShadingLayout
         let fields: [Display_role: (any MTLTexture)?] = [.display_role_picture: light, .display_role_tile: tile]
         return Pass.Plan(
             imaging_tube_plan, shown, size: SIMD2(light.width, light.height), reading: fields.mapValues { image in image.map { image in .texture(image) } },
-            writing: [.display_role_seen: .texture(step.states(in: pictures.shown).after)], stream: pictures.stream, step: step.index, library: .rendering)
+            writing: [.display_role_seen: .texture(step.states(in: pictures.shown).after)], stream: pictures.stream, step: step.index, library: .imaging)
     }
 }

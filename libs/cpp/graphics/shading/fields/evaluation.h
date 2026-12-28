@@ -28,7 +28,6 @@
     APPLY(ramp) \
     APPLY(combination) \
     APPLY(picture) \
-    APPLY(volume) \
     APPLY(touches) \
     APPLY(pressing) \
     APPLY(shape) \

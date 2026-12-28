@@ -21,7 +21,8 @@ typedef enum __attribute__((enum_extensibility(closed))) field_picture_content :
 
 typedef enum __attribute__((enum_extensibility(closed))) field_picture_form : uint16_t {
     field_picture_form_single,
-    field_picture_form_layers MEANING("A texture array, with one picture in each layer")
+    field_picture_form_layers MEANING("A texture array, with one picture in each layer"),
+    field_picture_form_volume MEANING("A texture in three dimensions, as a solver writes it")
 } field_picture_form;
 
 typedef struct SLOT(picture) field_picture_slot {
@@ -48,11 +49,14 @@ typedef enum __attribute__((enum_extensibility(closed))) field_sampling : uint32
 
 typedef struct field_picture {
     field_picture_slot picture;
-    field_placement place SUBJECT(pattern);
-    packed_float2 extent PARAMETER(parameter_unit_drawing, 0.0F, INFINITY, "Width and height of the whole picture in the lengths of its basis, 0 for the whole of what it is laid on") SUBJECT(pattern);
+    field_placement place MEANING("Where its first corner lies, and how it is turned") SUBJECT(pattern);
+    packed_float3 extent PARAMETER(parameter_unit_drawing,
+        0.0F,
+        INFINITY,
+        "Width and height of the whole picture in the lengths of its basis, and the depth of a volume. 0 lays a picture over the whole of what it is laid on") LANES("width", "height", "depth")
+        SUBJECT(pattern);
+    metal_wrap_mode_code sides MEANING("What lies past its edges along each axis") SUBJECT(pattern)[3];
     picture_fit fit MEANING("How a picture of another shape lies on the whole");
-    metal_wrap_mode_code across MEANING("What lies past its left and right edges") SUBJECT(pattern);
-    metal_wrap_mode_code down MEANING("What lies past its top and bottom edges") SUBJECT(pattern);
     field_sampling sampling SUBJECT(quality);
     packed_float2 texel MEANING("Column and row of a fixed texel, counted from 0");
     float layer PARAMETER(parameter_unit_one,
@@ -60,37 +64,30 @@ typedef struct field_picture {
         INFINITY,
         "Layer shown of a texture array, counted from 0 and taken down to a whole number. Following the identity of a piece from 0 to the count of layers, each piece shows a picture of its own")
         SUBJECT(variation);
+    parameter_unit unit MEANING("Unit of its lanes once scaled");
+    float scale MEANING("The quantity in its unit for one stored. With an offset of 0 too, 0 takes the numbers as they are stored");
+    float offset MEANING("The quantity in its unit for a stored 0");
+    uint32_t first PARAMETER(parameter_unit_one, 0, 3, "Lane its quantity starts at");
+    uint32_t lanes PARAMETER(parameter_unit_one, 0, 4, "Lanes it takes, 0 for all. One lane answers in all four");
+    uint32_t weight PARAMETER(
+        parameter_unit_one, 0, 4, "Lane counted from 1 that the others were stored multiplied by, as color rides on smoke, 0 for none. The fourth lane then gives it, 0 where nothing is there");
+    uint32_t staggered MEANING("1 where the first three lanes of a volume stand on the lower faces of a cell");
+    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Moment it belongs to");
 #ifdef __METAL_VERSION__
+    auto gain() const -> float { return scale == 0.0F && offset == 0.0F ? 1.0F : scale; }
+
+    auto quantity(Field_sample stored) const -> Field_sample;
+    template <typename Read>
+    auto flat(Field_site at, Read read) const -> Field_sample;
+    template <typename Read>
+    auto deep(Field_site at, Read read) const -> Field_sample;
     template <typename Read>
     auto operator()(Field_site at, Read read) const -> Field_sample;
 #endif
 } field_picture;
 
-// --- [VOLUMES]
-
-typedef struct field_volume {
-    field_picture_slot volume MEANING("Texture in three dimensions, as a solver writes it");
-    field_placement place MEANING("First corner of its box, and how the box is turned") SUBJECT(pattern);
-    packed_float3 extent PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Size of the box it covers") SUBJECT(pattern);
-    metal_wrap_mode_code sides MEANING("What lies past the box along each axis")[3];
-    parameter_unit unit MEANING("Unit of its lanes once scaled");
-    float scale MEANING("The quantity in its unit for one stored");
-    float offset MEANING("The quantity in its unit for a stored 0");
-    uint32_t first PARAMETER(parameter_unit_one, 0, 3, "Lane its quantity starts at");
-    uint32_t lanes PARAMETER(parameter_unit_one, 1, 4, "Lanes it takes. One lane answers in all four");
-    uint32_t weight PARAMETER(
-        parameter_unit_one, 0, 4, "Lane counted from 1 that the others were stored multiplied by, as color rides on smoke, 0 for none. The fourth lane then gives it, 0 where nothing is there");
-    uint32_t staggered MEANING("1 where the first three lanes stand on the lower faces of a cell");
-    float time PARAMETER(parameter_unit_second, -INFINITY, INFINITY, "Moment it belongs to");
-#ifdef __METAL_VERSION__
-    template <typename Read>
-    auto operator()(Field_site at, Read read) const -> Field_sample;
-#endif
-} field_volume;
-
 static_assert(sizeof(field_picture_slot) == 24U && alignof(field_picture_slot) == 8U && __builtin_offsetof(field_picture_slot, form) == 18U && __builtin_offsetof(field_picture_slot, slot) == 20U);
-static_assert(sizeof(field_picture) == 88U && alignof(field_picture) == 8U && __builtin_offsetof(field_picture, extent) == 52U && __builtin_offsetof(field_picture, layer) == 84U);
-static_assert(sizeof(field_volume) == 112U && alignof(field_volume) == 8U && __builtin_offsetof(field_volume, extent) == 52U && __builtin_offsetof(field_volume, unit) == 76U);
+static_assert(sizeof(field_picture) == 128U && alignof(field_picture) == 8U && __builtin_offsetof(field_picture, extent) == 52U && __builtin_offsetof(field_picture, unit) == 96U);
 
 #ifdef __METAL_VERSION__
 
@@ -211,26 +208,6 @@ template <typename Texture>
     return beyond_slope(with<&Field_sample::variance>(share > 0.0F ? between() : fine, picture_hidden(texture, uint(metal::ceil(level)), at, steps, across, down)));
 }
 
-template <typename Read>
-[[gnu::always_inline]] inline auto field_picture::operator()(const Field_site at, const Read read) const -> Field_sample {
-    const auto source = read.picture(picture, layer);
-    const float2 size = float2(texture_extent(source));
-    const auto fixed = [&] {
-        const int2 found = int2(float2(texel));
-        return metal::all(found >= 0 && float2(found) < size) ? Field_sample(source.read(uint2(found))) : Field_sample();
-    };
-    const auto placed_there = [&] {
-        const bool whole = metal::any(float2(extent) <= 0.0F);
-        const Field_site within = place(read.placed(at, whole ? field_basis_frame : place.basis));
-        const float2 stretch = whole ? fitted_scale(fit, read.extent(), size) : 1.0F / float2(extent);
-        const float2 middle = whole ? 0.5F * (1.0F - stretch) : float2(0.0F);
-        const float2 seen = within.point.xy * stretch + middle;
-        const auto sampled = [&] { return picture_sample(source, seen, metal::float2x2(within.dx.xy * stretch, within.dy.xy * stretch), sampling, across, down); };
-        return metal::all(size > 0.0F) && present(seen) ? sampled() : Field_sample();
-    };
-    return sampling == field_sampling_fixed ? fixed() : placed_there();
-}
-
 // --- [VOLUMES]
 
 template <typename Volume>
@@ -253,9 +230,53 @@ template <typename Volume>
     });
 }
 
+// --- [FIELDS]
+
+inline auto field_picture::quantity(const Field_sample stored) const -> Field_sample {
+    const uint count = lanes != 0U ? lanes : 4U;
+    const bool carried = weight != 0U;
+    const bool shown = carried && count < 4U;
+    const uint bearer = metal::max(weight, 1U) - 1U;
+    const float share = carried ? safe_div(1.0F, stored.value[bearer]) : 1.0F;
+    const float whole = share * gain();
+    const auto taken = [&](const float4 held) {
+        return lanes_of<4, float>([&](const int lane) { return count == 1U || lane < int(count) ? held[metal::min(first + (count == 1U ? 0U : uint(lane)), 3U)] : 0.0F; });
+    };
+    const float4 level = taken(stored.value);
+    const auto rise = [&](const int side) {
+        const float leaning = carried ? stored.slope[side][bearer] : 0.0F;
+        const float4 along = whole * (taken(stored.slope[side]) - share * leaning * level);
+        return shown ? float4(along.xyz, leaning) : along;
+    };
+    const float4 found = whole * level + offset;
+    const Field_sample answered(shown ? float4(found.xyz, stored.value[bearer]) : found, metal::float2x4(rise(0), rise(1)), whole * whole * taken(stored.variance));
+    return with<&Field_sample::curvature>(answered, stored.curvature * (first == 0U && !carried ? whole : 0.0F));
+}
+
 template <typename Read>
-[[gnu::always_inline]] inline auto field_volume::operator()(const Field_site at, const Read read) const -> Field_sample {
-    const auto source = read.volume(volume.slot);
+[[gnu::always_inline]] inline auto field_picture::flat(const Field_site at, const Read read) const -> Field_sample {
+    const auto source = read.picture(picture, layer);
+    const float2 size = float2(texture_extent(source));
+    const auto fixed = [&] {
+        const int2 found = int2(float2(texel));
+        return metal::all(found >= 0 && float2(found) < size) ? Field_sample(source.read(uint2(found))) : Field_sample();
+    };
+    const auto laid = [&] {
+        const float2 stated = float3(extent).xy;
+        const bool whole = metal::any(stated <= 0.0F);
+        const Field_site within = place(read.placed(at, whole ? field_basis_frame : place.basis));
+        const float2 stretch = whole ? fitted_scale(fit, read.extent(), size) : 1.0F / stated;
+        const float2 middle = whole ? 0.5F * (1.0F - stretch) : float2(0.0F);
+        const float2 seen = within.point.xy * stretch + middle;
+        const auto sampled = [&] { return picture_sample(source, seen, metal::float2x2(within.dx.xy * stretch, within.dy.xy * stretch), sampling, sides[0], sides[1]); };
+        return metal::all(size > 0.0F) && present(seen) ? sampled() : Field_sample();
+    };
+    return sampling == field_sampling_fixed ? fixed() : laid();
+}
+
+template <typename Read>
+[[gnu::always_inline]] inline auto field_picture::deep(const Field_site at, const Read read) const -> Field_sample {
+    const auto source = read.volume(picture.slot);
     const float3 size = source.extent();
     const float3 box(extent);
     const Field_site within = place(read.placed(at, place.basis));
@@ -273,23 +294,15 @@ template <typename Read>
             });
         };
         const auto stored = staggered != 0U ? faced() : stood(float3(0.5F));
-        const uint bearer = metal::max(weight, 1U) - 1U;
-        const float4 carried(stored[0][bearer], stored[1][bearer], stored[2][bearer], stored[3][bearer]);
-        const float whole = weight != 0U ? carried.w : 1.0F;
-        const float share = safe_div(1.0F, whole);
-        const auto quantity = [&](const float4 held) {
-            return lanes_of<4, float>([&](const int lane) { return lanes == 1U || lane < int(lanes) ? held[metal::min(first + (lanes == 1U ? 0U : uint(lane)), 3U)] : 0.0F; });
-        };
-        const float4 level_there = quantity(stored[3]) * share;
-        const auto rise = [&](const int side) {
-            const float leaning = weight != 0U ? metal::dot(carried.xyz, steps[side]) : 0.0F;
-            const float4 along = scale * share * (quantity(stored[0] * steps[side].x + stored[1] * steps[side].y + stored[2] * steps[side].z) - level_there * leaning);
-            return weight != 0U && lanes < 4U ? float4(along.xyz, leaning) : along;
-        };
-        const float4 found = scale * level_there + offset;
-        return Field_sample(weight != 0U && lanes < 4U ? float4(found.xyz, whole) : found, metal::float2x4(rise(0), rise(1)));
+        const auto along = [&](const float3 step) { return stored[0] * step.x + stored[1] * step.y + stored[2] * step.z; };
+        return Field_sample(stored[3], metal::float2x4(along(steps[0]), along(steps[1])));
     };
     return metal::all(size > 0.0F) && metal::all(box > 0.0F) ? sampled() : Field_sample();
+}
+
+template <typename Read>
+[[gnu::always_inline]] inline auto field_picture::operator()(const Field_site at, const Read read) const -> Field_sample {
+    return quantity(picture.form == field_picture_form_volume ? deep(at, read) : flat(at, read));
 }
 
 #endif

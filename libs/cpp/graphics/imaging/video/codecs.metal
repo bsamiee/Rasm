@@ -161,7 +161,9 @@ template <typename Read>
         return Field_site(Surface_location{float3(block_center(cell, width), 0.0F), float3(float(width), 0.0F, 0.0F), float3(0.0F, float(width), 0.0F)}, plain.time);
     };
     const Block_reading read{
-        Field_textures::behind(fields, float2(extent)), picture, {{float4(metal::length(travel), -travel, block.confidence), float4(change, detail, metal::dot(light, rec709_luminance), float(side))}}
+        Field_textures::behind(fields, float2(extent)),
+        picture,
+        {{float4(metal::length(travel), -travel, block.confidence), float4(change, detail, metal::dot(light, luminance_weights()), float(side))}}
     };
     const imaging_codec_stream by_block = fields_followed(fields, types, site(side), read, plain, field_reach_piece);
     const imaging_codec_damage damage = fields_followed(fields, types, site(cell_side), read, by_block, field_reach_texel).damage;

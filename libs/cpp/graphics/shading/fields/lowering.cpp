@@ -144,7 +144,6 @@ constexpr std::array combination_members{
     member(field_member_kind_field, offsetof(field_combination, mask))
 };
 constexpr std::array picture_members{member(field_member_kind_picture, offsetof(field_picture, picture)), member(field_member_kind_basis, offsetof(field_picture, place.basis))};
-constexpr std::array volume_members{member(field_member_kind_picture, offsetof(field_volume, volume)), member(field_member_kind_basis, offsetof(field_volume, place.basis))};
 constexpr std::array touches_members{
     member(field_member_kind_field, offsetof(field_touches, clock)),
     member(field_member_kind_rows, offsetof(field_touches, touches), sizeof(field_touch)),
@@ -216,7 +215,7 @@ constexpr std::array kinds{
         .member_count = picture_members.size(),
         .reach = [](const void* record, packed_float2 extent) -> float {
             const auto held = loaded<field_picture>(record);
-            const bool level = held.place.turn.x == 0.0F && held.place.turn.y == 0.0F && held.place.turn.z == 0.0F && held.sampling != field_sampling_fixed;
+            const bool level = held.picture.form != field_picture_form_volume && held.place.turn.x == 0.0F && held.place.turn.y == 0.0F && held.place.turn.z == 0.0F && held.sampling != field_sampling_fixed;
             const bool whole = held.extent.x <= 0.0F || held.extent.y <= 0.0F;
             const bool still = held.place.origin.x == 0.0F && held.place.origin.y == 0.0F;
             const float anywhere = farthest(extent);
@@ -224,7 +223,6 @@ constexpr std::array kinds{
             return level && whole ? std::min(moved, anywhere) : anywhere;
         }
     },
-    field_type{.name = "field_volume", .size = sizeof(field_volume), .members = volume_members.data(), .member_count = volume_members.size()},
     field_type{
         .name = "field_touches",
         .size = sizeof(field_touches),

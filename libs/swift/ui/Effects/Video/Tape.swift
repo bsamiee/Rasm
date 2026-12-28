@@ -27,7 +27,7 @@ internal import ShadingLayout
             step: { pictures, step, graph throws(RenderingError) in
                 let drawn = try graph.encode(plan(of: step, on: pictures.stream, reading: light))[Video_role.video_role_shown]?.texture
                 let target = step.states(in: pictures.shown).after
-                try graph.encode([Pass("imaging_cubic_upsample", bindings: Pass.bindings([target, drawn]), library: .rendering)])
+                try graph.encode([Pass("imaging_cubic_upsample", bindings: Pass.bindings([target, drawn]), library: .imaging)])
             })
         try textures.present(pictures.picture(at: last, share: share), as: encoding, in: frame, into: &graph)
     }
@@ -39,6 +39,6 @@ internal import ShadingLayout
         let fields = driven.merging([.video_role_picture: light, .video_role_later: later]) { _, picture in picture }
         return Pass.Plan(
             imaging_video_plan, played, size: SIMD2(light.width, light.height), reading: fields.mapValues { image in image.map { image in .texture(image) } }, making: [.video_role_shown],
-            stream: stream, step: step.index, library: .rendering)
+            stream: stream, step: step.index, library: .imaging)
     }
 }

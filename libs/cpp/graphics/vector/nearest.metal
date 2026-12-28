@@ -1,14 +1,15 @@
 #include <metal_stdlib>
 
-#include "coverage.h"
+#include "coverage.hpp"
 #include "drawings.h"
+#include "drawings.hpp"
 #include "graphics/shading/fields/paths.h"
 #include "graphics/shading/kernel.h"
 #include "graphics/shading/numerics/bezier.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/primitives.h"
 #include "nearest.h"
-#include "tiles.h"
+#include "tiles.hpp"
 
 namespace {
 
@@ -71,7 +72,7 @@ struct Traced_outlines {
     auto inside(const uint shape, const float2 one, const float2 other) const -> bool2 {
         const auto united = [&] {
             return fold(
-                Steps<(vector_shape_limit + block - 1U) / block>(blocks()),
+                Steps<(vector_item_limit + block - 1U) / block>(blocks()),
                 bool2(false),
                 [&](const uint at, const bool2 held) {
                     const auto found = filled(block * at, one, other);
@@ -284,7 +285,7 @@ struct Channel_distances {
         return tree.answer(point, place);
     };
     const uint written = fold(
-        Steps<(vector_shape_limit + block - 1U) / block>(outlines.blocks()),
+        Steps<(vector_item_limit + block - 1U) / block>(outlines.blocks()),
         0U,
         [&](const uint round, const uint held) {
             const uint first = block * (outlines.blocks() - 1U - round);
@@ -314,7 +315,7 @@ struct Channel_distances {
                 .y;
         },
         [&](const uint held) { return held < request.hit_count; });
-    each(Steps<vector_shape_limit>(metal::subsat(request.hit_count, written)),
+    each(Steps<vector_item_limit>(metal::subsat(request.hit_count, written)),
         [&](const uint rest) { own[written + rest] = field_nearest{packed_float3(0.0F), INFINITY, packed_float3(0.0F), 0.0F, 0.0F, 0.0F, 0.0F, field_none, field_none}; });
 }
 

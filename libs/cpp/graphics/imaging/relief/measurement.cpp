@@ -61,8 +61,8 @@ auto storage(std::uint32_t slot, Resource resource, scheduling_access access = s
 // --- [REFUSALS]
 
 auto accepted(const Relief_domain& domain, const scheduling_request& request) -> std::expected<void, scheduling_refusal> {
-    constexpr double least{std::numeric_limits<float>::min()};
-    constexpr double most{std::numeric_limits<float>::max()};
+    constexpr auto least = double{std::numeric_limits<float>::min()};
+    constexpr auto most = double{std::numeric_limits<float>::max()};
     return within("width", request.width, 1.0, relief_side)
         .and_then([&] { return within("height", request.height, 1.0, relief_side); })
         .and_then([&] { return within("domain.texel_size.x", double{domain.texel_size.x}, least, most); })

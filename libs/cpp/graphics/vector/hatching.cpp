@@ -133,7 +133,7 @@ auto crossings(const vector_curve& curve, const Ruled_line& line) -> std::vector
 auto inside(std::span<const vector_curve> outline, const Ruled_line& line, vector_fill_rule rule) -> std::vector<Interval> {
     auto met = outline | std::views::transform([&](const vector_curve& curve) { return crossings(curve, line); }) | std::views::join | std::ranges::to<std::vector>();
     std::ranges::sort(met, {}, &Crossing::along);
-    const auto held = [&](int winding) { return rule == vector_fill_rule_even_odd ? winding % 2 != 0 : winding != 0; };
+    const auto held = [&](int winding) { return rule == vector_fill_rule_evenodd ? winding % 2 != 0 : winding != 0; };
     std::vector<double> edges{};
     static_cast<void>(std::ranges::fold_left(met, 0, [&](int winding, const Crossing& crossing) {
         const auto next = winding + crossing.winding;

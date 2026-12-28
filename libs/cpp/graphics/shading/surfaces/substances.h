@@ -29,8 +29,6 @@ static_assert(sizeof(metal_measured_color) == 28U && alignof(metal_measured_colo
 
 // --- [VALUES] --------------------------------------------------------------------------
 
-#define SOURCE(text) ANNOTATED("source", text)
-
 // --- [PIGMENTS]
 
 PRESET metal_pigment pigment_titanium_white SOURCE(

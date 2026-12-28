@@ -327,7 +327,7 @@ TEST_CASE("a plane that asks for shade holds that of its relief, though no stage
 
 TEST_CASE("a surface given its own picture and record holds what a design with them holds", "[native][gpu][materials]") {
     const auto text = [](std::string_view extent) static {
-        return std::format(R"({{"fields": {{"stain": {{"stage": "field_picture", "picture": {{"path": "stain", "content": "data"}}, "extent": [{0}, {0}]}}}},
+        return std::format(R"({{"fields": {{"stain": {{"stage": "field_picture", "picture": {{"path": "stain", "content": "data"}}, "extent": [{0}, {0}, 0]}}}},
             "formed": [{{"stage": "specimen_ground", "base": "mineral", "state": {{"field": "stain", "knots": [[0, 0], [1, 1]], "blend": "linear"}}}},
                        {{"stage": "material_dust", "base": "household"}}]}})",
             extent);

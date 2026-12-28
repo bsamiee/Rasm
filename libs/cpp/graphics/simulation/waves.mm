@@ -36,7 +36,7 @@ public:
     static auto open(const simulation_domain& domain, float cell) -> std::expected<Waves, scheduling::Failure>;
 
     auto scene(const simulation_wave_scene& stated, double frame) const -> std::expected<Scene, scheduling::Failure>;
-    auto field(const State& state, simulation_wave_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_volume, scheduling::Failure>;
+    auto field(const State& state, simulation_wave_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, scheduling::Failure>;
 
     auto blank(Step& step, const Scene& scene) const -> std::expected<State, scheduling::Failure> { return solved(step, scene, {}, 0.0); }
 
@@ -160,7 +160,7 @@ auto Waves::solved(Step& step, const Scene& scene, const State& before, double i
 
 // --- [FIELDS] --------------------------------------------------------------------------
 
-auto Waves::field(const State& state, simulation_wave_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_volume, Failure> {
+auto Waves::field(const State& state, simulation_wave_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, Failure> {
     struct Row {
         id<MTLTexture> _Nullable texture;
         parameter_unit unit;
@@ -208,11 +208,11 @@ auto simulation_waves_edit(simulation_waves* waves, const simulation_wave_scene*
     });
 }
 
-auto simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_volume* volume, void** error) noexcept -> scheduling_status {
+auto simulation_waves_field_read(const simulation_waves* waves, const simulation_frame* frame, simulation_wave_quantity quantity, field_picture* volume, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
         return waves->held.state(*frame)
-            .and_then([&](const Waves::State& state) { return waves->held.track->solver().field(state, quantity, frame->held->time(), volume->volume.slot); })
-            .transform([&](const field_volume& held) { *volume = held; });
+            .and_then([&](const Waves::State& state) { return waves->held.track->solver().field(state, quantity, frame->held->time(), volume->picture.slot); })
+            .transform([&](const field_picture& held) { *volume = held; });
     });
 }
 

@@ -101,7 +101,7 @@ auto driven(const Fluid::Scene& scene, const Moment& moment, float Fluid::Drive:
     return std::ranges::fold_left(scene.drives | std::views::transform(met), 0.0F, [](float held, float next) static { return std::fmax(held, next); });
 }
 
-auto found(const Fluid::State& state, simulation_measure measure) -> float { return std::span{static_cast<const float*>(state.measures.contents), simulation_measures}[measure]; }
+auto found(const Fluid::State& state, simulation_measure measure) -> float { return viewed(static_cast<const float*>(state.measures.contents), simulation_measures)[measure]; }
 
 }
 
@@ -400,7 +400,7 @@ auto Fluid::checked(const State& state) const -> std::expected<void, Failure> {
 
 // --- [FIELDS]
 
-auto Fluid::field(const State& state, simulation_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_volume, Failure> {
+auto Fluid::field(const State& state, simulation_quantity quantity, double time, std::uint32_t slot) const -> std::expected<field_picture, Failure> {
     struct Row {
         id<MTLTexture> _Nullable texture;
         parameter_unit unit{parameter_unit_one};
@@ -496,11 +496,11 @@ auto simulation_fluid_edit(simulation_fluid* fluid, const simulation_fluid_scene
     });
 }
 
-auto simulation_fluid_field_read(const simulation_fluid* fluid, const simulation_frame* frame, simulation_quantity quantity, field_volume* volume, void** error) noexcept -> scheduling_status {
+auto simulation_fluid_field_read(const simulation_fluid* fluid, const simulation_frame* frame, simulation_quantity quantity, field_picture* volume, void** error) noexcept -> scheduling_status {
     return reported(error, [&] {
         return fluid->held.state(*frame)
-            .and_then([&](const Fluid::State& state) { return fluid->held.track->solver().field(state, quantity, frame->held->time(), volume->volume.slot); })
-            .transform([&](const field_volume& held) { *volume = held; });
+            .and_then([&](const Fluid::State& state) { return fluid->held.track->solver().field(state, quantity, frame->held->time(), volume->picture.slot); })
+            .transform([&](const field_picture& held) { *volume = held; });
     });
 }
 

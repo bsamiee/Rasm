@@ -58,11 +58,48 @@ PRESET metal_working_gamut acescg_gamut = {
     .from_xyz = {.c0 = {1.66058533F, -0.659926063F, 0.00900256914F}, .c1 = {-0.315295561F, 1.60839147F, -0.00356687639F}, .c2 = {-0.241509328F, 0.0172985947F, 0.913643313F}}
 };
 
-#ifdef __METAL_VERSION__
-constexpr constant float3 rec709_luminance(0.2126F, 0.7152F, 0.0722F);
-#endif
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [WHITES]
+
+static inline packed_float3 shading_transformed(const metal_packed_float3x3 matrix, const packed_float3 color) {
+    const packed_float3 moved = {
+        matrix.c0.x * color.x + matrix.c1.x * color.y + matrix.c2.x * color.z,
+        matrix.c0.y * color.x + matrix.c1.y * color.y + matrix.c2.y * color.z,
+        matrix.c0.z * color.x + matrix.c1.z * color.y + matrix.c2.z * color.z
+    };
+    return moved;
+}
+
+MEANING("Light three kinds of cone take from XYZ, by CAT16")
+
+static inline packed_float3 shading_adapting_cones(const packed_float3 xyz) {
+    const packed_float3 cones = {
+        0.401288F * xyz.x + 0.650173F * xyz.y - 0.051461F * xyz.z, -0.250268F * xyz.x + 1.204414F * xyz.y + 0.045854F * xyz.z, -0.002079F * xyz.x + 0.048952F * xyz.y + 0.953127F * xyz.z
+    };
+    return cones;
+}
+
+MEANING("What a color in XYZ seen beside one white looks like beside another, by CAT16. adaptation is the share of the first white the eye takes for white, 0 to 1. A white one kind of cone does "
+        "not see, as that of a sodium line, leaves those cones as they are")
+
+static inline packed_float3 shading_white_converted(const packed_float3 xyz, const packed_float3 from, const packed_float3 to, const float adaptation) {
+    const packed_float3 color = shading_adapting_cones(xyz);
+    const packed_float3 before = shading_adapting_cones(from);
+    const packed_float3 after = shading_adapting_cones(to);
+    const float level = from.y / to.y;
+    const packed_float3 cones = {
+        color.x * (before.x > 0.0F ? 1.0F + adaptation * (level * after.x / before.x - 1.0F) : 1.0F),
+        color.y * (before.y > 0.0F ? 1.0F + adaptation * (level * after.y / before.y - 1.0F) : 1.0F),
+        color.z * (before.z > 0.0F ? 1.0F + adaptation * (level * after.z / before.z - 1.0F) : 1.0F)
+    };
+    const packed_float3 seen = {
+        1.86206786F * cones.x - 1.01125463F * cones.y + 0.14918678F * cones.z,
+        0.38752654F * cones.x + 0.62144744F * cones.y - 0.00897399F * cones.z,
+        -0.01584150F * cones.x - 0.03412294F * cones.y + 1.04996444F * cones.z
+    };
+    return seen;
+}
 
 // --- [OKLAB]
 
@@ -110,7 +147,8 @@ static inline packed_float3 shading_oklab_of_cones(const packed_float3 cones) {
 
 static inline packed_float3 shading_rgb_to_oklab(const packed_float3 rgb) {
     const packed_float3 gray = {shading_oklab_root(rgb.x), 0.0F, 0.0F};
-    return rgb.x == rgb.y && rgb.y == rgb.z ? gray : shading_oklab_of_cones(shading_oklab_cones(rgb));
+    const bool colored = rgb.x < rgb.y || rgb.x > rgb.y || rgb.y < rgb.z || rgb.y > rgb.z;
+    return colored ? shading_oklab_of_cones(shading_oklab_cones(rgb)) : gray;
 }
 
 static inline packed_float3 shading_oklab_to_rgb(const packed_float3 lab) {
@@ -120,7 +158,7 @@ static inline packed_float3 shading_oklab_to_rgb(const packed_float3 lab) {
     const packed_float3 light = {l * l * l, m * m * m, s * s * s};
     const packed_float3 rgb = shading_cones_to_rgb(light);
     const packed_float3 gray = {light.x, light.x, light.x};
-    return lab.y == 0.0F && lab.z == 0.0F ? gray : rgb;
+    return lab.y * lab.y + lab.z * lab.z > 0.0F ? rgb : gray;
 }
 
 MEANING("Length of the step from one Oklab color to another, with a and b doubled")
@@ -163,13 +201,15 @@ static inline auto map_unpremultiplied(const metal::vec<T, 4> color, const Map m
 
 // --- [LEVELS]
 
+static inline auto luminance_weights(const metal_working_gamut gamut = rec709_gamut) -> float3 { return float3(gamut.to_xyz.c0.y, gamut.to_xyz.c1.y, gamut.to_xyz.c2.y); }
+
 template <typename T>
-static inline auto luminance(const metal::vec<T, 3> light, const float3 weights = rec709_luminance) -> T {
+static inline auto luminance(const metal::vec<T, 3> light, const float3 weights = luminance_weights()) -> T {
     return metal::dot(light, metal::vec<T, 3>(weights));
 }
 
 template <typename T>
-static inline auto luminance(const metal::vec<T, 4> color, const float3 weights = rec709_luminance) -> T {
+static inline auto luminance(const metal::vec<T, 4> color, const float3 weights = luminance_weights()) -> T {
     return luminance(unpremultiply(color).rgb, weights);
 }
 
@@ -212,6 +252,13 @@ static inline auto gamut_of(const shading_color_encoding encoding) -> metal_work
 
 static inline auto gamut_converted(const float3 rgb, const shading_color_encoding from, const shading_color_encoding to) -> float3 {
     return from.primaries == to.primaries ? rgb : transform(gamut_of(to).from_xyz) * (transform(gamut_of(from).to_xyz) * rgb);
+}
+
+static inline auto white_conversion(const float3 from, const float3 to = float3(1.0F), const float adaptation = 1.0F, const metal_working_gamut gamut = rec709_gamut) -> metal::float3x3 {
+    const packed_float3 before(transform(gamut.to_xyz) * from);
+    const packed_float3 after(transform(gamut.to_xyz) * to);
+    const auto converted = [&](const packed_float3 primary) { return transform(gamut.from_xyz) * float3(shading_white_converted(primary, before, after, adaptation)); };
+    return {converted(gamut.to_xyz.c0), converted(gamut.to_xyz.c1), converted(gamut.to_xyz.c2)};
 }
 
 // --- [TRANSFER]

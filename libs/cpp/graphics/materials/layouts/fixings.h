@@ -7,6 +7,7 @@
 #include "graphics/shading/fields/coverage.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
+#include "graphics/shading/fields/signed_distance.h"
 #include "graphics/shading/numerics/dual.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "graphics/shading/random/hash.h"
@@ -48,13 +49,13 @@ struct Fixing {
     float2 apart MEANING("Mean meters from one to the next along the unit and across it");
     bool own MEANING("Whether it goes through the unit in view, and not one uphill of it") = false;
 
-    auto distance() const -> Dual<2> { return length(along, across); }
-
-    auto covered(const float radius) const -> Dual<2> {
+    auto covered(const float radius, const float corner = 1.0F) const -> Dual<2> {
         const auto met = [&] {
-            const Dual<2> edge = distance() - radius;
+            const float2 half_size(radius);
+            const Dual<2> edge = rounded_box(half_size, corner * radius)(along, across).distance;
             const Dual<2> seen = frequency_clamp(2.0F * length(gradient(edge.without_unresolved_variance())) / metal::min(apart.x, apart.y));
-            return shape_coverage(edge) * seen + metal::min(M_PI_F * radius * radius / (apart.x * apart.y), 1.0F) * (1.0F - seen);
+            const float filled = 4.0F * radius * radius * Shape_bounds::box(half_size, corner * radius).filled;
+            return shape_coverage(edge) * seen + metal::min(filled / (apart.x * apart.y), 1.0F) * (1.0F - seen);
         };
         return own && radius > 0.0F ? met() : Dual<2>();
     }
