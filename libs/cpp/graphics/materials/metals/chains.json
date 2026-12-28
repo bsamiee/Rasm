@@ -687,6 +687,7 @@
                 { "stage": "material_metal_finish", "base": "roll_ground" }
             ]
         },
+        "pinpoint_rusted_steel": { "synonyms": ["white door with rust spots", "rust pimples through white paint"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "pinpoint_rust" }] },
         "removed_sign_steel": { "synonyms": ["ghost of a sign", "bolt holes with rust runs"], "width": 0.7, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "removed_sign" }] },
         "salt_blistered_steel": { "synonyms": ["blistered paint", "paint blisters by the sea"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "salt_blistered" }] },
         "stone_chipped_steel": { "synonyms": ["chipped car paint", "gravel-chipped paint"], "width": 0.2, "stages": [{ "chain": "mild_steel" }, { "stage": "material_protective_paint", "base": "stone_chipped" }] },
@@ -763,6 +764,9 @@
         "weathering_steel": { "synonyms": ["corten", "Cor-Ten"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "weathering_steel" }] },
         "covered_weathering_steel": { "synonyms": ["sheltered corten", "corten soffit"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "covered_weathering_steel" }] },
         "old_weathering_steel": { "synonyms": ["mature corten", "brown corten"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "weathering_steel_10_years" }] },
+        "flaking_weathering_steel": { "synonyms": ["corten gone wrong", "salted corten"], "width": 0.3, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "flaking_weathering_steel" }] },
+        "failing_weathering_steel": { "synonyms": ["delaminating corten", "pack rust"], "width": 0.5, "stages": [{ "chain": "mild_steel" }, { "stage": "material_corrosion", "base": "failing_weathering_steel" }] },
+        "failing_weathering_steel_roof": { "synonyms": ["rusted-out corten roof"], "width": 3.0, "stages": [{ "chain": "trapezoidal_sheets" }, { "chain": "failing_weathering_steel" }] },
         "browned_copper": { "synonyms": ["aged copper roof", "brown copper patina"], "width": 0.5, "stages": [{ "chain": "rolled_copper" }, { "stage": "material_corrosion", "base": "brown_copper" }] },
         "verdigris_copper": { "synonyms": ["green copper roof", "copper patina"], "width": 0.5, "stages": [{ "chain": "rolled_copper" }, { "stage": "material_corrosion", "base": "green_copper" }] },
         "seamed_copper_roof": { "synonyms": ["old copper roof", "green standing seam roof"], "width": 2.0, "stages": [{ "chain": "standing_seam_trays" }, { "chain": "rolled_copper" }, { "stage": "material_corrosion", "base": "green_copper", "age": 40.0 }] },
