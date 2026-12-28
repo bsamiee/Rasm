@@ -31,6 +31,7 @@ internal readonly union RunOutput(TextureLease, IMTLTexture, BufferRange);
 internal readonly union Made(MPSImage, IMTLTexture, BufferRange, Seq<RunOutput>);
 
 internal sealed class CommandScope {
+    private readonly Option<FrameOrder> _order;
     private readonly Option<FrameTextures> _frame;
     private readonly PictureGraph _graph;
     private readonly string _operation;
@@ -57,10 +58,11 @@ internal sealed class CommandScope {
     internal Option<GraphicsStream> Coding { get; init; }
 
     internal CommandScope(
-        MetalRenderer renderer, CommandStream buffer, Option<FrameTextures> frame, PictureGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
+        MetalRenderer renderer, CommandStream buffer, Option<FrameOrder> order, PictureGraph graph, string operation, int stages, Activity? span, Option<IProgress<double>> progress) {
         Renderer = renderer;
         Stream = buffer;
-        _frame = frame;
+        _order = order;
+        _frame = order.Bind(static held => held.Textures);
         _graph = graph;
         _operation = operation;
         _stages = stages;
@@ -176,7 +178,7 @@ internal sealed class CommandScope {
 
     internal IO<Unit> Encoded(Seq<Node> nodes, GraphItem root)
         => IO.lift(() =>
-                from kept in _frame.Traverse(textures => textures.Kept(Stream.Resources).Map(_ => Stream.After(textures.Waits))).As()
+                from kept in _order.Traverse(held => held.Kept(Stream.Resources).Map(_ => Stream.After(held.Waits))).As()
                 from begun in Begun(nodes.Filter(static node => node.Work is Work.Render { Stable: false } or Work.Planned { Plan.Kept.IsSome: true }).Count)
                 let counted = _readers = toHashMap(nodes.Filter(static node => node.Key.IsNone).Map(static node => (node.Digest, node.Readers)))
                 from digest in _graph.Digest(root)
@@ -186,9 +188,9 @@ internal sealed class CommandScope {
             .Bind(_ => nodes.Index().IterM(entry => Encoded(entry.Item, entry.Index)));
 
     private Fin<Unit> Begun(int steps)
-        => (_frame.Bind(static textures => textures.History).Map(history => (History: history, Lent: Stream.Purpose is CommandPurpose.Lent ? Some(Stream.RootCommandBuffer) : None))
+        => (_order.Bind(static held => held.History).Map(history => (History: history, Lent: Stream.Purpose is CommandPurpose.Lent ? Some(Stream.RootCommandBuffer) : None))
                 || (steps > 0 ? Some((History: Stream.Resources.Hold(new TemporalHistory()), Lent: Option<IMTLCommandBuffer>.None)) : None))
-            .Traverse(row => row.History.Begin(steps, _frame.Exists(static textures => textures.Reset), row.Lent)).As()
+            .Traverse(row => row.History.Begin(steps, _order.Exists(static held => held.Reset), row.Lent)).As()
             .Map(begun => begun.Iter(frame => _temporal = frame));
 
     internal IO<(T State, bool Continues)> Step<TKey, T>(TKey key, Func<Fin<T>> create) where TKey : notnull where T : IDisposable
@@ -275,10 +277,10 @@ internal sealed class CommandScope {
 
     internal Fin<Unit> Finished(Option<IMTLTexture> root) {
         CommandStream stream = Stream.Settled();
-        return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _frame, (timing, outcome) => {
+        return stream.Output(_publishing.Map(work => work.Map(_ => ReleaseImages())), root, _order, (timing, outcome) => {
             _ = Interlocked.Or(ref _abandoned, outcome.IsSucc ? 0 : 1);
             ignore(Ended(outcome.IsSucc));
-            ignore(outcome.IsFail ? _frame.Iter(static textures => textures.Raised()) : unit);
+            ignore(outcome.IsFail ? _order.Iter(static held => held.Raised()) : unit);
             using IMTLSharedEvent? signal = Interlocked.Exchange(ref _signal, value: null);
             using Activity? active = Interlocked.Exchange(ref _span, value: null);
             (double gpuStart, double scheduleStart) = stream.FirstTimes.IfNone((timing.GpuStart, timing.ScheduleStart));
@@ -293,7 +295,7 @@ internal sealed class CommandScope {
 
     private Error Refused(Node node, Error error)
         => Stream.Purpose is not CommandPurpose.Own && error is Fault<MetalReason> fault && fault.HasReason(MetalReason.Unsupported)
-            ? _graph.Item(node.Digest).Match(Some: item => Fault.Of(MetalReason.Unsupported, item.GetType(), inner: error), None: () => error)
+            ? _graph.Item(node.Digest).Match(Some: item => Fault.Of(MetalReason.Unsupported, item is KernelRun run ? run.Function : item.GetType(), inner: error), None: () => error)
             : error;
 
     private IO<Unit> Encoded(Node node, int stage)
