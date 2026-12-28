@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Numerics;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Color;
@@ -28,10 +29,5 @@ public sealed partial class Metering {
 
     public static float Stops(float light) => float.Log2(float.Max(light, 0f) / MiddleGray);
 
-    public Rectangle Window(PixelExtent extent) {
-        Vector2 start = Vector2.Round(extent.Point(Start), MidpointRounding.ToEven);
-        Vector2 end = Vector2.Round(extent.Point(End), MidpointRounding.ToEven);
-        return Rectangle.FromLTRB(int.Min((int)start.X, extent.Width), int.Min((int)start.Y, extent.Height),
-            int.Min((int)end.X, extent.Width), int.Min((int)end.Y, extent.Height));
-    }
+    public Rectangle Window(PixelExtent extent) => extent.Pixels(new UnitRect(UnitPoint.Clamped(Start), UnitPoint.Clamped(End)));
 }

@@ -8,6 +8,7 @@ using System.Runtime.Intrinsics;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Buffers;
 using CommunityToolkit.HighPerformance.Helpers;
+using Rasm.Editing.Values;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Shading;
@@ -30,6 +31,26 @@ public sealed partial class PixelExtent {
     public PixelExtent Transposed => new(Height, Width);
 
     public Vector2 Point(Vector2 position) => position * new Vector2(Width, Height);
+
+    public Rectangle Pixels(UnitRect area, int least = 0) {
+        Vector2 low = Vector2.Round(Point(area.Low.Vector), MidpointRounding.ToEven);
+        Vector2 high = Vector2.Round(Point(area.High.Vector), MidpointRounding.ToEven);
+        int left = int.Clamp((int)low.X, 0, int.Max(0, Width - least));
+        int top = int.Clamp((int)low.Y, 0, int.Max(0, Height - least));
+        return Rectangle.FromLTRB(left, top, int.Min(int.Max((int)high.X, left + least), Width), int.Min(int.Max((int)high.Y, top + least), Height));
+    }
+
+    public UnitRect Area(Rectangle pixels) {
+        Vector2 whole = new(Width, Height);
+        return new(UnitPoint.Clamped(new Vector2(pixels.Left, pixels.Top) / whole), UnitPoint.Clamped(new Vector2(pixels.Right, pixels.Bottom) / whole));
+    }
+
+    public Rectangle Around(UnitPoint center, Vector2 pixels) {
+        Vector2 whole = new(Width, Height);
+        Vector2 size = Vector2.Clamp(Vector2.Round(pixels * float.Min(1f, float.Min(Width / pixels.X, Height / pixels.Y)), MidpointRounding.AwayFromZero), Vector2.One, whole);
+        Vector2 start = Vector2.Clamp(Vector2.Truncate(Point(center.Vector)) - Vector2.Truncate(size / 2f), Vector2.Zero, whole - size);
+        return new((int)start.X, (int)start.Y, (int)size.X, (int)size.Y);
+    }
 
     public float Share(double pixels) => (float)(pixels / ShortSide);
 

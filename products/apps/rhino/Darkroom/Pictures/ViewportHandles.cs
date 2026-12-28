@@ -115,7 +115,7 @@ internal static class ViewportHandles {
 
     public static Widget Of(WidgetState<Workspace> workspace)
         => workspace.Session.Filter(session => !workspace.Value.View.PlacingCamera && (workspace.Value.View.CornerHeld || (session.Panel != PanelState.Closed &&
-                (session.Hidden || ((session.Tool != PanelInterface.Files || !ProofRows.HasProof(workspace.Value, session)) && !workspace.Value.Walled)))))
+                (session.Hidden || ((session.Tool != PanelInterface.Files || !ProofRows.HasProof(workspace.Value, session)) && !workspace.Value.ShowsSheet)))))
             .Map(session => workspace.Value.View.ViewportComparison.Filter(_ => !session.Hidden && !workspace.Value.View.CornerHeld)
                 .Match(
                     Some: styles => ComparisonStrip.Shown(workspace, styles).IfNone(Widget.Empty),
@@ -368,10 +368,8 @@ internal static class ViewportHandles {
         using RenderSettings settings = doc.RenderSettings;
         using SafeFrame configured = settings.SafeFrame;
         using SafeFrame safe = new(configured) { Enabled = true, ActionFrameOn = true, TitleFrameOn = true };
-        return Seq<RenderRegion>(new RenderRegion.Action(), new RenderRegion.Title()).Choose(region => region.Of(pixels, safe).ToOption())
-            .Map(area => new UnitRect(Share(area.Left, area.Top), Share(area.Right, area.Bottom))).Strict();
-
-        UnitPoint Share(int x, int y) => UnitPoint.Clamped(new Vector2((float)x / pixels.Width, (float)y / pixels.Height));
+        return PixelExtent.Validated(pixels.Width, pixels.Height).ToOption().ToSeq().Bind(extent => Seq<RenderRegion>(new RenderRegion.Action(), new RenderRegion.Title())
+            .Choose(region => region.Of(pixels, safe).ToOption()).Map(extent.Area)).Strict();
     }
 
     private static Widget Brackets(WidgetState<Workspace> workspace, GradedFrame frame)
