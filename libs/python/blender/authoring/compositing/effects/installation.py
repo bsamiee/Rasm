@@ -47,7 +47,7 @@ from rasm.records.fields import Identifier, Name
 from rasm.records.names import label
 from rasm.records.transactions import commit
 from rasm.render.compositor_effects import add_effect, Enabled
-from rasm.render.view_layers.passes import PassRequest, required
+from rasm.render.view_layers.passes import enable_passes, PassRequest
 from rasm.render.view_layers.selection import used
 
 # --- [VALUES] ---------------------------------------------------------------------------
@@ -369,7 +369,7 @@ class CompositorEffect[R: CompositorRecord = CompositorRecord](msgspec.Struct, f
         ).to_result_with(partial(Fault.of, Reason.ABSENT, scene, member="view layer"))
 
         def build(_: None, name: str) -> Outcome[NodeGroup]:
-            enabled = request.map(lambda read: read(name).bind(lambda found: required(scene, bpy.context, (found,), scope=scope).map(lambda _: Some(found))))
+            enabled = request.map(lambda read: read(name).bind(lambda found: enable_passes(scene, (found,), scope=scope).map(lambda _: Some(found))))
 
             def evaluated(flags: Option[PassRequest]) -> Outcome[NodeGroup]:
                 dependent = any(held.is_some() for held in (flags, preview, rasters, staged))
@@ -504,7 +504,7 @@ def precise(layer: str) -> Outcome[PassRequest]:
 
 def depth_precise(layer: str) -> Outcome[PassRequest]:
     """Requests the Depth pass at full compositor precision."""
-    return Ok(PassRequest.depth(layer, precise=True))
+    return Ok(PassRequest(layer=layer, passes=frozenset({"use_pass_z"}), precise=True))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

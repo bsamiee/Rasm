@@ -9,7 +9,6 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
 from rasm.datablocks.rna.descriptors import Descriptor
-from rasm.lights.groups import LightGroupEdits
 from rasm.nodes.expressions.values import Expr, math, mix, set_alpha
 from rasm.nodes.groups.definitions import NodeGroup
 from rasm.nodes.interfaces.controls import item_key
@@ -90,9 +89,9 @@ class Recombined(Case, frozen=True, kw_only=True):
         """Requests every family, term, and occlusion pass flag, or Cycles for light groups."""
         match self.recombination:
             case Lobes():
-                return PassRequest(layer=self.layer, flags=flags.lobes | {held for _, held, _ in TERMS if isinstance(held, Descriptor)} | {OCCLUSION})
+                return PassRequest(layer=self.layer, passes=frozenset(flag.path for flag in flags.lobes | {held for _, held, _ in TERMS if isinstance(held, Descriptor)} | {OCCLUSION}))
             case LightGroups():
-                return PassRequest(layer=self.layer, condition=LightGroupEdits.cycles)
+                return PassRequest(layer=self.layer, engines=frozenset({"CYCLES"}))
 
     def synced(self, names: tuple[str, ...]) -> Self:
         """Holds the given light group names in order."""

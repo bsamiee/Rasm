@@ -17,7 +17,7 @@ from rasm.records.faults import Reason
 from rasm.render.files.routing import RoutingRow
 from rasm.render.paths.templates import OutputPath, ScenePaths
 from rasm.render.view_layers.controls import LayerControls
-from rasm.render.view_layers.passes import Family, PassFlags, PassRequest, required
+from rasm.render.view_layers.passes import enable_passes, Family, PassFlags, PassRequest
 from rasm.testing.outcomes import refused, settled
 
 # --- [TESTS] ----------------------------------------------------------------------------
@@ -109,8 +109,7 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     listing = routing.listing()
     settled(listing.applied(bpy.context, listing.preset.stock["eevee_material_rebuild"]))
     assert Family.TRANSMISSION in enum_flag(Family, layer_routing.totals)
-    denoising = settled(PassRequest.denoising(layer.name, engine=scene.render.engine))
-    settled(required(scene, bpy.context, (denoising,)))
+    settled(enable_passes(scene, (PassRequest.denoising(),)))
     assert layer.eevee.denoising_store_passes
 
     settled(write(scene.render, {"engine": "CYCLES"}))

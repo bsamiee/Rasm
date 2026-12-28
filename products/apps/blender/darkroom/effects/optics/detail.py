@@ -112,7 +112,11 @@ class Denoise(CompositorRecord, frozen=True, kw_only=True):
 
         return luminance(inputs.config, inputs.color).map(targeted)
 
-    requested = staticmethod(PassRequest.denoising)
+    @staticmethod
+    @override
+    def requested(layer: str) -> Outcome[PassRequest]:
+        """Requests the albedo and normal the engine stores for its denoiser."""
+        return Ok(msgspec.structs.replace(PassRequest.denoising(), layer=layer))
 
 
 class Sharpen(CompositorRecord, frozen=True, kw_only=True):
@@ -168,7 +172,7 @@ def denoiser(
 
 def guide_passes(render: Expr, outputs: Mapping[str, str], family: Option[Family] = NOTHING) -> tuple[Input[tuple[float, float, float, float]], Input[tuple[float, float, float]]]:
     """Returns the albedo and normal guides the engine rendered, neutral ones where it rendered none."""
-    albedo, normal = denoising_guides(outputs, family)
+    albedo, normal = denoising_guides(outputs, family.to_optional())
     return (render.at(albedo, bpy.types.NodeSocketColor) if albedo is not None else NEUTRAL[0], render.at(normal, bpy.types.NodeSocketVector) if normal is not None else NEUTRAL[1])
 
 

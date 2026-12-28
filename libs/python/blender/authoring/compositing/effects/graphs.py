@@ -65,9 +65,9 @@ def effect_graph(
     straight = mix is Mix.STRAIGHT
     derived = tuple(msgspec.structs.replace(socket, hide_in_modifier=True) for part in framing for socket in part.sockets)
     interface = Interface(outputs=(COLOR_RESULT,), inputs=(COLOR_INPUT, *inputs.inputs, *derived), panels=(*inputs.panels, *((record.blend.panel,) if mix is not Mix.REPLACE else ())))
-    layer = request.map(lambda held: held.layer).default_value(layer)
+    layer = request.bind(lambda held: option.of_optional(held.layer)).default_value(layer)
     render = render_layer(scene, layer).keyed("render")
-    kept = (render,) if request.filter(lambda held: bool(held.for_engine(scene.render.engine))).is_some() else ()
+    kept = (render,) if request.filter(lambda held: bool(held.written_by(scene.render.engine))).is_some() else ()
     source = transforms.straight(entering) if straight else entering
 
     def matrix(key: Identifier, inbound: str, outbound: str, term: Expr) -> Outcome[Expr]:

@@ -104,7 +104,7 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
     @override
     def requested(layer: str) -> Outcome[PassRequest]:
         """Requests the depth that hides an object's light."""
-        return Ok(PassRequest.depth(layer, precise=False))
+        return Ok(PassRequest(layer=layer, passes=frozenset({"use_pass_z"})))
 
 
 # --- [FLARE]

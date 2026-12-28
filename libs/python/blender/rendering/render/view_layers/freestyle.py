@@ -124,12 +124,7 @@ class Freestyle(msgspec.Struct, frozen=True, kw_only=True):
                 def filled(block: bpy.types.FreestyleLineStyle) -> Outcome[WriteReport]:
                     def attached(_: tuple[None, ...]) -> Outcome[WriteReport]:
                         result = WriteReport.join((style.apply(block), row.values.apply(held)))
-                        return (
-                            result.outcome
-                            .bind(lambda _: write(held, {"linestyle": block}))
-                            .map(lambda prior: prior.map(lambda _: rollback.callback(setattr, held, "linestyle", current)))
-                            .map(lambda _: result)
-                        )
+                        return result.outcome.bind(lambda _: write(held, {"linestyle": block}, scope=rollback)).map(lambda _: result)
 
                     return accumulated(stacked(block, identifier, row.modifiers.get(identifier, ())) for identifier in STACKS).bind(attached)
 

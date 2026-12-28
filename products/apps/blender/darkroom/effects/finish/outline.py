@@ -19,7 +19,6 @@ from rasm.compositing.operations.coordinates import PixelGrid
 from rasm.compositing.operations.filters import antialiased, blurred
 from rasm.compositing.operations.masks import centered_stroke, grayscale, stroke_field
 from rasm.compositing.operations.optics import camera_info
-from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import DescribedEnum
 from rasm.nodes.expressions.conditions import menu_switch, switch
 from rasm.nodes.expressions.values import clamp, combine_color, Expr, Input, math, mix
@@ -27,11 +26,11 @@ from rasm.nodes.interfaces.sockets import Fixed, PanelToggle
 from rasm.nodes.settings.ramps import ColorRamp
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.fields import NonNegative, Unit
-from rasm.render.view_layers.passes import CryptomatteKind, DEPTH, PassRequest
+from rasm.render.view_layers.passes import CryptomatteKind, PassRequest
 
 # --- [VALUES] ---------------------------------------------------------------------------
 
-SURFACE: Final = frozenset({DEPTH, Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use_pass_normal"])})
+SURFACE: Final = frozenset({"use_pass_z", "use_pass_normal"})
 IDENTITIES: Final = CryptomatteKind.OBJECT | CryptomatteKind.MATERIAL
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -44,15 +43,16 @@ class IdSource(Enum):
     INDEX = auto()
     NONE = auto()
 
-    def requested(self, layer: str) -> PassRequest:
+    @property
+    def requested(self) -> PassRequest:
         """Requests the passes with the engines writing them, none when lines come from surfaces and tone alone."""
         match self:
             case IdSource.CRYPTOMATTE:
-                return PassRequest.matted(layer, IDENTITIES)
+                return IDENTITIES.matte_passes
             case IdSource.INDEX:
-                return PassRequest.indexed(layer, IDENTITIES)
+                return IDENTITIES.index_passes
             case IdSource.NONE:
-                return PassRequest(layer=layer)
+                return PassRequest()
 
     def pass_name(self, entity: CryptomatteKind) -> Option[str]:
         """Render pass holding the entity's identities: its first Cryptomatte rank or its index."""
@@ -217,8 +217,8 @@ class Outline(CompositorRecord, frozen=True, kw_only=True):
         """Requests depth, normals and the identity passes at full precision."""
 
         def requested(layer: str) -> Outcome[PassRequest]:
-            identities = self.source.requested(layer)
-            return Ok(msgspec.structs.replace(identities, flags=identities.flags | SURFACE, precise=True))
+            identities = self.source.requested
+            return Ok(msgspec.structs.replace(identities, layer=layer, passes=identities.passes | SURFACE, precise=True))
 
         return requested
 
