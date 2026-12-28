@@ -18,8 +18,8 @@ namespace Rasm.Imaging.Files;
 internal static class ExrOutput {
     private static readonly WriterLimits s_limits = new(maximumUncompressedBlockByteCount: System.Array.MaxLength, maximumEncodedBlockByteCount: System.Array.MaxLength);
 
-    private sealed record LayerPlan(ExrLayer<PixelStream> Source, bool Colored, OutputDepth Depth, Seq<Channel> Channels) {
-        internal static LayerPlan Of(ExrLayer<PixelStream> source, OutputDepth color) {
+    private sealed record LayerPlan(ExrLayer<PixelReader> Source, bool Colored, OutputDepth Depth, Seq<Channel> Channels) {
+        internal static LayerPlan Of(ExrLayer<PixelReader> source, OutputDepth color) {
             bool colored = source is { Channels.Alpha.IsSome: true, Pixels.Content: PixelContent.Colors };
             OutputDepth depth = source.Depth.IfNone(colored ? color : OutputDepth.Float32);
             PixelType type = source is { Channels.Names.Count: 1, Pixels.Integers: true } ? PixelType.UInt : depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float;
@@ -200,14 +200,14 @@ internal static class ExrOutput {
     private static Fin<Seq<PartPlan>> Planned(PictureFile.Exr file, FileMetadata metadata)
         => from floating in Fault.Unless(file.Layers.Choose(static layer => layer.Depth).Add(file.Depth).ForAll(static depth => depth.Levels.IsNone), ImagingReason.Unsupported, file.Depth)
            from tiled in Fault.Unless(file.Tiles.ForAll(static tiles => tiles.Edge > 0), ImagingReason.Range, file.Tiles)
-           from canvas in PixelStream.Canvas(file.Layers.Map(static layer => layer.Pixels))
+           from canvas in PixelReader.Canvas(file.Layers.Map(static layer => layer.Pixels))
            from linear in Fault.Unless(canvas.Encoding.ForAll(static encoding => encoding.Transfer is Transfer.Linear), ImagingReason.Unsupported, canvas.Encoding)
            let first = metadata with { Fields = metadata.Fields.AddOrUpdateRange(file.Fields.ToSeq()) }
            from parts in (file.Multipart ? file.Layers.Map(static layer => Seq(layer)) : Seq(file.Layers)).Map(static (layers, index) => (Layers: layers, Index: index))
                .Traverse(part => Planned(file, part.Index, part.Layers, canvas.Encoding, part.Index is 0 ? first : metadata, part.Index is 0 ? file.Attributes : [])).As()
            select parts;
 
-    private static Fin<PartPlan> Planned(PictureFile.Exr file, int index, Seq<ExrLayer<PixelStream>> sources, Option<ColorEncoding> encoding, FileMetadata metadata, Seq<HeaderAttribute> attributes)
+    private static Fin<PartPlan> Planned(PictureFile.Exr file, int index, Seq<ExrLayer<PixelReader>> sources, Option<ColorEncoding> encoding, FileMetadata metadata, Seq<HeaderAttribute> attributes)
         => from sized in sources.Traverse(static source => Fault.Unless(source.Channels.Names.Count is >= 1 and <= 4, ImagingReason.Range, source.Channels.Names)).As()
            let shape = sources[0].Pixels
            from aligned in Fault.Unless(sources.ForAll(layer => layer.Pixels.Window == shape.Window), ImagingReason.Mismatch, sources.Map(static layer => layer.Pixels.Window))
@@ -219,14 +219,14 @@ internal static class ExrOutput {
                lossless: !layers.ForAll(static layer => layer.Colored), metadata, attributes)).Run().MapFail(error => Refused(error, sources))
            select new PartPlan(index, header, layers);
 
-    private static Error Refused(Error error, Seq<ExrLayer<PixelStream>> sources) => Fault.Contextualize(error, ImagingReason.Refused, sources.Map(static layer => layer.Name));
+    private static Error Refused(Error error, Seq<ExrLayer<PixelReader>> sources) => Fault.Contextualize(error, ImagingReason.Refused, sources.Map(static layer => layer.Name));
 
     // --- [WRITING]
 
     internal static IO<Unit> Write(PictureFile.Exr file, FileMetadata metadata, Stream stream)
         => Opened(file, metadata, stream, static (chunks, parts) => Stored(chunks, parts.Map(static part => (part, part.Layers.Map(static layer => layer.Source.Pixels).Strict())).Strict()));
 
-    internal static IO<Unit> Write(PictureFile.Exr file, FileMetadata metadata, Stream stream, Func<Func<int, PixelStream, IO<Unit>>, IO<Unit>> produce)
+    internal static IO<Unit> Write(PictureFile.Exr file, FileMetadata metadata, Stream stream, Func<Func<int, PixelReader, IO<Unit>>, IO<Unit>> produce)
         => Opened(file, metadata, stream, (chunks, parts) => produce((index, pixels) =>
             from declared in IO.lift(file.Layers.At(index).Map(static layer => layer.Pixels).ToFin(Fault.Of(ImagingReason.NoSamples, index)))
             from alone in IO.lift(Fault.Unless(file.Multipart || file.Layers.Count is 1, ImagingReason.Unsupported, file.Multipart))
@@ -254,12 +254,12 @@ internal static class ExrOutput {
            from ended in chunks.Ended
            select ended;
 
-    private static IO<Unit> Stored(Chunks chunks, Seq<(PartPlan Plan, Seq<PixelStream> Pixels)> parts) {
+    private static IO<Unit> Stored(Chunks chunks, Seq<(PartPlan Plan, Seq<PixelReader> Pixels)> parts) {
         int streams = parts.Sum(static part => part.Pixels.Count);
         return parts.MapM(part =>
                 from reductions in part.Plan.Reductions().MapM(static reduction => use(() => reduction))
                 let window = part.Pixels[0].Window
-                select (part.Plan, part.Pixels, Window: window, Reductions: reductions, Rows: PixelStream.Rows(window.Width, streams, part.Plan.Lines)))
+                select (part.Plan, part.Pixels, Window: window, Reductions: reductions, Rows: PixelReader.Rows(window.Width, streams, part.Plan.Lines)))
             .Bind(sources => Enumerable.Range(0, sources.Map(static source => 1 + ((source.Window.Height - 1) / source.Rows)).Max(0))
                 .SelectMany(_ => sources, static (band, source) => (Source: source, Top: (long)band * source.Rows)).Where(static row => row.Top < row.Source.Window.Height)
                 .IterM(row => {

@@ -142,8 +142,8 @@ public sealed record NoiseRemoval(
     public Option<EffectReach> Reach(EffectContext context)
         => context.Reads.Bind(reads => reads(Quieting with { Profile = Known || Some(NoiseProfile.Even(Levels)) }).ToOption());
 
-    public Option<Func<PixelStream, IRenderer, IO<NoiseRemoval>>> Measuring()
-        => Known.IsSome ? None : Some<Func<PixelStream, IRenderer, IO<NoiseRemoval>>>((picture, renderer) =>
+    public Option<Func<PixelReader, IRenderer, IO<NoiseRemoval>>> Measuring()
+        => Known.IsSome ? None : Some<Func<PixelReader, IRenderer, IO<NoiseRemoval>>>((picture, renderer) =>
             from squares in picture.Sampled(side: 1 << 10, most: 4)
             from found in renderer.Measured(Picture.Of(squares).Read(new Measurement.Noise(Levels) { Clipping = Clipped }).ToOption())
             select this with { Profile = found || Profile });

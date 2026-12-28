@@ -23,8 +23,8 @@ namespace Rasm.Imaging.Files;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public closed record DocumentLayer {
-    public sealed record Raster(string Name, PixelStream Pixels, BlendingMode Mode, float Opacity, bool Visible) : DocumentLayer(Name, Opacity, Visible) {
-        public Option<PixelStream> Mask { get; init; }
+    public sealed record Raster(string Name, PixelReader Pixels, BlendingMode Mode, float Opacity, bool Visible) : DocumentLayer(Name, Opacity, Visible) {
+        public Option<PixelReader> Mask { get; init; }
     }
 
     public sealed record Folder(string Name, Option<BlendingMode> Mode, float Opacity, bool Visible, bool Open, Seq<DocumentLayer> Children) : DocumentLayer(Name, Opacity, Visible);
@@ -109,8 +109,8 @@ internal static class Documents {
                    Mask = layer.Mask.Filter(static mask => !mask.Disabled).Map(mask => Plane(mask.Window, new PixelContent.Values(), [(MaskChannel, 3)], channels, canvas, mask.Shown)),
                };
 
-        private PixelStream Plane(Rectangle bounds, PixelContent content, Seq<(short Id, int Component)> lanes, Map<short, LayerData> channels, PixelExtent canvas, bool shown = false)
-            => PixelStream.Whole(canvas, shown ? new Rectangle(0, 0, canvas.Width, canvas.Height) : bounds with { Width = int.Max(1, bounds.Width), Height = int.Max(1, bounds.Height) }, content,
+        private PixelReader Plane(Rectangle bounds, PixelContent content, Seq<(short Id, int Component)> lanes, Map<short, LayerData> channels, PixelExtent canvas, bool shown = false)
+            => PixelReader.Whole(canvas, shown ? new Rectangle(0, 0, canvas.Width, canvas.Height) : bounds with { Width = int.Max(1, bounds.Width), Height = int.Max(1, bounds.Height) }, content,
                 IO.lift(Fin<PixelFrame> (environment) => Fault.Unless(content is PixelContent.Values || content.Encoding.IsSome, ImagingReason.Unsupported, TiffTag.ICCPROFILE)
                     .Bind(_ => ReadPixels(bounds, content, lanes, channels, Depth, canvas, environment.Token)).Map(frame => shown ? Shown(frame, bounds, canvas) : frame)));
     }
@@ -342,9 +342,9 @@ internal static class Documents {
         => from supported in IO.lift(Fault.Unless(Keys.ContainsKey(depth), ImagingReason.Unsupported, depth))
            let records = Records(layers).Strict()
            from counted in IO.lift(Fault.Unless(records.Count <= MaximumRecords, ImagingReason.Oversize, records.Count))
-           from canvas in IO.lift(PixelStream.Canvas(records.Bind(static record => record.Color.ToSeq() + record.Mask.Map(static mask => mask.As(new PixelContent.Values())).ToSeq())))
+           from canvas in IO.lift(PixelReader.Canvas(records.Bind(static record => record.Color.ToSeq() + record.Mask.Map(static mask => mask.As(new PixelContent.Values())).ToSeq())))
            let content = new PixelContent.Colors(AlphaConvention.Straight, canvas.Encoding)
-           select new PictureFile.Document(depth, layers, PixelStream.Declared(canvas.Extent, content) with {
+           select new PictureFile.Document(depth, layers, PixelReader.Declared(canvas.Extent, content) with {
                Read = region =>
                    from size in IO.lift(PixelExtent.Validated(region.Width, region.Height))
                    let clear = Picture.Of(new PixelFrame(Point.Empty, size, size, new PixelContent.Colors(AlphaConvention.Associated, canvas.Encoding), static block => block.Clear()))
@@ -368,7 +368,7 @@ internal static class Documents {
                 None: () => Flattened(folder.Children, under, clear, region, size).Map(inside => BlendingMode.Normal.Mixed(under, inside, folder.Opacity, []).IfNone(under))),
         });
 
-        IO<PixelFrame> Part(PixelStream pixels) => pixels.Cut(region).Map(frame => frame.Placed(new Point(frame.Origin.X - region.X, frame.Origin.Y - region.Y), size));
+        IO<PixelFrame> Part(PixelReader pixels) => pixels.Cut(region).Map(frame => frame.Placed(new Point(frame.Origin.X - region.X, frame.Origin.Y - region.Y), size));
     }
 
     // --- [WRITING]
@@ -445,7 +445,7 @@ internal static class Documents {
     }
 
     [Description("Planes of a picture one after another, each compressed as its strips are read")]
-    private static IO<Seq<uint>> Coded(OutputDepth depth, PixelStream pixels, Seq<int> components, Stream block)
+    private static IO<Seq<uint>> Coded(OutputDepth depth, PixelReader pixels, Seq<int> components, Stream block)
         => (from whole in IO.lift(pixels.Rebased())
             from planes in components.MapM(component => use(static () => Spooled()).Map(spool => (Component: component, Spool: spool)))
             from compressed in (
@@ -453,7 +453,7 @@ internal static class Documents {
                     plane.Spool.Write(depth == OutputDepth.UInt8 ? [2, 0] : [3, 0]);
                     return new ZLibStream(plane.Spool, CompressionLevel.Optimal, leaveOpen: true);
                 }).Map(zlib => (plane.Component, Zlib: zlib)))
-                from written in PixelStream.Bands([whole], 1, (_, band, frame) => IO.lift(() => {
+                from written in PixelReader.Bands([whole], 1, (_, band, frame) => IO.lift(() => {
                     PixelFrame straight = frame.Straight;
                     _ = Parallel.ForEach(lanes, lane => Encoded(depth, straight, band, lane.Component, lane.Zlib));
                 }))
@@ -490,8 +490,8 @@ internal static class Documents {
         });
 
     private sealed record LayerRecord(string Name, uint Mode, float Opacity, bool Visible, Seq<uint> Section) {
-        internal Option<PixelStream> Color { get; init; }
-        internal Option<PixelStream> Mask { get; init; }
+        internal Option<PixelReader> Color { get; init; }
+        internal Option<PixelReader> Mask { get; init; }
         internal Seq<short> Channels => s_colorChannels.Map(static channel => channel.Id) + Mask.Map(static _ => MaskChannel).ToSeq();
 
         internal byte[] Fields(Seq<uint> lengths) {

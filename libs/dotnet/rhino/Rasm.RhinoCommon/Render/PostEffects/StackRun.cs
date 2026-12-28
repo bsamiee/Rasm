@@ -347,7 +347,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     // --- [WINDOWS]
 
     [Description("Pictures of a graded frame, each read a part at a time. A small part, and a frame of more than 64 megapixels, are drawn in windows that reach as far as the effects read")]
-    public IO<(Seq<PixelStream> Pictures, T Value)> Streams<T>(RenderedView view, Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose)
+    public IO<(Seq<PixelReader> Pictures, T Value)> Streams<T>(RenderedView view, Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose)
         => from size in view.Frame.Size
            let run = Over(view)
            let window = view.Window.IfNone(new Rectangle(System.Drawing.Point.Empty, size))
@@ -375,8 +375,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            from saved in file.Save(path.To(), drawn.Value.Encoding.Transfer is Transfer.Pq or Transfer.Hlg ? stated with { Mastered = stated.Mastered | Some(drawn.Value.Display) } : stated)
            select saved;
 
-    private IO<PictureFile> Layered(FilePath path, OutputDepth depth, ChannelNaming naming, PixelStream picture, ColorEncoding encoding, Seq<FrameLayer> beside) {
-        ExrLayer<PixelStream> grade = naming.Beauty(picture, alpha: true);
+    private IO<PictureFile> Layered(FilePath path, OutputDepth depth, ChannelNaming naming, PixelReader picture, ColorEncoding encoding, Seq<FrameLayer> beside) {
+        ExrLayer<PixelReader> grade = naming.Beauty(picture, alpha: true);
         Option<ImageFormat> format = ImageFormat.Of(path.To());
         return format == Some(ImageFormat.Exr)
                 ? IO.pure<PictureFile>(new PictureFile.Exr(grade.Cons(beside.Map(static layer => layer.Layer)).Strict(), depth, ExrCompression.Zip, Multipart: true))
@@ -387,15 +387,15 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                   select (PictureFile)file
             : IO.fail<PictureFile>(Fault.Of(RhinoReason.Unsupported, path));
 
-        static DocumentLayer Raster(Option<string> name, PixelStream pixels, bool visible) => new DocumentLayer.Raster(name.IfNone(""), pixels, BlendingMode.Normal, 1f, visible);
+        static DocumentLayer Raster(Option<string> name, PixelReader pixels, bool visible) => new DocumentLayer.Raster(name.IfNone(""), pixels, BlendingMode.Normal, 1f, visible);
     }
 
-    private IO<(Seq<PixelStream> Pictures, T Value)> Whole<T>(MetalRenderer renderer, IRenderedFrame frame, Option<Rectangle> part, PixelExtent output,
+    private IO<(Seq<PixelReader> Pictures, T Value)> Whole<T>(MetalRenderer renderer, IRenderedFrame frame, Option<Rectangle> part, PixelExtent output,
         Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose)
         => from prepared in Prepared(frame)
            from chosen in IO.lift(choose(prepared.Graph))
            from drawn in chosen.Pictures.MapM(picture => Drawn(renderer, part.Fold(picture.Pass, Cut), picture.Encoding, prepared.Pixels, output))
-           select (drawn.Map<PixelStream>(static picture => picture), chosen.Value);
+           select (drawn.Map<PixelReader>(static picture => picture), chosen.Value);
 
     [Description("Refuses a frame too large to draw at once when an effect needs all of it, and names it")]
     public IO<Unit> Drawable(PixelExtent extent)
@@ -414,7 +414,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                from size in IO.lift(EffectContext.OverviewOf(extent))
                let part = frame.Map(given => Part(chain, given, FrameOverview.Of(given, size, Working, guides)))
                select (new WindowedPicture(extent, renderer, Files, window => (part, window).Apply(static (open, area) => open(area)).As().IfNone(() => Whole(chain)),
-                   frame.Match(Some: given => given.Stream(RenderChannel.Rgba, FrameImaging.Light(Working)), None: () => IO.fail<PixelStream>(Fault.Of(RhinoReason.Missing, nameof(IRenderedFrame))))), chain);
+                   frame.Match(Some: given => given.Stream(RenderChannel.Rgba, FrameImaging.Light(Working)), None: () => IO.fail<PixelReader>(Fault.Of(RhinoReason.Missing, nameof(IRenderedFrame))))), chain);
 
         IO<(Picture Input, EffectContext Context, FramePixels Pixels)> Whole(EffectChain chain)
             => Scene(chain, extent, extent, roles, chain.Needs.Subject ? Some(IO.lift(PixelFrame.Row([Vector4.One], new PixelContent.Values()))) : None, chain.Needs, None, loaded: false)
@@ -433,7 +433,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     private static IO<PixelFrame> Drawn(MetalRenderer renderer, Picture pass, ColorEncoding encoding, FramePixels pixels, PixelExtent size)
         => renderer.Rendered(pass, pixels with { Extent = size }).Map(frame => frame.As(frame.Content.Encoded(Some(encoding))));
 
-    private IO<(Seq<PixelStream> Pictures, T Value)> Windows<T>(MetalRenderer renderer, IRenderedFrame given, PixelExtent extent, Rectangle window,
+    private IO<(Seq<PixelReader> Pictures, T Value)> Windows<T>(MetalRenderer renderer, IRenderedFrame given, PixelExtent extent, Rectangle window,
         Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose)
         => from planned in IO.lift(Planned)
            from frame in IO.lift(() => given.Source)
@@ -453,7 +453,7 @@ internal sealed record FrameOverview(PixelExtent Extent, Picture Light, IO<Pixel
             toHashMap(guides.Map(guide => (guide.Plane, Plane(guide.Channel, new PixelContent.Values(), Read(guide.Channel, new PixelContent.Values(), StackRun.Sampled(guide.Plane)))))));
 
         Picture Plane(RenderChannel.Standard channel, PixelContent content, IO<PixelFrame> read)
-            => new Picture.Image(new PixelSource.Deferred(new XxHash128().Bytes(key).Text(channel.Channel.ToString()).GetCurrentHashAsUInt128(), content, read.Map(static pixels => (PixelStream)pixels)));
+            => new Picture.Image(new PixelSource.Deferred(new XxHash128().Bytes(key).Text(channel.Channel.ToString()).GetCurrentHashAsUInt128(), content, read.Map(static pixels => (PixelReader)pixels)));
 
         IO<PixelFrame> Read(RenderChannel.Standard channel, PixelContent content, Resampling sampling) {
             Atom<Option<PixelFrame>> held = Atom(Option<PixelFrame>.None);

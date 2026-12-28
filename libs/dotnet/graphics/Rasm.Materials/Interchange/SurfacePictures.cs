@@ -25,7 +25,7 @@ internal sealed record PackedPicture(string Suffix, MaterialMaps Maps, Seq<Mater
     internal IO<Unit> Write(Stream stream, int divisor, Option<int> quality) {
         PixelContent content = Color ? new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb) : new PixelContent.Values();
         Func<Vector4, Vector4> encode = content.Encoding.Map(ColorEncoding.LinearSrgb.Transform).IfNone(identity);
-        PixelStream whole = Maps.Stream(content, Sources[0], Sources.Tail, (texel, _) => encode(Vector4.Clamp((Value(texel) * Gain) + Offset, Vector4.Zero, Vector4.One)));
+        PixelReader whole = Maps.Stream(content, Sources[0], Sources.Tail, (texel, _) => encode(Vector4.Clamp((Value(texel) * Gain) + Offset, Vector4.Zero, Vector4.One)));
         return from size in IO.lift(PixelExtent.Validated(int.Max(1, whole.Extent.Width / divisor), int.Max(1, whole.Extent.Height / divisor)))
                from pixels in IO.lift(whole.Reduced(size))
                let lossless = new PictureFile.Raster(pixels, ImageFormat.Png, Depth) { Alpha = Alpha }

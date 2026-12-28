@@ -185,7 +185,7 @@ public sealed record MaterialDesign : DomainType<MaterialDesign, string> {
            let folder = file.Folder.To()
            let whole = Whole()
            from drawn in toSeq(whole.Pictures.AsIterable()).Filter(row => whole.Images.Exists(image => string.Equals(image.Path, row.Key, StringComparison.Ordinal)))
-               .IterM(row => ((PixelStream)row.Value).Save(Path.Combine(folder, row.Key), MaterialImage.SavedDepth))
+               .IterM(row => ((PixelReader)row.Value).Save(Path.Combine(folder, row.Key), MaterialImage.SavedDepth))
            from moved in IO.lift(() => whole.Relocated(folder))
            from saved in FilePublication.Write(file, stream => IO.liftVAsync(environment => stream.WriteAsync(Encoding.UTF8.GetBytes(moved.To()), environment.Token).ToUnit()), durability: Durability.Atomic)
            select moved with { Pictures = HashMap<string, PixelFrame>() };

@@ -31,11 +31,11 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
     public Option<EffectReach> Reach(EffectContext context)
         => context.Denoiser.Bind(reach => reach(Guides.Roles.IsEmpty ? GuidePrefilter.None : Prefilter).ToOption()).Map(reach => reach * Reduction);
 
-    public Option<Func<PixelStream, IRenderer, IO<Denoise>>> Measuring()
-        => InputScale.IsSome ? None : Some<Func<PixelStream, IRenderer, IO<Denoise>>>((picture, _) => Scale(picture).Map(scale => this with { InputScale = scale }));
+    public Option<Func<PixelReader, IRenderer, IO<Denoise>>> Measuring()
+        => InputScale.IsSome ? None : Some<Func<PixelReader, IRenderer, IO<Denoise>>>((picture, _) => Scale(picture).Map(scale => this with { InputScale = scale }));
 
     [Description("Factor that brings a picture to middle gray, by the log mean of blocks of 16 pixels as the denoiser takes it from a picture in one piece")]
-    private static IO<float> Scale(PixelStream picture)
+    private static IO<float> Scale(PixelReader picture)
         => from size in IO.lift(PixelExtent.Validated((picture.Extent.Width + 15) / 16, (picture.Extent.Height + 15) / 16))
            from blocks in IO.lift(picture.Reduced(size))
            from means in blocks.Read(blocks.Window)

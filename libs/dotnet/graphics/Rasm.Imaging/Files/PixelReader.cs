@@ -15,7 +15,7 @@ namespace Rasm.Imaging.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelContent Content, Func<Rectangle, IO<PixelFrame>> Read) {
+public sealed record PixelReader(PixelExtent Extent, Rectangle Window, PixelContent Content, Func<Rectangle, IO<PixelFrame>> Read) {
     private const long HeldBytes = 1L << 28;
     private static readonly PixelExtent s_single = PixelExtent.Validated(1, 1).ThrowIfFail();
 
@@ -25,14 +25,14 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
 
     // --- [CREATION]
 
-    public static implicit operator PixelStream(PixelFrame frame)
+    public static implicit operator PixelReader(PixelFrame frame)
         => new(frame.Extent, frame.Window, frame.Content, _ => IO.pure(frame)) { Integers = frame.UInt32Samples.IsSome };
 
-    public static PixelStream Declared(PixelExtent extent, PixelContent content)
+    public static PixelReader Declared(PixelExtent extent, PixelContent content)
         => new(extent, new Rectangle(0, 0, extent.Width, extent.Height), content, static region => IO.fail<PixelFrame>(Fault.Of(ImagingReason.NoSamples, region)));
 
     [Description("Pixels a file decodes into place, a region at a time, with the areas it could not fill")]
-    internal static PixelStream Decoded(PixelExtent extent, PixelContent content, string path, bool partial, Func<Rectangle, Memory2D<Vector4>, CancellationToken, IEnumerable<PixelDamage>> fill)
+    internal static PixelReader Decoded(PixelExtent extent, PixelContent content, string path, bool partial, Func<Rectangle, Memory2D<Vector4>, CancellationToken, IEnumerable<PixelDamage>> fill)
         => Declared(extent, content) with {
             Read = region => IO.lift(Fin<PixelFrame> (environment) => PixelExtent.Validated(region.Width, region.Height).Bind(size => {
                 (PixelFrame frame, Memory2D<Vector4> canvas) = PixelFrame.Blank(region.Location, size, extent, content);
@@ -40,7 +40,7 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
             })),
         };
 
-    public static PixelStream Mapped(PixelExtent extent, PixelContent content, Func<ReadOnlySpan2D<float>> samples)
+    public static PixelReader Mapped(PixelExtent extent, PixelContent content, Func<ReadOnlySpan2D<float>> samples)
         => Declared(extent, content) with {
             Read = region => IO.lift(() => PixelExtent.Validated(region.Width, region.Height).Bind(size => {
                 ReadOnlySpan2D<float> source = samples();
@@ -57,9 +57,9 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
                 .CopyTo(block.Slice(4 * row * region.Width, 4 * region.Width).AsSpan2D(region.Width, 4)[.., ..lanes]);
     }
 
-    public static Seq<PixelStream> Together(PixelExtent extent, Rectangle window, Seq<PixelContent> contents, Func<Rectangle, IO<Seq<PixelFrame>>> read) {
+    public static Seq<PixelReader> Together(PixelExtent extent, Rectangle window, Seq<PixelContent> contents, Func<Rectangle, IO<Seq<PixelFrame>>> read) {
         Atom<Option<(Rectangle Region, Seq<PixelFrame> Frames)>> latest = Atom(Option<(Rectangle Region, Seq<PixelFrame> Frames)>.None);
-        return contents.Map((content, index) => new PixelStream(extent, window, content, region =>
+        return contents.Map((content, index) => new PixelReader(extent, window, content, region =>
             from held in IO.lift(() => latest.Value.Filter(row => row.Region == region))
             from frames in held.Match(Some: static row => IO.pure(row.Frames), None: () => read(region).Map(rendered => {
                 _ = latest.Swap(_ => Some((region, rendered)));
@@ -69,10 +69,10 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
             select frame)).Strict();
     }
 
-    internal PixelStream As(PixelContent content) => this with { Content = content, Read = region => Read(region).Map(frame => frame.As(content)) };
+    internal PixelReader As(PixelContent content) => this with { Content = content, Read = region => Read(region).Map(frame => frame.As(content)) };
 
     [Description("A picture whose first region reads all of it, kept for the regions after")]
-    internal static PixelStream Whole(PixelExtent extent, Rectangle window, PixelContent content, IO<PixelFrame> read) {
+    internal static PixelReader Whole(PixelExtent extent, Rectangle window, PixelContent content, IO<PixelFrame> read) {
         Atom<Option<PixelFrame>> kept = Atom(Option<PixelFrame>.None);
         return new(extent, window, content, _ => IO.lift(() => kept.Value).Bind(held => held.Match(Some: IO.pure, None: () => read.Map(frame => {
             _ = kept.Swap(_ => Some(frame));
@@ -81,14 +81,14 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
     }
 
     [Description("The picture upright, from the orientation its file states. One stored turned is read whole")]
-    internal PixelStream Turned(int orientation) {
+    internal PixelReader Turned(int orientation) {
         PixelExtent upright = orientation >= 5 ? Extent.Transposed : Extent;
         return orientation is < 2 or > 8 ? this
             : Whole(upright, new Rectangle(0, 0, upright.Width, upright.Height), Content, Read(Window).Map(frame => frame.Turned(orientation)));
     }
 
     [Description("The same picture in another encoding, each part converted as it is read")]
-    public PixelStream Converted(ColorEncoding target)
+    public PixelReader Converted(ColorEncoding target)
         => Content.Encoding == Some(target) ? this : this with { Content = Content.Converted(target), Read = region => Read(region).Bind(frame => IO.lift(() => frame.Converted(target))) };
 
     // --- [REGIONS]
@@ -101,7 +101,7 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
         };
 
     [Description("The part of the picture its window holds, as a picture of its own")]
-    public Fin<PixelStream> Rebased()
+    public Fin<PixelReader> Rebased()
         => Fills ? this : PixelExtent.Validated(Window.Width, Window.Height).Map(extent => Declared(extent, Content) with {
             Integers = Integers,
             Read = region => Read(region with { X = region.X + Window.X, Y = region.Y + Window.Y }).Map(frame =>
@@ -109,7 +109,7 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
         });
 
     [Description("The same picture at a smaller size, read a strip at a time. A pixel is the mean of what it covers, or the one in its middle where values must not mix")]
-    public Fin<PixelStream> Reduced(PixelExtent size, bool averaged = true) {
+    public Fin<PixelReader> Reduced(PixelExtent size, bool averaged = true) {
         return Extent == size ? this :
             from whole in Fault.Unless(Fills && !Integers, ImagingReason.Unsupported, (Window, Integers))
             from smaller in Fault.Unless(size.Width <= Extent.Width && size.Height <= Extent.Height, ImagingReason.Range, (Extent, size))
@@ -189,7 +189,7 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
     }
 
     [Description("The same picture, and what its file states once each row has been read, with the light levels of those rows where PQ or HLG leaves them out")]
-    internal (PixelStream Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated) {
+    internal (PixelReader Pixels, IO<FileMetadata> Metadata) Metered(FileMetadata stated) {
         Atom<(float Most, double Sum)> light = Atom((Most: 0f, Sum: 0d));
         return Content.Encoding.Map(static encoding => encoding.Transfer)
             .Filter(transfer => transfer is Transfer.Pq or Transfer.Hlg && (stated.Peak.IsNone || stated.Average.IsNone))
@@ -219,12 +219,12 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
     internal static int Rows(int width, int streams, int multiple)
         => multiple * (int)long.Max(1, HeldBytes / ((long)Unsafe.SizeOf<Vector4>() * width * int.Max(1, streams) * multiple));
 
-    internal static IO<Unit> Bands(Seq<PixelStream> streams, int multiple, Func<int, (int Top, int Bottom), PixelFrame, IO<Unit>> step) {
+    internal static IO<Unit> Bands(Seq<PixelReader> streams, int multiple, Func<int, (int Top, int Bottom), PixelFrame, IO<Unit>> step) {
         PixelExtent extent = streams[0].Extent;
         int rows = Rows(extent.Width, streams.Count, multiple);
         return Enumerable.Sequence(0, extent.Height - 1, rows).SelectMany(top => Enumerable.Range(0, streams.Count).Select(index => (Top: top, Index: index))).IterM(row => {
             int bottom = (int)long.Min(extent.Height, (long)row.Top + rows);
-            PixelStream stream = streams[row.Index];
+            PixelReader stream = streams[row.Index];
             return (Rectangle.Intersect(stream.Window, Rectangle.FromLTRB(0, row.Top, extent.Width, bottom)) switch {
                 { Width: > 0, Height: > 0 } region => stream.Covering(region),
                 _ => IO.lift(() => new PixelFrame(new Point(-1, -1), s_single, extent, stream.Content, static block => block.Clear())),
@@ -232,7 +232,7 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
         });
     }
 
-    internal static IO<Unit> Strips(Seq<PixelStream> streams, int rows, Action<int, int, PixelFrame, ArrayPoolBufferWriter<byte>> encode,
+    internal static IO<Unit> Strips(Seq<PixelReader> streams, int rows, Action<int, int, PixelFrame, ArrayPoolBufferWriter<byte>> encode,
         Func<int, int, ArrayPoolBufferWriter<byte>, CancellationToken, ValueTask<Fin<Unit>>> commit)
         => Bands(streams, rows, (stream, band, frame) => {
             int first = band.Top / rows;
@@ -241,7 +241,7 @@ public sealed record PixelStream(PixelExtent Extent, Rectangle Window, PixelCont
                 (strip, coded, token) => commit(stream, first + strip, coded, token));
         });
 
-    internal static Fin<(PixelExtent Extent, Option<ColorEncoding> Encoding)> Canvas(Seq<PixelStream> streams)
+    internal static Fin<(PixelExtent Extent, Option<ColorEncoding> Encoding)> Canvas(Seq<PixelReader> streams)
         => from canvas in streams.Head.ToFin(Fault.Of(ImagingReason.NoSamples, streams.Count))
            from matched in streams.Map(static (stream, index) => (stream.Extent, Index: index))
                .Traverse(entry => Fault.Unless(entry.Extent == canvas.Extent, ImagingReason.Mismatch, entry.Extent, entry.Index)).As()

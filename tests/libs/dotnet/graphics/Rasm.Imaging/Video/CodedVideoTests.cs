@@ -9,7 +9,7 @@ namespace Rasm.Imaging.Tests.Video;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-public sealed class CodecStreamTests {
+public sealed class CodedVideoTests {
     [Fact]
     public void ScanlineCountsStartAtOne() {
         Assert.True(ScanLines.TryCreate(1, out _, out _));
@@ -22,7 +22,7 @@ public sealed class CodecStreamTests {
     public void AnAspectRatioHalfwayBetweenTwoCodedWidthsRoundsToTheEvenWidth(int lines, int width) {
         EffectContext context = EffectSamples.Context() with { Extent = PixelExtent.Validated(5, 4).ThrowIfFail() };
 
-        EffectGraph graph = EffectSamples.Chain(new CodecStream { Saves = 1, Coded = ScanLines.Create(lines) }).Graph(new Picture.Frame(), context, EffectFiles.Create()).Run();
+        EffectGraph graph = EffectSamples.Chain(new CodedVideo { Saves = 1, Coded = ScanLines.Create(lines) }).Graph(new Picture.Frame(), context, EffectFiles.Create()).Run();
 
         Assert.Equal(Some(PixelExtent.Validated(width, lines).ThrowIfFail()), Assert.Single(Saves(graph.Root)).Size);
     }

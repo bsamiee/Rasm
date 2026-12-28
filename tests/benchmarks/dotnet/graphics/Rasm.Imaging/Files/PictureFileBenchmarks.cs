@@ -42,7 +42,7 @@ public class PictureFileBenchmarks : CodecBenchmarks<PictureFile, PixelFrame> {
                 DeliveryFormat.Png16 => new PictureFile.Raster(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb)), ImageFormat.Png, OutputDepth.UInt16) { Alpha = true },
                 DeliveryFormat.FloatTiff => new PictureFile.Raster(Plates.Hdr(extent, new PixelContent.Colors(AlphaConvention.Straight, linear)), ImageFormat.Tiff, OutputDepth.Float32) { Alpha = true },
                 DeliveryFormat.ExrBeautyZip or DeliveryFormat.ExrGuidesZip or DeliveryFormat.ExrMultipartZip => new PictureFile.Exr(
-                    Plates.Render(extent, linear.Gamut, guideWindow).Map(static layer => layer.Map<PixelStream>(static frame => frame)).Strict(), OutputDepth.Float16, ExrCompression.Zip,
+                    Plates.Render(extent, linear.Gamut, guideWindow).Map(static layer => layer.Map<PixelReader>(static frame => frame)).Strict(), OutputDepth.Float16, ExrCompression.Zip,
                     Multipart: Format is DeliveryFormat.ExrMultipartZip),
             };
         }
@@ -65,7 +65,7 @@ public class PictureFileBenchmarks : CodecBenchmarks<PictureFile, PixelFrame> {
         validate();
     }
 
-    private static PixelFrame Held(PixelStream pixels) => pixels.Read(pixels.Window).Run();
+    private static PixelFrame Held(PixelReader pixels) => pixels.Read(pixels.Window).Run();
 
     private void ValidateLayers(PictureFile.Exr image, PixelFrame beauty) {
         Seq<ExrPlane> planes = PictureFile.Exr.Open(SavedPath, static file => IO.pure(file.Planes.Strict())).Run();

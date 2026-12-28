@@ -32,7 +32,7 @@ internal static class AppleMovies {
     internal static IO<PictureSequence> Open(string path)
         => from movie in IO.liftAsync(environment => Task.Run(() => Opened(path), environment.Token)).Bind(IO.lift)
            from first in Decoded(movie, 0, path)
-           select Clip.Sequenced(first.Extent, movie.Rate, movie.Count, movie.Metadata, _ => path, index => Decoded(movie, index, path).Map(static frame => (PixelStream)frame));
+           select Clip.Sequenced(first.Extent, movie.Rate, movie.Count, movie.Metadata, _ => path, index => Decoded(movie, index, path).Map(static frame => (PixelReader)frame));
 
     [Description("Light levels of a movie, which its container states in the bytes HEIF has for them")]
     private static FileMetadata Stated(CMFormatDescription format) {

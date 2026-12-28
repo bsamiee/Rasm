@@ -185,10 +185,10 @@ public sealed record MaterialMaps {
 
     // --- [EVALUATION]
 
-    public PixelStream Stream(MaterialProperty property)
+    public PixelReader Stream(MaterialProperty property)
         => Holds(property) ? Covering(property).Stream : Stream(new PixelContent.Values(), property, [], static (_, value) => value);
 
-    public PixelStream Stream(PixelContent content, MaterialProperty input, Seq<MaterialProperty> others, Func<material_texel, Vector4, Vector4> value) {
+    public PixelReader Stream(PixelContent content, MaterialProperty input, Seq<MaterialProperty> others, Func<material_texel, Vector4, Vector4> value) {
         Action<int, int, Span<Vector4>> line = Lines(input, others, value);
         return new(Extent, Window, content, region => IO.lift(() => Framed(region, content, line)));
     }

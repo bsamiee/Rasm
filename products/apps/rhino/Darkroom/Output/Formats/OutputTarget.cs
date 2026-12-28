@@ -285,7 +285,7 @@ internal closed record OutputTarget {
             }),
         };
 
-        IO<Unit> Picture(Func<PixelStream, PictureFile> file)
+        IO<Unit> Picture(Func<PixelReader, PictureFile> file)
             => Rendered(print, stack, width).Bind(drawn => file(drawn.Pixels).Write(metadata with { Mastered = drawn.Graded }, stream));
     }
 
@@ -301,10 +301,10 @@ internal closed record OutputTarget {
 
     // --- [RENDERING]
 
-    private static IO<PixelFrame> Whole(PixelStream pixels) => pixels.Read(pixels.Window);
+    private static IO<PixelFrame> Whole(PixelReader pixels) => pixels.Read(pixels.Window);
 
     [Description("The picture of a file, with the display it was graded for where its signal is of high range")]
-    private IO<(PixelStream Pixels, Option<DisplayDevice> Graded)> Rendered(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width) {
+    private IO<(PixelReader Pixels, Option<DisplayDevice> Graded)> Rendered(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width) {
         EffectChain grade = UsesGrade ? stack : EffectChain.Empty;
         Option<DisplayDevice> display = this switch {
             GainMap or Flat when HighRange => Some(DisplayDevice.Rec2100PqHdr),
@@ -320,11 +320,11 @@ internal closed record OutputTarget {
             select (Seq((pass.Pass.Converted(pass.Encoding, encoding), encoding)), graded), display).Map(static drawn => (drawn.Pictures[0], drawn.Value));
     }
 
-    private static IO<PixelStream> Raster(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, OutputDepth depth,
+    private static IO<PixelReader> Raster(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, OutputDepth depth,
         Func<EffectGraph, Fin<(Picture Pass, ColorEncoding Encoding)>> choose, Option<DisplayDevice> display = default)
         => Drawn(print, stack, width, depth, graph => choose(graph).Map(static picture => (Seq(picture), unit)), display).Map(static drawn => drawn.Pictures[0]);
 
-    private static IO<(Seq<PixelStream> Pictures, T Value)> Drawn<T>(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, OutputDepth depth,
+    private static IO<(Seq<PixelReader> Pictures, T Value)> Drawn<T>(RenderedView print, EffectChain stack, Option<UnitsNet.Length> width, OutputDepth depth,
         Func<EffectGraph, Fin<(Seq<(Picture Pass, ColorEncoding Encoding)> Pictures, T Value)>> choose, Option<DisplayDevice> display = default)
         => GradeEffect.Run(Some(print.Document), stack)
             .Bind(run => (run with { PrintWidth = width, Depth = depth, Display = display.IfNone(run.Display) }).Streams(print, choose));
@@ -375,8 +375,8 @@ internal closed record OutputTarget {
         Seq<LayerKey> keys = exr.IncludedLayers(stack, Some(Seq<RenderChannel>())).Strict();
         return from drawn in Drawn(print, stack.Through(EffectStage.SceneLight), width, exr.Depth, graph => Fin.Succ((keys.Map(key => ExrPicture(graph, key)).Strict(), graph.Start.Working)))
                let pictures = keys.Zip(drawn.Pictures).Map(row => row.First is LayerKey.Raw
-                   ? new ExrLayer<PixelStream>(row.First.Title(stack, CultureInfo.InvariantCulture), row.Second, ExrChannels.Rgba)
-                   : exr.HasLayers ? naming.Beauty(row.Second, exr.Alpha) : new ExrLayer<PixelStream>(None, row.Second, exr.Alpha ? ExrChannels.Rgba : ExrChannels.Rgb))
+                   ? new ExrLayer<PixelReader>(row.First.Title(stack, CultureInfo.InvariantCulture), row.Second, ExrChannels.Rgba)
+                   : exr.HasLayers ? naming.Beauty(row.Second, exr.Alpha) : new ExrLayer<PixelReader>(None, row.Second, exr.Alpha ? ExrChannels.Rgba : ExrChannels.Rgb))
                from guides in exr.AvailableGuides(print, stack, drawn.Value)
                let extra = guides.Map(static row => row.Layer.Layer)
                select (PictureFile)new PictureFile.Exr((pictures + extra).Strict(), exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome);

@@ -30,7 +30,7 @@ public class DocumentBenchmarks : CodecBenchmarks<PictureFile.Document, PictureF
             Seq<PixelFrame> plates = toSeq(Range(0, Layers)).Map(index => Plates.Hdr(extent, content, index)).Strict();
             Seq<DocumentLayer> layers = plates.Map(DocumentLayer (plate, index) => new DocumentLayer.Raster(
                 string.Create(CultureInfo.InvariantCulture, $"layer-{index:D2}"), plate, BlendingMode.Normal, Opacity: 1f, Visible: index is 0) {
-                Mask = index > 0 ? Some<PixelStream>(plates[index - 1]) : None,
+                Mask = index > 0 ? Some<PixelReader>(plates[index - 1]) : None,
             }).Strict();
             return PictureFile.Document.From(Depth, layers, (_, _) => IO.pure(plates[0])).Run();
         }
@@ -55,5 +55,5 @@ public class DocumentBenchmarks : CodecBenchmarks<PictureFile.Document, PictureF
                 DigestValidator.HashSpan(Cut(raster.Pixels).Block).Cons(raster.Mask.Map(static mask => DigestValidator.HashSpan(Cut(mask).Block)).ToSeq())),
         ]);
 
-    private static PixelFrame Cut(PixelStream pixels) => pixels.Cut().Run();
+    private static PixelFrame Cut(PixelReader pixels) => pixels.Cut().Run();
 }

@@ -48,17 +48,17 @@ public sealed record ImageReading {
 }
 
 [Description("An open picture file. Its header is read, and its pixels are as regions of a stream are asked for")]
-public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, Func<ImageReading, IO<PixelStream>> Pixels) {
+public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, Func<ImageReading, IO<PixelReader>> Pixels) {
     public IO<int> Pages { get; init; } = IO.pure(1);
 
     [Description("What a standard display shows of a file whose gain map reaches further")]
-    public Option<IO<PixelStream>> Standard { get; init; }
+    public Option<IO<PixelReader>> Standard { get; init; }
 
     [Description("The layers the picture was made from, where a TIFF keeps them")]
     public IO<Option<PictureFile.Document>> Document { get; init; } = IO.pure(Option<PictureFile.Document>.None);
 
     [Description("An image whose file holds one picture, with the layers it was made from where there are any")]
-    internal static OpenedImage Of(FileMetadata metadata, Func<ImageReading, IO<PixelStream>> pixels, Option<IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>>> layers = default) {
+    internal static OpenedImage Of(FileMetadata metadata, Func<ImageReading, IO<PixelReader>> pixels, Option<IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>>> layers = default) {
         IO<Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>> held = layers.IfNone(IO.pure(Option<(OutputDepth Depth, Seq<DocumentLayer> Layers)>.None));
         return new(metadata, held.Map(static found => found.ToSeq().Bind(static row => row.Layers).Bind(static layer => layer.Names()).Strict()), reading => reading.Layer.Match(
             Some: name => held.Bind(found => IO.lift(found.ToSeq().Bind(static row => row.Layers).Bind(static layer => layer.Rasters()).Find(row => row.Layer.Name == name)
@@ -72,7 +72,7 @@ public sealed record OpenedImage(FileMetadata Metadata, IO<Seq<string>> Layers, 
     public IO<PictureFile> Converted(string path, OutputDepth depth, ImageReading? reading = null)
         => from pixels in Pixels(reading ?? new())
            from file in IO.lift(PictureFile.Of(pixels, path, depth))
-           from standard in file is PictureFile.GainMap ? Standard.Traverse(static held => held).As() : IO.pure(Option<PixelStream>.None)
+           from standard in file is PictureFile.GainMap ? Standard.Traverse(static held => held).As() : IO.pure(Option<PixelReader>.None)
            select file is PictureFile.GainMap map ? map with { Standard = standard } : file;
 
     public IO<Unit> Save(string path, OutputDepth depth) => Converted(path, depth).Bind(file => file.Save(path, Metadata));
@@ -82,11 +82,11 @@ internal enum ImageFamily { Exr, Tiff, Radiance, Raster }
 
 internal readonly union ImageBytes(FileStream, ReadOnlyMemory<byte>);
 
-public sealed record InkPlate(string Ink, PixelStream Coverage);
+public sealed record InkPlate(string Ink, PixelReader Coverage);
 
 public closed record PictureFile {
-    public sealed record Exr(Seq<ExrLayer<PixelStream>> Layers, OutputDepth Depth, ExrCompression Compression, bool Multipart) : PictureFile {
-        public new Seq<ExrLayer<PixelStream>> Layers { get; init; } = Layers;
+    public sealed record Exr(Seq<ExrLayer<PixelReader>> Layers, OutputDepth Depth, ExrCompression Compression, bool Multipart) : PictureFile {
+        public new Seq<ExrLayer<PixelReader>> Layers { get; init; } = Layers;
 
         public Map<string, string> Fields { get; init; }
         public Seq<HeaderAttribute> Attributes { get; init; }
@@ -98,11 +98,11 @@ public closed record PictureFile {
             => Opened(file, input => input.Family is ImageFamily.Exr
                 ? ExrSource.Opened(input.Bytes, file.Name, partial).Bind(read) : IO.fail<T>(Fault.Of(ImagingReason.UnknownFormat, file.Name)));
 
-        public IO<Unit> Write(FileMetadata metadata, Stream stream, Func<Func<int, PixelStream, IO<Unit>>, IO<Unit>> produce) => ExrOutput.Write(this, metadata, stream, produce);
+        public IO<Unit> Write(FileMetadata metadata, Stream stream, Func<Func<int, PixelReader, IO<Unit>>, IO<Unit>> produce) => ExrOutput.Write(this, metadata, stream, produce);
     }
 
     [Description("One picture in a file of any format. Losses names what the format cannot keep of it")]
-    public sealed record Raster(PixelStream Pixels, ImageFormat Format, OutputDepth Depth) : PictureFile {
+    public sealed record Raster(PixelReader Pixels, ImageFormat Format, OutputDepth Depth) : PictureFile {
         public new ImageFormat Format { get; init; } = Format;
 
         [Description("Keeps transparency. Without it the picture lies over black")]
@@ -119,9 +119,9 @@ public closed record PictureFile {
     }
 
     [Description("A picture for standard displays in a lossy format, with a map that expands it to the light it was made from")]
-    public sealed record GainMap(PixelStream Pixels, ImageFormat Container) : PictureFile {
+    public sealed record GainMap(PixelReader Pixels, ImageFormat Container) : PictureFile {
         [Description("What a standard display shows. Omit to tone map the light")]
-        public Option<PixelStream> Standard { get; init; }
+        public Option<PixelReader> Standard { get; init; }
 
         public int Quality { get; init; } = ImageFormat.Quality;
     }
@@ -134,11 +134,11 @@ public closed record PictureFile {
         public OutputDepth Depth { get; }
         public new Seq<DocumentLayer> Layers { get; }
         [Description("What the visible layers show together")]
-        public PixelStream Merged { get; }
+        public PixelReader Merged { get; }
 
         public static Seq<OutputDepth> Depths { get; } = ImageFormat.Tiff.Depths.Filter(Documents.Keys.ContainsKey).Strict();
 
-        internal Document(OutputDepth depth, Seq<DocumentLayer> layers, PixelStream merged) => (Depth, Layers, Merged) = (depth, layers, merged);
+        internal Document(OutputDepth depth, Seq<DocumentLayer> layers, PixelReader merged) => (Depth, Layers, Merged) = (depth, layers, merged);
 
         [Description("Layers of a TIFF, each decoded at the first read of its pixels, with the merged picture")]
         public static IO<Document> Read(ImageLocation file)
@@ -148,13 +148,13 @@ public closed record PictureFile {
         public static IO<Document> From(OutputDepth depth, Seq<DocumentLayer> layers, Func<Picture, PixelExtent, IO<PixelFrame>> render) => Documents.From(depth, layers, render);
     }
 
-    public sealed record Dng(PixelStream Pixels, string CameraModel, Option<float> Exposure, Option<UnitsNet.Length> FocalLength, Option<float> Aperture) : PictureFile;
+    public sealed record Dng(PixelReader Pixels, string CameraModel, Option<float> Exposure, Option<UnitsNet.Length> FocalLength, Option<float> Aperture) : PictureFile;
 
     // --- [CAPACITY]
 
     public ImageFormat Format => Stored.Format;
 
-    private (ImageFormat Format, OutputDepth Depth, Seq<(PixelStream Pixels, ImageFacts Dropped)> Planes) Stored
+    private (ImageFormat Format, OutputDepth Depth, Seq<(PixelReader Pixels, ImageFacts Dropped)> Planes) Stored
         => this switch {
             Exr exr => (ImageFormat.Exr, exr.Depth, exr.Layers.Map(static layer => (layer.Pixels,
                 (layer.Channels.Names.Count is 4 ? ImageFacts.None : ImageFacts.Alpha) | (layer.Channels.Names.Count is 1 ? ImageFacts.None : ImageFacts.Integers)))),
@@ -169,13 +169,13 @@ public closed record PictureFile {
 
     [Description("What the picture and its metadata hold that this file cannot keep")]
     public ImageFacts Losses(FileMetadata metadata) {
-        (ImageFormat format, OutputDepth depth, Seq<(PixelStream Pixels, ImageFacts Dropped)> planes) = Stored;
+        (ImageFormat format, OutputDepth depth, Seq<(PixelReader Pixels, ImageFacts Dropped)> planes) = Stored;
         bool unbounded = this is GainMap || depth.Levels.IsNone || (format.Lossy && depth != OutputDepth.UInt8);
         ImageFacts held = (unbounded ? format.Holds | ImageFacts.Unbounded : format.Holds & ~ImageFacts.Unbounded) & (this is GainMap ? ~ImageFormat.Levelled : ~ImageFacts.None);
         return planes.Fold(metadata.Facts & ~held, (lost, plane) => lost | (plane.Pixels.Facts & ~(held & ~plane.Dropped)));
     }
 
-    public static Fin<PictureFile> Of(PixelStream pixels, string path, OutputDepth depth)
+    public static Fin<PictureFile> Of(PixelReader pixels, string path, OutputDepth depth)
         => from format in ImageFormat.Of(path).ToFin(Fault.Of(ImagingReason.UnknownFormat, path))
            from offered in Fault.Unless(format.Depths.Exists(held => held == depth), ImagingReason.Unsupported, depth)
            from file in format switch {
@@ -215,7 +215,7 @@ public closed record PictureFile {
     }
 
     [Description("Pixels of a file that stays open for as long as the scope they are asked for in")]
-    internal static IO<PixelStream> Streamed(ImageLocation file, ImageReading reading) => Named(file, Entered(file).Bind(Image).Bind(image => image.Pixels(reading)));
+    internal static IO<PixelReader> Streamed(ImageLocation file, ImageReading reading) => Named(file, Entered(file).Bind(Image).Bind(image => image.Pixels(reading)));
 
     public static IO<PixelFrame> Read(ImageLocation file, Option<string> layer = default, bool values = false, Option<Rectangle> region = default, bool partial = false)
         => Open(file, image => image.Pixels(new() { Layer = layer, Values = values, Partial = partial }).Bind(pixels => pixels.Cut(region)));
