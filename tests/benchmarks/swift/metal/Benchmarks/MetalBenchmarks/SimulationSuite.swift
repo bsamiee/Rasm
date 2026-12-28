@@ -163,7 +163,7 @@ internal enum SimulationSuite {
             let effect = FieldImageEffect.signedDistance()
             let session = ComputeEffectSession(device: output.device)
             return WorkloadDescriptor(label: "Sim.jumpFlood", outputTexture: output, inputs: masks) { frame, graph throws(RenderingError) in
-                try effect.encode(source: masks[frame], destination: output, context: .idle, budget: .full, session: session, into: &graph)
+                try effect.encode(EffectTextures(source: masks[frame], destination: output, session: session), in: EffectFrame(covering: output), into: &graph)
             }
         }
 
@@ -173,7 +173,7 @@ internal enum SimulationSuite {
             let field = ReactionDiffusion()
             return WorkloadDescriptor(label: "Sim.fieldStep", outputTexture: output, evolves: true) { frame, graph throws(RenderingError) in
                 let stepped = try field.encodeStep(session: session, width: resolution.width, height: resolution.height, context: EffectContext(time: Double(frame) * 0.1), budget: .full, into: &graph)
-                try field.encode(source: stepped, destination: output, context: .idle, budget: .full, session: session, into: &graph)
+                try field.encode(EffectTextures(source: stepped, destination: output, session: session), in: EffectFrame(covering: output), into: &graph)
             }
         }
 
@@ -184,7 +184,7 @@ internal enum SimulationSuite {
                 let session = ComputeEffectSession(device: output.device)
                 let outline = AlphaOutline(position: position)
                 return WorkloadDescriptor(label: "Sim.alphaOutline", outputTexture: output, inputs: masks) { frame, graph throws(RenderingError) in
-                    try outline.encode(source: masks[frame], destination: output, context: .idle, budget: .full, session: session, into: &graph)
+                    try outline.encode(EffectTextures(source: masks[frame], destination: output, session: session), in: EffectFrame(covering: output), into: &graph)
                 }
             }
         }
@@ -257,7 +257,7 @@ internal enum SimulationSuite {
                 let effect = FieldImageEffect.radiance(baseInterval: 4, probeSpacing: 2, maximumLevels: levels)
                 let session = ComputeEffectSession(device: surfaces.device)
                 return WorkloadDescriptor(label: "Sim.radiance", outputTexture: surfaces.output, inputs: surfaces.natural) { frame, graph throws(RenderingError) in
-                    try effect.encode(source: surfaces.natural[frame], destination: surfaces.output, context: .idle, budget: .full, session: session, into: &graph)
+                    try effect.encode(EffectTextures(source: surfaces.natural[frame], destination: surfaces.output, session: session), in: EffectFrame(covering: surfaces.output), into: &graph)
                 }
             }
         }
@@ -349,7 +349,7 @@ internal enum SimulationSuite {
                     system.flocking = row.flocking ? flock : nil
                 }
                 return WorkloadDescriptor(label: "Sim.particles", outputTexture: output, evolves: true) { frame, graph throws(RenderingError) in
-                    try effect.encode(destination: output, context: EffectContext(time: Double(frame) * 0.05 + 0.1), budget: .full, session: session, into: &graph)
+                    try effect.encode(EffectTextures(destination: output, session: session), in: EffectFrame(covering: output, context: EffectContext(time: Double(frame) * 0.05 + 0.1)), into: &graph)
                 }
             }
         }

@@ -92,13 +92,13 @@ struct EffectsOracleTests {
         switch steady {
         case let glitch as MediaEffect.BlockGlitch:
             let periods = try samples.map { context in
-                let draw = glitch.draw(in: size, context: context, budget: .full)
+                let draw = glitch.draw(in: EffectFrame(size: size, context: context))
                 try #require(draw.record.count >= MemoryLayout<Glitch>.size)
                 return unsafe draw.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Glitch.self).blocks.seed.draw }
             }
             #expect(periods.allSatisfy { $0 == periods.first })
         default:
-            let shaders = try samples.map { context in try #require(steady.inlinePass(in: size, context: context, budget: .full).configuration?.shader) }
+            let shaders = try samples.map { context in try #require(steady.inlinePass(in: EffectFrame(size: size, context: context)).configuration?.shader) }
             #expect(shaders.allSatisfy { $0 == shaders.first })
         }
     }
@@ -108,7 +108,7 @@ struct EffectsOracleTests {
     @Test func anEffectKeepsItsLengthsOnBattery() {
         func expectKept<Record: BitwiseCopyable>(_ effect: some DrawnEffect, _: Record.Type, _ location: SourceLocation = #Testing::sourceLocation) {
             let records = [1, 0.5].map { share in
-                let drawn = effect.draw(in: CGSize(width: 100, height: 100), context: .idle, budget: EffectBudget(sampleScale: share))
+                let drawn = effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100), budget: EffectBudget(sampleScale: share)))
                 return String(customDumping: unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) })
             }
             #expect(records[0] == records[1], sourceLocation: location)
@@ -125,9 +125,9 @@ struct EffectsOracleTests {
         let budget = EffectBudget.full
         let blur = BlurEffect.Gaussian(radius: radius, sigma: sigma)
         let size = CGSize(width: 100, height: 100)
-        let drawn = unsafe blur.draw(in: size, context: .idle, budget: budget).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_field_blur.self) }
+        let drawn = unsafe blur.draw(in: EffectFrame(size: size, budget: budget)).record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_field_blur.self) }
         let system: CGFloat? =
-            switch blur.inlinePass(in: size, context: .idle, budget: budget) {
+            switch blur.inlinePass(in: EffectFrame(size: size, budget: budget)) {
             case .gaussianBlur(let radius): radius
             case .color, .distortion, .layer, .unsupported: nil
             }
@@ -141,7 +141,7 @@ struct EffectsOracleTests {
             blur.passes(context: .idle, budget: .full).compactMap { pass -> CGSize? in
                 switch pass {
                 case .inline(let make):
-                    switch make(CGSize(width: 100, height: 100)) {
+                    switch make(CGRect(x: 0, y: 0, width: 100, height: 100)) {
                     case .layer(_, let reach): reach
                     case .color, .distortion, .gaussianBlur, .unsupported: nil
                     }
@@ -170,7 +170,7 @@ struct EffectsOracleTests {
     @Test(arguments: [WarpEffect.Ripple.Style.water, .shockwave, .init(damping: 0)]) func aRippleEndsWhenItHasLeftTheView(_ style: WarpEffect.Ripple.Style) throws {
         let size = CGSize(width: 320, height: 200)
         let wave = WarpEffect.Ripple.Wave(style: style, origin: CGPoint(x: size.width / 2, y: size.height / 2), startTime: 2)
-        let window = try #require(WarpEffect.Ripple(waves: [wave]).animationWindows(in: size, budget: .full)?.first)
+        let window = try #require(WarpEffect.Ripple(waves: [wave]).animationWindows(in: EffectFrame(size: size))?.first)
         func strongest(after elapsed: Double) -> Double {
             let front = Double(style.speed) * elapsed
             let farthest = hypot(Double(size.width), Double(size.height)) / 2
@@ -198,9 +198,9 @@ struct EffectsOracleTests {
     @Test func aPixelReadsNoMoreRegionsOrPointsThanTheScreenHasTimeFor() {
         let regions = (0..<5000).map { index in SurfaceRegion(CGRect(x: 10 * index, y: 0, width: 8, height: 8), radius: 2) }
         let size = CGSize(width: 100, height: 100)
-        let spotlight = InterfaceEffect.Spotlight(regions: regions).draw(in: size, context: .idle, budget: .full)
-        let merge = InterfaceEffect.MergedContent(regions: regions).draw(in: size, context: .idle, budget: .full)
-        let gradient = PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) }).draw(in: size, context: .idle, budget: .full)
+        let spotlight = InterfaceEffect.Spotlight(regions: regions).draw(in: EffectFrame(size: size))
+        let merge = InterfaceEffect.MergedContent(regions: regions).draw(in: EffectFrame(size: size))
+        let gradient = PointGradient(points: regions.map { _ in .init(position: .zero, color: .red) }).draw(in: EffectFrame(size: size))
         let counts = unsafe [
             spotlight.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_spotlight.self).regions },
             merge.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: shader_control_merge.self).regions },
@@ -237,7 +237,7 @@ struct EffectsOracleTests {
 
     @Test(arguments: [(1, 0), (2, 0.5), (4, 1), (16, 1)] as [(Float, Float)]) func aGainMapFollowsWhatTheDisplayCanShowNow(_ headroom: Float, _ weight: Float) throws {
         let map = FinishingEffect.GainMap(image: Image(systemName: "sun.max"), minimumLogGain: .zero, maximumLogGain: SIMD3(repeating: 2), headroom: 1...4)
-        let drawn = map.draw(in: CGSize(width: 100, height: 100), context: EffectContext(headroom: headroom), budget: .full)
+        let drawn = map.draw(in: EffectFrame(size: CGSize(width: 100, height: 100), context: EffectContext(headroom: headroom)))
         expectNoDifference(unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Gain_decode.self).weight }, weight)
     }
 

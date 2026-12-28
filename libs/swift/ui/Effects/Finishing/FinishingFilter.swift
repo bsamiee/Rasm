@@ -81,7 +81,8 @@ extension FinishingEffect {
             let record = try Depth_relight(
                 view: depth.view(from: camera), discontinuity: depth.gap, shadow_bias: shadowBias, roughness: simd_clamp(roughness, 0, 1), prior_illumination: priorIllumination,
                 lights: UInt32(lamps.count), has_normals: normals == nil ? 0 : 1, has_albedo: albedo == nil ? 0 : 1)
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ throws(RenderingError) in
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, _ throws(RenderingError) in
                 [try depth.pass("depth_relight", textures: [output, input, depth.texture, normals, albedo], buffers: [.value(record), .array(lamps.isEmpty ? [Relight_lamp()] : lamps)])]
             }
         }
@@ -112,8 +113,8 @@ extension FinishingEffect {
                     && [opening, closing, phase, readout.x, readout.y].allSatisfy(\.isFinite), .parameters)
             try textures.destination.requireExtent(of: [source, depth.texture])
             try shutter > 0 && maximumRadius > 0 && taps > 1
-                ? EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, graph throws(RenderingError) in
-                    try passes(source: input, destination: output, session: textures.session, graph: graph)
+                ? EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                    input, output, graph throws(RenderingError) in try passes(source: input, destination: output, session: textures.session, graph: graph)
                 } : EffectDraw.unchanged.encode(source: source, destination: textures.destination, context: frame.context, into: &graph)
         }
 
@@ -179,8 +180,8 @@ extension FinishingEffect {
             var tone = ImageLocalTone(gains: gains.map { gain in gain - 1 })
             (tone.edge, tone.contrast, tone.lift, tone.noise) = (edgeThreshold, contrast, lift, noise)
             tone.detail = SIMD2(1 - simd_clamp(shadows, 0, 1), 1 - simd_clamp(highlights, 0, 1))
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ throws(RenderingError) in
-                try tone.passes(from: input, into: output)
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, _ throws(RenderingError) in try tone.passes(from: input, into: output)
             }
         }
     }
@@ -211,7 +212,8 @@ extension FinishingEffect {
                         }
                     }()
                 }
-            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, graph throws(RenderingError) in
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                input, output, graph throws(RenderingError) in
                 switch (haze, share) {
                 case (.depth(let distances, let density), let share?):
                     let measured = Pass("imaging_depth_veil", bindings: Pass.bindings([share, distances], buffers: [.value(Depth_veil(density: density))]), library: .rendering)

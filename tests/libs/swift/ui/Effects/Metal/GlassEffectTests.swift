@@ -32,7 +32,7 @@ import simd
         let destination = try device.output(.rgba8, side, side)
 
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try effect.encode(source: source, destination: destination, context: .idle, budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+            try effect.encode(EffectTextures(source: source, destination: destination, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: destination), into: &graph)
         }
         try #require(try await ring.awaitCompletion(ticket).error == nil)
 
@@ -127,7 +127,9 @@ extension ComputeEffect {
         let source = try device.texture(.rgba16, width, height) { x, y in SIMD4<Float16>((Float16(x) + 0.5) / Float16(width), (Float16(y) + 0.5) / Float16(height), 0, 1) }
         let destination = try device.output(.rgba16, width, height)
         let ticket = try await ring.submit { graph throws(RenderingError) in
-            try encode(source: source, destination: destination, context: EffectContext(time: time), budget: .full, session: ComputeEffectSession(device: device), into: &graph)
+            try encode(
+                EffectTextures(source: source, destination: destination, session: ComputeEffectSession(device: device)), in: EffectFrame(covering: destination, context: EffectContext(time: time)),
+                into: &graph)
         }
         try #require(try await ring.awaitCompletion(ticket).error == nil)
         let extent = SIMD2(Float(width), Float(height))

@@ -9,7 +9,7 @@ internal import Testing
 
 struct BackgroundEffectTests {
     private static func record<Record: BitwiseCopyable>(of effect: some DrawnEffect, at time: Double, as _: Record.Type) -> Record {
-        let drawn = effect.draw(in: CGSize(width: 100, height: 100), context: EffectContext(time: time), budget: .full)
+        let drawn = effect.draw(in: EffectFrame(size: CGSize(width: 100, height: 100), context: EffectContext(time: time)))
         return unsafe drawn.record.withUnsafeBytes { bytes in unsafe bytes.loadUnaligned(as: Record.self) }
     }
 
@@ -36,7 +36,7 @@ struct BackgroundEffectTests {
 
     @Test func aPulseEndsWithItsLastRing() throws {
         let pulse = HexPulse(events: [.init(origin: SIMD2(0.5, 0.5), time: 2)])
-        let window = try #require(pulse.animationWindows(in: CGSize(width: 100, height: 100), budget: .full)?.first)
+        let window = try #require(pulse.animationWindows(in: EffectFrame(size: CGSize(width: 100, height: 100)))?.first)
         expectNoDifference(window.lowerBound, 2)
         expectNoDifference(Self.record(of: pulse, at: window.upperBound, as: EffectsLayout.shader_hex_pulse.self).waves, 0)
         expectNoDifference(Self.record(of: pulse, at: window.upperBound - 0.01, as: EffectsLayout.shader_hex_pulse.self).waves, 1)

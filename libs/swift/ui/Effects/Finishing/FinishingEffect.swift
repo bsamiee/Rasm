@@ -1,5 +1,5 @@
 internal import Color
-public import CoreGraphics
+internal import CoreGraphics
 internal import Darwin
 internal import EffectsLayout
 public import ImagingLayout
@@ -69,17 +69,14 @@ public enum FinishingEffect: Sendable {
             return Float(simd_clamp((log2(shown) - low) / (high - low), 0, 1))
         }
 
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            fault == nil ? EffectDraw(FinishingFunction.gainMap, record(weight: weight(on: context.headroom)), images: [image]) : .unchanged
-        }
+        public func draw(in frame: EffectFrame) -> EffectDraw { fault == nil ? EffectDraw(FinishingFunction.gainMap, record(weight: weight(on: frame.context.headroom)), images: [image]) : .unchanged }
 
-        public func encode(
-            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
             try refuseFault()
             try RenderingError.require(image != nil, .requiredInput)
-            let settings = record(weight: weight(on: context.headroom))
-            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
+            let settings = record(weight: weight(on: frame.context.headroom))
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
                 [Pass("gain_decode", bindings: Pass.bindings([output, input, image], buffers: [.value(settings)]), library: .rendering)]
             }
         }
@@ -133,16 +130,13 @@ public enum FinishingEffect: Sendable {
                 drift: drift.held(from: 0, or: 0.2), time: Float(turn), seed: seed, openings: UInt32(openings))
         }
 
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            EffectDraw(FinishingFunction.lightLeak, record(in: context, color: .zero), colors: [context.resolveRGBA(color)])
-        }
+        public func draw(in frame: EffectFrame) -> EffectDraw { EffectDraw(FinishingFunction.lightLeak, record(in: frame.context, color: .zero), colors: [frame.context.resolveRGBA(color)]) }
 
-        public func encode(
-            source: any MTLTexture, image _: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            let light = EffectContext.convertLinearDisplayP3(context.resolveRGBA(color), to: context.destination.stored(in: source.pixelFormat).linear)
-            let record = record(in: context, color: SIMD3(light.x, light.y, light.z) * light.w)
-            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
+        public func encode(_ textures: EffectTextures, image _: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            let light = EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(color), to: frame.context.destination.stored(in: source.pixelFormat).linear)
+            let record = record(in: frame.context, color: SIMD3(light.x, light.y, light.z) * light.w)
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
                 [Pass("light_leak", bindings: Pass.bindings([output, input], buffers: [.value(record)]), library: .rendering)]
             }
         }
@@ -159,8 +153,8 @@ public enum FinishingEffect: Sendable {
                 radius: min(radius.held(from: 0, or: 0) * side, Float(max(size.width, size.height))), threshold: threshold.held(from: 0, or: 0), dither: dither.held(from: 0, or: 0))
         }
 
-        public func draw(in size: CGSize, context _: EffectContext, budget _: EffectBudget) -> EffectDraw {
-            let record = kernel(in: size)
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let record = kernel(in: frame.bounds.size)
             return EffectDraw(FinishingFunction.deband, record, reach: .square(record.radius))
         }
     }
@@ -176,25 +170,24 @@ public enum FinishingEffect: Sendable {
                 encoded: encoded ? 1 : 0)
         }
 
-        public func draw(in _: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-            let record = record(budget: budget, encoded: false)
-            return EffectDraw(FinishingFunction.antialias, record, images: [protection], reach: .square(Float(record.search) * Float(context.pixelLength)))
+        public func draw(in frame: EffectFrame) -> EffectDraw {
+            let record = record(budget: frame.budget, encoded: false)
+            return EffectDraw(FinishingFunction.antialias, record, images: [protection], reach: .square(Float(record.search) * Float(frame.context.pixelLength)))
         }
 
-        public func encode(
-            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
-            try destination.requireExtent(of: [source])
+        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
+            try textures.destination.requireExtent(of: [source])
             try RenderingError.require(protection == nil || image != nil, .requiredInput)
-            let stored = context.destination.stored(in: source.pixelFormat)
-            try RenderingError.require(stored == context.destination.stored(in: destination.pixelFormat), .pixelFormat(destination.pixelFormat))
-            let settings = Pass.Argument.value(record(budget: budget, encoded: stored != stored.linear))
-            let signal = try session.resources(of: Self.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
+            let stored = frame.context.destination.stored(in: source.pixelFormat)
+            try RenderingError.require(stored == frame.context.destination.stored(in: textures.destination.pixelFormat), .pixelFormat(textures.destination.pixelFormat))
+            let settings = Pass.Argument.value(record(budget: frame.budget, encoded: stored != stored.linear))
+            let signal = try textures.session.resources(of: Self.self, for: (source.width, source.height), in: graph) { allocator throws(RenderingError) in
                 try allocator.texture(width: source.width, height: source.height, pixelFormat: .rg16Float, label: "Finishing.EdgeSignal")
             }
             let passes = [
                 Pass("antialias_signal", bindings: Pass.bindings([signal, source], buffers: [settings]), library: .rendering),
-                Pass("antialias", bindings: Pass.bindings([destination, source, signal, image], buffers: [settings]), library: .rendering)
+                Pass("antialias", bindings: Pass.bindings([textures.destination, source, signal, image], buffers: [settings]), library: .rendering)
             ]
             try EffectLibrary.encode(passes, into: &graph, label: "Effects.Antialias")
         }
@@ -217,7 +210,7 @@ public enum FinishingEffect: Sendable {
 
         public var authoredColors: Set<Color> { [ink, paper] }
 
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { draw(isBent: map != nil, context: context) }
+        public func draw(in frame: EffectFrame) -> EffectDraw { draw(isBent: map != nil, context: frame.context) }
 
         private func draw(isBent: Bool, context: EffectContext) -> EffectDraw {
             EffectDraw(FinishingFunction.engraving, record(isBent: isBent), colors: [context.resolveRGBA(ink), context.resolveRGBA(paper)], images: [map])
@@ -233,14 +226,14 @@ public enum FinishingEffect: Sendable {
             return Engraving(first: first, crossing: crossing, spacing: spacing.held(from: .ulpOfOne, or: 1), bend: bend.isFinite ? bend : 0, relief: kind)
         }
 
-        public func encode(
-            source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-        ) throws(RenderingError) {
+        public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+            let source = try textures.content()
             try RenderingError.require(map == nil || image != nil, .requiredInput)
             let record = record(isBent: image != nil)
-            let space = context.destination.stored(in: source.pixelFormat).linear
-            let palette = try EffectLibrary.table(.init([[ink, paper].map { color in EffectContext.convertLinearDisplayP3(context.resolveRGBA(color), to: space) }]), on: graph.commandQueue.device)
-            try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ in
+            let space = frame.context.destination.stored(in: source.pixelFormat).linear
+            let palette = try EffectLibrary.table(
+                .init([[ink, paper].map { color in EffectContext.convertLinearDisplayP3(frame.context.resolveRGBA(color), to: space) }]), on: graph.commandQueue.device)
+            try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) { input, output, _ in
                 [Pass("engraving", bindings: Pass.bindings([output, input, palette, image], buffers: [.value(record)]), library: .rendering)]
             }
         }

@@ -29,7 +29,7 @@ internal enum WarpFunction: String, EffectFunction {
     }
 }
 
-public protocol CoordinateWarp: DrawnEffect { func warp(in size: CGSize, pointLength: CGFloat, context: EffectContext) -> WarpDrawing? }
+public protocol CoordinateWarp: DrawnEffect { func warp(in frame: EffectFrame, pointLength: CGFloat) -> WarpDrawing? }
 
 public struct WarpDrawing: Sendable {
     internal let maps: [ImageWarp.Map]
@@ -255,11 +255,11 @@ extension WarpEffect {
 
         public var drivers: EffectDriver { (amplitude.follows?.drivers ?? []).union(rise != 0 || evolution != 0 || noise.drift != .zero || noise.evolution != 0 ? .clock : []) }
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context: EffectContext) -> WarpDrawing? {
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
             let turbulence = Turbulence_parameters(
-                source: noise.layout(cell: cell, rise: rise, evolution: evolution, time: context.time), amount: SIMD2(1, Float(vertical)),
+                source: noise.layout(cell: cell, rise: rise, evolution: evolution, time: frame.context.time), amount: SIMD2(1, Float(vertical)),
                 seed: metal_seed_parameters(seed: seed, draw: 0, stream: Turbulence_parameters.self))
-            let reach = Float(abs(amplitude.value)) * size.extent.min() * SIMD2(1, abs(Float(vertical)))
+            let reach = Float(abs(amplitude.value)) * frame.bounds.size.extent.min() * SIMD2(1, abs(Float(vertical)))
             return WarpDrawing(.turbulence(turbulence), wrap: .clamp, share: amplitude, reach: reach)
         }
     }
@@ -273,9 +273,9 @@ extension WarpEffect {
 
         internal func layout(at time: Double) -> Wave_parameters { waves.layout(elapsed: time, rate: rate) }
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context: EffectContext) -> WarpDrawing? {
-            let wave = layout(at: context.time)
-            let reach = simd_abs(wave.amount) * max(abs(wave.amplitude.x), abs(wave.amplitude.y)) * size.extent.min()
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
+            let wave = layout(at: frame.context.time)
+            let reach = simd_abs(wave.amount) * max(abs(wave.amplitude.x), abs(wave.amplitude.y)) * frame.bounds.size.extent.min()
             return waves.count >= 1 && waves.wavelength.lowerBound > 0 ? WarpDrawing(.wave(wave), about: center, reach: reach) : nil
         }
     }
@@ -288,9 +288,9 @@ extension WarpEffect {
         public var armOffset: Angle = .zero
         public var center: UnitPoint = .center
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
             let record = Twirl_parameters(angle: Float(angle.radians), radius: Float(max(0, radius)), falloff: Float(falloff), arms: arms, arm_offset: Float(armOffset.radians))
-            let extent = size.extent
+            let extent = frame.bounds.size.extent
             return WarpDrawing(.twirl(record), about: center, reach: SIMD2(repeating: min(simd_length(extent), 2 * record.radius * extent.min())))
         }
     }
@@ -301,9 +301,9 @@ extension WarpEffect {
         public var radius: CGFloat = 0.5
         public var center: UnitPoint = .center
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
             let record = Bulge_parameters(amount: Float(amount), axes: axes, radius: Float(max(0, radius)))
-            let extent = size.extent
+            let extent = frame.bounds.size.extent
             return WarpDrawing(.bulge(record), about: center, reach: SIMD2(repeating: min(simd_length(extent), abs(record.amount) * record.radius * extent.min())))
         }
     }
@@ -314,9 +314,9 @@ extension WarpEffect {
         public var zoom: CGFloat = 1
         public var center: UnitPoint = .center
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
             let record = Kaleidoscope_parameters(count: max(1, mirrors), rotation: Float(rotation.radians), zoom: Float(max(0.01, zoom)))
-            return WarpDrawing(.kaleidoscope(record), about: center, reach: size.extent)
+            return WarpDrawing(.kaleidoscope(record), about: center, reach: frame.bounds.size.extent)
         }
     }
 
@@ -330,13 +330,13 @@ extension WarpEffect {
         public var center: UnitPoint = .center
         public var feather: Angle = .degrees(12)
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
             let map: ImageWarp.Map =
                 switch conversion {
                 case .polarToRectangular: .init(.polar(center: center.vector, inverse: false), across: .mirror, down: .mirror)
                 case .rectangularToPolar: .init(.polar(center: center.vector, inverse: true, feather: Float(feather.degrees / 360)), across: .periodic, down: .mirror)
                 }
-            return WarpDrawing([map], reach: size.extent)
+            return WarpDrawing([map], reach: frame.bounds.size.extent)
         }
     }
 
@@ -348,13 +348,13 @@ extension WarpEffect {
 
         public var drivers: EffectDriver { map?.drivers ?? [] }
 
-        public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        public func draw(in frame: EffectFrame) -> EffectDraw {
             let amount = axes * Float(strength)
-            let radius = Float(sampleRadius * context.pixelLength)
-            let record = shader_displacement(map: (map ?? .whole).record(at: context.time), strength: amount, radius: radius, photographic: map == nil ? 1 : 0)
-            let reach = simd_max(SIMD2(repeating: radius), simd_abs(amount)) + Float(context.pixelLength * 0.5)
+            let radius = Float(sampleRadius * frame.context.pixelLength)
+            let record = shader_displacement(map: (map ?? .whole).record(at: frame.context.time), strength: amount, radius: radius, photographic: map == nil ? 1 : 0)
+            let reach = simd_max(SIMD2(repeating: radius), simd_abs(amount)) + Float(frame.context.pixelLength * 0.5)
             return radius.isNormal && radius > 0 && amount.x.isFinite && amount.y.isFinite && amount != .zero
-                ? EffectDraw(warp: .displacement, record, images: [map?.picture(in: size)?.image], reach: reach) : .unchanged
+                ? EffectDraw(warp: .displacement, record, images: [map?.picture(in: frame.bounds.size)?.image], reach: reach) : .unchanged
         }
     }
 
@@ -363,8 +363,8 @@ extension WarpEffect {
         public var curl: CGFloat = 18
         public var pinch: CGFloat = 0.015
 
-        public func warp(in size: CGSize, pointLength: CGFloat, context _: EffectContext) -> WarpDrawing? {
-            let (extent, bend) = (size.extent, Float(curl * pointLength))
+        public func warp(in frame: EffectFrame, pointLength: CGFloat) -> WarpDrawing? {
+            let (extent, bend) = (frame.bounds.size.extent, Float(curl * pointLength))
             let side = extent.min()
             let record = ImagingLayout.Edge_curl(half_height: 0.5 * extent.y / side, band: Float(min(max(edgeBand, .leastNormalMagnitude), 0.5)), curl: bend / side, pinch: Float(pinch))
             return WarpDrawing(.edgeCurl(record), reach: SIMD2(extent.x * 0.5 * abs(record.pinch), abs(bend)))
@@ -388,17 +388,17 @@ extension WarpEffect {
 
         public var drivers: EffectDriver { .drag }
 
-        public func warp(in size: CGSize, pointLength: CGFloat, context: EffectContext) -> WarpDrawing? {
-            let velocity = context.interaction.velocity
+        public func warp(in frame: EffectFrame, pointLength: CGFloat) -> WarpDrawing? {
+            let velocity = frame.context.interaction.velocity
             let gain = Float(strength)
-            let side = size.extent.min()
+            let side = frame.bounds.size.extent.min()
             let travel = mode == .push ? SIMD2(Float(velocity.dx), Float(velocity.dy)) * (Float(pressure * pointLength) * gain) : .zero
-            let reach = Float(max(context.pixelLength, radius) * pointLength)
+            let reach = Float(max(frame.context.pixelLength, radius) * pointLength)
             let stroke = Brush_stroke(
                 center: .zero, travel: travel / side, radius: reach / side, pressure: mode == .pinch ? -gain : 0, turn: mode == .twirl ? -Float(turn.radians) * gain : 0,
                 falloff: Float(max(1, falloff)))
-            let expansion = min(simd_length(size.extent), abs(1 - exp2(stroke.pressure)) * reach + min(2, abs(stroke.turn)) * reach)
-            return WarpDrawing(.brush(stroke), about: context.interaction.location(resting: center), reach: simd_abs(travel) + expansion)
+            let expansion = min(simd_length(frame.bounds.size.extent), abs(1 - exp2(stroke.pressure)) * reach + min(2, abs(stroke.turn)) * reach)
+            return WarpDrawing(.brush(stroke), about: frame.context.interaction.location(resting: center), reach: simd_abs(travel) + expansion)
         }
     }
 
@@ -407,13 +407,14 @@ extension WarpEffect {
         public var bulge: CGFloat = 0.15
         public var twist: Angle = .degrees(12)
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
             let limit = 1 - CGFloat.ulpOfOne
             let (swell, turn, shift) = (Float(min(max(bulge, -limit), limit / 2)), Float(twist.radians), offset.extent)
             let stroke = Brush_stroke(center: .zero, travel: .zero, radius: 0.5, pressure: log2(1 + swell), turn: -turn, falloff: 1)
-            let moved = WarpDrawing.planar(simd_float3x3(SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(shift, 1)), extent: size.extent)
-            let expansion = (abs(swell) + min(2, abs(turn))) * size.extent.min() * 0.5
-            return WarpDrawing([.init(.displacement(center: SIMD2(repeating: 0.5), .brush(stroke)), across: .mirror, down: .mirror), moved], reach: simd_abs(shift) * size.extent + expansion)
+            let moved = WarpDrawing.planar(simd_float3x3(SIMD3(1, 0, 0), SIMD3(0, 1, 0), SIMD3(shift, 1)), extent: frame.bounds.size.extent)
+            let expansion = (abs(swell) + min(2, abs(turn))) * frame.bounds.size.extent.min() * 0.5
+            return WarpDrawing(
+                [.init(.displacement(center: SIMD2(repeating: 0.5), .brush(stroke)), across: .mirror, down: .mirror), moved], reach: simd_abs(shift) * frame.bounds.size.extent + expansion)
         }
     }
 
@@ -430,15 +431,16 @@ extension WarpEffect {
 
         public var drivers: EffectDriver { sway != 0 || tremor != 0 ? .clock : [] }
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context: EffectContext) -> WarpDrawing? {
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
             let gain = Float(turn.radians)
             let pose = Pose_shake_parameters(
                 rate: tremor, sway: sway, tremor: min(max(0, tremorMix), 1), coupling: min(max(0, coupling), 1), amplitude: travel, rotation: gain, zoom: max(zoom, 0.01), octaves: octaves.layout,
                 seed: metal_seed_parameters(seed: seed, draw: 0, stream: Pose_shake_parameters.self))
             let still = metal_packed_float3x2(rows: (SIMD2(1, 0), SIMD2(0, 1), .zero))
-            let expansion: Float = 0.5 * simd_length(size.extent) * (min(2, abs(gain)) + max(pose.zoom, 1 / pose.zoom) - 1)
+            let expansion: Float = 0.5 * simd_length(frame.bounds.size.extent) * (min(2, abs(gain)) + max(pose.zoom, 1 / pose.zoom) - 1)
             return WarpDrawing(
-                [.init(.shake(time: Float(context.time), pose: pose, motion: still, placement: still), across: .mirror, down: .mirror)], reach: simd_abs(travel) * size.extent.min() + expansion)
+                [.init(.shake(time: Float(frame.context.time), pose: pose, motion: still, placement: still), across: .mirror, down: .mirror)],
+                reach: simd_abs(travel) * frame.bounds.size.extent.min() + expansion)
         }
     }
 
@@ -449,9 +451,10 @@ extension WarpEffect {
         public var sampleRadius: CGFloat = 1
         public var midpoint: CGFloat = 0.5
 
-        public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
+        public func draw(in frame: EffectFrame) -> EffectDraw {
             let record = EffectsLayout.shader_emboss(
-                facing: angle.direction, strength: Float(strength), gray: Float(min(max(grayMix, 0), 1)), radius: Float(sampleRadius * context.pixelLength), midpoint: Float(min(max(midpoint, 0), 1)))
+                facing: angle.direction, strength: Float(strength), gray: Float(min(max(grayMix, 0), 1)), radius: Float(sampleRadius * frame.context.pixelLength),
+                midpoint: Float(min(max(midpoint, 0), 1)))
             return record.radius.isFinite && record.radius >= 0 && record.facing.x.isFinite && record.facing.y.isFinite && record.strength.isFinite
                 ? EffectDraw(warp: .emboss, record, reach: simd_abs(record.facing) * record.radius) : .unchanged
         }
@@ -468,8 +471,8 @@ extension WarpEffect {
         public var elevation: Angle = .zero
         public var roll: Angle = .zero
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
-            let extent = size.extent
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
+            let extent = frame.bounds.size.extent
             let about = { (angle: Angle, axis: SIMD3<Float>) in simd_quatf(angle: Float(angle.radians), axis: axis) }
             let turn = about(roll, SIMD3(0, 0, 1)) * about(elevation, SIMD3(1, 0, 0)) * about(-heading, SIMD3(0, 1, 0))
             return switch (input.layout(extent: extent), output.layout(extent: extent)) {
@@ -488,10 +491,10 @@ extension WarpEffect {
     @MemberwiseInit(.public) public struct Affine: CoordinateWarp {
         public var transform: CGAffineTransform = CGAffineTransform(a: 0.98, b: 0, c: 0, d: 0.98, tx: 0.01, ty: 0.01)
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
             let across = SIMD3(Float(transform.a), Float(transform.b), 0)
             let down = SIMD3(Float(transform.c), Float(transform.d), 0)
-            return WarpDrawing(homography: simd_float3x3(across, down, SIMD3(Float(transform.tx), Float(transform.ty), 1)), extent: size.extent)
+            return WarpDrawing(homography: simd_float3x3(across, down, SIMD3(Float(transform.tx), Float(transform.ty), 1)), extent: frame.bounds.size.extent)
         }
     }
 
@@ -514,8 +517,8 @@ extension WarpEffect {
             return determinant.isFinite && determinant > 0 && depths.x > 0 && depths.y > 0 && 1 + perspective.x + perspective.y > 0 ? matrix : nil
         }
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
-            homography.map { matrix in WarpDrawing(homography: inverse ? matrix : matrix.inverse, extent: size.extent) }
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
+            homography.map { matrix in WarpDrawing(homography: inverse ? matrix : matrix.inverse, extent: frame.bounds.size.extent) }
         }
     }
 
@@ -524,7 +527,7 @@ extension WarpEffect {
         public var tiltY: CGFloat = 0.15
         public var zoom: CGFloat = 1
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
             let tilt = SIMD2(Float(tiltX), Float(tiltY))
             let near = Float(max(0.25, zoom))
             let gradient = tilt / max(1, (abs(tilt.x) + abs(tilt.y)) / 1.6) * near
@@ -532,7 +535,7 @@ extension WarpEffect {
             let x = SIMD3<Float>(1 + 0.5 * gradient.x, 0.5 * gradient.x, gradient.x)
             let y = SIMD3<Float>(0.5 * gradient.y, 1 + 0.5 * gradient.y, gradient.y)
             let shift: Float = 0.5 * (origin - 1)
-            return WarpDrawing(homography: simd_float3x3(x, y, SIMD3(shift, shift, origin)), extent: size.extent)
+            return WarpDrawing(homography: simd_float3x3(x, y, SIMD3(shift, shift, origin)), extent: frame.bounds.size.extent)
         }
     }
 
@@ -551,8 +554,8 @@ extension WarpEffect {
         public var fit: CGFloat = 1
         public var direction: Direction = .distort
 
-        public func warp(in size: CGSize, pointLength _: CGFloat, context _: EffectContext) -> WarpDrawing? {
-            let extent = size.extent
+        public func warp(in frame: EffectFrame, pointLength _: CGFloat) -> WarpDrawing? {
+            let extent = frame.bounds.size.extent
             let lens = metal_lens_distortion_parameters(k1: Float(k1), k2: Float(k2), p1: Float(p1), p2: Float(p2), k3: Float(k3))
             let window = window(of: lens, extent: extent)
             let radius = simd_length(extent) / 2
@@ -630,74 +633,75 @@ extension EffectDraw {
 }
 
 extension CoordinateWarp {
-    public func draw(in size: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        warp(in: size, pointLength: 1, context: context).flatMap { warp in
-            let footprint = warp.maps.last?.sampling == .nearest ? 0 : Float(context.pixelLength * 0.5)
+    public func draw(in frame: EffectFrame) -> EffectDraw {
+        warp(in: frame, pointLength: 1).flatMap { warp in
+            let footprint = warp.maps.last?.sampling == .nearest ? 0 : Float(frame.context.pixelLength * 0.5)
             return switch Result(catching: { () throws(RenderingError) in try ImageWarp.chain(warp.maps) }) {
             case .success(let maps):
-                EffectDraw(warp: .warp, warp.share.record(at: context.time), payload: Data(maps), images: [warp.share.modulation?.picture(in: size)?.image], reach: warp.reach + footprint)
+                EffectDraw(
+                    warp: .warp, warp.share.record(at: frame.context.time), payload: Data(maps), images: [warp.share.modulation?.picture(in: frame.bounds.size)?.image], reach: warp.reach + footprint)
             case .failure: EffectDraw(warp: .warp, UInt32.zero, reach: .zero, inlineFailure: .textureInputs)
             }
         } ?? .unchanged
     }
 
-    public func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try encode(source: source, image: image, destination: destination, limit: nil, coverage: nil, context: context, budget: budget, session: session, into: &graph) }
+    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        try encode(textures, image: image, limit: nil, coverage: nil, in: frame, into: &graph)
+    }
 
     public func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, limitedBy limit: EffectLimit, coverage: Coverage.Raster?, context: EffectContext, budget: EffectBudget,
-        session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) { try encode(source: source, image: image, destination: destination, limit: limit, coverage: coverage, context: context, budget: budget, session: session, into: &graph) }
+        _ textures: EffectTextures, image: (any MTLTexture)?, limitedBy limit: EffectLimit, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph
+    ) throws(RenderingError) { try encode(textures, image: image, limit: limit, coverage: coverage, in: frame, into: &graph) }
 
     private func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, limit: EffectLimit?, coverage: Coverage.Raster?, context: EffectContext, budget: EffectBudget,
-        session: ComputeEffectSession, into graph: inout PassGraph
+        _ textures: EffectTextures, image: (any MTLTexture)?, limit: EffectLimit?, coverage: Coverage.Raster?, in frame: EffectFrame, into graph: inout PassGraph
     ) throws(RenderingError) {
+        let source = try textures.content()
         let pixels = CGSize(width: source.width, height: source.height)
-        try destination.requireExtent(of: [source])
-        let stored = context.destination.stored(in: source.pixelFormat)
-        let output = context.destination.stored(in: destination.pixelFormat)
-        switch isEnabled(context: context, budget: budget) ? warp(in: pixels, pointLength: 1 / context.pixelLength, context: context) : nil {
-        case nil: try graph.transferEffect(source, into: destination, context: context)
+        try textures.destination.requireExtent(of: [source])
+        let stored = frame.context.destination.stored(in: source.pixelFormat)
+        let output = frame.context.destination.stored(in: textures.destination.pixelFormat)
+        switch isEnabled(context: frame.context, budget: frame.budget)
+            ? warp(in: EffectFrame(size: pixels, context: frame.context, budget: frame.budget), pointLength: 1 / frame.context.pixelLength) : nil
+        {
+        case nil: try graph.transferEffect(source, into: textures.destination, context: frame.context)
         case let warp?:
-            let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(coverage, over: destination, context: context, session: session, into: &graph) }
-            let varying = warp.share.record(at: context.time)
-            let frame = shader_effect_frame(context, in: source.pixelFormat, size: 0)
+            let mask = try limit.map { limit throws(RenderingError) in try limit.prepare(coverage, over: textures.destination, context: frame.context, session: textures.session, into: &graph) }
+            let varying = warp.share.record(at: frame.context.time)
+            let placed = shader_effect_frame(frame.context, in: source.pixelFormat, size: 0)
             let applies = varying.least != 1 && varying.coverage.kind != .constant
-            let modulation = try varying.picture(image, session: session, into: &graph)
+            let modulation = try varying.picture(image, session: textures.session, into: &graph)
             let field: (any MTLTexture)? =
                 switch (applies, mask) {
                 case (false, nil): nil
-                default: try graph.effectTexture(like: destination, format: .rg32Float, label: "Warp.Strength")
+                default: try graph.effectTexture(like: textures.destination, format: .rg32Float, label: "Warp.Strength")
                 }
             switch field {
             case let field?:
-                let white = EffectLimit(least: 1).record(at: context.time)
-                let shape = applies ? varying.coverage : Coverage.whole.record(at: context.time)
+                let white = EffectLimit(least: 1).record(at: frame.context.time)
+                let shape = applies ? varying.coverage : Coverage.whole.record(at: frame.context.time)
                 let fraction = shader_varying(coverage: shape, value: 1, least: varying.least)
-                let prepared = EffectLibrary.pass(
-                    "warp_strength", textures: [field, source, modulation, mask?.texture], buffers: [.value(frame), .value(fraction), .value(mask?.record ?? white)])
+                let prepared = EffectLibrary.pass("warp_strength", textures: [field, source, modulation, mask?.texture], buffers: [.value(placed), .value(fraction), .value(mask?.record ?? white)])
                 try EffectLibrary.encode([prepared], into: &graph)
             case nil: ()
             }
             let warped = ImageWarp(warp.maps, share: varying.value, leastShare: field == nil ? 0 : -1, shareCoverage: field)
             switch (mask, field) {
             case (let mask?, let field?):
-                let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float && destination.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
-                let picture = try graph.effectTexture(like: destination, format: format, label: "Warp.Picture")
-                try EffectLibrary.filter(Self.self, source: source, destination: picture, context: context, session: session, into: &graph, destinationSpace: stored.linear) {
+                let format: MTLPixelFormat = textures.destination.pixelFormat == .rgba32Float && textures.destination.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
+                let picture = try graph.effectTexture(like: textures.destination, format: format, label: "Warp.Picture")
+                try EffectLibrary.filter(Self.self, source: source, destination: picture, context: frame.context, session: textures.session, into: &graph, destinationSpace: stored.linear) {
                     input, output, _ throws(RenderingError) in try warped.passes(from: input, into: output)
                 }
-                let target = try StorageIdentity.overlaps(source, destination) ? graph.effectTexture(like: destination, label: "Warp.Destination") : destination
+                let target = try StorageIdentity.overlaps(source, textures.destination) ? graph.effectTexture(like: textures.destination, label: "Warp.Destination") : textures.destination
                 let present = EffectLibrary.pass(
                     "moved_image", textures: [target, source, picture, field],
-                    buffers: [.value(frame), .value(stored.linear.displayEncoding), .value(output.displayEncoding), .value(mask.record.blending)])
+                    buffers: [.value(placed), .value(stored.linear.displayEncoding), .value(output.displayEncoding), .value(mask.record.blending)])
                 try EffectLibrary.encode([present], into: &graph)
-                try graph.encode(target === destination ? [] : ImagePresentation.copy(target, into: destination))
+                try graph.encode(target === textures.destination ? [] : ImagePresentation.copy(target, into: textures.destination))
             default:
-                try EffectLibrary.filter(Self.self, source: source, destination: destination, context: context, session: session, into: &graph) { input, output, _ throws(RenderingError) in
-                    try warped.passes(from: input, into: output)
+                try EffectLibrary.filter(Self.self, source: source, destination: textures.destination, context: frame.context, session: textures.session, into: &graph) {
+                    input, output, _ throws(RenderingError) in try warped.passes(from: input, into: output)
                 }
             }
         }

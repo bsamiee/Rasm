@@ -35,7 +35,7 @@ public struct ShardTransition: Equatable, Sendable {
             case (0, _), (1, _), (_, true):
                 var crossfade = shader_order_transition()
                 crossfade.trailing.duration = 1
-                try encodePair(crossfade, frame: pair.frame, from: source, to: destination, into: target, graph: &graph)
+                try encodePair(crossfade, frame: pair.settings, from: source, to: destination, into: target, graph: &graph)
             default: try encode(pair, into: target, graph: &graph)
             }
             try graph.encode(overlaps ? ImagePresentation.copy(target, into: output) : [])
@@ -47,7 +47,7 @@ public struct ShardTransition: Equatable, Sendable {
             let tile = Int(shader_transition_limit.tile.rawValue)
             let side = min(extent.x, extent.y)
             let formed = pieces.map { settings.shard($0, scale: extent / side, side: side) }
-            let parameters = settings.record(frame: pair.frame, side: side, count: formed.count, context: pair.context, budget: pair.budget)
+            let parameters = settings.record(frame: pair.settings, side: side, count: formed.count, context: pair.frame.context, budget: pair.frame.budget)
             let record = Pass.Argument.value(parameters)
             let words = (formed.count + UInt32.bitWidth - 1) / UInt32.bitWidth
             let tiles = MTLSize(width: (output.width + tile - 1) / tile, height: (output.height + tile - 1) / tile, depth: words)

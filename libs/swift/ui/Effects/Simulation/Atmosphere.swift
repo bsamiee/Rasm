@@ -212,8 +212,8 @@ private struct SkySurface: SurfaceEffect {
 
     func passes(context _: EffectContext, budget _: EffectBudget) -> [EffectPass] {
         [
-            .surface(configuration: configuration, cadence: .demand) { graph, drawable, _, _, live, _, session throws(RenderingError) in
-                try sky.encode(to: drawable.texture, session: session, into: &graph, colorSpace: live.destination)
+            .surface(configuration: configuration, cadence: .demand) { textures, frame, graph throws(RenderingError) in
+                try sky.encode(to: textures.destination, session: textures.session, into: &graph, colorSpace: frame.context.destination)
             }
         ]
     }

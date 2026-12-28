@@ -43,7 +43,7 @@ extension ColorGradeEffect {
                 Film_parameters.function, in: .linear, steps: [.init(Film_parameters(), tables: [table]) { device throws(RenderingError) in try .film(table: EffectLibrary.table(table, on: device)) }])
         }
 
-        public func drawing(in _: CGSize, context _: EffectContext) -> ColorDrawing { drawing }
+        public func drawing(in _: EffectFrame) -> ColorDrawing { drawing }
     }
 }
 

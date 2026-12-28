@@ -93,7 +93,7 @@ struct EffectPlay {
     func live(_ events: some Sequence<EffectEvent>, at time: TimeInterval, in size: CGSize) -> [EffectEvent] {
         events.lazy.filter { event in
             let chain = effect([event])
-            return !chain.drivers.contains(.clock) || chain.animationWindows(in: size, context: .idle, budget: .full)?.contains { window in time < window.upperBound } ?? true
+            return !chain.drivers.contains(.clock) || chain.animationWindows(in: EffectFrame(size: size))?.contains { window in time < window.upperBound } ?? true
         }.suffix(limit)
     }
 }
@@ -135,7 +135,7 @@ private struct SurfaceEffectHostModifier<Trigger: Equatable>: ViewModifier {
         let rendersEffect = active && (play == nil || !live.isEmpty)
         let requested = effect.drivers(context: colors, budget: budget).union(drivers)
         let drawnSize = CGSize(width: surfaceSize.width + 2 * margin, height: surfaceSize.height + 2 * margin)
-        let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: drawnSize, context: colors, budget: budget)
+        let windows = drivers.contains(.clock) ? nil : effect.animationWindows(in: EffectFrame(size: drawnSize, context: colors, budget: budget))
         let elapsed = clock.time(at: CACurrentMediaTime())
         let clockRunning = motionAllowed && requested.contains(.clock) && (windows.map { clock.hasActiveWindow(in: $0, at: elapsed) } ?? true)
         let wakeup = motionAllowed ? windows.flatMap { clock.nextBoundary(in: $0, at: elapsed) }.flatMap(clock.timestamp(for:)) : nil
@@ -317,6 +317,6 @@ extension View {
 extension VisualEffect {
     public func surfaceEffect(_ effect: some InlineSurfaceEffect, in proxy: GeometryProxy, context: EffectContext = .idle, budget: EffectBudget = .full, isEnabled: Bool = true) -> some VisualEffect {
         let active = isEnabled && effect.isEnabled(context: context, budget: budget)
-        return applying(active ? effect.inlinePass(in: proxy.size, context: context, budget: budget) : .disabled, isEnabled: active)
+        return applying(active ? effect.inlinePass(in: EffectFrame(size: proxy.size, context: context, budget: budget)) : .disabled, isEnabled: active)
     }
 }

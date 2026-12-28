@@ -126,26 +126,25 @@ extension BlurEffect {
 }
 
 extension SurfaceBlurEffect {
-    public func encode(
-        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
-    ) throws(RenderingError) {
+    public func encode(_ textures: EffectTextures, image: (any MTLTexture)?, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
+        let source = try textures.content()
         let field = image.map { texture in Coverage.Raster(texture) }
-        try encode(source: .texture(source), destination: destination, budget: budget, session: session, into: &graph, context: context, radiusField: field)
+        try encode(source: .texture(source), destination: textures.destination, radiusField: field, in: frame, session: textures.session, into: &graph)
     }
 
     public func encode(
-        source: BlurEffect.Source, destination: any MTLTexture, budget: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph, context: EffectContext = .idle,
-        radiusField: Coverage.Raster? = nil, applicationMask: Coverage.Raster? = nil
+        source: BlurEffect.Source, destination: any MTLTexture, radiusField: Coverage.Raster? = nil, applicationMask: Coverage.Raster? = nil, in frame: EffectFrame, session: ComputeEffectSession,
+        into graph: inout PassGraph
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         let (texture, colorSpace, pixelExtent, availableLevel): (any MTLTexture, PixelColorSpace, CGRect?, Int) =
             switch source {
-            case .texture(let texture, let colorSpace, let extent): (texture, colorSpace ?? context.destination, extent, 0)
+            case .texture(let texture, let colorSpace, let extent): (texture, colorSpace ?? frame.context.destination, extent, 0)
             case .prepared(let prepared): (prepared.texture, prepared.colorSpace, nil, prepared.texture.mipmapLevelCount - 1)
             }
         let crop = try texture.blurCrop(pixelExtent)
-        let active = isEnabled(context: context, budget: budget)
-        let recipe = try active ? recipe(in: context.size(of: destination), context: context, budget: budget) : BlurEffect.Recipe(passes: .copy)
+        let active = isEnabled(context: frame.context, budget: frame.budget)
+        let recipe = try active ? recipe(in: frame) : BlurEffect.Recipe(passes: .copy)
         let fits =
             switch recipe.field {
             case .refused: !active || radiusField == nil
@@ -156,7 +155,7 @@ extension SurfaceBlurEffect {
         let radiusField = recipe.isCopy ? nil : radiusField
         let applicationMask = recipe.isCopy ? nil : applicationMask
         try RenderingError.require(destination.pixelFormat.isBlurColor, .pixelFormat(destination.pixelFormat))
-        let pixelLength = Float(context.pixelLength)
+        let pixelLength = Float(frame.context.pixelLength)
         let points = SIMD2(Float(destination.width), Float(destination.height)) * pixelLength
         let sampleLengths = points / SIMD2(Float(crop.width), Float(crop.height))
         let sampleLength =
@@ -190,13 +189,13 @@ extension SurfaceBlurEffect {
             let (stage, (input, output)) = pair
             let final = index == stages.count - 1
             let direct = final && aligned
-            let frame = shader_surface_blur(
+            let placed = shader_surface_blur(
                 radius_field: field, application_mask: final ? mask : shader_blur_raster(), tint: recipe.tint, extent: points, origin: crop.origin, aligned: direct ? 1 : 0,
                 size: Int32(stage.record.count), pixel_length: sampleLength, max_lod: Float(targetLevel), edge: recipe.edge, source_encoding: direct ? encoding : working,
-                destination_encoding: final ? context.destination.stored(in: destination.pixelFormat).displayEncoding : working)
+                destination_encoding: final ? frame.context.destination.stored(in: destination.pixelFormat).displayEncoding : working)
             return EffectLibrary.pass(
                 stage.kernel.rawValue, textures: [output, input, radiusField?.texture ?? input, final ? applicationMask?.texture ?? input : input, direct ? texture : final ? path[0] : input],
-                buffers: [.value(frame), .bytes(stage.record, accesses: [])])
+                buffers: [.value(placed), .bytes(stage.record, accesses: [])])
         }
         try EffectLibrary.encode(preparation + filtering, into: &graph, label: "Effects.SurfaceBlur")
     }
