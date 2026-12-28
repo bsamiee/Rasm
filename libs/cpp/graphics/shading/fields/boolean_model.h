@@ -43,7 +43,7 @@ struct Boolean_model {
 
     auto moments() const -> float2 {
         const auto uniform = [&] { return (1.0F + least) * float2(1.0F, 1.0F + least * least) * float2(1.0F / 3.0F, 0.25F) + float2(least * least / 3.0F, 0.0F); };
-        return law == metal_distribution_code_uniform ? uniform() : sizes().mean([](const float size) { return size * size * float2(1.0F, size); });
+        return law == metal_distribution_code_uniform ? uniform() : sizes().mean([](const float fraction) { return fraction * fraction * float2(1.0F, fraction); });
     }
 
     auto within(const uint visits, const Surface_location at) const -> Boolean_model {
