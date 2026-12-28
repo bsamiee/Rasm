@@ -129,8 +129,7 @@ inline auto material_folding::operator()(const Surface_state held) const -> Surf
     const Creased_sheet flat = Creased_sheet::laid(axis(heading), axis(float2(-heading.y, heading.x)));
     const Creased_sheet folded = fold(Steps<field_rows_limit>(folds.count), flat, [&](const uint index, const thread Creased_sheet& before) __attribute__((always_inline)) {
         const Sheet_crease line = folds.first[index];
-        const auto strayed = [&] { return gradient_noise(branch(seed, index)).repeating(held.period.length, wander_length)(at) * wander; };
-        return creased(before, with<&Sheet_crease::angle>(line, line.angle * memory * left), sheet, wander > 0.0F ? strayed() : Dual<2>());
+        return creased(before, with<&Sheet_crease::angle>(line, line.angle * memory * left), sheet, wander > 0.0F ? undulation(at, wander_length, branch(seed, index)) * wander : Dual<2>());
     });
     const Creased_sheet found = crushed(folded, with<&Sheet_crushing::slope>(crushing, crushing.slope * left), sheet, held.period);
 
