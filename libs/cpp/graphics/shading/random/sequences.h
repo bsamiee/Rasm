@@ -18,7 +18,7 @@ struct Sample_point {
 
     auto gaussian() const -> float2 { return around(metal::sqrt(-2.0F * metal::log(1.0F - square.y))); }
 
-    auto cap(const float height) const -> float3 { return shading::cap_direction(around(1.0F), height * square.y); }
+    auto cap(const float height) const -> float3 { return graphics::shading::cap_direction(around(1.0F), height * square.y); }
 
     auto sphere() const -> float3 { return cap(2.0F); }
 

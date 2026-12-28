@@ -297,7 +297,7 @@ inline auto material_contribution::lanes() const -> bool4 {
                 front(material_property_part, held.part, second.part),
                 front(material_property_constituent, held.constituent, second.constituent),
                 front(material_property_lot, held.lot, second.lot),
-                shading::Flakes{
+                graphics::shading::Flakes{
                     glinting(material_property_glint_density, material_property_coarse_glint_density, held.flakes.density, second.flakes.density),
                     glinting(material_property_glint_roughness, material_property_coarse_glint_roughness, held.flakes.roughness, second.flakes.roughness),
                     area(material_property_coarse_glint_share, held.flakes.coarse, second.flakes.coarse)
@@ -362,7 +362,7 @@ template <typename Join, typename = decltype(Join::gives)>
         name,
         name,
         restored(sample, held.coat),
-        shading::Flakes{float2(lanes.x), float2(lanes.x), lanes.x} MATERIAL_PROPERTIES(HELD_STATED, NOTHING, NOTHING));
+        graphics::shading::Flakes{float2(lanes.x), float2(lanes.x), lanes.x} MATERIAL_PROPERTIES(HELD_STATED, NOTHING, NOTHING));
 }
 
 MEANING("One property stated without a second surface, an identity by its name") [[gnu::always_inline]] static inline auto adjusted(

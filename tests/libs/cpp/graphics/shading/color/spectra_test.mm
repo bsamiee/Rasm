@@ -30,7 +30,7 @@ struct Shown {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "A color returns from the spectrum rebuilt from it, a filter outside the gamut too", "[gpu][shading][spectra]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A color returns from the spectrum rebuilt from it, a filter outside the gamut too", "[gpu][shading][spectra]") {
     const std::vector<std::array<float, 4>> colors{
         {0.18F, 0.18F, 0.18F, 1.0F}, {0.9F, 0.1F, 0.05F, 1.0F}, {0.7F, 0.21F, -0.03F, 1.0F}, {0.648F, -0.019F, 0.012F, 1.0F}, {-0.274F, 0.807F, -0.014F, 1.0F}, {-0.143F, 0.25F, 0.55F, 1.0F}
     };
@@ -41,7 +41,7 @@ TEST_CASE_METHOD(shading::Probes, "A color returns from the spectrum rebuilt fro
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A chip of a chart takes under each lamp the color its measured spectrum has there", "[gpu][shading][spectra]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A chip of a chart takes under each lamp the color its measured spectrum has there", "[gpu][shading][spectra]") {
     constexpr std::array blue_sky{0.3264F, 0.3202F, 0.2798F, 0.2346F, 0.1879F, 0.1528F, 0.1415F, 0.1432F};
     constexpr std::array purplish_blue{0.3561F, 0.3786F, 0.2536F, 0.1451F, 0.0977F, 0.0849F, 0.0847F, 0.0926F};
     constexpr std::array orange_yellow{0.0643F, 0.0667F, 0.087F, 0.1969F, 0.4179F, 0.5463F, 0.6352F, 0.6447F};
@@ -69,7 +69,7 @@ TEST_CASE_METHOD(shading::Probes, "A chip of a chart takes under each lamp the c
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A brightened sheet glows by the ultraviolet of its lamp, not by its brightness", "[gpu][shading][spectra]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A brightened sheet glows by the ultraviolet of its lamp, not by its brightness", "[gpu][shading][spectra]") {
     constexpr shading_fluorescence brightener{.color = {0.0F, 0.1F, 1.0F}, .yield = 1.0F, .center = 0.375F, .width = 0.02F};
     constexpr packed_float3 white{1.0F, 1.0F, 1.0F};
     const std::array lamps{

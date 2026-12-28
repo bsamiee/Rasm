@@ -82,7 +82,7 @@ static inline auto quaternion_about(const float3 turn) -> float4 {
 
 static inline auto flown(const effect_transition_shard_pose pose, const float fall, const float time) -> effect_transition_shard_pose {
     const float3 pull(0.0F, fall * time, 0.0F);
-    const float4 turned = shading::quaternion_product(quaternion_about(time * float3(pose.spin)), float4(pose.attitude));
+    const float4 turned = graphics::shading::quaternion_product(quaternion_about(time * float3(pose.spin)), float4(pose.attitude));
     return {packed_float3(float3(pose.position) + time * (float3(pose.velocity) + 0.5F * pull)), packed_float3(float3(pose.velocity) + pull), pose.spin, packed_quaternion(metal::normalize(turned))};
 }
 
@@ -130,7 +130,7 @@ struct Shard_instance {
         return with<&Shard_instance::pose, &Shard_instance::loose, &Shard_instance::half_time, &Shard_instance::still>(*this, flown(pose, shard->fall, time), loose + time, 0.0F, 0.0F);
     }
 
-    auto laid(const float3 point) const -> float3 { return shading::inverse_rotated(float4(pose.attitude), point); }
+    auto laid(const float3 point) const -> float3 { return graphics::shading::inverse_rotated(float4(pose.attitude), point); }
 
     auto turned(const float3 vector) const -> float3 { return rotated(float4(pose.attitude), vector); }
 

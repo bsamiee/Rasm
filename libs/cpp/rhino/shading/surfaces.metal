@@ -36,19 +36,19 @@ struct Surface_varying {
 
 namespace {
 
-using shading::basis;
-using shading::clip_to_ndc;
-using shading::Environment;
-using shading::Light;
-using shading::Lit;
-using shading::Lit_surface;
-using shading::Mirror_lobe;
-using shading::octahedral_position;
-using shading::on_screen;
-using shading::Received;
-using shading::Seen_lamp;
-using shading::Surroundings;
-using shading::Tangent_plane;
+using graphics::shading::basis;
+using graphics::shading::clip_to_ndc;
+using graphics::shading::Environment;
+using graphics::shading::Light;
+using graphics::shading::Lit;
+using graphics::shading::Lit_surface;
+using graphics::shading::Mirror_lobe;
+using graphics::shading::octahedral_position;
+using graphics::shading::on_screen;
+using graphics::shading::Received;
+using graphics::shading::Seen_lamp;
+using graphics::shading::Surroundings;
+using graphics::shading::Tangent_plane;
 
 // --- [GEOMETRY]
 

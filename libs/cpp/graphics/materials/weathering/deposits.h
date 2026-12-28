@@ -201,12 +201,12 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
             const float3 color = metal::min(safe_div(seen.color(), float3(1.0F - (1.0F - solid) * shown)), 1.0F);
             const auto hiding = with<&shading_surface_properties::metamerism, &shading_surface_properties::opacity, &shading_surface_properties::thickness, &shading_surface_properties::thin_wall>(
                 matter.face({color, tone.roughness}), seen.metamerism(), host.opacity, host.thickness, host.thin_wall);
-            const auto cover = shading::lying_on(host, hiding, shading::grain_light(float3(tone.color), shading::grains_behind(layer.hiding(matter))));
+            const auto cover = graphics::shading::lying_on(host, hiding, graphics::shading::grain_light(float3(tone.color), graphics::shading::grains_behind(layer.hiding(matter))));
             const auto filmed = host.film_weight > 0.0F ? host
                                                         : with<&shading_surface_properties::film_weight, &shading_surface_properties::film_thickness, &shading_surface_properties::film_ior>(
                                                               host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
             const auto veiled = with<&shading_surface_properties::base, &shading_surface_properties::metamerism, &shading_surface_properties::conductor>(
-                shading::stained_through(filmed, passed.rgb), hiding.base, hiding.metamerism, host.conductor * passed);
+                graphics::shading::stained_through(filmed, passed.rgb), hiding.base, hiding.metamerism, host.conductor * passed);
             return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
         };
         return depth > 0.0F ? covered() : host;
@@ -221,7 +221,7 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
         const Dual<2> hides = -expm1(depth * -matter.scattering);
         const Dual<2> open = mix(held.pores, matter.porosity, hides);
         const auto cleared = [&] { return held.soaked_under(held.bands(), Pigment::from(float3(shown.color), matter.scattering) * depth.value, matter.ior, matter.porosity, open.value); };
-        const auto veiled = [&]() -> shading::Soaked_face {
+        const auto veiled = [&]() -> graphics::shading::Soaked_face {
             return {
                 metal::mix(held.soaked.tint, float3(1.0F), hides.value),
                 held.soaked.view * (1.0F - hides.value),
@@ -282,8 +282,9 @@ inline auto material_deposit::tone(const Deposit layer) const -> material_tone {
     const float hidden = 1.0F - metal::exp(-fine) * (1.0F - covered) * (1.0F - hairs.coverage() * lying_there);
     const material_tone shown = matter.tone(layer);
     const shading_surface_properties grains = matter.face(shown);
-    const auto lying = [&](const float depth)
-                           __attribute__((always_inline)) { return shading::lying_on(held.surface, grains, shading::grain_light(float3(shown.color), shading::grains_behind(-expm1(-depth)))); };
+    const auto lying = [&](const float depth) __attribute__((always_inline)) {
+        return graphics::shading::lying_on(held.surface, grains, graphics::shading::grain_light(float3(shown.color), graphics::shading::grains_behind(-expm1(-depth))));
+    };
     const auto backlit = [&]() __attribute__((always_inline)) {
         return phase_mixed(lying(fine), lying(safe_div(metal::abs(flecks.rise.value), covered) * matter.scattering), safe_div(covered, hidden));
     };

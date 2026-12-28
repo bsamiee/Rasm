@@ -34,7 +34,7 @@ struct Bucket_sum {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace charts {
+namespace graphics::charts {
 
 static inline auto sample_at(const device chart_rows& series, const uint row) -> chart_sample {
     const bool held = row < series.count;
@@ -101,14 +101,14 @@ struct Bucket_line {
     const float edge = plan.first + float(group.x);
     const auto starting = [&](const float place) {
         const float value = shading_value_scale_at_coordinate(frame.across, place * plan.size);
-        return partition_point(0U, own.count, [&](const uint row) { return charts::column_value(across, row) < value; });
+        return partition_point(0U, own.count, [&](const uint row) { return graphics::charts::column_value(across, row) < value; });
     };
     const uint start = starting(edge);
     const uint end = starting(edge + 1.0F);
     const uint length = end - start;
     const Worker worker = Worker::active();
     const auto observed = [&](const uint row) {
-        const float number = charts::column_value(up, row);
+        const float number = graphics::charts::column_value(up, row);
         return metal::isfinite(number) ? Bucket_sum{float2(number, -number), uint2(row), uint2(row, ~row), float2(number, number * number), 1U} : Bucket_sum::none();
     };
     const Bucket_sum lane = fold(Steps<chunks>(length / capacity + uint(length % capacity != 0U)), Bucket_sum::none(), [&](const uint chunk, const Bucket_sum held) {
@@ -119,13 +119,13 @@ struct Bucket_line {
     });
     const Bucket_sum whole = lane.reduced();
     const bool filled = whole.present > 0U;
-    const auto sampled = [&](const uint row, const uint outside) { return charts::sample_at(own, filled ? row : length == 0U ? outside : ~0U); };
+    const auto sampled = [&](const uint row, const uint outside) { return graphics::charts::sample_at(own, filled ? row : length == 0U ? outside : ~0U); };
     const uint before = start > 0U ? start - 1U : ~0U;
     const uint after = end < own.count ? end : ~0U;
     const float count = float(metal::max(whole.present, 1U));
     const chart_bucket bucket{
-        group.x == 0U && before != ~0U ? charts::sample_at(own, before) : sampled(whole.ends.x, before),
-        group.x == plan.count - 1U && after != ~0U ? charts::sample_at(own, after) : sampled(~whole.ends.y, after),
+        group.x == 0U && before != ~0U ? graphics::charts::sample_at(own, before) : sampled(whole.ends.x, before),
+        group.x == plan.count - 1U && after != ~0U ? graphics::charts::sample_at(own, after) : sampled(~whole.ends.y, after),
         sampled(whole.rows.x, ~0U),
         sampled(whole.rows.y, ~0U),
         filled ? whole.sums.x / count : NAN,
@@ -240,9 +240,9 @@ struct Bucket_line {
 // --- [BANDS]
 
 [[vertex]] auto chart_band_vertex(const constant chart_band& settings [[buffer(2)]], const uint corner [[vertex_id]]) -> Band_vertex {
-    const charts::Page page(settings.page);
+    const graphics::charts::Page page(settings.page);
     const chart_frame frame = settings.frame;
-    const charts::Interval whole = charts::Interval::of(frame, {packed_float2(0.0F, 0.0F), packed_float2(1.0F, 1.0F)}, chart_edge{});
+    const graphics::charts::Interval whole = graphics::charts::Interval::of(frame, {packed_float2(0.0F, 0.0F), packed_float2(1.0F, 1.0F)}, chart_edge{});
     const float2 at = whole.bounds(quad_corner(corner), 0.0F);
     return {page.at(at), at};
 }
@@ -252,23 +252,23 @@ struct Bucket_line {
     -> float4 {
     const chart_frame frame = settings.frame;
     const metal::float2x2 moved(metal::dfdx(input.at), metal::dfdy(input.at));
-    const float2 shares = charts::shares_at(frame, input.at);
-    const metal::float2x2 change(charts::shares_beside(frame, shares, input.at + moved[0]) - shares, charts::shares_beside(frame, shares, input.at + moved[1]) - shares);
+    const float2 shares = graphics::charts::shares_at(frame, input.at);
+    const metal::float2x2 change(graphics::charts::shares_beside(frame, shares, input.at + moved[0]) - shares, graphics::charts::shares_beside(frame, shares, input.at + moved[1]) - shares);
     const float2 span(metal::abs(change[0].x) + metal::abs(change[1].x), metal::abs(change[0].y) + metal::abs(change[1].y));
     const float2 across(shading_value_scale_value(frame.across, shares.x - 0.5F * span.x), shading_value_scale_value(frame.across, shares.x + 0.5F * span.x));
     const auto below = [&](const uint series) {
-        const float2 reach = charts::Bucket_line{buckets, settings.buckets, frame.across, series}.reach(across);
+        const float2 reach = graphics::charts::Bucket_line{buckets, settings.buckets, frame.across, series}.reach(across);
         const float2 ends(shading_value_scale_share(frame.up, reach.x), shading_value_scale_share(frame.up, reach.y));
         const float2 widths(span.y, metal::abs(ends.y - ends.x));
         return present(trapezoid_cdf(0.5F * (widths.x + widths.y) + shares.y - 0.5F * (ends.x + ends.y), widths), present(reach));
     };
     const auto level = [&] { return trapezoid_cdf(0.5F * span.y + shares.y - shading_value_scale_share(frame.up, settings.level), float2(span.y, 0.0F)); };
     const float area = metal::abs(below(settings.upper) - (settings.lower == chart_series_none ? level() : below(settings.lower)));
-    const Value_colors colors = charts::channel_colors(settings.color, knots);
+    const Value_colors colors = graphics::charts::channel_colors(settings.color, knots);
     const auto drawn = [&] {
         const float share = shading_value_scale_share_from(colors.scale, frame.up, shares.y);
         const float beside = shading_value_scale_share_from(colors.scale, frame.up, shares.y + span.y);
-        return charts::Page(settings.page).ink(colors.over(share, metal::abs(beside - share))) * (area * settings.opacity);
+        return graphics::charts::Page(settings.page).ink(colors.over(share, metal::abs(beside - share))) * (area * settings.opacity);
     };
     return metal::isfinite(area) && area > 0.0F ? drawn() : float4(0.0F);
 }

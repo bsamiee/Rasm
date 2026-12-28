@@ -19,7 +19,7 @@ extern "C" {
 
 #include "graphics/scheduling/plan.hxx"
 
-namespace viewport {
+namespace graphics::viewport {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

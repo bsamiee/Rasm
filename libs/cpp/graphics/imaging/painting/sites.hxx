@@ -49,12 +49,12 @@ struct Site_ground {
 
     auto cell(const float2 point) const -> int2 { return int2(metal::floor(axes.texel(point))) + int(margin); }
 
-    auto middle(const uint2 at) const -> float2 { return axes.place(shading::sample_position(at) - float(margin)); }
+    auto middle(const uint2 at) const -> float2 { return axes.place(graphics::shading::sample_position(at) - float(margin)); }
 
     auto holds(const int2 at) const -> bool { return metal::all(at >= 0 && at < int2(extent())); }
 
     MEANING("Room a texel stands for, against that of a coarse one, and none in the margin") auto room(const uint2 at) const -> float {
-        const float2 share = axes.scale(shading::sample_position(at) - float(margin)) / float2(axes.coarse);
+        const float2 share = axes.scale(graphics::shading::sample_position(at) - float(margin)) / float2(axes.coarse);
         return metal::all(at - margin < uint2(columns, rows)) ? share.x * share.y : 0.0F;
     }
 #endif

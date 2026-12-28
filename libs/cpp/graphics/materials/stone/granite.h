@@ -86,7 +86,7 @@ struct Crystal_section {
     shading_surface_properties surface;
     Dual<2> cleavage;
     float2 hardness MEANING("Mohs over 10, and its square");
-    shading::Flakes flakes = {};
+    graphics::shading::Flakes flakes = {};
     uint phase;
     uint key;
     Dual<2> edge = -FLT_MAX;
@@ -168,7 +168,7 @@ struct Crystal_section {
             distinct ? mineral.luster_roughness : variance_roughness(metal::min(spread + metric_relief(at, mirrors.plane).slope_variance(), 1.0F)),
             distinct ? across.xy * metal::copysign(1.0F, across.z) : float2(0.0F));
         const float density = distinct ? 0.0F : safe_div(returned, phase.growth.habit.size * phase.growth.habit.size);
-        return returned > 0.0F ? with<&Crystal_section::surface, &Crystal_section::flakes>(plain, lit, shading::Flakes::of(density, mineral.luster_roughness)) : plain;
+        return returned > 0.0F ? with<&Crystal_section::surface, &Crystal_section::flakes>(plain, lit, graphics::shading::Flakes::of(density, mineral.luster_roughness)) : plain;
     };
     return mineral.glance > 0.0F ? lustrous() : plain;
 }
@@ -221,7 +221,7 @@ struct Crystal_section {
                 &Surface_state::constituent_breadth,
                 &Surface_state::flakes>(surface,
                 1.0F,
-                shading::Soaked_face{},
+                graphics::shading::Soaked_face{},
                 vein ? uint(material_crystal_phases) : rock.phase,
                 vein ? sawn.element : sawn.element ^ rock.key,
                 above.hardness + (shown + above.unstated) * resistance,

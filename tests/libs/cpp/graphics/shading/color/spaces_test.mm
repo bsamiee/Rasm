@@ -52,7 +52,7 @@ auto hue_of(const std::array<double, 3>& lab) -> std::complex<double> { return {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Perceptual mixing blends Oklab lightness and chroma linearly and turns hue forward along the shorter arc", "[gpu][shading][color]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Perceptual mixing blends Oklab lightness and chroma linearly and turns hue forward along the shorter arc", "[gpu][shading][color]") {
     const auto chroma = GENERATE(0.0, 5e-4, 0.06);
     CAPTURE(chroma);
     const auto from = linear_srgb(0.5, chroma, 30);

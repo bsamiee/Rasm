@@ -293,7 +293,7 @@ static_assert(sizeof(chart_scaled_drawing) == sizeof(chart_scaled) + 24U && alig
 }
 #endif
 #else
-namespace charts {
+namespace graphics::charts {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

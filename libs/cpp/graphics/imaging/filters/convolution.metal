@@ -139,7 +139,7 @@ private:
     auto along_path(const metal::texture2d<float> light, const uint2 position) const -> float3 {
         constexpr uint most = 2U * uint(imaging_deconvolution_most_taps);
         const float2 middle = 0.5F * float2(uint2(record.whole.x, record.whole.y)) - float2(uint2(record.origin.x, record.origin.y));
-        const float2 from = shading::sample_position(position) - middle;
+        const float2 from = graphics::shading::sample_position(position) - middle;
         const float2 shake = float2(record.shake);
         const Steps<most> steps(metal::ceil(metal::length(shake + record.turn * float2(-from.y, from.x))) + 1.0F);
         const float3 sum = fold(steps, float3(0.0F), [&](const uint step, const float3 held) {
@@ -430,7 +430,7 @@ inline auto tapered(const float2 offset, const float reach) -> float {
     const float3 room = record.overshoot * (high - low);
     const float3 most = metal::select(high + room, float3(INFINITY), clipped(light, record.clipping));
     const float3 bounded = metal::clamp(restored.read(position).rgb, metal::max(low - room, 0.0F), most);
-    const float strength = metal::is_null_texture(strengths) ? 1.0F : metal::saturate(strengths.sample(linear_uv, shading::sample_position(position) / float2(texture_extent(picture))).r);
+    const float strength = metal::is_null_texture(strengths) ? 1.0F : metal::saturate(strengths.sample(linear_uv, graphics::shading::sample_position(position) / float2(texture_extent(picture))).r);
     output.write(float4(strength < 1.0F ? metal::mix(light.rgb, bounded, strength) : bounded, light.a), position);
 }
 

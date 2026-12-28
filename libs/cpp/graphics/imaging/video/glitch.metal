@@ -33,7 +33,7 @@
         metal::float2x3(float3(scale.x, 0.0F, 0.0F), float3(0.0F, scale.y, 0.0F)),
         uint(__builtin_offsetof(imaging_glitch_settings, blocks))
     };
-    const auto field = shading::Motion_reader::over(motion, record.motion, extent);
+    const auto field = graphics::shading::Motion_reader::over(motion, record.motion, extent);
     const auto drag = [&](const float2 at) { return field(at + 0.5F * extent, 1.0F); };
     const auto coded = [&](const float4 texel) { return display_codes(texel, pixels); };
     const auto tap = [&](const float2 at) { return bilinear(picture, at + 0.5F * extent, record.wrap, record.wrap, float2(0.0F), coded); };

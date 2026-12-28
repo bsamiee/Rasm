@@ -11,9 +11,9 @@ typedef struct SUBJECT(quality) effect_froxels {
     float reach PARAMETER(parameter_unit_meter, 0.0F, INFINITY, "Distance from the eye to the far face of the last slice");
     float growth PARAMETER(parameter_unit_one, 0.125F, 8.0F, "Exponent of distance over the slices. 1 keeps them even, 2 lengthens each by the same amount") USUAL(1.0F, 3.0F);
 #ifdef __METAL_VERSION__
-    auto edge(const float share) const -> float { return reach * shading::step_edge(share, growth); }
+    auto edge(const float share) const -> float { return reach * graphics::shading::step_edge(share, growth); }
 
-    auto share(const float distance) const -> float { return shading::step_edge(metal::saturate(distance / reach), 1.0F / growth); }
+    auto share(const float distance) const -> float { return graphics::shading::step_edge(metal::saturate(distance / reach), 1.0F / growth); }
 #endif
 } effect_froxels;
 
@@ -26,7 +26,7 @@ struct Froxels {
     metal::texture3d<float> transmission;
     effect_froxels record;
 
-    auto operator()(const float2 screen, const float distance) const -> shading::Transported<> {
+    auto operator()(const float2 screen, const float distance) const -> graphics::shading::Transported<> {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
         const float slices(light.get_depth());
         const float passed = slices * record.share(distance);
@@ -37,9 +37,9 @@ struct Froxels {
         return {entered * lit.rgb, metal::mix(float3(1.0F), left.rgb, entered), entered * float2(lit.a, left.a)};
     }
 
-    auto fitted(const shading::Transported<> whole, const float2 screen, const float distance, const float end) const -> shading::Transported<> {
-        const shading::Transported<> near = (*this)(screen, distance);
-        const shading::Transported<> all = (*this)(screen, end);
+    auto fitted(const graphics::shading::Transported<> whole, const float2 screen, const float distance, const float end) const -> graphics::shading::Transported<> {
+        const graphics::shading::Transported<> near = (*this)(screen, distance);
+        const graphics::shading::Transported<> all = (*this)(screen, end);
         const auto depth = [](const float3 left) { return -metal::log(metal::max(left, FLT_MIN)); };
         const float3 lit = metal::saturate(safe_div(near.radiance, all.radiance, float3(1.0F)));
         const float3 buried = metal::saturate(safe_div(depth(near.transmission), depth(all.transmission), float3(1.0F)));

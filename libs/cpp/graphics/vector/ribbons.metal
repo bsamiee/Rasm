@@ -98,7 +98,7 @@ struct Ribbon_spot {
         return clip.w < nearest && other.clip.w > nearest ? toward(other, (nearest - clip.w) / (other.clip.w - clip.w)) : *this;
     }
 
-    auto pixel(const float2 extent) const -> float2 { return shading::ndc_to_pixel(clip.xy / clip.w, extent); }
+    auto pixel(const float2 extent) const -> float2 { return graphics::shading::ndc_to_pixel(clip.xy / clip.w, extent); }
 };
 
 struct Ribbon_run {
@@ -440,7 +440,7 @@ struct Ribbon_line {
     const float pixels = vector_length_in_pixels({1.0F, stroke.unit}, view.extent);
     const auto widened = [&](const Ribbon_spot at) { return (stroke.unit == vector_unit_user || stroke.unit == vector_unit_drawing) ? view.scale / at.clip.w : pixels; };
     const auto corner = [&](const bool seen, const float2 pixel, const Ribbon_spot at) {
-        return seen ? float4(shading::clip_to_ndc(pixel, extent), at.clip.z / at.clip.w, 1.0F) : float4(2.0F, 2.0F, 0.0F, 1.0F);
+        return seen ? float4(graphics::shading::clip_to_ndc(pixel, extent), at.clip.z / at.clip.w, 1.0F) : float4(2.0F, 2.0F, 0.0F, 1.0F);
     };
     const auto covered = [&](const thread metal::array<float4, 4>& corners, const thread Ribbon_piece& piece) {
         const metal::array<uint, 6> order{{0U, 1U, 2U, 2U, 1U, 3U}};

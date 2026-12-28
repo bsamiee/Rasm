@@ -253,7 +253,7 @@ struct Field_reader {
 #pragma METAL fp math_mode(safe)
 #pragma METAL fp contract(off)
         constexpr metal::array<int2, cell_edges> ends{{int2(0, 1), int2(1, 2), int2(3, 2), int2(0, 3)}};
-        const auto place = [&](const int number) { return shading::sample_position(uint2(at + cell_corners[uint(number)])); };
+        const auto place = [&](const int number) { return graphics::shading::sample_position(uint2(at + cell_corners[uint(number)])); };
         const int2 along = ends[uint(end.edge)];
         const float share = cell.share(end, levels);
         const float2 slope = metal::mix(corner[uint(along.x)], cell.senses[end.edge] * corner[uint(along.y)], share);

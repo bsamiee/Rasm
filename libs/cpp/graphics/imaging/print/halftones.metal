@@ -81,7 +81,7 @@ inline auto rocked(const imaging_screen_grain grain, const uint2 position) -> fl
         const float beside = float(index % waves) - 1.0F;
         const float2 along = bearing(grain.headings[index / waves] + turning * beside);
         const float2 turns = metal::rint(float2(-along.y, along.x) * (float(imaging_screen_tile_side) / (grain.row * grain.dot * (1.0F + straying * beside))));
-        const float2 place = shading::sample_position(position) / float(imaging_screen_tile_side);
+        const float2 place = graphics::shading::sample_position(position) / float(imaging_screen_tile_side);
         return held + metal::cospi(2.0F * (metal::dot(turns, place) + unit_draws(int4(int(index), 0, 1, 0), grain.seed).x));
     });
     return grain.rocking * deviation * metal::sqrt(2.0F / float(headings * waves)) * level;
@@ -117,7 +117,7 @@ inline auto share_under(const metal::texture2d<float, metal::access::read> sorte
 [[kernel]] void imaging_screen_order(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> picture [[texture(1)]], constant imaging_print_screen& screen [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 cell = shading::sample_position(position) * float(screen.lattice.columns) / float2(texture_extent(output));
+    const float2 cell = graphics::shading::sample_position(position) * float(screen.lattice.columns) / float2(texture_extent(output));
     output.write(float4(marks_order(screen, cell, Mark_growth{screen.mark, picture}, [](const int2 mark) { return Screen_name{mark}; })), position);
 }
 

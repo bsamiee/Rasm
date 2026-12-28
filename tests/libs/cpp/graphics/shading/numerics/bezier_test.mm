@@ -31,7 +31,7 @@ struct Posed {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Quadratic winding agrees with the crossings of a polyline, vertices on the ray included", "[gpu][shading][numerics]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Quadratic winding agrees with the crossings of a polyline, vertices on the ray included", "[gpu][shading][numerics]") {
     auto curves = std::views::indices(8U) | std::views::transform([](unsigned above) static {
         return Posed{.curve = {{{-1, (above & 1U) != 0U ? 1.0F : -1.0F}, {2, (above & 2U) != 0U ? 3.0F : -3.0F}, {3, (above & 4U) != 0U ? 1.0F : -1.0F}}}, .point = {0, 0}};
     }) | std::ranges::to<std::vector>();
@@ -60,10 +60,10 @@ TEST_CASE_METHOD(shading::Probes, "Quadratic winding agrees with the crossings o
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "The nearest place on a quadratic is the nearest of all, on a folded or collapsed one too", "[gpu][shading][numerics]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "The nearest place on a quadratic is the nearest of all, on a folded or collapsed one too", "[gpu][shading][numerics]") {
     constexpr std::array across{-3.0F, -0.125F, 0.0F, 0.1F, 0.15F, 3.0F};
     constexpr std::array above{-1.0F, 1.0F, 2.0F};
-    auto curves = shading::crossed([](float x, float y) static { return Posed{.curve = {{{-1, 0}, {0, 2}, {1, 0}}}, .point = {x, y}}; }, across, above);
+    auto curves = graphics::shading::crossed([](float x, float y) static { return Posed{.curve = {{{-1, 0}, {0, 2}, {1, 0}}}, .point = {x, y}}; }, across, above);
     curves.append_range(std::to_array<Posed>({
         {{{{-1, 0}, {0, 0}, {1, 0}}}, {0, 2}},
         {{{{2, 3}, {2, 3}, {2, 3}}}, {4, 4}},

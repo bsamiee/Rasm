@@ -29,10 +29,11 @@ struct Neighbor {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Bent>
-inline auto relief_at(const Bent& bent, const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const float4 center, const float height, const float reach, const int radius)
+inline auto relief_at(
+    const Bent& bent, const thread graphics::viewport::Surfaces<graphics::viewport::View>& surfaces, const uint2 pixel, const float4 center, const float height, const float reach, const int radius)
     -> Relief {
     constexpr uint pairs = 4U;
-    const thread viewport::View& view = surfaces.view;
+    const thread graphics::viewport::View& view = surfaces.view;
     const float depth = view.distance(center);
     const auto beside = [&](const int2 offset) {
         const float4 point = surfaces.place(int2(pixel) + offset);
@@ -55,7 +56,7 @@ inline auto relief_at(const Bent& bent, const thread viewport::Surfaces<viewport
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void viewport_toned(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const viewport::Surface_textures given,
+    const graphics::viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::sample> table [[texture(5)]],
     const metal::texture2d<float, metal::access::read> object [[texture(6)]],
     const metal::texture2d<float, metal::access::read> measure [[texture(7)]],
@@ -64,8 +65,8 @@ inline auto relief_at(const Bent& bent, const thread viewport::Surfaces<viewport
     constant packed_float4* const colors [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const viewport_tone_table tones = settings;
-    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(tones.camera);
-    const viewport::Surface surface = surfaces.at(pixel);
+    const graphics::viewport::Surfaces<graphics::viewport::View> surfaces = given.surfaces(tones.camera);
+    const graphics::viewport::Surface surface = surfaces.at(pixel);
     const float3 light(tones.light);
     const auto leaning = [&] {
         const float3 right = safe_normalize(surfaces.view.right - surface.eye * metal::dot(surfaces.view.right, surface.eye));
@@ -106,7 +107,7 @@ inline auto relief_at(const Bent& bent, const thread viewport::Surfaces<viewport
 }
 
 [[kernel]] void viewport_lit(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const viewport::Surface_textures given,
+    const graphics::viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> light [[texture(5)]],
     const metal::texture2d<float, metal::access::read> light_depths [[texture(6)]],
     const metal::texture2d<uint, metal::access::read> light_identities [[texture(7)]],
@@ -122,8 +123,8 @@ inline auto relief_at(const Bent& bent, const thread viewport::Surfaces<viewport
     const uint2 pixel = grid_position();
     const viewport_lighting lighting = settings;
     const shading_camera_view seen = lighting.light;
-    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(lighting.camera);
-    const viewport::Surface surface = surfaces.at(pixel);
+    const graphics::viewport::Surfaces<graphics::viewport::View> surfaces = given.surfaces(lighting.camera);
+    const graphics::viewport::Surface surface = surfaces.at(pixel);
     const bool covered = surface.coverage > 0.0F;
     const float2 at = camera_pixel(seen, covered ? float4(surface.position, 1.0F) : float4(-surface.eye, 0.0F)).point - 0.5F;
     const float2 last = float2(texture_extent(light)) - 1.0F;
@@ -132,7 +133,7 @@ inline auto relief_at(const Bent& bent, const thread viewport::Surfaces<viewport
     const auto shows = [&](const uint2 texel) {
         const float meters = seen.depth(light_depths.read(texel).r);
         const auto joins = [&] {
-            const float3 place = world_point(seen, shading::sample_position(texel), meters);
+            const float3 place = world_point(seen, graphics::shading::sample_position(texel), meters);
             return metal::isfinite(meters) && metal::abs(metal::dot(place - surface.position, surface.normal)) <= reach && metal::all(read_or(light_identities, texel, uint4(name, 0U, 0U)).xy == name);
         };
         return covered ? joins() : !metal::isfinite(meters);
@@ -153,16 +154,16 @@ inline auto relief_at(const Bent& bent, const thread viewport::Surfaces<viewport
 }
 
 [[kernel]] void viewport_relieved(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const viewport::Surface_textures given,
+    const graphics::viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> color [[texture(5)]],
     const constant viewport_relief& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport_relief relief = settings;
-    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(relief.camera);
+    const graphics::viewport::Surfaces<graphics::viewport::View> surfaces = given.surfaces(relief.camera);
     const float4 base = color.read(pixel);
     const float4 center = surfaces.place(int2(pixel));
     const auto shade = [&] {
-        const float3 eye = -surfaces.view.ray(shading::sample_position(pixel)).direction;
+        const float3 eye = -surfaces.view.ray(graphics::shading::sample_position(pixel)).direction;
         const auto normal = [&](const int2 offset) { return sampled_normal(given.normals, uint2(int2(pixel) + offset)); };
         const auto bent = [&](const int2 offset, const float3 first, const float3 second) {
             const float3 folded = first + second;
@@ -182,5 +183,5 @@ inline auto relief_at(const Bent& bent, const thread viewport::Surfaces<viewport
         const float dark = (1.0F - metal::saturate(-bend * relief.valley)) * metal::exp2(-relief.edge * drop);
         return float4(metal::mix(dark * base.rgb, float3(base.a), metal::saturate(bend * relief.ridge)), base.a);
     };
-    output.write(shading::covered(center) ? shade() : base, pixel);
+    output.write(graphics::shading::covered(center) ? shade() : base, pixel);
 }

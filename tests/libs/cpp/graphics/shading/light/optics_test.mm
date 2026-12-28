@@ -34,7 +34,7 @@ struct Spectrum {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Visible wavelengths disperse in refractive index order without tinting a uniform translucent surface", "[gpu][shading][optics]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Visible wavelengths disperse in refractive index order without tinting a uniform translucent surface", "[gpu][shading][optics]") {
     const std::array published{
         Spectrum{.curve = shading_dielectric_n_bk7.index, .indices = {1.52238, 1.51680, 1.51432}},
         Spectrum{.curve = shading_dielectric_n_sf11.index, .indices = {1.80645, 1.78472, 1.77596}},

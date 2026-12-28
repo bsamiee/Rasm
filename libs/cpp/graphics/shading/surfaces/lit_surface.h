@@ -12,7 +12,7 @@
 #include "lobes.h"
 #include "properties.h"
 
-namespace shading {
+namespace graphics::shading {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

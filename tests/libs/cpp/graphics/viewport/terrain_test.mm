@@ -16,7 +16,7 @@ extern "C" {
 #include "graphics/viewport/visibility.h"
 }
 
-namespace viewport {
+namespace graphics::viewport {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

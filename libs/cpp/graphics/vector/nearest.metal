@@ -222,7 +222,7 @@ struct Painted_order {
     const uint2 pixel = uint2(window.first[0], window.first[1]) + grid_position();
     const auto inside = [&](const float2) {
         const uint2 tile = pixel / vector_tile_side;
-        const float2 center = shading::sample_position(pixel);
+        const float2 center = graphics::shading::sample_position(pixel);
         return Tile_region{levels, placed, strips, references, {drawing}, {window, tiles, segments, nullptr}, lists[tile_index(window, tile)], tile}.covered(center, center).x;
     };
     place_result(output, window, [&] { return Edge_distance{Path_tree{tree}}(float2(pixel) + float2(part.corner), part.reach, inside); });
@@ -235,7 +235,7 @@ struct Painted_order {
     const uint2 pixel = uint2(window.first[0], window.first[1]) + grid_position();
     place_result(output, window, [&] {
         const Path_tree middles{tree};
-        const float3 point(shading::sample_position(pixel) + float2(part.corner), 0.0F);
+        const float3 point(graphics::shading::sample_position(pixel) + float2(part.corner), 0.0F);
         const field_nearest found = middles.answer(point, middles.nearest(point, Path_search{part.reach, 1.0F, float3(0.0F)}, Path_place::beyond(part.reach)));
         const float2 heading = float3(found.heading).xy;
         const float turn = metal::any(heading != 0.0F) ? metal::precise::atan2(heading.y, heading.x) : 0.0F;

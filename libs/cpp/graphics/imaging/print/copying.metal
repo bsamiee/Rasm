@@ -70,7 +70,7 @@ static inline auto softened(const metal::texture2d<float, metal::access::sample>
     constexpr uint reads = 12U;
     const float2 extent = float2(texture_extent(picture));
     const float variance = deviation * deviation;
-    return blurs::softened(blurs::Overlapping_levels{picture, extent}, uv * extent, float3(variance, variance, 0.0F), reads, imaging_blur_edge_clamp);
+    return graphics::imaging::softened(graphics::imaging::Overlapping_levels{picture, extent}, uv * extent, float3(variance, variance, 0.0F), reads, imaging_blur_edge_clamp);
 }
 
 [[gnu::always_inline]] static inline auto settled_debris(const imaging_scan_debris debris, const float2 point, const float texel, const uint field) -> float {
@@ -184,7 +184,7 @@ static inline auto glass_field(const shading_random_seed seed) -> uint { return 
     metal::texture2d<float, metal::access::read> highest [[texture(5)]],
     constant imaging_page_photograph& photograph [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 spot = shading::sample_position(position);
+    const float2 spot = graphics::shading::sample_position(position);
     const Open_page page{photograph.spine * float2(photograph.size).x, photograph.rise, metal::max(photograph.reach, FLT_EPSILON)};
     const imaging_sheet_light light = photograph.light;
     const imaging_page_shadow shade = photograph.shadow;
@@ -193,7 +193,7 @@ static inline auto glass_field(const shading_random_seed seed) -> uint { return 
     constexpr float3 downward(1.0F, -1.0F, 1.0F);
     const float2 lean = metal::sin(photograph.tilt) * bearing(photograph.turn);
     const float3 raised(lean, metal::cos(photograph.tilt));
-    const metal::float3x3 frame = shading::basis(raised, float3(bearing(photograph.roll), 0.0F));
+    const metal::float3x3 frame = graphics::shading::basis(raised, float3(bearing(photograph.roll), 0.0F));
     const Ray sight = view_ray(glass.projection, spot);
     const float3 ray = frame * (sight.direction * downward);
     const float3 lens = float3(float2(photograph.aim), 0.0F) + photograph.distance * raised + frame * (sight.origin * downward);
@@ -276,7 +276,7 @@ static inline auto glass_field(const shading_random_seed seed) -> uint { return 
     const float2 extent = float2(texture_extent(charge));
     const float texel = scan.texel_size;
     const float2 point = pixel_offset(position, extent) * texel;
-    const float2 uv = shading::sample_position(position) / extent;
+    const float2 uv = graphics::shading::sample_position(position) / extent;
     const uint field = seeded(scan.seed);
     const auto spread = [&](const float width) { return softened(charge, uv, width / texel).x; };
 

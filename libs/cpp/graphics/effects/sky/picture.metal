@@ -27,7 +27,7 @@ struct Sky_shades {
     auto operator()(const float3 point, const uint body) const -> float {
         const float passed = clouds.passed(point, float3(sight.bodies[body].direction), body);
         const bool cast = !metal::is_null_texture(drawn) && sight.bodies[body].body == shade.lamp && passed > 0.0F;
-        return cast ? passed * shading::Depth_shade{shading_camera_view(shade.view), drawn, shade.bias}(point) : passed;
+        return cast ? passed * graphics::shading::Depth_shade{shading_camera_view(shade.view), drawn, shade.bias}(point) : passed;
     }
 };
 
@@ -43,7 +43,7 @@ struct Fog_ray {
 
     auto at(const float distance) const -> float { return metal::fma(slope, distance, altitude); }
 
-    auto between(const float lowest, const float highest, const shading::Ray_interval crossed) const -> shading::Ray_interval {
+    auto between(const float lowest, const float highest, const graphics::shading::Ray_interval crossed) const -> graphics::shading::Ray_interval {
 #pragma METAL fp math_mode(safe)
         const float2 reached = (float2(lowest, highest) - altitude) / slope;
         return {metal::max(crossed.first, metal::min(reached.x, reached.y)), metal::min(crossed.last, metal::max(reached.x, reached.y))};
@@ -51,10 +51,10 @@ struct Fog_ray {
 
     auto density(const float start, const float end) const -> float { return effect_sky_density({.height = fog.height, .thickness = fog.thickness, .profile = fog.profile}, start, end); }
 
-    auto depth(const shading::Ray_interval crossed) const -> float { return fog.extinction * crossed.length() * density(at(crossed.first), at(crossed.last)); }
+    auto depth(const graphics::shading::Ray_interval crossed) const -> float { return fog.extinction * crossed.length() * density(at(crossed.first), at(crossed.last)); }
 
     template <typename Share>
-    auto uneven(const shading::Ray_interval crossed, const Share share) const -> float {
+    auto uneven(const graphics::shading::Ray_interval crossed, const Share share) const -> float {
 #pragma METAL fp math_mode(safe)
         constexpr float faint = 6.0F;
         constexpr float opaque = 8.0F;
@@ -65,7 +65,7 @@ struct Fog_ray {
         };
 
         const bool layered = fog.profile == effect_sky_profile_layer;
-        const shading::Ray_interval dense = between(layered ? fog.height - fog.thickness : -INFINITY, fog.height + (layered ? fog.thickness : faint * fog.thickness), crossed);
+        const graphics::shading::Ray_interval dense = between(layered ? fog.height - fog.thickness : -INFINITY, fog.height + (layered ? fog.thickness : faint * fog.thickness), crossed);
         const float entered = at(dense.first);
         const float scale = metal::min(fog.thickness / metal::abs(slope) + 1.0F / fog.extinction, 1.0F / (fog.extinction * density(entered, entered)));
         const float near = metal::min(dense.length(), opaque * scale);
@@ -118,7 +118,7 @@ static inline auto returned_light(const effect_sky_source body, const metal::tex
     constexpr float least_whole = 1.0e-5F;
     const float3 toward(body.direction);
     const float3 lit(body.lit);
-    const metal::float3x3 frame = shading::basis(toward, float3(body.north));
+    const metal::float3x3 frame = graphics::shading::basis(toward, float3(body.north));
     const float2 across = (sight - toward) * metal::float2x3(frame[1], frame[0]) / radius;
     const float facing = metal::sqrt(metal::saturate(1.0F - metal::length_squared(across)));
     const float arriving = metal::max(metal::dot(frame[1] * across.x + frame[0] * across.y - toward * facing, lit), 0.0F);
@@ -179,7 +179,7 @@ template <typename Standing>
 
     const uint2 extent = texture_extent(clouds);
     const float own = standing(position, size);
-    const float2 at = shading::sample_position(position) * float2(extent) / float2(size) - 0.5F;
+    const float2 at = graphics::shading::sample_position(position) * float2(extent) / float2(size) - 0.5F;
     const float2 first = metal::floor(at);
     const auto laid = [&] {
         const Laid found = fold(Steps<4U>(), Laid{float4(0.0F), 0.0F, float4(INFINITY)}, [&](const uint index, const Laid held) {
@@ -205,7 +205,7 @@ template <typename Standing>
     const uint2 extent = texture_extent(output);
     const Air_mapping::Start start = Air_mapping::covering(medium, extent.y).start(float2(pixel) / float2(extent - 1U));
     const float3 origin(0.0F, start.altitude, 0.0F);
-    const float3 ray(metal::precise::sqrt(shading::difference_of_squares(1.0F, start.cosine)), start.cosine, 0.0F);
+    const float3 ray(metal::precise::sqrt(graphics::shading::difference_of_squares(1.0F, start.cosine)), start.cosine, 0.0F);
     const auto taken = [](const float4 held, const float3, const Air_sample& here, const float, const float width) { return held + width * here.extinction; };
     output.write(air_marched(origin, ray, {0.0F, start.distance}, medium, Air_phases{}, Steps<64U>(), float4(0.0F), taken), pixel);
 }
@@ -237,7 +237,7 @@ template <typename Standing>
         const float4 taken = here.extinction * width;
         const float4 left = metal::exp(-taken);
         const float4 sent = held.left * here.scattering * (width * exprel(-taken, left));
-        return Scattered{held.once + shading::isotropic_phase * sent * atmosphere.passed(point, toward), held.again + sent, held.left * left};
+        return Scattered{held.once + graphics::shading::isotropic_phase * sent * atmosphere.passed(point, toward), held.again + sent, held.left * left};
     };
     const Scattered gathered = fold(Steps<directions>(), Scattered{}, [&](const uint index, const Scattered held) {
         const float latitude = 2.0F * (float(index) + 0.5F) / float(directions) - 1.0F;
@@ -263,7 +263,7 @@ template <typename Standing>
     constant effect_sky_medium& medium [[buffer(0)]],
     constant effect_sky_sight& sight [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const float3 ray = sky_direction(shading::sample_position(pixel) / float2(texture_extent(output)), horizon_angle(sight.altitude, medium));
+    const float3 ray = sky_direction(graphics::shading::sample_position(pixel) / float2(texture_extent(output)), horizon_angle(sight.altitude, medium));
     const Atmosphere atmosphere{&medium, depths, scattered};
     const float4 light = atmosphere.between(float3(0.0F, sight.altitude, 0.0F), ray, INFINITY, sight, [](const float3, const uint) { return 1.0F; }).radiance;
     output.write(light / Air_phases::along(ray, medium, sight).aureole(medium, sight), pixel);
@@ -283,7 +283,7 @@ template <typename Standing>
     constant effect_sky_night& night [[buffer(2)]],
     constant effect_sky_lens& lens [[buffer(3)]]) {
     const uint2 position = grid_position();
-    const float2 at = shading::sample_position(position);
+    const float2 at = graphics::shading::sample_position(position);
     const float3 ray = world_ray(lens.view, at).direction;
     const Atmosphere atmosphere{&medium, depths, metal::texture2d<float>{}};
     const float4 lit = fold(Steps<effect_sky_most_bodies>(lens.discs != 0U ? sight.count : 0U), sky_light(clear, ray, medium, sight), [&](const uint index, const float4 held) {
@@ -317,11 +317,11 @@ template <typename Standing>
     constant effect_volume_shade& shade [[buffer(5)]]) {
     const uint2 position = grid_position();
     const uint2 size = metal::max(metal::max(texture_extent(light), texture_extent(transmission)), texture_extent(distances));
-    const Ray view = world_ray(lens.view, shading::sample_position(position));
+    const Ray view = world_ray(lens.view, graphics::shading::sample_position(position));
     const float distance = scene_distance(lens, view, depth, position, size);
     const Atmosphere atmosphere{&medium, depths, scattered};
     const Sky_shades open{{rows, march.count, march.bodies, medium.radius, march.reach, stored}, sight, shade, drawn};
-    const shading::Transported<4> seen = metal::isfinite(distance) ? atmosphere.between(view.origin, view.direction, distance, sight, open) : shading::Transported<4>::clear();
+    const graphics::shading::Transported<4> seen = metal::isfinite(distance) ? atmosphere.between(view.origin, view.direction, distance, sight, open) : graphics::shading::Transported<4>::clear();
     const float2 along = seen.distance();
     write_bound(light, float4(metal::min(air_seen(seen.radiance) * sight.exposure, float(HALF_MAX)), 1.0F), position);
     write_bound(transmission, float4(air_passed(seen.transmission), 1.0F), position);
@@ -341,7 +341,7 @@ template <typename Standing>
     const device Cloud_row* const rows [[buffer(4)]],
     constant effect_volume_shade& shade [[buffer(5)]]) {
     const uint2 position = grid_position();
-    const Ray view = world_ray(lens.view, shading::sample_position(position));
+    const Ray view = world_ray(lens.view, graphics::shading::sample_position(position));
     const float distance = scene_distance(lens, view, depth, position, texture_extent(sunlight));
     const float level = safe_div(lens.level - view.origin.y, view.direction.y);
     const float reached = level > 0.0F ? metal::min(distance, level) : distance;
@@ -382,17 +382,17 @@ template <typename Standing>
     constant effect_sky_lens& lens [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint2 size = texture_extent(output);
-    const float2 uv = shading::sample_position(position) / float2(size);
+    const float2 uv = graphics::shading::sample_position(position) / float2(size);
     const float4 stood = sampled_or(scene, uv, float4(0.0F));
     const float4 sky = sampled_or(behind, uv, float4(0.0F));
     const shading_camera_depth coding = lens.view.depth;
     const auto standing = [&](const uint2 texel, const uint2 extent) {
-        const auto stored = [&] { return depth.read(texel_under(shading::sample_position(texel) / float2(extent), texture_extent(depth))).x; };
+        const auto stored = [&] { return depth.read(texel_under(graphics::shading::sample_position(texel) / float2(extent), texture_extent(depth))).x; };
         return metal::is_null_texture(depth) ? INFINITY : coding(stored());
     };
     const float4 cloud = metal::is_null_texture(clouds) ? float4(0.0F) : clouds_before(clouds, position, size, standing);
     const auto within = [&] {
-        const bool stands = metal::is_null_texture(behind) || metal::isfinite(scene_distance(lens, world_ray(lens.view, shading::sample_position(position)), depth, position, size));
+        const bool stands = metal::is_null_texture(behind) || metal::isfinite(scene_distance(lens, world_ray(lens.view, graphics::shading::sample_position(position)), depth, position, size));
         const float4 seen(stood.rgb * sampled_or(transmission, uv, float4(1.0F)).rgb + stood.a * sampled_or(light, uv, float4(0.0F)).rgb, stood.a);
         return source_over(stands ? source_over(sky, seen) : sky, cloud);
     };
@@ -408,12 +408,12 @@ template <typename Standing>
     constexpr float farthest = 1.0e7F;
     const uint2 position = grid_position();
     const uint2 size = texture_extent(output);
-    const float2 at = shading::sample_position(position);
+    const float2 at = graphics::shading::sample_position(position);
     const float2 uv = at / float2(size);
     const Fog_sight sight{world_ray(lens.view, at), world_ray(lens.view, at + float2(1.0F, 0.0F)), world_ray(lens.view, at + float2(0.0F, 1.0F))};
     const Fog_fields host{Field_textures::behind(fields, float2(size)), uv};
     const float4 color = sampled_or(behind, uv, float4(0.0F));
-    const shading::Ray_interval crossed{fog.start, metal::min(scene_distance(lens, sight.ray, depth, position, size), fog.cutoff > 0.0F ? fog.cutoff : farthest)};
+    const graphics::shading::Ray_interval crossed{fog.start, metal::min(scene_distance(lens, sight.ray, depth, position, size), fog.cutoff > 0.0F ? fog.cutoff : farthest)};
     const auto share = [&](const float place) {
         const Field_site here(sight.location(place, float3(fog.travel)), fog.time);
         const float extinction = fields_followed(fields, shared_fields(fields_form), here, host, float(fog.extinction), field_reach_texel, uint(__builtin_offsetof(effect_sky_fog, extinction)));

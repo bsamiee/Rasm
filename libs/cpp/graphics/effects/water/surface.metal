@@ -11,22 +11,22 @@
 #include "graphics/shading/textures.h"
 #include "surface.h"
 
-using shading::backed;
-using shading::Environment;
-using shading::Lamps;
-using shading::Light;
-using shading::Lit_surface;
-using shading::Medium;
-using shading::Mirror_lobe;
-using shading::Ray_path;
-using shading::sample_position;
-using shading::Segment;
-using shading::Slope_moments;
-using shading::Studio;
-using shading::Surroundings;
-using shading::Tangent_plane;
-using shading::Transported;
-using shading::transported;
+using graphics::shading::backed;
+using graphics::shading::Environment;
+using graphics::shading::Lamps;
+using graphics::shading::Light;
+using graphics::shading::Lit_surface;
+using graphics::shading::Medium;
+using graphics::shading::Mirror_lobe;
+using graphics::shading::Ray_path;
+using graphics::shading::sample_position;
+using graphics::shading::Segment;
+using graphics::shading::Slope_moments;
+using graphics::shading::Studio;
+using graphics::shading::Surroundings;
+using graphics::shading::Tangent_plane;
+using graphics::shading::Transported;
+using graphics::shading::transported;
 
 namespace {
 

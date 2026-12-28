@@ -102,8 +102,8 @@ auto rendered(double peak, const shading_color_gamut& limit) -> imaging_aces_ren
     const auto reached = [&](const packed_float3& corner) {
         constexpr auto halvings = 48U;
         const double achromatic = std::pow(brightest / reference, 1.0 / gamma);
-        const auto span =
-            shading::bisected<halvings>(shading::Bisection{0.0, 8.0 * hit}, [&](double light) { return double{opponent(reach_cones, scaled(corner, static_cast<float>(light))).x} < achromatic; });
+        const auto span = graphics::shading::bisected<halvings>(
+            graphics::shading::Bisection{0.0, 8.0 * hit}, [&](double light) { return double{opponent(reach_cones, scaled(corner, static_cast<float>(light))).x} < achromatic; });
         return scaled(corner, static_cast<float>(span.after));
     };
     constexpr std::array<packed_float3, 6> corners{{{1.0F, 0.0F, 0.0F}, {1.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 0.0F}, {0.0F, 1.0F, 1.0F}, {0.0F, 0.0F, 1.0F}, {1.0F, 0.0F, 1.0F}}};

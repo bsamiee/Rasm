@@ -217,9 +217,9 @@ struct Cloud_sample {
 
     auto present() const -> bool { return water > 0.0F || dust > 0.0F; }
 
-    auto seen(const shading::Medium<> medium) const -> shading::Medium<> {
+    auto seen(const graphics::shading::Medium<> medium) const -> graphics::shading::Medium<> {
         const auto shared = [&] {
-            const float depth = shading::channel_mean(medium.extinction()) * chord;
+            const float depth = graphics::shading::channel_mean(medium.extinction()) * chord;
             return medium * safe_div(-log1p(covered * expm1(-depth)), depth, covered);
         };
         return covered < 1.0F ? shared() : medium;
@@ -661,12 +661,12 @@ MEANING("Rain under a deck in millimeters an hour, less the lower it has fallen 
 
 static inline auto cloud_ice(const effect_cloud_matter matter, const float height) -> float { return smootherstep(matter.freezing, matter.freezing + matter.glaciation, height); }
 
-static inline auto cloud_medium(const effect_cloud_matter matter, const float ice) -> shading::Medium<> {
+static inline auto cloud_medium(const effect_cloud_matter matter, const float ice) -> graphics::shading::Medium<> {
     constexpr float undiffracted = 0.5F;
-    const shading::Medium<> drops = shading::medium_of(
+    const graphics::shading::Medium<> drops = graphics::shading::medium_of(
         {.code = shading_medium_form_droplets,
             .droplets = {.diameter = matter.diameter, .content = 1.0F, .liquid_density = 1000.0F, .liquid_ior = 1.333F, .liquid_absorption = {0.264F, 0.0565F, 0.0101F}}});
-    const shading::Medium<> crystals = shading::medium_of(
+    const graphics::shading::Medium<> crystals = graphics::shading::medium_of(
         {.code = shading_medium_form_droplets, .droplets = {.diameter = matter.crystal, .content = 1.0F, .liquid_density = 917.0F, .liquid_ior = 1.31F, .liquid_absorption = {0.2F, 0.06F, 0.015F}}});
     return {metal::mix(drops.absorption, crystals.absorption, ice), metal::mix(drops.scattering, undiffracted * crystals.scattering, ice), float3(0.0F)};
 }
@@ -682,7 +682,7 @@ struct Cloud_phase {
     auto mixed(const float3 traced, const Value value) const -> float3 {
         constexpr float raindrop = 1.5e-3F;
         const auto drops = [&](const shading_texture_table table, const float width) {
-            return metal::is_null_texture(table) ? float3(value(shading::droplet_phase(width))) : float3(value(shading::Tabulated_phase{table}));
+            return metal::is_null_texture(table) ? float3(value(graphics::shading::droplet_phase(width))) : float3(value(graphics::shading::Tabulated_phase{table}));
         };
         const auto lobes = [&](const float lean, const float even) { return float3(value(shading_medium_phase{{lean, 0.0F}, {0.0F, 0.0F}, even})); };
         const float3 cloudy = metal::mix(drops(droplets, diameter), metal::any(traced >= 0.0F) ? traced : lobes(0.88F, 0.13F), shares.x);
@@ -709,13 +709,13 @@ static inline auto cloud_point(const float3 level, const float ground) -> float3
     return float3(across.x, level.y * turn.x - 2.0F * ground * half_turn * half_turn, across.y);
 }
 
-static inline auto cloud_path(const float2 shell, const float ground, const float3 point, const float3 toward, const float farthest) -> shading::Ray_path {
+static inline auto cloud_path(const float2 shell, const float ground, const float3 point, const float3 toward, const float farthest) -> graphics::shading::Ray_path {
     const Air_level level = Air_level::of(point, toward, ground);
-    const shading::Ray_interval outer = level.crossing(shell.y, ground);
-    const shading::Ray_interval inner = level.crossing(shell.x, ground);
+    const graphics::shading::Ray_interval outer = level.crossing(shell.y, ground);
+    const graphics::shading::Ray_interval inner = level.crossing(shell.x, ground);
     const float first = metal::max(0.0F, outer.first);
     const float last = metal::min3(outer.last, farthest, level.landing());
-    return inner.first <= inner.last ? shading::Ray_path{{first, metal::min(last, inner.first)}, {metal::max(first, inner.last), last}} : shading::Ray_path{{first, last}};
+    return inner.first <= inner.last ? graphics::shading::Ray_path{{first, metal::min(last, inner.first)}, {metal::max(first, inner.last), last}} : graphics::shading::Ray_path{{first, last}};
 }
 
 struct Cloud_decks {
@@ -729,7 +729,7 @@ struct Cloud_decks {
     float2 heights;
 
     struct Strode {
-        shading::Medium<> medium;
+        graphics::shading::Medium<> medium;
         float stride;
         float extinction;
         float ice;
@@ -747,7 +747,7 @@ struct Cloud_decks {
         return {rows, count, ground, farthest, sun, sight, pixel, heights};
     }
 
-    auto path(const float3 point, const float3 toward, const float most) const -> shading::Ray_path { return cloud_path(heights, ground, point, toward, metal::min(most, farthest)); }
+    auto path(const float3 point, const float3 toward, const float most) const -> graphics::shading::Ray_path { return cloud_path(heights, ground, point, toward, metal::min(most, farthest)); }
 
     auto placed(const uint index, const float3 level) const -> float3 { return level - float3(rows[index].travel[0], 0.0F, rows[index].travel[1]); }
 
@@ -774,21 +774,21 @@ struct Cloud_decks {
         });
     }
 
-    auto dusty(const uint index, const Cloud_sample here) const -> shading::Medium<> {
+    auto dusty(const uint index, const Cloud_sample here) const -> graphics::shading::Medium<> {
         const effect_cloud_matter held = rows[index].deck.matter;
-        return here.seen(shading::extinguishing(float3(held.dust * held.dust_extinction * here.dust), float3(held.dust_color)));
+        return here.seen(graphics::shading::extinguishing(float3(held.dust * held.dust_extinction * here.dust), float3(held.dust_color)));
     }
 
-    auto matter(const uint index, const Cloud_sample here, const float height) const -> shading::Medium<> {
+    auto matter(const uint index, const Cloud_sample here, const float height) const -> graphics::shading::Medium<> {
         const effect_cloud_matter held = rows[index].deck.matter;
-        const shading::Medium<> wet = here.water > 0.0F ? here.seen(cloud_medium(held, cloud_ice(held, height)) * here.water) : shading::Medium<>{};
-        const shading::Medium<> dust = held.dust > 0.0F && here.dust > 0.0F ? dusty(index, here) : shading::Medium<>{};
-        return wet + dust + shading::Medium<>{float3(0.0F), float3(here.rain)};
+        const graphics::shading::Medium<> wet = here.water > 0.0F ? here.seen(cloud_medium(held, cloud_ice(held, height)) * here.water) : graphics::shading::Medium<>{};
+        const graphics::shading::Medium<> dust = held.dust > 0.0F && here.dust > 0.0F ? dusty(index, here) : graphics::shading::Medium<>{};
+        return wet + dust + graphics::shading::Medium<>{float3(0.0F), float3(here.rain)};
     }
 
-    auto operator()(const float3 point, const float width) const -> shading::Medium<> {
+    auto operator()(const float3 point, const float width) const -> graphics::shading::Medium<> {
         const float3 level = over_ground(point, ground);
-        return fold(Steps<effect_cloud_most_decks>(count), shading::Medium<>{}, [&](const uint index, const shading::Medium<> held) {
+        return fold(Steps<effect_cloud_most_decks>(count), graphics::shading::Medium<>{}, [&](const uint index, const graphics::shading::Medium<> held) {
             return apart(index, level.y) < 0.0F ? held + matter(index, sampled(index, level, width), level.y) : held;
         });
     }
@@ -801,7 +801,7 @@ struct Cloud_decks {
 
     // --- [PAINT]
 
-    auto painted(const uint index, const float3 level, const Cloud_sample here) const -> shading::Medium<> {
+    auto painted(const uint index, const float3 level, const Cloud_sample here) const -> graphics::shading::Medium<> {
         constexpr uint flat = 64U;
         const effect_cloud_paint paint = rows[index].deck.paint;
         const float3 stated(paint.look.toward);
@@ -833,7 +833,7 @@ struct Cloud_decks {
             const float entry = level.y < interval.x ? along.crossing(interval.x, ground).last : along.crossing(interval.y, ground).first;
             return entry > 0.0F ? metal::min(entry, farthest) : farthest;
         };
-        const Strode clear{shading::Medium<>{}, farthest, 0.0F, 0.0F, float2(0.0F), 0U};
+        const Strode clear{graphics::shading::Medium<>{}, farthest, 0.0F, 0.0F, float2(0.0F), 0U};
         return fold(Steps<effect_cloud_most_decks>(count), clear, [&](const uint index, const Strode held) {
             const float gap = apart(index, level.y);
             const auto entered = [&] {
@@ -841,9 +841,9 @@ struct Cloud_decks {
                 const float edge = 0.3F * row.deck.edge.billows.interface;
                 const Cloud_sample here = sampled(index, level, width);
                 const bool inked = row.deck.paint.inks.count > 0U;
-                const shading::Medium<> medium = inked && here.present() ? painted(index, level, here) : matter(index, here, level.y);
-                const float dust = !inked && row.deck.matter.dust > 0.0F ? shading::channel_mean(dusty(index, here).scattering) : 0.0F;
-                const float extinction = metal::max(shading::channel_mean(medium.extinction()), shading::channel_mean(medium.emission) > 0.0F ? FLT_MIN : 0.0F);
+                const graphics::shading::Medium<> medium = inked && here.present() ? painted(index, level, here) : matter(index, here, level.y);
+                const float dust = !inked && row.deck.matter.dust > 0.0F ? graphics::shading::channel_mean(dusty(index, here).scattering) : 0.0F;
+                const float extinction = metal::max(graphics::shading::channel_mean(medium.extinction()), graphics::shading::channel_mean(medium.emission) > 0.0F ? FLT_MIN : 0.0F);
                 const float outside = metal::min(metal::max(0.28F * here.clearance, edge), here.rain > 0.0F ? 0.1F * row.deck.matter.rain_reach : INFINITY);
                 const float inside = metal::min(metal::fma(0.35F, metal::max(-here.clearance, 0.0F), edge), safe_div(metal::fma(0.25F, depth, 0.8F), extinction, INFINITY));
                 const bool denser = extinction > held.extinction;
@@ -905,7 +905,7 @@ struct Cloud_shades {
     }
 
     auto entered(const uint deck, const uint body, const float3 point, const float3 toward) const -> float {
-        const shading::Ray_path path = cloud_path(float2(rows[deck].heights), ground, point, toward, farthest);
+        const graphics::shading::Ray_path path = cloud_path(float2(rows[deck].heights), ground, point, toward, farthest);
         return path.length() > 0.0F ? stored(deck, body, over_ground(point + toward * path.at(0.0F), ground)).x : 0.0F;
     }
 

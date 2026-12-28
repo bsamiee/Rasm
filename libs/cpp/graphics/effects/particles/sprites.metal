@@ -313,7 +313,7 @@ struct Pixel_sight {
     float2 screen;
     float behind;
     float stretch;
-    shading::Transported<> whole;
+    graphics::shading::Transported<> whole;
 };
 
 struct Surrounding_volumes {
@@ -322,7 +322,7 @@ struct Surrounding_volumes {
     Froxels slices;
 
     [[gnu::always_inline]] auto sight(const uint2 pixel, const shading_camera_view view, const float behind) const -> Pixel_sight {
-        const float2 place = shading::sample_position(pixel);
+        const float2 place = graphics::shading::sample_position(pixel);
         const float3 toward = direction(view.camera.lens, place - float2(view.jitter));
         return {
             place,
@@ -333,12 +333,12 @@ struct Surrounding_volumes {
         };
     }
 
-    auto before(const Pixel_sight sight, const float depth) const -> shading::Transported<> {
+    auto before(const Pixel_sight sight, const float depth) const -> graphics::shading::Transported<> {
         const float distance = depth * sight.stretch;
         const auto found = [&] {
             return metal::is_null_texture(light) ? slices(sight.screen, distance) : slices.fitted(sight.whole, sight.screen, distance, metal::min(sight.behind * sight.stretch, slices.record.reach));
         };
-        return metal::is_null_texture(slices.light) ? shading::Transported<>{float3(0.0F), float3(1.0F), 0.0F} : found();
+        return metal::is_null_texture(slices.light) ? graphics::shading::Transported<>{float3(0.0F), float3(1.0F), 0.0F} : found();
     }
 };
 
@@ -622,8 +622,8 @@ inline auto drawn(const thread Tile_walk& walk,
     const Seen seen = stack.seen;
     const auto stored = [&] {
         const float4 back = read_or(scene, pixel, float4(0.0F));
-        const float4 finished_color(
-            seen.light + seen.through * (sight.whole.radiance + sight.whole.transmission * back.rgb), 1.0F - seen.through * shading::channel_mean(sight.whole.transmission) * (1.0F - back.a));
+        const float4 finished_color(seen.light + seen.through * (sight.whole.radiance + sight.whole.transmission * back.rgb),
+            1.0F - seen.through * graphics::shading::channel_mean(sight.whole.transmission) * (1.0F - back.a));
         pictures.store(seen, waits ? float4(seen.light, seen.through) : finished_color, pixel);
     };
     inside ? stored() : void();

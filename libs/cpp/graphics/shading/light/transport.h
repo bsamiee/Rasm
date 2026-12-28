@@ -46,7 +46,7 @@ static_assert(sizeof(shading_distant_light) == 24U && sizeof(shading_dome_light)
 #endif
 
 #ifdef __METAL_VERSION__
-namespace shading {
+namespace graphics::shading {
 
 struct Ray_interval {
     float first;

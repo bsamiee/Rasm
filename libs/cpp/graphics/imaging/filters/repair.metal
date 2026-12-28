@@ -35,18 +35,18 @@ struct Donors {
     const thread metal::array<metal::texture2d<float>, imaging_repair_most_donors>& motions;
 
     auto operator()(const uint2 position) const -> Donated {
-        const float2 at = shading::sample_position(position);
+        const float2 at = graphics::shading::sample_position(position);
         const float2 extent = float2(texture_extent(holes));
         const Donated none{float4(0.0F), 0.0F, imaging_repair_evidence_copied};
         return fold(Steps<imaging_repair_most_donors>(repair.donors), none, [&](const uint index, const Donated held) {
             const imaging_repair_donor donor = repair.donor[index];
             const metal::texture2d<float> picture = pictures[index];
-            const shading::Motion moved = shading::Motion_reader::over(motions[index], donor.motion, extent)(at, donor.seconds);
+            const graphics::shading::Motion moved = graphics::shading::Motion_reader::over(motions[index], donor.motion, extent)(at, donor.seconds);
             const float2 place = at + moved.offset + float2(donor.offset);
-            const bool reaches = !metal::is_null_texture(picture) && shading::inside_extent(place, texture_extent(picture));
+            const bool reaches = !metal::is_null_texture(picture) && graphics::shading::inside_extent(place, texture_extent(picture));
             const auto seen = [&] {
                 const float4 color = sampled(picture, place, Texture_filter{repair.sampling, 3, shading_texture_wrap_clamp, shading_texture_wrap_clamp});
-                const bool copied = donor.evidence == imaging_repair_evidence_copied && shading::inside_extent(place, texture_extent(holes));
+                const bool copied = donor.evidence == imaging_repair_evidence_copied && graphics::shading::inside_extent(place, texture_extent(holes));
                 const float open = copied ? 1.0F - metal::saturate(holes.read(uint2(place)).a) : 1.0F;
                 return Donated{color, present(color) && color.a > 0.0F ? moved.confidence * open : 0.0F, donor.evidence};
             };
@@ -72,7 +72,7 @@ struct Grain {
         };
 
         const imaging_noise_profile noise = noise_bounded(sizes.read(uint2(0U)).xy);
-        const float2 at = shading::sample_position(position + uint2(pass.origin.x, pass.origin.y));
+        const float2 at = graphics::shading::sample_position(position + uint2(pass.origin.x, pass.origin.y));
         const Sum sum = fold(Steps<imaging_noise_most_sizes>(), Sum{float3(0.0F), float2(0.0F)}, [&](const uint size, const Sum held) {
             const float2 variance = sizes.read(uint2(1U + size, 0U)).rg;
             const auto added = [&] { return Sum{held.level + metal::sqrt(variance).xyy * drawn(at, size), held.variance + variance}; };

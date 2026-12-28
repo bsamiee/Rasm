@@ -46,8 +46,8 @@ struct Two_flux {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "A film turns back and passes the two-flux share from a clear melt to a deep white", "[gpu][shading][pigment]") {
-    const auto films = shading::crossed([](float absorption, float scattering, float ground) static { return std::array{absorption, scattering, ground}; },
+TEST_CASE_METHOD(graphics::shading::Probes, "A film turns back and passes the two-flux share from a clear melt to a deep white", "[gpu][shading][pigment]") {
+    const auto films = graphics::shading::crossed([](float absorption, float scattering, float ground) static { return std::array{absorption, scattering, ground}; },
         std::array{0.0F, 1.0e-6F, 1.0e-3F, 0.3F, 8.0F},
         std::array{0.0F, 1.0e-6F, 1.0e-3F, 1.0F, 30.0F},
         std::array{0.0F, 0.5F, 1.0F});
@@ -61,7 +61,7 @@ TEST_CASE_METHOD(shading::Probes, "A film turns back and passes the two-flux sha
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A mix leaves from and arrives at its two colors, outside the gamut too", "[gpu][shading][pigment]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A mix leaves from and arrives at its two colors, outside the gamut too", "[gpu][shading][pigment]") {
     constexpr packed_float4 gold{1.02F, 0.7F, 0.3F, 1.0F};
     constexpr packed_float4 chrome{0.7F, 0.21F, -0.03F, 1.0F};
     constexpr float trace = 1.0e-6F;

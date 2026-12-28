@@ -75,7 +75,7 @@ auto tree_of(std::span<const std::vector<Edge>> outlines, double seam) -> std::v
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "A point beside the border two units share lies inside its own", "[gpu][shading][paths]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A point beside the border two units share lies inside its own", "[gpu][shading][paths]") {
     const std::vector outlines{outline(rectangle({0, 0}, {1, 1})), outline(rectangle({1, 0}, {2, 1}))};
     const std::vector points{packed_float3{0.9F, 0.5F, 0}, packed_float3{1.1F, 0.5F, 0}};
     const auto found = probe<field_nearest>("nearest_probe", points.size(), tree_of(outlines, 1e-6F), points);
@@ -87,7 +87,7 @@ TEST_CASE_METHOD(shading::Probes, "A point beside the border two units share lie
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A point outside a shape stays outside where the shape is thinner than its seam or ends in a cusp", "[gpu][shading][paths]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A point outside a shape stays outside where the shape is thinner than its seam or ends in a cusp", "[gpu][shading][paths]") {
     struct Row {
         std::vector<Edge> outline;
         packed_float3 point;

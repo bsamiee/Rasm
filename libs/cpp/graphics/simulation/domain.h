@@ -115,7 +115,7 @@ static inline auto pictured(const metal::texture3d<float> picture, const Grid gr
 // --- [SHAPES]
 
 MEANING("Meters from a point to the outline of the box a shape is cut from, below 0 inside it") static inline auto box_distance(const simulation_shape shape, const float3 point) -> float {
-    const float3 local = shading::inverse_rotated(float4(shape.turn), point - float3(shape.center));
+    const float3 local = graphics::shading::inverse_rotated(float4(shape.turn), point - float3(shape.center));
     const float3 beyond = metal::abs(local) - (float3(shape.extent) - shape.radius);
     return metal::length(metal::max(beyond, 0.0F)) + metal::min(metal::max3(beyond.x, beyond.y, beyond.z), 0.0F) - shape.radius;
 }

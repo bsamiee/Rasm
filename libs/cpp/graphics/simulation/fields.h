@@ -62,7 +62,7 @@ struct Shape_fields {
     auto surface(const uint) const -> Field_sample { return Field_sample(); }
 
     [[gnu::always_inline]] auto placed(const Field_site at, const field_basis basis) const -> Field_site {
-        const auto turned = [&](const float3 way) { return shading::inverse_rotated(float4(shape.turn), way); };
+        const auto turned = [&](const float3 way) { return graphics::shading::inverse_rotated(float4(shape.turn), way); };
         const Field_site piece = with<&Field_site::point, &Field_site::dx, &Field_site::dy, &Field_site::sides>(
             at, turned(at.point - float3(shape.center)), turned(at.dx), turned(at.dy), metal::array<metal::packed_float3, 2>{});
         const float3 half_size = metal::max(float3(shape.extent), FLT_MIN);

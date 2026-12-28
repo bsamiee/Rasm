@@ -411,7 +411,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const shading_paper_tooth tooth = sheet.tooth;
     const auto measured = [&] {
         const float2 texels = float2(texture_extent(relief)) / extent;
-        return relief.sample(whole, shading::sample_position(at) / extent, metal::level(metal::log2(metal::max3(texels.x, texels.y, 1.0F)))).r;
+        return relief.sample(whole, graphics::shading::sample_position(at) / extent, metal::level(metal::log2(metal::max3(texels.x, texels.y, 1.0F)))).r;
     };
     const auto grown = [&] {
         const metal::float2x2 along = sheet.pixel * rotation(-sheet.grain);
@@ -466,7 +466,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         return drawn ? followed() : pictured ? matched() : Asked{mix, depth, laying};
     };
     const auto pooled = [&] {
-        const float2 point = shading::sample_position(at) * sheet.pixel;
+        const float2 point = graphics::shading::sample_position(at) * sheet.pixel;
         return metal::max(1.0F + 0.5F * wash.unevenness * gradient_noise(point / wash.pooling, wash.seed), 0.0F);
     };
 
@@ -496,7 +496,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const auto numbered = same_chart(numbers, at);
     const auto joined = [&](const uint2 beside) {
         const float2 size = float2(extent);
-        return labeled(beside) && numbered(beside) && !Outline_marks{outlines}.between(shading::sample_position(at) / size, shading::sample_position(beside) / size);
+        return labeled(beside) && numbered(beside) && !Outline_marks{outlines}.between(graphics::shading::sample_position(at) / size, graphics::shading::sample_position(beside) / size);
     };
     const auto wetted = [](const float standing, const float wet, const float cover) { return metal::max(standing < driest ? 0.0F : wet, cover); };
     const float wet = wetted(before.water, before.wet, own.cover);
@@ -537,7 +537,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
         const float stated = metal::max(liquid.rim_width, 1.0e-5F);
         const float width = metal::max(stated, 2.0F * sheet.pixel);
         const float inside = (metal::max(metal::distance(float2(at), float2(edge)), 1.0F) - 0.5F) * sheet.pixel / width;
-        const float strayed = gradient_noise(shading::sample_position(at) * sheet.pixel / (10.0F * stated), liquid.seed);
+        const float strayed = gradient_noise(graphics::shading::sample_position(at) * sheet.pixel / (10.0F * stated), liquid.seed);
         return liquid.rim * sheet.sizing * stated / width * metal::exp2(-4.0F * (inside - 0.5F) * (inside - 0.5F)) * lognormal(2.0F * liquid.straying, strayed);
     };
     output.write(float4(bed.xy, edge.x >= 0 && bed.w > 0.0F ? gathered() : 0.0F, bed.w), at);
@@ -622,7 +622,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const uint2 at = grid_position();
     const uint planes = paint_planes(painting);
     const int2 last = int2(texture_extent(painting)) - 1;
-    const float2 point = shading::sample_position(at) * sheet.pixel;
+    const float2 point = graphics::shading::sample_position(at) * sheet.pixel;
     const float2 downhill = bearing(liquid.fall);
     const float below = metal::dot(point, downhill) - lanes.first.x;
     const float aside = wedge(downhill, point);
@@ -719,7 +719,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const float2 downhill = bearing(liquid.fall) * (metal::tan(liquid.tilt) * reach * micrometers);
     const float levelling = water_weight / (3.0F * liquid.viscosity) * pass.seconds / (reach * reach);
     const float mingling = most_exchange * paint_mingling(liquid.spreading, reach);
-    const float2 wind = sampled_or(air, shading::sample_position(at) / float2(extent), float4(0.0F)).xy;
+    const float2 wind = sampled_or(air, graphics::shading::sample_position(at) / float2(extent), float4(0.0F)).xy;
     const float2 drift = wind * (air_drag * metal::length(wind) * pass.seconds / (2.0F * liquid.viscosity * reach * micrometers));
 
     const Wet_paint exchanged = fold(Steps<4U>(), Wet_paint{{}, 0.0F}, [&](const uint side, const Wet_paint sum) {
@@ -775,7 +775,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const constant imaging_paint_water& liquid [[buffer(0)]],
     const constant float& cell [[buffer(1)]]) {
     const uint2 at = grid_position();
-    const float2 place = 0.5F * shading::sample_position(at);
+    const float2 place = 0.5F * graphics::shading::sample_position(at);
     const uint planes = paint_planes(painting);
     const uint sheet = 2U * planes;
     const Painted held = Painted::of(painting, at);
@@ -817,7 +817,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     metal::texture2d_array<float, metal::access::read> refined [[texture(1)]],
     metal::texture2d_array<float> shares [[texture(2)]]) {
     const uint2 at = grid_position();
-    const float2 place = 0.5F * shading::sample_position(at);
+    const float2 place = 0.5F * graphics::shading::sample_position(at);
     const uint planes = paint_planes(refined);
     const Painted held = Painted::of(refined, at);
     const auto share = [&](const uint plane) { return shares.sample(edge_linear, place, plane); };
@@ -864,7 +864,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const auto pixel = [&](const float2 place) { return metal::clamp(place / sheet.pixel, float2(0.5F), size - 0.5F); };
 
     const shading_motion_field field = stored;
-    const auto movement = shading::Motion_reader::over(motion, field, size);
+    const auto movement = graphics::shading::Motion_reader::over(motion, field, size);
     const float elapsed = field.span < 0.0F ? -field.span : interval;
     const float held_before = metal::is_null_texture(before) ? 0.0F : metal::abs(before.read(position, 0U).w);
     const float4 draws = unit_draws(cell, branch(brush.seed, as_type<uint>(held_before)));
@@ -877,7 +877,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
             const int2 from = source + int2(uint2(index % 5U, index / 5U)) - 2;
             const auto carried = [&] {
                 const Paint_stroke old = Paint_stroke::of(before, uint2(from));
-                const shading::Motion moved = now(old.center);
+                const graphics::shading::Motion moved = now(old.center);
                 const float2 center = old.center + sheet.pixel * moved.offset;
                 const bool crowded = held.crowded || metal::distance(center, spot) < M_SQRT2_F * side;
                 const bool enters = metal::all(int2(metal::floor(center / side)) == cell) && (!held.stroke.stands() || old.order < held.stroke.order);
@@ -999,7 +999,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const uint2 at = grid_position();
     const uint2 last = texture_extent(painting) - 1U;
     const Paints paints{table, paint_planes(output)};
-    const float2 point = shading::sample_position(at) * sheet.pixel;
+    const float2 point = graphics::shading::sample_position(at) * sheet.pixel;
     const float2 tooth = paint_prominence(painting, at, sheet.pixel, wash_surroundings);
     const float rise = paint_prominence(painting, at, sheet.pixel, grain_surroundings).x;
     const float reach = 0.5F * brush.width;
@@ -1190,7 +1190,7 @@ inline auto quartered(const Texture finer, const uint2 at, const Plane... plane)
     const uint2 at = grid_position();
     const uint2 last = texture_extent(painting) - 1U;
     const Paints paints{table, paint_planes(output)};
-    const float2 point = shading::sample_position(at) * sheet.pixel;
+    const float2 point = graphics::shading::sample_position(at) * sheet.pixel;
     const auto labeled = same_chart(labels, at);
     const auto numbered = same_chart(numbers, at);
     const float share = read_or(mist, at, float4(1.0F)).x;

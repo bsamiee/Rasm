@@ -53,7 +53,7 @@ constexpr constant float facing_lobe = 60.0F;
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(output);
     const float4 part = region;
-    const float2 uv = part.xy + part.zw * shading::sample_position(position) / float2(extent);
+    const float2 uv = part.xy + part.zw * graphics::shading::sample_position(position) / float2(extent);
     const shading_camera_view view = settings.view;
     const metal::float4x4 axes = transform(view.camera.view_to_world);
     const bool turned = metal::length_squared(axes[0].xyz) > 0.0F;
@@ -63,7 +63,7 @@ constexpr constant float facing_lobe = 60.0F;
     const auto found = [&] {
         const uint2 size = texture_extent(depth);
         const uint2 at = placed(size);
-        const float3 facing = -world_ray(view.camera, shading::sample_position(at) - float2(view.jitter)).direction;
+        const float3 facing = -world_ray(view.camera, graphics::shading::sample_position(at) - float2(view.jitter)).direction;
         return toward(depth_normal([&](const uint2 pixel) { return view.depth(depth.read(pixel).r); }, view, at, size, facing));
     };
     const auto rounded = [&] {
@@ -89,7 +89,7 @@ constexpr constant float facing_lobe = 60.0F;
     metal::texture2d<float, metal::access::read> normals [[texture(2)]]) {
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(picture);
-    const float2 place = shading::clip_to_ndc(shading::sample_position(position), float2(texture_extent(output)));
+    const float2 place = graphics::shading::clip_to_ndc(graphics::shading::sample_position(position), float2(texture_extent(output)));
     const float squared = metal::length_squared(place);
     const float3 way = float3(2.0F * place, 1.0F - squared) / (1.0F + squared);
     const Steps<uint(imaging_light_longest_side) * uint(imaging_light_longest_side)> pixels(extent.x * extent.y);

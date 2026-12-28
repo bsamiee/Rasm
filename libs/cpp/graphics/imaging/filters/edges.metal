@@ -165,7 +165,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
 [[host_name("imaging_edge_matte")]] [[kernel]] void edge_matte(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant imaging_edge_matte& edge [[buffer(0)]]) {
     const uint2 position = grid_position();
-    output.write(edge_matted([&](const float2 at) { return source.sample(linear_clamp, at); }, shading::sample_position(position), edge), position);
+    output.write(edge_matted([&](const float2 at) { return source.sample(linear_clamp, at); }, graphics::shading::sample_position(position), edge), position);
 }
 
 [[kernel]] void imaging_line_response(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -173,7 +173,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
     metal::texture2d<float> tensor [[texture(2)]],
     constant imaging_coherent_lines& lines [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 center = shading::sample_position(position);
+    const float2 center = graphics::shading::sample_position(position);
     const float2 share = (float2(uint2(lines.origin.x, lines.origin.y)) + center) / float2(uint2(lines.whole.x, lines.whole.y));
     const float3 form = tensor.sample(linear_clamp, share * float2(texture_extent(tensor))).xyz;
     const float2 along = Orientation::of(form).along;
@@ -211,7 +211,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
 
     const auto traced = [&](const float side, const float2 start) {
         const float spacing = reach / float(metal::max(taps.count, 1U));
-        return fold(taps, Trace{{shading::sample_position(position), side * form.along}, start}, [&](const uint tap, const Trace held) {
+        return fold(taps, Trace{{graphics::shading::sample_position(position), side * form.along}, start}, [&](const uint tap, const Trace held) {
             const float3 found = response.sample(linear_clamp, held.path.ahead(spacing)).xyz;
             const float distance = float(tap + 1U) * spacing;
             return Trace{held.path.turned(spacing, Orientation::of(found.yz)), held.sum + gaussian_weight(distance * distance, 0.5F * reach) * float2(found.x, 1.0F)};
@@ -283,7 +283,7 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
         return with<&imaging_contour_line::width, &imaging_contour_line::wobble>(found, metal::min(found.width, widest), metal::min(found.wobble, widest));
     };
     const auto wandering = [&] {
-        const imaging_contour_line here = followed(shading::sample_position(position), 0.0F);
+        const imaging_contour_line here = followed(graphics::shading::sample_position(position), 0.0F);
         const float2 site = (first + float2(position)) / here.spacing;
         return float2(position) + here.wobble * float2(perlin_noise(site, branch(here.seed, 0U)), perlin_noise(site, branch(here.seed, 1U)));
     };
@@ -333,5 +333,5 @@ inline auto stroke_coverage(const float2 across, const float distance, const flo
 [[kernel]] void imaging_sharpen(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]], constant imaging_adaptive_sharpen& record [[buffer(0)]]) {
     const uint2 position = grid_position();
-    output.write(sharpened_detail(input.read(position), record, [&](const float2 offset) { return input.sample(linear_clamp, shading::sample_position(position) + offset); }), position);
+    output.write(sharpened_detail(input.read(position), record, [&](const float2 offset) { return input.sample(linear_clamp, graphics::shading::sample_position(position) + offset); }), position);
 }

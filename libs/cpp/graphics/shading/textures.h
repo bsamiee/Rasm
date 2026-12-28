@@ -220,7 +220,7 @@ static inline auto texture_extent(const Texture texture, const Level... level) -
     return uint2(texture.get_width(level...), texture.get_height(level...));
 }
 
-namespace shading {
+namespace graphics::shading {
 
 static inline auto inside_extent(const float2 pixel, const uint2 size) -> bool { return metal::all(pixel >= 0.0F) && metal::all(pixel < float2(size)); }
 

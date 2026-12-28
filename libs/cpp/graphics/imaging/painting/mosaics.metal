@@ -129,7 +129,7 @@ inline auto whole_extent(constant imaging_mosaic& mosaic) -> float2 { return flo
 
 inline auto whole_side(constant imaging_mosaic& mosaic) -> float { return float(metal::min(mosaic.whole.x, mosaic.whole.y)); }
 
-inline auto whole_point(constant imaging_mosaic& mosaic, const uint2 position) -> float2 { return shading::sample_position(position + uint2(mosaic.origin.x, mosaic.origin.y)); }
+inline auto whole_point(constant imaging_mosaic& mosaic, const uint2 position) -> float2 { return graphics::shading::sample_position(position + uint2(mosaic.origin.x, mosaic.origin.y)); }
 
 inline auto contour_cut(const Contours contours, const Contours::Line line) -> Cut { return {line.distance() * contours.scale.x, metal::copysign(1.0F, line.way.x) * line.across}; }
 

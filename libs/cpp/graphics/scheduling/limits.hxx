@@ -59,7 +59,7 @@ auto each_row(Rows&& rows, Check check) -> std::expected<void, scheduling_refusa
 
 template <std::ranges::input_range Limits>
 auto kept_within(std::span<const std::byte> record, Limits&& limits, std::uint32_t row = 0U) -> std::expected<void, scheduling_refusal> {
-    return data::outcomes::each(std::forward<Limits>(limits), [&](const shading::Limit& limit) {
+    return data::outcomes::each(std::forward<Limits>(limits), [&](const graphics::shading::Limit& limit) {
         return data::outcomes::each(std::views::indices(limit.count), [&](std::uint32_t index) {
             return kept_within(
                 {.control = limit.control, .value = limit.number(record.subspan(limit.offset + index * limit.stride)), .least = limit.least, .most = limit.most, .row = row, .reserved = 0U});
@@ -69,7 +69,7 @@ auto kept_within(std::span<const std::byte> record, Limits&& limits, std::uint32
 
 template <typename Record, typename... Members>
 auto among(const Record& record, const Members&... members) {
-    return [first = std::as_bytes(std::span{&record, 1UZ}).data(), ... held = std::as_bytes(std::span{&members, 1UZ})](const shading::Limit& limit) {
+    return [first = std::as_bytes(std::span{&record, 1UZ}).data(), ... held = std::as_bytes(std::span{&members, 1UZ})](const graphics::shading::Limit& limit) {
         const auto holds = [&](std::span<const std::byte> member) {
             const auto start = static_cast<std::size_t>(std::ranges::distance(first, member.data()));
             return limit.offset >= start && limit.offset < start + member.size();
@@ -80,12 +80,12 @@ auto among(const Record& record, const Members&... members) {
 
 template <typename Record, typename... Members>
 auto within_limits(const Record& record, const Members&... members) -> std::expected<void, scheduling_refusal> {
-    return kept_within(std::as_bytes(std::span{&record, 1UZ}), shading::limits_of<Record>() | std::views::filter(among(record, members...)));
+    return kept_within(std::as_bytes(std::span{&record, 1UZ}), graphics::shading::limits_of<Record>() | std::views::filter(among(record, members...)));
 }
 
 template <auto List, typename Entry, typename... Members>
 auto entry_within_limits(const Entry& entry, std::uint32_t row, const Members&... members) -> std::expected<void, scheduling_refusal> {
-    return kept_within(std::as_bytes(std::span{&entry, 1UZ}), shading::limits_in<List>() | std::views::filter(among(entry, members...)), row);
+    return kept_within(std::as_bytes(std::span{&entry, 1UZ}), graphics::shading::limits_in<List>() | std::views::filter(among(entry, members...)), row);
 }
 
 }

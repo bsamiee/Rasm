@@ -313,7 +313,7 @@ glazed(const Surface_state held, const Surface_state pane, const float cavity) -
         const float misted = densest * behind.coat.a * -expm1(-beads.slope_variance() / (bending * bending));
         const float turned = -rate * metal::log(1.0F - misted);
         const float3 own = filled * float3(glass.scattering);
-        return glass.attenuating(filled * float3(glass.absorption), own + turned, metal::mix(glass.asymmetry, forward, safe_div(turned, turned + shading::channel_mean(own))))
+        return glass.attenuating(filled * float3(glass.absorption), own + turned, metal::mix(glass.asymmetry, forward, safe_div(turned, turned + graphics::shading::channel_mean(own))))
             .filling(pane.surface, whole);
     };
     const float clear = 1.0F - behind.opacity * (1.0F - (behind.transmission.a > 0.0F ? far.share : 0.0F));

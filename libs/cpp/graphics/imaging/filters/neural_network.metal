@@ -102,7 +102,7 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
     const uint taps = settings.side * settings.side;
     const uint planes = metal::min(pass.pictures, uint(imaging_neural_pictures));
     const uint fours = pass.inputs / 4U;
-    const float2 place = shading::sample_position(at) / float2(extent);
+    const float2 place = graphics::shading::sample_position(at) / float2(extent);
     const auto near = [&](const uint picture, const uint tap) {
         constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
         constexpr metal::sampler smooth(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
@@ -154,7 +154,7 @@ inline auto evaluated(const thread imaging_neural_pass& pass, device half* const
     const uint2 at = grid_position();
     const float4 color = source.read(at);
     const auto graded = [&] {
-        const float2 place = shading::sample_position(at) / float2(texture_extent(output));
+        const float2 place = graphics::shading::sample_position(at) / float2(texture_extent(output));
         const float last = float(grid.get_array_size() / 2U - 1U);
         const float light = parameters.light(color);
         const float depth = last * metal::saturate(safe_div(light - parameters.range.x, parameters.range.y - parameters.range.x));

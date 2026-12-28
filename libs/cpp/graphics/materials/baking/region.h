@@ -154,7 +154,7 @@ static inline auto within(const Surface_location at, const constant material_reg
 }
 
 static inline auto raster_place(const uint2 pixel, const Surface_location site, const constant material_region& region) -> Raster_place {
-    return region.moved != 0U ? Raster_place::of(within(site, region), region) : Raster_place{shading::sample_position(pixel)};
+    return region.moved != 0U ? Raster_place::of(within(site, region), region) : Raster_place{graphics::shading::sample_position(pixel)};
 }
 
 static inline auto placed(const Surface_location at, const constant material_region& region) -> Surface_location { return rotated(float4(region.turn), at).shifted(float3(region.origin)); }

@@ -166,7 +166,7 @@ struct Layer_texels {
         if constexpr (metal::is_same_v<Layer, Texture_layer>) {
             return at->site.linear(at->layer.texture.read(stored(texel)));
         } else {
-            return light(shading::sample_position(texel));
+            return light(graphics::shading::sample_position(texel));
         }
     }
 
@@ -301,29 +301,29 @@ template <typename Layer, typename Read>
     const auto light = [&](const int2 place) { return site.linear(at.tap(site.pixel * float2(place - pixel))); };
     const auto lined = [&]() {
         const float2 heading = metal::abs(bearing(stated.angle));
-        const auto lines = sorting::Lines::over(stated.angle, picture, heading.y > heading.x);
+        const auto lines = Lines::over(stated.angle, picture, heading.y > heading.x);
         const int2 place = lines.place(pixel);
         const int2 own = lines.counted(place);
         const auto along = [&](const int index) {
             const int2 next(index, place.y);
             return lines.counted(next).y == own.y ? light(lines.pixel(next)) : float4(0.0F);
         };
-        const int chosen = sorting::Spans::of(stated, lines.reversed).sorted_place(own, int(lines.upright ? picture.y : picture.x), along);
+        const int chosen = Spans::of(stated, lines.reversed).sorted_place(own, int(lines.upright ? picture.y : picture.x), along);
         return float2(lines.pixel(int2(chosen, place.y)) - pixel);
     };
     const auto walked = [&]() __attribute__((always_inline)) {
-        const auto spans = sorting::Spans::of(stated, false);
+        const auto spans = Spans::of(stated, false);
         const Row_plane headings{site.items<packed_float4>(), record.headings};
         const float2 cells = float2(texture_extent(headings)) / float2(picture);
         const auto ordered = [&](const float2 place) {
-            const float level = shading::inside_extent(place, picture) ? spans.level(light(int2(place))) : NAN;
+            const float level = graphics::shading::inside_extent(place, picture) ? spans.level(light(int2(place))) : NAN;
             return spans.order(level, spans.holds(level));
         };
         const auto heading = [&](const float2 place) {
             const float2 way = bilinear(headings, place * cells).xy;
-            return shading::Motion{way, metal::length(way), 0.0F};
+            return graphics::shading::Motion{way, metal::length(way), 0.0F};
         };
-        return spans.walked(shading::sample_position(uint2(pixel)), ordered, heading);
+        return spans.walked(graphics::shading::sample_position(uint2(pixel)), ordered, heading);
     };
     const bool moves = mask.amount != 0.0F && metal::all(pixel >= 0 && pixel < int2(picture));
     const float2 way = !moves ? float2(0.0F) : record.headings.width > 0U ? walked() : lined();

@@ -113,7 +113,7 @@ MEANING("Passes that list the marks in view and draw those, in the order of thei
 }
 #endif
 #else
-namespace charts {
+namespace graphics::charts {
 
 static inline auto shape_extent(const chart_shape shape) -> float2 {
     const float half_sector = M_PI_F / metal::max(shape.corners, 3.0F);

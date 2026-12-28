@@ -167,7 +167,8 @@ struct Pixel_compositor {
         const metal::float3x3 inverse = metal::transpose(metal::float3x3(metal::cross(matrix[1], matrix[2]), metal::cross(matrix[2], matrix[0]), metal::cross(matrix[0], matrix[1])));
         const uint2 page = pixel + uint2(window.origin[0], window.origin[1]);
         const bool light = region.drawing.header().inks == 0U;
-        const float4 color = paints.color(region.drawing.paints()[item.paint + window.first_ink / 3U], window.encoding, window.dither, shading::sample_position(pixel), page, inverse, !light);
+        const float4 color =
+            paints.color(region.drawing.paints()[item.paint + window.first_ink / 3U], window.encoding, window.dither, graphics::shading::sample_position(pixel), page, inverse, !light);
         const float4 tinted = color * premultiply(float4(shape.tint));
         return light ? tinted : float4(tinted.a - tinted.rgb, tinted.a);
     }

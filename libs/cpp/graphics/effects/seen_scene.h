@@ -22,7 +22,7 @@ static inline auto seen_wide(const metal::texture2d<float> picture, const metal:
     const auto read = [&](const float2 at) { return picture.sample(by, at, metal::level(metal::log2(metal::clamp(texels, 1.0F, held)))); };
     const auto gathered = [&] {
         const float2 deviation = 0.5F * metal::sqrt(texels * texels - held * held) / float2(texture_extent(picture));
-        return blurs::gathered(read, place, metal::float2x2(float2(deviation.x, 0.0F), float2(0.0F, deviation.y)), reads, 0.0F);
+        return graphics::imaging::gathered(read, place, metal::float2x2(float2(deviation.x, 0.0F), float2(0.0F, deviation.y)), reads, 0.0F);
     };
     return texels > held && metal::any(texture_extent(picture, last) > 1U) ? gathered() : read(place);
 }
@@ -51,7 +51,7 @@ struct Scene_picture {
     auto distance(const Ray sight, const float2 position) const -> float {
         const float fallen = level - sight.origin.y;
         const auto leveled = [&] { return fallen * sight.direction.y > 0.0F ? fallen / sight.direction.y : INFINITY; };
-        return metal::is_null_texture(depth) ? leveled() : shading::surface_distance(view, sight, depth, stored(depth, position / extent_of(view.camera.lens)));
+        return metal::is_null_texture(depth) ? leveled() : graphics::shading::surface_distance(view, sight, depth, stored(depth, position / extent_of(view.camera.lens)));
     }
 
     auto met(const float2 position) const -> float3 {
@@ -127,7 +127,7 @@ static inline auto reflected(const thread Scene_picture& picture,
         const auto past = [&] {
             constexpr float unknown = 32.0F;
             return metal::is_null_texture(around.radiance) ? picture.shown(present(place) ? place : float2(0.5F, 0.0F), metal::max(cone, unknown * pixel), pixel).rgb
-                                                           : shading::Environment{around}.radiance(heading, M_PI_F * cone * cone);
+                                                           : graphics::shading::Environment{around}.radiance(heading, M_PI_F * cone * cone);
         };
         return open ? picture.shown(place, cone, pixel).rgb : past();
     };

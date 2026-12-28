@@ -311,11 +311,13 @@ static inline auto drawn(const thread effect_background_curtains& record, const 
         const float2 gradient = (derivative * (record.folds * metal::cos(turn))) * frame;
         const float2 fiber = float2(1.0F, 0.0F) * frame;
         const float3 normal = slope_normal(gradient);
-        const auto threads = shading::basis(normal, safe_normalize(float3(fiber, metal::dot(gradient, fiber))));
+        const auto threads = graphics::shading::basis(normal, safe_normalize(float3(fiber, metal::dot(gradient, fiber))));
         const auto woven =
             with<&shading_surface_properties::anisotropy>(dielectric_surface(color.rgb, record.roughness), slope_moment(metal::abs(record.anisotropy), record.anisotropy < 0.0F ? M_PI_2_F : 0.0F));
-        const shading::Layer<shading::Microflakes> sheen{.lobe = shading::Microflakes::upright(record.roughness), .frame = threads, .weight = record.sheen, .underside = metal::sqrt(color.rgb)};
-        return shading::viewed(shading::Over{sheen, shading::Base{woven, threads}}, {float3(0.0F, 0.0F, 1.0F)}).evaluate(float4(record.lamp).xyz, record.lamp.w).value;
+        const graphics::shading::Layer<graphics::shading::Microflakes> sheen{
+            .lobe = graphics::shading::Microflakes::upright(record.roughness), .frame = threads, .weight = record.sheen, .underside = metal::sqrt(color.rgb)
+        };
+        return graphics::shading::viewed(graphics::shading::Over{sheen, graphics::shading::Base{woven, threads}}, {float3(0.0F, 0.0F, 1.0F)}).evaluate(float4(record.lamp).xyz, record.lamp.w).value;
     };
     const float3 glint = record.highlight > 0.0F ? metal::min(record.highlight * glinting(), record.limit) : float3(0.0F);
     return grained.laid(float4(color.rgb * record.ambient + glint, color.a));

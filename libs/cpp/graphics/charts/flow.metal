@@ -26,7 +26,7 @@ struct Streak {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace charts {
+namespace graphics::charts {
 
 static inline auto stored_direction(const float2 vector, const chart_flow flow) -> float4 {
     const float length = metal::length(vector);
@@ -53,7 +53,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const metal::texture2d<float, metal::access::read> vectors [[texture(1)]],
     const constant chart_flow& flow [[buffer(0)]],
     const uint2 texel [[thread_position_in_grid]]) {
-    field.write(charts::stored_direction(vectors.read(texel).xy, flow), texel);
+    field.write(graphics::charts::stored_direction(vectors.read(texel).xy, flow), texel);
 }
 
 [[kernel]] void chart_flow_streaks(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -67,7 +67,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const float2 size = float2(texture_extent(field));
     const auto texel = [&](const float2 at) { return float2(flow.corner) + at * float2(flow.step); };
     const auto read = [&](const float2 at) { return field.sample(smooth, texel(at) / size); };
-    const float2 at = shading::sample_position(pixel);
+    const float2 at = graphics::shading::sample_position(pixel);
     const float4 center = read(at);
     const float scale = metal::log2(flow.grain * metal::sqrt(metal::abs(flow.step[0] * flow.step[1])));
     const float share = metal::smoothstep(0.0F, 1.0F, metal::fract(scale));
@@ -81,7 +81,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
         const bool axes = flow.direction == chart_direction_axis;
         const float stride = flow.length / float(flow.steps);
         const auto advanced = [&](const uint index, const Streak held) {
-            const float2 sampled = charts::drawn_direction(read(held.at + 0.5F * stride * held.heading).xy, flow);
+            const float2 sampled = graphics::charts::drawn_direction(read(held.at + 0.5F * stride * held.heading).xy, flow);
             const float2 heading = sampled * (axes ? metal::copysign(1.0F, metal::dot(sampled, held.heading)) : side);
             const float2 next = held.at + stride * heading;
             const float place = float(index + 1U) / float(flow.steps + 1U);
@@ -91,7 +91,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
             const bool inside = metal::all(reached > 0.0F && reached < size) && metal::any(heading != 0.0F);
             return inside ? Streak{next, heading, held.sum + weight * float2(noise(next), 1.0F)} : Streak{held.at, float2(0.0F), held.sum};
         };
-        const Streak start{at, side * charts::drawn_direction(center.xy, flow), float2(0.0F)};
+        const Streak start{at, side * graphics::charts::drawn_direction(center.xy, flow), float2(0.0F)};
         return fold(Steps<chart_flow_most_steps>(flow.steps), start, advanced, [](const Streak held) { return metal::any(held.heading != 0.0F); }).sum;
     };
     const auto drawn = [&] {
@@ -112,9 +112,9 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const float2 pitch(chart_flow_pitch(flow.spacing, step.x), chart_flow_pitch(flow.spacing, step.y));
     const float2 texel = (metal::floor(float2(flow.corner) / pitch) + metal::sign(step) * float2(place) + 0.5F) * pitch;
     const float4 mean = fold_footprint(Footprint(texel, metal::max(pitch, 1.0F)), texture_extent(vectors), float4(0.0F), [&](const uint2 at, const float share, const float4 sum) {
-        return sum + share * charts::stored_direction(vectors.read(at).xy, flow);
+        return sum + share * graphics::charts::stored_direction(vectors.read(at).xy, flow);
     });
-    const float2 heading = charts::drawn_direction(mean.xy, flow);
+    const float2 heading = graphics::charts::drawn_direction(mean.xy, flow);
     const bool held = mean.w > 0.0F && metal::any(heading != 0.0F);
     arrows[place.y * flow.columns + place.x] = {packed_float2((texel - float2(flow.corner)) / step), held ? metal::precise::atan2(heading.x, -heading.y) : NAN, flow.reference * mean.z / mean.w};
 }
@@ -149,7 +149,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
     const auto flown = [&](const float2 texel) {
         const float4 held = field.sample(smooth, texel / size);
         const bool covered = held.w > 0.0F && metal::all(texel >= 0.0F && texel <= size);
-        return covered ? float3(charts::drawn_direction(held.xy, flow), flow.reference * held.z / held.w) : float3(0.0F);
+        return covered ? float3(graphics::charts::drawn_direction(held.xy, flow), flow.reference * held.z / held.w) : float3(0.0F);
     };
     const auto moved = [&](const float2 texel, const float seconds) {
         const auto way = [&](const float2 at) {
@@ -176,7 +176,7 @@ static inline auto drawn_direction(const float2 stored, const chart_flow flow) -
         distances[trail * stations + station] = along;
         return Drift{texel, page, along, length};
     });
-    const float4 color = charts::channel_colors(trails.color, knots).at(head.length);
+    const float4 color = graphics::charts::channel_colors(trails.color, knots).at(head.length);
     const float gain = varied(trails.strength, strengths) * metal::powr(1.0F - metal::fract(turns), trails.fading);
     const bool present = flown(seed).z > 0.0F && started.z < varied(trails.density, densities);
     paints[trail].tint = float4(display_encoded(color.rgb * metal::max(gain, 1.0F), trails.encoding), present ? color.a * metal::min(gain, 1.0F) : 0.0F);

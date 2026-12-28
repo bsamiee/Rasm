@@ -6,7 +6,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/random/hash.h"
 
-namespace shading {
+namespace graphics::shading {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

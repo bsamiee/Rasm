@@ -309,7 +309,9 @@ inline auto material_etching::bitten(const Surface_state& held) const -> Dual<2>
     const float shut = closing * borne * held.pores.value;
     const float deepened = metal::exp2(darkening * borne);
     const auto dyed = darkening > 0.0F ? redyed(held, [&](const Band_spectrum own) { return own * deepened; }).surface : held.surface;
-    const auto cleared = [&]() __attribute__((always_inline)) { return shading::repigmented(dyed, [&](const Pigment own) { return Pigment{own.absorption, own.scattering * (1.0F - shut)}; }); };
+    const auto cleared = [&]() __attribute__((always_inline)) {
+        return graphics::shading::repigmented(dyed, [&](const Pigment own) { return Pigment{own.absorption, own.scattering * (1.0F - shut)}; });
+    };
     const float standing_fibers = 1.0F - pressure * borne;
     const auto finished = with<&shading_surface_properties::roughness, &shading_surface_properties::diffuse_roughness, &shading_surface_properties::fuzz, &shading_surface_properties::thickness>(
         shut > 0.0F ? cleared() : dyed,

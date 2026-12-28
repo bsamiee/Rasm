@@ -92,7 +92,7 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
 [[gnu::always_inline]] inline auto material_compound::operator()(const Surface_state held) const -> Surface_state {
     const auto face = hazed(with<&shading_surface_properties::diffuse_roughness>(body.pigmented(pigments).surface(held.surface), diffuse_roughness), haze, haze_spread);
     const Surface_state plain = held.with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::conductor, &Surface_state::hardness>(
-        face, pigments.count > 0U ? body.index() : 1.0F, shading::Soaked_face{}, Band_spectrum(), body.resistance(held.hardness));
+        face, pigments.count > 0U ? body.index() : 1.0F, graphics::shading::Soaked_face{}, Band_spectrum(), body.resistance(held.hardness));
     const auto flaked = [&]() __attribute__((always_inline)) {
         const Surface_state laden = flakes.over(plain, held.stock, 1.0F);
         return laden.with<&Surface_state::surface>(
@@ -151,7 +151,8 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_bloom {
         };
         const Dual<2> hollow = (severed_cell ? cut() : molded()) * open;
 
-        const Surface_location face = (metal::transpose(shading::basis(outward, float3(1.0F, 0.0F, 0.0F))) * held.site).shifted(float3(cell.draw.value, metal::fract(cell.draw.value * 0x1p12F), 0.0F));
+        const Surface_location face =
+            (metal::transpose(graphics::shading::basis(outward, float3(1.0F, 0.0F, 0.0F))) * held.site).shifted(float3(cell.draw.value, metal::fract(cell.draw.value * 0x1p12F), 0.0F));
         const Dual<2> sunk = fold(Steps<field_rows_limit>(openings.count), hollow, [&](const uint index, const Dual<2> before) __attribute__((always_inline)) {
             return max(before - openings.first[index].landed(face, turn).rise * smoothstep(0.0F, floors * size * depth, before), min(before, 0.0F));
         });

@@ -266,7 +266,7 @@ auto emitted(const float energy, const float kilometers) -> float3 {
     const Aurora aurora{*reinterpret_cast<const device effect_aurora_drawing*>(block)};
     const Path_tree way{reinterpret_cast<const device field_tree*>(block + sizeof(effect_aurora_drawing))};
     const float side = float(output.get_width());
-    const Aurora::Cell cell = Aurora::cell_at(shading::sample_position(position) / side, side);
+    const Aurora::Cell cell = Aurora::cell_at(graphics::shading::sample_position(position) / side, side);
     const float2 point = cell.offset + transform(aurora.record.view.camera.view_to_world)[3].xz;
     const float4 area(aurora.record.area);
     const float2 uv = 0.5F + 0.5F * safe_div(point - area.xy, area.zw);
@@ -291,8 +291,8 @@ auto emitted(const float energy, const float kilometers) -> float3 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position();
     const Aurora aurora{drawing};
-    const Ray ray = world_ray(drawing.view.camera, shading::sample_position(position) - float2(drawing.view.jitter));
-    const bool open = present(ray.direction) && !metal::isfinite(shading::surface_distance(drawing.view, ray, depth, position));
+    const Ray ray = world_ray(drawing.view.camera, graphics::shading::sample_position(position) - float2(drawing.view.jitter));
+    const bool open = present(ray.direction) && !metal::isfinite(graphics::shading::surface_distance(drawing.view, ray, depth, position));
     const auto below = [&](const float2 uv) { return table_sample(heights, uv).xyz; };
     const auto seen = [&] { return aurora.light(ray, [&](const float2 uv) { return footprint.sample(linear, uv); }, below); };
     const float4 shone = open ? seen() : float4(0.0F);

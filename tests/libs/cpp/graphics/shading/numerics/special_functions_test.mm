@@ -16,7 +16,7 @@ using Catch::Matchers::WithinRel;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "The share a depth removes holds near zero, across its series and where a medium gains light", "[gpu][shading][numerics]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "The share a depth removes holds near zero, across its series and where a medium gains light", "[gpu][shading][numerics]") {
     const std::array depths{-2.0F, -0.501F, -0.499F, -1e-3F, 0.0F, 1e-7F, 1e-5F, 0.0101F, 0.499F, 0.501F, 10.0F};
     const auto actual = probe<std::array<float, 2>>("exponential_probe", depths.size(), depths);
     std::ranges::for_each(std::views::zip(depths, actual), [](const auto& entry) static {
@@ -29,7 +29,7 @@ TEST_CASE_METHOD(shading::Probes, "The share a depth removes holds near zero, ac
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Normal and error quantiles return to their probability down to tails below the ulp of one", "[gpu][shading][numerics]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Normal and error quantiles return to their probability down to tails below the ulp of one", "[gpu][shading][numerics]") {
     const std::array probabilities{0x1p-28F, 0x1p-26F, 1e-6F, 1e-4F, 0.01F, 0.1F, 0.4375F, 0.5F, 0.9F, 0.99F, 0.9999F, 1.0F - 1e-6F};
     const auto result = probe<std::array<float, 3>>("quantile_probe", probabilities.size(), probabilities);
     std::ranges::for_each(std::views::zip(probabilities, result), [](const auto& entry) static {

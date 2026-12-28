@@ -306,8 +306,9 @@ MATERIAL_SCENE_OPERATIONS(MATERIAL_DECLARATION, MATERIAL_DECLARATION)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto lit_surface(
-    const thread material_texel& texel, const shading::Tangent_plane plane, const float3 toward, const shading::Glints glints = {}, const bool walks = false) -> shading::Lit_surface {
-    const shading::Surface_relief relief{
+    const thread material_texel& texel, const graphics::shading::Tangent_plane plane, const float3 toward, const graphics::shading::Glints glints = {}, const bool walks = false)
+    -> graphics::shading::Lit_surface {
+    const graphics::shading::Surface_relief relief{
         .base = {float2(texel.slope), texel.slope_variance, float2(texel.slope_covariance)},
         .coat = {float2(texel.coat_slope), texel.coat_slope_variance, float2(texel.coat_slope_covariance)},
         .spread_slope = float2(texel.spread_slope),
@@ -327,7 +328,7 @@ MATERIAL_SCENE_OPERATIONS(MATERIAL_DECLARATION, MATERIAL_DECLARATION)
         .drop_slope = float2(texel.drop_slope),
         .drop_index = texel.drop_index,
     };
-    return shading::Lit_surface::facing(texel.surface, relief, plane, toward, glints, walks);
+    return graphics::shading::Lit_surface::facing(texel.surface, relief, plane, toward, glints, walks);
 }
 
 #endif

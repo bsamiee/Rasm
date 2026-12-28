@@ -25,7 +25,7 @@ constexpr metal::sampler relief_uv(metal::coord::normalized, metal::address::cla
     const constant imaging_hatching& record [[buffer(0)]],
     const constant imaging_hatch_layer* const layers [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const float2 point = shading::sample_position(position);
+    const float2 point = graphics::shading::sample_position(position);
     const float2 pixel = 1.0F / float2(texture_extent(output));
     const float4 color = source.read(position);
     const auto drawn = [&] {

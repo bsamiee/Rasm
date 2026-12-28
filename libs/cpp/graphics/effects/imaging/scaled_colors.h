@@ -50,12 +50,12 @@ template <typename Layer>
         return float2(record.lane == field_lane_luminance ? luminance(straight.rgb) : straight[uint(record.lane) & 3U], color.a);
     };
     const auto compared = [&](const float2 position) {
-        const auto first = [&](const int2 shift) { return differences::seen(light(position + site.pixel * float2(shift))); };
+        const auto first = [&](const int2 shift) { return graphics::imaging::seen(light(position + site.pixel * float2(shift))); };
         const auto second = [&](const int2 shift) {
             const float2 place = transform(record.alignment) * float3((position + site.pixel * float2(shift) - site.bounds.xy) / site.extent(), 1.0F);
-            return metal::all(place >= 0.0F && place <= 1.0F) ? differences::seen(site.linear(site.image.sample(place))) : float4(0.0F);
+            return metal::all(place >= 0.0F && place <= 1.0F) ? graphics::imaging::seen(site.linear(site.image.sample(place))) : float4(0.0F);
         };
-        const differences::Step found = differences::between(first, second, record.reach);
+        const graphics::imaging::Step found = graphics::imaging::between(first, second, record.reach);
         return float2(record.measure == effect_measure_distance ? metal::length(found.change) : found.change.x, found.coverage);
     };
     const auto measured = [&](const float2 position) -> float2 {
@@ -79,7 +79,7 @@ template <typename Layer>
     const bool stepped = record.lines.interval > 0.0F || (record.scale.interval > 0.0F && record.scale.banding > 0.0F);
     const float2 slope = stepped ? float2(steep(float2(1.0F, 0.0F)), steep(float2(0.0F, 1.0F))) : float2(0.0F);
     const float4 color = Value_colors::of(record.scale, shading_texture_table{}, record.colors, site.items<field_knot>()).across(center.x, slope);
-    const float ink = charts::isoline_ink(record.lines, record.scale, center.x, slope);
+    const float ink = graphics::charts::isoline_ink(record.lines, record.scale, center.x, slope);
     return site.shown(center.y * source_over(premultiply(color), premultiply(float4(record.lines.ink), ink)));
 }
 

@@ -49,7 +49,7 @@ struct Bend {
     float3 direction;
 };
 
-inline auto curvature(const thread viewport::Surfaces<viewport::View>& surfaces, const uint2 pixel, const viewport::Surface center, const float reach) -> Bend {
+inline auto curvature(const thread graphics::viewport::Surfaces<graphics::viewport::View>& surfaces, const uint2 pixel, const graphics::viewport::Surface center, const float reach) -> Bend {
     constexpr uint around = 8U;
     constexpr float least = 1e-4F;
 
@@ -58,9 +58,9 @@ inline auto curvature(const thread viewport::Surfaces<viewport::View>& surfaces,
         float3 bent;
     };
 
-    const thread viewport::View& view = surfaces.view;
-    const metal::float3x3 frame = shading::basis(center.normal);
-    const float2 here = shading::sample_position(pixel);
+    const thread graphics::viewport::View& view = surfaces.view;
+    const metal::float3x3 frame = graphics::shading::basis(center.normal);
+    const float2 here = graphics::shading::sample_position(pixel);
     const float span = metal::max(reach, view.texel(center.position));
     const Fitted sum = fold(Steps<around>(), Fitted{float3(0.0F), float3(0.0F)}, [&](const uint index, const Fitted held) {
         const float turn = float(index) * (2.0F / float(around));
@@ -68,7 +68,7 @@ inline auto curvature(const thread viewport::Surfaces<viewport::View>& surfaces,
         const float stretch = metal::max(1.0F / metal::length(moved), 1.0F);
         const float2 at = here + stretch * moved;
         const auto joined = [&] {
-            const viewport::Surface other = surfaces.at(uint2(at));
+            const graphics::viewport::Surface other = surfaces.at(uint2(at));
             const float3 way = other.position - center.position;
             const float2 offset = (way * frame).xy;
             const float2 turned = (other.normal * frame).xy;
@@ -78,7 +78,7 @@ inline auto curvature(const thread viewport::Surfaces<viewport::View>& surfaces,
             const float weight = same ? other.coverage : 0.0F;
             return Fitted{held.spread + weight * offset.xxy * offset.xyy, held.bent + weight * float3(offset.x * turned.x, offset.y * turned.x + offset.x * turned.y, offset.y * turned.y)};
         };
-        return shading::inside_extent(at, surfaces.extent()) ? joined() : held;
+        return graphics::shading::inside_extent(at, surfaces.extent()) ? joined() : held;
     });
     const float whole = sum.spread.x + sum.spread.z;
     const float2 own = sum.spread.xz + least * metal::max(whole, FLT_EPSILON * span * span);
@@ -98,7 +98,7 @@ inline auto received(constant shading_light* const lamps, const uint count, cons
     const auto level = [&](const float3 direction) { return safe_normalize(direction - metal::dot(direction, ground) * ground); };
     const float3 downhill = level(normal);
     return fold(Steps<shading_most_lamps>(count), 0.0F, [&](const uint index, const float held) {
-        const shading::Light lamp{lamps[index]};
+        const graphics::shading::Light lamp{lamps[index]};
         const float3 heading = level(float3(lamp.held.center) - float(!lamp.distant()) * point);
         const bool directed = metal::any(ground != 0.0F) && metal::any(downhill != 0.0F) && metal::any(heading != 0.0F);
         const float weight = directed ? metal::mix(aspect, 1.0F, metal::abs(metal::dot(downhill, heading))) : 1.0F;
@@ -111,10 +111,10 @@ inline auto received(constant shading_light* const lamps, const uint count, cons
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
 [[kernel]] void viewport_bending(
-    const metal::texture2d<float, metal::access::write> form [[texture(0)]], const viewport::Surface_textures given, const constant viewport_marks& settings [[buffer(0)]]) {
+    const metal::texture2d<float, metal::access::write> form [[texture(0)]], const graphics::viewport::Surface_textures given, const constant viewport_marks& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(settings.camera);
-    const viewport::Surface surface = surfaces.at(pixel);
+    const graphics::viewport::Surfaces<graphics::viewport::View> surfaces = given.surfaces(settings.camera);
+    const graphics::viewport::Surface surface = surfaces.at(pixel);
     const auto drawn = [&] {
         const float3 axis(settings.axis);
         const float3 tangent = axis - surface.normal * metal::dot(surface.normal, axis);
@@ -130,20 +130,20 @@ inline auto received(constant shading_light* const lamps, const uint count, cons
 }
 
 [[kernel]] void viewport_measured(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const viewport::Surface_textures given,
+    const graphics::viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::read> scene_positions [[texture(5)]],
     const metal::texture2d<float, metal::access::read> scene_depths [[texture(6)]],
     const constant viewport_measure& settings [[buffer(0)]],
     constant shading_light* const lamps [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const viewport_measure measure = settings;
-    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(measure.camera);
-    const viewport::Surface surface = surfaces.at(pixel);
+    const graphics::viewport::Surfaces<graphics::viewport::View> surfaces = given.surfaces(measure.camera);
+    const graphics::viewport::Surface surface = surfaces.at(pixel);
     const float3 axis(measure.axis);
     const float depth = surfaces.view.distance(surface.position);
     const auto behind = [&] {
-        const float placed = viewport::Surfaces<viewport::View>{surfaces.view, scene_positions, {}, {}, {}}.distance(int2(pixel));
-        const float coded = viewport::Surfaces<viewport::View>{surfaces.view, {}, {}, {}, scene_depths}.distance(int2(pixel));
+        const float placed = graphics::viewport::Surfaces<graphics::viewport::View>{surfaces.view, scene_positions, {}, {}, {}}.distance(int2(pixel));
+        const float coded = graphics::viewport::Surfaces<graphics::viewport::View>{surfaces.view, {}, {}, {}, scene_depths}.distance(int2(pixel));
         return depth - metal::min(placed, coded);
     };
     const auto beyond = [&](const float gap) { return present(gap, gap > measure.tolerance); };
@@ -155,11 +155,11 @@ inline auto received(constant shading_light* const lamps, const uint count, cons
     const auto read = [&] {
         switch (measure.reading) {
         case viewport_reading_angle:
-            return viewport::angle_between(surface.normal, axis);
+            return graphics::viewport::angle_between(surface.normal, axis);
         case viewport_reading_heading:
             return turn_about(surface.normal, axis, float3(measure.north));
         case viewport_reading_reflection:
-            return viewport::angle_between(metal::reflect(-surface.eye, surface.normal), axis);
+            return graphics::viewport::angle_between(metal::reflect(-surface.eye, surface.normal), axis);
         case viewport_reading_height:
             return metal::dot(surface.position - float3(measure.origin), axis);
         case viewport_reading_depth:
@@ -178,17 +178,17 @@ inline auto received(constant shading_light* const lamps, const uint count, cons
 }
 
 [[kernel]] void viewport_normals_fitted(
-    const metal::texture2d<float, metal::access::write> output [[texture(0)]], const viewport::Surface_textures given, const constant viewport_normal_fit& settings [[buffer(0)]]) {
+    const metal::texture2d<float, metal::access::write> output [[texture(0)]], const graphics::viewport::Surface_textures given, const constant viewport_normal_fit& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(settings.camera);
-    const thread viewport::View& view = surfaces.view;
+    const graphics::viewport::Surfaces<graphics::viewport::View> surfaces = given.surfaces(settings.camera);
+    const thread graphics::viewport::View& view = surfaces.view;
     const float4 center = surfaces.place(int2(pixel));
     const float3 stored = sampled_normal(given.normals, pixel);
     const auto fitted = [&] {
         constexpr float least = 1.5F;
-        const float2 here = shading::sample_position(pixel);
+        const float2 here = graphics::shading::sample_position(pixel);
         const uint2 name = surfaces.named(pixel);
-        const metal::float3x3 frame = shading::basis(-view.ray(here).direction, view.right);
+        const metal::float3x3 frame = graphics::shading::basis(-view.ray(here).direction, view.right);
         const float texel = view.texel(center.xyz);
         const float radius = metal::max(settings.reach / texel, least);
         const float reach = radius * texel;
@@ -199,11 +199,11 @@ inline auto received(constant shading_light* const lamps, const uint count, cons
             const float4 found = surfaces.place(at);
             const float3 way = found.xyz - center.xyz;
             const float near = metal::max(1.0F - metal::length_squared(way) / (reach * reach), 0.0F);
-            const bool same = shading::covered(found) && metal::all(surfaces.named(uint2(at)) == name);
+            const bool same = graphics::shading::covered(found) && metal::all(surfaces.named(uint2(at)) == name);
             return same ? held.with(way * frame, near * metal::saturate(found.w)) : held;
         });
         return frame * safe_normalize(float3(-around.slope(), 1.0F));
     };
-    const float3 normal = metal::any(stored != 0.0F) ? stored : shading::covered(center) ? fitted() : float3(0.0F);
+    const float3 normal = metal::any(stored != 0.0F) ? stored : graphics::shading::covered(center) ? fitted() : float3(0.0F);
     output.write(float4(normal, 0.0F), pixel);
 }

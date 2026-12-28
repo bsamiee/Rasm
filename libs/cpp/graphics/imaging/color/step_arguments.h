@@ -68,7 +68,7 @@ struct Step_site {
     float2 extent MEANING("Pixels of the whole picture");
     uint2 texel MEANING("The pixel in the part at hand, by which a step reads a picture as large as that part");
 
-    static auto of(const uint2 position, const uint4 part) -> Step_site { return {shading::sample_position(position + part.xy), float2(part.zw), position}; }
+    static auto of(const uint2 position, const uint4 part) -> Step_site { return {graphics::shading::sample_position(position + part.xy), float2(part.zw), position}; }
 };
 
 struct Step_numbers {

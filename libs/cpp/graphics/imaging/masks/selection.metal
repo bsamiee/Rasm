@@ -16,5 +16,5 @@
     const float2 pixels = float2(texture_extent(matte));
     const imaging_canvas canvas = settings;
     const Selection_host host{Field_textures::behind(chain, canvas.lengths(pixels)), read_or(picture, position, float4(0.0F))};
-    matte.write(float4(float3(selected(chain, canvas.site(shading::sample_position(position), pixels), host)), 1.0F), position);
+    matte.write(float4(float3(selected(chain, canvas.site(graphics::shading::sample_position(position), pixels), host)), 1.0F), position);
 }

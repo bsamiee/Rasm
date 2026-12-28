@@ -586,14 +586,14 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
         const auto bloom = [](const material_leaf_face side) { return veil(float3(side.covering), side.covered); };
         const material_leaf_face face = beneath > 0U ? lower : upper;
         const material_leaf_face other = beneath > 0U ? upper : lower;
-        const auto light = shading::Stacked_light{}.under(bloom(other)).under(half_of(1U - beneath)).under(half_of(beneath)).under(bloom(face) + veil(turned.threads.rgb, turned.threads.a));
+        const auto light = graphics::shading::Stacked_light{}.under(bloom(other)).under(half_of(1U - beneath)).under(half_of(beneath)).under(bloom(face) + veil(turned.threads.rgb, turned.threads.a));
         const float4 down(float3(face.covering), face.covered * face.upright);
         const auto skin = dielectric_surface(float3(1.0F), metal::mix(1.0F, face.roughness, (1.0F - face.covered) * (1.0F - turned.threads.a)));
         const auto formed = with<&shading_surface_properties::ior,
             &shading_surface_properties::opacity,
             &shading_surface_properties::thickness,
             &shading_surface_properties::fuzz,
-            &shading_surface_properties::fuzz_roughness>(shading::lit_through(skin, light), ior, occupied, thickness * amount, turned.threads.a > down.a ? turned.threads : down, 0.3F);
+            &shading_surface_properties::fuzz_roughness>(graphics::shading::lit_through(skin, light), ior, occupied, thickness * amount, turned.threads.a > down.a ? turned.threads : down, 0.3F);
 
         const Dual<2> waved = shape.ripple > 0.0F ? undulation(at, float3(shape.wavelength), branch(veins.seed, 8U)) * shape.ripple : Dual<2>();
         const Dual<2> cushion = Blade_profile{0.5F, 1.0F}.filled(net.share, net.resolved) + hidden(net.share, 16.0F / 3.0F, net.resolved);
@@ -637,8 +637,8 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
     const auto stem = along_arc(place[0], place[1], bend);
     const Stem_section<2> shoot = Stem_section<2>::between(stem[0], stem[1], length, width + thickening * max(stem[0], 0.0F));
     const Leaf_veins twig = vein(shoot, pixel);
-    const auto rind =
-        shading::lit_through(dielectric_surface(float3(1.0F), leaf.upper.roughness), shading::Stacked_light{}.under(leaf.wood.pigment(leaf.mass) * metal::max(twig.rise.value / leaf.thickness, 1.0F)));
+    const auto rind = graphics::shading::lit_through(
+        dielectric_surface(float3(1.0F), leaf.upper.roughness), graphics::shading::Stacked_light{}.under(leaf.wood.pigment(leaf.mass) * metal::max(twig.rise.value / leaf.thickness, 1.0F)));
     const auto bark = with<&shading_surface_properties::opacity, &shading_surface_properties::thickness>(rind, twig.cover.value, twig.rise.value);
     const Surface_state bare = held.with<&Surface_state::surface, &Surface_state::edge>(bark, shoot.edge()).raised(0.5F * twig.rise);
 
@@ -663,8 +663,8 @@ static inline auto veil(const float3 color, const float share) -> Pigment { retu
             const auto blade = metal::transpose(rotation(way)) * ((place - foot) * (1.0F / size)) + end;
             const Surface_state top = own.grown(held.with<&Surface_state::height, &Surface_state::coat, &Surface_state::part>(Dual<2>(), Dual<2>(), node + 1U), blade, size);
             const float hiding = under.surface.opacity;
-            const shading::Sheet behind = shading::sheet_light(under.surface) * float3(hiding) + shading::Sheet{float3(0.0F), float3(1.0F - hiding)};
-            const auto through = with<&shading_surface_properties::opacity>(shading::lit_through(top.surface, laid_over(shading::sheet_light(top.surface), behind)), 1.0F);
+            const graphics::shading::Sheet behind = graphics::shading::sheet_light(under.surface) * float3(hiding) + graphics::shading::Sheet{float3(0.0F), float3(1.0F - hiding)};
+            const auto through = with<&shading_surface_properties::opacity>(graphics::shading::lit_through(top.surface, laid_over(graphics::shading::sheet_light(top.surface), behind)), 1.0F);
             const Dual<2> area = with<&Dual<2>::value>(shape_coverage(top.edge), top.surface.opacity);
             const Surface_state laid = Heaped{.name = name}.over(under, top.with<&Surface_state::surface>(through), material_heap{.draping = 1.0F}, {.edge = top.edge}, area, 0.0F, leaf.thickness);
             const Dual<2> nearest = laid.surface.opacity > 0.0F ? laid.edge : min(laid.edge, top.edge);

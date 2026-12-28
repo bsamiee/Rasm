@@ -63,7 +63,7 @@ constant bool summing_moments [[function_constant(sites_constant_moments)]];
             [](const bool held) { return held; });
     };
     const auto laid = [&] {
-        const float2 scale = axes.scale(shading::sample_position(position));
+        const float2 scale = axes.scale(graphics::shading::sample_position(position));
         const float2 across = own.across / scale;
         const float2 half_extent = 0.5F * float2(metal::sqrt(scale.x * scale.y) / own.along, 1.0F / metal::length(across));
         const uint2 mark = as_type<uint2>(int2(metal::rint(stripes.read(position).xy)));

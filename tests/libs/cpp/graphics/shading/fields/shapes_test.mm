@@ -54,7 +54,7 @@ constexpr auto record = [](field_instruction instruction) static { return Field_
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Signed-distance primitives agree with hand-constructed boundaries and widths", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Signed-distance primitives agree with hand-constructed boundaries and widths", "[gpu][shading][fields]") {
     const float heart_scale = 2.0F / (0.25F + (std::numbers::sqrt2_v<float> / 4.0F));
     const float heart_middle = (0.75F + (std::numbers::sqrt2_v<float> / 4.0F)) * heart_scale / 2.0F;
     const float squircle_diagonal = 2.0F * std::pow(0.5F, 0.25F);
@@ -98,9 +98,9 @@ TEST_CASE_METHOD(shading::Probes, "Signed-distance primitives agree with hand-co
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Smoothed field boundaries minimize the weighted distances while preserving the surviving widths", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Smoothed field boundaries minimize the weighted distances while preserving the surviving widths", "[gpu][shading][fields]") {
     constexpr std::array distances{-0.75F, -0.25F, 0.0F, 0.5F};
-    const auto rows = shading::crossed([](float first, float second, float weight) static { return std::array{first, second, weight}; }, distances, distances, std::array{0.0F, 0.5F, 1.0F});
+    const auto rows = graphics::shading::crossed([](float first, float second, float weight) static { return std::array{first, second, weight}; }, distances, distances, std::array{0.0F, 0.5F, 1.0F});
     const auto fields = rows | std::views::transform([](const auto& row) static { return std::array{row[0], 2.0F, row[1], 4.0F}; }) | std::ranges::to<std::vector>();
     const auto amounts = rows | std::views::elements<2> | std::ranges::to<std::vector<float>>();
     constexpr std::array steps{shading_distance_field_inverted, shading_distance_field_union, shading_distance_field_difference, shading_distance_field_intersection, shading_distance_field_morph};
@@ -123,7 +123,7 @@ TEST_CASE_METHOD(shading::Probes, "Smoothed field boundaries minimize the weight
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A morph from an empty field reaches a finite surface only at the final endpoint", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A morph from an empty field reaches a finite surface only at the final endpoint", "[gpu][shading][fields]") {
     constexpr std::array field{inf, 0.0F, -1.0F, 2.0F};
     constexpr std::array amounts{0.0F, 0.5F, 1.0F};
     const auto results = probe<std::array<float, 2>, std::array{shading_distance_field_morph}>("csg_probe", amounts.size(), std::array{field, field, field}, amounts);
@@ -134,7 +134,7 @@ TEST_CASE_METHOD(shading::Probes, "A morph from an empty field reaches a finite 
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "At full stack depth every translated disc contributes to the signed distance of the union", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "At full stack depth every translated disc contributes to the signed distance of the union", "[gpu][shading][fields]") {
     constexpr auto depth = static_cast<int>(field_limit_stack_depth);
     constexpr int spacing = 3;
     constexpr int stretch = 2;
@@ -159,7 +159,7 @@ TEST_CASE_METHOD(shading::Probes, "At full stack depth every translated disc con
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "The way along an outline measures its length through a continuous corner", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "The way along an outline measures its length through a continuous corner", "[gpu][shading][fields]") {
     constexpr std::array rectangle{60.0F, 40.0F, 16.0F, 1.0F};
     constexpr double extent = 16.0 * 1.52866495;
     constexpr double exponent = 3.2588473;
@@ -188,7 +188,7 @@ TEST_CASE_METHOD(shading::Probes, "The way along an outline measures its length 
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "The distance after a join counts from the outline it draws", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "The distance after a join counts from the outline it draws", "[gpu][shading][fields]") {
     constexpr std::array steps{5.36F, 4.86F};
     constexpr std::array away{0.0F, 1000.0F, 1.0F, 0.0F};
     const auto discs = steps
@@ -199,13 +199,13 @@ TEST_CASE_METHOD(shading::Probes, "The distance after a join counts from the out
     CHECK_THAT(double(joined[0][0] - joined[1][0]), WithinAbs(double(steps[0] - steps[1]), 0.08));
 }
 
-TEST_CASE_METHOD(shading::Probes, "Outlines that run together stay where they are when they join", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Outlines that run together stay where they are when they join", "[gpu][shading][fields]") {
     constexpr std::array disc{3.0F, 4.0F, 2.0F, 0.5F};
     const auto joined = probe<std::array<float, 2>>("join_probe", 1, std::array{disc, disc, disc}, std::array{8.0F});
     CHECK_THAT(joined.front(), Catch::Matchers::RangeEquals(std::array{3.0F, 0.5F}, test::Tolerance{1e-5}));
 }
 
-TEST_CASE_METHOD(shading::Probes, "A repeat inside a repeat stands in each copy, and the steps after it return to that copy", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A repeat inside a repeat stands in each copy, and the steps after it return to that copy", "[gpu][shading][fields]") {
     const auto disc = [](std::array<float, 2> middle, float radius) {
         return record(primitive(shading_distance_field_ellipse, {radius, radius, 2, 0}, {}, {{{1, 0}, {0, 1}, {-middle[0], -middle[1]}}}));
     };
@@ -227,7 +227,7 @@ TEST_CASE_METHOD(shading::Probes, "A repeat inside a repeat stands in each copy,
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A cut thinner than a pixel takes away its own width of ink", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A cut thinner than a pixel takes away its own width of ink", "[gpu][shading][fields]") {
     constexpr float half_width = 0.05F;
     const std::array records{
         record(primitive(shading_distance_field_box, {20, 20, 0, 0})), record(primitive(shading_distance_field_box, {half_width, 30, 0, 0})), record(primitive(shading_distance_field_difference))
@@ -240,7 +240,7 @@ TEST_CASE_METHOD(shading::Probes, "A cut thinner than a pixel takes away its own
     CHECK_THAT(double(actual[2][2]), WithinAbs(1.0, 1e-4));
 }
 
-TEST_CASE_METHOD(shading::Probes, "A limb traced into a picture covers its share of a pixel, near and far, and leaves the rest of the plate it is cut from", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A limb traced into a picture covers its share of a pixel, near and far, and leaves the rest of the plate it is cut from", "[gpu][shading][fields]") {
     constexpr float limb = 3.0F;
     const std::array steps{primitive(shading_distance_field_box, {0.4F, 0.4F, 0, 0}), primitive(shading_distance_field_picture, {0.5F, 0.5F, 0, 0}), primitive(shading_distance_field_difference)};
     constexpr std::array<std::array<float, 2>, 10> rows{{{0.25F, 1}, {1, 2}, {1.5F, 2}, {0.25F, 6}, {0.25F, 12}, {0.25F, 24}, {4, 1}, {4, 6}, {4, 12}, {4, 24}}};
@@ -254,7 +254,7 @@ TEST_CASE_METHOD(shading::Probes, "A limb traced into a picture covers its share
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A figure smaller than a pixel lays down its own area of ink", "[gpu][shading][fields]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A figure smaller than a pixel lays down its own area of ink", "[gpu][shading][fields]") {
     constexpr int side = 48;
     constexpr float step = 0.0625F;
     const auto points = std::views::indices(side * side)

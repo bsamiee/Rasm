@@ -214,14 +214,14 @@ struct Sky_mode {
     metal::texture2d<float, metal::access::read> profile [[texture(2)]],
     metal::texture2d<float> matte [[texture(3)]]) {
     const uint2 position = grid_position();
-    const float marking = marked(matte, shading::sample_position(position) / float2(texture_extent(frame)));
+    const float marking = marked(matte, graphics::shading::sample_position(position) / float2(texture_extent(frame)));
     const Sky_mode first = Sky_mode::of(profile, 0);
     const bool night = first.noted.y > 0.5F;
     const float3 rgb = sky_color(frame.read(position));
     const auto keyed = [&] {
         const Sky_mode second = Sky_mode::of(profile, 1);
         const float3 lab = rgb_to_oklab(rgb);
-        const auto distance_to = [&](const Sky_mode mode) { return mode.distance_squared(lab, shading::sample_position(position).y / float(frame.get_height()), night); };
+        const auto distance_to = [&](const Sky_mode mode) { return mode.distance_squared(lab, graphics::shading::sample_position(position).y / float(frame.get_height()), night); };
         const float nearest = second.noted.x > 0.5F ? metal::min(distance_to(first), distance_to(second)) : distance_to(first);
         const float foliage = risen(float2(1.03F, 1.16F), safe_div(rgb.g, metal::max(rgb.r, rgb.b))) * risen(float2(-0.010F, -0.032F), lab.y);
         return float4(decided(first.noted.x * risen(float2(3.2F, 1.15F), metal::sqrt(nearest)) * (1.0F - foliage), marking), float(!night && shows(blue_pocket, lab, 0.0F)), 1.0F);
@@ -270,7 +270,7 @@ struct Sky_mode {
     constexpr uint side = 5U;
     const uint2 position = grid_position();
     const float4 own = key.read(position);
-    const float2 at = shading::sample_position(position) / float(imaging_sky_coarse_stride);
+    const float2 at = graphics::shading::sample_position(position) / float(imaging_sky_coarse_stride);
     const float2 extent = float2(texture_extent(key)) / float(imaging_sky_coarse_stride);
     const float near =
         fold(Steps<side * side>(), 0.0F, [&](const uint tap, const float held) { return metal::max(held, reached.sample(edge_texels, at + float2(tap % side, tap / side) - float(side / 2U)).r); });

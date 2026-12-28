@@ -27,7 +27,7 @@ constexpr constant uint cell_side = imaging_codec_limit_cell;
 constexpr constant uint block_taps = 8U;
 constexpr constant float block_samples = float(block_taps * block_taps);
 
-namespace jpeg {
+namespace graphics::imaging {
 
 constexpr constant uint side = 8U;
 constexpr constant uint block_samples = side * side;
@@ -77,7 +77,7 @@ constexpr constant metal::array<float, side * side> waves = waves_of(metal::make
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-namespace jpeg {
+namespace graphics::imaging {
 
 struct Coding {
     imaging_jpeg record;
@@ -208,7 +208,7 @@ struct Carried_block {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace jpeg {
+namespace graphics::imaging {
 
 static inline auto recoded(const Coding& coding, const float4 codes, threadgroup float4* const texels, threadgroup float* const samples) -> float4 {
     texels[tile_thread] = codes;
@@ -247,7 +247,7 @@ template <typename Read>
     };
 
     const Sums sums = over_block(cell, side, reach, Sums{float4(0.0F), 0.0F}, [&](const float2 at, const Sums held) {
-        const shading::Motion found = read(at);
+        const graphics::shading::Motion found = read(at);
         return Sums{held.moved + found.confidence * float4(found.offset, metal::length_squared(found.offset), 1.0F), held.squared + found.confidence * found.confidence};
     });
     const float2 mean = safe_div(sums.moved.xy, float2(sums.moved.w));
@@ -282,8 +282,8 @@ template <typename Read>
 
     const bool dragged = !metal::is_null_texture(drag);
     const imaging_codec_motion leading = dragged ? plain.drag : plain.motion;
-    const auto own = shading::Motion_reader::over(motion, plain.motion.field, float2(extent));
-    const auto other = shading::Motion_reader::over(drag, plain.drag.field, float2(extent));
+    const auto own = graphics::shading::Motion_reader::over(motion, plain.motion.field, float2(extent));
+    const auto other = graphics::shading::Motion_reader::over(drag, plain.drag.field, float2(extent));
     const float passed = -plain.interval * plain.motion.pace;
     const auto coded = [&](const float2 at) { return own(at, passed); };
     const auto followed = [&](const float2 at) { return dragged ? other(at, -plain.interval * plain.drag.pace) : coded(at); };
@@ -321,8 +321,8 @@ template <typename Read>
         return Block_contrast{held.light + now, held.square + metal::length_squared(now), held.change + metal::length_squared(apart)};
     });
     const float3 light = sums.light / block_samples;
-    const float detail = jpeg::white * metal::sqrt(metal::max(sums.square / block_samples - metal::length_squared(light), 0.0F) / 3.0F);
-    const float change = jpeg::white * metal::sqrt(sums.change / (3.0F * block_samples));
+    const float detail = graphics::imaging::white * metal::sqrt(metal::max(sums.square / block_samples - metal::length_squared(light), 0.0F) / 3.0F);
+    const float change = graphics::imaging::white * metal::sqrt(sums.change / (3.0F * block_samples));
 
     // --- [CONTROLS]
 
@@ -401,12 +401,12 @@ template <typename Read>
     const device imaging_codec_block* blocks [[buffer(0)]],
     constant imaging_codec_stream& parameters [[buffer(1)]],
     constant shading_color_pixel& pixels [[buffer(2)]]) {
-    threadgroup float4 texels[jpeg::tile_texels];
-    threadgroup float samples[jpeg::tile_samples];
+    threadgroup float4 texels[graphics::imaging::tile_texels];
+    threadgroup float samples[graphics::imaging::tile_samples];
     constexpr Texture_filter cubic{shading_texture_filter_cubic, 2, shading_texture_wrap_clamp, shading_texture_wrap_clamp};
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(picture);
-    const float2 point = shading::sample_position(position);
+    const float2 point = graphics::shading::sample_position(position);
     const uint2 cells(imaging_codec_cells(extent.x), imaging_codec_cells(extent.y));
     const auto cell_at = [&](const int2 at) -> const device imaging_codec_block& {
         const uint2 cell = uint2(metal::clamp(at, 0, int2(cells) - 1));
@@ -440,10 +440,11 @@ template <typename Read>
 
     const float4 expected = first ? float4(0.0F) : sampled(clean_before, point + float2(piece.expected), cubic);
     const float4 base = block.whole ? float4(0.0F) : expected;
-    const float3 span = jpeg::white * jpeg::share;
+    const float3 span = graphics::imaging::white * graphics::imaging::share;
     const float3 codes = span * component_signal(now.rgb - base.rgb);
-    const float3 sent = jpeg::recoded(jpeg::Coding(parameters.correction), float4(codes, 0.0F) + jpeg::level, texels, samples).xyz - jpeg::level;
-    const float4 made(metal::rint(metal::clamp(component_code((span * component_signal(base.rgb) + sent) / jpeg::share), 0.0F, jpeg::white)) / jpeg::white, now.a);
+    const float3 sent = graphics::imaging::recoded(graphics::imaging::Coding(parameters.correction), float4(codes, 0.0F) + graphics::imaging::level, texels, samples).xyz - graphics::imaging::level;
+    const float4 made(
+        metal::rint(metal::clamp(component_code((span * component_signal(base.rgb) + sent) / graphics::imaging::share), 0.0F, graphics::imaging::white)) / graphics::imaging::white, now.a);
 
     // --- [DECODER]
 
@@ -451,7 +452,7 @@ template <typename Read>
     const auto referred = [&] { return display_codes(older.read(uint2(metal::clamp(int2(metal::floor(source)), 0, int2(extent) - 1)), uint(piece.older) - 1U), pixels); };
     const float4 old = first ? float4(0.0F) : piece.older > 0U ? referred() : sampled(shown_before, source, cubic);
     const float4 corrected = piece.whole ? made : old + made - expected;
-    const float3 signal = metal::select(component_signal(old.rgb) + float3(piece.shift) / jpeg::share, component_signal(corrected.rgb), bool3(piece.light, piece.color, piece.color));
+    const float3 signal = metal::select(component_signal(old.rgb) + float3(piece.shift) / graphics::imaging::share, component_signal(corrected.rgb), bool3(piece.light, piece.color, piece.color));
     const float4 broken = metal::saturate(float4(component_code(signal), piece.light ? corrected.a : old.a));
 
     // --- [RECOVERY]
@@ -472,7 +473,7 @@ template <typename Read>
     metal::texture2d<float, metal::access::read> clean_blocks [[texture(3)]],
     constant imaging_codec_stream& parameters [[buffer(0)]],
     constant uint& axis [[buffer(1)]]) {
-    constexpr int side = int(jpeg::side);
+    constexpr int side = int(graphics::imaging::side);
     constexpr uint taps = 6U;
     constexpr metal::array<metal::array<float, taps>, 4U> shares{
         {{{1.0F, 2.0F, 2.0F, 2.0F, 1.0F, 0.0F}}, {{0.0F, 2.0F, 2.0F, 2.0F, 2.0F, 0.0F}}, {{0.0F, 1.0F, 1.0F, 1.0F, 3.0F, 2.0F}}, {{0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 8.0F}}}
@@ -503,12 +504,12 @@ template <typename Read>
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant imaging_jpeg_copy& copy [[buffer(0)]],
     constant shading_color_pixel* pixels [[buffer(1)]]) {
-    threadgroup float4 texels[jpeg::tile_texels];
-    threadgroup float samples[jpeg::tile_samples];
-    const jpeg::Coding coding(copy.coding);
+    threadgroup float4 texels[graphics::imaging::tile_texels];
+    threadgroup float samples[graphics::imaging::tile_samples];
+    const graphics::imaging::Coding coding(copy.coding);
     const int2 position = int2(grid_position()) - int2(int(imaging_jpeg_lead(copy.left, imaging_jpeg_limit_tile_width)), int(imaging_jpeg_lead(copy.top, imaging_jpeg_limit_tile_height)));
     const float4 shade = unpremultiply(display_codes(clamped(input, position), pixels[0]));
-    const float4 codes = jpeg::recoded(coding, shade.a > 0.0F ? coding.encoded(shade.rgb) : float4(NAN), texels, samples);
-    const float3 color = coding.decoded(metal::clamp(codes, 0.0F, jpeg::white));
+    const float4 codes = graphics::imaging::recoded(coding, shade.a > 0.0F ? coding.encoded(shade.rgb) : float4(NAN), texels, samples);
+    const float3 color = coding.decoded(metal::clamp(codes, 0.0F, graphics::imaging::white));
     metal::all(position >= 0 && position < int2(texture_extent(output))) ? output.write(from_display_codes(float4(color * shade.a, shade.a), pixels[1]), uint2(position)) : void();
 }

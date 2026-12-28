@@ -126,7 +126,7 @@ inline auto material_matrix::crest() const -> float { return farthest_deviation 
                                                &Surface_state::constituent_cleavage,
                                                &Surface_state::wear>(dry,
                                                1.0F,
-                                               shading::Soaked_face{},
+                                               graphics::shading::Soaked_face{},
                                                face.openness * porosity * (1.0F - covered * skin.burnish),
                                                Dual<2>(),
                                                Dual<2>(),

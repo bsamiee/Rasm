@@ -685,7 +685,7 @@ template <typename Reached>
         const auto at = [&](const metal::texture2d<float, metal::access::sample> plane) { return plane.sample(smooth, sheet_window(process, texture_extent(plane))(point)); };
         const float4 base = at(stock_face);
         const float4 within = at(stock_light);
-        return shading::layer_of({base.rgb * (base.a * (1.0F - within.a)), within.rgb * within.a});
+        return graphics::shading::layer_of({base.rgb * (base.a * (1.0F - within.a)), within.rgb * within.a});
     };
     const Pigment sheeted = metal::is_null_texture(stock_face) || metal::is_null_texture(stock_light) ? milled() : handed();
     const Pigment whole = sheeted * metal::abs(origin.w);
@@ -693,7 +693,7 @@ template <typename Reached>
     const Band_spectrum stains = Pigment::from(float3(sheet.age.color)).absorption * dose.x + Band_spectrum::reflecting(tar_absorption) * dose.y + Band_spectrum::reflecting(char_absorption) * dose.z;
     constexpr float cellulose_index = 1.53F;
     constexpr float water_index = 1.333F;
-    const Pigment body{whole.absorption + whole.scattering * stains, whole.scattering * shading::imbibed_scattering(cellulose_index, dose.w, water_index)};
+    const Pigment body{whole.absorption + whole.scattering * stains, whole.scattering * graphics::shading::imbibed_scattering(cellulose_index, dose.w, water_index)};
     const auto repeated = [&] {
         return 1.0F - sheet.duplex * metal::saturate(fold(Steps<(imaging_plate_limit_count + 3U) / 4U>(groups), 0.0F, [&](const uint group, const float held) {
             return held + metal::dot(films_at(turned * point, group).share, float4(1.0F));
@@ -716,7 +716,7 @@ template <typename Reached>
         !metal::is_null_texture(emission));
     const Band_spectrum once = face.inks.light.passed.mapped([](const float4 returned) { return metal::sqrt(metal::saturate(returned)); });
     const float binder = dielectric_fresnel(1.0F, print_binder_index);
-    const Band_spectrum through = shading::Stacked_light{}.under(body).transmitted * once * behind * Band_spectrum(1.0F - sheet.contact);
+    const Band_spectrum through = graphics::shading::Stacked_light{}.under(body).transmitted * once * behind * Band_spectrum(1.0F - sheet.contact);
     const float3 raised(raised_at(int2(0)) + grade.caliper() * metal::abs(origin.w), rise);
     const Sheet_face own{
         float4(light.color * (1.0F - face.mirrored), shape.w),
@@ -770,7 +770,7 @@ template <typename Reached>
     const bool surrounded = !metal::is_null_texture(surroundings);
     const float level = surrounded ? beyond(own).x : 0.0F;
     const auto rise = [&](const float2 step) {
-        const float2 at = shading::sample_position(position) + step;
+        const float2 at = graphics::shading::sample_position(position) + step;
         const bool seen = !surrounded || metal::all(at >= 0.0F && at < extent);
         const float4 there = seen ? bilinear(relief, at) : beyond(own + step * texel);
         return there.w * (there.x - (seen ? shape.x : level));

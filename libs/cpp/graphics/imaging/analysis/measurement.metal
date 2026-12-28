@@ -108,7 +108,7 @@ struct Measured_picture {
 
     auto whole() const -> uint2 { return uint2(place.whole.x, place.whole.y); }
 
-    auto share(const uint2 at) const -> float2 { return shading::sample_position(origin() + at) / float2(whole()); }
+    auto share(const uint2 at) const -> float2 { return graphics::shading::sample_position(origin() + at) / float2(whole()); }
 
     auto straight(const float4 texel) const -> float4 {
         const float4 color = straight_color(texel, settings.alpha);
@@ -124,7 +124,7 @@ struct Measured_picture {
         const metal::float3x2 alignment = transform(place.alignment);
         const bool elsewhere = metal::any(alignment[0] != 0.0F || alignment[1] != 0.0F);
         const auto beside = [&] { return metal::all(at < texture_extent(pictures[1])) ? pictures[1].read(at) : float4(0.0F); };
-        const float4 reference = straight(elsewhere ? differences::aligned(pictures[1], alignment, share(at), float2(whole())) : beside());
+        const float4 reference = straight(elsewhere ? graphics::imaging::aligned(pictures[1], alignment, share(at), float2(whole())) : beside());
         const float3 error = metal::abs(color - reference.rgb);
         const float amount = channel_range(metal::max(metal::abs(color), metal::abs(reference.rgb))).y;
         const float4 joined(channel_range(error).y, error.r + error.g + error.b, metal::length_squared(error), metal::length_squared(reference.rgb));
@@ -221,7 +221,7 @@ struct Measured_part {
             float4(0.0F),
             value,
             value,
-            float4(pixel.weight * shading::sample_position(at), 0.0F, 0.0F),
+            float4(pixel.weight * graphics::shading::sample_position(at), 0.0F, 0.0F),
             float4(pixel.weight, value.x, pixel.weight, 0.0F),
             uint4(1U, (at.y << 16U) | at.x, 0U, 0U)
         };
@@ -294,7 +294,7 @@ struct Measured_part {
         case imaging_measured_column_place:
             return float4(shared(place).xy, metal::sqrt(shared(place).zw)) / extent.xyxy;
         case imaging_measured_column_peak:
-            return float4(shading::sample_position(uint2(tally.y & 0xFFFFU, tally.y >> 16U)) / extent, amount.yz);
+            return float4(graphics::shading::sample_position(uint2(tally.y & 0xFFFFU, tally.y >> 16U)) / extent, amount.yz);
         }
     }
 };
@@ -686,7 +686,7 @@ inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pix
     const uint4 before(0U, used.x, used.x + used.y, used.x + used.y + used.z);
     const uint panels = drawing.apart != 0U ? metal::max(before.w + used.w, 1U) : 1U;
     const float2 panel(float(output.get_width()) / float(panels), float(output.get_height()));
-    const float2 point(shading::sample_position(position).x, panel.y - shading::sample_position(position).y);
+    const float2 point(graphics::shading::sample_position(position).x, panel.y - graphics::shading::sample_position(position).y);
     const uint place = metal::min(uint(point.x / panel.x), panels - 1U);
     const float2 inside(point.x - float(place) * panel.x, point.y);
     const float2 density = float2(bins) / panel;
@@ -795,13 +795,13 @@ inline auto scope_bin(const thread imaging_scope& scope, const thread Scoped_pix
     const float4 before = read_or(earlier, position, float4(0.0F));
     const float2 wanted = float2(int2(patches.taps_across, patches.taps_down));
     const uint2 taps = uint2(metal::clamp(wanted, 1.0F, float(most_taps)));
-    const float2 center = shading::sample_position(position) / float2(uint2(patches.columns, patches.rows));
+    const float2 center = graphics::shading::sample_position(position) / float2(uint2(patches.columns, patches.rows));
     const metal::float4x4 homography = transform(patches.homography);
     const float4 sum = fold(Steps<most_taps * most_taps>(taps.x * taps.y), float4(before.a * before.rgb, before.a), [&](const uint index, const float4 held) {
-        const float2 share = shading::sample_position(uint2(index % taps.x, index / taps.x)) / float2(taps) - 0.5F;
+        const float2 share = graphics::shading::sample_position(uint2(index % taps.x, index / taps.x)) / float2(taps) - 0.5F;
         const float4 mapped = homography * float4(center + share * wanted / float2(patches.sides), 0.0F, 1.0F);
         const float2 point = mapped.xy / mapped.w;
-        const Measured_pixel pixel = shading::inside_extent(point, picture.whole()) ? picture.at(uint2(point) - picture.origin()) : Measured_pixel{float4(0.0F), 0.0F};
+        const Measured_pixel pixel = graphics::shading::inside_extent(point, picture.whole()) ? picture.at(uint2(point) - picture.origin()) : Measured_pixel{float4(0.0F), 0.0F};
         return held + pixel.weight * float4(pixel.value.rgb, 1.0F);
     });
     output.write(float4(safe_div(sum.rgb, float3(sum.a)), sum.a), position);

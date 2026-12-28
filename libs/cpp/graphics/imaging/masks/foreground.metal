@@ -23,7 +23,7 @@ constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear,
     constexpr float least = 1e-4F;
     const uint2 position = grid_position();
     const float2 cells = float2(texture_extent(output));
-    const float2 uv = shading::sample_position(position) / cells;
+    const float2 uv = graphics::shading::sample_position(position) / cells;
     const float2 pixels = float2(texture_extent(picture));
     const float2 texels = float2(texture_extent(matte));
     const float covered = area_average(matte, uv * texels, metal::max(width * reach * texels / pixels, 1.0F)).r;
@@ -44,14 +44,14 @@ constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear,
     constexpr float strayed = 0.25F;
     const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(output));
-    const float2 point = shading::sample_position(position);
+    const float2 point = graphics::shading::sample_position(position);
     const float2 uv = point / extent;
     const float4 pixel = picture.read(position);
     const auto facing = [&](const float share) { return fit.behind != 0U ? 1.0F - share : share; };
     const float given = facing(metal::saturate(matte.sample(smooth, uv).r));
     const float certain = metal::is_null_texture(sums) || !present(pixel) ? 1.0F : certainty.sample(smooth, uv).g;
     const auto fitted = [&] {
-        const guided::Moments sum = guided::Moments::scalar([&](const uint slice) { return sums.sample(smooth, uv, slice); });
+        const graphics::imaging::Moments sum = graphics::imaging::Moments::scalar([&](const uint slice) { return sums.sample(smooth, uv, slice); });
         const imaging_guide_measure measure = imaging_guide_measure_light_and_color;
         const float3 step = fit.tolerance * sum.level.xyz / metal::max(sum.level.w, FLT_MIN);
         const float shown = facing((sum.line(metal::length_squared(step) + FLT_MIN) * float4(measure(pixel), 1.0F)).x);
@@ -59,12 +59,12 @@ constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear,
     };
     const float now = certain < 1.0F ? metal::mix(fitted(), given, certain) : given;
     const auto steadied = [&] {
-        const auto movement = shading::Motion_reader::over(motion, fit.motion, extent);
+        const auto movement = graphics::shading::Motion_reader::over(motion, fit.motion, extent);
         const float elapsed = fit.motion.span < 0.0F ? -fit.motion.span : fit.interval;
-        const shading::Motion moved = movement(point, -elapsed);
+        const graphics::shading::Motion moved = movement(point, -elapsed);
         const float2 place = point + moved.offset;
         const float held = before.sample(smooth, place / extent).r;
-        const bool stays = shading::inside_extent(place, texture_extent(output)) && !movement.cut(point, -elapsed);
+        const bool stays = graphics::shading::inside_extent(place, texture_extent(output)) && !movement.cut(point, -elapsed);
         return stays ? metal::mix(now, held, kept * moved.confidence * gaussian_weight((held - now) * (held - now), strayed)) : now;
     };
     output.write(float4(float3(metal::is_null_texture(before) ? now : steadied()), 1.0F), position);
@@ -82,7 +82,7 @@ constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear,
     constant imaging_foreground& settings [[buffer(0)]]) {
     const uint2 position = grid_position();
     const float2 texel = 1.0F / float2(texture_extent(subject));
-    const float2 uv = shading::sample_position(position) * texel;
+    const float2 uv = graphics::shading::sample_position(position) * texel;
     const float3 color = unpremultiply(picture.sample(smooth, uv)).rgb;
     const float alpha = metal::saturate(matte.sample(smooth, uv).r);
     const auto solved = [&] {
@@ -113,7 +113,7 @@ constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear,
     metal::texture2d<float> cutout [[texture(2)]],
     metal::texture2d<float> scene [[texture(3)]]) {
     const uint2 position = grid_position();
-    const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
+    const float2 uv = graphics::shading::sample_position(position) / float2(texture_extent(output));
     const float3 change = scene.sample(smooth, uv).rgb - backdrop.sample(smooth, uv).rgb;
     output.write(float4((1.0F - cutout.sample(smooth, uv).a) * change, 1.0F), position);
 }
@@ -125,7 +125,7 @@ constexpr metal::sampler smooth(metal::coord::normalized, metal::filter::linear,
     constant imaging_foreground& settings [[buffer(0)]],
     constant float& level [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
+    const float2 uv = graphics::shading::sample_position(position) / float2(texture_extent(output));
     const float4 front = cutout.sample(smooth, uv);
     const float4 laid = source_over(scene.sample(smooth, uv), front);
     const auto thrown = [&] { return trilinear(exchanged, uv * float2(texture_extent(exchanged)), level, shading_texture_wrap_clamp, shading_texture_wrap_clamp).rgb; };

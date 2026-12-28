@@ -273,8 +273,8 @@ inline auto material_marbling_comb::undone(const Floating_paint& above, const fl
         };
         const Pigment coat = Pigment{Band_spectrum::reflecting(mean.rgb).mapped(absorbed), covering * mean.a} * left;
         const Dual<2> taken = reached(held.height, reach) * paint.painted;
-        const shading::Sheet bare = shading::sheet_light(held.surface);
-        const auto marbled = shading::lit_through(held.surface, bare * (1.0F - taken.value) + laid_over(shading::layer_light(coat), bare) * taken.value);
+        const graphics::shading::Sheet bare = graphics::shading::sheet_light(held.surface);
+        const auto marbled = graphics::shading::lit_through(held.surface, bare * (1.0F - taken.value) + laid_over(graphics::shading::layer_light(coat), bare) * taken.value);
         return held.with<&Surface_state::surface>(marbled).raised(taken * (thickness * left));
     };
     return paint.painted > 0.0F ? lifted() : held;

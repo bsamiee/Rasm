@@ -13,7 +13,7 @@ auto inked(const float4 color, const shading_texture_table ink, const float opac
 auto overlaid(const float4 color, const uint2 position, const uint2 extent, const thread imaging_overlay& drawn) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     constexpr float longest_footprint = 0x1p24F;
-    const float2 point = shading::sample_position(position);
+    const float2 point = graphics::shading::sample_position(position);
     const auto steepest = [](const auto field, const float2 at, const float reach) {
         const float middle = field(at);
         const auto rise = [&](const float2 offset) __attribute__((always_inline)) { return metal::max(metal::abs(field(at + offset) - middle), metal::abs(field(at - offset) - middle)); };

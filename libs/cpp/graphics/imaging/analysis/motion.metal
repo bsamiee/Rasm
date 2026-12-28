@@ -157,7 +157,7 @@ auto matched(const metal::texture2d<float> reference, const metal::texture2d<flo
 
     const Patch patch{collected<uint(window_side * window_side)>(
         [&](const uint tap) { return half3(root_light(reference.read(edge_texels, int2(id), int2(int(tap) % window_side, int(tap) / window_side) - patch_radius - 1))); })};
-    const Matcher matcher = Matcher::over(target, patch, shading::sample_position(id), settings);
+    const Matcher matcher = Matcher::over(target, patch, graphics::shading::sample_position(id), settings);
     const float guide = metal::dot(patch.lightness(int2(0)), 1.0F / 3.0F);
     const bool coarsest = metal::is_null_texture(coarse);
     const float2 scale = coarsest ? float2(1.0F) : float2(texture_extent(reference)) / float2(texture_extent(coarse));
@@ -190,10 +190,10 @@ auto matched(const metal::texture2d<float> reference, const metal::texture2d<flo
 
 auto agreement(const metal::texture2d<float> forward, const metal::texture2d<float> backward, const imaging_flow settings, const uint2 id) -> float {
     const float2 motion = forward.read(id).xy;
-    const float2 landed = shading::sample_position(id) + motion;
+    const float2 landed = graphics::shading::sample_position(id) + motion;
     const float2 returned = backward.sample(edge_linear, landed).xy;
     const float limit = metal::max(settings.tolerance + settings.relative * (metal::length(motion) + metal::length(returned)), FLT_MIN);
-    return shading::inside_extent(landed, texture_extent(forward)) ? 1.0F - metal::smoothstep(limit, 2.0F * limit, metal::length(motion + returned)) : 0.0F;
+    return graphics::shading::inside_extent(landed, texture_extent(forward)) ? 1.0F - metal::smoothstep(limit, 2.0F * limit, metal::length(motion + returned)) : 0.0F;
 }
 
 }
@@ -257,10 +257,10 @@ auto agreement(const metal::texture2d<float> forward, const metal::texture2d<flo
     constexpr float least_share = float(HALF_EPSILON);
     const uint2 position = grid_position();
     const float2 extent = float2(texture_extent(output));
-    const float2 at = shading::sample_position(position);
+    const float2 at = graphics::shading::sample_position(position);
     const imaging_frame_between record = between;
-    const Moving_picture<Flat_depth> before{first, shading::Motion_reader::over(forward, record.forward, extent), first_choices, {}, tiles[0], 0.0F};
-    const Moving_picture<Flat_depth> after{second, shading::Motion_reader::over(backward, record.backward, extent), second_choices, {}, tiles[1], 0.0F};
+    const Moving_picture<Flat_depth> before{first, graphics::shading::Motion_reader::over(forward, record.forward, extent), first_choices, {}, tiles[0], 0.0F};
+    const Moving_picture<Flat_depth> after{second, graphics::shading::Motion_reader::over(backward, record.backward, extent), second_choices, {}, tiles[1], 0.0F};
     const bool cut = before.motion.cut(at, record.interval) || after.motion.cut(at, -record.interval);
     const float moment = cut ? metal::round(record.moment) : record.moment;
     const auto joined = [&] {
@@ -294,9 +294,9 @@ auto agreement(const metal::texture2d<float> forward, const metal::texture2d<flo
     const float2 frame = float2(texture_extent(output));
     const Joined joined = fold(Steps<imaging_motion_layer_limit>(count), Joined{float3(0.0F), 0.0F, false}, [&](const uint index, const Joined held) {
         const imaging_motion_layer layer = layers[index];
-        const float2 at = shading::sample_position(position) - frame * float2(layer.corner);
-        const auto reader = shading::Motion_reader::over(pictures[index], layer.field, frame * float2(layer.extent));
-        const shading::Motion found = reader(at, layer.share * seconds);
+        const float2 at = graphics::shading::sample_position(position) - frame * float2(layer.corner);
+        const auto reader = graphics::shading::Motion_reader::over(pictures[index], layer.field, frame * float2(layer.extent));
+        const graphics::shading::Motion found = reader(at, layer.share * seconds);
         const float3 own = found.confidence * float3(found.offset, found.recession);
         const float below = (1.0F - found.confidence) * held.confidence;
         const float known = found.confidence + below;

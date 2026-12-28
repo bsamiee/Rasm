@@ -219,7 +219,7 @@ constexpr constant float clinging_water MEANING("Share of the volume of melting 
         const float facets = hoar > 0.0F ? grown : metal::saturate(faceted / grain);
         const float warmed = (1.0F - luminance(shading_surface_color(ground.surface))) * metal::exp(-thickness.value / sunlit);
         const auto seen = phase_mixed(phase_mixed(lit, face.surface, facets), beneath, pack.transmitted(depth).a);
-        const auto flakes = shading::Flakes::of(facets / (M_PI_F * crystal * crystal), metal::mix(0.05F, 0.4F, snow.moisture));
+        const auto flakes = graphics::shading::Flakes::of(facets / (M_PI_F * crystal * crystal), metal::mix(0.05F, 0.4F, snow.moisture));
         const Surface_state pored = face.with<&Surface_state::pores, &Surface_state::pore_depth, &Surface_state::pore_light, &Surface_state::moisture, &Surface_state::flakes>(
             1.0F - mass / whole, whole, 0.0F, (older.depth * ground.moisture.field() + thickness * metal::saturate(snow.moisture * (1.0F + warmed))) / whole, flakes);
         const Surface_state skin =

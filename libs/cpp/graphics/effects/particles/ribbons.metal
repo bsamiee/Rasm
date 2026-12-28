@@ -36,7 +36,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const float3 turn = metal::cross(axis, side);
     const float3 carried = cosine > -0.9999F ? side + turn + metal::cross(axis, turn) / (1.0F + cosine) : side;
     const float3 projected = safe_normalize(carried - tangent * metal::dot(carried, tangent));
-    return metal::any(projected != 0.0F) ? projected : ribbon_deep ? shading::orthogonal_tangent(tangent) : float3(-tangent.y, tangent.x, 0.0F);
+    return metal::any(projected != 0.0F) ? projected : ribbon_deep ? graphics::shading::orthogonal_tangent(tangent) : float3(-tangent.y, tangent.x, 0.0F);
 }
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
@@ -131,7 +131,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     const float2 extent(look.extent);
     const float2 ndc_per_pixel = float2(2.0F, -2.0F) / extent;
     const auto spatial = [&]() -> Ribbon_section {
-        const viewport::View view = viewport::View::from(camera);
+        const graphics::viewport::View view = graphics::viewport::View::from(camera);
         const float3 ray = camera.depth.reciprocal != 0U ? safe_normalize(place - view.origin) : view.forward;
         const float3 facing = safe_normalize(metal::cross(ray, tangent));
         return {view.projection * float4(place, 1.0F), view.projection * float4(metal::any(facing != 0.0F) ? facing : ribbon_side(float3(station.side), tangent, tangent), 0.0F)};

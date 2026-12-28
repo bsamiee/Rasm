@@ -1187,7 +1187,7 @@ MEANING("Face a list of tools leaves, each cutting through the marks before it, 
     const Strand_sample marks = cut(held);
     const Dual<2> rise = (taken.depth + marks.height).without_unresolved_variance();
     return held.with<&Surface_state::height, &Surface_state::coat>(held.height + rise * (1.0F - held.surface.coat.a), held.coat + rise)
-        .replaced(shading::lying_on(held.surface, beneath(held.surface, float3(splinters)), shading::grain_light(float3(splinters), 0.0F)),
+        .replaced(graphics::shading::lying_on(held.surface, beneath(held.surface, float3(splinters)), graphics::shading::grain_light(float3(splinters), 0.0F)),
             taken.over(filling * marks.coverage()),
             held.constituent,
             held.pores);

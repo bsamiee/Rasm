@@ -30,7 +30,7 @@ INSTANTIATE_EFFECT(effect_star_field);
     const uint index = grid_index().x;
     const effect_sky_star star = stars[index];
     const metal::float3x3 turn = transform(night.turn);
-    const metal::float3x3 frame = shading::basis(turn * float3(star.direction));
+    const metal::float3x3 frame = graphics::shading::basis(turn * float3(star.direction));
     const float3 heading = frame[2];
     const auto pixel = [&](const float3 toward) { return camera_pixel(lens.view, float4(toward, 0.0F)).point; };
     const float2 place = pixel(heading);

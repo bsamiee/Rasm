@@ -206,7 +206,7 @@ inline auto free_place(const device simulation_particle_births& births, const de
         return M_1_PI_F * metal::saturate(metal::dot(sun, seen)) * float3(sight.sun.irradiance) + metal::mix(float3(sight.dome.below), float3(sight.dome.above), 0.5F + 0.5F * metal::dot(up, seen));
     };
     const auto open = [&]() __attribute__((always_inline)) { return metal::any(normal != 0.0F) ? flat() : round(); };
-    return metal::is_null_texture(arriving.fluence) ? open() : shading::isotropic_phase * arriving(screen, distance).rgb;
+    return metal::is_null_texture(arriving.fluence) ? open() : graphics::shading::isotropic_phase * arriving(screen, distance).rgb;
 }
 
 inline auto glowing(const float temperature) -> float3 {

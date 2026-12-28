@@ -276,7 +276,7 @@ static inline auto pictured(const effect_transition_scene& scene, const Transiti
             const float3 exposed = metal::exp2(metal::mix(density(left), density(right), share_right)) * light.a;
             return float4(metal::mix(light.rgb, exposed, dissolve.density), light.a);
         };
-        return dissolve.density > 0.0F && part > 0.0F && part < 1.0F ? developed() : shading::mixed(part, held, arriving);
+        return dissolve.density > 0.0F && part > 0.0F && part < 1.0F ? developed() : graphics::shading::mixed(part, held, arriving);
     };
     const float4 mixed = total > 0.0F ? combined() * (filled * gain) : float4(0.0F);
     const float4 image = passage.marked(mixed) + (1.0F - filled * metal::min(gain, 1.0F)) * scene.frame.surround;

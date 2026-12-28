@@ -59,7 +59,7 @@ MEANING("What is given of a surface, over what it holds. Once it is formed, what
     const Bake_pixel texel{region};
     const float2 step(region.domain.texel_size);
     const auto stated = [&] { return surface_steps(positions, charts, texel.pixel); };
-    const auto flat = [&] { return planar(float3(shading::sample_position(continued_pixel(region, texel.pixel)) * step, 0.0F), step); };
+    const auto flat = [&] { return planar(float3(graphics::shading::sample_position(continued_pixel(region, texel.pixel)) * step, 0.0F), step); };
     const auto listed = [&] { return place_of(points[texel.index]).shifted(float3(float2(uint2(region.continued.x, region.continued.y)) * size_of(region), 0.0F)); };
     const auto shown = [&] { return placed(material_has_points() ? listed() : metal::is_null_texture(positions) ? flat() : stated(), region); };
     const Surface_location place = spread(tiled(places != nullptr ? places[texel.index] : shown(), region), region);

@@ -112,7 +112,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
         constexpr uint side = 2U * uint(reach) + 1U;
         const shading_motion_field field = page.course.motion;
         const float seconds = field.span < 0.0F ? field.span : -page.course.interval;
-        const float2 moved = shading::Motion_reader::over(motion, field, table.whole)(site.middle, seconds).offset;
+        const float2 moved = graphics::shading::Motion_reader::over(motion, field, table.whole)(site.middle, seconds).offset;
         const int2 home = int2(texel) + int2(metal::rint(moved * float2(table.texels) / table.whole));
         const auto same = [&](const uint index, const uint) {
             const uint2 held = clamped(last, home + int2(uint2(index % side, index / side)) - reach).xy;
@@ -225,7 +225,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     const auto placed = [&](const float2 offset) {
         const auto regular = [&] {
             const bool aligned = page.course.hand + page.rows.turn == 0.0F && page.rows.stagger == 0.0F;
-            return aligned ? float(parts.side) * (shading::sample_position(cell) + offset) : rate * (grid.center(float2(cell)) + grid.axes * (grid.pitch() * offset));
+            return aligned ? float(parts.side) * (graphics::shading::sample_position(cell) + offset) : rate * (grid.center(float2(cell)) + grid.axes * (grid.pitch() * offset));
         };
         return gridded ? regular() : rate * (own.middle + own.turned(2.0F * own.half_extent * offset));
     };
@@ -330,7 +330,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
         const uint2 count = texture_extent(choices);
         const Glyph_grid grid{float2(pixels), count, rotation(page.course.hand + page.rows.turn), page.rows.stagger};
         const auto turned = [&] {
-            const float2 point = shading::sample_position(place);
+            const float2 point = graphics::shading::sample_position(place);
             const float2 cell = grid.cell(point);
             const float pitch = metal::max(grid.pitch().x, grid.pitch().y);
             return Standing{uint2(metal::clamp(cell, float2(0.0F), float2(count - 1U))), (point - grid.center(cell)) * grid.axes / pitch, pitch, grid.covers(cell)};
@@ -346,7 +346,7 @@ inline auto whole_extent(constant imaging_glyph_page& page) -> float2 { return f
     const auto lined = [&] {
         const Site_ground ground = stated;
         const Site_table table{texture_extent(cells), float2(pixels)};
-        const float2 point = shading::sample_position(place);
+        const float2 point = graphics::shading::sample_position(place);
         const uint number = table.nearest(cells, Contours::over(contours, table.whole), ground, point, [&](const uint2 at) { return owners.read(at).x; });
         const auto met = [&] {
             const Laid_site own = table.read(cells, number);

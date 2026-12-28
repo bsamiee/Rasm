@@ -293,7 +293,7 @@ static inline imaging_display_viewing imaging_display_view(const imaging_display
 #include "graphics/shading/random/hash.h"
 #include "graphics/shading/random/sequences.h"
 
-namespace display {
+namespace graphics::imaging {
 
 // --- [WINDOWS]
 

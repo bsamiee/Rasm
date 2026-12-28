@@ -147,41 +147,45 @@ struct Box {
 };
 
 struct Projective {
-    shading::Vector3 across{.x = 1, .y = 0, .z = 0};
-    shading::Vector3 down{.x = 0, .y = 1, .z = 0};
-    shading::Vector3 origin{.x = 0, .y = 0, .z = 1};
+    graphics::shading::Vector3 across{.x = 1, .y = 0, .z = 0};
+    graphics::shading::Vector3 down{.x = 0, .y = 1, .z = 0};
+    graphics::shading::Vector3 origin{.x = 0, .y = 0, .z = 1};
 
     static auto of(const packed_float3x2& matrix) -> Projective {
-        return {.across = shading::Vector3::of(wide(matrix.rows[0]), 0), .down = shading::Vector3::of(wide(matrix.rows[1]), 0), .origin = shading::Vector3::of(wide(matrix.rows[2]), 1)};
+        return {
+            .across = graphics::shading::Vector3::of(wide(matrix.rows[0]), 0),
+            .down = graphics::shading::Vector3::of(wide(matrix.rows[1]), 0),
+            .origin = graphics::shading::Vector3::of(wide(matrix.rows[2]), 1)
+        };
     }
 
     static auto of(const packed_float3x3& matrix) -> Projective {
-        return {.across = shading::Vector3::of(matrix.c0), .down = shading::Vector3::of(matrix.c1), .origin = shading::Vector3::of(matrix.c2)};
+        return {.across = graphics::shading::Vector3::of(matrix.c0), .down = graphics::shading::Vector3::of(matrix.c1), .origin = graphics::shading::Vector3::of(matrix.c2)};
     }
 
-    auto operator*(const shading::Vector3& at) const -> shading::Vector3 { return across * at.x + down * at.y + origin * at.z; }
+    auto operator*(const graphics::shading::Vector3& at) const -> graphics::shading::Vector3 { return across * at.x + down * at.y + origin * at.z; }
 
     auto operator*(const Projective& inner) const -> Projective { return {.across = *this * inner.across, .down = *this * inner.down, .origin = *this * inner.origin}; }
 
     auto from(simd_double2 corner) const -> Projective {
-        const auto moved = [&](const shading::Vector3& column) { return column - shading::Vector3::of(corner * column.z, 0); };
+        const auto moved = [&](const graphics::shading::Vector3& column) { return column - graphics::shading::Vector3::of(corner * column.z, 0); };
         return {.across = moved(across), .down = moved(down), .origin = moved(origin)};
     }
 
     auto determinant() const -> double { return across.dot(down.cross(origin)); }
 
     MEANING("Box around the places of a box, without end where some of it lies behind the eye") auto around(const Box& box) const -> Box {
-        const auto placed = [&](double x, double y) { return *this * shading::Vector3{.x = x, .y = y, .z = 1}; };
+        const auto placed = [&](double x, double y) { return *this * graphics::shading::Vector3{.x = x, .y = y, .z = 1}; };
         const std::array corners{placed(box.low.x, box.low.y), placed(box.high.x, box.low.y), placed(box.low.x, box.high.y), placed(box.high.x, box.high.y)};
-        const auto [nearest, farthest] = std::ranges::minmax(corners, {}, &shading::Vector3::z);
-        const auto joined = [](const Box& held, const shading::Vector3& corner) static { return held.with(corner.xy() / corner.z); };
+        const auto [nearest, farthest] = std::ranges::minmax(corners, {}, &graphics::shading::Vector3::z);
+        const auto joined = [](const Box& held, const graphics::shading::Vector3& corner) static { return held.with(corner.xy() / corner.z); };
         return box.empty() ? box : nearest.z * farthest.z > 0 ? std::ranges::fold_left(corners, Box{}, joined) : Box::endless();
     }
 
     MEANING("Box around all that is placed in a box") auto before(const Box& placed) const -> Box {
         const std::array rows{down.cross(origin), origin.cross(across), across.cross(down)};
-        const auto column = [&](auto lane) { return shading::Vector3{.x = rows[0].*lane, .y = rows[1].*lane, .z = rows[2].*lane}; };
-        const Projective inverse{.across = column(&shading::Vector3::x), .down = column(&shading::Vector3::y), .origin = column(&shading::Vector3::z)};
+        const auto column = [&](auto lane) { return graphics::shading::Vector3{.x = rows[0].*lane, .y = rows[1].*lane, .z = rows[2].*lane}; };
+        const Projective inverse{.across = column(&graphics::shading::Vector3::x), .down = column(&graphics::shading::Vector3::y), .origin = column(&graphics::shading::Vector3::z)};
         return inverse.around(placed);
     }
 
@@ -191,17 +195,17 @@ struct Projective {
         return !(std::abs(across.z) > 0) && !(std::abs(down.z) > 0) && origin.z > 0 && skew <= 0x1p-20 * squared;
     }
 
-    MEANING("Place with its depth. One behind the eye moves to the nearest place before it") auto seen(simd_double2 at) const -> shading::Vector3 {
-        const shading::Vector3 depths{.x = across.z, .y = down.z, .z = origin.z};
+    MEANING("Place with its depth. One behind the eye moves to the nearest place before it") auto seen(simd_double2 at) const -> graphics::shading::Vector3 {
+        const graphics::shading::Vector3 depths{.x = across.z, .y = down.z, .z = origin.z};
         const auto steepness = simd_length_squared(depths.xy());
-        const auto missing = 0x1p-12 * depths.length() - depths.dot(shading::Vector3::of(at, 1));
-        return *this * shading::Vector3::of(missing > 0 && steepness > 0 ? at + depths.xy() * (missing / steepness) : at, 1);
+        const auto missing = 0x1p-12 * depths.length() - depths.dot(graphics::shading::Vector3::of(at, 1));
+        return *this * graphics::shading::Vector3::of(missing > 0 && steepness > 0 ? at + depths.xy() * (missing / steepness) : at, 1);
     }
 
     auto packed() const -> packed_float3x3 { return {.c0 = across.packed(), .c1 = down.packed(), .c2 = origin.packed()}; }
 
     auto plane() const -> packed_float3x2 {
-        const auto row = [](const shading::Vector3& held) static { return packed_float2{static_cast<float>(held.x), static_cast<float>(held.y)}; };
+        const auto row = [](const graphics::shading::Vector3& held) static { return packed_float2{static_cast<float>(held.x), static_cast<float>(held.y)}; };
         return {{row(across), row(down), row(origin)}};
     }
 };

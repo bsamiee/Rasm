@@ -19,7 +19,7 @@ namespace {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Every aligned block of pixels fills each equal-area cell of the unit square once", "[gpu][shading][sequences]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Every aligned block of pixels fills each equal-area cell of the unit square once", "[gpu][shading][sequences]") {
     constexpr std::uint32_t side = 4U;
     constexpr std::uint32_t samples = 4U;
     constexpr std::uint32_t points = side * side * samples;
@@ -43,7 +43,7 @@ TEST_CASE_METHOD(shading::Probes, "Every aligned block of pixels fills each equa
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Dithering keeps the mean light of a code at every bit depth", "[gpu][shading][sequences]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Dithering keeps the mean light of a code at every bit depth", "[gpu][shading][sequences]") {
     const auto bits = GENERATE(2U, 6U, 8U, 10U, 12U);
     const auto levels = float((1U << bits) - 1U);
     const auto inputs = std::views::indices(97U) | std::views::transform([levels](std::uint32_t index) { return std::array{float(index) / 96.0F, levels}; }) | std::ranges::to<std::vector>();

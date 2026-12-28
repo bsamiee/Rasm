@@ -151,7 +151,7 @@ struct Stored_depth {
 template <typename Depth>
 struct Moving_picture {
     metal::texture2d<float> source;
-    shading::Motion_reader motion;
+    graphics::shading::Motion_reader motion;
     metal::texture2d<float, metal::access::read> choices;
     Depth depth;
     imaging_motion_tiles tiles;
@@ -164,8 +164,8 @@ struct Moving_picture {
         float confidence;
     };
 
-    auto velocity(const float2 at) const -> shading::Motion {
-        const shading::Motion found = motion(at, 1.0F);
+    auto velocity(const float2 at) const -> graphics::shading::Motion {
+        const graphics::shading::Motion found = motion(at, 1.0F);
         const float farthest = metal::length(found.offset) * metal::max(-tiles.span.x, tiles.span.y);
         return {found.offset * metal::min(tiles.reach / metal::max(farthest, FLT_MIN), 1.0F), found.confidence, found.recession};
     }
@@ -191,7 +191,7 @@ struct Moving_picture {
         constexpr float settled = 0.25F;
         const auto refined = [&](const uint round, const Trace held) {
             const float2 place = held.place + held.step;
-            const shading::Motion found = velocity(place);
+            const graphics::shading::Motion found = velocity(place);
             const float2 miss = at - when * found.offset - place;
             const float2 turn = miss - held.miss;
             const float2 secant = -(rotation(miss) * (held.step * rotation(turn))) / metal::length_squared(turn);

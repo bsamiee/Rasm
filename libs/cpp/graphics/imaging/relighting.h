@@ -132,10 +132,10 @@ template <typename Depth>
 [[gnu::always_inline]] static inline auto depth_normal(const Depth depth, const shading_camera_view view, const uint2 pixel, const uint2 extent, const float3 facing) -> float3 {
     const auto place = [&](const int2 at) {
         const float meters = metal::all(at >= 0 && at < int2(extent)) ? depth(uint2(at)) : INFINITY;
-        return metal::isfinite(meters) ? float4(world_point(view, shading::sample_position(uint2(at)), meters), 1.0F) : float4(0.0F);
+        return metal::isfinite(meters) ? float4(world_point(view, graphics::shading::sample_position(uint2(at)), meters), 1.0F) : float4(0.0F);
     };
     const float3 center = place(int2(pixel)).xyz;
-    const auto step = [&](const int2 way) { return safe_normalize(shading::surface_delta(place, pixel, center, way)); };
+    const auto step = [&](const int2 way) { return safe_normalize(graphics::shading::surface_delta(place, pixel, center, way)); };
     const float3 crossed = safe_normalize(metal::cross(step(int2(0, 1)), step(int2(1, 0))));
     return metal::all(crossed == 0.0F) ? facing : metal::faceforward(-crossed, facing, crossed);
 }

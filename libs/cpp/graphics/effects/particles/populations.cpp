@@ -46,11 +46,11 @@ auto strata(const shading_scatter_settings& elements) -> std::uint32_t {
 }
 
 auto walked(const effect_population_scatter& population, float contact, float margin) {
-    return [contact, margin, ends = shading::largest_elements(population.elements)](const effect_population_scatter& asked) {
+    return [contact, margin, ends = graphics::shading::largest_elements(population.elements)](const effect_population_scatter& asked) {
         return visited(
             asked,
             ends,
-            [&](const shading::Element_seen& element) { return shading::Element_reach{.radius = (contact * element.size) + margin, .swept = 0.0F}; },
+            [&](const graphics::shading::Element_seen& element) { return graphics::shading::Element_reach{.radius = (contact * element.size) + margin, .swept = 0.0F}; },
             std::numeric_limits<float>::infinity());
     };
 }
@@ -58,7 +58,7 @@ auto walked(const effect_population_scatter& population, float contact, float ma
 auto across(const effect_population_emission& emission, float tile) -> Visits { return walked(emission.population, 0.0F, 0.5F * std::numbers::sqrt2_v<float> * tile)(emission.population); }
 
 auto beside(const effect_population_emission& emission) {
-    return walked(emission.population, emission.contact, emission.clearance + (emission.contact * shading::largest_elements(emission.population.elements).widest()));
+    return walked(emission.population, emission.contact, emission.clearance + (emission.contact * graphics::shading::largest_elements(emission.population.elements).widest()));
 }
 
 auto parted(const effect_population_emission& emission) -> bool { return emission.clearance > 0.0F || emission.contact > 0.0F; }
@@ -69,7 +69,7 @@ auto walkable(const effect_population_emission& emission) -> std::expected<void,
     const auto tile = double{emission.tile};
     const auto passes = [&](double times) { return across(emission, static_cast<float>(tile / times)).whole() <= budget; };
     const auto tiled = [&] {
-        return passes(0x1p32) ? scheduling::within("emission.tile", tile, 0.0, tile / shading::passing(passes))
+        return passes(0x1p32) ? scheduling::within("emission.tile", tile, 0.0, tile / graphics::shading::passing(passes))
                               : within_visits(emission.population, budget, controls, walked(emission.population, 0.0F, 0.0F));
     };
     const auto spaced = [&] { return parted(emission) ? within_visits(emission.population, budget, controls, beside(emission)) : std::expected<void, scheduling_refusal>{}; };
@@ -137,9 +137,9 @@ auto drawable(const effect_population_layer& layer, std::uint32_t width, std::ui
     const auto pixel = 1.0F / static_cast<float>(std::min(width, height));
     const auto& sprite = layer.sprite;
     const auto crowd = sprite.crowding > 0.0F && sprite.style.inverted == 0U ? 2.0F * sprite.crowding / (pixel * pixel) : std::numeric_limits<float>::infinity();
-    const auto ends = shading::largest_elements(layer.population.elements);
-    const auto reach = [&](const shading::Element_seen& element) {
-        return shading::Element_reach{.radius = effect_population_sprite_reach(sprite, element.size, element.scale, pixel), .swept = 0.0F};
+    const auto ends = graphics::shading::largest_elements(layer.population.elements);
+    const auto reach = [&](const graphics::shading::Element_seen& element) {
+        return graphics::shading::Element_reach{.radius = effect_population_sprite_reach(sprite, element.size, element.scale, pixel), .swept = 0.0F};
     };
     return within("sprite.radius", sprite.radius, sprite.program.count != 0U ? scheduling::least_normal : 0.0, scheduling::greatest_finite).and_then([&] {
         return within_visits(layer.population, float{effect_population_most_painted}, controls, [&](const effect_population_scatter& asked) { return visited(asked, ends, reach, crowd); });
@@ -211,10 +211,12 @@ extern "C" auto effect_population_layer_fits(const effect_population_layer* laye
 extern "C" auto effect_population_layer_reach(const effect_population_layer* layer, std::uint32_t width, std::uint32_t height) noexcept -> float {
     const auto& [elements, clusters, shape] = layer->population;
     const auto side = static_cast<float>(std::max(1U, std::min(width, height)));
-    const auto size = shading::largest_elements(elements).widest();
+    const auto size = graphics::shading::largest_elements(elements).widest();
     const auto sprite = [&](float scale) { return effect_population_sprite_reach(layer->sprite, size * scale, scale, 1.0F / side); };
-    const auto margin = std::max(sprite(0.0F), sprite(1.0F)) + shading::strayed(elements);
-    const auto probe = [](const shading_scatter_settings& field) static { return std::max(shading::strayed(field), field.attraction != 0.0F && field.attractor != 0.0F ? field.spacing : 0.0F); };
+    const auto margin = std::max(sprite(0.0F), sprite(1.0F)) + graphics::shading::strayed(elements);
+    const auto probe = [](const shading_scatter_settings& field) static {
+        return std::max(graphics::shading::strayed(field), field.attraction != 0.0F && field.attractor != 0.0F ? field.spacing : 0.0F);
+    };
     const auto window = [&](const shading_scatter_settings& field, float radius) {
         const auto depth = static_cast<float>(std::min(field.levels, std::uint32_t{shading_scatter_levels})) - (field.flying != 0U ? 0.0F : 1.0F);
         const auto jitter = field.sites.handle != 0U ? 2.0F : 1.0F - std::clamp(field.separation / field.spacing, 0.0F, 1.0F);
@@ -222,11 +224,11 @@ extern "C" auto effect_population_layer_reach(const effect_population_layer* lay
     };
     const auto grouped = [&] {
         const auto rim = shape.knots > 0.0F && shape.knot_count > 0U ? 1.0F + shape.knot_radius : 1.0F;
-        const auto radius = rim * shading::largest_elements(clusters).widest();
-        return std::max(window(clusters, margin + radius + shading::strayed(clusters)), margin + (2.0F * radius) + probe(elements));
+        const auto radius = rim * graphics::shading::largest_elements(clusters).widest();
+        return std::max(window(clusters, margin + radius + graphics::shading::strayed(clusters)), margin + (2.0F * radius) + probe(elements));
     };
-    const auto reach = [&] { return std::max(window(elements, margin), shading::stands(clusters) ? grouped() : 0.0F); };
-    return shading::stands(elements) ? std::ceil(side * reach()) + 1.0F : 0.0F;
+    const auto reach = [&] { return std::max(window(elements, margin), graphics::shading::stands(clusters) ? grouped() : 0.0F); };
+    return graphics::shading::stands(elements) ? std::ceil(side * reach()) + 1.0F : 0.0F;
 }
 
 extern "C" auto effect_population_layer_plan(const effect_population_layer_scene* scene, const scheduling_request* request, void* storage, std::size_t size, scheduling_refusal* refusal) noexcept

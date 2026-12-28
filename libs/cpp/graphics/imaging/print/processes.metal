@@ -309,7 +309,7 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     metal::texture2d_array<float, metal::access::sample> artwork [[texture(3)]],
     const device imaging_print_process& process [[buffer(0)]]) {
     const uint3 position = grid_index();
-    const float2 uv = shading::sample_position(position.xy) / float2(texture_extent(output));
+    const float2 uv = graphics::shading::sample_position(position.xy) / float2(texture_extent(output));
     const float4 color = unpremultiply(picture.sample(smooth, uv));
     const float alpha = metal::saturate(color.a);
     const float4 solved = separated(color.rgb, films, imaging_separation_table_side, position.z);
@@ -327,7 +327,7 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     constexpr uint taps = 16U;
     const uint3 position = grid_index();
     const device imaging_print_plate* const plates = print_plates(process);
-    const float2 uv = shading::sample_position(position.xy) / float2(texture_extent(output));
+    const float2 uv = graphics::shading::sample_position(position.xy) / float2(texture_extent(output));
     const auto toned = [&](const float2 step, const uint group) { return separations.sample(smooth, uv + step / float2(process.size), group); };
     const auto around = [](const uint tap) { return bearing(math_tau * float(tap) / float(taps)); };
     const float4 own = toned(float2(0.0F), position.z);
@@ -434,7 +434,7 @@ inline auto marks_edge(const imaging_plate_marks marks, const float2 half_trim, 
     const auto exposed = [&](const uint bit) {
         const uint column = setter.first_column + 8U * position.x + bit;
         const uint2 dot(mirrored ? columns - 1U - column : column, setter.first_row + position.y);
-        const float2 point = shading::sample_position(dot) * pitch - half_trim - setter.margin;
+        const float2 point = graphics::shading::sample_position(dot) * pitch - half_trim - setter.margin;
         const bool marked = marks_edge(marks, half_trim, point) < 0.0F || wedged(point) || (marks.label > 0.0F && !metal::is_null_texture(labels) && named(point));
         return column < columns && (pictured(point) || marked) != reversed;
     };

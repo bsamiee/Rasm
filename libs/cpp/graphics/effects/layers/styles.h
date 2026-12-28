@@ -321,8 +321,8 @@ struct Style_lamps {
 
     auto toned(const float2 facing) const -> float3 {
         const auto arriving = [&](const float3 normal) {
-            const float3 around = shading::Studio{room, layer_upright}.irradiance(normal);
-            return fold(Steps<effect_layer_most_lamps>(count), around, [&](const uint index, const float3 sum) { return sum + shading::Light{rows[index]}.irradiance(point, normal); });
+            const float3 around = graphics::shading::Studio{room, layer_upright}.irradiance(normal);
+            return fold(Steps<effect_layer_most_lamps>(count), around, [&](const uint index, const float3 sum) { return sum + graphics::shading::Light{rows[index]}.irradiance(point, normal); });
         };
         return metal::any(facing != 0.0F) ? safe_div(arriving(float3(facing.x, -facing.y, 0.0F)), arriving(float3(0.0F, 0.0F, 1.0F)), float3(1.0F)) : float3(1.0F);
     }
@@ -341,16 +341,16 @@ struct Style_lamps {
         };
 
         const float3 upward(0.0F, 0.0F, 1.0F);
-        const Shade start{shading::Studio{room, layer_upright}.irradiance(upward), float3(0.0F), float3(0.0F)};
+        const Shade start{graphics::shading::Studio{room, layer_upright}.irradiance(upward), float3(0.0F), float3(0.0F)};
         const Shade shade = fold(Steps<effect_layer_most_lamps>(count), start, [&](const uint index, const Shade held) {
-            const shading::Light lamp{rows[index]};
+            const graphics::shading::Light lamp{rows[index]};
             const float3 offset = float3(lamp.held.center) - (lamp.distant() ? float3(0.0F) : point);
             const float distance = metal::length(offset);
             const float3 toward = safe_div(offset, float3(distance));
             const float breadth = lamp.distant() ? metal::tan(lamp.held.angular_radius) : metal::length(float3(lamp.held.across)) / metal::max(distance, FLT_MIN);
             const auto thrown = [&]() -> Shade {
                 const float3 arriving = lamp.irradiance(point, upward);
-                const float3 whole = lamp.held.mask_count > 0U ? shading::Light{with<&shading_light::mask_count>(lamp.held, 0U)}.irradiance(point, upward) : arriving;
+                const float3 whole = lamp.held.mask_count > 0U ? graphics::shading::Light{with<&shading_light::mask_count>(lamp.held, 0U)}.irradiance(point, upward) : arriving;
                 const Hidden hidden = fold(Steps<effect_layer_most_styles>(cast), Hidden{0.0F, 0U}, [&](const uint row, const Hidden most) {
                     const effect_layer_style style = styles[row];
                     const float way = style.height / toward.z;

@@ -20,7 +20,7 @@ constexpr constant metal::sampler bordered(metal::coord::normalized, metal::addr
 
 inline auto worn(const metal::texture2d<float> dose, constant imaging_display_screen& screen, const uint2 index, const float2 share) -> float3 {
     const float2 place = (float2(index) + share) / float2(imaging_display_faces(screen.wall));
-    return metal::is_null_texture(dose) ? float3(1.0F) : display::unworn(screen.life, dose.sample(smooth, place, metal::level(0.0F)).rgb);
+    return metal::is_null_texture(dose) ? float3(1.0F) : graphics::imaging::unworn(screen.life, dose.sample(smooth, place, metal::level(0.0F)).rgb);
 }
 
 inline auto pictured_wall(const metal::texture2d<float> surface) {
@@ -40,7 +40,7 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     constant float& interval [[buffer(1)]]) {
     const uint2 at = grid_position();
     const float2 step = float2(texture_extent(picture)) / float2(texture_extent(state));
-    const float3 target = area_average(picture, shading::sample_position(at) * step, step).rgb;
+    const float3 target = area_average(picture, graphics::shading::sample_position(at) * step, step).rgb;
     const float3 held = metal::is_null_texture(prior) ? target : prior.read(at).rgb;
     const float3 driven = metal::max(target + response.overdrive * (target - held), 0.0F);
     const float3 slowness = metal::select(float3(response.fall), float3(response.rise), target > held);
@@ -58,9 +58,9 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const imaging_display_face face = screen.face;
     const imaging_display_wall wall = screen.wall;
     const float2 count = float2(imaging_display_faces(wall));
-    const float2 place = shading::sample_position(at) / float2(texture_extent(dose)) * count;
+    const float2 place = graphics::shading::sample_position(at) / float2(texture_extent(dose)) * count;
     const float2 index = metal::min(metal::floor(place), count - 1.0F);
-    const auto shown = display::wall_face(face, wall, uint2(index));
+    const auto shown = graphics::imaging::wall_face(face, wall, uint2(index));
     const float2 texels = float2(texture_extent(light));
     const float2 extent = float2(face.size) / shown.span * texels * count / float2(texture_extent(dose));
     const float3 given = area_average(light, shown.place((place - index) * float2(face.size)) * texels, extent).rgb;
@@ -126,16 +126,16 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const imaging_display_wall wall = machine.screen.wall;
     const float2 count = float2(imaging_display_pictures(wall));
     const uint lines = machine.beam.lines.count * uint(count.y);
-    const float2 whole = shading::sample_position(at) / float2(beam.get_width(), lines);
+    const float2 whole = graphics::shading::sample_position(at) / float2(beam.get_width(), lines);
     const float2 index = metal::min(metal::floor(whole * count), count - 1.0F);
     const float2 place = whole * count - index;
     const float2 size = face.size;
-    const auto shown = display::wall_face(face, wall, uint2(index));
+    const auto shown = graphics::imaging::wall_face(face, wall, uint2(index));
     const float2 texels = float2(texture_extent(picture));
     const float2 corner = shown.place(float2(0.0F)) * texels;
     const float2 extent = size / shown.span * texels;
     const float2 drawn = metal::is_null_texture(load) ? float2(0.0F) : load.sample(smooth, float2((index.x + 0.5F) / count.x, whole.y), metal::level(0.0F)).xy;
-    const display::Raster raster{&machine, drawn};
+    const graphics::imaging::Raster raster{&machine, drawn};
     const float texel = raster.swept().x / extent.x;
     const float3 dark = raster.spot(float3(0.0F));
     const float3 error = raster.landing((place - 0.5F) * size, 0U);
@@ -143,14 +143,14 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const float width = stride * texel;
     const float reached = (place.x - 0.5F) * size.x + 0.5F * raster.swept().x;
     const float2 ends = (reached + float2(-1.0F, 1.0F) * raster.reach(error)) / width;
-    const auto swept = [&](const display::Beam held, const float column, const float columns) {
+    const auto swept = [&](const graphics::imaging::Beam held, const float column, const float columns) {
         const float3 light = area_average(picture, corner + float2(column * stride, place.y * extent.y), float2(columns * stride, extent.y / float(machine.beam.lines.count))).rgb;
         const float3 radius = raster.spot(light);
-        const float3 share = light * display::crossed(reached - error - column * width, float3(0.5F * columns * width), radius);
-        return display::Beam{held.energy + share, held.radius + share * radius};
+        const float3 share = light * graphics::imaging::crossed(reached - error - column * width, float3(0.5F * columns * width), radius);
+        return graphics::imaging::Beam{held.energy + share, held.radius + share * radius};
     };
     const auto land = [&] {
-        const display::Beam landed = display::fold_reached<128U>(ends, metal::ceil(extent.x / stride), display::Beam{}, swept);
+        const graphics::imaging::Beam landed = graphics::imaging::fold_reached<128U>(ends, metal::ceil(extent.x / stride), graphics::imaging::Beam{}, swept);
         beam.write(float4(landed.energy, 1.0F), at);
         beam.write(float4(safe_div(landed.radius, landed.energy, dark), 1.0F), at + uint2(0U, lines));
     };
@@ -191,16 +191,16 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
     const uint2 at = grid_position();
     const imaging_display_wall wall = machine.screen.wall;
     const float2 size = machine.screen.face.size;
-    const display::Raster raster{&machine, float2(scanned && !metal::is_null_texture(supply) ? supply.sample(smooth, float2(0.5F), metal::level(0.0F)).y : 0.0F)};
-    const display::Mask mask{&machine.screen, display::Pictured_tile{tile}};
-    const auto glow = [&](const float2 point, const display::Wall_face shown) {
+    const graphics::imaging::Raster raster{&machine, float2(scanned && !metal::is_null_texture(supply) ? supply.sample(smooth, float2(0.5F), metal::level(0.0F)).y : 0.0F)};
+    const graphics::imaging::Mask mask{&machine.screen, graphics::imaging::Pictured_tile{tile}};
+    const auto glow = [&](const float2 point, const graphics::imaging::Wall_face shown) {
         const float2 lit = scanned ? point / raster.swept() * size : point;
         return (scanned ? raster.gathered() : 1.0F) * halo.sample(bordered, shown.place(lit + 0.5F * size), metal::level(0.0F)).rgb;
     };
-    const auto beamed = [&](const display::Sight sight, const display::Wall_face shown) {
+    const auto beamed = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) {
         const float2 count = float2(imaging_display_pictures(wall));
         const float2 index = wall.repeated != 0U ? float2(0.0F) : float2(shown.index);
-        const auto half_of = [&](const metal::texture2d<float> plane, const display::Footprint place, const float half_index) {
+        const auto half_of = [&](const metal::texture2d<float> plane, const graphics::imaging::Footprint place, const float half_index) {
             constexpr uint taps = 16U;
             const float inset = 0.5F * count.x / float(plane.get_width());
             const Steps<taps> steps(metal::max(metal::ceil(0.5F * place.extent.x / (2.0F * inset)), 1.0F));
@@ -210,20 +210,22 @@ inline auto pictured_wall(const metal::texture2d<float> surface) {
                 return held + plane.sample(smooth, uv, metal::level(0.0F)).rgb / float(steps.count);
             });
         };
-        const auto aged = [&](const display::Footprint place) { return worn(dose, machine.screen, shown.index, place.center); };
-        const auto landed = [&](const display::Footprint place) { return display::Beam{aged(place) * half_of(picture, place, 0.0F), half_of(picture, place, 1.0F)}; };
-        const auto older = [&](const display::Footprint place, const display::Beam current) { return metal::is_null_texture(prior) ? current.energy : aged(place) * half_of(prior, place, 0.0F); };
+        const auto aged = [&](const graphics::imaging::Footprint place) { return worn(dose, machine.screen, shown.index, place.center); };
+        const auto landed = [&](const graphics::imaging::Footprint place) { return graphics::imaging::Beam{aged(place) * half_of(picture, place, 0.0F), half_of(picture, place, 1.0F)}; };
+        const auto older = [&](const graphics::imaging::Footprint place, const graphics::imaging::Beam current) {
+            return metal::is_null_texture(prior) ? current.energy : aged(place) * half_of(prior, place, 0.0F);
+        };
         return raster.light(view, sight, landed, older, glow(sight.point, shown), mask);
     };
-    const auto held = [&](const display::Sight sight, const display::Wall_face shown) {
+    const auto held = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) {
         const float2 texels = float2(texture_extent(picture));
-        const auto read = [&](const display::Wall_face on, const display::Footprint cell, const bool older) {
+        const auto read = [&](const graphics::imaging::Wall_face on, const graphics::imaging::Footprint cell, const bool older) {
             const auto source = older && !metal::is_null_texture(prior) ? prior : picture;
             return worn(dose, machine.screen, on.index, cell.center / size) * area_average(source, on.place(cell.center) * texels, cell.extent / on.span * texels).rgb;
         };
         const auto dimmed = [&](const float2 place) { return metal::is_null_texture(supply) ? 1.0F : metal::saturate(cubic_bspline(supply, place * float2(texture_extent(supply))).r); };
-        return display::cell_light(&machine, view, sight, shown, mask, read, dimmed);
+        return graphics::imaging::cell_light(&machine, view, sight, shown, mask, read, dimmed);
     };
-    const auto light = [&](const display::Sight sight, const display::Wall_face shown) { return float4(scanned ? beamed(sight, shown) : held(sight, shown), 1.0F); };
-    output.write(display::seen(&machine, view, shading::sample_position(at + window.xy), float2(window.zw), light, glow, pictured_wall(surface)), at);
+    const auto light = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) { return float4(scanned ? beamed(sight, shown) : held(sight, shown), 1.0F); };
+    output.write(graphics::imaging::seen(&machine, view, graphics::shading::sample_position(at + window.xy), float2(window.zw), light, glow, pictured_wall(surface)), at);
 }

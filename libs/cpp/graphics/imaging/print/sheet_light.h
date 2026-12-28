@@ -54,7 +54,7 @@ MEANING("Thin sheet a renderer lights, from what the planes of a finished one ho
             float4(safe_div(specular.rgb - open * shading_surface_index_reflect(bare.ior), float3(plated), bare.conductor.rgb), plated),
             float4(safe_div(given, float3(glow), bare.fluorescence.rgb), metal::min(glow, 1.0F)),
             float2(emission.a > 0.0F ? emission.a : bare.fluorescence_band.x, bare.fluorescence_band.y));
-    return shading::lit_through(face, shading::Sheet{metal::saturate(safe_div(color, float3(open)) - given), metal::saturate(transmission.rgb)});
+    return graphics::shading::lit_through(face, graphics::shading::Sheet{metal::saturate(safe_div(color, float3(open)) - given), metal::saturate(transmission.rgb)});
 }
 
 // --- [LAMP]
@@ -76,11 +76,11 @@ inline auto imaging_sheet_light::shade(const float2 slope, const float lit, cons
 template <typename Mirror>
 inline auto imaging_sheet_light::highlight(const float2 slope, const float roughness, const Mirror mirror, const float3 view) const -> float3 {
     const float3 lamp = direction();
-    const metal::float3x3 frame = shading::basis(float3(-slope, 1.0F));
+    const metal::float3x3 frame = graphics::shading::basis(float3(-slope, 1.0F));
     const float3 leaving = view * frame;
     const float3 incident = lamp * frame;
     const float seen = M_PI_F * (1.0F - ambient) * (1.0F - polarized) / lamp.z;
-    return seen > 0.0F && incident.z > 0.0F && leaving.z > 0.0F ? seen * shading::Microfacets::rough(roughness).mirrored(leaving, incident, spread, mirror).value : float3(0.0F);
+    return seen > 0.0F && incident.z > 0.0F && leaving.z > 0.0F ? seen * graphics::shading::Microfacets::rough(roughness).mirrored(leaving, incident, spread, mirror).value : float3(0.0F);
 }
 
 template <typename Rise>

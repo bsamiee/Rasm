@@ -63,8 +63,8 @@ struct Chart_borders {
         const uint2 own = site(texel);
         const uint past = row(texel);
         const imaging_continuation held =
-            past != 0U ? rows[past - 1U] : imaging_continuation{{own.x, own.y}, packed_float2(shading::sample_position(own)), packed_float2(1.0F, 0.0F), packed_float2(0.0F, 1.0F)};
-        const float2 aside = shading::sample_position(texel) * scale() - shading::sample_position(own);
+            past != 0U ? rows[past - 1U] : imaging_continuation{{own.x, own.y}, packed_float2(graphics::shading::sample_position(own)), packed_float2(1.0F, 0.0F), packed_float2(0.0F, 1.0F)};
+        const float2 aside = graphics::shading::sample_position(texel) * scale() - graphics::shading::sample_position(own);
         return with<&imaging_continuation::texel>(held, packed_float2((float2(held.texel) + aside.x * float2(held.right) + aside.y * float2(held.down)) / scale()));
     }
 
@@ -361,8 +361,10 @@ struct Level {
     const Texture_level finer{heights, metal::subsat(seen.level, 1U)};
     const float2 ratio = float2(texture_extent(finer)) / float2(extent);
     const auto highest = [&](const uint2 at, const float, const float found) { return metal::max(found, finer.read(at).r); };
-    const float peak = seen.level > 0U ? fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), texture_extent(finer), height, highest) : height;
-    const auto sampled = [&](const float2 offset, const float level) { return domain_sample(heights, continued(), (shading::sample_position(pixel) + offset) * scale, level + float(seen.level)).r; };
+    const float peak = seen.level > 0U ? fold_footprint(Footprint(graphics::shading::sample_position(pixel) * ratio, ratio), texture_extent(finer), height, highest) : height;
+    const auto sampled = [&](const float2 offset, const float level) {
+        return domain_sample(heights, continued(), (graphics::shading::sample_position(pixel) + offset) * scale, level + float(seen.level)).r;
+    };
     const auto horizon = [&](const float2 heading, const float radius, const float from, const float least) {
         const imaging_relief_sky_view search{.radius = radius, .steps = 1U + uint(metal::ceil(metal::log2(float(metal::max(extent.x, extent.y)))))};
         return metal::any(heading != 0.0F) ? horizon_slope(sampled, size, search, from, safe_normalize(heading), least) : least;
@@ -512,7 +514,7 @@ struct Level {
     const float4 loose = read_or(held[plane_matter], pixel, float4(0.0F));
     const float4 salts = read_or(held[plane_crust], pixel, float4(0.0F));
     const Exchange exchange = level.exchanged(pixel, arrived != nullptr ? arrived[pixel.y * level.borders.extent.x + pixel.x] : imaging_relief_crossing{});
-    const auto control = [&](const imaging_erosion_role role, const float4 absent) { return averaged(given[role], shading::sample_position(pixel), level.borders.extent, absent); };
+    const auto control = [&](const imaging_erosion_role role, const float4 absent) { return averaged(given[role], graphics::shading::sample_position(pixel), level.borders.extent, absent); };
     const float2 dose = *doses / stance.w;
     const float travel = step_length() * stance.w;
     const float limit = 0.5F * stable_share();

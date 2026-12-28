@@ -418,7 +418,7 @@ static inline auto convert_display_encoding(const float4 color, const shading_co
 template <typename Layer>
 inline auto Layer_site<Layer>::soft(const float2 at, const metal::float2x2 spread) const -> float4 {
     struct Levels {
-        blurs::Overlapping_levels levels;
+        graphics::imaging::Overlapping_levels levels;
         Texture_layer layer;
         Site site;
 
@@ -436,11 +436,12 @@ inline auto Layer_site<Layer>::soft(const float2 at, const metal::float2x2 sprea
         }
     };
 
-    const auto gathered = [&]() __attribute__((always_inline)) { return blurs::gathered(clamped_linear(), at, spread, site.reads, site.draw()); };
+    const auto gathered = [&]() __attribute__((always_inline)) { return graphics::imaging::gathered(clamped_linear(), at, spread, site.reads, site.draw()); };
     const auto softened = [&]() __attribute__((always_inline)) {
         if constexpr (metal::is_same_v<Layer, Texture_layer>) {
             const auto measured = [&] {
-                const float4 color = blurs::softened(Levels{{layer.levels, layer.canvas.zw}, layer, site}, at - layer.canvas.xy, blurs::spread_of(spread), site.reads, imaging_blur_edge_clamp);
+                const float4 color =
+                    graphics::imaging::softened(Levels{{layer.levels, layer.canvas.zw}, layer, site}, at - layer.canvas.xy, graphics::imaging::spread_of(spread), site.reads, imaging_blur_edge_clamp);
                 return float4(gamut_converted(color.rgb, site.encoding, {}), color.a);
             };
             return !metal::is_null_texture(layer.levels) && layer.levels.get_num_mip_levels() > 1U ? measured() : gathered();
@@ -457,7 +458,7 @@ inline auto Layer_site<Layer>::alone(const float2 at, const metal::float2x2 spre
         const auto ended = with<&Texture_layer::across, &Texture_layer::down>(layer, shading_texture_wrap_transparent_black, shading_texture_wrap_transparent_black);
         return Layer_site{with<&Site::bounds>(site, layer.canvas), ended}.soft(at, spread);
     } else {
-        return blurs::gathered([own = *this](const float2 point) { return own.site.linear(own.layer.sample(point)); }, at, spread, site.reads, site.draw());
+        return graphics::imaging::gathered([own = *this](const float2 point) { return own.site.linear(own.layer.sample(point)); }, at, spread, site.reads, site.draw());
     }
 }
 
@@ -579,7 +580,7 @@ template <typename Effect, bool Varied>
     const auto picture = [&](const uint index) { return rows.picture(images[index].texture, index); };
     const Site place{
         float4(float2(0.0F), float2(extent) * placed.pixel - margin.xy - margin.zw),
-        shading::sample_position(pixel) * placed.pixel - margin.xy,
+        graphics::shading::sample_position(pixel) * placed.pixel - margin.xy,
         placed.pixel,
         placed.encoding,
         placed.image != 0U ? picture(placed.image - 1U) : Effect_picture{}

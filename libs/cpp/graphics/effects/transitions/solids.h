@@ -327,7 +327,7 @@ template <typename Pictures>
     const Lamp lamp = Lamp::of(light);
     const auto sunlight = [&] {
         const float sine = metal::sin(0.5F * lamp.radius);
-        return shading::basis(lamp.direction) * Sample_point{at.lens}.cap(2.0F * sine * sine);
+        return graphics::shading::basis(lamp.direction) * Sample_point{at.lens}.cap(2.0F * sine * sine);
     };
     const float3 direction = lamp.radius > 0.0F ? sunlight() : lamp.direction;
     const auto occluded = [&](const float3 point, const float2 origin) {

@@ -84,7 +84,7 @@ PRESET(imaging_guide_measure, light_and_color) = {.light = {.rgb = {0.212639006F
 }
 #endif
 #else
-namespace guided {
+namespace graphics::imaging {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

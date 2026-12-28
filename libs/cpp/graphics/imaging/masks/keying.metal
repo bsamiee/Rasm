@@ -25,12 +25,12 @@
     };
     const auto keyed = [&] {
         const float2 extent = float2(texture_extent(output));
-        const blurs::Overlapping_levels seen{levels, extent, imaging_blur_edge_clamp};
+        const graphics::imaging::Overlapping_levels seen{levels, extent, imaging_blur_edge_clamp};
         const auto stops = [](const float4 held) { return present(light_stops(held.r / held.g), held.g > 0.0F); };
         const auto around = [&](const float share) {
             const float deviation = share * key.size / (4.0F * M_SQRT2_F);
             const float variance = deviation * deviation;
-            return stops(blurs::softened(seen, shading::sample_position(position), float3(variance, variance, 0.0F), reads, imaging_blur_edge_clamp));
+            return stops(graphics::imaging::softened(seen, graphics::shading::sample_position(position), float3(variance, variance, 0.0F), reads, imaging_blur_edge_clamp));
         };
         const float center = around(0.3F);
         const float4 surroundings(around(1.0F), around(2.0F), around(4.0F), around(8.0F));

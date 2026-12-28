@@ -18,7 +18,7 @@ constant uint sort_path [[function_constant(imaging_sort_constant_path)]];
 
 static inline auto taken_part(const shading_texture_table mask, const float2 share) -> bool { return metal::is_null_texture(mask) || coverage_read(mask, share) > 0.5F; }
 
-static inline auto sort_level(const sorting::Spans spans, const metal::texture2d<float, metal::access::read> scene, const uint2 pixel, const float moved) -> float {
+static inline auto sort_level(const Spans spans, const metal::texture2d<float, metal::access::read> scene, const uint2 pixel, const float moved) -> float {
     return spans.level(display_decoded(scene.read(pixel), spans.record.encoding), moved);
 }
 
@@ -32,9 +32,9 @@ static inline auto sort_level(const sorting::Spans spans, const metal::texture2d
     constant shading_motion_field& path [[buffer(0)]],
     constant imaging_sort_frame& frame [[buffer(1)]]) {
     const uint2 position = grid_position();
-    const auto field = shading::Motion_reader::over(motion, path, float2(frame.width, frame.height));
+    const auto field = graphics::shading::Motion_reader::over(motion, path, float2(frame.width, frame.height));
     const float2 seen = 0.25F * fold(Steps<4U>(), float2(0.0F), [&](const uint tap, const float2 held) {
-        const shading::Motion there = field.velocity((float2(position) + 0.25F + 0.5F * float2(uint2(tap & 1U, tap >> 1U))) * float(imaging_sort_heading_cell));
+        const graphics::shading::Motion there = field.velocity((float2(position) + 0.25F + 0.5F * float2(uint2(tap & 1U, tap >> 1U))) * float(imaging_sort_heading_cell));
         const float2 way = metal::saturate(there.confidence) * safe_normalize(there.offset);
         return metal::dot(way, held) < 0.0F ? held - way : held + way;
     });
@@ -56,12 +56,12 @@ static inline auto sort_level(const sorting::Spans spans, const metal::texture2d
     const uint2 position = grid_position();
     const uint2 size = texture_extent(scene);
     const float2 extent(size);
-    const float2 center = shading::sample_position(position);
-    const auto lines = sorting::Lines::over(parameters.angle, size, frame.upright != 0U, uint2(frame.origin.x, frame.origin.y));
-    const auto spans = sorting::Spans::of(parameters, false);
+    const float2 center = graphics::shading::sample_position(position);
+    const auto lines = Lines::over(parameters.angle, size, frame.upright != 0U, uint2(frame.origin.x, frame.origin.y));
+    const auto spans = Spans::of(parameters, false);
     const float level = sort_level(spans, scene, position, frame.follows != 0U ? 0.0F : spans.shift(lines.counted(lines.place(int2(position))).y));
     const auto carried = [&] {
-        const shading::Motion moved = shading::Motion_reader::over(motion, path, extent).velocity(center);
+        const graphics::shading::Motion moved = graphics::shading::Motion_reader::over(motion, path, extent).velocity(center);
         return previous.sample(edge_linear, center - frame.interval * moved.confidence * moved.offset).xy;
     };
     const float2 before = metal::is_null_texture(previous) ? float2(0.0F) : carried();
@@ -88,13 +88,13 @@ static inline auto sort_level(const sorting::Spans spans, const metal::texture2d
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(scene);
     const int2 at = int2(position) + int2(0, int(frame.first));
-    const auto lines = sorting::Lines::over(parameters.angle, extent, frame.upright != 0U, uint2(frame.origin.x, frame.origin.y));
-    const auto spans = sorting::Spans::of(parameters, lines.reversed);
+    const auto lines = Lines::over(parameters.angle, extent, frame.upright != 0U, uint2(frame.origin.x, frame.origin.y));
+    const auto spans = Spans::of(parameters, lines.reversed);
     const uint2 pixel = uint2(lines.pixel(at));
     const int2 own = lines.counted(at);
     const auto measured_there = [&] {
         const float level = sort_level(spans, scene, pixel, spans.shift(own.y));
-        return float2(level, float(spans.holds(level) && taken_part(mask, shading::sample_position(pixel) / float2(extent))));
+        return float2(level, float(spans.holds(level) && taken_part(mask, graphics::shading::sample_position(pixel) / float2(extent))));
     };
     const float4 key = spans.key(metal::is_null_texture(levels) ? measured_there() : levels.read(pixel).xy);
     const bool starts = at.x > 0 && (own.y != lines.counted(at - int2(1, 0)).y || spans.starts(own));
@@ -114,18 +114,18 @@ static inline auto sort_level(const sorting::Spans spans, const metal::texture2d
     const uint2 position = grid_position();
     const uint2 extent = texture_extent(scene);
     const int2 at = int2(position) + int2(0, int(frame.first));
-    const auto lines = sorting::Lines::over(parameters.angle, extent, frame.upright != 0U, uint2(frame.origin.x, frame.origin.y));
+    const auto lines = Lines::over(parameters.angle, extent, frame.upright != 0U, uint2(frame.origin.x, frame.origin.y));
     const uint2 pixel = sort_path == imaging_sort_path_lines ? uint2(lines.pixel(at)) : position;
-    const float2 center = shading::sample_position(pixel);
+    const float2 center = graphics::shading::sample_position(pixel);
     const auto walked = [&] {
-        const auto spans = sorting::Spans::of(parameters, false);
+        const auto spans = Spans::of(parameters, false);
         const auto ordered = [&](const float2 place) {
-            const float2 level = shading::inside_extent(place, extent) ? found.read(uint2(place)).xy : float2(0.0F);
+            const float2 level = graphics::shading::inside_extent(place, extent) ? found.read(uint2(place)).xy : float2(0.0F);
             return spans.order(level.x, level.y > 0.5F);
         };
         const auto heading = [&](const float2 place) {
             const float2 way = headings.sample(edge_linear, place / float(imaging_sort_heading_cell)).xy;
-            return shading::Motion{way, metal::length(way), 0.0F};
+            return graphics::shading::Motion{way, metal::length(way), 0.0F};
         };
         return spans.walked(center, ordered, heading);
     };

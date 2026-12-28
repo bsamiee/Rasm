@@ -118,8 +118,6 @@ MEANING("Farthest a pixel can take its color from, right and down in pixels. Pas
 #endif
 #else
 
-namespace sorting {
-
 // --- [VALUES] --------------------------------------------------------------------------
 
 constexpr constant uint absent = ~0U;
@@ -290,7 +288,7 @@ struct Spans {
         const Steps<middle - 1U> steps(metal::min(reach / stride, side - 1.0F));
         const auto advanced = [&](const float2 at, const float2 before) {
             const auto headed = [&](const float2 point) {
-                const shading::Motion seen = heading(point);
+                const graphics::shading::Motion seen = heading(point);
                 const float2 way = safe_normalize(seen.offset);
                 return seen.confidence <= 0.0F ? before : metal::dot(way, before) < 0.0F ? -way : way;
             };
@@ -324,6 +322,4 @@ struct Spans {
         return behind + ahead > 0U ? moved() : float2(0.0F);
     }
 };
-
-}
 #endif

@@ -155,12 +155,12 @@ template <typename Layer, typename Filter>
 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const imaging_guided record, const Layer_site<Layer> at) -> float4 {
-    return filtered(at, record.radius > 0.0F, [&](const float4 center, const auto around) __attribute__((always_inline)) { return guided::viewed(center, record, around); });
+    return filtered(at, record.radius > 0.0F, [&](const float4 center, const auto around) __attribute__((always_inline)) { return graphics::imaging::viewed(center, record, around); });
 }
 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto drawn(const imaging_nearby_tone record, const Layer_site<Layer> at) -> float4 {
-    return filtered(at, true, [&](const float4 center, const auto around) __attribute__((always_inline)) { return toning::viewed(center, record, around); });
+    return filtered(at, true, [&](const float4 center, const auto around) __attribute__((always_inline)) { return viewed(center, record, around); });
 }
 
 template <typename Layer>
@@ -208,7 +208,7 @@ static inline auto beyond_layer(const imaging_blur_edge edge) -> imaging_blur_ed
 
 template <typename Layer>
 [[gnu::always_inline]] static inline auto edged(const Layer_site<Layer> at, const imaging_blur_edge edge) {
-    return [=, wrap = blurs::wrap_of(edge)](const float2 place) {
+    return [=, wrap = graphics::imaging::wrap_of(edge)](const float2 place) {
         const float4 bounds = at.site.bounds;
         const auto repeated = [&] { return bounds.xy + wrapped_point(wrap, wrap, place - bounds.xy, bounds.zw).xy; };
         return at.site.linear(edge == imaging_blur_edge_transparent ? at.sample(place) : at.clamped(wrap_period(wrap, 1.0F) > 0.0F ? repeated() : place));
@@ -220,7 +220,7 @@ template <typename Layer, typename Read>
     const Site site = at;
     const imaging_blur blur = with<&imaging_blur::edge>(record, beyond_layer(record.edge));
     const auto shape = [&](const float2 uv, const float) { return site.image.sample(uv).a; };
-    return site.shown(blurs::view(blur, site, edged(at, record.edge), shape, mask.amount));
+    return site.shown(graphics::imaging::view(blur, site, edged(at, record.edge), shape, mask.amount));
 }
 
 template <typename Layer, typename Read>
@@ -228,7 +228,7 @@ template <typename Layer, typename Read>
     const Site site = at;
     const imaging_path_blur blur = with<&imaging_path_blur::edge, &imaging_path_blur::shutter>(record, beyond_layer(record.edge), with<&imaging_shutter::seconds>(record.shutter, 0.0F));
     const auto still = [](const float2, const float) { return float2(0.0F); };
-    return site.shown(blurs::view(blur, site, edged(at, record.edge), blurs::flow_of(blur, site, still), mask.amount, shading_encoding_gamut(site.encoding)));
+    return site.shown(graphics::imaging::view(blur, site, edged(at, record.edge), graphics::imaging::flow_of(blur, site, still), mask.amount, shading_encoding_gamut(site.encoding)));
 }
 
 // --- [LINES]
@@ -351,13 +351,13 @@ template <typename Layer>
     const imaging_display_face face = machine->screen.face;
     const imaging_display_backlight backlight = machine->cells.backlight;
     const float2 size = face.size;
-    const display::Mask mask{&machine->screen, display::No_tile{}};
-    const display::Raster raster{machine, float2(0.0F)};
+    const graphics::imaging::Mask mask{&machine->screen, graphics::imaging::No_tile{}};
+    const graphics::imaging::Raster raster{machine, float2(0.0F)};
     const bool scanned = machine->beam.lines.count > 0U;
     const float2 sweep = scanned ? raster.swept() : size;
     const auto place_of = [&](const float2 share) { return site.bounds.xy + share * site.bounds.zw; };
     const auto within = [](const float2 share) { return metal::all(share == metal::saturate(share)); };
-    const auto glow = [&](const float2 point, const display::Wall_face shown) {
+    const auto glow = [&](const float2 point, const graphics::imaging::Wall_face shown) {
         const float2 share = shown.place((point / sweep + 0.5F) * size);
         const float2 spread = M_SQRT1_2_F * imaging_display_halo_radius(face.glass) / shown.span * site.bounds.zw;
         const auto softened = [&] { return at.soft(place_of(share), metal::float2x2(float2(spread.x, 0.0F), float2(0.0F, spread.y))).rgb; };
@@ -367,20 +367,20 @@ template <typename Layer>
     // --- [BEAM]
 
     const auto picture = [&](const float2 share) { return within(share) ? at.clamped_linear()(place_of(share)) : float4(0.0F); };
-    const auto beamed = [&](const display::Sight sight, const display::Wall_face shown) {
-        const auto landed = [&](const display::Footprint place) {
+    const auto beamed = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) {
+        const auto landed = [&](const graphics::imaging::Footprint place) {
             const float2 swept((place.center.x - 0.5F) * size.x / sweep.x + 0.5F, place.center.y);
             const float3 light = picture(shown.place(swept * size)).rgb;
-            return display::Beam{light, raster.spot(light)};
+            return graphics::imaging::Beam{light, raster.spot(light)};
         };
-        const auto older = [](const display::Footprint, const display::Beam current) { return current.energy; };
+        const auto older = [](const graphics::imaging::Footprint, const graphics::imaging::Beam current) { return current.energy; };
         return float4(raster.light(record.view, sight, landed, older, glow(sight.point, shown), mask), picture(shown.place(sight.point + 0.5F * size)).a);
     };
 
     // --- [CELLS]
 
-    const auto held = [&](const display::Sight sight, const display::Wall_face shown) {
-        const auto read = [&](const display::Wall_face on, const display::Footprint cell, const bool) {
+    const auto held = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) {
+        const auto read = [&](const graphics::imaging::Wall_face on, const graphics::imaging::Footprint cell, const bool) {
             return area_mean<4U>(at, place_of(on.place(cell.center)), cell.extent / on.span * site.bounds.zw).rgb;
         };
         const auto level = [&](const uint2 zone) {
@@ -395,10 +395,10 @@ template <typename Layer>
             const Backlight_zones dimmed{uint2(backlight.columns, backlight.rows), level};
             return metal::all(dimmed.count > 0U) ? metal::saturate(bilinear(dimmed, place * float2(dimmed.count)).r) : 1.0F;
         };
-        return float4(display::cell_light(machine, record.view, sight, shown, mask, read, zones), 1.0F);
+        return float4(graphics::imaging::cell_light(machine, record.view, sight, shown, mask, read, zones), 1.0F);
     };
-    const auto light = [&](const display::Sight sight, const display::Wall_face shown) { return scanned ? beamed(sight, shown) : held(sight, shown); };
-    return site.shown(display::seen(machine, record.view, site.texel(), site.extent() / site.pixel, light, glow, [](const float2) { return float3(1.0F); }));
+    const auto light = [&](const graphics::imaging::Sight sight, const graphics::imaging::Wall_face shown) { return scanned ? beamed(sight, shown) : held(sight, shown); };
+    return site.shown(graphics::imaging::seen(machine, record.view, site.texel(), site.extent() / site.pixel, light, glow, [](const float2) { return float3(1.0F); }));
 }
 
 // --- [FAULTS]
@@ -412,7 +412,8 @@ template <typename Layer, typename Element>
     const float2 point = site.centered() / site.pixel;
     const auto read = elements.scatter(__builtin_offsetof(imaging_glitch_settings, blocks), site.middle(), site.pixel * glitch.scale(extent));
     const bool numbered = site.image.numbers();
-    const auto field = numbered ? shading::Motion_reader::over(site.image.texture, glitch.motion, extent, site.image.size()) : shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
+    const auto field = numbered ? graphics::shading::Motion_reader::over(site.image.texture, glitch.motion, extent, site.image.size())
+                                : graphics::shading::Motion_reader::over(site.image.texture, glitch.motion, extent);
     const auto drag = [&](const float2 place) {
         const float2 corner = place + 0.5F * extent;
         return numbered ? field.followed([&](const float2 texel) { return field.weighed(site.image, texel); }, corner, 1.0F) : field(corner, 1.0F);

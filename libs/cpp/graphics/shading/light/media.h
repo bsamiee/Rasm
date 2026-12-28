@@ -11,7 +11,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-namespace shading {
+namespace graphics::shading {
 
 constexpr constant float isotropic_phase = 0.25F * M_1_PI_F;
 constexpr constant float two_stream_scattering = 0.75F;
@@ -113,7 +113,7 @@ static_assert(__builtin_offsetof(shading_medium_settings, emission) == 24U && __
 #endif
 
 #ifdef __METAL_VERSION__
-namespace shading {
+namespace graphics::shading {
 
 // --- [PHASE_FUNCTIONS]
 
@@ -407,7 +407,7 @@ static inline auto phase_of(const shading_medium_settings parameters) -> shading
 
 }
 
-inline auto shading_medium_phase_lobe::operator()(const float cosine) const -> float { return shading::draine(cosine, asymmetry, alpha); }
+inline auto shading_medium_phase_lobe::operator()(const float cosine) const -> float { return graphics::shading::draine(cosine, asymmetry, alpha); }
 
 inline auto shading_medium_phase_lobe::cosine(const float draw) const -> float {
     constexpr uint rounds = 8U;

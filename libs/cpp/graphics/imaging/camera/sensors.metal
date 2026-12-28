@@ -41,7 +41,7 @@ struct Raw_place {
 
     static auto of(const uint2 position, const imaging_sensor_capture& capture, constant shading_kernel_origin (&pixels)[2]) -> Raw_place {
         const float2 side = pixels_of(pixels[1]) / pixels_of(capture.whole);
-        return {shading::sample_position(position + uint2(capture.origin.x, capture.origin.y)) * side - pixels_of(pixels[0]), side};
+        return {graphics::shading::sample_position(position + uint2(capture.origin.x, capture.origin.y)) * side - pixels_of(pixels[0]), side};
     }
 
     auto average(const metal::texture2d<float, metal::access::read> image) const -> float4 { return area_average(image, center, metal::max(side, 1.0F)); }
@@ -135,7 +135,7 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
 
     const auto lit = [&] {
         const float4 stored = place.average(scene);
-        const float opened = capture.flicker.start + imaging_shutter_delay(capture.exposure.shutter, shading::sample_position(sensel) / float2(capture.whole.x, capture.whole.y));
+        const float opened = capture.flicker.start + imaging_shutter_delay(capture.exposure.shutter, graphics::shading::sample_position(sensel) / float2(capture.whole.x, capture.whole.y));
         const float3 change = float3(capture.flicker.depth) * (sensor_flicker_share(capture.flicker, opened, seconds) - 1.0F);
         const float3 steady = metal::is_null_texture(lamp) ? stored.rgb * (1.0F + change) : stored.rgb + change * place.average(lamp).rgb;
         const float3 smeared = metal::is_null_texture(columns) ? steady : steady + sensor.smear * columns.read(uint2(sensel.x * columns.get_width() / capture.whole.x, 0U)).rgb;
@@ -245,5 +245,5 @@ inline auto heat_kelvin(const float glow) -> float { return heat_rate / metal::l
     constant shading_kernel_origin (&pixels)[2] [[buffer(1)]]) {
     const uint2 position = grid_position();
     const float2 scale = pixels_of(capture.whole) / pixels_of(pixels[1]);
-    output.write(area_average(developed, (pixels_of(pixels[0]) + shading::sample_position(position)) * scale - pixels_of(capture.origin), metal::max(scale, 1.0F)), position);
+    output.write(area_average(developed, (pixels_of(pixels[0]) + graphics::shading::sample_position(position)) * scale - pixels_of(capture.origin), metal::max(scale, 1.0F)), position);
 }

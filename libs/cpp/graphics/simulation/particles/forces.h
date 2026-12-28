@@ -231,7 +231,7 @@ typedef struct SUBJECT(motion) simulation_particle_collision {
     FORCE
 #ifdef __METAL_VERSION__
     auto surface(const float3 point) const -> float4 {
-        const float3 local = shading::inverse_rotated(float4(turn), point - float3(center));
+        const float3 local = graphics::shading::inverse_rotated(float4(turn), point - float3(center));
         const float3 beyond = metal::abs(local) - (float3(extent) - radius);
         const float3 out = metal::max(beyond, 0.0F);
         const float widest = metal::max3(beyond.x, beyond.y, beyond.z);

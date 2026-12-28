@@ -15,19 +15,19 @@ constexpr constant uint paths_per_thread = 64U;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::always_inline]] static inline auto seen(const shading_surface_properties surface, const float3 view) {
-    return shading::viewed(shading::layered(surface, metal::float3x3(1.0F), metal::float3x3(1.0F)), {view});
+    return graphics::shading::viewed(graphics::shading::layered(surface, metal::float3x3(1.0F), metal::float3x3(1.0F)), {view});
 }
 
 static inline auto draws(const uint lane, const uint path) -> float3 { return unit_draws(lane, path, 1U).xyz; }
 
 template <typename Response>
-[[gnu::always_inline]] static inline auto sampled_light(const Response response, const shading::Light lamp, const uint key) -> float3 {
+[[gnu::always_inline]] static inline auto sampled_light(const Response response, const graphics::shading::Light lamp, const uint key) -> float3 {
     const auto evaluate = [&](const float3 light) { return response.evaluate(light); };
     return fold(Steps<paths_per_thread>(), float3(0.0F), [&](const uint path, const float3 sum) {
         const float3 random = sample_sequence(uint2(key, 0U), 0U, 0U, paths_per_thread).triple(path);
         const auto placed = lamp.sample(float3(0.0F), random.yz);
-        const shading::Scattered seen = evaluate(placed.direction);
-        const shading::Sampled traced = response.sample(random, evaluate);
+        const graphics::shading::Scattered seen = evaluate(placed.direction);
+        const graphics::shading::Sampled traced = response.sample(random, evaluate);
         const auto found = lamp.found(float3(0.0F), traced.direction);
         return sum + seen.value * placed.radiance * safe_div(1.0F, placed.density + seen.density) + traced.throughput * found.radiance * safe_div(traced.density, traced.density + found.density);
     }) / float(paths_per_thread);
@@ -48,11 +48,11 @@ template <typename Response>
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
     const auto evaluate = [&](const float3 light) __attribute__((noinline)) { return response.evaluate(light); };
     const auto traced = [&](const float3 random) {
-        const shading::Sampled sampled = response.sample(random, evaluate);
+        const graphics::shading::Sampled sampled = response.sample(random, evaluate);
         return float4(sampled.throughput, float(sampled.density > 0.0F));
     };
     const auto brute = [&](const float3 random) {
-        const shading::Scattered scattered = evaluate(shading::cap_direction(bearing(math_tau * random.x), 2.0F * random.y));
+        const graphics::shading::Scattered scattered = evaluate(graphics::shading::cap_direction(bearing(math_tau * random.x), 2.0F * random.y));
         return float4(scattered.value, scattered.density);
     };
     const float4 sum = fold(Steps<paths_per_thread>(), float4(0.0F), [&](const uint path, const float4 held) {
@@ -70,8 +70,8 @@ template <typename Response>
     const uint index [[thread_position_in_grid]]) {
     const uint item = index / repeats;
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
-    const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const device shading_light*>{lamps + item, 1U}, float3(0.0F)};
-    const float3 sampled = sampled_light(response, shading::Light{lamps[item]}, index);
+    const graphics::shading::Surroundings around{graphics::shading::Studio{}, graphics::shading::Lamps<1U, const device shading_light*>{lamps + item, 1U}, float3(0.0F)};
+    const float3 sampled = sampled_light(response, graphics::shading::Light{lamps[item]}, index);
     output[index] = packed_float2(response.lobes.lit(around).radiance.x, sampled.x);
 }
 
@@ -84,7 +84,7 @@ template <typename Response>
     struct Divided_room {
         float3 side;
 
-        auto arriving(const shading::Mirror_lobe lobe) const -> float3 {
+        auto arriving(const graphics::shading::Mirror_lobe lobe) const -> float3 {
             const float3 across(metal::dot(side, lobe.from_cosine(float3(1.0F, 0.0F, 0.0F))), metal::dot(side, lobe.from_cosine(float3(0.0F, 1.0F, 0.0F))), metal::dot(side, lobe.axis));
             return float3(0.5F + 0.5F * safe_normalize(across).z);
         }
@@ -93,9 +93,9 @@ template <typename Response>
     const uint item = index / repeats;
     const float3 side = float4(sides[item]).xyz;
     const auto response = seen(surfaces[item], float4(views[item]).xyz);
-    const auto lit = [&](const float3 toward) { return response.lobes.lit(shading::Surroundings{Divided_room{toward}, shading::Lamps<1U>{nullptr, 0U}, float3(0.0F)}).radiance.x; };
+    const auto lit = [&](const float3 toward) { return response.lobes.lit(graphics::shading::Surroundings{Divided_room{toward}, graphics::shading::Lamps<1U>{nullptr, 0U}, float3(0.0F)}).radiance.x; };
     const float2 sampled = fold(Steps<paths_per_thread>(), float2(0.0F), [&](const uint path, const float2 held) {
-        const shading::Sampled traced = response.sample(draws(index, path), [&](const float3 light) { return response.evaluate(light); });
+        const graphics::shading::Sampled traced = response.sample(draws(index, path), [&](const float3 light) { return response.evaluate(light); });
         return held + traced.throughput.x * float2(float(metal::dot(traced.direction, side) > 0.0F), 1.0F);
     });
     output[index] = packed_float2(0.5F * lit(side) / lit(float3(0.0F)), sampled.x / sampled.y);
@@ -111,8 +111,8 @@ template <typename Response>
     const shading_surface_properties held = surface;
     const auto response = seen(held, float4(view).xyz);
     const shading_light window = with<&shading_light::picture>(shading_light(windows[index / repeats]), panes);
-    const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const thread shading_light*>{&window, 1U}, float3(0.0F)};
-    const float3 sampled = sampled_light(response, shading::Light{window}, index);
+    const graphics::shading::Surroundings around{graphics::shading::Studio{}, graphics::shading::Lamps<1U, const thread shading_light*>{&window, 1U}, float3(0.0F)};
+    const float3 sampled = sampled_light(response, graphics::shading::Light{window}, index);
     output[index] = packed_float2(response.lobes.lit(around).radiance.x, sampled.x);
 }
 
@@ -124,11 +124,11 @@ template <typename Response>
     const float4 wall(walls[index]);
     const shading_surface_properties held = surface;
     const float3 toward = float3(1.0F, 1.0F, wall.z) * float4(view).xyz;
-    const shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), float3(0.0F, 0.0F, 1.0F)};
-    const auto at = shading::Lit_surface::facing(held, {.wall = float4(-wall.x, 0.0F, 0.0F, 0.0F), .wall_depth = wall.y}, plane, toward, {}, wall.w > 0.0F);
+    const graphics::shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), float3(0.0F, 0.0F, 1.0F)};
+    const auto at = graphics::shading::Lit_surface::facing(held, {.wall = float4(-wall.x, 0.0F, 0.0F, 0.0F), .wall_depth = wall.y}, plane, toward, {}, wall.w > 0.0F);
     const auto seen_along = [&](const float3 leaving) {
         const shading_light lamp{.shape = shading_light_shape_distant, .center = packed_float3(leaving), .angular_radius = 0.04F, .radiance = packed_float3(1.0F)};
-        const shading::Surroundings around{shading::Studio{}, shading::Lamps<1U, const thread shading_light*>{&lamp, 1U}, float3(0.0F)};
+        const graphics::shading::Surroundings around{graphics::shading::Studio{}, graphics::shading::Lamps<1U, const thread shading_light*>{&lamp, 1U}, float3(0.0F)};
         return at.walks ? at.viewed_from(toward, 1.0F).evaluate(refracted(leaving, float3(0.0F, 0.0F, 1.0F), held.ior)).value.x : at.lit(around, toward, 1.0F, 1.0F).radiance.x;
     };
     output[index] = packed_float2(seen_along(-toward), seen_along(float3(1.0F, 1.0F, -1.0F) * toward));
@@ -142,8 +142,8 @@ template <typename Response>
     const uint index [[thread_position_in_grid]]) {
     constexpr float3 facing(0.0F, 0.0F, 1.0F);
     const float4 steps(footprints[index / repeats]);
-    const auto flakes = shading::Flakes::of(crowds.x, crowds.z).mixed(shading::Flakes::of(crowds.y, crowds.z), shares[index / repeats]);
-    output[index] = shading::Glints{draws(index, 0U).xy, metal::float2x2(steps.xy, steps.zw), flakes}(shading::Microfacets::rough(crowds.w).distribution(facing), facing, 0.0F);
+    const auto flakes = graphics::shading::Flakes::of(crowds.x, crowds.z).mixed(graphics::shading::Flakes::of(crowds.y, crowds.z), shares[index / repeats]);
+    output[index] = graphics::shading::Glints{draws(index, 0U).xy, metal::float2x2(steps.xy, steps.zw), flakes}(graphics::shading::Microfacets::rough(crowds.w).distribution(facing), facing, 0.0F);
 }
 
 [[kernel]] void fiber_probe(device packed_float2* output [[buffer(0)]],
@@ -157,10 +157,10 @@ template <typename Response>
     const float3 axis(1.0F, 0.0F, 0.0F);
     const float3 forward(0.0F, 0.0F, 1.0F);
     const float3 normal = offset * metal::cross(forward, axis) + metal::sqrt(1.0F - offset * offset) * forward;
-    const auto response = shading::Fiber{fibers[item], float3(0.0F), axis, normal}({.view = along * axis + metal::sqrt(1.0F - along * along) * forward});
+    const auto response = graphics::shading::Fiber{fibers[item], float3(0.0F), axis, normal}({.view = along * axis + metal::sqrt(1.0F - along * along) * forward});
     const float2 sum = fold(Steps<paths_per_thread>(), float2(0.0F), [&](const uint path, const float2 held) {
         const float2 random = draws(index, path).xy;
-        const shading::Scattered scattered = response.evaluate(shading::cap_direction(bearing(math_tau * random.x), 2.0F * random.y));
+        const graphics::shading::Scattered scattered = response.evaluate(graphics::shading::cap_direction(bearing(math_tau * random.x), 2.0F * random.y));
         return held + float2(scattered.value.x, scattered.density);
     });
     output[index] = packed_float2(sum * (4.0F * M_PI_F / float(paths_per_thread)));

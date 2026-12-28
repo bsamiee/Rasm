@@ -18,9 +18,9 @@
     constant imaging_color_offset& record [[buffer(0)]]) {
     const imaging_color_offset offset = record;
     const uint2 position = grid_position();
-    const float2 at = shading::sample_position(position);
+    const float2 at = graphics::shading::sample_position(position);
     const float2 extent = float2(texture_extent(output));
-    const shading::Motion moved = shading::Motion_reader::over(motion, offset.motion, extent)(at, offset.trail);
+    const graphics::shading::Motion moved = graphics::shading::Motion_reader::over(motion, offset.motion, extent)(at, offset.trail);
     const float2 parted = offset.focus * read_or(radius, position, float4(0.0F)).r * bearing(offset.direction);
     output.write(float4(sampled_or(share, at / extent, float4(1.0F)).r * (parted + moved.confidence * moved.offset), 0.0F, 0.0F), position);
 }
@@ -41,8 +41,8 @@
 
     constexpr float apart MEANING("Pixels of blur between two surfaces of which one hides the other") = 0.5F;
     const uint2 position = grid_position();
-    const float2 at = shading::sample_position(position);
-    const Moving_picture<Blur_order> moving{picture, shading::Motion_reader::over(ways, field, float2(texture_extent(output))), choices, {radius}, tiles, apart};
+    const float2 at = graphics::shading::sample_position(position);
+    const Moving_picture<Blur_order> moving{picture, graphics::shading::Motion_reader::over(ways, field, float2(texture_extent(output))), choices, {radius}, tiles, apart};
     const float2 own = moving.velocity(at).offset;
     const auto laid = [&](const float offset) {
         const Moved_light seen = moving.seen(at, own, offset);

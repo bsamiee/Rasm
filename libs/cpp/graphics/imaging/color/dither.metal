@@ -182,7 +182,7 @@ struct Void_candidates {
         const float4 handed = opens ? mean() : float4(0.0F);
         const float4 phases = unit_draws(uint(row.row), spread.seed);
         const auto round_pixel = [&](const uint place, const int2 at, const float4 beside) {
-            const float4 source = plates ? area_average(input, shading::sample_position(uint2(at + origin)) * ratio, metal::max(ratio, 1.0F)) : input.read(uint2(at));
+            const float4 source = plates ? area_average(input, graphics::shading::sample_position(uint2(at + origin)) * ratio, metal::max(ratio, 1.0F)) : input.read(uint2(at));
             const float coverage = plates ? 1.0F : association(source.a);
             const float4 tone = plates ? source : lit(metal::saturate(source / coverage));
             const Rounding_step step = open ? between_levels(tone) : between_entries(tone);
@@ -195,7 +195,8 @@ struct Void_candidates {
             });
             const float4 arrived = opens ? metal::saturate(1.0F - 0.5F * rarity) * (passed[place] - handed) : passed[place];
             const float4 settled =
-                (metal::is_null_texture(standing) ? float4(0.0F) : restored(standing.sample(edge_linear, shading::sample_position(uint2(at)) / float(imaging_diffusion_front_rows)))) / coverage;
+                (metal::is_null_texture(standing) ? float4(0.0F) : restored(standing.sample(edge_linear, graphics::shading::sample_position(uint2(at)) / float(imaging_diffusion_front_rows))))
+                / coverage;
             const float4 wanted = metal::clamp(tone + settled + (along + arrived) / coverage, 2.0F * darkest - brightest, 2.0F * brightest - darkest);
             const int2 behind = at - int2(0, row.way == 0 ? 1 : row.way);
             const float4 above = opens || metal::is_null_texture(laid) || !inside(behind) ? tone : laid.read(uint2(behind));

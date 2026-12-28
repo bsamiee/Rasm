@@ -99,7 +99,7 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
     const constant imaging_kuwahara& stated [[buffer(0)]]) {
     const uint2 at = grid_position();
     const float2 extent = float2(texture_extent(output));
-    const float2 place = shading::sample_position(at) / extent;
+    const float2 place = graphics::shading::sample_position(at) / extent;
     const float side = metal::min(extent.x, extent.y);
     const imaging_kuwahara record = stated;
     const imaging_kuwahara brush = record.scaled(side, metal::is_null_texture(radii) ? 1.0F : metal::mix(record.least, 1.0F, coverage_read(radii, place)));
@@ -120,7 +120,7 @@ inline auto widened(const metal::texture2d<float, metal::access::read> paint, co
     const uint2 at = grid_position();
     const float4 pixel = picture.read(at);
     const auto finished = [&] {
-        const float2 place = shading::sample_position(at) * float2(texture_extent(flat)) / float2(texture_extent(output)) - 0.5F;
+        const float2 place = graphics::shading::sample_position(at) * float2(texture_extent(flat)) / float2(texture_extent(output)) - 0.5F;
         const float4 paint = widened(flat, pixel, place);
         const auto held = [&] {
             const float strength = edge_strength(picture, int2(at));

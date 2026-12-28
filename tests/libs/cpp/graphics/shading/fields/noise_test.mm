@@ -180,7 +180,7 @@ auto noise_input(int rank, shading_noise_basis basis, shading_perlin perlin, sha
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pixel wider than its cells sees its mean", "[native][gpu][shading][noise]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Scale and drift move every pattern, and a pixel wider than its cells sees its mean", "[native][gpu][shading][noise]") {
     const auto basis = GENERATE(from_range(magic_enum::enum_values<shading_noise_basis>()));
     const auto rank = GENERATE(1, 2, 3, 4);
     CAPTURE(basis, rank);
@@ -216,7 +216,7 @@ TEST_CASE_METHOD(shading::Probes, "Scale and drift move every pattern, and a pix
     CHECK_THAT(seen, WithinAbs(mean, 0.2 * deviation));
 }
 
-TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form in the noise beneath it", "[native][gpu][shading][noise]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "One octave of each terrain is its closed form in the noise beneath it", "[native][gpu][shading][noise]") {
     const auto [kind, offset, terrain] = GENERATE(table<shading_fractal, float, double (*)(double, double)>(
         {{shading_fractal_multifractal, 0.25F, [](double level, double lift) static { return 1 + level + lift; }},
             {shading_fractal_hetero_terrain, 0.5F, [](double level, double lift) static { return level + lift; }},
@@ -224,7 +224,7 @@ TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form
             {shading_fractal_ridged_multifractal, 1.0F, [](double level, double lift) static { return (lift - std::abs(level)) * (lift - std::abs(level)); }}}));
     CAPTURE(kind, offset);
     const auto sampled = [this](shading_perlin law) {
-        const auto inputs = shading::crossed(
+        const auto inputs = graphics::shading::crossed(
             [=](int rank, int step) {
                 const auto at = float(step);
                 return noise_input(rank, shading_noise_basis_perlin, law, {}, {(0.37F * at) + 0.11F, (-0.53F * at) + 0.29F, (0.71F * at) - 0.43F, (0.19F * at) + 0.61F});
@@ -239,7 +239,7 @@ TEST_CASE_METHOD(shading::Probes, "One octave of each terrain is its closed form
     CHECK_THAT(sampled({.fractal = kind, .offset = offset, .gain = 2}), Catch::Matchers::RangeEquals(expected, test::Tolerance{.absolute = 2e-6, .relative = 2e-6}));
 }
 
-TEST_CASE_METHOD(shading::Probes, "Dual operations carry the slope, curvature and lost variance their inputs realise", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Dual operations carry the slope, curvature and lost variance their inputs realise", "[gpu][shading][noise]") {
     constexpr auto operations = magic_enum::enum_values<shading_dual_case>();
     constexpr std::array middles{1.5F, 0.7F, 0.5F};
     constexpr std::array bilinear{shading_dual_case_product, shading_dual_case_mix, shading_dual_case_ordered, shading_dual_case_square};
@@ -275,7 +275,7 @@ TEST_CASE_METHOD(shading::Probes, "Dual operations carry the slope, curvature an
     magic_enum::enum_for_each<shading_dual_case>(examined);
 }
 
-TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the energy of their slopes at any distance, and repeat over their period", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Patterns keep the mean, the variance and the energy of their slopes at any distance, and repeat over their period", "[gpu][shading][noise]") {
     constexpr auto patterns = magic_enum::enum_values<shading_pattern_case>();
     constexpr float step = 0x1p-11F;
     constexpr int period = 7;
@@ -323,7 +323,7 @@ TEST_CASE_METHOD(shading::Probes, "Patterns keep the mean, the variance and the 
     magic_enum::enum_for_each<shading_pattern_case>(examined);
 }
 
-TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged by whole periods", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Cells keep one site per identity, unchanged by whole periods", "[gpu][shading][noise]") {
     constexpr int period = 11;
     const auto points = std::views::indices(4096U) | std::views::transform([](unsigned index) static {
         const auto row = index / 64U;
@@ -341,7 +341,7 @@ TEST_CASE_METHOD(shading::Probes, "Cells keep one site per identity, unchanged b
     CHECK(sites.size() >= 100U);
 }
 
-TEST_CASE_METHOD(shading::Probes, "A Boolean model covers the share its law states, drawn or past the budget of visits", "[gpu][shading][noise]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A Boolean model covers the share its law states, drawn or past the budget of visits", "[gpu][shading][noise]") {
     const auto share = GENERATE(0.2F, 0.8F, 2.0F);
     const auto pixel = GENERATE(0.0F, 0.125F, 2.0F);
     CAPTURE(share, pixel);
@@ -354,7 +354,7 @@ TEST_CASE_METHOD(shading::Probes, "A Boolean model covers the share its law stat
     CHECK_THAT(mean, WithinAbs(-std::expm1(-double(share)), 0.02));
 }
 
-TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii follow the unit lattice", "[native][gpu][shading][noise]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Unjittered Voronoi distances and cell radii follow the unit lattice", "[native][gpu][shading][noise]") {
     constexpr std::array features{shading_voronoi_feature_f1, shading_voronoi_feature_f2};
     constexpr std::array boundaries{shading_voronoi_feature_distance_to_edge, shading_voronoi_feature_n_sphere_radius};
     constexpr std::array powers{0.5F, 1.0F, 2.0F, 3.0F, inf};
@@ -362,7 +362,8 @@ TEST_CASE_METHOD(shading::Probes, "Unjittered Voronoi distances and cell radii f
     const auto lattice = [](int rank, shading_voronoi_feature feature, float exponent) static {
         return noise_input(rank, shading_noise_basis_voronoi, {}, {.feature = feature, .exponent = exponent, .randomness = 0}, {-2.6875F, 5.1875F, 0.40625F, -0.0625F});
     };
-    const auto inputs = std::views::concat(shading::crossed(lattice, ranks, features, powers), shading::crossed(lattice, ranks, boundaries, std::array{2.0F})) | std::ranges::to<std::vector>();
+    const auto inputs =
+        std::views::concat(graphics::shading::crossed(lattice, ranks, features, powers), graphics::shading::crossed(lattice, ranks, boundaries, std::array{2.0F})) | std::ranges::to<std::vector>();
     const auto result = probe<float>("noise_probe", inputs.size(), inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [](const auto& entry) static {
         const auto [input, actual] = entry;

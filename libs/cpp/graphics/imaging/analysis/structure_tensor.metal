@@ -19,7 +19,7 @@ constant uint stated_source [[function_constant(structure_constant_source)]];
     constexpr float strongest = 4096.0F;
     const uint structure_source = is_function_constant_defined(stated_source) ? stated_source : uint(structure_source_picture);
     const uint2 position = grid_position();
-    const float2 at = shading::sample_position(position);
+    const float2 at = graphics::shading::sample_position(position);
     const float2 extent = float2(texture_extent(source));
     const Outline_marks marks{outlines};
     const bool covering = structure_source == structure_source_positions;

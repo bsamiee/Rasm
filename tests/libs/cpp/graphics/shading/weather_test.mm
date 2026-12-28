@@ -44,7 +44,8 @@ auto mean_of(std::ranges::input_range auto&& values) -> double { return std::ran
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Rings stand as high as in the rain tank of Craeye, Sobieski and Bliven, each drop by its squared momentum, and hide as much from afar", "[gpu][shading][weather]") {
+TEST_CASE_METHOD(
+    graphics::shading::Probes, "Rings stand as high as in the rain tank of Craeye, Sobieski and Bliven, each drop by its squared momentum, and hide as much from afar", "[gpu][shading][weather]") {
     const auto [rate, tank] = GENERATE(table<float, double>({{12.9F, 0.493}, {25.8F, 0.890}, {51.3F, 1.336}, {76.8F, 1.668}}));
     CAPTURE(rate);
     const shading_weather_precipitation fall{.rate = rate, .temperature = 270, .seed = 5};

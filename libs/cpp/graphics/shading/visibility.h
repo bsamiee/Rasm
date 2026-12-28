@@ -59,7 +59,7 @@ static_assert(sizeof(shading_visibility_contact) == 32U && alignof(shading_visib
 #endif
 
 #ifdef __METAL_VERSION__
-namespace shading {
+namespace graphics::shading {
 
 struct Occlusion_texel {
     float occlusion;

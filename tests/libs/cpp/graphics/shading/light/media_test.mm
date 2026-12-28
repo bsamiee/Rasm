@@ -47,7 +47,7 @@ auto lobes(shading_medium_phase_lobe first, shading_medium_phase_lobe second, fl
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Phase functions integrate to one and spreading octaves keep the energy a buried beam still carries", "[gpu][shading][medium]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Phase functions integrate to one and spreading octaves keep the energy a buried beam still carries", "[gpu][shading][medium]") {
     constexpr std::uint32_t samples = 32'768;
     constexpr float depth = 3;
     const std::vector media{
@@ -71,7 +71,7 @@ TEST_CASE_METHOD(shading::Probes, "Phase functions integrate to one and spreadin
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A tabulated phase function interpolates its table and draws cosines from its distribution", "[gpu][shading][medium]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A tabulated phase function interpolates its table and draws cosines from its distribution", "[gpu][shading][medium]") {
     constexpr NSUInteger width = 512;
     constexpr std::uint32_t samples = 4096;
     constexpr double asymmetry = 0.7;
@@ -91,11 +91,12 @@ TEST_CASE_METHOD(shading::Probes, "A tabulated phase function interpolates its t
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Light entering a slab that absorbs nothing leaves through its two faces", "[gpu][shading][medium]") {
-    const auto slabs = shading::crossed([](float asymmetry, float thickness, float cosine) static { return shading_slab_input{.asymmetry = asymmetry, .thickness = thickness, .cosine = cosine}; },
-        std::array{0.0F, 0.85F},
-        std::array{0.5F, 4.0F, 60.0F},
-        std::array{0.2F, 0.6F, 1.0F});
+TEST_CASE_METHOD(graphics::shading::Probes, "Light entering a slab that absorbs nothing leaves through its two faces", "[gpu][shading][medium]") {
+    const auto slabs =
+        graphics::shading::crossed([](float asymmetry, float thickness, float cosine) static { return shading_slab_input{.asymmetry = asymmetry, .thickness = thickness, .cosine = cosine}; },
+            std::array{0.0F, 0.85F},
+            std::array{0.5F, 4.0F, 60.0F},
+            std::array{0.2F, 0.6F, 1.0F});
     const auto result = probe<std::array<float, 2>>("slab_probe", slabs.size(), slabs);
     std::ranges::for_each(std::views::zip(slabs, result), [](const auto& entry) static {
         const auto& [slab, faces] = entry;
@@ -105,8 +106,8 @@ TEST_CASE_METHOD(shading::Probes, "Light entering a slab that absorbs nothing le
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Marched transmittance, emission and mean depth match their closed forms at any sample count", "[gpu][shading][medium]") {
-    const auto segments = shading::crossed(
+TEST_CASE_METHOD(graphics::shading::Probes, "Marched transmittance, emission and mean depth match their closed forms at any sample count", "[gpu][shading][medium]") {
+    const auto segments = graphics::shading::crossed(
         [](float extinction, float slope, std::uint32_t samples) static { return shading_segment_input{.extinction = extinction, .slope = slope, .length = 2.5F, .samples = samples}; },
         std::array{1e-4F, 0.02F, 0.7F, 6.0F},
         std::array{0.0F, 0.4F},
@@ -126,7 +127,7 @@ TEST_CASE_METHOD(shading::Probes, "Marched transmittance, emission and mean dept
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Samples toward a lamp average to its scattered light at any step count", "[gpu][shading][medium]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Samples toward a lamp average to its scattered light at any step count", "[gpu][shading][medium]") {
     constexpr std::uint32_t draws = 65'536;
     constexpr float radius = 0.01F;
     constexpr float radiance = 1 / (std::numbers::pi_v<float> * radius * radius);

@@ -144,7 +144,7 @@ template <typename Show>
     const imaging_film_burn burn = pass.burn;
     const Burn_grid grid = Burn_grid::of(pass.frame);
     const float pitch = grid.pitch();
-    const float2 place = shading::sample_position(cell);
+    const float2 place = graphics::shading::sample_position(cell);
     const float2 at = grid.point(place);
     const Burnt_film before = Burnt_film::of(state(place));
     const uint field = field_of(pass);
@@ -208,7 +208,7 @@ template <typename Dyes>
     constexpr uint most = 16U;
     const Burn_grid grid = Burn_grid::of(pass.frame);
     const float width = grid.pixels(pass.frame);
-    const float2 middle = pass.frame.texel(grid.point(shading::sample_position(cell)));
+    const float2 middle = pass.frame.texel(grid.point(graphics::shading::sample_position(cell)));
     const uint across = metal::max(Steps<most>(metal::ceil(0.5F * width)).count, 1U);
     return fold(Steps<most * most>(across * across), float4(0.0F), [&](const uint index, const float4 sum) {
         const float2 share = (float2(uint2(index % across, index / across)) + 0.5F) / float(across) - 0.5F;
@@ -424,7 +424,7 @@ inline auto shown_by(const metal::texture2d<float, metal::access::read> table, c
     const auto started = [&] { return holds_dyes ? averaged_dyes(pass, cell, dyes_of(pass, dyes)) : float4(0.0F, 0.0F, 0.0F, burn_unopened); };
     const auto advanced = [&] {
         const Burn_state state{before};
-        return !holds_dyes && pass.duration > 0.0F ? heated(pass, cell, state, shown_by(table, pass.frame.stage)).stored() : state(shading::sample_position(cell), uint(holds_dyes));
+        return !holds_dyes && pass.duration > 0.0F ? heated(pass, cell, state, shown_by(table, pass.frame.stage)).stored() : state(graphics::shading::sample_position(cell), uint(holds_dyes));
     };
     output.write(metal::is_null_texture(before) ? started() : advanced(), at);
 }
@@ -443,5 +443,5 @@ inline auto shown_by(const metal::texture2d<float, metal::access::read> table, c
         return metal::mix(float4(float3(0.0F), frame_line), held(found.texel), found.share);
     };
     const auto under = [&](const float2 place) { return pass.creeps != 0U ? crept(place) : held(place); };
-    output.write(burned(pass, shading::sample_position(at), under, Burn_state{state}, shown_by(table, pass.frame.stage)), at);
+    output.write(burned(pass, graphics::shading::sample_position(at), under, Burn_state{state}, shown_by(table, pass.frame.stage)), at);
 }

@@ -170,7 +170,7 @@ template <typename Read, typename Drag>
     const float2 unit = scale(extent);
     const bool follows = metal::any(float2(speeds) != 0.0F);
     const auto broken = [&](const Damage held, const float4 draw, const float2 offset, const float gain, const float share) {
-        const shading::Motion way = follows || carried != 0.0F ? drag(point - offset * unit) : shading::Motion{float2(0.0F), 1.0F, 0.0F};
+        const graphics::shading::Motion way = follows || carried != 0.0F ? drag(point - offset * unit) : graphics::shading::Motion{float2(0.0F), 1.0F, 0.0F};
         const float woken = follows ? way.confidence * linearstep(speeds[0], speeds[1], metal::length(way.offset) / side) : 1.0F;
         const float2 moved = side * float2(shift) * (2.0F * draw.xy - 1.0F) + float2(freeze) * offset * unit + carried * way.confidence * way.offset;
         return Damage{metal::mix(held.placed, gain * float4(moved, stops * (draw.yx - 0.5F)), share * woken), metal::mix(held.wrapped, gain * wraps, share * woken)};
@@ -232,7 +232,7 @@ template <typename Read, typename Drag>
         const auto slide = [&](const float index) {
             const auto dragged = [&]() __attribute__((always_inline)) {
                 const float middle = 0.5F * height * (edge(stream, index) + edge(stream, index + 1.0F));
-                const shading::Motion way = drag(side * middle * float2(-along.y, along.x));
+                const graphics::shading::Motion way = drag(side * middle * float2(-along.y, along.x));
                 return carried * way.confidence * pixel * metal::dot(way.offset, along);
             };
             return ragged * (2.0F * drawn(stream, index, 1U) - 1.0F) + (carried != 0.0F ? dragged() : 0.0F);

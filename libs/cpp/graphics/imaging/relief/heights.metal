@@ -119,7 +119,7 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
                 const uint2 near = uint2(int2(at) + step);
                 return metal::all(near < extent) && connected(near) && positions.read(near).w > 0.0F ? heights.read(near).r : NAN;
             });
-            const metal::float3x3 axes = shading::basis(normal, along);
+            const metal::float3x3 axes = graphics::shading::basis(normal, along);
             const float2 right = here.differential(axes[0]);
             const float2 up = here.differential(metal::sign(frame.w) * axes[1]);
             return float4(safe_div(float2(wedge(rise, up), wedge(right, rise)), float2(wedge(right, up))), 0.0F, metal::saturate(point.w));
@@ -132,11 +132,12 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
         const float2 slope = normal_slope(normal.xyz);
         return present(slope) ? float4(slope, 0.0F, normal.w) : float4(0.0F);
     };
-    const auto summed = fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), extent, metal::float2x4(0.0F), [&](const uint2 at, const float share, const metal::float2x4 held) {
-        const float4 slope = !measured ? stated(at) : metal::is_null_texture(positions) ? rising(at) : framed(at);
-        const float3 spread = read_or(spreads, at, float4(0.0F)).xyz + slope.xxy * slope.xyy;
-        return held + share * slope.w * metal::float2x4(float4(slope.xyz, 1.0F), float4(spread, 0.0F));
-    });
+    const auto summed =
+        fold_footprint(Footprint(graphics::shading::sample_position(pixel) * ratio, ratio), extent, metal::float2x4(0.0F), [&](const uint2 at, const float share, const metal::float2x4 held) {
+            const float4 slope = !measured ? stated(at) : metal::is_null_texture(positions) ? rising(at) : framed(at);
+            const float3 spread = read_or(spreads, at, float4(0.0F)).xyz + slope.xxy * slope.xyy;
+            return held + share * slope.w * metal::float2x4(float4(slope.xyz, 1.0F), float4(spread, 0.0F));
+        });
     const float covered = summed[0].w;
     const float2 mean = safe_div(summed[0].xy, float2(covered));
     const float3 variance = metal::max(safe_div(summed[1].xyz, float3(covered)) - mean.xxy * mean.xyy, float3(0.0F, -INFINITY, 0.0F));
@@ -152,7 +153,7 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
     constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const imaging_relief_domain own = domain_at(domain, positions, charts, pixel);
-    const auto [convexity, axis] = principal_curvature(relief_dual(heights, own, shading::sample_position(pixel), settings.radius), own.texel_size);
+    const auto [convexity, axis] = principal_curvature(relief_dual(heights, own, graphics::shading::sample_position(pixel), settings.radius), own.texel_size);
     output.write(float4(convexity, axis), pixel);
 }
 
@@ -164,7 +165,7 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(source);
     const float2 ratio = float2(extent) / float2(texture_extent(output));
-    const float3 pool = fold_footprint(Footprint(shading::sample_position(pixel) * ratio, ratio), extent, float3(0.0F), [&](const uint2 at, const float share, const float3 held) {
+    const float3 pool = fold_footprint(Footprint(graphics::shading::sample_position(pixel) * ratio, ratio), extent, float3(0.0F), [&](const uint2 at, const float share, const float3 held) {
         const float height = source.read(at)[channel & 3U];
         const float origin = held.x > 0.0F ? held.z : height;
         return present(height) ? float3(held.xy + share * read_or(shares, at, float4(1.0F)).r * float2(1.0F, height - origin), origin) : held;
@@ -178,7 +179,7 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
     constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const auto around = [&] {
-        const float2 at = shading::sample_position(pixel) * float2(texture_extent(coarser)) / float2(texture_extent(heights)) - 0.5F;
+        const float2 at = graphics::shading::sample_position(pixel) * float2(texture_extent(coarser)) / float2(texture_extent(heights)) - 0.5F;
         const float2 base = metal::floor(at);
         const float2 share = at - base;
         const float2 sum = unrolled<0, 4>(float2(0.0F), [&](const int index, const float2 held) {
@@ -318,7 +319,7 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
     constant imaging_relief_domain& domain [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const imaging_relief_domain own = domain_at(domain, positions, charts, pixel);
-    const float2 pull = float2(settings.drift) - relief_dual(heights, own, shading::sample_position(pixel), settings.radius).slope / float2(own.texel_size);
+    const float2 pull = float2(settings.drift) - relief_dual(heights, own, graphics::shading::sample_position(pixel), settings.radius).slope / float2(own.texel_size);
     output.write(float4(safe_div(pull, float2(metal::length(pull) + settings.steepness)), 0.0F, 1.0F), pixel);
 }
 
@@ -356,7 +357,7 @@ MEANING("Conjugate gradients on the differences of neighboring chart heights. Ev
     const auto sampled = [&](const uint plane, const Path path) { return domain_sample(sources[plane], domain, path.at, path.level); };
     const auto planes = [&](const auto plane) { return collected<imaging_relief_planes>([&](const uint index) { return metal::is_null_texture(outputs[index]) ? float4(0.0F) : plane(index); }); };
     const auto here = planes([&](const uint plane) { return sources[plane].read(pixel); });
-    const Path start{shading::sample_position(pixel), 0.0F, 0.0F};
+    const Path start{graphics::shading::sample_position(pixel), 0.0F, 0.0F};
     const bool averages = settings.carried == imaging_transport_average;
     const float sense = settings.carried == imaging_transport_highest ? 1.0F : -1.0F;
     const uint channel = metal::min(settings.channel, 3U);

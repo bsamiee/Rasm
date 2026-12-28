@@ -10,7 +10,7 @@
 #include "graphics/shading/textures.h"
 #include "signals.h"
 
-namespace video {
+namespace {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -606,7 +606,7 @@ template <typename Read>
     constant imaging_video_camera& camera [[buffer(1)]]) {
     const uint2 at = grid_position();
     const int column = int(at.x);
-    const auto clock = video::Raster_clock::of(sent, signal.get_width());
+    const auto clock = Raster_clock::of(sent, signal.get_width());
     const imaging_video_raster raster = clock.signal.standard.raster;
     const float gamma = clock.signal.standard.gamma;
     const auto scene = clock.field(at.y) != 0U && !metal::is_null_texture(later) ? later : picture;
@@ -621,7 +621,7 @@ template <typename Read>
         return apart ? float3(light(place - share * float2(camera.red)).r, green.g, light(place - share * float2(camera.blue)).b) : green;
     };
     const auto lagging = [&](const float3 seen) {
-        const float3 held = metal::powr(metal::max(component_code(prior.read(at).xyz / video::color_scale), 0.0F), gamma);
+        const float3 held = metal::powr(metal::max(component_code(prior.read(at).xyz / color_scale), 0.0F), gamma);
         return metal::mix(seen, held, metal::exp(-raster.line * float(raster.lines) / camera.lag));
     };
     const auto taken = [&](const float2 place) {
@@ -638,7 +638,7 @@ template <typename Read>
         const float3 level = taken(center);
         const float3 drawn = camera.detail > 0.0F ? outlined(level) : level;
         const float3 cut = metal::max(camera.clip > 0.0F ? metal::min(drawn, camera.clip) : drawn, 0.0F);
-        return video::color_scale * component_signal(cut + camera.noise * clock.grain(video::Disturbance::camera, column, at.y).xyz);
+        return color_scale * component_signal(cut + camera.noise * clock.grain(Disturbance::camera, column, at.y).xyz);
     };
     const auto raised = [&] { return encoded() * (1.0F - camera.setup) + float3(camera.setup, 0.0F, 0.0F); };
     signal.write(clock.seen(column, at.y) ? float4(raised(), 1.0F) : clock.blank(column, at.y), at);
@@ -649,9 +649,9 @@ template <typename Read>
 [[kernel]] void imaging_video_phase(
     metal::texture2d<float, metal::access::write> modulated [[texture(0)]], metal::texture2d<float, metal::access::read> signal [[texture(1)]], constant imaging_video_signal& sent [[buffer(0)]]) {
     const uint line = grid_position().y;
-    const auto clock = video::Raster_clock::of(sent, signal.get_width());
+    const auto clock = Raster_clock::of(sent, signal.get_width());
     const uint kind = uint(clock.order(line) & 1U);
-    const auto turned = [&](const uint column) { return metal::clamp(signal.read(uint2(column, line)).yz[kind] * video::secam_deviation[kind], -video::secam_swing, video::secam_swing) / clock.rate; };
+    const auto turned = [&](const uint column) { return metal::clamp(signal.read(uint2(column, line)).yz[kind] * secam_deviation[kind], -secam_swing, secam_swing) / clock.rate; };
     simd_scan<imaging_video_sample_limit / least_lanes>(signal.get_width(), turned, [&](const uint column, const float through) {
         modulated.write(float4(signal.read(uint2(column, line)).x, through - turned(column), 0.0F, 1.0F), uint2(column, line));
     });
@@ -669,18 +669,18 @@ template <typename Stage, auto& Passed>
     threadgroup float4 weights[imaging_video_tap_limit];
     threadgroup float4 samples[imaging_video_window_limit];
     const uint2 at = grid_position();
-    const video::Signal_line line{video::Raster_clock::of(sent, input.get_width()), {input}, {drive}, weights, samples, own, int(at.x), at.y};
+    const Signal_line line{Raster_clock::of(sent, input.get_width()), {input}, {drive}, weights, samples, own, int(at.x), at.y};
     const float4 value = Passed(stage, line);
     metal::all(at < texture_extent(output)) ? output.write(value, at) : void();
 }
 
-INSTANTIATE("imaging_video_encode", kernel, line_stage, imaging_video_band, video::encoded);
-INSTANTIATE("imaging_video_patch", kernel, line_stage, imaging_video_patch, video::patched);
-INSTANTIATE("imaging_video_transmit", kernel, line_stage, imaging_video_channel, video::transmitted);
-INSTANTIATE("imaging_video_demodulate", kernel, line_stage, imaging_video_decoder, video::demodulated);
-INSTANTIATE("imaging_video_decode", kernel, line_stage, imaging_video_decoder, video::decoded);
-INSTANTIATE("imaging_tape_record", kernel, line_stage, imaging_video_tape, video::recorded);
-INSTANTIATE("imaging_tape_play", kernel, line_stage, imaging_video_tape, video::played);
+INSTANTIATE("imaging_video_encode", kernel, line_stage, imaging_video_band, encoded);
+INSTANTIATE("imaging_video_patch", kernel, line_stage, imaging_video_patch, patched);
+INSTANTIATE("imaging_video_transmit", kernel, line_stage, imaging_video_channel, transmitted);
+INSTANTIATE("imaging_video_demodulate", kernel, line_stage, imaging_video_decoder, demodulated);
+INSTANTIATE("imaging_video_decode", kernel, line_stage, imaging_video_decoder, decoded);
+INSTANTIATE("imaging_tape_record", kernel, line_stage, imaging_video_tape, recorded);
+INSTANTIATE("imaging_tape_play", kernel, line_stage, imaging_video_tape, played);
 
 // --- [SYNCHRONIZING]
 
@@ -693,8 +693,8 @@ INSTANTIATE("imaging_tape_play", kernel, line_stage, imaging_video_tape, video::
     threadgroup float depths[imaging_video_lanes];
     threadgroup float4 samples[window];
     const uint line = grid_position().y;
-    const auto clock = video::Raster_clock::of(sent, component.get_width());
-    const video::Scanlines read{component};
+    const auto clock = Raster_clock::of(sent, component.get_width());
+    const Scanlines read{component};
     const float period = clock.signal.standard.raster.line;
     const float sync = clock.signal.standard.raster.sync;
     const auto candidate = [&](const uint index) { return float(index) / float(imaging_video_lanes) * period; };
@@ -730,7 +730,7 @@ INSTANTIATE("imaging_tape_play", kernel, line_stage, imaging_video_tape, video::
         });
         const float edge = safe_div(weighed.x, weighed.y, 0.5F * sync) - 0.5F * sync;
         const float offset = (start + edge) / period;
-        const float2 burst = edge + metal::mix(float2(video::burst_span.x), float2(video::burst_span.y), float2(0.35F, 0.65F));
+        const float2 burst = edge + metal::mix(float2(burst_span.x), float2(burst_span.y), float2(0.35F, 0.65F));
         pulses.write(float4(offset - metal::rint(offset), mean(edge + float2(0.25F, 0.75F) * sync).x, porch, deepest.z), uint2(0U, line));
         pulses.write(float4(mean(burst).yz, 0.0F, 1.0F), uint2(1U, line));
     };
@@ -743,23 +743,23 @@ INSTANTIATE("imaging_tape_play", kernel, line_stage, imaging_video_tape, video::
     constant imaging_video_signal& sent [[buffer(0)]],
     constant imaging_video_receiver& receiver [[buffer(1)]]) {
     const imaging_video_receiver set = receiver;
-    const video::Raster_clock clock{sent, 1.0F};
+    const Raster_clock clock{sent, 1.0F};
     const imaging_video_raster raster = clock.signal.standard.raster;
     const Steps<imaging_video_line_limit> lines(raster.lines);
     const float before = pulses.read(uint2(0U, raster.lines - 1U)).w;
-    const auto followed = [&](const uint line, const video::Oscillators held) { return held.followed(clock, set, line, pulses.read(uint2(0U, line)), pulses.read(uint2(1U, line)).xy); };
+    const auto followed = [&](const uint line, const Oscillators held) { return held.followed(clock, set, line, pulses.read(uint2(0U, line)), pulses.read(uint2(1U, line)).xy); };
     const auto kept = [&] {
         const float4 sweep = prior.read(uint2(0U, 0U));
         const float4 levels = prior.read(uint2(0U, 1U));
-        return video::Oscillators{sweep.x, sweep.y, sweep.w, uint(sweep.z), levels.xy, levels.zw, before, true};
+        return Oscillators{sweep.x, sweep.y, sweep.w, uint(sweep.z), levels.xy, levels.zw, before, true};
     };
-    const auto watched = [&] { return fold(lines, video::Oscillators::resting(clock, set, before), followed).running(clock, set); };
+    const auto watched = [&] { return fold(lines, Oscillators::resting(clock, set, before), followed).running(clock, set); };
     each(lines, [&](const uint row) { timing.write(float4(0.0F), uint2(2U, row)); });
-    const auto last = fold(lines, metal::is_null_texture(prior) ? watched() : kept(), [&](const uint line, const video::Oscillators held) {
-        const video::Oscillators next = followed(line, held);
+    const auto last = fold(lines, metal::is_null_texture(prior) ? watched() : kept(), [&](const uint line, const Oscillators held) {
+        const Oscillators next = followed(line, held);
         const int row = next.row(clock, set.vertical_roll);
         const auto draw = [&] {
-            const float gain = metal::mix(1.0F, -video::sync_level / video::Oscillators::depth(next.levels), set.leveling);
+            const float gain = metal::mix(1.0F, -sync_level / Oscillators::depth(next.levels), set.leveling);
             timing.write(float4(float(line), next.phase, gain, set.leveling * next.levels.y), uint2(1U, uint(row)));
             timing.write(float4(next.color(clock, set), 1.0F, 1.0F), uint2(2U, uint(row)));
         };
@@ -777,6 +777,6 @@ INSTANTIATE("imaging_tape_play", kernel, line_stage, imaging_video_tape, video::
     constant imaging_video_receiver& receiver [[buffer(1)]]) {
     const uint2 at = grid_position();
     const float along = (float(at.x) + 0.5F) / float(light.get_width());
-    const auto clock = video::Raster_clock::of(sent, component.get_width());
-    light.write(float4(video::swept(clock, receiver, along, timing.read(uint2(1U, at.y)), timing.read(uint2(2U, at.y)), video::Scanlines{component}), 1.0F), at);
+    const auto clock = Raster_clock::of(sent, component.get_width());
+    light.write(float4(swept(clock, receiver, along, timing.read(uint2(1U, at.y)), timing.read(uint2(2U, at.y)), Scanlines{component}), 1.0F), at);
 }

@@ -148,7 +148,7 @@ struct Layer_crossing {
         return {crossed + distance * sideways - returns * wall.slope, safe_div(1.0F - dielectric_fresnel(cosine, 1.0F, bend), level)};
     }
 
-    auto spread(const shading::Microfacets front, const float back_roughness, const float pixel) const -> metal::float2x2 {
+    auto spread(const graphics::shading::Microfacets front, const float back_roughness, const float pixel) const -> metal::float2x2 {
         constexpr float least = 0x1p-4F;
         const float bend = index - 1.0F;
         const float2 ways = bend * float2(reach(), distance);
@@ -160,7 +160,7 @@ struct Layer_crossing {
             return (squared + metal::float2x2(root)) * metal::rsqrt(squared[0].x + squared[1].y + 2.0F * root);
         };
         const metal::float2x2 grain(front.variance.x, front.variance.z, front.variance.z, front.variance.y);
-        const metal::float2x2 facets = shading::double_crossing * (powers.x * grain + metal::float2x2(powers.y * back * back));
+        const metal::float2x2 facets = graphics::shading::double_crossing * (powers.x * grain + metal::float2x2(powers.y * back * back));
         const metal::float2x2 figures = powers.x * bounded(form.front.slope_covariance) + powers.y * bounded(form.back.slope_covariance);
         const metal::float2x2 stretched = metal::float2x2(1.0F) + ways.x * form.front.curvature + ways.y * form.back.curvature;
         const float squeezed = pixel * pixel * metal::fdim(metal::length_squared(stretched[0]) + metal::length_squared(stretched[1]), 2.0F) / 12.0F;
@@ -175,7 +175,7 @@ struct Layer_passage {
     float passed = 1.0F;
     float narrow = 0.0F;
 
-    auto operator()(const shading::Mirror_lobe lobe) const -> float3 {
+    auto operator()(const graphics::shading::Mirror_lobe lobe) const -> float3 {
         const float slope = lobe.slope();
         const float wide = lobe.diffuse ? 1.0F : metal::saturate((slope * slope - narrow) / (1.0F - narrow));
         return metal::mix(passed * through.rgb, scattered.rgb, wide);
@@ -194,7 +194,7 @@ template <typename Content>
     constexpr float widest = 0.9F;
     const Layer_crossing path{form, backing.distance, metal::max(material.ior, 1.0F), wall};
     const auto straight = path(path.index);
-    const auto front = shading::Microfacets::rough(material.roughness, material.anisotropy);
+    const auto front = graphics::shading::Microfacets::rough(material.roughness, material.anisotropy);
     const auto spread = path.spread(front, backing.roughness, pixel);
     const auto indices = refractive_index(path.index, material.dispersion);
     const auto bent = [&](const float length) { return path(indices({float4(length), 0.0F}).x).offset; };
@@ -207,7 +207,7 @@ template <typename Content>
     const auto graded = [&](const float4 seen) { return float4(backing.brightness * metal::max(metal::mix(float3(luminance(seen.rgb)), seen.rgb, backing.saturation), 0.0F), seen.a); };
     const auto wide = [&]() { return graded(content(point + straight.offset, metal::float2x2(M_SQRT1_2_F * path.reach()), 1.0F)); };
     const float4 through = graded(lanes > 1.0F ? split() : content(point + straight.offset, spread, 1.0F));
-    const float narrow = 4.0F * shading::crossing_spread(path.index - 1.0F) * (front.mean_variance() + form.front.slope_variance());
+    const float narrow = 4.0F * graphics::shading::crossing_spread(path.index - 1.0F) * (front.mean_variance() + form.front.slope_variance());
     return {through, spreads ? wide() : through, straight.passed, metal::min(narrow, widest)};
 }
 
@@ -243,7 +243,7 @@ template <typename Content>
     const Content content) -> Lit_layer {
     constexpr float faint = 0x1p-5F;
     const float3 toward(0.0F, 0.0F, 1.0F);
-    const shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
+    const graphics::shading::Tangent_plane plane{float3(1.0F, 0.0F, 0.0F), float3(0.0F, -1.0F, 0.0F), toward};
     const float smoothed = metal::sqrt(plain);
     const float frosted = effect_layer_frosted(body.backing, body.material.ior);
     const auto backing = with<&effect_layer_backing::distance, &effect_layer_backing::roughness>(body.backing, plain * body.backing.distance, smoothed * metal::max(body.backing.roughness, frosted));
@@ -267,9 +267,9 @@ template <typename Content>
     };
     const auto material = pictured();
     const metal::float2x2 hidden = form.front.slope_covariance;
-    const shading::Slope_moments moments{form.front.slope, hidden[0].x + hidden[1].y, float2(hidden[0].x - hidden[1].y, 2.0F * hidden[1].x)};
-    const auto surface =
-        shading::Lit_surface::facing(material, {.base = moments, .coat = moments}, plane, toward, shading::Glints{point, metal::float2x2(pixel), shading::Flakes::of(body.glints.x, body.glints.y)});
+    const graphics::shading::Slope_moments moments{form.front.slope, hidden[0].x + hidden[1].y, float2(hidden[0].x - hidden[1].y, 2.0F * hidden[1].x)};
+    const auto surface = graphics::shading::Lit_surface::facing(
+        material, {.base = moments, .coat = moments}, plane, toward, graphics::shading::Glints{point, metal::float2x2(pixel), graphics::shading::Flakes::of(body.glints.x, body.glints.y)});
     const auto response = surface.viewed_from(toward, 1.0F);
     const float3 passed = response.lobes.outgoing.passed;
     const float3 diffused = response.lobes.outgoing.downward;
@@ -284,15 +284,15 @@ template <typename Content>
         return content(point + 2.0F * reach * facing.z * facing.xy, metal::float2x2(M_SQRT2_F * rough * rough * reach), 1.0F);
     };
     const float4 border = rim > 0.0F ? rim * bordering() : float4(0.0F);
-    const auto beside = [&](const shading::Mirror_lobe lobe) -> shading::Foreground {
-        return lobe.diffuse ? shading::Foreground{lobe} : shading::Foreground{lobe, float3(1.0F - border.a), border.rgb};
+    const auto beside = [&](const graphics::shading::Mirror_lobe lobe) -> graphics::shading::Foreground {
+        return lobe.diffuse ? graphics::shading::Foreground{lobe} : graphics::shading::Foreground{lobe, float3(1.0F - border.a), border.rgb};
     };
-    const shading::Surroundings lit{
-        shading::Occluded_surroundings{shading::Studio{body.light.room, layer_upright}, beside},
-        shading::Lamps<effect_layer_most_lamps, const device shading_light*>{lamps, body.light.lamps},
+    const graphics::shading::Surroundings lit{
+        graphics::shading::Occluded_surroundings{graphics::shading::Studio{body.light.room, layer_upright}, beside},
+        graphics::shading::Lamps<effect_layer_most_lamps, const device shading_light*>{lamps, body.light.lamps},
         body.light.placed(point, form.depth() + backing.distance)
     };
-    const float3 light = surface.lit(response, shading::backed(lit, toward, behind), body.light.white).radiance;
+    const float3 light = surface.lit(response, graphics::shading::backed(lit, toward, behind), body.light.white).radiance;
     const float3 further = backing.brightness * (behind.passed * (1.0F - behind.through.a) * passed + (1.0F - behind.scattered.a) * diffused);
     const float open = metal::saturate(metal::min3(further.r, further.g, further.b));
     const float3 shown = light + likeliest_backdrop * metal::max(further - open, 0.0F);

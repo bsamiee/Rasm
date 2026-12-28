@@ -99,7 +99,7 @@ typedef struct SUBJECT(pattern) imaging_dither_thresholds {
 #ifdef __METAL_VERSION__
     template <typename Screen>
     auto threshold(const uint2 position, const Screen screen) const -> float3 {
-        const uint2 at = uint2(shading::sample_position(position + uint2(origin.x, origin.y)) / metal::max(cell, 1.0F));
+        const uint2 at = uint2(graphics::shading::sample_position(position + uint2(origin.x, origin.y)) / metal::max(cell, 1.0F));
         const uint2 start = metal::select(uint2(0U), pcg(uint3(period, 0U, 0U)).xy >> 16U, period != 0U);
         switch (source) {
         case imaging_threshold_screen:

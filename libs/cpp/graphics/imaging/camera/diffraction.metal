@@ -142,7 +142,7 @@ template <typename Power>
     const imaging_iris iris = with<&imaging_iris::squeeze>(imaging_iris(record.iris), 1.0F);
     const float side = float(output.get_width());
     const float width = 2.0F * iris.circumradius / side;
-    const float2 offset = shading::sample_position(position) - 0.5F * side;
+    const float2 offset = graphics::shading::sample_position(position) - 0.5F * side;
     const float2 outline = iris_outline(iris)(offset);
     const float light = opening_light(picture, record.glass, iris.circumradius, offset * width, outline.x * width, width).a;
     const float open = iris_weights(iris, 0.0F)(outline, 1.0F / width, 1.0F).a;

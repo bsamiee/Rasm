@@ -17,7 +17,7 @@ extern "C" {
 #include "graphics/viewport/view.h"
 }
 
-namespace viewport {
+namespace graphics::viewport {
 
 // --- [FIXTURES] ------------------------------------------------------------------------
 

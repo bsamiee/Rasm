@@ -229,7 +229,7 @@ template <typename Opening>
     constexpr metal::sampler linear(metal::coord::normalized, metal::filter::linear, metal::address::clamp_to_edge);
     const uint2 position = grid_position();
     const imaging_defocus_level level = finest;
-    const float2 at = level.first(0U) + shading::sample_position(position);
+    const float2 at = level.first(0U) + graphics::shading::sample_position(position);
     const float2 extent = level.extent(0U);
     const imaging_defocus plain = record;
     const auto stated = [&] {
@@ -239,7 +239,7 @@ template <typename Opening>
         return metal::is_null_texture(depth) ? here.radius : measured();
     };
     const auto finite = [](const float value) { return metal::isfinite(value) ? value : 0.0F; };
-    const float share = metal::is_null_texture(shares) ? 1.0F : metal::saturate(finite(shares.sample(linear, shading::sample_position(position) / float2(texture_extent(output))).r));
+    const float share = metal::is_null_texture(shares) ? 1.0F : metal::saturate(finite(shares.sample(linear, graphics::shading::sample_position(position) / float2(texture_extent(output))).r));
     const float radius = finite(metal::is_null_texture(radii) ? stated() : radii.read(position).r / extent.y);
     output.write(float4(metal::clamp(share * radius, -plain.limit, plain.limit) * extent.y), position);
 }
@@ -254,7 +254,7 @@ template <typename Opening>
     const Blur_level plane = Blur_level::of(light, blur, record, level);
     const uint finer = uint(plane.level.level);
     const float2 scale = plane.level.extent(finer) / plane.level.extent(finer + 1U);
-    const float2 center = (plane.level.first(finer + 1U) + shading::sample_position(position)) * scale - plane.level.first(finer);
+    const float2 center = (plane.level.first(finer + 1U) + graphics::shading::sample_position(position)) * scale - plane.level.first(finer);
     const metal::float2x4 sum = fold_footprint(Footprint(center, scale), texture_extent(light), metal::float2x4(0.0F), [&](const uint2 at, const float area, const metal::float2x4 held) {
         const Blurred_texel found = plane.at(int2(at));
         const auto passed = [&] {

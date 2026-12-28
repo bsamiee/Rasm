@@ -94,11 +94,11 @@ inline auto pixel_under(const float2 place, const uint2 extent) -> uint2 { retur
     const auto carried = [&] {
         const float4 held = before.read(at);
         const shading_motion_field field = stipple.motion;
-        const auto movement = shading::Motion_reader::over(motion, field, float2(extent));
+        const auto movement = graphics::shading::Motion_reader::over(motion, field, float2(extent));
         const float elapsed = field.span < 0.0F ? -field.span : stipple.interval;
-        const shading::Motion moved = movement(held.xy, elapsed, -elapsed);
+        const graphics::shading::Motion moved = movement(held.xy, elapsed, -elapsed);
         const float2 place = held.xy + moved.offset;
-        const bool stays = held.x >= 0.0F && moved.confidence > 0.5F && shading::inside_extent(place, extent) && !movement.cut(place, -elapsed);
+        const bool stays = held.x >= 0.0F && moved.confidence > 0.5F && graphics::shading::inside_extent(place, extent) && !movement.cut(place, -elapsed);
         return stays ? float4(place, held.zw) : started();
     };
     sites.write(metal::is_null_texture(before) ? started() : carried(), at);
@@ -146,7 +146,7 @@ inline auto pixel_under(const float2 place, const uint2 extent) -> uint2 { retur
                     const uint ring = (phase + step) % 8U;
                     const int cell = int(ring + ring / 4U);
                     const uint2 next = uint2(int2(pixel) + int2(cell % 3 - 1, cell / 3 - 1));
-                    return metal::all(next < extent) && mask.read(next).r == 0.0F ? shading::sample_position(next) : place;
+                    return metal::all(next < extent) && mask.read(next).r == 0.0F ? graphics::shading::sample_position(next) : place;
                 },
                 [&](const float2 place) { return metal::all(place == held.xy); });
         };
@@ -172,7 +172,7 @@ inline auto pixel_under(const float2 place, const uint2 extent) -> uint2 { retur
     const uint2 extent = texture_extent(numbers);
     const float2 image = float2(extent);
     const float2 limits = metal::min(image.x, image.y) * float2(stipple.least_radius, stipple.greatest_radius);
-    const float2 middle = shading::sample_position(at);
+    const float2 middle = graphics::shading::sample_position(at);
     const int reach = metal::max(1, int(metal::ceil(limits.y * metal::sqrt(stipple.stretch))));
     const auto covered = [&](const int2 offset) {
         const uint number = clamped(numbers, int2(at) + reach * offset).x;

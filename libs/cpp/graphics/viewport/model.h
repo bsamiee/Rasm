@@ -168,7 +168,7 @@ static_assert(sizeof(viewport_batch) == 16U && alignof(viewport_batch) == 4U);
 static_assert(sizeof(viewport_layers) == 68U && alignof(viewport_layers) == 4U && __builtin_offsetof(viewport_layers, facing) == 16U);
 
 #ifdef __METAL_VERSION__
-namespace viewport {
+namespace graphics::viewport {
 
 struct Placement {
     metal::float3x3 axes;

@@ -498,11 +498,12 @@ private:
             const auto gathered = [&] { return metal::powr(enriched(kind.affinity, clustered(triangular_draw(mood.x))) / kind.even, power); };
             const uint4 words = pcg(site.words);
             const float swinging = mood.z * (1.0F - metal::cos(crystals.swing));
-            const auto swung = [&](const float3 pole) { return swinging > 0.0F ? shading::basis(pole) * shading::cap_direction(bearing(math_tau * mood.y), swinging) : pole; };
+            const auto swung = [&](const float3 pole) { return swinging > 0.0F ? graphics::shading::basis(pole) * graphics::shading::cap_direction(bearing(math_tau * mood.y), swinging) : pole; };
             const float4 turn = unit_draws(words << 16U);
-            const float3 free = shading::cap_direction(bearing(math_tau * turn.x), 2.0F * turn.y);
+            const float3 free = graphics::shading::cap_direction(bearing(math_tau * turn.x), 2.0F * turn.y);
             const float3 upright = swung(metal::any(setting.upright != 0.0F) ? setting.upright : setting.pole);
-            const metal::float3x3 level = shading::basis(metal::mix(metal::copysign(1.0F, metal::dot(free, upright)) * free, swung(setting.pole), kind.habit.alignment), float3(1.0F, 0.0F, 0.0F));
+            const metal::float3x3 level =
+                graphics::shading::basis(metal::mix(metal::copysign(1.0F, metal::dot(free, upright)) * free, swung(setting.pole), kind.habit.alignment), float3(1.0F, 0.0F, 0.0F));
             const metal::float2x2 spin = rotation(math_tau * turn.z * (1.0F - kind.habit.alignment));
             return {
                 site,

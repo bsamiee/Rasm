@@ -63,7 +63,7 @@ struct Strokes {
     const uint2 pixel = grid_position();
     const float2 extent = brushwork.width > 0U ? float2(brushwork.width, brushwork.height) : float2(texture_extent(output));
     const float2 shape = extent / metal::min(extent.x, extent.y);
-    const float2 start = shading::sample_position(pixel) / float2(texture_extent(output)) * shape;
+    const float2 start = graphics::shading::sample_position(pixel) / float2(texture_extent(output)) * shape;
     const Strokes strokes{rows, brushwork.count, !warp_freezing, shape};
     const auto still = [&](const float2 at) { return metal::is_null_texture(shield) ? 0.0F : coverage_read(shield, at / shape); };
     const auto frozen = [&] {

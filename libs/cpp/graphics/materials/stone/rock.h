@@ -661,7 +661,7 @@ struct Bed_reading {
                         : at.element,
             moments.x * sound * sound,
             vein || embedded || cut.grain.seen <= 0.0F ? Dual<2>() : along(dot(cut.grain.travel, cut.grain.pole), block) * -splits_along,
-            formed.flakes.added(shading::Flakes::of(metal::dot(texture.parts, facets) * polished * shown.value, body.roughness)));
+            formed.flakes.added(graphics::shading::Flakes::of(metal::dot(texture.parts, facets) * polished * shown.value, body.roughness)));
     });
 }
 

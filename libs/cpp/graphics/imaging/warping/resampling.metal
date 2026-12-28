@@ -41,7 +41,7 @@ struct Source {
         const imaging_warp_frame later = frames[first];
         const auto between = [&] {
             const imaging_warp_frame earlier = frames[metal::min(first + 1U, sampling.frames - 1U)];
-            const shading::Motion moved = shading::Motion_reader::over(later.motion, later.field, size)(at, sampling.interval);
+            const graphics::shading::Motion moved = graphics::shading::Motion_reader::over(later.motion, later.field, size)(at, sampling.interval);
             const float2 way = moved.confidence * moved.offset;
             return metal::mix(sampled(later.picture, at + share * way, filter), sampled(earlier.picture, at - (1.0F - share) * way, filter), share);
         };
@@ -99,7 +99,7 @@ struct Chains {
         return {buffer, stated, extent, extent / result, posed};
     }
 
-    auto start(const uint2 at) const -> float2 { return (shading::sample_position(at) + float2(stated.origin.x, stated.origin.y)) * pixel; }
+    auto start(const uint2 at) const -> float2 { return (graphics::shading::sample_position(at) + float2(stated.origin.x, stated.origin.y)) * pixel; }
 
     [[gnu::always_inline]] auto sampling(const float2 at) const -> imaging_warp_sampling { return Table_host{extent, pixel}.answers(buffer, stated.fields, at, stated.time).stated(stated); }
 

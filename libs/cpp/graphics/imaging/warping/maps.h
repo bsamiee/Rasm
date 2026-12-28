@@ -403,7 +403,7 @@ template <typename Plane>
 }
 
 static inline auto warp_moved(const imaging_warp_motion motion, const metal::texture2d<float> plane, const Warp_site site) -> Warp_point {
-    const shading::Motion carried = shading::Motion_reader::over(plane, motion.field, site.extent)(site.at, motion.seconds);
+    const graphics::shading::Motion carried = graphics::shading::Motion_reader::over(plane, motion.field, site.extent)(site.at, motion.seconds);
     return {site.at - carried.confidence * carried.offset, 1.0F, 0.0F};
 }
 

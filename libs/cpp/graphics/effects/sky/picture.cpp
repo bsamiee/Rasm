@@ -52,6 +52,7 @@ namespace graphics::effects {
 namespace {
 
 using data::outcomes::borrowed;
+using graphics::shading::unlimited;
 using scheduling::around;
 using scheduling::as_role;
 using scheduling::buffer;
@@ -78,7 +79,6 @@ using scheduling::supplies;
 using scheduling::until_faded;
 using scheduling::within;
 using scheduling::within_limits;
-using shading::unlimited;
 
 // --- [VALUES] --------------------------------------------------------------------------
 

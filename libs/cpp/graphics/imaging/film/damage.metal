@@ -90,7 +90,7 @@ template <typename Record, imaging_film_place Place>
     const float2 half_box = 0.5F * float2(group);
     const float2 middle = float2(at - within) + half_box;
     const auto marks = listed_marks(marked, Place == imaging_film_place_gate ? frame.passing(middle) : frame.point(middle), half_box * frame.pixel, {lane, group.x * group.y}, count, found);
-    output.write(drawn_film(record, shading::sample_position(at), film, marks), at);
+    output.write(drawn_film(record, graphics::shading::sample_position(at), film, marks), at);
 }
 
 INSTANTIATE("imaging_film_damage", kernel, marked_film, imaging_film_damage, imaging_film_place_strip);

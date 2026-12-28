@@ -515,7 +515,7 @@ struct Projected {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace shading {
+namespace graphics::shading {
 
 static inline auto clip_to_ndc(const float2 pixel, const float2 size) -> float2 { return pixel / size * float2(2.0F, -2.0F) + float2(-1.0F, 1.0F); }
 

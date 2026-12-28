@@ -113,8 +113,13 @@ struct Terrazzo_floor {
                     &Surface_state::constituent,
                     &Surface_state::constituent_edge,
                     &Surface_state::constituent_breadth,
-                    &Surface_state::hardness>(
-                    stone.surface, 1.0F, shading::Soaked_face{}, 2U + index, border, 2.0F * metal::min(half_extent.x, half_extent.y), stone.hardness.value > 0.0F ? stone.hardness : bed.hardness)
+                    &Surface_state::hardness>(stone.surface,
+                    1.0F,
+                    graphics::shading::Soaked_face{},
+                    2U + index,
+                    border,
+                    2.0F * metal::min(half_extent.x, half_extent.y),
+                    stone.hardness.value > 0.0F ? stone.hardness : bed.hardness)
                 .raised(stone.relief);
         };
         return matrix.body.stated() ? poured() : chips.parts.count > 0U ? cloven() : bed;
@@ -131,7 +136,7 @@ struct Terrazzo_floor {
         &Surface_state::constituent_edge,
         &Surface_state::constituent_breadth,
         &Surface_state::hardness,
-        &Surface_state::body_hardness>(body.surface(), 1.0F, shading::Soaked_face{}, 2U + uint(material_particle_kinds), bed.edge, bed.gap.value, body.resistance(bed.hardness), around);
+        &Surface_state::body_hardness>(body.surface(), 1.0F, graphics::shading::Soaked_face{}, 2U + uint(material_particle_kinds), bed.edge, bed.gap.value, body.resistance(bed.hardness), around);
 }
 
 [[gnu::always_inline]] inline auto material_terrazzo::operator()(const Surface_state held) const -> Surface_state {

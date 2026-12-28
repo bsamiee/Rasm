@@ -149,7 +149,7 @@ auto sampled_mean(std::span<const std::array<float, 2>> drawn) -> double {
 }
 
 auto items(auto roughnesses, auto cosines) -> std::vector<Item> {
-    return shading::crossed(
+    return graphics::shading::crossed(
         [](float roughness, const Finish& finish, double cosine) static { return Item{.finish = finish, .roughness = roughness, .view = direction(cosine, 0.4)}; }, roughnesses, finishes, cosines);
 }
 
@@ -206,7 +206,7 @@ auto surfaces_of(const std::vector<Item>& all) {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "A white surface under uniform light returns that light through every layer", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A white surface under uniform light returns that light through every layer", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 256;
     const auto all = items(std::array{0.05F, 0.3F, 0.6F, 1.0F}, std::array{0.2, 0.5, 0.95});
     const auto views = all | std::views::transform(&Item::view) | std::ranges::to<std::vector>();
@@ -218,7 +218,7 @@ TEST_CASE_METHOD(shading::Probes, "A white surface under uniform light returns t
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Sampling and brute force integrate the same light, and the density of samples sums to one", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Sampling and brute force integrate the same light, and the density of samples sums to one", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 1024;
     constexpr auto narrow = [](const Item& item) static { return item.finish.transmission > 0 && item.finish.coat > 0; };
     auto all = items(std::array{0.5F, 1.0F}, std::array{0.4, 0.9});
@@ -237,7 +237,7 @@ TEST_CASE_METHOD(shading::Probes, "Sampling and brute force integrate the same l
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with view and lamp exchanged and never more than arrives", "[native][gpu][shading][reflectance]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Random stacks reflect the same light with view and lamp exchanged and never more than arrives", "[native][gpu][shading][reflectance]") {
     constexpr std::size_t count = 512;
     constexpr std::uint32_t repeats = 64;
     std::mt19937 engine{7};
@@ -258,7 +258,7 @@ TEST_CASE_METHOD(shading::Probes, "Random stacks reflect the same light with vie
     std::ranges::for_each(albedo, [](const auto& sum) static { CHECK(std::ranges::max(sum | std::views::take(3)) <= 1.05); });
 }
 
-TEST_CASE_METHOD(shading::Probes, "One evaluation lights metal, plaster and lacquer as sampling a small lamp does, at grazing and across a brushed face too", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "One evaluation lights metal, plaster and lacquer as sampling a small lamp does, at grazing and across a brushed face too", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 64;
     const auto struck = [](const Strike& strike) static {
         auto surface = Finish{.dusty = 0.5F, .metal = strike.metal, .brushed = strike.brushed, .coat = strike.coat, .coat_roughness = 0.1F, .coat_ior = 1.5F}.surface(strike.roughness);
@@ -288,7 +288,7 @@ TEST_CASE_METHOD(shading::Probes, "One evaluation lights metal, plaster and lacq
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A metal under a clear coat mirrors its surroundings where the coat bends them", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A metal under a clear coat mirrors its surroundings where the coat bends them", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 64;
 
     struct Divide {
@@ -311,7 +311,7 @@ TEST_CASE_METHOD(shading::Probes, "A metal under a clear coat mirrors its surrou
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Gloss lacquer mirrors the bars of a window where they stand", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Gloss lacquer mirrors the bars of a window where they stand", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 256;
     constexpr std::size_t side = 128;
     constexpr std::size_t bar = 4;
@@ -350,7 +350,8 @@ TEST_CASE_METHOD(shading::Probes, "Gloss lacquer mirrors the bars of a window wh
     CHECK_THAT(double(on_pane.front()[0]), WithinRel(sampled_mean(on_pane), 0.1));
 }
 
-TEST_CASE_METHOD(shading::Probes, "A crack in glass mirrors what lies behind over the band Snell's law gives it, from both faces of a pane and inside a body", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(
+    graphics::shading::Probes, "A crack in glass mirrors what lies behind over the band Snell's law gives it, from both faces of a pane and inside a body", "[gpu][shading][reflectance]") {
     constexpr float thickness = 0.006F;
     constexpr float through = std::numeric_limits<float>::max();
     const auto glass = Finish{.transmission = 1, .thickness = thickness}.surface(0.1F);
@@ -377,7 +378,8 @@ TEST_CASE_METHOD(shading::Probes, "A crack in glass mirrors what lies behind ove
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Flakes smaller than a pixel keep their number and their flicker at any distance, slant and turn, coarse ones laid among fine ones too", "[gpu][shading][glints]") {
+TEST_CASE_METHOD(
+    graphics::shading::Probes, "Flakes smaller than a pixel keep their number and their flicker at any distance, slant and turn, coarse ones laid among fine ones too", "[gpu][shading][glints]") {
     constexpr std::uint32_t repeats = 65'536;
     constexpr double pixel = 1e-3;
     constexpr double fine = 4;
@@ -406,15 +408,16 @@ TEST_CASE_METHOD(shading::Probes, "Flakes smaller than a pixel keep their number
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A fiber that absorbs nothing returns all its light wherever it is struck, and its samples have a density of one", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A fiber that absorbs nothing returns all its light wherever it is struck, and its samples have a density of one", "[gpu][shading][reflectance]") {
     constexpr std::uint32_t repeats = 512;
-    const auto fibers = shading::crossed([](float roughness, float spread, float tilt) static { return shading_surface_fiber{.roughness = roughness, .spread = spread, .ior = 1.55F, .tilt = tilt}; },
-        std::array{0.3F, 0.7F},
-        std::array{0.3F, 0.8F},
-        std::array{0.0F, 0.05F});
+    const auto fibers =
+        graphics::shading::crossed([](float roughness, float spread, float tilt) static { return shading_surface_fiber{.roughness = roughness, .spread = spread, .ior = 1.55F, .tilt = tilt}; },
+            std::array{0.3F, 0.7F},
+            std::array{0.3F, 0.8F},
+            std::array{0.0F, 0.05F});
     constexpr std::array strikes{packed_float2{0, 0}, packed_float2{0.5F, 0.6F}, packed_float2{-0.4F, -0.9F}};
-    const auto struck = shading::crossed([](const shading_surface_fiber& fiber, packed_float2) static { return fiber; }, fibers, strikes);
-    const auto places = shading::crossed([](const shading_surface_fiber&, packed_float2 strike) static { return strike; }, fibers, strikes);
+    const auto struck = graphics::shading::crossed([](const shading_surface_fiber& fiber, packed_float2) static { return fiber; }, fibers, strikes);
+    const auto places = graphics::shading::crossed([](const shading_surface_fiber&, packed_float2 strike) static { return strike; }, fibers, strikes);
     const auto drawn = probe<std::array<float, 2>>("fiber_probe", struck.size() * repeats, struck, places, std::array{repeats});
     std::ranges::for_each(std::views::indices(struck.size()), [&](std::size_t item) {
         const auto [light, density] = std::ranges::fold_left(std::span{drawn}.subspan(item * repeats, repeats),
@@ -426,13 +429,13 @@ TEST_CASE_METHOD(shading::Probes, "A fiber that absorbs nothing returns all its 
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A conductor built from its measured index keeps that index and its exact reflectance", "[gpu][shading][reflectance]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A conductor built from its measured index keeps that index and its exact reflectance", "[gpu][shading][reflectance]") {
     constexpr std::array measured{
         packed_float4{1.09F, 6.57F, 0, 0}, packed_float4{0.16F, 3.47F, 0, 0}, packed_float4{0.90F, 2.58F, 0, 0}, packed_float4{2.88F, 3.05F, 0, 0}, packed_float4{3.16F, 3.30F, 0, 0}
     };
     constexpr std::array cosines{1.0F, 0.7F, 0.4F, 1.0F / 7.0F};
-    const auto indices = shading::crossed([](packed_float4 index, float) static { return index; }, measured, cosines);
-    const auto angles = shading::crossed([](packed_float4, float cosine) static { return cosine; }, measured, cosines);
+    const auto indices = graphics::shading::crossed([](packed_float4 index, float) static { return index; }, measured, cosines);
+    const auto angles = graphics::shading::crossed([](packed_float4, float cosine) static { return cosine; }, measured, cosines);
     const auto result = probe<std::array<float, 4>>("conductor_probe", indices.size(), indices, angles);
     std::ranges::for_each(std::views::zip(indices, angles, result), [](const auto& entry) static {
         const auto& [index, cosine, actual] = entry;

@@ -71,7 +71,7 @@ struct Terrain {
         return float3(metal::dot(way, float3(ground.plane.across)) / ground.cell[0], -metal::dot(way, float3(ground.plane.up)) / ground.cell[1], metal::dot(way, ground.plane.normal()));
     }
 
-    auto surface(const float2 point, const float3 eye) const thread -> viewport::Surface {
+    auto surface(const float2 point, const float3 eye) const thread -> graphics::viewport::Surface {
         const uint2 cell = uint2(metal::clamp(int2(metal::floor(point)), int2(0), int2(extent()) - 1));
         const Height_cell read = Height_cell::read(heights, cell);
         const float3 found = ground.rise * read.at(point);
@@ -121,7 +121,7 @@ struct Terrain {
         const auto marched = [&](const uint, const March held) {
             const float3 point = place(held.distance);
             const float2 ahead = metal::clamp(metal::select(metal::nextafter(point.xy, float2(-INFINITY)), metal::nextafter(point.xy, float2(INFINITY)), way.xy >= 0.0F), float2(0.0F), size);
-            const viewport::Mip_grid grid{extent(), held.level};
+            const graphics::viewport::Mip_grid grid{extent(), held.level};
             const uint2 cell = grid.cell(uint2(ahead));
             const float2 reached = safe_div(grid.walls(cell, way.xy >= 0.0F) - start.xy, way.xy, float2(INFINITY));
             const float exit = metal::max(metal::min(metal::min(reached.x, reached.y), leave), metal::nextafter(held.distance, INFINITY));
@@ -155,15 +155,15 @@ struct Terrain {
     const constant viewport_terrain& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const Terrain terrain{settings, heights, ceilings};
-    const float2 at = shading::sample_position(pixel);
+    const float2 at = graphics::shading::sample_position(pixel);
     const auto mapped = [&] { return terrain.surface(at * float2(terrain.extent()) / float2(texture_extent(positions)), terrain.ground.plane.normal()); };
     const auto seen = [&] {
         const Ray ray = world_ray(terrain.ground.camera, at);
         const float3 met = metal::any(ray.direction != 0.0F) ? terrain.crossing(ray, INFINITY) : float3(NAN);
         const auto surface = [&] { return terrain.surface(met.yz, -ray.direction); };
-        return present(met) ? surface() : viewport::Surface{};
+        return present(met) ? surface() : graphics::viewport::Surface{};
     };
-    const viewport::Surface surface = metal::is_null_texture(ceilings) ? mapped() : seen();
+    const graphics::viewport::Surface surface = metal::is_null_texture(ceilings) ? mapped() : seen();
     const bool held = surface.coverage > 0.0F;
     const simd_uint2 name = viewport_identity_packed(surface.identity);
     positions.write(held ? float4(surface.position, surface.coverage) : float4(0.0F), pixel);
@@ -171,7 +171,7 @@ struct Terrain {
     write_bound(identities, held ? uint4(name, 0U, 0U) : uint4(0U), pixel);
 }
 
-[[kernel]] void viewport_terrain_exposed(const viewport::Exposure_textures given,
+[[kernel]] void viewport_terrain_exposed(const graphics::viewport::Exposure_textures given,
     const metal::texture2d<float, metal::access::read> heights [[texture(7)]],
     const metal::texture2d<float, metal::access::read> ceilings [[texture(8)]],
     const constant viewport_exposure& settings [[buffer(0)]],

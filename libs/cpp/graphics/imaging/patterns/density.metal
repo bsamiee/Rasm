@@ -16,7 +16,7 @@
     constant imaging_canvas& settings [[buffer(1)]],
     const device uchar* fields [[buffer(2)]]) {
     const uint2 position = grid_position();
-    const float2 at = shading::sample_position(position);
+    const float2 at = graphics::shading::sample_position(position);
     const float2 pixels = float2(texture_extent(output));
     const imaging_canvas canvas = settings;
     const imaging_density_picture plain = picture;

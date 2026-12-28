@@ -122,7 +122,7 @@ effect_sky_scene_read(const effect_sky_place* _Nonnull place, effect_sky_night* 
 
 template <typename Depth>
 static inline auto scene_distance(const constant effect_sky_lens& lens, const Ray sight, const Depth depth, const uint2 position, const uint2 size) -> float {
-    return shading::surface_distance(lens.view, sight, depth, texel_under(shading::sample_position(position) / float2(size), texture_extent(depth)));
+    return graphics::shading::surface_distance(lens.view, sight, depth, texel_under(graphics::shading::sample_position(position) / float2(size), texture_extent(depth)));
 }
 
 static inline auto finished(const float4 color, const constant effect_sky_lens& lens) -> float4 { return display_encoded(float4(metal::min(color.rgb, lens.most), color.a), lens.encoding); }

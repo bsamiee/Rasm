@@ -69,7 +69,7 @@ auto stony(const float cut, const std::array<float, 2> at, const float texel) ->
 
 auto tilted(const Plane& plane, const std::array<float, 2> slope) -> std::array<float, 3> {
     const auto vector = [](const std::array<float, 3>& held) { return float3(held[0], held[1], held[2]); };
-    const float3 normal = shading::Tangent_plane{vector(plane.across), vector(plane.down), vector(plane.outward)}.tilted(float2(slope[0], slope[1]));
+    const float3 normal = graphics::shading::Tangent_plane{vector(plane.across), vector(plane.down), vector(plane.outward)}.tilted(float2(slope[0], slope[1]));
     return {normal.x, normal.y, normal.z};
 }
 

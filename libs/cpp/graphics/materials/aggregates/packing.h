@@ -679,8 +679,8 @@ struct material_packing::Shape {
     static auto oriented(const float3 draw, const float alignment) -> metal::float3x3 {
         const float side = 2.0F * draw.x - 1.0F;
         const float cosine = metal::copysign(metal::mix(metal::abs(side), 1.0F, alignment), side);
-        const float3 pole = shading::cap_direction(bearing(math_tau * draw.y), 1.0F - cosine);
-        const float3 aside = shading::orthogonal_tangent(pole);
+        const float3 pole = graphics::shading::cap_direction(bearing(math_tau * draw.y), 1.0F - cosine);
+        const float3 aside = graphics::shading::orthogonal_tangent(pole);
         const float3 across = metal::cross(pole, aside);
         const float2 turn = bearing(math_tau * draw.z);
         return metal::float3x3(aside * turn.x + across * turn.y, across * turn.x - aside * turn.y, pole);

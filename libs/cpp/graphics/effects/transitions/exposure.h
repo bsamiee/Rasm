@@ -101,9 +101,9 @@ static inline auto lit(const effect_transition_scene& scene, const float4 color,
     const float direct = sun * metal::max(metal::dot(normal, lamp), 0.0F) / metal::max(lamp.z, FLT_EPSILON);
     const float around = sky * (0.5F + 0.5F * normal.z);
     const auto glossed = [&] {
-        const auto polish = shading::Microfacets::rough(stock.roughness, float2(0.0F), 0.25F * light.direction.w * light.direction.w);
+        const auto polish = graphics::shading::Microfacets::rough(stock.roughness, float2(0.0F), 0.25F * light.direction.w * light.direction.w);
         const auto shine = [&](const float3 facing) {
-            const metal::float3x3 frame = shading::basis(facing);
+            const metal::float3x3 frame = graphics::shading::basis(facing);
             const float3 seen = view * frame;
             const float3 falling = lamp * frame;
             const float3 between = safe_normalize(seen + falling);

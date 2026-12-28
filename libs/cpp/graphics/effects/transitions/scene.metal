@@ -79,8 +79,8 @@ struct Picture {
 struct Picture_pair {
     Picture first;
     Picture second;
-    shading::Motion_reader forward;
-    shading::Motion_reader backward;
+    graphics::shading::Motion_reader forward;
+    graphics::shading::Motion_reader backward;
     Picture first_depth;
     Picture second_depth;
     Picture guide;
@@ -88,11 +88,11 @@ struct Picture_pair {
 
     auto motion(const float2 uv, const bool incoming = false, const float moment = 0.0F) const -> float3 {
         const float way = incoming ? -1.0F : 1.0F;
-        const shading::Motion_reader own = incoming ? backward : forward;
-        const shading::Motion_reader other = incoming ? forward : backward;
+        const graphics::shading::Motion_reader own = incoming ? backward : forward;
+        const graphics::shading::Motion_reader other = incoming ? forward : backward;
         const float2 at = first.placed(uv) * extent;
-        const auto stated = [](const shading::Motion_reader reader) { return !metal::is_null_texture(reader.picture) && reader.field.span != 0.0F; };
-        const shading::Motion found = stated(own) ? own(at, way, way * moment) : stated(other) ? other(at, way, way * (moment - 1.0F)) : shading::Motion{float2(0.0F), 1.0F, 0.0F};
+        const auto stated = [](const graphics::shading::Motion_reader reader) { return !metal::is_null_texture(reader.picture) && reader.field.span != 0.0F; };
+        const graphics::shading::Motion found = stated(own) ? own(at, way, way * moment) : stated(other) ? other(at, way, way * (moment - 1.0F)) : graphics::shading::Motion{float2(0.0F), 1.0F, 0.0F};
         return float3(found.offset / extent * float2(first.mirrored ? -1.0F : 1.0F, 1.0F), found.confidence);
     }
 
@@ -128,8 +128,8 @@ struct Transition_textures {
         return {
             picture(first, scene.frame.source),
             picture(second, scene.frame.destination),
-            shading::Motion_reader::over(forward, scene.motion, size),
-            shading::Motion_reader::over(backward, scene.returning, size),
+            graphics::shading::Motion_reader::over(forward, scene.motion, size),
+            graphics::shading::Motion_reader::over(backward, scene.returning, size),
             picture(first_depth),
             picture(second_depth),
             picture(guide),

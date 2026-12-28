@@ -96,8 +96,8 @@ inline auto turned_reach(const shading_camera_lens& lens, float angle) -> schedu
     constexpr auto unbounded = std::numeric_limits<float>::infinity();
     const auto turn = std::min(double{angle}, std::numbers::pi);
     return strayed_reach(lens, [&](packed_float2 pixel, packed_float2 way) {
-        const auto heading = shading::Vector3::of(shading_camera_direction(lens, pixel));
-        const auto beside = heading.cross(std::abs(heading.y) < std::numbers::inv_sqrt3 ? shading::Vector3{0.0, 1.0, 0.0} : shading::Vector3{1.0, 0.0, 0.0});
+        const auto heading = graphics::shading::Vector3::of(shading_camera_direction(lens, pixel));
+        const auto beside = heading.cross(std::abs(heading.y) < std::numbers::inv_sqrt3 ? graphics::shading::Vector3{0.0, 1.0, 0.0} : graphics::shading::Vector3{1.0, 0.0, 0.0});
         const auto aside = beside / beside.length();
         const auto turned = heading * std::cos(turn) + (aside * double{way.x} + heading.cross(aside) * double{way.y}) * std::sin(turn);
         const auto found = shading_camera_image_point(lens, turned.packed());

@@ -279,7 +279,7 @@ inline auto material_round_body::around(const Surface_state& held) const -> Arou
     const float3 up = surface_axes(held.site) * (held.surroundings.facing * float3(-1.0F, -1.0F, 1.0F));
     const float3 out = held.site.point - float3(axis);
     const float3 level = out - up * metal::dot(out, up);
-    const float3 first = shading::orthogonal_tangent(up);
+    const float3 first = graphics::shading::orthogonal_tangent(up);
     const float3 onward = metal::cross(up, level);
     const float turned = metal::precise::atan2(metal::dot(level, metal::cross(up, first)), metal::dot(level, first));
     const float rate = safe_div(girth, math_tau * metal::length_squared(level));

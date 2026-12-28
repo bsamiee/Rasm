@@ -34,10 +34,10 @@ namespace graphics::vector {
 namespace {
 
 using data::outcomes::borrowed;
-using shading::Scroll_edge;
-using shading::Scroll_gap;
-using shading::Scroll_joint;
-using shading::Scroll_room;
+using graphics::shading::Scroll_edge;
+using graphics::shading::Scroll_gap;
+using graphics::shading::Scroll_joint;
+using graphics::shading::Scroll_room;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

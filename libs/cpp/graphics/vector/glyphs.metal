@@ -119,7 +119,7 @@ struct Channel_distances {
     constant vector_distance_atlas& atlas [[buffer(2)]]) {
     const uint3 place = grid_index();
     const Path_tree tree{reinterpret_cast<const device field_tree*>(trees + offsets[place.z])};
-    const float2 at = shading::sample_position(uint2(place.x, atlas.tile.y - 1U - place.y));
+    const float2 at = graphics::shading::sample_position(uint2(place.x, atlas.tile.y - 1U - place.y));
     const auto arc_of = [&](const field_tree_leaf leaf) { return Quadratic_curve{float3(leaf.start).xy - at, float3(leaf.control).xy - at, float3(leaf.end).xy - at}; };
     const auto beside = [&](const device field_tree_node& node) {
         return metal::select(float4(INFINITY), float4(0.0F), float4(node.high[0]) >= at.x && float4(node.low[1]) <= at.y && float4(node.high[1]) >= at.y);

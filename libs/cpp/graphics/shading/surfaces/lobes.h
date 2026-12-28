@@ -8,7 +8,7 @@
 #include "graphics/shading/numerics/special_functions.h"
 #include "graphics/shading/primitives.h"
 
-namespace shading {
+namespace graphics::shading {
 
 // --- [VALUES] --------------------------------------------------------------------------
 

@@ -127,13 +127,13 @@ auto rays_of(const metal::texture2d<float, metal::access::read> level, const uin
     const uint2 block = position / probes;
     const uint ray = block.y * level.side + block.x;
     const float2 heading = bearing((float(ray) + 0.5F) * math_tau / float(level.side * level.side));
-    const float2 probe = shading::sample_position(position % probes) * level.spacing;
+    const float2 probe = graphics::shading::sample_position(position % probes) * level.spacing;
     const float2 from = probe + level.start * heading;
     const auto continued = [&] {
         const uint side = 2U * level.side;
         const float spacing = 2.0F * level.spacing;
         return between_probes(probe / spacing, texture_extent(farther) / side, float4(0.0F), [&](const uint2 next, const float weight) {
-            const float4 near = flat.crossed(from, shading::sample_position(next) * spacing + level.end * heading, level.start);
+            const float4 near = flat.crossed(from, graphics::shading::sample_position(next) * spacing + level.end * heading, level.start);
             const auto beyond = [&] { return indirect_light_behind(near, rays_of(farther, side, 4U * ray, next) * float4(0.25F)); };
             return weight * (near.a > least_open ? beyond() : near);
         });
@@ -151,7 +151,7 @@ auto rays_of(const metal::texture2d<float, metal::access::read> level, const uin
     const effect_indirect_light light = parameters;
     const Flat_scene flat{matter, {}, 0.0F};
     const float spacing = float(light.spacing);
-    const float2 at = shading::sample_position(position);
+    const float2 at = graphics::shading::sample_position(position);
     const auto facing = [&] {
         const float3 normal = normals.read(position).xyz;
         const float4 across(0.5F * M_SQRT2_F * float4(1.0F, -1.0F, -1.0F, 1.0F));
@@ -160,7 +160,7 @@ auto rays_of(const metal::texture2d<float, metal::access::read> level, const uin
     };
     const float4 faced = metal::is_null_texture(normals) ? float4(1.0F) : facing();
     const metal::float3x4 gathered = between_probes(at / spacing, texture_extent(rays) / 2U, metal::float3x4(0.0F), [&](const uint2 probe, const float weight) {
-        const float seen = weight * flat.crossed(at, shading::sample_position(probe) * spacing, 0.0F, true).a;
+        const float seen = weight * flat.crossed(at, graphics::shading::sample_position(probe) * spacing, 0.0F, true).a;
         const metal::float4x4 four = rays_of(rays, 2U, 0U, probe);
         return metal::float3x4(seen * (four * (0.25F * faced)), seen * (four * float4(0.25F)), float4(seen));
     });

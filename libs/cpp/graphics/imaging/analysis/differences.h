@@ -58,7 +58,7 @@ static_assert(sizeof(imaging_difference) == 48U && alignof(imaging_difference) =
 }
 #endif
 #else
-namespace differences {
+namespace graphics::imaging {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -78,8 +78,8 @@ inline auto harmonic_light(const device packed_half3* const coefficients, const 
     const float3 center(splat.center);
     const auto seen = [&](const float3 place) { return camera_pixel(drawing.view, float4(place, 1.0F)); };
     const Projected middle = seen(center);
-    const bool held = splat.opacity > 0.0F && metal::all(center >= float3(drawing.lower)) && metal::all(center <= float3(drawing.upper)) && viewport::kept(drawing.cut, center) && middle.depth > 0.0F
-                      && present(middle.point);
+    const bool held = splat.opacity > 0.0F && metal::all(center >= float3(drawing.lower)) && metal::all(center <= float3(drawing.upper)) && graphics::viewport::kept(drawing.cut, center)
+                      && middle.depth > 0.0F && present(middle.point);
     const auto shown = [&] {
         const auto along = [&](const uint axis) {
             const float3 step = probe * float3(splat.axes[axis]);

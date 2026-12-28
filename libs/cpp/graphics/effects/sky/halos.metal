@@ -203,7 +203,7 @@ auto turned_crystal(const effect_halo_population kind, const float2 strayed, con
     const float3 excess = metal::max(rest.whole, 1.0F);
     const float3 forward = metal::max(1.0F - rest.whole, 0.0F);
     const float3 phase = pixel.x == 0U ? forward / node_weight(0U, last) : gathered(raw, pixel.x, last, source) / excess;
-    const float cumulative = pixel.x == 0U ? 0.0F : pixel.x == last ? 1.0F : shading::channel_mean(forward + rest.before / excess);
+    const float cumulative = pixel.x == 0U ? 0.0F : pixel.x == last ? 1.0F : graphics::shading::channel_mean(forward + rest.before / excess);
     output.write(pixel.y == 0U ? float4(phase, cumulative) : float4(forward + rest.lean / excess, 0.0F), pixel);
 }
 

@@ -22,7 +22,7 @@ extern "C" {
 #include "math.metal"
 }
 
-namespace shading {
+namespace graphics::shading {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

@@ -50,7 +50,7 @@ struct Sheet_window {
 
     auto operator()(const float2 place) const -> float2 { return (place - center) / extent + 0.5F; }
 
-    auto place(const uint2 position, const float texel) const -> float2 { return shading::sample_position(position) * texel - 0.5F * extent + center; }
+    auto place(const uint2 position, const float texel) const -> float2 { return graphics::shading::sample_position(position) * texel - 0.5F * extent + center; }
 };
 
 struct Screen_bend {

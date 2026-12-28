@@ -354,9 +354,10 @@ inline auto material_pigmentation::dissolved(const float reduction) const -> Pig
         film.haze * bound,
         film.haze_spread);
     const auto lit_behind = [&]() __attribute__((always_inline)) {
-        const auto light = shading::layer_light(layer.pigment + layer.upper);
-        return bare.surface.transmission.a > 0.0F ? overlaid(shading::lying_on(bare.surface, veil, light), float3(1.0F), film.ior, face.roughness, thickness)
-                                                  : shading::lit_through(veil, shading::Sheet{veil.base.rgb, laid_over(light, shading::sheet_light(bare.surface)).transmitted});
+        const auto light = graphics::shading::layer_light(layer.pigment + layer.upper);
+        return bare.surface.transmission.a > 0.0F
+                   ? overlaid(graphics::shading::lying_on(bare.surface, veil, light), float3(1.0F), film.ior, face.roughness, thickness)
+                   : graphics::shading::lit_through(veil, graphics::shading::Sheet{veil.base.rgb, laid_over(light, graphics::shading::sheet_light(bare.surface)).transmitted});
     };
     const auto cover = bare.surface.transmission.a + bare.surface.thin_wall > 0.0F ? lit_behind() : veil;
     const auto seen_through = [&]() __attribute__((always_inline)) {
@@ -442,7 +443,8 @@ template <typename Body>
             ground.constituent + uint(area.value > 0.5F),
             ground.color_ior_beside(index, hollow.value, opaque.value));
         const Surface_state::Pore_water across{hollow.value, ground.moisture.value, ground.moisture_ior};
-        const Surface_state coated = together.with<&Surface_state::soaked>(ground.soaked_beside(face, hollow.value > 0.0F ? cleared() : shading::Soaked_face{}, across, area.value, together));
+        const Surface_state coated =
+            together.with<&Surface_state::soaked>(ground.soaked_beside(face, hollow.value > 0.0F ? cleared() : graphics::shading::Soaked_face{}, across, area.value, together));
         const auto grainless = [&]() __attribute__((always_inline)) {
             return coated.with<&Surface_state::constituent_edge, &Surface_state::constituent_breadth, &Surface_state::constituent_cleavage, &Surface_state::body_hardness>(
                 Dual<2>(-FLT_MAX), INFINITY, Dual<2>(), 0.0F);

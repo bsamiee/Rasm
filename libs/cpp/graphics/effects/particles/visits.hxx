@@ -39,18 +39,18 @@ struct Population_controls {
 
 // --- [VISITS]
 
-auto visited(const effect_population_scatter& population, const shading::Largest_elements& ends, const shading::Reaches auto& reach, float crowd) -> Visits {
+auto visited(const effect_population_scatter& population, const graphics::shading::Largest_elements& ends, const graphics::shading::Reaches auto& reach, float crowd) -> Visits {
     const auto& [elements, clusters, shape] = population;
-    const shading::Walk walk{.scatter = elements, .ends = ends, .reach = reach, .crowd = crowd};
+    const graphics::shading::Walk walk{.scatter = elements, .ends = ends, .reach = reach, .crowd = crowd};
     const auto levels = walk.levels();
     const auto present = walk.present();
 
     // --- [CLUSTERS]
 
-    const auto widest = clusters.size * shading::largest(clusters.size_spread, 0.0) * std::exp2(std::abs(clusters.variation.x));
-    const auto narrowest = clusters.size * shading::smallest(clusters.size_spread) * std::exp2(-std::abs(clusters.variation.x));
-    const auto most = clusters.gain * shading::largest(clusters.gain_spread, 0.0) * std::exp2(std::abs(clusters.variation.y));
-    const auto fewest = clusters.gain * shading::smallest(clusters.gain_spread) * std::exp2(-std::abs(clusters.variation.y));
+    const auto widest = clusters.size * graphics::shading::largest(clusters.size_spread, 0.0) * std::exp2(std::abs(clusters.variation.x));
+    const auto narrowest = clusters.size * graphics::shading::smallest(clusters.size_spread) * std::exp2(-std::abs(clusters.variation.x));
+    const auto most = clusters.gain * graphics::shading::largest(clusters.gain_spread, 0.0) * std::exp2(std::abs(clusters.variation.y));
+    const auto fewest = clusters.gain * graphics::shading::smallest(clusters.gain_spread) * std::exp2(-std::abs(clusters.variation.y));
     const auto knots = shape.knots > 0.0F ? std::min(shape.knot_count, std::uint32_t{effect_cluster_knots}) : 0U;
     const auto core = std::max(shape.core, std::sqrt(std::numeric_limits<float>::epsilon()));
     const auto kept =
@@ -76,7 +76,7 @@ auto visited(const effect_population_scatter& population, const shading::Largest
             const auto inside = effect_cluster_grown(center, shape.falloff, inner) / whole;
             const auto width = near * std::sqrt(std::min(inside, 1.0F)) / inner;
             const auto cells = std::sqrt(most / (kept * filled));
-            return held + ((knotted ? static_cast<float>(knots) : 1.0F) * (walk.opening() + shading::places(elements, (width < 1.0F ? width : 1.0F) * cells)));
+            return held + ((knotted ? static_cast<float>(knots) : 1.0F) * (walk.opening() + graphics::shading::places(elements, (width < 1.0F ? width : 1.0F) * cells)));
         });
     };
     const auto margin = std::ranges::fold_left(std::views::indices(levels), 0.0F, [&](float held, std::uint32_t level) {
@@ -87,11 +87,11 @@ auto visited(const effect_population_scatter& population, const shading::Largest
         const auto behind = stratum / clusters.levels;
         const auto scale = std::pow(clusters.recession, -static_cast<float>(behind));
         const auto cell = clusters.spacing * scale * std::exp2(static_cast<float>(stratum % clusters.levels));
-        const auto found = shading::places(clusters, ((scale * (shading::strayed(clusters) + ((knots > 0U ? 1.0F + shape.knot_radius : 1.0F) * widest))) + margin) / cell);
+        const auto found = graphics::shading::places(clusters, ((scale * (graphics::shading::strayed(clusters) + ((knots > 0U ? 1.0F + shape.knot_radius : 1.0F) * widest))) + margin) / cell);
         return Visits{.elements = held.elements, .clusters = held.clusters + 1.0F + found, .members = held.members + (found * gathered(scale))};
     };
     const Visits alone{.elements = walk.visits(), .clusters = 0.0F, .members = 0.0F};
-    const auto groups = shading::stands(elements) && shading::stands(clusters) ? clusters.levels * std::max(clusters.layers, 1U) : 0U;
+    const auto groups = graphics::shading::stands(elements) && graphics::shading::stands(clusters) ? clusters.levels * std::max(clusters.layers, 1U) : 0U;
     return std::ranges::fold_left(std::views::indices(groups), alone, clustered);
 }
 
@@ -107,7 +107,7 @@ auto within_visits(const effect_population_scatter& population, float most, cons
             return count(asked);
         };
         const bool enough = counted(0x1p32).whole() <= most;
-        return shading::passing([&](double times) {
+        return graphics::shading::passing([&](double times) {
             const auto held = counted(times);
             return enough ? held.whole() <= most : held.*part <= most / 3.0F;
         });

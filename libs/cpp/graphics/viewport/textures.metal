@@ -47,7 +47,7 @@ inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x
 }
 
 [[kernel]] void viewport_textured(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const viewport::Surface_textures given,
+    const graphics::viewport::Surface_textures given,
     const metal::texture2d<float, metal::access::sample> levels [[texture(5)]],
     const shading_texture_table table [[texture(6)]],
     const metal::texture2d<float, metal::access::read> under [[texture(7)]],
@@ -57,8 +57,8 @@ inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x
     constexpr metal::sampler tiled(metal::coord::normalized, metal::address::repeat, metal::filter::linear, metal::mip_filter::linear, metal::max_anisotropy(most_taps));
     const uint2 pixel = grid_position();
     const viewport_texture texture = settings;
-    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(texture.camera);
-    const viewport::Surface surface = surfaces.at(pixel);
+    const graphics::viewport::Surfaces<graphics::viewport::View> surfaces = given.surfaces(texture.camera);
+    const graphics::viewport::Surface surface = surfaces.at(pixel);
     const bool raised = texture.map == viewport_texture_map_normal || texture.map == viewport_texture_map_signed_normal;
     const bool chosen = texture.material == viewport_every_surface || texture.material == surface.identity.material;
     const float4 lower = read_or(under, pixel, float4(0.0F));
@@ -97,7 +97,7 @@ inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x
             const float3 detail = plane * float3(mixed.xy, 0.0F);
             return raised ? float4(detail + normal * (mixed.z - metal::dot(normal, detail)), mixed.a) : float4(metal::max(mixed.rgb, 0.0F), metal::saturate(mixed.a));
         };
-        const float4 mixed = viewport::facing_planes(normal, texture.sharpness, facing);
+        const float4 mixed = graphics::viewport::facing_planes(normal, texture.sharpness, facing);
         return raised ? float4(safe_normalize(surface.normal + frame * (texture.relief * mixed.xyz)), 1.0F) : source_over(lower, mixed);
     };
     const float4 kept = raised ? float4(surface.normal, 1.0F) : lower;
@@ -105,16 +105,16 @@ inline auto facing_plane(const float3 normal, const uint axis) -> metal::float3x
 }
 
 [[kernel]] void viewport_boarded(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    const viewport::Surface_textures given,
+    const graphics::viewport::Surface_textures given,
     const metal::texture2d<float> picture [[texture(5)]],
     const metal::texture2d<float, metal::access::read> scene [[texture(6)]],
     const metal::texture2d<float, metal::access::read> nearest [[texture(7)]],
     const constant viewport_board& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const viewport_board board = settings;
-    const viewport::Surfaces<viewport::View> surfaces = given.surfaces(board.camera);
-    const thread viewport::View& view = surfaces.view;
-    const float2 here = shading::sample_position(pixel);
+    const graphics::viewport::Surfaces<graphics::viewport::View> surfaces = given.surfaces(board.camera);
+    const thread graphics::viewport::View& view = surfaces.view;
+    const float2 here = graphics::shading::sample_position(pixel);
     const float2 size(board.size);
     const auto point = [&](const float2 at) {
         const Ray ray = view.ray(at);

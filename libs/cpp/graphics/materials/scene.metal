@@ -31,41 +31,41 @@
 
 namespace {
 
-using shading::basis;
-using shading::box_interval;
-using shading::cap_direction;
-using shading::cone_sample;
-using shading::diffusion_of;
-using shading::Environment;
-using shading::Fiber;
-using shading::Flakes;
-using shading::Glints;
-using shading::Interior;
-using shading::Lamps;
-using shading::Light_sample;
-using shading::Lit_surface;
-using shading::Masked_room;
-using shading::Masks;
-using shading::Medium;
-using shading::Microfacets;
-using shading::Mirror_lobe;
-using shading::octahedral_direction;
-using shading::octahedral_wrapped;
-using shading::Passage;
-using shading::Ray_interval;
-using shading::Received;
-using shading::sample_position;
-using shading::Sampled;
-using shading::Scattered;
-using shading::Seen_lamp;
-using shading::Seen_light;
-using shading::slab_of;
-using shading::Studio;
-using shading::surface_delta;
-using shading::Surroundings;
-using shading::Tangent_plane;
-using shading::wavelength_bundle;
-using shading::wavelength_lanes;
+using graphics::shading::basis;
+using graphics::shading::box_interval;
+using graphics::shading::cap_direction;
+using graphics::shading::cone_sample;
+using graphics::shading::diffusion_of;
+using graphics::shading::Environment;
+using graphics::shading::Fiber;
+using graphics::shading::Flakes;
+using graphics::shading::Glints;
+using graphics::shading::Interior;
+using graphics::shading::Lamps;
+using graphics::shading::Light_sample;
+using graphics::shading::Lit_surface;
+using graphics::shading::Masked_room;
+using graphics::shading::Masks;
+using graphics::shading::Medium;
+using graphics::shading::Microfacets;
+using graphics::shading::Mirror_lobe;
+using graphics::shading::octahedral_direction;
+using graphics::shading::octahedral_wrapped;
+using graphics::shading::Passage;
+using graphics::shading::Ray_interval;
+using graphics::shading::Received;
+using graphics::shading::sample_position;
+using graphics::shading::Sampled;
+using graphics::shading::Scattered;
+using graphics::shading::Seen_lamp;
+using graphics::shading::Seen_light;
+using graphics::shading::slab_of;
+using graphics::shading::Studio;
+using graphics::shading::surface_delta;
+using graphics::shading::Surroundings;
+using graphics::shading::Tangent_plane;
+using graphics::shading::wavelength_bundle;
+using graphics::shading::wavelength_lanes;
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -189,7 +189,7 @@ struct Shading_point {
         const float3 across = direction - metal::dot(direction, patch.plane.across) * patch.plane.across;
         const float chord = metal::max(-2.0F * safe_div(metal::dot(across, texel.outward), metal::length_squared(across)), 0.0F) * float(is_strand());
         const float3 outward = texel.outward + chord * across;
-        return shading::lifted(patch.point + chord * patch.radius * direction, metal::copysign(1.0F, metal::dot(direction, outward)) * outward, shortest_step * patch.extent);
+        return graphics::shading::lifted(patch.point + chord * patch.radius * direction, metal::copysign(1.0F, metal::dot(direction, outward)) * outward, shortest_step * patch.extent);
     }
 
     [[gnu::always_inline]] auto surrounded(const material_path path, const float3 direction, const bool enters = false) const -> material_path {
@@ -452,7 +452,7 @@ auto relief_crossing(const device material_part& part, const float4 start, const
         const float4 point = start + held.at * way;
         const float2 place = ahead(held.at);
         const float2 tile = metal::floor(place / float2(size)) * float2(size);
-        const viewport::Mip_grid grid{size, level};
+        const graphics::viewport::Mip_grid grid{size, level};
         const uint2 cell = grid.cell(metal::min(uint2(metal::max(place - tile, 0.0F)), size - 1U));
         const float2 walls = safe_div(tile + grid.walls(cell, way.xy >= 0.0F) - start.xy, way.xy, float2(INFINITY));
         const float leaves = metal::max(metal::min3(walls.x, walls.y, length), metal::nextafter(held.at, INFINITY));
@@ -685,7 +685,7 @@ auto body_place(const device material_part& part, const Tangent_plane plane, con
     };
     const auto shown = [&] {
         return !plane.is_behind(toward)
-               || shading::is_opaque(row(place, material_property_transmission).a, row(place, material_property_conductor).a, value(place, material_property_geometry_thin_walled));
+               || graphics::shading::is_opaque(row(place, material_property_transmission).a, row(place, material_property_conductor).a, value(place, material_property_geometry_thin_walled));
     };
     return covered > 0.0F && shown() ? refracted() : place;
 }

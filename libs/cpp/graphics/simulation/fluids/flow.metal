@@ -52,7 +52,7 @@ MEANING("Velocity a source gives at a point: held back along its rim, and carryi
     const simulation_shape shape = resolved_shape(source.shape, grid);
     const float3 velocity(source.velocity);
     const float speed = metal::length(velocity);
-    const float3 way = metal::abs(shading::inverse_rotated(float4(shape.turn), velocity));
+    const float3 way = metal::abs(graphics::shading::inverse_rotated(float4(shape.turn), velocity));
     const bool3 open = axis_unit(way.x >= metal::max(way.y, way.z) ? 0U : way.y >= way.z ? 1U : 2U) > 0 || grid.cells <= 1;
     const float3 extent(shape.extent);
     const auto risen = [&] {

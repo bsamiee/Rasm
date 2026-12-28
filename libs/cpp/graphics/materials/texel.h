@@ -387,7 +387,7 @@ template <typename Step>
 
 // --- [FACETS]
 
-static inline auto flakes_of(const material_texel& texel) -> shading::Flakes {
+static inline auto flakes_of(const material_texel& texel) -> graphics::shading::Flakes {
     return {float2(texel.glint_density, texel.coarse_glint_density), float2(texel.glint_roughness, texel.coarse_glint_roughness), texel.coarse_glint_share};
 }
 

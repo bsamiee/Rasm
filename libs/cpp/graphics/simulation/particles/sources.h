@@ -185,7 +185,8 @@ struct Particle_births {
 
     auto heading(const float3 axis, const float2 aim) const -> float3 {
         const float2 middle = metal::any(axis.xy != 0.0F) ? safe_normalize(axis.xy) : float2(1.0F, 0.0F);
-        return flat ? float3(rotation(bearing(birth.cone * (2.0F * aim.x - 1.0F))) * middle, 0.0F) : shading::cone_sample(shading::basis(axis), metal::mix(1.0F, metal::cos(birth.cone), aim.x), aim.y);
+        return flat ? float3(rotation(bearing(birth.cone * (2.0F * aim.x - 1.0F))) * middle, 0.0F)
+                    : graphics::shading::cone_sample(graphics::shading::basis(axis), metal::mix(1.0F, metal::cos(birth.cone), aim.x), aim.y);
     }
 
     auto home(const Particle_origin origin) const -> simulation_particle_home {

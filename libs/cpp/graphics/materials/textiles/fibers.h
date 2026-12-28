@@ -141,7 +141,7 @@ struct Cloth_sample {
 
     static auto lying(const material_fiber& fiber, const float3 color, const float3 tangent, const float3 normal, const Dual<2> height, const float packing, const uint element) -> Cloth_sample {
         const float loose = metal::min(fiber.disorder * fiber.disorder, 1.0F);
-        const float alpha = metal::clamp(fiber.roughness * fiber.roughness, shading::slimmest_fiber * shading::slimmest_fiber, 1.0F);
+        const float alpha = metal::clamp(fiber.roughness * fiber.roughness, graphics::shading::slimmest_fiber * graphics::shading::slimmest_fiber, 1.0F);
         const float slender = 1.0F - alpha * alpha;
         const float even = 1.0F - slender * loose / 3.0F;
         const float drawn_out = slender * (1.0F - loose);

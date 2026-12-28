@@ -84,7 +84,7 @@ struct Region_seat {
 
     auto place(const uint2 texel, const int2 turns = int2(0)) const -> Surface_location {
         const float2 size(domain->texel_size);
-        const float2 at = (shading::sample_position(texel) + float2(turns * int2(extent))) * size;
+        const float2 at = (graphics::shading::sample_position(texel) + float2(turns * int2(extent))) * size;
         return meshed() ? surface_steps(positions, charts, texel) : Surface_location{float3(at, 0.0F), float3(size.x, 0.0F, 0.0F), float3(0.0F, size.y, 0.0F), -1.0F};
     }
 
@@ -196,7 +196,7 @@ MEANING("The mean place and the mean normal of a region, set on the surface wher
     const long3 leaning = whole * normals;
     const float steps = float(weight) * normal_steps;
     const float rise = (float(sum(7U) - leaning.x - leaning.y - leaning.z) - metal::dot(share, float3(normals))) / (steps + metal::length(float3(normals)));
-    const metal::float3x3 frame = shading::basis(float3(normals), float3(1.0F));
+    const metal::float3x3 frame = graphics::shading::basis(float3(normals), float3(1.0F));
     return {.centroid = packed_float3((float3(whole) + share + 0.5F + rise * frame[2]) * pitch), .axis = packed_float3(frame[0]), .across = packed_float3(metal::cross(frame[0], frame[2]))};
 }
 

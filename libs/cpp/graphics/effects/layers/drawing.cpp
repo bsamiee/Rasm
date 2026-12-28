@@ -400,10 +400,10 @@ auto flaked(const effect_layer_finish& finish, float side, scheduling::Control_n
     const auto& flakes = finish.flakes;
     const auto pixel = 1.0F / std::max(side, 1.0F);
     const auto walked = [&] {
-        const auto reach = [&finish, pixel](const shading::Element_seen& flake) {
-            return shading::Element_reach{.radius = effect_layer_flake_reach(finish.flake, std::max(flake.size, std::numbers::sqrt2_v<float> * pixel), flake.cell, pixel), .swept = 0.0F};
+        const auto reach = [&finish, pixel](const graphics::shading::Element_seen& flake) {
+            return graphics::shading::Element_reach{.radius = effect_layer_flake_reach(finish.flake, std::max(flake.size, std::numbers::sqrt2_v<float> * pixel), flake.cell, pixel), .swept = 0.0F};
         };
-        return every(within(layers, flakes.layers, 0.0, shading::most_layers(flakes)), within(spacing, flakes.spacing, shading::least_spacing(flakes, reach), greatest_finite));
+        return every(within(layers, flakes.layers, 0.0, graphics::shading::most_layers(flakes)), within(spacing, flakes.spacing, graphics::shading::least_spacing(flakes, reach), greatest_finite));
     };
     return finish.flake.strength > 0.0F ? walked() : std::expected<void, scheduling_refusal>{};
 }

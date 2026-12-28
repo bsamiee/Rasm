@@ -76,7 +76,7 @@ static_assert(sizeof(viewport_normal_fit) == 168U && alignof(viewport_normal_fit
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-namespace viewport {
+namespace graphics::viewport {
 
 static inline auto angle_between(const float3 direction, const float3 axis) -> float { return metal::precise::atan2(metal::length(metal::cross(direction, axis)), metal::dot(direction, axis)); }
 

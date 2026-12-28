@@ -156,7 +156,7 @@ auto curvature(const Light light) {
     threadgroup metal::packed_float3 tile[capacity];
     const uint2 position = grid_position();
     const imaging_noise_reduction settings = parameters;
-    const float2 strength = by_place(strengths, shading::sample_position(position) / float2(texture_extent(source)), 1.0F) * float2(settings.luminance, settings.chroma);
+    const float2 strength = by_place(strengths, graphics::shading::sample_position(position) / float2(texture_extent(source)), 1.0F) * float2(settings.luminance, settings.chroma);
     const float2 power = strength * strength * measured.read(uint2(1U + grain, 0U)).rg;
     const float3 closeness = 1.0F / (float(cells * cells) * metal::max(opponent_variance * power.xyy, FLT_MIN));
     const bool3 wanted(settings.luminance > 0.0F, bool2(settings.chroma > 0.0F));
@@ -190,7 +190,7 @@ auto curvature(const Light light) {
     metal::texture2d<float, metal::access::sample> coarse [[texture(2)]],
     metal::texture2d<float, metal::access::sample> replaced [[texture(3)]]) {
     const uint2 position = grid_position();
-    const float2 at = shading::sample_position(position) / float2(texture_extent(filtered));
+    const float2 at = graphics::shading::sample_position(position) / float2(texture_extent(filtered));
     const float4 fine = filtered.read(position);
     const float4 quieter = coarse.sample(linear_uv, at);
     constexpr float carried = 0.25F * 0.75F * 0.75F;
@@ -206,7 +206,7 @@ auto curvature(const Light light) {
     const uint2 position = grid_position();
     const float4 level = quiet.read(position);
     const float4 color = source.read(position);
-    const bool wanted = by_place(strengths, shading::sample_position(position) / float2(texture_extent(source)), 1.0F) > 0.0F;
+    const bool wanted = by_place(strengths, graphics::shading::sample_position(position) / float2(texture_extent(source)), 1.0F) > 0.0F;
     output.write(wanted ? associated(float4(restored(opponent_to_rgb * level.rgb, level.a, profiled(parameters, measured)), color.a)) : color, position);
 }
 
@@ -217,10 +217,10 @@ auto curvature(const Light light) {
     metal::texture2d<float> motion [[texture(2)]],
     metal::texture2d<float, metal::access::read> still [[texture(3)]]) {
     const uint2 position = grid_position();
-    const float2 at = shading::sample_position(position);
-    const shading::Motion moved = shading::Motion_reader::over(motion, shading_motion_field_displacement(1.0F), float2(texture_extent(still)))(at, 1.0F);
+    const float2 at = graphics::shading::sample_position(position);
+    const graphics::shading::Motion moved = graphics::shading::Motion_reader::over(motion, shading_motion_field_displacement(1.0F), float2(texture_extent(still)))(at, 1.0F);
     const float4 seen = frame.sample(edge_linear, at + moved.offset);
-    const bool shows = shading::inside_extent(at + moved.offset, texture_extent(frame)) && present(seen);
+    const bool shows = graphics::shading::inside_extent(at + moved.offset, texture_extent(frame)) && present(seen);
     const float4 alone = still.read(position);
     output.write(shows ? metal::mix(alone, seen, moved.confidence) : alone, position);
 }
@@ -253,7 +253,7 @@ auto curvature(const Light light) {
         const float busy = (texture.x - texture.y) / float(axes - 1U);
         return float2(settings.dark, settings.bright) * metal::smoothstep(0.0F, metal::max(settings.softness, FLT_EPSILON), excess - settings.isolation * busy);
     };
-    const float open = metal::saturate(1.0F - by_place(kept, shading::sample_position(position) / float2(texture_extent(source)), 0.0F));
+    const float open = metal::saturate(1.0F - by_place(kept, graphics::shading::sample_position(position) / float2(texture_extent(source)), 0.0F));
     const float2 found = open > 0.0F && metal::any(excess > 0.0F && float2(settings.dark, settings.bright) > 0.0F) ? open * isolated() : float2(0.0F);
     output.write(float4(found, 0.0F, metal::max(found.x, found.y)), position);
 }
@@ -261,7 +261,7 @@ auto curvature(const Light light) {
 [[kernel]] void imaging_defects_kept(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> marks [[texture(1)]], metal::texture2d<float> kept [[texture(2)]]) {
     const uint2 position = grid_position();
-    output.write(metal::saturate(1.0F - by_place(kept, shading::sample_position(position) / float2(texture_extent(marks)), 0.0F)) * marks.read(position), position);
+    output.write(metal::saturate(1.0F - by_place(kept, graphics::shading::sample_position(position) / float2(texture_extent(marks)), 0.0F)) * marks.read(position), position);
 }
 
 [[kernel]] void imaging_fringes_removed(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -288,7 +288,7 @@ auto curvature(const Light light) {
         };
         const Surround around = fold(Steps<directions * rings>(), Surround{float4(FLT_EPSILON), float2(INFINITY, -INFINITY)}, [&](const uint tap, const Surround held) {
             const float2 offset = settings.radius * float(1U + tap / directions) / float(rings) * bearing(math_tau * (float(tap) + 0.5F * float(tap / directions)) / float(directions));
-            const float4 sample = unpremultiply(source.sample(half_step, shading::sample_position(position) + offset));
+            const float4 sample = unpremultiply(source.sample(half_step, graphics::shading::sample_position(position) + offset));
             const float near = metal::max(settings.light(sample.rgb), FLT_MIN);
             const float stop = metal::log2(near);
             const float3 relative = sample.rgb / near;
@@ -312,7 +312,7 @@ auto curvature(const Light light) {
     constant imaging_flicker_removal& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const uint2 whole = metal::max(uint2(parameters.whole.x, parameters.whole.y), texture_extent(source));
-    const float2 uv = (float2(uint2(parameters.origin.x, parameters.origin.y)) + shading::sample_position(position)) / float2(whole);
+    const float2 uv = (float2(uint2(parameters.origin.x, parameters.origin.y)) + graphics::shading::sample_position(position)) / float2(whole);
     const auto stops = [&](const metal::texture2d<float, metal::access::sample> exposure) { return cubic_bspline(exposure, uv * float2(texture_extent(exposure))).r; };
     const float change = metal::clamp(stops(steady) - stops(levels), -parameters.limit, parameters.limit);
     const float4 color = source.read(position);
@@ -336,7 +336,7 @@ auto curvature(const Light light) {
     const float2 texel = 1.0F / float2(texture_extent(output));
     const auto texels = [](const auto picture) { return [=](const float2 point) { return clamped(picture, int2(metal::floor(point))); }; };
     const auto held = [&](const float2 point) { return metal::is_null_texture(protection) ? 0.0F : protection.sample(linear_uv, point * texel).r; };
-    output.write(antialiased([&](const float2 point) { return texels(signal)(point).xy; }, texels(source), held, shading::sample_position(pixel), 1.0F, settings), pixel);
+    output.write(antialiased([&](const float2 point) { return texels(signal)(point).xy; }, texels(source), held, graphics::shading::sample_position(pixel), 1.0F, settings), pixel);
 }
 
 // --- [BANDING]
@@ -345,5 +345,5 @@ auto curvature(const Light light) {
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float> source [[texture(1)]], constant imaging_debanding& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const auto tap = [&](const float2 point) { return transfer_encoded(source.sample(half_step, point), settings.output); };
-    output.write(transfer_decoded(debanded(tap, shading::sample_position(pixel), int2(pixel) + int2(settings.origin.x, settings.origin.y), settings.deband), settings.output), pixel);
+    output.write(transfer_decoded(debanded(tap, graphics::shading::sample_position(pixel), int2(pixel) + int2(settings.origin.x, settings.origin.y), settings.deband), settings.output), pixel);
 }

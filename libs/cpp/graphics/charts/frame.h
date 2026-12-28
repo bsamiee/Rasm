@@ -178,7 +178,7 @@ MEANING("Page whose units are the pixels of a target") MEMBER(chart_page, init(w
 }
 
 #else
-namespace charts {
+namespace graphics::charts {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

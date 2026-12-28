@@ -149,7 +149,7 @@ shading_light_facing(const shading_light_shape shape, const packed_float3 center
 #endif
 
 #ifdef __METAL_VERSION__
-namespace shading {
+namespace graphics::shading {
 
 // --- [LIGHT_SAMPLES]
 

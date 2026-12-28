@@ -16,7 +16,7 @@
     constexpr float gain = 16.0F;
     const uint2 pixel = grid_position();
     const float2 extent = float2(texture_extent(prepared));
-    const auto height = [&](const float2 offset) { return picture.sample(tiled, (shading::sample_position(pixel) + offset) / extent).r; };
+    const auto height = [&](const float2 offset) { return picture.sample(tiled, (graphics::shading::sample_position(pixel) + offset) / extent).r; };
     const float middle = fold(Steps<taps * taps>(), 0.0F, [&](const uint index, const float sum) {
         return sum + picture.sample(tiled, (float2(uint2(index % taps, index / taps)) + 0.5F) / float(taps)).r;
     }) / float(taps * taps);
@@ -50,7 +50,7 @@
 
     constexpr metal::sampler lookup(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 pixel = grid_position();
-    const float2 center = shading::sample_position(pixel);
+    const float2 center = graphics::shading::sample_position(pixel);
     const uint2 extent = metal::is_null_texture(picture) ? texture_extent(deposits) : texture_extent(picture);
     const float4 stroke = strokes.sample(lookup, center / float2(extent));
     const float coverage = metal::saturate(stroke.x);

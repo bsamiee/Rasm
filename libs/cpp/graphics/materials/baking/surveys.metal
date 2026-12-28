@@ -62,7 +62,7 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
     constant material_region& region [[buffer(2)]],
     constant material_supply_row* supplies [[buffer(material_supplies_buffer), function_constant(material_supplies_stated)]]) {
     const uint2 pixel = grid_position();
-    const Supplies known{supplies, Raster_place{shading::sample_position(pixel)}, region};
+    const Supplies known{supplies, Raster_place{graphics::shading::sample_position(pixel)}, region};
     output.write(float4(known.opened(held_lanes(relief.read(pixel)))[3].value), pixel);
 }
 
@@ -86,7 +86,7 @@ MEANING("Entry of a piece in the table, taken where nobody has it yet, 0 where i
             return opens ? float4(raster_up(found.xyz), found.w) : found;
         };
         const auto lanes = held_lanes(metal::is_null_texture(relief) ? flat_relief(asked.property) : stored());
-        const float4 value = values_of(Supplies{supplies, Raster_place{shading::sample_position(pixel)}, region}.measured(asked.property, asked.radius, lanes));
+        const float4 value = values_of(Supplies{supplies, Raster_place{graphics::shading::sample_position(pixel)}, region}.measured(asked.property, asked.radius, lanes));
         const bool counts = coverage_at(positions, slots, region, pixel) > 0.0F && present(value);
         const long area = long(metal::clamp(metal::rint(shares), 1.0F, 0x1p20F));
         return counts ? Piece_sum{area, area * long4(metal::rint(metal::clamp(value, -0x1p13F, 0x1p13F) * piece_steps))} : Piece_sum{};

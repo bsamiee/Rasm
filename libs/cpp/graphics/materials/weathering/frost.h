@@ -139,10 +139,10 @@ typedef struct ROLE(wear, 0.2F) SUBJECT(age) material_frost_damage {
         const float returning = stopped / (1.0F - stopped);
         const auto iced = with<&shading_surface_properties::ior, &shading_surface_properties::roughness>(held.surface, matter.ior, tone.roughness);
         const auto seen_through = [&]() __attribute__((always_inline)) {
-            return suspended(iced, Clear_matter::of(iced), float3(returning / shading::two_stream_scattering), 0.5F * returning * kubelka_munk_ratio(color));
+            return suspended(iced, Clear_matter::of(iced), float3(returning / graphics::shading::two_stream_scattering), 0.5F * returning * kubelka_munk_ratio(color));
         };
         const auto sheeted = [&]() __attribute__((always_inline)) {
-            return shading::lit_through(iced, laid_over(shading::layer_light(Pigment::from(color, returning)), shading::sheet_light(held.surface)));
+            return graphics::shading::lit_through(iced, laid_over(graphics::shading::layer_light(Pigment::from(color, returning)), graphics::shading::sheet_light(held.surface)));
         };
         const auto solid = [&]() __attribute__((always_inline)) { return shade_deposit(held.surface, matter, {safe_div(returning, matter.scattering), front.age.value / hours_a_year, {}, 0.0F}); };
         const auto crystal = held.surface.thickness * held.surface.transmission.a > 0.0F ? seen_through() : held.surface.thin_wall > 0.0F ? sheeted() : solid();

@@ -568,7 +568,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     const uint2 at = grid_position();
     const auto passing = [&] {
         const imaging_film_frame frame = lens;
-        return frame.straight().picture(rotation(frame.gauge.travel) * frame.point(shading::sample_position(at)));
+        return frame.straight().picture(rotation(frame.gauge.travel) * frame.point(graphics::shading::sample_position(at)));
     };
     const bool spectrum_moved = is_function_constant_defined(moved_stated) && moved_stated;
     const Film_picture seen = spectrum_moved ? passing() : Film_picture{float2(0.0F), 1.0F};
@@ -612,7 +612,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     });
     const uint coarsest = light.get_num_mip_levels() - 1U;
     const float2 extent = float2(texture_extent(light, coarsest));
-    const float2 place = shading::sample_position(at);
+    const float2 place = graphics::shading::sample_position(at);
     const metal::float2x4 sum = fold(Steps<imaging_film_halation_rays>(), metal::float2x4(0.0F), [&](const uint ray, const metal::float2x4 held) {
         const float3 path = paths[ray];
         return held + metal::float2x4(path.z * light.sample(level_clamp, (place + path.xy) / extent, metal::level(float(coarsest))), float4(path.z));
@@ -640,7 +640,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     const uint2 at = grid_position();
     const Film_table film{table};
     const auto pixels = [&](const uint index) { return float2(float(spanned[index].x), float(spanned[index].y)); };
-    const auto halo = [&] { return returned.sample(edge_linear, (pixels(0U) + shading::sample_position(at)) * (float2(texture_extent(returned)) / pixels(1U))); };
+    const auto halo = [&] { return returned.sample(edge_linear, (pixels(0U) + graphics::shading::sample_position(at)) * (float2(texture_extent(returned)) / pixels(1U))); };
     output.write(film.developed(frame.stage, light.read(at) + (metal::is_null_texture(returned) ? float4(0.0F) : halo()), inhibitor.read(at)), at);
 }
 
@@ -723,7 +723,7 @@ static inline auto convolve_film_line(const metal::texture2d<float, metal::acces
     constant imaging_film_frame& settings [[buffer(0)]]) {
     const uint2 at = grid_position();
     const imaging_film_frame frame = settings;
-    output.write(float4(Film_table{table}.projected(light.read(at).rgb, frame.point(shading::sample_position(at))), 1.0F), at);
+    output.write(float4(Film_table{table}.projected(light.read(at).rgb, frame.point(graphics::shading::sample_position(at))), 1.0F), at);
 }
 
 [[host_name("imaging_film_finish")]] [[kernel]] void film_finish(metal::texture2d<float, metal::access::write> output [[texture(0)]],

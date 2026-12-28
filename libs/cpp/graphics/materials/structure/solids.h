@@ -366,7 +366,7 @@ template <typename Older>
         const material_constituent medium = zoning.active(whole) ? zoning.dispersed(held, stirred, whole) : stirred.solved();
         const auto through = [&] {
             const float3 passed = metal::exp(-whole * (float3(medium.absorption) + float3(medium.scattering)));
-            const auto sheet = shading::Sheet::clear(float3(shading_surface_index_reflect(medium.ior)), passed);
+            const auto sheet = graphics::shading::Sheet::clear(float3(shading_surface_index_reflect(medium.ior)), passed);
             const float returned = luminance(sheet.transmitted * passed);
             return returned / (1.0F + returned);
         };
@@ -376,7 +376,7 @@ template <typename Older>
         const Dual<2> seen = with<&Dual<2>::slope_covariance>(front, front.slope_covariance * (1.0F - rear) + back.slope_covariance * rear);
         return held.raised(relief + seen)
                    .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::constituent>(
-                       medium.filling(face, whole), pigments.count > 0U ? medium.index() : 1.0F, shading::Soaked_face{}, uint(material_solid_constituent_matrix))
+                       medium.filling(face, whole), pigments.count > 0U ? medium.index() : 1.0F, graphics::shading::Soaked_face{}, uint(material_solid_constituent_matrix))
                >> inclusions;
     });
 }

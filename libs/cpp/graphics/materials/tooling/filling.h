@@ -90,7 +90,7 @@ typedef struct ROLE(finish, 0.3F) SUBJECT(light) material_oiling {
     const float left = metal::min(drunk, 1.0F);
     const float full = metal::min(drunk * hollow, 1.0F);
     const auto soaked = [&]() __attribute__((always_inline)) {
-        const auto filled = shading::imbibed(held.surface, full, ior);
+        const auto filled = graphics::shading::imbibed(held.surface, full, ior);
         const float polished = filled.roughness * (1.0F - burnish * (1.0F - open.value));
         const auto toned =
             with<&shading_surface_properties::base, &shading_surface_properties::roughness>(filled, float4(filled.base.rgb * metal::powr(float3(tint), 2.0F * full), filled.base.a), polished);

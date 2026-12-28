@@ -26,7 +26,7 @@ typedef struct reconstruction_accumulation {
 static_assert(sizeof(reconstruction_accumulation) == 32U && alignof(reconstruction_accumulation) == 4U);
 
 #ifdef __METAL_VERSION__
-namespace shading {
+namespace graphics::shading {
 
 // --- [SURFACE_AGREEMENT]
 

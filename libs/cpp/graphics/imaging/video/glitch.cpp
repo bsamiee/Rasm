@@ -31,8 +31,9 @@ auto fitted(const imaging_glitch_settings& glitch, std::uint32_t width, std::uin
     const auto& blocks = glitch.blocks;
     const auto pixel = 1.0F / (std::min(glitch.aspect, 1.0F) * static_cast<float>(std::min(width, height)));
     const auto walked = [&] {
-        const auto reach = [pixel](const shading::Element_seen& block) { return shading::Element_reach{.radius = block.size + (0.5F * pixel), .swept = 0.0F}; };
-        return every(within("blocks.layers", blocks.layers, 0.0, shading::most_layers(blocks)), within("blocks.spacing", blocks.spacing, shading::least_spacing(blocks, reach), greatest_finite));
+        const auto reach = [pixel](const graphics::shading::Element_seen& block) { return graphics::shading::Element_reach{.radius = block.size + (0.5F * pixel), .swept = 0.0F}; };
+        return every(within("blocks.layers", blocks.layers, 0.0, graphics::shading::most_layers(blocks)),
+            within("blocks.spacing", blocks.spacing, graphics::shading::least_spacing(blocks, reach), greatest_finite));
     };
     return glitch.layout == imaging_glitch_layout_scattered && imaging_glitch_breaks(glitch) ? walked() : std::expected<void, scheduling_refusal>{};
 }

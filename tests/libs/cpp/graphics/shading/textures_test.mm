@@ -90,12 +90,12 @@ auto sampled_at(std::array<float, 2> point, shading_texture_wrap wrap, Filter fi
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Linear, cubic and Lanczos reads weigh the texels of both axes as their kernels state, past every border", "[gpu][shading][sampling]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Linear, cubic and Lanczos reads weigh the texels of both axes as their kernels state, past every border", "[gpu][shading][sampling]") {
     constexpr std::array across{0.2F, 0.9F, 0.1F, 0.6F, 1.0F};
     constexpr std::array down{1.0F, 0.3F, 0.7F, 0.2F};
     constexpr std::array ones{1.0F, 1.0F, 1.0F, 1.0F, 1.0F};
-    const auto image = shading::crossed([](float up, float along) static { return std::array{along * up, along, up, 1.0F}; }, down, across);
-    const auto inputs = shading::crossed(sampled_at,
+    const auto image = graphics::shading::crossed([](float up, float along) static { return std::array{along * up, along, up, 1.0F}; }, down, across);
+    const auto inputs = graphics::shading::crossed(sampled_at,
         std::array{std::array{2.35F, 1.7F}, std::array{-0.6F, 4.3F}, std::array{4.9F, -0.7F}, std::array{0.25F, 0.4F}},
         borders,
         std::array{Filter{shading_texture_filter_linear, 1}, Filter{shading_texture_filter_cubic, 2}, Filter{shading_texture_filter_lanczos, 2}, Filter{shading_texture_filter_lanczos, 3}});
@@ -111,11 +111,11 @@ TEST_CASE_METHOD(shading::Probes, "Linear, cubic and Lanczos reads weigh the tex
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Nearest sampling selects the texel of each border rule in successive periods, and none at a position that is no number", "[gpu][shading][sampling]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Nearest sampling selects the texel of each border rule in successive periods, and none at a position that is no number", "[gpu][shading][sampling]") {
     constexpr std::array image{std::array<float, 4>{1, 0, 0, 1}, std::array<float, 4>{0, 1, 0, 1}, std::array<float, 4>{0, 0, 1, 1}};
     constexpr std::array lost{std::array{nan, 0.5F}, std::array{0.5F, inf}, std::array{-inf, 0.5F}};
     const auto places = std::views::iota(-8, 10) | std::views::transform([](int x) static { return std::array{float(x) + 0.5F, 0.5F}; });
-    const auto inputs = shading::crossed(sampled_at, std::views::concat(places, lost) | std::ranges::to<std::vector>(), borders, std::array{Filter{shading_texture_filter_nearest, 1}});
+    const auto inputs = graphics::shading::crossed(sampled_at, std::views::concat(places, lost) | std::ranges::to<std::vector>(), borders, std::array{Filter{shading_texture_filter_nearest, 1}});
     const auto result = texture_probe<std::array<float, 4>, std::array{shading_sample_case_straight}>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);
     std::ranges::for_each(std::views::zip(inputs, result), [&](const auto& row) {
         const auto [input, pixel] = row;
@@ -125,15 +125,15 @@ TEST_CASE_METHOD(shading::Probes, "Nearest sampling selects the texel of each bo
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "Windows and box averages read the texels their offsets name and repeat the edge past it", "[gpu][shading][sampling]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Windows and box averages read the texels their offsets name and repeat the edge past it", "[gpu][shading][sampling]") {
     constexpr int width = 5;
     constexpr int height = 4;
     constexpr auto edged = [](int x, int y) static {
         const auto at = static_cast<float>((std::clamp(y, 0, height - 1) * width) + std::clamp(x, 0, width - 1));
         return std::array{at, at * at, 20 - at, 1.0F};
     };
-    const auto image = shading::crossed([edged](int y, int x) { return edged(x, y); }, std::views::indices(height), std::views::indices(width));
-    const auto places = shading::crossed([](int x, int y) static { return std::array{x, y}; }, std::views::iota(-3, width + 3), std::views::iota(-3, height + 3));
+    const auto image = graphics::shading::crossed([edged](int y, int x) { return edged(x, y); }, std::views::indices(height), std::views::indices(width));
+    const auto places = graphics::shading::crossed([](int x, int y) static { return std::array{x, y}; }, std::views::iota(-3, width + 3), std::views::iota(-3, height + 3));
     const auto windows = texture_probe<std::array<float, 4>>("neighbor_probe", places.size() * 9U, MTLSizeMake(width, height, 1), image, places);
     std::ranges::for_each(std::views::indices(windows.size()), [&](std::size_t at) {
         const auto [x, y] = places[at / 9U];
@@ -141,7 +141,7 @@ TEST_CASE_METHOD(shading::Probes, "Windows and box averages read the texels thei
         CAPTURE(x, y, tap);
         CHECK(windows[at] == edged(x + (tap % 3) - 1, y + (tap / 3) - 1));
     });
-    const auto boxes = shading::crossed([](float x, float y, float across, float down) static { return std::array{x, y, across, down}; },
+    const auto boxes = graphics::shading::crossed([](float x, float y, float across, float down) static { return std::array{x, y, across, down}; },
         std::array{0.0F, 0.75F, 2.5F, 4.875F},
         std::array{0.5F, 3.625F},
         std::array{0.5F, 1.0F, 3.25F},
@@ -154,7 +154,8 @@ TEST_CASE_METHOD(shading::Probes, "Windows and box averages read the texels thei
         const auto reached = std::views::iota(-3, width + 3);
         const auto summed = [&](std::size_t channel) {
             return std::ranges::fold_left(
-                shading::crossed([&](int x, int y) { return share(double(box[0]), double(box[2]), x) * share(double(box[1]), double(box[3]), y) * double(edged(x, y)[channel]); }, reached, reached),
+                graphics::shading::crossed(
+                    [&](int x, int y) { return share(double(box[0]), double(box[2]), x) * share(double(box[1]), double(box[3]), y) * double(edged(x, y)[channel]); }, reached, reached),
                 0.0,
                 std::plus{});
         };
@@ -162,10 +163,10 @@ TEST_CASE_METHOD(shading::Probes, "Windows and box averages read the texels thei
     });
 }
 
-TEST_CASE_METHOD(shading::Probes, "A box past the texels one read walks still averages all it covers", "[gpu][shading][sampling]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "A box past the texels one read walks still averages all it covers", "[gpu][shading][sampling]") {
     constexpr int width = 160;
     constexpr int height = 96;
-    const auto image = shading::crossed(
+    const auto image = graphics::shading::crossed(
         [](int y, int x) static {
             const double across = (x + 0.5) / width;
             const double down = (y + 0.5) / height;
@@ -177,11 +178,11 @@ TEST_CASE_METHOD(shading::Probes, "A box past the texels one read walks still av
     CHECK_THAT(averages.front(), RangeEquals(std::array{1.0 / 3, 1.0 / 3, 0.25, 1.0}, Tolerance{2e-3}));
 }
 
-TEST_CASE_METHOD(shading::Probes, "Signed-lobe reconstruction clears negative alpha and retains straight color on overshoot", "[gpu][shading][sampling]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Signed-lobe reconstruction clears negative alpha and retains straight color on overshoot", "[gpu][shading][sampling]") {
     constexpr std::array<float, 4> clear{};
     constexpr std::array<float, 4> opaque{0.25F, 0.5F, 0.75F, 1};
     constexpr std::array image{opaque, clear, clear, opaque, opaque, clear};
-    const auto inputs = shading::crossed([](Filter filter, float x) static { return sampled_at({x, 0.5F}, shading_texture_wrap_clamp, filter); },
+    const auto inputs = graphics::shading::crossed([](Filter filter, float x) static { return sampled_at({x, 0.5F}, shading_texture_wrap_clamp, filter); },
         std::array{Filter{shading_texture_filter_cubic, 2}, Filter{shading_texture_filter_lanczos, 3}},
         std::array{2.0F, 4.0F});
     const auto result = texture_probe<std::array<float, 4>, magic_enum::enum_values<shading_sample_case>()>("sample_probe", inputs.size(), MTLSizeMake(image.size(), 1, 1), image, inputs);

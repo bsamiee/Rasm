@@ -152,7 +152,7 @@ static inline auto planar_normal(const Surface_location& at, const Dual<2> edge)
     return safe_normalize(across * metal::sign(determinant));
 }
 
-namespace shading {
+namespace graphics::shading {
 
 static inline auto placed(const metal::texture2d<float, metal::access::read> positions, const int2 at) -> float4 {
     return metal::all(at >= 0 && at < int2(texture_extent(positions))) ? positions.read(uint2(at)) : float4(0.0F);
@@ -183,10 +183,10 @@ static inline auto surface_steps(const metal::texture2d<float, metal::access::re
     const float4 point = positions.read(pixel);
     const uint chart = read_or(charts, pixel, uint4(0U)).x;
     const auto joined = [&](const int2 at) {
-        const float4 next = shading::placed(positions, at);
+        const float4 next = graphics::shading::placed(positions, at);
         return float4(next.xyz, float(next.w != 0.0F && read_or(charts, uint2(at), uint4(chart)).x == chart));
     };
-    const auto step = [&](const int2 way) { return shading::surface_delta(joined, pixel, point.xyz, way); };
+    const auto step = [&](const int2 way) { return graphics::shading::surface_delta(joined, pixel, point.xyz, way); };
     const auto stated = [&]() -> Surface_location { return {point.xyz, step(int2(1, 0)), step(int2(0, 1)), chart_mirrored(chart) ? 1.0F : -1.0F}; };
     return point.w != 0.0F && present(point) ? stated() : Surface_location{};
 }

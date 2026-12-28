@@ -214,7 +214,7 @@ Each case group names the production change that turns it red and the metric tha
 - `Charts` `PictureRing`: `PictureRing.appending` rewrites the ring per append (`gpu_ns`)
 - `Charts` `TrailLayer`: `chart_flow_trails` walks a trail before its birth or past its tail (`gpu_ns`)
 - `Charts` `StreakLayer`: `chart_flow_streaks` steps past its stated length, or its noise is drawn again for each frame (`gpu_ns`)
-- `Charts` `ScaledColors`: `differences::between` searches on past a match no eye can tell apart (`gpu_ns`)
+- `Charts` `ScaledColors`: `graphics::imaging::between` searches on past a match no eye can tell apart (`gpu_ns`)
 - `Vector` `VectorScene`: `VectorScene.prepared` runs its counting passes again for a scene it holds, or a changed scene counts more than twice (`instructions`)
 - `Vector` `GlyphAtlas`: `vector_multichannel_distance` visits every arc of an outline in place of the branches near its texel (`gpu_ns`)
 - `Vector` `GlyphField`: a letter visits every curve of its outline in place of those in its band (`gpu_ns`), or `GlyphField` writes its outlines again for each frame (`instructions`)

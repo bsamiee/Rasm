@@ -33,13 +33,13 @@ namespace graphics::vector {
 
 namespace {
 
+using graphics::shading::bisected;
+using graphics::shading::limits_of;
 using scheduling::every;
 using scheduling::greatest_finite;
 using scheduling::kept_within;
 using scheduling::least_normal;
 using scheduling::within;
-using shading::bisected;
-using shading::limits_of;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -158,7 +158,7 @@ struct Exposure {
         const auto last = std::ranges::fold_left(std::views::iota(1, probes), Run{.from = 0, .side = side(edge, place(0))}, [&](const Run& open, int probe) {
             const auto next = side(edge, place(probe));
             const auto turned = [&] {
-                const auto at = bisected<halvings>(shading::Bisection{place(probe - 1), place(probe)}, [&](double middle) { return side(edge, middle) == open.side; }).middle();
+                const auto at = bisected<halvings>(graphics::shading::Bisection{place(probe - 1), place(probe)}, [&](double middle) { return side(edge, middle) == open.side; }).middle();
                 close(open, at);
                 return Run{.from = at, .side = next};
             };
@@ -173,17 +173,17 @@ struct Exposure {
 
 auto spread_of(std::span<const Quadratic> edges) -> vector_area {
     const auto origin = edges.empty() ? simd_double2{0, 0} : edges.front().start;
-    const auto moments = std::ranges::fold_left(edges, std::pair<shading::Vector3, shading::Vector3>{}, [&](const auto& sum, const Quadratic& edge) {
+    const auto moments = std::ranges::fold_left(edges, std::pair<graphics::shading::Vector3, graphics::shading::Vector3>{}, [&](const auto& sum, const Quadratic& edge) {
         const auto place = [&](double t) { return edge.at(t) - origin; };
         const auto first = integrated(0, 1, [&](double t) {
             const auto at = place(t);
             const auto rate = edge.velocity(t);
-            return shading::Vector3{.x = 0.5 * (at.x * rate.y - at.y * rate.x), .y = 0.5 * at.x * at.x * rate.y, .z = -0.5 * at.y * at.y * rate.x};
+            return graphics::shading::Vector3{.x = 0.5 * (at.x * rate.y - at.y * rate.x), .y = 0.5 * at.x * at.x * rate.y, .z = -0.5 * at.y * at.y * rate.x};
         });
         const auto second = integrated(0, 1, [&](double t) {
             const auto at = place(t);
             const auto rate = edge.velocity(t);
-            return shading::Vector3{.x = at.x * at.x * at.x * rate.y / 3, .y = -at.y * at.y * at.y * rate.x / 3, .z = 0.5 * at.x * at.x * at.y * rate.y};
+            return graphics::shading::Vector3{.x = at.x * at.x * at.x * rate.y / 3, .y = -at.y * at.y * at.y * rate.x / 3, .z = 0.5 * at.x * at.x * at.y * rate.y};
         });
         return std::pair{sum.first + first, sum.second + second};
     });

@@ -40,9 +40,9 @@ typedef struct viewport_plane {
 #ifdef __METAL_VERSION__
     auto normal() const -> float3 { return metal::cross(float3(across), float3(up)); }
 
-    auto place(const float3 point) const -> float2 { return shading::plane_uv(float3(origin), float3(across), float3(up), point); }
+    auto place(const float3 point) const -> float2 { return graphics::shading::plane_uv(float3(origin), float3(across), float3(up), point); }
 
-    auto hit(const Ray ray) const -> float { return shading::plane_hit(float3(origin), float3(across), float3(up), ray); }
+    auto hit(const Ray ray) const -> float { return graphics::shading::plane_hit(float3(origin), float3(across), float3(up), ray); }
 
     auto beyond(const float3 point) const -> float { return metal::dot(normal(), point - float3(origin)); }
 #endif
@@ -77,7 +77,7 @@ static inline viewport_identity viewport_identity_unpacked(const simd_uint2 pack
 }
 
 #ifdef __METAL_VERSION__
-namespace viewport {
+namespace graphics::viewport {
 
 struct Surface {
     float3 position;
@@ -159,7 +159,7 @@ struct View {
 
     auto pixel(const float3 point) const -> float2 {
         const float4 clip = projection * float4(point, 1.0F);
-        return present(shading::ndc_to_pixel(clip.xy / clip.w, extent), distance(point) > 0.0F);
+        return present(graphics::shading::ndc_to_pixel(clip.xy / clip.w, extent), distance(point) > 0.0F);
     }
 
     auto ray(const float2 at) const -> Ray {
@@ -208,7 +208,7 @@ struct Surfaces {
     auto place(const int2 at) const thread -> float4 {
         const auto rebuilt = [&] {
             const float meters = view.depth(depths.read(uint2(at)).r);
-            return metal::isfinite(meters) ? float4(world_point(view, shading::sample_position(uint2(at)), meters), 1.0F) : float4(0.0F);
+            return metal::isfinite(meters) ? float4(world_point(view, graphics::shading::sample_position(uint2(at)), meters), 1.0F) : float4(0.0F);
         };
         return !holds(at) ? float4(0.0F) : metal::is_null_texture(positions) ? rebuilt() : positions.read(uint2(at));
     }
@@ -229,7 +229,7 @@ struct Surfaces {
                 const float4 found = place(at);
                 return found.w > 0.0F && metal::all(named(uint2(at)) == name) ? found : float4(0.0F);
             };
-            const auto step = [&](const int2 way) { return safe_normalize(shading::surface_delta(beside, pixel, center, way)); };
+            const auto step = [&](const int2 way) { return safe_normalize(graphics::shading::surface_delta(beside, pixel, center, way)); };
             const float3 across = step(int2(1, 0));
             const float3 down = step(int2(0, 1));
             const float3 crossed = safe_normalize(metal::cross(down, across), 1e-6F);
@@ -243,8 +243,8 @@ struct Surfaces {
 
     auto at(const uint2 pixel) const thread -> Surface {
         const float4 center = place(int2(pixel));
-        const float3 eye = -world_ray(view, shading::sample_position(pixel)).direction;
-        return {center.xyz, facing(pixel, center.xyz, eye), eye, shading::covered(center) ? metal::saturate(center.w) : 0.0F, viewport_identity_unpacked(named(pixel))};
+        const float3 eye = -world_ray(view, graphics::shading::sample_position(pixel)).direction;
+        return {center.xyz, facing(pixel, center.xyz, eye), eye, graphics::shading::covered(center) ? metal::saturate(center.w) : 0.0F, viewport_identity_unpacked(named(pixel))};
     }
 };
 

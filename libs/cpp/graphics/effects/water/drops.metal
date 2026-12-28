@@ -24,7 +24,7 @@ static inline auto film_left(const constant effect_drops_frame& frame, const flo
 
 static inline auto pane_point(const constant effect_drops_frame& frame, const uint2 position, const uint2 extent) -> float2 {
     const float4 placed(frame.placed);
-    return (placed.xy + placed.zw * shading::sample_position(position) / float2(extent)) * float2(frame.drops.size);
+    return (placed.xy + placed.zw * graphics::shading::sample_position(position) / float2(extent)) * float2(frame.drops.size);
 }
 
 template <typename State, typename Step>
@@ -165,7 +165,7 @@ template <typename State, typename Step>
     constexpr float micrometers = 1.0e6F;
     constexpr float most_fog = 40.0F;
     const uint2 position = grid_position();
-    const float2 point = shading::sample_position(position) * frame.texel;
+    const float2 point = graphics::shading::sample_position(position) * frame.texel;
     const float2 held = metal::is_null_texture(before) ? float2(0.0F) : before.read(position).rg;
     const float2 aged(metal::max(held.x - frame.dried * micrometers, 0.0F), metal::clamp(held.y + frame.settled, 0.0F, most_fog));
     const float2 swept = fold_near(frame, starts, sorted, point, aged, [&](const uint index, const float2 found) {

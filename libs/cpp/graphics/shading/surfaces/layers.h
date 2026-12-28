@@ -12,7 +12,7 @@
 #include "properties.h"
 #include "sheets.h"
 
-namespace shading {
+namespace graphics::shading {
 
 // --- [VALUES] --------------------------------------------------------------------------
 

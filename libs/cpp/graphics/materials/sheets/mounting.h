@@ -101,11 +101,11 @@ inline auto material_sheet_contact::met(const Surface_state& held, const Surface
         return laid * (sqrt(max(lip * (2.0F - lip), 0x1p-12F)) - smoothstep(roll, roll + 2.0F * laid, inside));
     };
     const Dual<2> rim = shaped && roll * laid > 0.0F ? turned() : Dual<2>();
-    const shading::Sheet behind = shading::sheet_light(held.surface);
+    const graphics::shading::Sheet behind = graphics::shading::sheet_light(held.surface);
     const float backing = held.surface.opacity;
-    const shading::Sheet below{behind.reflected * (returning * backing), metal::mix(float3(1.0F), behind.transmitted, backing)};
+    const graphics::shading::Sheet below{behind.reflected * (returning * backing), metal::mix(float3(1.0F), behind.transmitted, backing)};
     const auto mounted = with<&shading_surface_properties::thin_wall, &shading_surface_properties::thickness, &shading_surface_properties::opacity>(
-        shading::lit_through(second.surface, laid_over(shading::sheet_light(second.surface), below)),
+        graphics::shading::lit_through(second.surface, laid_over(graphics::shading::sheet_light(second.surface), below)),
         metal::mix(second.surface.thin_wall, held.surface.thin_wall, backing),
         held.surface.thickness > 0.0F || backing < 1.0F ? held.surface.thickness * backing + second.surface.thickness : 0.0F,
         1.0F);

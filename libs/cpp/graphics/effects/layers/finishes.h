@@ -126,10 +126,10 @@ struct Layer_ray {
 
     static auto of(const device shading_light* const lamp, const float3 point) -> Layer_ray {
         constexpr float3 turned(1.0F, -1.0F, 1.0F);
-        const shading::Light light{*lamp};
-        const shading::Face face = light.seen_from(point);
+        const graphics::shading::Light light{*lamp};
+        const graphics::shading::Face face = light.seen_from(point);
         const float3 toward = safe_normalize(face.middle);
-        const float3 arriving = shading::Lamps<1U, const device shading_light*>{lamp, 1U}.irradiance(point, toward);
+        const float3 arriving = graphics::shading::Lamps<1U, const device shading_light*>{lamp, 1U}.irradiance(point, toward);
         const auto deviation = [&](const float3 axis) __attribute__((always_inline)) {
             const float share = safe_div(light.round() ? 0.5F : metal::rsqrt(3.0F), metal::max(metal::length(face.middle), metal::length(axis)));
             return turned * share * (axis - metal::dot(axis, toward) * toward);
@@ -252,7 +252,7 @@ struct Layer_finish {
                     const auto answered = [&](const uint index, const float3 sum) {
                         const Layer_ray ray = rays[index];
                         const float match = metal::dot(facet, safe_normalize(ray.toward + float3(0.0F, 0.0F, 1.0F)));
-                        const auto facets = shading::Microfacets::rough(flake.roughness, float2(0.0F), 0.5F * ray.variance());
+                        const auto facets = graphics::shading::Microfacets::rough(flake.roughness, float2(0.0F), 0.5F * ray.variance());
                         const float spark = flash > 0.0F ? 0.25F * facets.distribution(float3(metal::sqrt(metal::max(1.0F - match * match, 0.0F)), 0.0F, match)) : 0.0F;
                         return sum + (flash * spark + even) * ray.irradiance;
                     };
@@ -267,7 +267,7 @@ struct Layer_finish {
     }
 
     auto operator()(const Layer_form form, const device shading_light* const lamps, const float3 point) const -> Layer_finished {
-        const metal::float3x3 frame = shading::basis(slope_normal(form.front.slope), float3(1.0F, 0.0F, 0.0F));
+        const metal::float3x3 frame = graphics::shading::basis(slope_normal(form.front.slope), float3(1.0F, 0.0F, 0.0F));
         const Layer_finished foil = foiled() ? Layer_finished{mirrored(), grooved(frame, lamps, point)} : Layer_finished{};
         const float4 flakes = flaked() ? sparkled(frame, lamps, point) : float4(0.0F);
         return {foil.kept * (1.0F - flakes.a), foil.light * (1.0F - flakes.a) + flakes.rgb};

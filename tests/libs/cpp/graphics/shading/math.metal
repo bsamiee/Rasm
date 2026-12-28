@@ -372,33 +372,35 @@ struct Limb_picture {
     constant float& depth [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
     const shading_medium_settings medium = media[index / samples];
-    const auto phase = shading::phase_of(medium);
-    const auto diffusion = shading::diffusion_of(shading::medium_of(medium), phase.asymmetry());
+    const auto phase = graphics::shading::phase_of(medium);
+    const auto diffusion = graphics::shading::diffusion_of(graphics::shading::medium_of(medium), phase.asymmetry());
     const float cosine = metal::cospi((float(index % samples) + 0.5F) / float(samples));
-    const float3 spread = shading::scattered_toward(phase, diffusion, {float3(depth), float3(0.0F), 1.0F, 1.0F}, cosine, 4U, [] { return float3(0.0F); });
+    const float3 spread = graphics::shading::scattered_toward(phase, diffusion, {float3(depth), float3(0.0F), 1.0F, 1.0F}, cosine, 4U, [] { return float3(0.0F); });
     output[index] = packed_float4(phase(cosine), phase.asymmetry(), spread.x, diffusion.transport.x);
 }
 
 [[kernel]] void tabulated_phase_probe(
     device packed_float2* output [[buffer(0)]], const metal::texture2d<float, metal::access::read> table [[texture(0)]], constant uint& samples [[buffer(1)]], uint index [[thread_position_in_grid]]) {
-    const shading::Tabulated_phase phase{table};
+    const graphics::shading::Tabulated_phase phase{table};
     const float draw = (float(index) + 0.5F) / float(samples);
     output[index] = packed_float2(phase(metal::cospi(draw)).x, phase.cosine(draw));
 }
 
 [[kernel]] void slab_probe(device packed_float2* output [[buffer(0)]], const device shading_slab_input* slabs [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const shading_slab_input slab = slabs[index];
-    const auto diffusion = shading::diffusion_of(shading::Medium{float3(0.0F), float3(1.0F), float3(0.0F)}, slab.asymmetry);
-    const auto beam = [&](const float toward, const float beyond) { return shading::slab_of(diffusion, {float3(toward / slab.cosine), float3(beyond / slab.cosine), slab.cosine, 1.0F}).beam().x; };
+    const auto diffusion = graphics::shading::diffusion_of(graphics::shading::Medium{float3(0.0F), float3(1.0F), float3(0.0F)}, slab.asymmetry);
+    const auto beam = [&](const float toward, const float beyond) {
+        return graphics::shading::slab_of(diffusion, {float3(toward / slab.cosine), float3(beyond / slab.cosine), slab.cosine, 1.0F}).beam().x;
+    };
     output[index] = packed_float2(beam(0.0F, slab.thickness), beam(slab.thickness, 0.0F));
 }
 
 [[kernel]] void march_probe(device packed_float3* output [[buffer(0)]], const device shading_segment_input* segments [[buffer(1)]], uint index [[thread_position_in_grid]]) {
     const shading_segment_input input = segments[index];
-    const shading::Medium medium{float3(input.extinction), float3(0.0F), float3(3.0F * input.extinction)};
+    const graphics::shading::Medium medium{float3(input.extinction), float3(0.0F), float3(3.0F * input.extinction)};
     const auto media = [&](const float distance, const float) { return medium * metal::fma(input.slope, distance, 1.0F); };
     const auto source = [](const auto, const auto) { return float3(0.0F); };
-    const auto passed = shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, float2(0.5F), media, source);
+    const auto passed = graphics::shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, float2(0.5F), media, source);
     output[index] = packed_float3(passed.transmission.x, passed.radiance.x, passed.distance().x);
 }
 
@@ -407,13 +409,14 @@ struct Limb_picture {
     constant shading_segment_input& input [[buffer(2)]],
     constant uint& draws [[buffer(3)]],
     uint index [[thread_position_in_grid]]) {
-    const shading::Medium medium{float3(0.0F), float3(input.extinction), float3(0.0F)};
-    const auto open = [](const float3, const float3, const float) { return shading::Optical_depths{float3(0.0F), float3(0.0F), 1.0F, 1.0F}; };
+    const graphics::shading::Medium medium{float3(0.0F), float3(input.extinction), float3(0.0F)};
+    const auto open = [](const float3, const float3, const float) { return graphics::shading::Optical_depths{float3(0.0F), float3(0.0F), 1.0F, 1.0F}; };
     const Ray sight{float3(0.0F), float3(0.0F, 0.0F, 1.0F)};
-    const auto source = shading::in_scattering(shading::Light{light}, shading_medium_phase{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, sight, fibonacci_point(index, draws).square, open);
+    const auto source =
+        graphics::shading::in_scattering(graphics::shading::Light{light}, shading_medium_phase{{0.0F, 0.0F}, {0.0F, 0.0F}, 0.0F}, 0U, sight, fibonacci_point(index, draws).square, open);
     const auto media = [&](const float, const float) { return medium; };
     const float2 draw(0.5F, (float(index) + 0.5F) / float(draws));
-    output[index] = shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, draw, media, source).radiance.x;
+    output[index] = graphics::shading::transported({{0.0F, input.length}, {0.0F, 0.0F}}, {input.samples, 0U, 1.0F, 0.0F}, draw, media, source).radiance.x;
 }
 
 // --- [OPTICS]

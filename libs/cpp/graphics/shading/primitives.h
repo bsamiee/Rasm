@@ -219,17 +219,17 @@ static inline auto segment_offset(const float2 point, const float2 start, const 
     return reach - edge * (squared > 0.0F ? metal::saturate(metal::dot(reach, edge) / squared) : 0.0F);
 }
 
-namespace shading {
+namespace graphics::shading {
 
 static inline auto sample_position(const uint2 position) -> float2 { return float2(position) + 0.5F; }
 
 }
 
-static inline auto pixel_offset(const uint2 position, const float2 extent) -> float2 { return shading::sample_position(position) - extent / 2.0F; }
+static inline auto pixel_offset(const uint2 position, const float2 extent) -> float2 { return graphics::shading::sample_position(position) - extent / 2.0F; }
 
 // --- [PLANES_AND_BASES]
 
-namespace shading {
+namespace graphics::shading {
 
 static inline auto plane_uv(const float3 origin, const float3 across, const float3 up, const float3 point) -> float2 {
     return float2(metal::dot(point - origin, across), metal::dot(point - origin, up));

@@ -61,7 +61,7 @@ MEANING("Displacements in clip space, right and up over a picture of so many tex
 }
 
 #ifdef __METAL_VERSION__
-namespace shading {
+namespace graphics::shading {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

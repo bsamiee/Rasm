@@ -11,7 +11,7 @@
     const device imaging_light_leak* leaks [[buffer(0)]],
     constant uint& count [[buffer(1)]]) {
     const uint2 at = grid_position();
-    const float2 place = shading::sample_position(at);
+    const float2 place = graphics::shading::sample_position(at);
     const float4 layers = fold(Steps<imaging_light_leak_limit_leaks>(count), float4(0.0F), [&](const uint index, const float4 sum) {
         const imaging_light_leak leak = leaks[index];
         return sum + leak(leak.frame.point(place));

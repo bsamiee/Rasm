@@ -16,13 +16,13 @@
     const constant imaging_difference& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const uint2 extent = texture_extent(output);
-    const float2 share = shading::sample_position(pixel) / float2(extent);
+    const float2 share = graphics::shading::sample_position(pixel) / float2(extent);
     const float compared = metal::saturate(sampled_or(selection, share, float4(1.0F)).r);
     const auto read = [&] {
-        const auto flow = shading::Motion_reader::over(motion, shading_motion_field_displacement(1.0F), float2(extent));
-        const float2 moved = share + flow.velocity(shading::sample_position(pixel)).offset / float2(extent);
-        const float4 color = differences::aligned(picture, transform(settings.alignment), moved, float2(extent));
-        return compared * differences::seen(display_decoded(color, settings.encoding));
+        const auto flow = graphics::shading::Motion_reader::over(motion, shading_motion_field_displacement(1.0F), float2(extent));
+        const float2 moved = share + flow.velocity(graphics::shading::sample_position(pixel)).offset / float2(extent);
+        const float4 color = graphics::imaging::aligned(picture, transform(settings.alignment), moved, float2(extent));
+        return compared * graphics::imaging::seen(display_decoded(color, settings.encoding));
     };
     output.write(Pixel_bounds::of(settings.region, extent).holds(pixel) && compared > 0.0F ? read() : float4(0.0F), pixel);
 }
@@ -33,6 +33,6 @@
     const constant imaging_difference& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const auto read = [&](const metal::texture2d<float, metal::access::read> picture) { return [=](const int2 shift) { return clamped(picture, int2(pixel) + shift); }; };
-    const differences::Step found = differences::between(read(first), read(second), settings.reach);
+    const graphics::imaging::Step found = graphics::imaging::between(read(first), read(second), settings.reach);
     output.write(float4(metal::length(found.change), found.change.x, 0.0F, found.coverage), pixel);
 }

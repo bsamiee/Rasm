@@ -150,12 +150,12 @@ inline auto material_mold::rim(const Surface_location& at, const uint field) con
     const metal::array<Pigment, 2> pulps{{body * metal::max(mass.value - deviation, 0.0F), body * (mass.value + deviation)}};
 
     struct Strewn_sheet {
-        metal::array<shading::Sheet, 2> light;
+        metal::array<graphics::shading::Sheet, 2> light;
         Dual<2> rise = 0.0F;
         uint element;
     };
 
-    const Strewn_sheet plain{.light = {{shading::layer_light(pulps[0]), shading::layer_light(pulps[1])}}, .element = web.coverage() > 0.5F ? web.element : held.element};
+    const Strewn_sheet plain{.light = {{graphics::shading::layer_light(pulps[0]), graphics::shading::layer_light(pulps[1])}}, .element = web.coverage() > 0.5F ? web.element : held.element};
     const Strewn_sheet strewn = fold(Steps<field_rows_limit>(inclusions.count), plain, [&](const uint index, const Strewn_sheet before) __attribute__((always_inline)) {
         const material_paper_inclusion own = inclusions.first[index];
         const auto strands = with<&material_strands::seed>(own.strands, branch(own.strands.seed, branch(seed, 3U + index)));
@@ -164,7 +164,7 @@ inline auto material_mold::rim(const Surface_location& at, const uint field) con
             const float covered = found.coverage();
             const Pigment matter = Pigment::from(float3(own.color), own.scattering) * (cellulose_density * metal::abs(strands.depth));
             const auto veiled = [&](const uint side) {
-                const auto stack = shading::Stacked_light{}.under(pulps[side] * (1.0F - own.cover)).under(matter).under(pulps[side] * own.cover);
+                const auto stack = graphics::shading::Stacked_light{}.under(pulps[side] * (1.0F - own.cover)).under(matter).under(pulps[side] * own.cover);
                 return before.light[side] * (1.0F - covered) + stack.sheet() * covered;
             };
             return {.light = {{veiled(0U), veiled(1U)}}, .rise = before.rise + found.height * own.lift, .element = covered > 0.5F ? found.element : before.element};
@@ -176,7 +176,7 @@ inline auto material_mold::rim(const Surface_location& at, const uint field) con
         &shading_surface_properties::subsurface_radius,
         &shading_surface_properties::thickness,
         &shading_surface_properties::fluorescence,
-        &shading_surface_properties::opacity>(shading::lit_through(dielectric_surface(float3(1.0F), roughness), strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
+        &shading_surface_properties::opacity>(graphics::shading::lit_through(dielectric_surface(float3(1.0F), roughness), strewn.light[0] * 0.5F + strewn.light[1] * 0.5F),
         diffuse_roughness,
         float4(float3(caliper), 1.0F),
         caliper * mass.value + grade.pressed * thinned.value,
@@ -205,14 +205,14 @@ inline auto material_mold::rim(const Surface_location& at, const uint field) con
         const Dual<2> left = standing.mapped(laid, -taken, 2.0F * leveling * taken * (1.0F - 2.0F * share) / depth) * (1.0F - held.surroundings.bared(laid));
         const Dual<2> face = added(held.height, left, -1.0F);
         const float covered = metal::saturate(2.0F * left.value / depth);
-        const auto lit = [&](const float thick) __attribute__((always_inline)) { return shading::layer_light(Pigment::from(float3(color), scattering) * (density * thick)); };
-        const shading::Sheet layer = lit(left.value);
-        const shading::Sheet front = laid_over(layer, shading::sheet_light(held.surface));
+        const auto lit = [&](const float thick) __attribute__((always_inline)) { return graphics::shading::layer_light(Pigment::from(float3(color), scattering) * (density * thick)); };
+        const graphics::shading::Sheet layer = lit(left.value);
+        const graphics::shading::Sheet front = laid_over(layer, graphics::shading::sheet_light(held.surface));
         const float4 beneath = held.surface.fluorescence;
         const float2 given(brightener * covered, beneath.a * layer.transmitted.b * layer.transmitted.b);
         const float glow = given.x + given.y;
         const auto finished = with<&shading_surface_properties::roughness, &shading_surface_properties::anisotropy, &shading_surface_properties::fluorescence, &shading_surface_properties::thickness>(
-            shading::lit_through(held.surface, sides > 1U ? laid_over(front, lit(laid)) : front),
+            graphics::shading::lit_through(held.surface, sides > 1U ? laid_over(front, lit(laid)) : front),
             metal::mix(held.surface.roughness, roughness, covered),
             held.surface.anisotropy * (1.0F - covered),
             float4(safe_div(brightener_light * given.x + beneath.rgb * given.y, float3(glow), beneath.rgb), metal::min(glow, 1.0F)),

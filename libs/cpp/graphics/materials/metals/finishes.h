@@ -134,7 +134,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
                 held.oxide - removed,
                 held.taken.field() + min(met.height - contact.relief.height, 0.0F),
                 held.leveled.field() - contact.relief.crest,
-                held.flakes.mixed(shading::Flakes::of(safe_div(blows.light * blows.light, blows.flicker), smooth), share))
+                held.flakes.mixed(graphics::shading::Flakes::of(safe_div(blows.light * blows.light, blows.flicker), smooth), share))
             .raised(with<&Dual<2>::variance, &Dual<2>::slope_covariance>(moved, hidden, form.slope_covariance));
     };
     return tool.share > 0.0F ? worked() : held;

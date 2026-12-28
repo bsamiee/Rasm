@@ -63,9 +63,9 @@ struct Volume_box {
 
     auto middle(const float3 cell, const float3 cells) const -> float3 { return point((cell + 0.5F) / cells); }
 
-    auto crossed(const Ray sight, const float margin = 0.0F) const -> shading::Ray_interval {
+    auto crossed(const Ray sight, const float margin = 0.0F) const -> graphics::shading::Ray_interval {
         const float3 beside = margin * float3(metal::length(float3(axes[0])), metal::length(float3(axes[1])), metal::length(float3(axes[2])));
-        return shading::box_interval(share(sight.origin), along(sight.direction), -beside, 1.0F + beside);
+        return graphics::shading::box_interval(share(sight.origin), along(sight.direction), -beside, 1.0F + beside);
     }
 #endif
 };
@@ -135,13 +135,13 @@ static_assert(sizeof(Volume_emitter) == 32U && sizeof(Volume_fire) == 120U && si
 // --- [SIGHT]
 
 struct Volume_spans {
-    metal::array<shading::Ray_interval, volume_most_crossed> held;
+    metal::array<graphics::shading::Ray_interval, volume_most_crossed> held;
     metal::array<uint, volume_most_crossed> rows;
     uint count;
 
     static constexpr constant float focus = 0.0F;
 
-    [[gnu::always_inline]] auto joined(const uint row, const shading::Ray_interval span) const -> Volume_spans {
+    [[gnu::always_inline]] auto joined(const uint row, const graphics::shading::Ray_interval span) const -> Volume_spans {
         const auto longer = [&]() __attribute__((always_inline)) {
             Volume_spans next = *this;
             next.held[count] = span;
@@ -160,7 +160,7 @@ struct Volume_spans {
     auto length() const -> float { return float(count); }
 
     auto reached(const float place) const -> float {
-        return over(0.0F, [&](const shading::Ray_interval span, const float before) { return before + metal::saturate((place - span.first) / span.length()); });
+        return over(0.0F, [&](const graphics::shading::Ray_interval span, const float before) { return before + metal::saturate((place - span.first) / span.length()); });
     }
 
     auto at(const float shared) const -> float {
@@ -169,7 +169,7 @@ struct Volume_spans {
             float2 above;
         };
 
-        const Between around = over(Between{float2(-INFINITY, 0.0F), float2(INFINITY, 0.0F)}, [&](const shading::Ray_interval span, const Between before) {
+        const Between around = over(Between{float2(-INFINITY, 0.0F), float2(INFINITY, 0.0F)}, [&](const graphics::shading::Ray_interval span, const Between before) {
             return unrolled<0, 2>(before, [&](const int end, const Between bounds) {
                 const float edge = end == 0 ? span.first : span.last;
                 const float2 met(edge, reached(edge));
@@ -241,7 +241,7 @@ struct Mixed_phase {
 };
 
 struct Volume_mixture {
-    shading::Medium<> medium;
+    graphics::shading::Medium<> medium;
     Mixed_phase phase;
     uint densest MEANING("Row of the filled volume that scatters most there, counted from 1. 0 for none");
 };
@@ -316,7 +316,7 @@ struct Volumes {
         constexpr float seen = 0.01F;
         const effect_billows billows = held.stated.billows;
         const float2 surface = read(held.surface(), share).xy;
-        const float extinction = held.stated.amount * shading::channel_mean(float3(held.absorption) + float3(held.scattering));
+        const float extinction = held.stated.amount * graphics::shading::channel_mean(float3(held.absorption) + float3(held.scattering));
         const float hidden = -expm1(-extinction * surface.y * billows.turbulence);
         const auto risen = [&] {
             const float3 at = share * float3(held.stated.size) - float3(held.stated.drift);
@@ -349,7 +349,7 @@ struct Volumes {
         return edge >= 0.0F ? filled() : 0.0F;
     }
 
-    auto stained(const device Volume_matter& held, const float3 point) const -> shading::Medium<> {
+    auto stained(const device Volume_matter& held, const float3 point) const -> graphics::shading::Medium<> {
         const device field_picture& field = held.stated.color;
         const float dyeing = held.stated.dyeing;
         const auto sampled = [&] {
@@ -372,7 +372,7 @@ struct Volumes {
         return burning_sheet(flame, standing(first), standing(first + width), pixel(first + width), held.stated.air);
     }
 
-    auto between(const uint index, const Ray sight, const float first, const float width, const float place) const -> shading::Medium<> {
+    auto between(const uint index, const Ray sight, const float first, const float width, const float place) const -> graphics::shading::Medium<> {
         const device Volume_matter& held = matter[index];
         const float3 point = sight.origin + sight.direction * place;
         const Fire_glow fire{glow, (held.places.fire - 1U) * uint(effect_fire_rows), held.stated.fire.hottest};
@@ -380,22 +380,22 @@ struct Volumes {
             const Burning_sheet sheet = burned(index, sight, first, width);
             const auto medium = stained(held, point);
             const float drawn = 1.0F - speck(index, first);
-            return with<&shading::Medium<>::emission>(medium * (drawn * sheet.soot), drawn * (sheet.soot * fire.soot(sheet.temperatures) + sheet.burning * fire.reaction()));
+            return with<&graphics::shading::Medium<>::emission>(medium * (drawn * sheet.soot), drawn * (sheet.soot * fire.soot(sheet.temperatures) + sheet.burning * fire.reaction()));
         };
         const auto filled = [&] {
             const float level = density(held, sight, first, width, place, true);
             const auto hot = [&](const float along) { return value(held.temperature, held.stated.temperature, sight.origin + sight.direction * along); };
             const float3 glowing = held.stated.temperature.picture.slot != 0U && level > 0.0F ? level * fire.soot(float2(hot(first), hot(first + width))) : float3(0.0F);
             const float3 reacting = held.stated.burning.picture.slot != 0U ? metal::max(value(held.burning, held.stated.burning, point), 0.0F) * fire.reaction() : float3(0.0F);
-            const auto medium = level > 0.0F ? stained(held, point) * level : shading::Medium<>{};
-            return with<&shading::Medium<>::emission>(medium, medium.emission + glowing + reacting);
+            const auto medium = level > 0.0F ? stained(held, point) * level : graphics::shading::Medium<>{};
+            return with<&graphics::shading::Medium<>::emission>(medium, medium.emission + glowing + reacting);
         };
         return held.flaming() ? flaming() : filled();
     }
 
     [[gnu::always_inline]] auto mixed(const thread Volume_spans& spans, const Ray sight, const float first, const float width, const float draw) const -> Volume_mixture {
         struct Summed {
-            shading::Medium<> medium;
+            graphics::shading::Medium<> medium;
             metal::array<float, volume_most_crossed> scattered;
             float strongest;
             uint densest;
@@ -406,8 +406,8 @@ struct Volumes {
             const float near = metal::max(first, spans.held[index].first);
             const float inside = metal::min(first + width, spans.held[index].last) - near;
             const auto added = [&] {
-                const shading::Medium<> own = between(row, sight, near, inside, metal::fma(inside, draw, near)) * (inside / width);
-                const float scattered = shading::channel_mean(own.scattering);
+                const graphics::shading::Medium<> own = between(row, sight, near, inside, metal::fma(inside, draw, near)) * (inside / width);
+                const float scattered = graphics::shading::channel_mean(own.scattering);
                 const bool denser = scattered > held.strongest && !matter[row].flaming();
                 held.medium = held.medium + own;
                 held.scattered[index] = scattered;
@@ -417,7 +417,7 @@ struct Volumes {
             };
             return inside > 0.0F ? added() : held;
         });
-        const float whole = shading::channel_mean(summed.medium.scattering);
+        const float whole = graphics::shading::channel_mean(summed.medium.scattering);
         Volume_mixture mixture{summed.medium, {matter, spans.rows, summed.scattered, spans.count}, summed.densest};
         each(Steps<volume_most_crossed>(spans.count), [&](const uint index) { mixture.phase.shares[index] = safe_div(mixture.phase.shares[index], whole); });
         return mixture;
@@ -433,8 +433,8 @@ struct Volumes {
     auto slowest() const -> float {
         return fold(Steps<effect_volume_most>(count), 1.0F, [&](const uint index, const float held) {
             const auto carried = [&] {
-                const shading::Medium<> medium{float3(matter[index].absorption), float3(matter[index].scattering), float3(0.0F)};
-                const float3 transport = shading::diffusion_of(medium, shading_medium_phase(matter[index].phase).asymmetry()).transport;
+                const graphics::shading::Medium<> medium{float3(matter[index].absorption), float3(matter[index].scattering), float3(0.0F)};
+                const float3 transport = graphics::shading::diffusion_of(medium, shading_medium_phase(matter[index].phase).asymmetry()).transport;
                 return metal::min(held, metal::min3(transport.x, transport.y, transport.z));
             };
             return matter[index].seen() ? carried() : held;
@@ -461,9 +461,11 @@ struct Volumes {
                 const float3 at = point + toward * place;
                 const float from = metal::fma(-offset, width, place);
                 const float level = own.flaming() ? burned(index, sight, from, width).soot : density(own, sight, from, width, place, false);
-                return level > 0.0F ? stained(own, at) * level : shading::Medium<>{};
+                return level > 0.0F ? stained(own, at) * level : graphics::shading::Medium<>{};
             };
-            const auto taken = [&] { return shading::optical_depth(shading::Ray_path{{first, metal::min(last, distance)}}, Steps<effect_volume_most_shadow_samples>(samples), growth, offset, media); };
+            const auto taken = [&] {
+                return graphics::shading::optical_depth(graphics::shading::Ray_path{{first, metal::min(last, distance)}}, Steps<effect_volume_most_shadow_samples>(samples), growth, offset, media);
+            };
             return matter[index].seen() ? held + taken() : held;
         });
     }

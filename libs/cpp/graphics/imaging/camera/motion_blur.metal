@@ -27,11 +27,11 @@
     const uint side = tiles.tile;
     const uint2 extent(tiles.width, tiles.height);
     const int2 before = int2(imaging_motion_tiles(tiles).before());
-    const auto reader = shading::Motion_reader::over(motion, field, float2(extent));
+    const auto reader = graphics::shading::Motion_reader::over(motion, field, float2(extent));
     const auto farthest = [&](const float2 from) {
         const float3 own = fold_share<most_texels>(side * side, Worker::active(), float3(from, 0.0F), [&](const uint index, const float3 held) {
             const int2 at = int2(position * side + uint2(index % side, index / side)) - before;
-            const shading::Motion found = reader(float2(at) + 0.5F, 1.0F);
+            const graphics::shading::Motion found = reader(float2(at) + 0.5F, 1.0F);
             const float apart = metal::all(at >= 0 && at < int2(extent)) && found.confidence > 0.0F ? metal::distance(found.offset, from) : 0.0F;
             return apart > held.z ? float3(found.offset, apart) : held;
         });
@@ -108,10 +108,10 @@
     const imaging_motion_tiles tiles = stated;
     const constant auto* const poses = reinterpret_cast<const constant packed_float4x4*>(&stated + 1U);
     const float2 extent = float2(texture_extent(output));
-    const float2 at = shading::sample_position(position);
+    const float2 at = graphics::shading::sample_position(position);
     const uint2 origin(tiles.origin.x, tiles.origin.y);
     const float2 shown = float2(origin) + at;
-    const Moving_picture<Stored_depth> moving{source, shading::Motion_reader::over(motion, blur.motion, extent), choices, {depth, blur.depth}, tiles, blur.discontinuity};
+    const Moving_picture<Stored_depth> moving{source, graphics::shading::Motion_reader::over(motion, blur.motion, extent), choices, {depth, blur.depth}, tiles, blur.discontinuity};
     const uint last = metal::max(blur.poses, 1U) - 1U;
     const auto turned = [&](const float seconds) {
         const float along = float(last) * metal::saturate(safe_div(seconds - tiles.span.x, tiles.span.y - tiles.span.x));

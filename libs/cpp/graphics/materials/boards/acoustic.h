@@ -59,7 +59,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_acoustic_tile {
         const bool bare = !fitting.stated() && !rail.stated();
         return tile
             .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::constituent>(
-                panel, bare ? held.color_ior : 1.0F, bare ? held.soaked : shading::Soaked_face{}, 2U)
+                panel, bare ? held.color_ior : 1.0F, bare ? held.soaked : graphics::shading::Soaked_face{}, 2U)
             .raised(fitting_rise);
     };
     const auto punched = [&](const Surface_state face) __attribute__((always_inline)) {
@@ -72,7 +72,7 @@ typedef struct ROLE(substance, 1.0F) SUBJECT(form) material_acoustic_tile {
     const auto framed = [&]() __attribute__((always_inline)) {
         return tile
             .with<&Surface_state::surface, &Surface_state::color_ior, &Surface_state::soaked, &Surface_state::stock, &Surface_state::constituent>(
-                frame(), rail.stated() ? 1.0F : held.color_ior, rail.stated() ? shading::Soaked_face{} : held.soaked, held.site, 1U)
+                frame(), rail.stated() ? 1.0F : held.color_ior, rail.stated() ? graphics::shading::Soaked_face{} : held.soaked, held.site, 1U)
             .raised(rail_rise);
     };
     const auto faced = [&]() __attribute__((always_inline)) {

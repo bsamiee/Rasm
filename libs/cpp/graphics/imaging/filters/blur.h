@@ -184,7 +184,7 @@ static inline float imaging_blur_octave(const float variance, const float reads,
 #endif
 
 #ifdef __METAL_VERSION__
-namespace blurs {
+namespace graphics::imaging {
 
 // --- [VALUES] --------------------------------------------------------------------------
 
@@ -567,7 +567,7 @@ inline auto imaging_path_blur::middle(const float2 place) const -> float { retur
 inline auto imaging_path_blur::passing(const float place, const float finest) const -> float {
     const imaging_shutter resolved =
         with<&imaging_shutter::opening, &imaging_shutter::closing>(shutter, shutter.opening > finest ? shutter.opening : 0.0F, shutter.closing > finest ? shutter.closing : 0.0F);
-    return metal::max(imaging_shutter_open(resolved, 0.5F + 0.5F * place) * gaussian_weight(place * place, softness), blurs::faintest);
+    return metal::max(imaging_shutter_open(resolved, 0.5F + 0.5F * place) * gaussian_weight(place * place, softness), graphics::imaging::faintest);
 }
 
 inline auto imaging_path_blur::travelled(const float2 position, const float4 bounds) const -> float2 {

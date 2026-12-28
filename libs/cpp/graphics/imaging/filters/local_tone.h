@@ -134,8 +134,6 @@ static_assert(sizeof(imaging_tone_by_area) == 176U && alignof(imaging_tone_by_ar
 }
 #endif
 #else
-namespace toning {
-
 // --- [LEVELS]
 
 [[gnu::always_inline]] static inline auto level_of(const float4 color, const imaging_local_tone tone) -> float {
@@ -172,7 +170,5 @@ template <typename Tap>
     });
     const float base = sum.x / sum.y;
     return float4(color.rgb * metal::exp2(tone_change(level + base, tone) + record.gain * kept_detail(-base, level, 0U, tone)), color.a);
-}
-
 }
 #endif

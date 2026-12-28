@@ -165,7 +165,7 @@ static inline auto part_at(const metal::texture2d<float> matte, const float2 uv)
     constant imaging_match_pass& pass [[buffer(1)]]) {
     const uint2 position = grid_position();
     const float4 color = scene.read(position);
-    const float2 uv = shading::sample_position(position) / float2(texture_extent(scene));
+    const float2 uv = graphics::shading::sample_position(position) / float2(texture_extent(scene));
     constant imaging_match_row* const rows = reinterpret_cast<constant imaging_match_row*>(&pass + 1);
     const Steps<imaging_match_regions> regions(pass.regions);
     const auto matted = [&](const uint at) { return !metal::is_null_texture(mattes[at]); };

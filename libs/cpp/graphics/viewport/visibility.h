@@ -150,7 +150,7 @@ PRESET(viewport_reflection, ground) = {
 PRESET(viewport_exposure, standard) = {.up = {0.0F, 0.0F, 1.0F}, .reading = viewport_exposure_reading_received, .rim = 1.0F, .rays = 1U, .lift = 0.01F, .reach = 1000.0F, .mask = 255U};
 
 #ifdef __METAL_VERSION__
-namespace viewport {
+namespace graphics::viewport {
 
 struct Mip_grid {
     uint2 base;
@@ -176,9 +176,9 @@ struct Exposure_textures {
     auto expose(constant viewport_exposure& settings, constant viewport_sun* const suns, const Visible visible) const -> void {
         const uint2 pixel = grid_position();
         const Surface surface = Surfaces<shading_camera_view>{settings.camera, positions, normals, identities, depths}.at(pixel);
-        const float3 origin = shading::lifted(surface.position, surface.normal, settings.lift);
+        const float3 origin = graphics::shading::lifted(surface.position, surface.normal, settings.lift);
         const float3 up(settings.up);
-        const metal::float3x3 frame = shading::basis(surface.normal);
+        const metal::float3x3 frame = graphics::shading::basis(surface.normal);
         const auto arrived = [&](const float3 direction, const float light) { return light > 0.0F && metal::dot(direction, up) > 0.0F && visible(Ray{origin, direction}) ? light : 0.0F; };
         const auto skyward = [&](const uint index) {
             const float3 direction = frame * sample_sequence(pixel, settings.sequence + index, 0U)(0U).hemisphere();
@@ -187,7 +187,7 @@ struct Exposure_textures {
         };
         const auto sunward = [&](const uint index) {
             const viewport_sun sun = suns[index];
-            const float3 direction = shading::basis(float3(sun.direction)) * sample_sequence(pixel, settings.sequence, index)(0U).cap(1.0F - settings.rim);
+            const float3 direction = graphics::shading::basis(float3(sun.direction)) * sample_sequence(pixel, settings.sequence, index)(0U).cap(1.0F - settings.rim);
             const float cosine = metal::dot(direction, surface.normal);
             return float2(arrived(direction, cosine > 0.0F ? sun.light * metal::mix(1.0F, metal::saturate(cosine), settings.falloff) : 0.0F), sun.light);
         };

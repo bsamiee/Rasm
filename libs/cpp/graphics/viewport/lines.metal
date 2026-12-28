@@ -24,7 +24,7 @@ struct Triangle {
     metal::float3x3 points;
     metal::float3x3 normals;
 
-    static auto of(const device viewport_body& body, const viewport::Placement& placement, const uint face) -> Triangle {
+    static auto of(const device viewport_body& body, const graphics::viewport::Placement& placement, const uint face) -> Triangle {
         const auto point = [&](const uint corner) { return placement.point(body.corner(3U * face + corner)); };
         const auto normal = [&](const uint corner) { return safe_normalize(placement.outward(body.normal(3U * face + corner))); };
         return {metal::float3x3(point(0U), point(1U), point(2U)), metal::float3x3(normal(0U), normal(1U), normal(2U))};
@@ -85,7 +85,7 @@ private:
 
     auto left_by(const float3 start, const float3 end, const uint own) const -> float4 {
         constant viewport_section& section = lines->section;
-        const viewport::Span span = viewport::Span::within(section.cut, start, end - start, {0.0F, 1.0F}, section.tolerance, own);
+        const graphics::viewport::Span span = graphics::viewport::Span::within(section.cut, start, end - start, {0.0F, 1.0F}, section.tolerance, own);
         const float2 shared = span.first < span.last ? float2(span.first, span.last) : float2(0.0F);
         return section.cut.notched != 0U && section.cut.count > 0U && own == 0U ? float4(0.0F, shared, 1.0F) : float4(shared, float2(0.0F));
     }
@@ -97,7 +97,7 @@ private:
         const device viewport_topology& topology = topologies[number];
         const uint place = index - topology.first_edge;
         const viewport_edge edge = topology.edges[place];
-        const viewport::Placement placement = viewport::Placement::of(body);
+        const graphics::viewport::Placement placement = graphics::viewport::Placement::of(body);
         const float3 start = placement.point(float3(body.positions[edge.ends[0]]));
         const float3 end = placement.point(float3(body.positions[edge.ends[1]]));
         const auto flagged = [](const viewport_line_flags kind, const bool held) { return held ? uint(kind) : 0U; };
@@ -119,7 +119,7 @@ private:
             return drawn(0U, float2(0.0F, 1.0F), whole, kinds, pen_of(kinds), 0.0F, face != viewport_none ? body.identity(face) : viewport_identity{body.object, body.material, 0U});
         };
         const auto folded = [&] {
-            const viewport::View view = viewport::View::from(lines->section.camera);
+            const graphics::viewport::View view = graphics::viewport::View::from(lines->section.camera);
             const auto side = [&](const uint face) -> Edge_side {
                 const Triangle triangle = Triangle::of(body, placement, face);
                 const uint3 sides(topology.sides[face]);
@@ -137,7 +137,7 @@ private:
             };
             const Edge_side first = side(edge.faces[0]);
             const Edge_side second = side(edge.faces[1]);
-            const float angle = viewport::angle_between(first.normal, second.normal);
+            const float angle = graphics::viewport::angle_between(first.normal, second.normal);
             const float turn = metal::copysign(angle, metal::dot(metal::cross(first.normal, second.normal), first.heading));
             const uint plain = marked
                                | flagged(viewport_line_flags_object, first.identity.object != second.identity.object)
@@ -171,8 +171,8 @@ private:
         const device viewport_topology& topology = topologies[number];
         constant viewport_section& section = lines->section;
         const uint face = index - topology.first_triangle;
-        const viewport::View view = viewport::View::from(section.camera);
-        const Triangle triangle = Triangle::of(body, viewport::Placement::of(body), face);
+        const graphics::viewport::View view = graphics::viewport::View::from(section.camera);
+        const Triangle triangle = Triangle::of(body, graphics::viewport::Placement::of(body), face);
         const viewport_identity own = body.identity(face);
         const uint3 sides(topology.sides[face]);
         return fold(Steps<viewport_most_levels>(lines->levels), 0U, [&](const uint row, const uint rank) {
@@ -201,7 +201,7 @@ private:
             visit(rank, count, [&](const uint at) -> viewport_segment {
                 const int step = steps.lowest() + 1 + int(at);
                 const float value = step == 0 ? level.first : metal::fma(float(step), level.interval, level.first);
-                const viewport::Crossing met = viewport::Crossing::of(triangle.points, values - value, steps.above >= step);
+                const graphics::viewport::Crossing met = graphics::viewport::Crossing::of(triangle.points, values - value, steps.above >= step);
                 const uint2 ends(sides[met.sides.x], sides[met.sides.y]);
                 const float3 depths = view.forward * triangle.points;
                 return {
@@ -234,7 +234,7 @@ struct Drawn_part {
     float2 weights;
     uint count;
 
-    static auto of(const viewport::View& view, const device viewport_segment& segment, constant viewport_lines& lines) -> Drawn_part {
+    static auto of(const graphics::viewport::View& view, const device viewport_segment& segment, constant viewport_lines& lines) -> Drawn_part {
         const float3 start(segment.start);
         const float3 end(segment.end);
         const float3 first = (view.projection * float4(start, 1.0F)).xyw;
@@ -244,13 +244,13 @@ struct Drawn_part {
         const auto inside = [&](const float3 at) { return float4(at.z * wide + aside - at.xy, at.z * wide + aside + at.xy); };
         const float4 heads = inside(first);
         const float4 rates = inside(last) - heads;
-        const viewport::Span ahead = viewport::Span{0.0F, 1.0F}.clipped(view.distance(start) - view.near, metal::dot(end - start, view.forward), 0U);
-        const viewport::Span span = fold(Steps<4U>(), ahead, [&](const uint side, const viewport::Span held) { return held.clipped(heads[side], rates[side], 0U); });
+        const graphics::viewport::Span ahead = graphics::viewport::Span{0.0F, 1.0F}.clipped(view.distance(start) - view.near, metal::dot(end - start, view.forward), 0U);
+        const graphics::viewport::Span span = fold(Steps<4U>(), ahead, [&](const uint side, const graphics::viewport::Span held) { return held.clipped(heads[side], rates[side], 0U); });
         const float2 kept(span.first, span.last);
         const auto clipped = [&]() -> Drawn_part {
             const auto pixel = [&](const float share) {
                 const float3 at = metal::mix(first, last, share);
-                return shading::ndc_to_pixel(at.xy / at.z, view.extent);
+                return graphics::shading::ndc_to_pixel(at.xy / at.z, view.extent);
             };
             const float2 begun = pixel(kept.x);
             const float2 ended = pixel(kept.y);
@@ -450,7 +450,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
         };
         const auto length_of = [&](const uint at) {
             const device viewport_body& body = bodies[segment.body];
-            const viewport::Placement placement = viewport::Placement::of(body);
+            const graphics::viewport::Placement placement = graphics::viewport::Placement::of(body);
             const viewport_edge edge = topology.edges[at];
             return metal::distance(placement.point(float3(body.positions[edge.ends[0]])), placement.point(float3(body.positions[edge.ends[1]])));
         };
@@ -517,7 +517,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
     constant uint& count [[buffer(2)]],
     constant viewport_lines& lines [[buffer(3)]],
     const uint row [[thread_position_in_grid]]) {
-    row < count ? void(counts[row] = Drawn_part::of(viewport::View::from(lines.section.camera), segments[row], lines).count) : void();
+    row < count ? void(counts[row] = Drawn_part::of(graphics::viewport::View::from(lines.section.camera), segments[row], lines).count) : void();
 }
 
 [[kernel, required_threads_per_threadgroup(scheduling_group_threads, 1, 1)]] void viewport_line_samples(device viewport_line_sample* const samples [[buffer(0)]],
@@ -535,7 +535,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
         constexpr float farthest = 0x1p20F;
         const uint row = row_holding(starts, rows, index);
         const device viewport_segment& segment = segments[row];
-        const viewport::View view = viewport::View::from(lines.section.camera);
+        const graphics::viewport::View view = graphics::viewport::View::from(lines.section.camera);
         const Drawn_part part = Drawn_part::of(view, segment, lines);
         const uint place = index - starts[row];
         const float share = part.share(place, 0.5F);
@@ -544,7 +544,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
         const float2 across = metal::any(along != 0.0F) ? float2(-along.y, along.x) : float2(1.0F, 0.0F);
         const float2 middle = metal::mix(part.from, part.to, (float(place) + 0.5F) / float(part.count));
         const auto beside = [&](const float side) { return int2(metal::clamp(metal::floor(middle + side * across), float2(0.0F), view.extent - 1.0F)); };
-        const viewport::Surfaces<viewport::View> surfaces{view, positions, {}, identities, depths};
+        const graphics::viewport::Surfaces<graphics::viewport::View> surfaces{view, positions, {}, identities, depths};
         const auto named = [&](const float side) { return viewport_identity_unpacked(surfaces.named(uint2(beside(side)))); };
         const float reached = metal::max(surfaces.distance(beside(-1.0F)), surfaces.distance(beside(1.0F)));
         const float behind = metal::min(reached - distance, farthest);
@@ -590,7 +590,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
         const uint row = row_holding(firsts, rows, index);
         const uint joint = index - firsts[row];
         const device viewport_segment& segment = segments[row];
-        const viewport::View view = viewport::View::from(lines.section.camera);
+        const graphics::viewport::View view = graphics::viewport::View::from(lines.section.camera);
         const Drawn_part part = Drawn_part::of(view, segment, lines);
         const Joint_places places = Joint_places::of(part.count, lines.stations);
         const float3 point = metal::mix(float3(segment.start), float3(segment.end), places.share(part, joint));
@@ -699,7 +699,7 @@ static inline auto station_values(const float distance, const viewport_line_samp
         const uint total = events[path.first + path.count] - first;
         const auto parts = [&](const uint one, const uint next) { return states[one] != states[next] || samples[next].entered != 0U; };
         const auto anchored = [&](const bool ending) -> vector_ribbon_end {
-            const viewport::View view = viewport::View::from(lines.section.camera);
+            const graphics::viewport::View view = graphics::viewport::View::from(lines.section.camera);
             const Drawn_part part = Drawn_part::of(view, segment, lines);
             const Joint_places places = Joint_places::of(part.count, lines.stations);
             const uint sample = index - starts[row];

@@ -12,7 +12,7 @@
     const uint2 position = grid_position();
     const auto averaged = [](const metal::texture2d<float, metal::access::read> picture, const uint2 at, const uint2 extent) {
         const float2 cell = float2(texture_extent(picture)) / float2(extent);
-        return area_average(picture, shading::sample_position(at) * cell, metal::max(cell, 1.0F));
+        return area_average(picture, graphics::shading::sample_position(at) * cell, metal::max(cell, 1.0F));
     };
     const uint2 extent = texture_extent(output);
     const uint2 whole = map.applied != 0U ? metal::max(uint2(map.whole.x, map.whole.y), extent) : extent;

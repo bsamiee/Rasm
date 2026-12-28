@@ -45,7 +45,7 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
     constant effect_ground_spell* const spells [[buffer(1)]]) {
     const constant effect_ground_weather_scene& stated = frame.scene;
     const uint2 position = grid_position();
-    const float2 at = shading::sample_position(position);
+    const float2 at = graphics::shading::sample_position(position);
     const Scene_picture picture{stated.view, stated.whole, stated.level, depth, levels, beyond};
     const float2 uv = at / extent_of(picture.view.camera.lens);
     const Ray sight = picture.ray(at);
@@ -68,7 +68,7 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
         const auto sheltered = [&] {
             constexpr uint taps = 4U;
             constexpr float farthest = 20.0F;
-            const shading::Depth_shade above{stated.shelter, shelter, 0.02F};
+            const graphics::shading::Depth_shade above{stated.shelter, shelter, 0.02F};
             const shading_camera_depth coding = stated.shelter.depth;
             const Projected below = camera_pixel(stated.shelter, float4(point, 1.0F));
             const float2 place = below.point / extent_of(stated.shelter.camera.lens);
@@ -95,7 +95,7 @@ static inline auto sparkled(const effect_ground_snow snow, const float3 point, c
             const float3 given_off = metal::max(straight - brightest * white, 0.0F);
             const float3 dry = metal::clamp((straight - given_off) / white, 0.005F, brightest);
             const shading_surface_properties plain = with<&shading_surface_properties::base>(shading_surface_properties(shading_surface_properties_dielectric), float4(dry, 1.0F));
-            const float3 soaked = shading::wetted(plain, ground.soil.porosity, found.moisture, water_index).base.rgb;
+            const float3 soaked = graphics::shading::wetted(plain, ground.soil.porosity, found.moisture, water_index).base.rgb;
             const float3 bed = white * metal::mix(0.7F * dry, soaked, metal::exp(-2.0F * ground.turbidity * found.puddle));
             const float shine = metal::max(found.flooded, metal::smoothstep(0.1F, 0.6F, safe_div(found.film, 0.1F * ground.soil.roughness, float(found.film > 0.0F))));
             const auto mirrored = [&] {

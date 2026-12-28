@@ -18,7 +18,7 @@ constant bool guided_fitted [[function_constant(imaging_guided_constant_fitted)]
 
 namespace {
 
-inline auto packed(const thread guided::Moments& held, const uint slice) -> float4 {
+inline auto packed(const thread graphics::imaging::Moments& held, const uint slice) -> float4 {
     const float4 single(held.joint[0].x, held.joint[1].x, held.joint[2].x, held.joint[3].x);
     const float4 wide[] = {held.joint[0], held.joint[1], held.joint[2], held.joint[3], held.level, float4(held.squares, 0.0F), float4(held.products, 0.0F)};
     const float4 narrow[] = {held.joint[0], held.joint[3], float4(held.level.x, held.squares.x, held.level.w, 0.0F)};
@@ -27,17 +27,17 @@ inline auto packed(const thread guided::Moments& held, const uint slice) -> floa
 }
 
 template <typename Slice>
-[[gnu::always_inline]] inline auto unpacked(const Slice slice) -> guided::Moments {
-    const auto wide = [&] { return guided::Moments{metal::float4x4(slice(0U), slice(1U), slice(2U), slice(3U)), slice(4U), slice(5U).xyz, slice(6U).xyz}; };
+[[gnu::always_inline]] inline auto unpacked(const Slice slice) -> graphics::imaging::Moments {
+    const auto wide = [&] { return graphics::imaging::Moments{metal::float4x4(slice(0U), slice(1U), slice(2U), slice(3U)), slice(4U), slice(5U).xyz, slice(6U).xyz}; };
     const auto narrow = [&] {
         const float4 level = slice(2U);
-        return guided::Moments{metal::float4x4(slice(0U), float4(0.0F), float4(0.0F), slice(1U)), float4(level.x, 0.0F, 0.0F, level.z), float3(level.y, 0.0F, 0.0F), float3(0.0F)};
+        return graphics::imaging::Moments{metal::float4x4(slice(0U), float4(0.0F), float4(0.0F), slice(1U)), float4(level.x, 0.0F, 0.0F, level.z), float3(level.y, 0.0F, 0.0F), float3(0.0F)};
     };
     const auto flat = [&] {
         const float4 held = slice(0U);
-        return guided::Moments{guided::Moments::repeated(float4(held.x, 0.0F, 0.0F, held.y)), float4(held.z, 0.0F, 0.0F, slice(1U).x), float3(held.w, 0.0F, 0.0F), float3(0.0F)};
+        return graphics::imaging::Moments{graphics::imaging::Moments::repeated(float4(held.x, 0.0F, 0.0F, held.y)), float4(held.z, 0.0F, 0.0F, slice(1U).x), float3(held.w, 0.0F, 0.0F), float3(0.0F)};
     };
-    return guided_colored ? (guided_scalar ? guided::Moments::scalar(slice) : wide()) : guided_scalar ? flat() : narrow();
+    return guided_colored ? (guided_scalar ? graphics::imaging::Moments::scalar(slice) : wide()) : guided_scalar ? flat() : narrow();
 }
 
 }
@@ -60,10 +60,11 @@ template <typename Slice>
     const auto moments = [&](const int2 at) {
         const float2 uv = (float2(at) + 0.5F) / texels;
         const float weight = metal::is_null_texture(weights) ? 1.0F : metal::max(weights.sample(linear_clamp, uv * float2(texture_extent(weights))).r, 0.0F);
-        return guided::Moments::of(input.sample(linear_clamp, uv * source), measure(guide.sample(linear_clamp, uv * guidance)), weight);
+        return graphics::imaging::Moments::of(input.sample(linear_clamp, uv * source), measure(guide.sample(linear_clamp, uv * guidance)), weight);
     };
-    const guided::Moments mean =
-        area_sum(shading::sample_position(position) * cell, cell, guided::Moments{}, [&](const int2 at, const float2 shares) { return shares.x * moments(at) + shares.y * moments(at + int2(1, 0)); });
+    const graphics::imaging::Moments mean = area_sum(graphics::shading::sample_position(position) * cell, cell, graphics::imaging::Moments{}, [&](const int2 at, const float2 shares) {
+        return shares.x * moments(at) + shares.y * moments(at + int2(1, 0));
+    });
     each(Steps<7U>(output.get_array_size()), [&](const uint slice) { output.write(packed(mean, slice), position, slice); });
 }
 
@@ -143,9 +144,9 @@ template <typename Slice>
     constant imaging_guided& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     const imaging_guide_measure measure = parameters.guide;
-    const float2 uv = shading::sample_position(position) / float2(texture_extent(output));
+    const float2 uv = graphics::shading::sample_position(position) / float2(texture_extent(output));
     const float3 level = measure(guide.sample(linear_clamp, uv * float2(texture_extent(guide))));
     const auto part = [&](const uint slice) { return fit.sample(linear_clamp, uv * float2(texture_extent(fit)), slice); };
     const auto line = [&] { return metal::float4x4(part(0U), guided_colored ? part(1U) : float4(0.0F), guided_colored ? part(2U) : float4(0.0F), part(guided_colored ? 3U : 1U)); };
-    output.write(guided_scalar ? float4(metal::dot(part(0U), float4(level, 1.0F)), 0.0F, 0.0F, 1.0F) : guided::color_at(line(), level), position);
+    output.write(guided_scalar ? float4(metal::dot(part(0U), float4(level, 1.0F)), 0.0F, 0.0F, 1.0F) : graphics::imaging::color_at(line(), level), position);
 }

@@ -26,7 +26,7 @@ using Catch::Matchers::WithinAbs;
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(shading::Probes, "Every hash draws lanes that fill the square in pairs and tell nothing of the next cell", "[gpu][shading][hash]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Every hash draws lanes that fill the square in pairs and tell nothing of the next cell", "[gpu][shading][hash]") {
     constexpr std::uint32_t side = 64;
     constexpr auto cells = std::size_t{side} * side;
     constexpr auto lanes = 4UZ;
@@ -57,7 +57,7 @@ TEST_CASE_METHOD(shading::Probes, "Every hash draws lanes that fill the square i
     magic_enum::enum_for_each<shading_hash_case>(examined);
 }
 
-TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, and no cell draws one word four times", "[gpu][shading][hash]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Stepping a seed moves no pattern by a cell, and no cell draws one word four times", "[gpu][shading][hash]") {
     constexpr std::uint32_t side = 64;
     constexpr auto hashes = magic_enum::enum_values<shading_hash_case>();
     const auto seed = GENERATE(0U, take(4, random(0U, UINT32_MAX - 1U)));
@@ -78,7 +78,7 @@ TEST_CASE_METHOD(shading::Probes, "Stepping a seed moves no pattern by a cell, a
     magic_enum::enum_for_each<shading_hash_case>(examined);
 }
 
-TEST_CASE_METHOD(shading::Probes, "Uniform draws keep the share of their word and never reach either end", "[gpu][shading][hash]") {
+TEST_CASE_METHOD(graphics::shading::Probes, "Uniform draws keep the share of their word and never reach either end", "[gpu][shading][hash]") {
     constexpr auto count = 1U << 14U;
     const auto words =
         std::views::indices(count) | std::views::transform([](unsigned sample) static { return std::uint32_t((std::uint64_t{sample} * UINT32_MAX) / (count - 1U)); }) | std::ranges::to<std::vector>();

@@ -26,7 +26,7 @@ struct Bar_vertex {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-namespace charts {
+namespace graphics::charts {
 
 constexpr constant float4 nowhere(2.0F, 2.0F, 0.0F, 1.0F);
 
@@ -116,7 +116,7 @@ static inline auto outlined(const float area, const Contour contour, const metal
     const device chart_bin* const bins [[buffer(3)]],
     const constant chart_marks& settings [[buffer(4)]]) {
     const uint row = grid_index().x;
-    seen[row] = uint(charts::Placed_mark::of(settings, knots, shapes, bins, row).seen(charts::Page(settings.page)));
+    seen[row] = uint(graphics::charts::Placed_mark::of(settings, knots, shapes, bins, row).seen(graphics::charts::Page(settings.page)));
 }
 
 [[kernel]] void chart_marks_counted(device metal::packed_uint4& arguments [[buffer(0)]], const device uint* const sums [[buffer(1)]], const constant uint& count [[buffer(2)]]) {
@@ -131,11 +131,11 @@ static inline auto outlined(const float area, const Contour contour, const metal
     const uint corner [[vertex_id]],
     const uint instance [[instance_id]]) -> Mark_vertex {
     const uint row = rows[instance];
-    const charts::Page page(settings.page);
-    const auto mark = charts::Placed_mark::of(settings, knots, shapes, bins, row);
+    const graphics::charts::Page page(settings.page);
+    const auto mark = graphics::charts::Placed_mark::of(settings, knots, shapes, bins, row);
     const float2 local = (mark.reach + page.pixel(mark.center)) * (2.0F * quad_corner(corner) - 1.0F);
-    const float2 at = mark.center + rotation(charts::answered<&chart_rows::turn>(settings, knots, mark.passing, row).x) * local;
-    return {page.at(at), page.ink(charts::answered<&chart_rows::color>(settings, knots, mark.passing, row)) * mark.strength, local, mark.radius, mark.strength, mark.shape};
+    const float2 at = mark.center + rotation(graphics::charts::answered<&chart_rows::turn>(settings, knots, mark.passing, row).x) * local;
+    return {page.at(at), page.ink(graphics::charts::answered<&chart_rows::color>(settings, knots, mark.passing, row)) * mark.strength, local, mark.radius, mark.strength, mark.shape};
 }
 
 [[fragment]] auto chart_marks_fragment(const Mark_vertex input [[stage_in]], const device chart_shape* const shapes [[buffer(1)]], const constant chart_marks& settings [[buffer(4)]]) -> float4 {
@@ -143,10 +143,10 @@ static inline auto outlined(const float area, const Contour contour, const metal
     const metal::float2x2 upright = metal::float2x2(1.0F, 0.0F, 0.0F, -1.0F) * rotation(-shape.turn);
     const metal::float2x2 step = upright * metal::float2x2(metal::dfdx(input.local), metal::dfdy(input.local));
     const float2 at = upright * input.local;
-    const float4 outline = charts::Page(settings.page).ink(settings.outline) * input.strength;
-    return charts::shape_drawn(shape, input.radius, [&](const auto figure, const Shape_bounds bounds) {
+    const float4 outline = graphics::charts::Page(settings.page).ink(settings.outline) * input.strength;
+    return graphics::charts::shape_drawn(shape, input.radius, [&](const auto figure, const Shape_bounds bounds) {
         const auto contour = [&] { return Shape_contour::of(figure, at); };
-        return charts::outlined(shape_coverage(figure, at, bounds, step), contour, step, input.fill, outline, settings.outline_width);
+        return graphics::charts::outlined(shape_coverage(figure, at, bounds, step), contour, step, input.fill, outline, settings.outline_width);
     });
 }
 
@@ -155,24 +155,24 @@ static inline auto outlined(const float area, const Contour contour, const metal
 [[vertex]] auto chart_bars_vertex(
     const device field_knot* const knots [[buffer(0)]], const constant chart_bars& settings [[buffer(2)]], const uint corner [[vertex_id]], const uint row [[instance_id]]) -> Bar_vertex {
     const chart_frame frame = settings.frame;
-    const charts::Page page(settings.page);
-    const float4 now = charts::placed(frame, settings.rows, row);
-    const float4 before = settings.progress < 1.0F ? charts::placed(frame, settings.earlier, row) : now;
-    const auto passing = charts::Passing::between(present(before), present(now), settings.progress);
+    const graphics::charts::Page page(settings.page);
+    const float4 now = graphics::charts::placed(frame, settings.rows, row);
+    const float4 before = settings.progress < 1.0F ? graphics::charts::placed(frame, settings.earlier, row) : now;
+    const auto passing = graphics::charts::Passing::between(present(before), present(now), settings.progress);
     const float4 interval = passing([&](const bool earlier) { return earlier ? before : now; });
     const auto colored = [&](const bool earlier) {
         const constant chart_rows& held = earlier ? settings.earlier : settings.rows;
-        const auto rise = [&] { return charts::column_value(held.up_end, row) - charts::column_value(held.up, row); };
-        return settings.follow == chart_follow_rise ? charts::channel_colors(held.color, knots).at(rise()) : charts::channel_answer(held.color, knots, row);
+        const auto rise = [&] { return graphics::charts::column_value(held.up_end, row) - graphics::charts::column_value(held.up, row); };
+        return settings.follow == chart_follow_rise ? graphics::charts::channel_colors(held.color, knots).at(rise()) : graphics::charts::channel_answer(held.color, knots, row);
     };
     const auto drawn = [&] {
-        const charts::Interval bar = charts::Interval::of(frame, {packed_float2(interval.xy), packed_float2(interval.zw)}, settings.edge);
-        const float opacity = passing.shown * metal::saturate(charts::answered<&chart_rows::opacity>(settings, knots, passing, row).x);
+        const graphics::charts::Interval bar = graphics::charts::Interval::of(frame, {packed_float2(interval.xy), packed_float2(interval.zw)}, settings.edge);
+        const float opacity = passing.shown * metal::saturate(graphics::charts::answered<&chart_rows::opacity>(settings, knots, passing, row).x);
         const float2 at = bar.bounds(quad_corner(corner), metal::max(0.5F * settings.outline_width, settings.glow.radius) + page.pixel(bar.page(float2(bar.middle, 0.0F))));
         const float4 fill = settings.follow < chart_follow_across ? passing(colored) : float4(0.0F);
-        return Bar_vertex{opacity > 0.0F ? page.at(at) : charts::nowhere, interval, fill, at, opacity, row};
+        return Bar_vertex{opacity > 0.0F ? page.at(at) : graphics::charts::nowhere, interval, fill, at, opacity, row};
     };
-    return passing.shown > 0.0F ? drawn() : Bar_vertex{charts::nowhere, float4(0.0F), float4(0.0F), float2(0.0F), 0.0F, row};
+    return passing.shown > 0.0F ? drawn() : Bar_vertex{graphics::charts::nowhere, float4(0.0F), float4(0.0F), float2(0.0F), 0.0F, row};
 }
 
 [[fragment]] auto chart_bars_fragment(const Bar_vertex input [[stage_in]],
@@ -180,20 +180,20 @@ static inline auto outlined(const float area, const Contour contour, const metal
     const device chart_cushion* const cushions [[buffer(1)]],
     const constant chart_bars& settings [[buffer(2)]]) -> float4 {
     const chart_frame frame = settings.frame;
-    const charts::Page page(settings.page);
+    const graphics::charts::Page page(settings.page);
     const metal::float2x2 moved(metal::dfdx(input.at), metal::dfdy(input.at));
-    const charts::Interval bar = charts::Interval::of(frame, {packed_float2(input.interval.xy), packed_float2(input.interval.zw)}, settings.edge);
+    const graphics::charts::Interval bar = graphics::charts::Interval::of(frame, {packed_float2(input.interval.xy), packed_float2(input.interval.zw)}, settings.edge);
     const float2 local = bar.local(input.at);
     const metal::float2x2 step(bar.local(input.at + moved[0]) - local, bar.local(input.at + moved[1]) - local);
-    const float2 shares = charts::shares_at(frame, input.at);
+    const float2 shares = graphics::charts::shares_at(frame, input.at);
     const auto running = [&] {
-        const Value_colors colors = charts::channel_colors(settings.rows.color, knots);
+        const Value_colors colors = graphics::charts::channel_colors(settings.rows.color, knots);
         const bool upward = settings.follow == chart_follow_up;
         const auto share = [&](const float2 held_shares) {
             return upward ? shading_value_scale_share_from(colors.scale, frame.up, held_shares.y) : shading_value_scale_share_from(colors.scale, frame.across, held_shares.x);
         };
         const float center = share(shares);
-        const auto change = [&](const float2 way) { return metal::abs(share(charts::shares_beside(frame, shares, input.at + way)) - center); };
+        const auto change = [&](const float2 way) { return metal::abs(share(graphics::charts::shares_beside(frame, shares, input.at + way)) - center); };
         return colors.over(center, change(moved[0]) + change(moved[1]));
     };
     const float4 straight = settings.follow < chart_follow_across ? input.fill : running();
@@ -211,6 +211,6 @@ static inline auto outlined(const float area, const Contour contour, const metal
         return glow.strength * metal::exp2(-glow.falloff * away) * (1.0F - metal::smoothstep(0.75F, 1.0F, away));
     };
     const float around = glow.radius > 0.0F ? shed() : 0.0F;
-    const float4 drawn = charts::outlined(bar.coverage(local, step), contour, step, fill, page.ink(settings.outline) * input.opacity, settings.outline_width);
+    const float4 drawn = graphics::charts::outlined(bar.coverage(local, step), contour, step, fill, page.ink(settings.outline) * input.opacity, settings.outline_width);
     return drawn + (1.0F - drawn.a) * around * fill;
 }

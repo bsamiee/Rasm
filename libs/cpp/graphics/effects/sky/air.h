@@ -199,22 +199,22 @@ struct Air_level {
 
     auto rho() const -> float { return metal::precise::sqrt(metal::max(squared, 0.0F)); }
 
-    auto crossing(const float outside) const -> shading::Ray_interval { return shading::sphere_interval(squared - outside, projection); }
+    auto crossing(const float outside) const -> graphics::shading::Ray_interval { return graphics::shading::sphere_interval(squared - outside, projection); }
 
-    auto crossing(const float height, const float ground) const -> shading::Ray_interval { return crossing(height * metal::fma(2.0F, ground, height)); }
+    auto crossing(const float height, const float ground) const -> graphics::shading::Ray_interval { return crossing(height * metal::fma(2.0F, ground, height)); }
 
     auto landing() const -> float {
-        const shading::Ray_interval entry = crossing(0.0F);
+        const graphics::shading::Ray_interval entry = crossing(0.0F);
         return projection < 0.0F && entry.last > 0.0F ? metal::max(0.0F, entry.first) : INFINITY;
     }
 };
 
 struct Air_crossing {
-    shading::Ray_interval inside;
+    graphics::shading::Ray_interval inside;
     float ground;
 
     static auto of(const Air_level level, const constant effect_sky_medium& medium, const float farthest) -> Air_crossing {
-        const shading::Ray_interval shell = level.crossing(medium.top, medium.radius);
+        const graphics::shading::Ray_interval shell = level.crossing(medium.top, medium.radius);
         const float ground = metal::isinf(farthest) ? level.landing() : INFINITY;
         return {{metal::max(0.0F, shell.first), metal::min3(shell.last, ground, farthest)}, ground <= shell.last ? ground : INFINITY};
     }
@@ -254,13 +254,13 @@ struct Air_mapping {
         const float rho = metal::precise::sqrt(altitude * metal::fma(2.0F, ground, altitude));
         const float radius = ground + altitude;
         const float distance = metal::mix(metal::max(0.0F, top - altitude), rho + horizon, uv.x);
-        const float projection = distance > 0.0F ? (shading::difference_of_squares(horizon, rho) - distance * distance) / (2.0F * distance) : radius;
+        const float projection = distance > 0.0F ? (graphics::shading::difference_of_squares(horizon, rho) - distance * distance) / (2.0F * distance) : radius;
         return {altitude, metal::clamp(projection / radius, -1.0F, 1.0F), distance};
     }
 
     auto coordinate(const Air_level level) const -> float2 {
         const auto [first, last] = level.crossing(horizon * horizon);
-        const float distance = shading::Ray_interval{metal::max(0.0F, first), last}.length();
+        const float distance = graphics::shading::Ray_interval{metal::max(0.0F, first), last}.length();
         const float nearest = metal::max(top - level.altitude, 0.0F);
         return float2((distance - nearest) / (metal::min(level.rho(), horizon) + horizon - nearest), rows.row(level.altitude));
     }
@@ -285,8 +285,8 @@ struct Air_phases {
         return fold(Steps<effect_sky_most_matter>(medium.count), FLT_EPSILON, [&](const uint index, const float held) {
             const constant effect_sky_coefficients& matter = medium.matter[index];
             const float full = matter.profile == effect_sky_profile_layer ? 0.0F : metal::max(matter.height, 0.0F);
-            const float depth = metal::min(shading::channel_mean(float4(matter.scattering)) * metal::min(full + matter.thickness, medium.top), 1.0F);
-            return metal::fma(depth, 1.0F + metal::dot(share[index], arriving) / shading::isotropic_phase, held);
+            const float depth = metal::min(graphics::shading::channel_mean(float4(matter.scattering)) * metal::min(full + matter.thickness, medium.top), 1.0F);
+            return metal::fma(depth, 1.0F + metal::dot(share[index], arriving) / graphics::shading::isotropic_phase, held);
         });
     }
 };
@@ -352,7 +352,7 @@ static inline auto sky_light(const metal::texture2d<float> table, const float3 h
 template <uint Most, typename State, typename Step>
 [[gnu::always_inline]] static inline auto air_marched(const float3 origin,
     const float3 ray,
-    const shading::Ray_interval inside,
+    const graphics::shading::Ray_interval inside,
     const constant effect_sky_medium& medium,
     const thread Air_phases& phases,
     const Steps<Most> steps,
@@ -365,9 +365,9 @@ template <uint Most, typename State, typename Step>
 
     const auto altitude = [&](const float place) { return Air_level::of(origin + ray * place, ray, medium.radius).altitude; };
     const float lowest = metal::clamp(-Air_level::of(origin, ray, medium.radius).projection, inside.first, inside.last);
-    const shading::Ray_path path{.near = inside, .focus = safe_div(lowest - inside.first, inside.length())};
+    const graphics::shading::Ray_path path{.near = inside, .focus = safe_div(lowest - inside.first, inside.length())};
     const float growth = metal::clamp(metal::log(metal::max(4.0F * path.length() / medium.finest, 1.0F)) / metal::log(float(metal::max(steps.count, 2U))), 2.0F, 8.0F);
-    return shading::marched(path, steps, growth, 0.5F, Climbed{start, altitude(inside.first)}, [&](const uint, const Climbed at, const float first, const float place, const float width) {
+    return graphics::shading::marched(path, steps, growth, 0.5F, Climbed{start, altitude(inside.first)}, [&](const uint, const Climbed at, const float first, const float place, const float width) {
         const float reached = altitude(first + width);
         return Climbed{step(at.held, origin + ray * place, Air_sample::between(float2(at.altitude, reached), medium, phases), first, width), reached};
     }).held;
@@ -457,7 +457,7 @@ struct Atmosphere {
     // --- [VIEW]
 
     template <typename Open>
-    auto between(const float3 origin, const float3 ray, const float farthest, const constant effect_sky_sight& sight, const Open open) const -> shading::Transported<4> {
+    auto between(const float3 origin, const float3 ray, const float farthest, const constant effect_sky_sight& sight, const Open open) const -> graphics::shading::Transported<4> {
         const Air_phases phases = Air_phases::along(ray, *medium, sight);
         const Air_crossing path = Air_crossing::of(Air_level::of(origin, ray, medium->radius), *medium, farthest);
         const auto lit = [&](const float3 point, const auto scattering, const auto toward) {
@@ -466,12 +466,14 @@ struct Atmosphere {
                 return held + direct(point, body) * open(point, index) * toward(index, float3(body.direction)) + diffuse(point, body) * scattering;
             });
         };
-        const auto crossed = [&](const shading::Traversal<4> held, const float3 point, const Air_sample& here, const float first, const float width) {
-            return held.through({here.extinction - here.scattering, here.scattering}, first, first + 0.5F * width, width, 0.5F, [&](const shading::Medium<4>, const shading::Segment<4> segment) {
-                return segment.attenuated() * lit(point, here.scattering, [&](const uint index, const float3) { return here.toward[int(index)]; });
-            });
+        const auto crossed = [&](const graphics::shading::Traversal<4> held, const float3 point, const Air_sample& here, const float first, const float width) {
+            return held.through(
+                {here.extinction - here.scattering, here.scattering}, first, first + 0.5F * width, width, 0.5F, [&](const graphics::shading::Medium<4>, const graphics::shading::Segment<4> segment) {
+                    return segment.attenuated() * lit(point, here.scattering, [&](const uint index, const float3) { return here.toward[int(index)]; });
+                });
         };
-        const shading::Transported<4> seen = air_marched(origin, ray, path.inside, *medium, phases, Steps<effect_sky_most_samples>(sight.samples), shading::Traversal<4>{}, crossed).light;
+        const graphics::shading::Transported<4> seen =
+            air_marched(origin, ray, path.inside, *medium, phases, Steps<effect_sky_most_samples>(sight.samples), graphics::shading::Traversal<4>{}, crossed).light;
         const auto reflected = [&] {
             const float3 point = origin + ray * path.ground;
             const float3 facing = normal(point);
