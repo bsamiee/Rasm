@@ -13,18 +13,18 @@ namespace Rasm.Metal;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+[Description("Strokes spaced in pixels, lit from a direction across, down and above the map")]
+public sealed record Hachures(float Spacing, VectorStroke Stroke, Vector3 Light) {
+    [Description("Least share of the width on ground facing the light")] public Fraction Minimum { get; init; }
+    [Description("Pixels from joint to joint")] public float Step { get; init; } = 1f;
+    [Description("Most steps down the slope")] public int Steps { get; init; } = 64;
+
+    internal Seq<viewport_hachure> Starts(VectorPath path, float level, float fall)
+        => path.Placements(Spacing).Map(mark => new viewport_hachure { place = mark.Place, tangent = mark.Tangent, level = level, fall = fall });
+}
+
 [Description("Lines of a height picture in its pixel coordinates. Cell gives meters across and down a pixel and Rise the meters per unit of height")]
 public sealed record TerrainLines(Picture Heights, PixelExtent Extent, Vector2 Cell, float Rise = 1f) {
-    [Description("Strokes spaced in pixels, lit from a direction across, down and above the map")]
-    public sealed record Hachures(float Spacing, VectorStroke Stroke, Vector3 Light) {
-        [Description("Least share of the width on ground facing the light")] public Fraction Minimum { get; init; }
-        [Description("Pixels from joint to joint")] public float Step { get; init; } = 1f;
-        [Description("Most steps down the slope")] public int Steps { get; init; } = 64;
-
-        internal Seq<viewport_hachure> Starts(VectorPath path, float level, float fall)
-            => path.Placements(Spacing).Map(mark => new viewport_hachure { place = mark.Place, tangent = mark.Tangent, level = level, fall = fall });
-    }
-
     [Description("Lines over the water, numbered from one. First and growth are the distance to the first and the increase between gaps, in meters")]
     public LevelLines Water(float shore, float first, float growth, int count) {
         viewport_water_lines water = new() { cell = Cell, shore = shore, first = first, growth = growth };
