@@ -1,8 +1,8 @@
+#include "finishing.h"
 #include "graphics/materials/program.h"
-#include "graphics/materials/textiles/finishing.h"
-#include "graphics/materials/textiles/pile.h"
-#include "graphics/materials/textiles/sequins.h"
-#include "graphics/materials/textiles/stitching.h"
+#include "pile.h"
+#include "sequins.h"
+#include "stitching.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/solids.h"
-#include "../weathering/frost.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/solids.h"
+#include "graphics/materials/weathering/frost.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

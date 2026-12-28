@@ -1,10 +1,10 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/media/panels.h"
-#include "graphics/imaging/media/tubes.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
+#include "panels.h"
+#include "tubes.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

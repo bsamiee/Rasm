@@ -1,4 +1,4 @@
-#include "rhino/modeling/meshes.h"
+#include "meshes.h"
 
 #include <ankerl/unordered_dense.h>
 #include <magic_enum/magic_enum.hpp>
@@ -22,7 +22,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/modeling/results.hpp"
+#include "results.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

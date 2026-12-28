@@ -1,14 +1,14 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/fractures.h"
-#include "../weathering/fronts.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/weathering/fronts.h"
 #include "graphics/shading/pigment.h"
 #include "graphics/shading/primitives.h"
 #include "strokes.h"
 
 #ifdef __METAL_VERSION__
-#include "../weathering/handling.h"
+#include "graphics/materials/weathering/handling.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/strewing.h"
 #endif

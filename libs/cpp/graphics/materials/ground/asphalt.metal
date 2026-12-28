@@ -1,6 +1,6 @@
-#include "graphics/materials/ground/asphalt.h"
-#include "graphics/materials/ground/soil.h"
+#include "asphalt.h"
 #include "graphics/materials/program.h"
+#include "soil.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 

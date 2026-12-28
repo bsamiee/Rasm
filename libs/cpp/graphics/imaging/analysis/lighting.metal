@@ -1,6 +1,6 @@
-#include "graphics/imaging/analysis/lighting.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
+#include "lighting.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

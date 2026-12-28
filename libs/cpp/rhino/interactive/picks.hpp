@@ -6,7 +6,7 @@
 #include <stop_token>
 
 #include "data/handles/slot_map.hpp"
-#include "rhino/interactive/picks.h"
+#include "picks.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
 

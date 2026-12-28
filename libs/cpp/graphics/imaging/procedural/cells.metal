@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/procedural/cells.h"
+#include "cells.h"
 #include "graphics/shading/cells.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"

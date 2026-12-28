@@ -6,7 +6,7 @@
 #include "inks.h"
 #include "screens.h"
 #ifdef __METAL_VERSION__
-#include "../color/steps.h"
+#include "graphics/imaging/color/steps.h"
 #include "graphics/shading/dual.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/perceptual.h"

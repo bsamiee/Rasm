@@ -5,8 +5,8 @@
 #ifdef __METAL_VERSION__
 #include "filter.h"
 #include "geometry.h"
+#include "graphics/shading/random/sequences.h"
 #include "projections.h"
-#include "random/sequences.h"
 #include "transport.h"
 #endif
 

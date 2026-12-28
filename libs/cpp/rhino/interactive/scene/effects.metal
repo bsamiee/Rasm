@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "effects.hpp"
 #include "graphics/effects/marks.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
@@ -8,7 +9,6 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/vector/bezier.h"
-#include "rhino/interactive/scene/effects.hpp"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

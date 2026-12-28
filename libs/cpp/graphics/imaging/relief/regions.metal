@@ -1,9 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/relief/domain.h"
-#include "graphics/imaging/relief/regions.h"
+#include "domain.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
+#include "regions.h"
 
 // --- [VALUES] --------------------------------------------------------------------------
 

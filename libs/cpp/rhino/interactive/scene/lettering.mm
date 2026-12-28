@@ -1,4 +1,4 @@
-#include "rhino/interactive/scene/lettering.hpp"
+#include "lettering.hpp"
 
 #include <CoreGraphics/CoreGraphics.h>
 #include <magic_enum/magic_enum_flags.hpp>
@@ -19,15 +19,15 @@
 #include <utility>
 #include <vector>
 
+#include "model.hpp"
+#include "projections.hpp"
 #include "rhino/document/annotation.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/projections.hpp"
-#include "rhino/interactive/scene/screens.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
+#include "screens.hpp"
 
 namespace rhino::interactive::scene {
 

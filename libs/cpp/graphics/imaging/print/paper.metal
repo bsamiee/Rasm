@@ -1,12 +1,12 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/print/paper.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/geometry.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/microfacet.h"
 #include "graphics/shading/optics.h"
 #include "graphics/shading/sampling.h"
+#include "paper.h"
 
 namespace {
 

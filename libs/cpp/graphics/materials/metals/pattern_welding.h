@@ -1,8 +1,8 @@
 #pragma once
 
-#include "../stage.h"
-#include "../structure/layering.h"
 #include "alloys.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/layering.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

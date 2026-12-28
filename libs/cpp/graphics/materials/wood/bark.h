@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../aggregates/matrix.h"
-#include "../stage.h"
-#include "../structure/fractures.h"
-#include "../structure/layering.h"
-#include "../weathering/growth.h"
+#include "graphics/materials/aggregates/matrix.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/layering.h"
+#include "graphics/materials/weathering/growth.h"
 #include "graphics/shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -49,7 +49,7 @@ typedef struct ROLE(substance, 1.0F) material_bark {
 
 #ifdef __METAL_VERSION__
 
-#include "../composition.h"
+#include "graphics/materials/composition.h"
 #include "log.h"
 
 struct Bark_scale {

@@ -1,5 +1,5 @@
-#include "graphics/materials/ceramics/brick.h"
-#include "graphics/materials/ceramics/glaze.h"
+#include "brick.h"
+#include "glaze.h"
 #include "graphics/materials/program.h"
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------

@@ -10,17 +10,17 @@
 #include <ranges>
 #include <utility>
 
+#include "captures.hpp"
+#include "effects.hpp"
+#include "evaluations.hpp"
+#include "formats.hpp"
+#include "lenses.hpp"
+#include "lettering.hpp"
+#include "model.hpp"
+#include "projections.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/captures.hpp"
-#include "rhino/interactive/scene/effects.hpp"
-#include "rhino/interactive/scene/evaluations.hpp"
-#include "rhino/interactive/scene/formats.hpp"
-#include "rhino/interactive/scene/lenses.hpp"
-#include "rhino/interactive/scene/lettering.hpp"
-#include "rhino/interactive/scene/model.hpp"
-#include "rhino/interactive/scene/projections.hpp"
-#include "rhino/interactive/scene/screens.hpp"
-#include "rhino/interactive/scene/shaders.hpp"
+#include "screens.hpp"
+#include "shaders.hpp"
 
 namespace rhino::interactive::scene {
 

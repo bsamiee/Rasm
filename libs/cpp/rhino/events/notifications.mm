@@ -10,7 +10,7 @@
 #include <span>
 #include <utility>
 
-#include "rhino/events/watchers.hpp"
+#include "watchers.hpp"
 
 namespace rhino::events {
 

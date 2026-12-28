@@ -1,4 +1,4 @@
-#include "graphics/imaging/color/gain_maps.h"
+#include "gain_maps.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"
 

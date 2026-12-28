@@ -1,11 +1,11 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/media/video_signals.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
+#include "video_signals.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -58,8 +58,8 @@ static inline auto scan_component_sample(const metal::texture2d<float, metal::ac
 // --- [SIGNAL_PROCESSING]
 
 template <auto& Shape, auto& Stage>
-[[gnu::always_inline]] static inline auto video_sample(
-    const Video_path path, const metal_table_texture input, const uint2 at, const uint own, const uint2 group, threadgroup float4* const weights) -> float4 {
+[[gnu::always_inline]] static inline auto video_sample(const Video_path path, const metal_table_texture input, const uint2 at, const uint own, const uint2 group, threadgroup float4* const weights)
+    -> float4 {
     const uint threads = group.x * group.y;
     const video::Raster_clock clock{path, float(input.get_width()) / path.standard.raster.picture};
     const auto filter = Shape(clock);

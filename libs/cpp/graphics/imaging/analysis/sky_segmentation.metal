@@ -1,6 +1,5 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/analysis/sky_segmentation.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
@@ -8,6 +7,7 @@
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/random/sequences.h"
 #include "graphics/shading/sampling.h"
+#include "sky_segmentation.h"
 
 namespace {
 

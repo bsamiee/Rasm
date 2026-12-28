@@ -3,9 +3,9 @@
 #include <array>
 #include <optional>
 
+#include "lettering.hpp"
+#include "model.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/lettering.hpp"
-#include "rhino/interactive/scene/model.hpp"
 
 namespace rhino::interactive::scene {
 

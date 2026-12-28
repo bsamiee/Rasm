@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/filters/affine_grid.h"
+#include "affine_grid.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/sampling.h"

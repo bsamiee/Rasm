@@ -1,4 +1,4 @@
-#include "geometry/meshes/curvature.h"
+#include "curvature.h"
 
 #include <Eigen/Core>
 #include <Eigen/Eigenvalues>

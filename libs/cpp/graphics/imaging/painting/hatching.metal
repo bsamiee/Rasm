@@ -1,12 +1,12 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/filters/structure_tensor.h"
-#include "graphics/imaging/painting/hatching.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/sampling.h"
+#include "hatching.h"
 
 namespace {
 

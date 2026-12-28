@@ -1,4 +1,4 @@
-#include "rhino/modeling/breps.h"
+#include "breps.h"
 
 #include <magic_enum/magic_enum.hpp>
 
@@ -21,7 +21,6 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/modeling/traversals.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -30,6 +29,7 @@
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
+#include "traversals.hpp"
 
 namespace rhino::modeling {
 

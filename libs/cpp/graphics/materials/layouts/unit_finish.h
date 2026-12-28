@@ -1,10 +1,10 @@
 #pragma once
 
-#include "../stage.h"
+#include "graphics/materials/stage.h"
 #include "graphics/shading/primitives.h"
 #include "units.h"
 #ifdef __METAL_VERSION__
-#include "../aggregates/packing.h"
+#include "graphics/materials/aggregates/packing.h"
 #endif
 
 // --- [VALUES] --------------------------------------------------------------------------

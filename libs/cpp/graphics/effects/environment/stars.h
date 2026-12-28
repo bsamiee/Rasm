@@ -4,7 +4,7 @@
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/stars.h"
 #ifdef __METAL_VERSION__
-#include "../particles/populations.h"
+#include "graphics/effects/particles/populations.h"
 #include "graphics/shading/numerics/bessel.h"
 #endif
 

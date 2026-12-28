@@ -1,4 +1,4 @@
-#include "graphics/imaging/filters/debanding.h"
+#include "debanding.h"
 #include "graphics/shading/grid.h"
 
 // --- [VALUES] --------------------------------------------------------------------------

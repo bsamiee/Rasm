@@ -1,5 +1,5 @@
+#include "cleaning.h"
 #include "graphics/imaging/color/grading.h"
-#include "graphics/imaging/filters/cleaning.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/numerics/iteration.h"

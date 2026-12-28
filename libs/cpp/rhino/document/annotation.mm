@@ -1,4 +1,4 @@
-#include "rhino/document/annotation.h"
+#include "annotation.h"
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
@@ -26,9 +26,9 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/document/annotation.hpp"
-#include "rhino/document/documents.hpp"
-#include "rhino/document/editing.hpp"
+#include "annotation.hpp"
+#include "documents.hpp"
+#include "editing.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

@@ -8,7 +8,7 @@
 #include <span>
 #include <vector>
 
-#include "rhino/interactive/gestures/inputs.h"
+#include "inputs.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/errors.hpp"

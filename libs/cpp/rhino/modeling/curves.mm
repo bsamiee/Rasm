@@ -1,4 +1,4 @@
-#include "rhino/modeling/curves.h"
+#include "curves.h"
 
 #include <magic_enum/magic_enum.hpp>
 #include <opennurbs_plus.h>
@@ -19,7 +19,6 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/modeling/traversals.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"
@@ -28,6 +27,7 @@
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/identities.h"
+#include "traversals.hpp"
 
 namespace rhino::modeling {
 

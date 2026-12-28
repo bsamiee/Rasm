@@ -1,11 +1,11 @@
 #pragma once
 
-#include "../structure/fractures.h"
+#include "graphics/materials/structure/fractures.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
 #ifdef __METAL_VERSION__
-#include "../composition.h"
+#include "graphics/materials/composition.h"
 #include "graphics/shading/gradient_noise.h"
 #include "graphics/shading/numerics/iteration.h"
 #include "matrix.h"

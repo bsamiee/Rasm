@@ -1,4 +1,4 @@
-#include "rhino/document/leases.hpp"
+#include "leases.hpp"
 
 #include <ankerl/unordered_dense.h>
 
@@ -14,7 +14,7 @@
 #include <utility>
 #include <variant>
 
-#include "rhino/document/documents.hpp"
+#include "documents.hpp"
 #include "rhino/events/watchers.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"

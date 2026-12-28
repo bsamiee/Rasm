@@ -1,4 +1,4 @@
-#include "rhino/document/history.h"
+#include "history.h"
 
 #include <algorithm>
 #include <array>
@@ -20,8 +20,8 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/document/documents.hpp"
-#include "rhino/document/editing.hpp"
+#include "documents.hpp"
+#include "editing.hpp"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
 #include "rhino/values/buffers.h"

@@ -1,4 +1,4 @@
-#include "graphics/effects/simulation/fluids.h"
+#include "fluids.h"
 
 namespace {
 

@@ -1,14 +1,14 @@
 #pragma once
 
-#include "../aggregates/packing.h"
-#include "../coatings/strokes.h"
-#include "../layouts/joints.h"
-#include "../layouts/units.h"
-#include "../stage.h"
-#include "../structure/fractures.h"
-#include "../structure/strands.h"
-#include "../wood/log.h"
-#include "../wood/surfaces.h"
+#include "graphics/materials/aggregates/packing.h"
+#include "graphics/materials/coatings/strokes.h"
+#include "graphics/materials/layouts/joints.h"
+#include "graphics/materials/layouts/units.h"
+#include "graphics/materials/stage.h"
+#include "graphics/materials/structure/fractures.h"
+#include "graphics/materials/structure/strands.h"
+#include "graphics/materials/wood/log.h"
+#include "graphics/materials/wood/surfaces.h"
 #include "graphics/shading/parameter.h"
 #include "graphics/shading/primitives.h"
 
@@ -137,7 +137,7 @@ typedef struct ROLE(substance, 1.5F) material_concrete {
 
 #ifdef __METAL_VERSION__
 
-#include "../aggregates/matrix.h"
+#include "graphics/materials/aggregates/matrix.h"
 
 struct Lift {
     Dual<2> below;

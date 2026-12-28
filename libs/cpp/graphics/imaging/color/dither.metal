@@ -1,4 +1,4 @@
-#include "graphics/imaging/color/dither.h"
+#include "dither.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/grid.h"
 #include "graphics/shading/perceptual.h"

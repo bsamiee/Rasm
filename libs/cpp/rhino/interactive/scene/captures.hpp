@@ -4,11 +4,11 @@
 
 #include <optional>
 
+#include "effects.hpp"
+#include "evaluations.hpp"
+#include "lenses.hpp"
+#include "lettering.hpp"
 #include "rhino/interactive/lists.h"
-#include "rhino/interactive/scene/effects.hpp"
-#include "rhino/interactive/scene/evaluations.hpp"
-#include "rhino/interactive/scene/lenses.hpp"
-#include "rhino/interactive/scene/lettering.hpp"
 
 namespace rhino::interactive::scene {
 

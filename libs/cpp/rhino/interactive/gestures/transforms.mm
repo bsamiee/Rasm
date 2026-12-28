@@ -1,4 +1,4 @@
-#include "rhino/interactive/gestures/transforms.hpp"
+#include "transforms.hpp"
 
 #import <AppKit/NSEvent.h>
 #include <boost/scope/scope_exit.hpp>
@@ -23,8 +23,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/interactive/gestures/constraints.hpp"
-#include "rhino/interactive/gestures/solvers.hpp"
+#include "constraints.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/picks.hpp"
 #include "rhino/interactive/scene/evaluations.hpp"
@@ -39,6 +38,7 @@
 #include "rhino/values/identities.h"
 #include "rhino/viewport/captures.hpp"
 #include "rhino/viewport/displays.hpp"
+#include "solvers.hpp"
 
 namespace rhino::interactive::gestures {
 

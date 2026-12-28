@@ -1,6 +1,6 @@
 #include <metal_stdlib>
 
-#include "graphics/imaging/relief/conversion.h"
+#include "conversion.h"
 #include "graphics/shading/grid.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
