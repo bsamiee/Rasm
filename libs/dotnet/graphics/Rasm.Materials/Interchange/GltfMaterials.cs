@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Rasm.Geometry.Meshes;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -108,10 +109,10 @@ internal sealed class GltfAsset {
 
     private readonly string _name;
     private readonly MaterialMaps _maps;
-    private readonly Option<MaterialShape.Mesh> _mesh;
+    private readonly Option<MeshBody> _mesh;
     private readonly FrozenDictionary<string, MeasuredPicture> _pictures;
 
-    private GltfAsset(string name, MaterialMaps maps, Option<MaterialShape.Mesh> mesh)
+    private GltfAsset(string name, MaterialMaps maps, Option<MeshBody> mesh)
         => (_name, _maps, _mesh, _pictures) = (name, maps, mesh,
             Pictures(maps).ToFrozenDictionary(static picture => picture.Suffix, picture => picture.Measured(maps), StringComparer.Ordinal));
 
@@ -263,15 +264,15 @@ internal sealed class GltfAsset {
         }
     }
 
-    private void Placed(ModelRoot root, Material material, MaterialShape.Mesh mesh) {
+    private void Placed(ModelRoot root, Material material, MeshBody mesh) {
         MeshPrimitive primitive = root.CreateMesh(_name).CreatePrimitive();
         primitive.Material = material;
         primitive.DrawPrimitiveType = PrimitiveType.TRIANGLES;
         Seq<(string Semantic, byte[] Data, AttributeFormat Format)> attributes = [
-            ("POSITION", Bytes(mesh.Positions), AttributeFormat.Float3), ("NORMAL", Bytes(mesh.Normals), AttributeFormat.Float3),
-            ("TEXCOORD_0", Bytes([.. mesh.Coordinates.Select(static at => at with { Y = 1f - at.Y })]), AttributeFormat.Float2),
+            ("POSITION", Bytes(mesh.Positions), AttributeFormat.Float3), ("NORMAL", Bytes(mesh.Normals.Values), AttributeFormat.Float3),
+            ("TEXCOORD_0", Bytes<Vector2>(MemoryMarshal.ToEnumerable(mesh.Coordinates.Values).Select(static at => at with { Y = 1f - at.Y }).ToArray()), AttributeFormat.Float2),
             .. Seq(SurfacePicture.Normal, s_coatNormal, s_grain).Exists(picture => _pictures.TryGetValue(picture.Suffix, out MeasuredPicture? held) && (held.IsMap || picture == s_grain))
-                ? Seq(("TANGENT", Bytes(mesh.Tangents), AttributeFormat.Float4)) : [],
+                ? Seq(("TANGENT", Bytes<Vector4>(mesh.Tangents), AttributeFormat.Float4)) : [],
         ];
         byte[] triangles = Bytes(mesh.Triangles);
         SharpGLTF.Schema2.Buffer buffer = root.UseBuffer([.. attributes.Bind(static row => toSeq(row.Data)), .. triangles]);
@@ -284,9 +285,11 @@ internal sealed class GltfAsset {
         Accessor indices = root.CreateAccessor();
         indices.SetIndexData(root.UseBufferView(buffer, end, triangles.Length, target: BufferMode.ELEMENT_ARRAY_BUFFER), 0, mesh.Triangles.Length, IndexEncodingType.UNSIGNED_INT);
         primitive.SetIndexAccessor(indices);
-        root.UseScene(0).CreateNode(_name).Mesh = primitive.LogicalParent;
+        Node node = root.UseScene(0).CreateNode(_name);
+        node.Mesh = primitive.LogicalParent;
+        node.LocalMatrix = Matrix4x4.CreateTranslation((float)mesh.Origin.X, (float)mesh.Origin.Y, (float)mesh.Origin.Z);
 
-        static byte[] Bytes<T>(ImmutableArray<T> values) where T : unmanaged => MemoryMarshal.AsBytes(values.AsSpan()).ToArray();
+        static byte[] Bytes<T>(ReadOnlyMemory<T> values) where T : unmanaged => MemoryMarshal.AsBytes(values.Span).ToArray();
     }
 }
 

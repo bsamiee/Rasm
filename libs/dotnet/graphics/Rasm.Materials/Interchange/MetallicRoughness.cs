@@ -23,7 +23,7 @@ internal readonly record struct CoatFinish(Vector3 Tint, float Weight, float Ind
 
     internal float Cover(float index) => surface_coat_cover(Weight, Index, index);
 
-    internal CoatFinish Covering(float cover, float index) => float.Abs(Cover(index) - cover) < 1e-3f ? this : this with { Weight = surface_coat_cover(cover, index, Index) };
+    internal CoatFinish Covering(float cover, float index) => float.Abs(Cover(index) - cover) < 1e-3f ? this : this with { Weight = cover >= 1f ? 1f : surface_coat_cover(cover, index, Index) };
 
     internal Vector3 Veil(Vector3 substrate) {
         (float weight, float darkening, float trapped) = (Weight, Darkening, Trapped);
@@ -34,7 +34,7 @@ internal readonly record struct CoatFinish(Vector3 Tint, float Weight, float Ind
 
     internal Vector3 Unveiled(Vector3 seen) {
         (float weight, float darkening, float trapped) = (Weight, Darkening, Trapped);
-        return new Vector3(At(seen.X, Tint.X), At(seen.Y, Tint.Y), At(seen.Z, Tint.Z));
+        return weight is 0f || (darkening is 0f && Tint == Vector3.One) ? seen : new Vector3(At(seen.X, Tint.X), At(seen.Y, Tint.Y), At(seen.Z, Tint.Z));
 
         float At(float light, float tint) => surface_coat_unveil(light, tint, weight, darkening, trapped);
     }

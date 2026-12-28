@@ -1,9 +1,11 @@
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
+using Rasm.Geometry.Meshes;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Files;
@@ -65,6 +67,7 @@ internal sealed class UsdAsset {
     internal const string MaterialXVersion = "1.39";
     internal const string AttributesKey = "material";
     private const string CoatSuffix = "preview_clearcoat";
+    private const string Placement = "xformOp:translate";
     private const float CentimetersPerMeter = 100f;
 
     private static readonly SurfacePicture s_body = new("preview_diffuse", SurfacePicture.Substrate, static point => new Vector4(point.Body * (1f - point.Metalness), 1f)) { Color = true };
@@ -85,11 +88,11 @@ internal sealed class UsdAsset {
     private readonly string _name;
     private readonly string _chart;
     private readonly MaterialMaps _maps;
-    private readonly Option<MaterialShape.Mesh> _mesh;
+    private readonly Option<MeshBody> _mesh;
     private readonly FrozenDictionary<string, MeasuredPicture> _pictures;
     private readonly Option<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> _graph;
 
-    private UsdAsset(string stem, string chart, MaterialMaps maps, Option<MaterialShape.Mesh> mesh, Option<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> graph)
+    private UsdAsset(string stem, string chart, MaterialMaps maps, Option<MeshBody> mesh, Option<(XDocument Graph, Seq<(string Name, BlobSource Source)> Images)> graph)
         => (_stem, _name, _chart, _maps, _mesh, _graph, _pictures) = (stem, Identifier(stem), chart, maps, mesh, graph,
             Pictures(maps).ToFrozenDictionary(static picture => picture.Suffix, picture => picture.Measured(maps), StringComparer.Ordinal));
 
@@ -291,26 +294,28 @@ internal sealed class UsdAsset {
 
     // --- [GEOMETRY]
 
-    private UsdPrim Mesh(string path, string material, MaterialShape.Mesh mesh) {
-        Vector3 low = mesh.Positions.Aggregate(Vector3.Min);
-        Vector3 high = mesh.Positions.Aggregate(Vector3.Max);
-        UsdValue vertex = new UsdValue.Text("vertex");
+    private UsdPrim Mesh(string path, string material, MeshBody mesh) {
+        Seq<Vector3> positions = toSeq(MemoryMarshal.ToEnumerable(mesh.Positions)).Strict();
+        Seq<(string, UsdValue)> vertex = [("interpolation", new UsdValue.Text("vertex"))];
         return new UsdPrim(path, "Mesh") {
             Metadata = [(UsdPrim.SchemaKey, new UsdValue.List([new UsdValue.Text("MaterialBindingAPI")]))],
             Attributes = [
                 UsdAttribute.Of("bool", "doubleSided", new UsdValue.Number(1d)) with { Uniform = true },
-                UsdAttribute.Of("float3[]", "extent", Points([low, high])),
+                UsdAttribute.Of("float3[]", "extent", Points([positions.Reduce(Vector3.Min), positions.Reduce(Vector3.Max)])),
                 UsdAttribute.Of("int[]", "faceVertexCounts", new UsdValue.List(toSeq(Enumerable.Repeat<UsdValue>(new UsdValue.Number(3d), mesh.Triangles.Length / 3)))),
-                UsdAttribute.Of("int[]", "faceVertexIndices", new UsdValue.List(toSeq(mesh.Triangles).Map<UsdValue>(static index => new UsdValue.Number(index)))),
+                UsdAttribute.Of("int[]", "faceVertexIndices", new UsdValue.List(toSeq(MemoryMarshal.ToEnumerable(mesh.Triangles)).Map<UsdValue>(static index => new UsdValue.Number(index)))),
                 new UsdAttribute("rel", "material:binding") { Sources = [material] },
-                UsdAttribute.Of("normal3f[]", "normals", Points(mesh.Normals)) with { Metadata = [("interpolation", vertex)] },
-                UsdAttribute.Of("point3f[]", "points", Points(mesh.Positions)),
-                UsdAttribute.Of("texCoord2f[]", $"primvars:{_chart}", new UsdValue.List(toSeq(mesh.Coordinates).Map(static at => UsdValue.Of(at.X, at.Y)))) with { Metadata = [("interpolation", vertex)] },
+                UsdAttribute.Of("normal3f[]", "normals", Points(toSeq(MemoryMarshal.ToEnumerable(mesh.Normals.Values)))) with { Metadata = vertex },
+                UsdAttribute.Of("point3f[]", "points", Points(positions)),
+                UsdAttribute.Of("texCoord2f[]", $"primvars:{_chart}", new UsdValue.List(toSeq(MemoryMarshal.ToEnumerable(mesh.Coordinates.Values)).Map(static at => UsdValue.Of(at.X, at.Y)))) with { Metadata = vertex },
                 UsdAttribute.Of("token", "subdivisionScheme", new UsdValue.Text("none")) with { Uniform = true },
+                .. mesh.Origin is (0d, 0d, 0d) ? [] : Seq(
+                    UsdAttribute.Of("double3", Placement, new UsdValue.Tuple([mesh.Origin.X, mesh.Origin.Y, mesh.Origin.Z])),
+                    UsdAttribute.Of("token[]", "xformOpOrder", new UsdValue.List([new UsdValue.Text(Placement)])) with { Uniform = true }),
             ],
         };
 
-        static UsdValue Points(ImmutableArray<Vector3> values) => new UsdValue.List(toSeq(values).Map(static at => UsdValue.Of(at.X, at.Y, at.Z)));
+        static UsdValue Points(Seq<Vector3> values) => new UsdValue.List(values.Map(static at => UsdValue.Of(at.X, at.Y, at.Z)));
     }
 }
 
