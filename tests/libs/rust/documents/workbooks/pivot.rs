@@ -36,46 +36,38 @@ const CHARGE: FieldId = FieldId(Uuid::from_u128(16));
 
 fn text(value: &str) -> LiteralValue { Text(value.to_owned()) }
 
-fn measure(expression: &str, field: FieldId) -> Result<Compiled, Failure> {
-    Ok(Formula { expression: expression.to_owned(), bindings: [("Duration".to_owned(), field)].into() }.compile()?)
-}
+fn measure(expression: &str, field: FieldId) -> Result<Compiled, Failure> { Ok(Formula { expression: expression.to_owned(), bindings: [("Duration".to_owned(), field)].into() }.compile()?) }
 
 fn factory() -> Result<Workspace, ModelError> {
     let runs = Sheet::new("Production runs", [
         (PLANT, Field::new("Plant", FieldKind::Link { sheet: PLANTS, many: false })),
         (LINE, Field::new("Line", FieldKind::Text)),
         (SHIFT, Field::new("Shift", FieldKind::Text)),
-        (FLAGS, Field::new("Flags", FieldKind::MultiSelect(["Routine".to_owned(), "Urgent".to_owned()].into()))),
+        (FLAGS, Field::new("Flags", FieldKind::MultiSelect(["Routine", "Urgent"].map(|key| (key.to_owned(), key.to_owned())).into()))),
         (HOURS, Field::new("Duration", FieldKind::Integer)),
         (CHARGE, Field::new("Charge", FieldKind::Lookup { relation: Link::Forward(PLANT).into(), field: FEE })),
     ]);
     let mut plants = Sheet::new("Plants", [(NAME, Field::new("Name", FieldKind::Text)), (FEE, Field::new("Setup fee", FieldKind::Integer))]);
     plants.primary = Some(NAME);
-    let mut workspace = Workspace::new([
-        (WorkbookId(Uuid::from_u128(1)), Workbook::new("Operations", [(RUNS, runs)])),
-        (WorkbookId(Uuid::from_u128(2)), Workbook::new("Facilities", [(PLANTS, plants)])),
-    ])?;
+    let mut workspace =
+        Workspace::new([(WorkbookId(Uuid::from_u128(1)), Workbook::new("Operations", [(RUNS, runs)])), (WorkbookId(Uuid::from_u128(2)), Workbook::new("Facilities", [(PLANTS, plants)]))])?;
     workspace.edit(|edit| {
         edit.insert(PLANTS, EAST, [(NAME, text("Assembly")), (FEE, Int(90))])?;
         edit.insert(PLANTS, WEST, [(NAME, text("Assembly")), (FEE, Int(10))])?;
-        RUN_IDS.into_iter().zip([
-            (EAST, "A", "Day", &["Routine", "Urgent"][..], 8),
-            (WEST, "A", "Night", &["Urgent"][..], 20),
-            (EAST, "B", "Day", &["Routine"][..], 4),
-            (EAST, "A", "Day", &["Routine"][..], 10),
-        ]).try_for_each(|(id, (plant, line, shift, flags, hours))| {
-            let flags = Array(flags.iter().map(|flag| vec![text(flag)]).collect());
-            edit.insert(RUNS, id, [(LINE, text(line)), (SHIFT, text(shift)), (FLAGS, flags), (HOURS, Int(hours))])?;
-            edit.link(id, PLANT, plant)
-        })
+        RUN_IDS
+            .into_iter()
+            .zip([(EAST, "A", "Day", &["Routine", "Urgent"][..], 8), (WEST, "A", "Night", &["Urgent"][..], 20), (EAST, "B", "Day", &["Routine"][..], 4), (EAST, "A", "Day", &["Routine"][..], 10)])
+            .try_for_each(|(id, (plant, line, shift, flags, hours))| {
+                let flags = Array(flags.iter().map(|flag| vec![text(flag)]).collect());
+                edit.insert(RUNS, id, [(LINE, text(line)), (SHIFT, text(shift)), (FLAGS, flags), (HOURS, Int(hours))])?;
+                edit.link(id, PLANT, plant)
+            })
     })?;
     Ok(workspace)
 }
 
 #[track_caller]
-fn orders<'workspace>(
-    grid: &mut Grid, revision: u64, selection: &Selection<'workspace>, sum: &Compiled, expected: &[(RecordId, i64, i64)],
-) -> Result<Pivot<'workspace>, Failure> {
+fn orders<'workspace>(grid: &mut Grid, revision: u64, selection: &Selection<'workspace>, sum: &Compiled, expected: &[(RecordId, i64, i64)]) -> Result<Pivot<'workspace>, Failure> {
     let pivot = selection.pivot(2, [("Setup", sum)])?;
     let total = &pivot.cells[&(0, 0)];
     grid.publish_selection("Orders", revision, selection)?;
@@ -83,7 +75,14 @@ fn orders<'workspace>(
     let batch = batches(selection, NonZero::<usize>::MAX)?.next().transpose()?.ok_or(Location::caller())?;
     let schema = batch.schema_ref();
     assert_eq!(schema.metadata().get(REVISION), Some(&pivot.revision.to_string()));
-    let headings = selection.fields.iter().map(|&field| match field { CHARGE => "Charge", _ => "Duration" }).collect::<Vec<_>>();
+    let headings = selection
+        .fields
+        .iter()
+        .map(|&field| match field {
+            CHARGE => "Charge",
+            _ => "Duration",
+        })
+        .collect::<Vec<_>>();
     assert_eq!(table.columns(), headings);
     assert_eq!(schema.fields().iter().skip(1).map(|field| field.name().as_str()).collect::<Vec<_>>(), headings);
     let charges = batch.column_by_name("Charge").ok_or(Location::caller())?.as_primitive::<Int64Type>();
@@ -115,20 +114,20 @@ fn overlapping_work_orders_keep_distinct_charges_through_price_and_view_changes(
     let share = Formula { expression: "=Part/Basis".to_owned(), bindings: [("Part".to_owned(), CHARGE), ("Basis".to_owned(), FEE)].into() }.compile()?;
     let mut grid = Grid::new(EvalConfig::default());
     grid.engine_mut().set_cell_formula("Summary", 1, 1, parse("=SUM(Orders[Charge])")?)?;
-    let initial = orders(&mut grid, 1, &view.select(&workspace, RUNS)?, &sum, &[(east, 90, 8), (west, 10, 20)])?
-        .with_measure("Share of line".to_owned(), |entry| share.evaluate_with(&workspace.evaluation(), |field| match field {
+    let initial = orders(&mut grid, 1, &view.select(&workspace, RUNS)?, &sum, &[(east, 90, 8), (west, 10, 20)])?.with_measure("Share of line".to_owned(), |entry| {
+        share.evaluate_with(&workspace.evaluation(), |field| match field {
             CHARGE => entry.cell.values[0].clone(),
             _ => entry.row_parent.unwrap_or(entry.grand_total).values[0].clone(),
-        }));
+        })
+    });
     assert_eq!(initial.revision, workspace.revision());
     assert_eq!(initial.column_keys[1], [Content::Links(&[EAST])]);
     assert_eq!(initial.column_keys[2], [Content::Links(&[WEST])]);
     let line = text("A");
     let urgent = text("Urgent");
     let routine = text("Routine");
-    let subtotals = initial.entries().filter(|entry| entry.column.is_empty()).map(|entry|
-        (entry.row, entry.cell.values[0].as_serial_number(), entry.cell.values[1].as_serial_number())
-    ).collect::<Vec<_>>();
+    let subtotals =
+        initial.entries().filter(|entry| entry.column.is_empty()).map(|entry| (entry.row, entry.cell.values[0].as_serial_number(), entry.cell.values[1].as_serial_number())).collect::<Vec<_>>();
     assert_eq!(subtotals, [
         (&[][..], Some(100.0), Some(1.0)),
         (&[Content::Value(&line)][..], Some(100.0), Some(1.0)),
@@ -180,9 +179,8 @@ fn pivot_builds_sparse_outlines_and_recalculates_totals_over_unique_source_recor
     assert_eq!(east_day.values.iter().map(LiteralValue::as_serial_number).collect::<Vec<_>>(), [Some(22.0), Some(22.0 / 3.0), Some(4.0)]);
     let routine = text("Routine");
     let line = text("A");
-    let detail = pivot.entries().find(|entry|
-        entry.row == [Content::Links(&[EAST]), Content::Value(&line)] && entry.column == [Content::Value(&day), Content::Value(&routine)]
-    ).ok_or(Location::caller())?;
+    let detail =
+        pivot.entries().find(|entry| entry.row == [Content::Links(&[EAST]), Content::Value(&line)] && entry.column == [Content::Value(&day), Content::Value(&routine)]).ok_or(Location::caller())?;
     assert_eq!(detail.cell.records, [RUN_IDS[0], RUN_IDS[3]]);
     assert_eq!(detail.row_parent.ok_or(Location::caller())?.records, [RUN_IDS[0], RUN_IDS[2], RUN_IDS[3]]);
     assert_eq!(detail.column_parent.ok_or(Location::caller())?.records, [RUN_IDS[0], RUN_IDS[3]]);

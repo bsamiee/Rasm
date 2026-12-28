@@ -41,10 +41,9 @@ impl<'document, 'language> Session<'document, 'language> {
             .workbook
             .worksheets
             .iter()
-            .map(|sheet| {
-                (!sheet.shared_formulas.is_empty())
-                    .then(|| sheet.sheet_data.cells().filter_map(|(row, column, cell)| matches!(*cell, Cell::SpillCell { .. }).then_some((row, column))).collect())
-                    .unwrap_or_default()
+            .map(|sheet| match sheet.shared_formulas.is_empty() {
+                true => Vec::new(),
+                false => sheet.sheet_data.cells().filter_map(|(row, column, cell)| matches!(*cell, Cell::SpillCell { .. }).then_some((row, column))).collect(),
             })
             .collect();
         Ok(Self { book, model, pending: BTreeMap::new(), spills })
@@ -68,7 +67,7 @@ impl<'document, 'language> Session<'document, 'language> {
         .excel()
         .map_err(|source| refused(source.to_string()))?;
         match &value {
-            CellValue::None => self.model.workbook.worksheet_mut(sheet).and_then(|worksheet| worksheet.cell_clear_contents(row, column)),
+            CellValue::None => self.model.workbook.worksheet_mut(sheet).and_then(|page| page.cell_clear_contents(row, column)),
             CellValue::String(text) => self.model.update_cell_with_text(sheet, row, column, text),
             CellValue::Number(number) => self.model.update_cell_with_number(sheet, row, column, *number),
             CellValue::Boolean(flag) => self.model.update_cell_with_bool(sheet, row, column, *flag),
@@ -127,20 +126,16 @@ pub fn model<'language>(book: &mut Workbook, locale: &str, timezone: &str, langu
         .worksheets
         .iter_mut()
         .filter(|sheet| !sheet.shared_formulas.is_empty() && !workbook.shared_strings.is_empty())
-        .for_each(|sheet| restore_spill_strings(&mut sheet.sheet_data, &workbook.shared_strings));
+        .for_each(|sheet| {
+            let data = &mut sheet.sheet_data;
+            spill_strings(data, &workbook.shared_strings).into_iter().for_each(|(row, column, cell)| drop(data.set_cell(row, column, cell)));
+        });
     Ok(model)
 }
 
-pub fn recalculate(book: &mut Workbook, locale: &str, timezone: &str) -> Result<Vec<Uncached>, WorkbooksError> {
-    Session::new(book, locale, timezone, &get_default_language().code)?.recalculate()
-}
+pub fn recalculate(book: &mut Workbook, locale: &str, timezone: &str) -> Result<Vec<Uncached>, WorkbooksError> { Session::new(book, locale, timezone, &get_default_language().code)?.recalculate() }
 
-fn publish<'sheet>(
-    target: &'sheet mut Worksheet,
-    sheet: u32,
-    data: &'sheet SheetData,
-    spills: &'sheet mut Vec<(i32, i32)>,
-) -> impl Iterator<Item = Uncached> {
+fn publish<'sheet>(target: &'sheet mut Worksheet, sheet: u32, data: &'sheet SheetData, spills: &'sheet mut Vec<(i32, i32)>) -> impl Iterator<Item = Uncached> {
     spills.drain(..).filter(|&(row, column)| data.cell(row, column).is_none_or(|cell| matches!(*cell, Cell::EmptyCell { .. }))).for_each(|(row, column)| {
         target.cell_value_mut((column.cast_unsigned(), row.cast_unsigned())).set_blank();
     });
@@ -150,8 +145,8 @@ fn publish<'sheet>(
     })
 }
 
-fn restore_spill_strings(data: &mut SheetData, strings: &[String]) {
-    let restored = data
+fn spill_strings(data: &SheetData, strings: &[String]) -> Vec<(i32, i32, Cell)> {
+    data
         .cells()
         .filter_map(|(row, column, cell)| match *cell {
             Cell::ArrayFormula { r: (width, height), .. } if width > 1 || height > 1 => Some((row, column, width, height)),
@@ -160,14 +155,13 @@ fn restore_spill_strings(data: &mut SheetData, strings: &[String]) {
         .flat_map(|(top, left, width, height)| (top..top + height).map(move |row| (row, (top, left), left + width - 1)))
         .flat_map(|(row, anchor, right)| data.cells_in_row_between(row, anchor.1, right).map(move |(column, cell)| (row, column, anchor, cell)))
         .filter_map(|(row, column, anchor, cell)| match *cell {
-            Cell::SharedString { si, s } => {
+            Cell::SharedString { si, s: style } => {
                 let value = strings.get(usize::try_from(si).ok()?)?;
-                Some((row, column, Cell::SpillCell { a: anchor, v: SpillValue::Text(value.clone()), s }))
+                Some((row, column, Cell::SpillCell { a: anchor, v: SpillValue::Text(value.clone()), s: style }))
             }
             _ => None,
         })
-        .collect::<Vec<_>>();
-    restored.into_iter().for_each(|(row, column, cell)| drop(data.set_cell(row, column, cell)));
+        .collect()
 }
 
 fn cache(worksheet: &mut Worksheet, at: CellReferenceIndex, cell: &Cell) -> Option<Uncached> {
@@ -176,12 +170,7 @@ fn cache(worksheet: &mut Worksheet, at: CellReferenceIndex, cell: &Cell) -> Opti
         Cell::ArrayFormula { kind: ArrayKind::Dynamic, r: (width, height), .. } => {
             let target = worksheet.cell_value_mut(address);
             let (column, row) = (address.0 - 1, address.1 - 1);
-            let reference = cell_range(
-                row,
-                column.saturating_cast(),
-                row + height.cast_unsigned().saturating_sub(1),
-                (column + width.cast_unsigned().saturating_sub(1)).saturating_cast(),
-            );
+            let reference = cell_range(row, column.saturating_cast(), row + height.cast_unsigned().saturating_sub(1), (column + width.cast_unsigned().saturating_sub(1)).saturating_cast());
             target
                 .formula_obj()
                 .filter(|formula| formula.reference() != reference)
@@ -197,7 +186,7 @@ fn cache(worksheet: &mut Worksheet, at: CellReferenceIndex, cell: &Cell) -> Opti
         Cell::CellFormula { .. } | Cell::ArrayFormula { .. } | Cell::SpillCell { .. } => Some(worksheet.cell_value_mut(address)),
         _ => None,
     }?;
-    let cell_error = |target: &mut umya_spreadsheet::CellValue, kind: &Error, details: Option<&ErrorDetails>| match kind.to_string().parse::<CellErrorType>() {
+    let mut cell_error = |kind: &Error, details: Option<&ErrorDetails>| match kind.to_string().parse::<CellErrorType>() {
         Ok(error) => {
             target.set_formula_result_error(error);
             None
@@ -205,8 +194,8 @@ fn cache(worksheet: &mut Worksheet, at: CellReferenceIndex, cell: &Cell) -> Opti
         Err(_) => Some(Uncached::Error { at, kind: kind.clone(), details: details.cloned() }),
     };
     let missing = match cell {
-        Cell::CellFormula { v: FormulaValue::Error { ei, d }, .. } | Cell::ArrayFormula { v: FormulaValue::Error { ei, d }, .. } => cell_error(target, ei, Some(d)),
-        Cell::SpillCell { v: SpillValue::Error(ei), .. } => cell_error(target, ei, None),
+        Cell::CellFormula { v: FormulaValue::Error { ei, d: details }, .. } | Cell::ArrayFormula { v: FormulaValue::Error { ei, d: details }, .. } => cell_error(ei, Some(details)),
+        Cell::SpillCell { v: SpillValue::Error(ei), .. } => cell_error(ei, None),
         Cell::CellFormula { v: FormulaValue::Boolean(value), .. } | Cell::ArrayFormula { v: FormulaValue::Boolean(value), .. } | Cell::SpillCell { v: SpillValue::Boolean(value), .. } => {
             target.set_formula_result_bool(*value);
             None

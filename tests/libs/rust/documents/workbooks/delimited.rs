@@ -1,7 +1,5 @@
-use core::assert_matches;
-use core::convert::Infallible;
-use core::iter;
 use core::panic::Location;
+use core::{assert_matches, iter};
 
 use calamine::{CellErrorType, Data, DataRef, Dimensions, ExcelDateTime, ExcelDateTimeType, Range};
 use chrono::{NaiveDate, NaiveTime};
@@ -63,13 +61,15 @@ fn read_composes_with_typed_workbook_records_without_inferring_types() -> Result
 #[test]
 fn read_reports_ragged_records_at_native_csv_position_in_strict_mode() {
     let mut reader = ReaderBuilder::new().has_headers(false).from_reader(b"a,b\nc\n".as_slice());
-    assert_matches!(read(&mut reader, (4, 7)), Err(WorkbooksError::Delimited(source)) if matches!(source.kind(), ErrorKind::UnequalLengths { pos: Some(position), expected_len: 2, len: 1 } if position.record() == 1));
+    let result = read(&mut reader, (4, 7));
+    assert_matches!(result, Err(WorkbooksError::Delimited(source)) if matches!(source.kind(), ErrorKind::UnequalLengths { pos: Some(at), expected_len: 2, len: 1 } if at.record() == 1));
 }
 
 #[test]
 fn read_reports_the_invalid_utf8_field_and_record() {
     let mut reader = ReaderBuilder::new().has_headers(false).from_reader(b"a,b\nc,\xff\n".as_slice());
-    assert_matches!(read(&mut reader, (4, 7)), Err(WorkbooksError::Delimited(source)) if matches!(source.kind(), ErrorKind::Utf8 { pos: Some(position), err } if position.record() == 1 && err.field() == 1));
+    let result = read(&mut reader, (4, 7));
+    assert_matches!(result, Err(WorkbooksError::Delimited(source)) if matches!(source.kind(), ErrorKind::Utf8 { pos: Some(at), err } if at.record() == 1 && err.field() == 1));
 }
 
 #[rstest]
@@ -84,15 +84,12 @@ fn read_reports_overflowing_worksheet_coordinates(#[case] source: &[u8], #[case]
 fn write_preserves_native_dialect_and_renders_cell_values() -> Result<(), Failure> {
     let mut bytes = Vec::new();
     let mut writer = WriterBuilder::new().delimiter(b';').terminator(Terminator::CRLF).from_writer(&mut bytes);
-    let range = grid((9, 18), [
-        ["0007".into(), "a;\"b".into(), Data::Empty, Data::Bool(true)],
-        [
-            Data::DateTime(ExcelDateTime::new(1.5, ExcelDateTimeType::DateTime, true)),
-            Data::DateTime(ExcelDateTime::new(1.5, ExcelDateTimeType::TimeDelta, false)),
-            CellErrorType::Div0.into(),
-            Data::Int(9_007_199_254_740_993),
-        ],
-    ])?;
+    let range = grid((9, 18), [["0007".into(), "a;\"b".into(), Data::Empty, Data::Bool(true)], [
+        Data::DateTime(ExcelDateTime::new(1.5, ExcelDateTimeType::DateTime, true)),
+        Data::DateTime(ExcelDateTime::new(1.5, ExcelDateTimeType::TimeDelta, false)),
+        CellErrorType::Div0.into(),
+        Data::Int(9_007_199_254_740_993),
+    ]])?;
     write(&mut writer, &range)?;
     drop(writer);
     assert_eq!(bytes, b"0007;\"a;\"\"b\";;true\r\n1904-01-02T12:00:00;PT36H;#DIV/0!;9007199254740993\r\n");
@@ -163,7 +160,7 @@ fn rows_reports_a_source_failure_without_reading_ahead_and_can_resume_output() -
 fn rows_keeps_ragged_widths_and_preserves_zero_width_rows_as_empty_records() -> Result<(), Failure> {
     let wide = [Data::Int(5), Data::Empty];
     let narrow = [Data::Int(8)];
-    let source = [wide.as_slice(), &[], narrow.as_slice()].map(Ok::<_, Infallible>);
+    let source = [wide.as_slice(), &[], narrow.as_slice()].map(Ok::<_, !>);
     let mut bytes = Vec::new();
     let mut writer = WriterBuilder::new().flexible(true).from_writer(&mut bytes);
     assert_matches!(rows(&mut writer, (0, 7), source), Ok(Some(area)) if area == Dimensions::new((0, 7), (2, 8)));

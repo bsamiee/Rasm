@@ -7,7 +7,6 @@ use chrono::{DateTime, FixedOffset};
 use formualizer_common::{DateSystem, ExcelError, ExcelErrorKind, LiteralValue, date_to_serial_for};
 use formualizer_eval::function::Function;
 use formualizer_eval::function_registry::try_register_function;
-
 use formualizer_eval::traits::{ArgumentHandle, CalcValue, FunctionContext};
 use rasm_workbooks::FieldId;
 use rasm_workbooks::formulas::{Evaluation, Formula, FormulaError};
@@ -71,11 +70,7 @@ fn formula_uses_native_let_and_lambda_scopes_with_sibling_initializers() -> Resu
 #[test]
 fn formula_aggregates_linked_arrays_and_preserves_formula_errors() -> Result<(), FormulaError> {
     let charges = FieldId(Uuid::from_u128(5));
-    let compiled = Formula {
-        expression: "=IF(COUNT(CHARGES)>0,AVERAGE(charges),NA())".to_owned(),
-        bindings: BTreeMap::from([("charges".into(), charges)]),
-    }
-    .compile()?;
+    let compiled = Formula { expression: "=IF(COUNT(CHARGES)>0,AVERAGE(charges),NA())".to_owned(), bindings: BTreeMap::from([("charges".into(), charges)]) }.compile()?;
     let total = compiled.evaluate(|_| LiteralValue::Array(vec![vec![LiteralValue::Int(10)], vec![LiteralValue::Number(12.5)], vec![LiteralValue::Empty]]));
     assert_eq!(total.as_serial_number(), Some(11.25));
     let absent = compiled.evaluate(|_| LiteralValue::Array(Vec::new()));
@@ -86,11 +81,7 @@ fn formula_aggregates_linked_arrays_and_preserves_formula_errors() -> Result<(),
 #[test]
 fn formula_maps_a_linked_list_and_returns_its_array_shape() -> Result<(), FormulaError> {
     let entries = FieldId(Uuid::from_u128(6));
-    let compiled = Formula {
-        expression: "=_xlfn.MAP(entries,_xlfn.LAMBDA(amount,ABS(amount)*2))".to_owned(),
-        bindings: BTreeMap::from([("entries".into(), entries)]),
-    }
-    .compile()?;
+    let compiled = Formula { expression: "=_xlfn.MAP(entries,_xlfn.LAMBDA(amount,ABS(amount)*2))".to_owned(), bindings: BTreeMap::from([("entries".into(), entries)]) }.compile()?;
 
     let observed = compiled.evaluate(|_| LiteralValue::Array(vec![vec![LiteralValue::Int(-5)], vec![LiteralValue::Number(1.25)]]));
     assert_matches!(observed, LiteralValue::Array(rows)
@@ -106,9 +97,7 @@ fn compiled_formula_keeps_its_function_when_an_application_replaces_a_registrati
     impl Function for Multiplier {
         fn name(&self) -> &'static str { "RECORD_TEST_MULTIPLIER" }
 
-        fn eval<'context>(
-            &self, _args: &[ArgumentHandle<'_, 'context>], _ctx: &dyn FunctionContext<'context>,
-        ) -> Result<CalcValue<'context>, ExcelError> {
+        fn eval<'context>(&self, _args: &[ArgumentHandle<'_, 'context>], _ctx: &dyn FunctionContext<'context>) -> Result<CalcValue<'context>, ExcelError> {
             Ok(CalcValue::Scalar(LiteralValue::Int(self.0)))
         }
     }
@@ -140,10 +129,7 @@ fn formula_diagnostics_distinguish_parser_errors_and_unbound_or_ambiguous_names(
     assert_matches!(missing.compile(), Err(FormulaError::Unbound(name)) if name == "tax");
     let syntax = Formula { expression: "=cost+".to_owned(), bindings: bindings.clone() };
     assert_matches!(syntax.compile(), Err(FormulaError::Parse(diagnostic)) if diagnostic.position.is_some());
-    let duplicate = Formula {
-        expression: "=CoSt".to_owned(),
-        bindings: bindings.into_iter().chain([("COST".into(), FieldId(Uuid::from_u128(51)))]).collect(),
-    };
+    let duplicate = Formula { expression: "=CoSt".to_owned(), bindings: bindings.into_iter().chain([("COST".into(), FieldId(Uuid::from_u128(51)))]).collect() };
     assert_matches!(duplicate.compile(), Err(FormulaError::Duplicate(name)) if name.eq_ignore_ascii_case("cost"));
 }
 

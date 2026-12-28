@@ -3,15 +3,11 @@ use core::panic::Location;
 
 use calamine::{CellErrorType, Data, ExcelDateTime, ExcelDateTimeType};
 use jiff::{SignedDuration, civil};
-use rasm_workbooks::WorkbooksError;
-use rasm_workbooks::cells;
 use rasm_workbooks::ods::{Refusal, block};
+use rasm_workbooks::{WorkbooksError, cells};
 use rstest::rstest;
 use spreadsheet_ods::color::Rgb;
-use spreadsheet_ods::{
-    CellRange, CellStyle, OdsError, Sheet, Value, WorkBook, read_fods_buf, read_ods_buf,
-    write_fods_buf, write_ods_buf,
-};
+use spreadsheet_ods::{CellRange, CellStyle, OdsError, Sheet, Value, WorkBook, read_fods_buf, read_ods_buf, write_fods_buf, write_ods_buf};
 
 use crate::errors::Failure;
 use crate::fixtures::{first_sheet, grid};
@@ -40,13 +36,7 @@ fn block_round_trips_through_a_styled_open_document(
     book.push_sheet(sheet);
 
     let data = grid((8, 5), [
-        [
-            Data::Int(18),
-            Data::Empty,
-            Data::DateTime(ExcelDateTime::new(0.5, ExcelDateTimeType::DateTime, true)),
-            Data::DurationIso("PT27H10M4.125S".to_owned()),
-            Data::from("=literal <&>"),
-        ],
+        [Data::Int(18), Data::Empty, Data::DateTime(ExcelDateTime::new(0.5, ExcelDateTimeType::DateTime, true)), Data::DurationIso("PT27H10M4.125S".to_owned()), Data::from("=literal <&>")],
         [Data::Bool(true), Data::Float(2.75), Data::Empty, Data::Empty, Data::Empty],
     ])?;
 
@@ -79,12 +69,8 @@ fn block_round_trips_through_a_styled_open_document(
 fn exported_open_document_is_readable_as_typed_data_by_calamine() -> Result<(), Failure> {
     let mut book = WorkBook::new_empty();
     let mut sheet = Sheet::new("Measurements");
-    let data = grid((5, 10), [[
-        Data::DateTimeIso("2026-08-04T05:40:02.01567".to_owned()),
-        Data::DurationIso("PT15H20M5.425S".to_owned()),
-        Data::from(" bracket  <&>\twith\n\nspace "),
-        Data::from(""),
-    ]])?;
+    let data =
+        grid((5, 10), [[Data::DateTimeIso("2026-08-04T05:40:02.01567".to_owned()), Data::DurationIso("PT15H20M5.425S".to_owned()), Data::from(" bracket  <&>\twith\n\nspace "), Data::from("")]])?;
     block(&mut sheet, (1, 3), &data)?;
     book.push_sheet(sheet);
     let values = first_sheet(rasm_workbooks::reading::open(write_ods_buf(&mut book, Vec::new())?, None)?)?;
@@ -143,10 +129,7 @@ fn block_preserves_values_and_formulas_when_a_later_cell_cannot_be_encoded(#[cas
 #[case::merged(|sheet: &mut Sheet| sheet.set_col_span(3, 2, 3), (3, 4))]
 #[case::array_anchor(|sheet: &mut Sheet| sheet.set_matrix_col_span(3, 2, 3), (3, 2))]
 #[case::array_result(|sheet: &mut Sheet| sheet.set_matrix_row_span(3, 2, 3), (5, 2))]
-fn block_refuses_to_change_linked_cells(
-    #[case] prepare: fn(&mut Sheet),
-    #[case] origin: (u32, u32),
-) -> Result<(), Failure> {
+fn block_refuses_to_change_linked_cells(#[case] prepare: fn(&mut Sheet), #[case] origin: (u32, u32)) -> Result<(), Failure> {
     let mut sheet = Sheet::new("Inventory");
     sheet.set_value(3, 2, "preserved");
     prepare(&mut sheet);

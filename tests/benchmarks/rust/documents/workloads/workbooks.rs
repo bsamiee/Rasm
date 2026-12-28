@@ -8,9 +8,9 @@ use jiff::{SignedDuration, civil};
 use rand::rngs::ChaCha8Rng;
 use rand::{RngExt as _, SeedableRng as _};
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, digest, must};
-use rasm_workbooks::xlsx::evaluation::recalculate;
 use rasm_workbooks::reading::{Headers, open, records};
 use rasm_workbooks::xlsx::editing::{Target, replace};
+use rasm_workbooks::xlsx::evaluation::recalculate;
 use rasm_workbooks::{Field, FieldId, FieldKind, Link, RecordId, Sheet, SheetId, Workbook, WorkbookId, Workspace, formulas, xlsx};
 use rust_xlsxwriter::IntoExcelDateTime as _;
 use serde::Deserialize;
@@ -291,10 +291,8 @@ impl Ledger {
             (owner, Field::new("Account", FieldKind::Link { sheet: owners, many: false })),
             (note, Field::new("Description", FieldKind::Text)),
         ]);
-        let mut workspace = must(Workspace::new([
-            (WorkbookId(Uuid::from_u128(1)), Workbook::new("Accounts", [(owners, parent)])),
-            (WorkbookId(Uuid::from_u128(2)), Workbook::new("Ledger", [(entries, child)])),
-        ]));
+        let mut workspace =
+            must(Workspace::new([(WorkbookId(Uuid::from_u128(1)), Workbook::new("Accounts", [(owners, parent)])), (WorkbookId(Uuid::from_u128(2)), Workbook::new("Ledger", [(entries, child)]))]));
         must(workspace.edit(|edit| {
             (0..count / group_size).try_for_each(|index| {
                 let id = RecordId(Uuid::from_u128(u128::from(index) << 64));
@@ -312,7 +310,16 @@ impl Ledger {
     fn cases() -> impl Iterator<Item = Case> {
         Case::mutating(
             iproduct!([256, 4_096, 65_536], [false, true]),
-            |(count, shared)| Id::new("workbook-edit", match shared { true => "all-related", false => "fixed-fanout" }, Size::new(u64::from(count), "records")),
+            |(count, shared)| {
+                Id::new(
+                    "workbook-edit",
+                    match shared {
+                        true => "all-related",
+                        false => "fixed-fanout",
+                    },
+                    Size::new(u64::from(count), "records"),
+                )
+            },
             Self::new,
             |ledger| ledger.workspace.edit(|edit| edit.set(Self::FIRST, Self::AMOUNT, LiteralValue::Int(7))),
             |ledger, result| {

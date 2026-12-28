@@ -39,7 +39,7 @@ pub enum Coverage {
 }
 
 impl Coverage {
-    fn extent(self) -> Option<Dimensions> {
+    const fn extent(self) -> Option<Dimensions> {
         match self {
             Self::Overlay(area) => area,
             Self::Replace(area) => Some(area),
@@ -90,24 +90,24 @@ pub enum Refusal {
 impl<'workspace> Columns<'workspace> {
     pub fn new(workspace: &'workspace Workspace, sheet: SheetId, fields: impl IntoIterator<Item = FieldId>) -> Result<Self, ModelError> {
         let definition = workspace.sheet(sheet)?;
-        let fields = fields.into_iter()
-            .map(|field| definition.fields.get(&field)
-                .map(|definition| (field, definition))
-                .ok_or(ModelError::WrongField { sheet, field }))
-            .collect::<Result<_, _>>()?;
+        let fields = fields.into_iter().map(|field| definition.fields.get(&field).map(|definition| (field, definition)).ok_or(ModelError::WrongField { sheet, field })).collect::<Result<_, _>>()?;
         Ok(Self { workspace, sheet, fields })
     }
 
     pub fn headers(&self) -> impl ExactSizeIterator<Item = &str> { self.fields.iter().map(|&(_, field)| field.name.as_str()) }
 
     pub fn rows(
-        &self, records: impl IntoIterator<Item = RecordId>, mut render: impl FnMut(Cell<'workspace>) -> Result<Data, ProjectionError>,
+        &self,
+        records: impl IntoIterator<Item = RecordId>,
+        mut render: impl FnMut(Cell<'workspace>) -> Result<Data, ProjectionError>,
     ) -> impl Iterator<Item = Result<Vec<Data>, ProjectionError>> {
         records.into_iter().map(move |record| self.cells(record)?.map(&mut render).collect())
     }
 
     pub fn range(
-        &self, records: impl IntoIterator<Item = RecordId, IntoIter: ExactSizeIterator>, mut render: impl FnMut(Cell<'workspace>) -> Result<Data, ProjectionError>,
+        &self,
+        records: impl IntoIterator<Item = RecordId, IntoIter: ExactSizeIterator>,
+        mut render: impl FnMut(Cell<'workspace>) -> Result<Data, ProjectionError>,
     ) -> Result<Range<Data>, ProjectionError> {
         let Some(right) = self.fields.len().checked_sub(1) else {
             return Ok(Range::empty());
@@ -150,9 +150,8 @@ impl Cell<'_> {
             Content::Value(LiteralValue::Boolean(value)) => Ok(Data::Bool(*value)),
             Content::Value(LiteralValue::Text(value)) => Ok(Data::String(value.clone())),
             Content::Value(LiteralValue::Date(value)) => date(*value).map(|value| Data::DateTimeIso(value.to_string())),
-            Content::Value(LiteralValue::DateTime(value)) => date(value.date())
-                .and_then(|date| time(value.time()).map(|time| date.to_datetime(time)))
-                .map(|value| Data::DateTimeIso(value.to_string())),
+            Content::Value(LiteralValue::DateTime(value)) =>
+                date(value.date()).and_then(|date| time(value.time()).map(|time| date.to_datetime(time))).map(|value| Data::DateTimeIso(value.to_string())),
             Content::Value(LiteralValue::Time(value)) => time(*value).map(|value| Data::DateTimeIso(value.to_string())),
             Content::Value(LiteralValue::Duration(value)) => Ok(Data::DurationIso(value.to_string())),
             Content::Value(LiteralValue::Error(value)) => Ok(Data::Error(match value.kind {
@@ -186,37 +185,47 @@ impl Import {
         let extent = coverage.extent();
         let bounds = match coverage {
             Coverage::Replace(area) => Some((area.start.0, area.end.0)),
-            Coverage::Overlay(_) => range.start().zip(range.end()).map(|(start, end)| {
-                extent.map_or((start.0, end.0), |area| (start.0.max(area.start.0), end.0.min(area.end.0)))
-            }),
+            Coverage::Overlay(_) => range.start().zip(range.end()).map(|(start, end)| extent.map_or((start.0, end.0), |area| (start.0.max(area.start.0), end.0.min(area.end.0)))),
         };
         let columns = self.in_extent(extent).collect::<Vec<_>>();
-        bounds.into_iter().flat_map(|(first, last)| first..=last).filter_map(move |row| {
-            let values = columns.iter().filter_map(|&position| {
-                let (column, _) = self.columns[position];
-                let value = range.get_value((row, column));
-                match coverage {
-                    Coverage::Overlay(_) => value.filter(|value| !value.is_empty()).map(|value| (position, Some(value))),
-                    Coverage::Replace(_) => Some((position, value)),
-                }
-            });
-            self.projected(row, coverage, values).transpose()
-        }).fuse()
+        bounds
+            .into_iter()
+            .flat_map(|(first, last)| first..=last)
+            .filter_map(move |row| {
+                let values = columns.iter().filter_map(|&position| {
+                    let (column, _) = self.columns[position];
+                    let value = range.get_value((row, column));
+                    match coverage {
+                        Coverage::Overlay(_) => value.filter(|value| !value.is_empty()).map(|value| (position, Some(value))),
+                        Coverage::Replace(_) => Some((position, value)),
+                    }
+                });
+                self.projected(row, coverage, values).transpose()
+            })
+            .fuse()
     }
 
     pub fn cells<D>(
-        &self, cells: impl IntoIterator<Item = Result<calamine::Cell<D>, calamine::Error>>, coverage: Coverage,
+        &self,
+        cells: impl IntoIterator<Item = Result<calamine::Cell<D>, calamine::Error>>,
+        coverage: Coverage,
     ) -> impl FusedIterator<Item = Result<(u32, Vec<(FieldId, LiteralValue)>), ProjectionError>>
-    where D: CellType + DataType {
+    where
+        D: CellType + DataType,
+    {
         let extent = coverage.extent();
         let (mut padding, columns) = match coverage {
             Coverage::Replace(area) => (Some(area.start.0..=area.end.0), self.in_extent(extent).collect::<Vec<_>>()),
             Coverage::Overlay(_) => (None, Vec::new()),
         };
-        let mut cells = cells.into_iter().filter(move |cell| match (extent, cell) {
-            (Some(area), Ok(cell)) => cell.get_position().0 >= area.start.0,
-            _ => true,
-        }).fuse().peekable();
+        let mut cells = cells
+            .into_iter()
+            .filter(move |cell| match (extent, cell) {
+                (Some(area), Ok(cell)) => cell.get_position().0 >= area.start.0,
+                _ => true,
+            })
+            .fuse()
+            .peekable();
         let mut previous = None;
         let mut selected = Vec::new();
         let mut projected = Vec::new();
@@ -228,41 +237,37 @@ impl Import {
             match cells.next_if(Result::is_err).and_then(Result::err) {
                 Some(error) => Some(Err(WorkbooksError::from(error).into())),
                 None => {
-                    let found = cells.peek().and_then(|cell| cell.as_ref().ok()).map(|cell| cell.get_position().0)
-                        .filter(|&row| extent.is_none_or(|area| row <= area.end.0));
+                    let found = cells.peek().and_then(|cell| cell.as_ref().ok()).map(|cell| cell.get_position().0).filter(|&row| extent.is_none_or(|area| row <= area.end.0));
                     let row = declared.or(found)?;
                     Some((|| {
                         let prior = previous.replace(row);
-                        found.zip(prior).filter(|&(row, previous)| row <= previous)
-                            .map_or(Ok(()), |(row, previous)| Err(ProjectionError::RowOrder { previous, row }))?;
+                        found.zip(prior).filter(|&(row, previous)| row <= previous).map_or(Ok(()), |(row, previous)| Err(ProjectionError::RowOrder { previous, row }))?;
                         selected.clear();
                         projected.clear();
-                        iter::from_fn(|| cells.next_if(|cell| cell.as_ref().is_ok_and(|cell| cell.get_position().0 == row)).and_then(Result::ok))
-                            .for_each(|cell| {
-                                let (_, column) = cell.get_position();
-                                let positions = self.positions.get(&column).filter(|_| extent.is_none_or(|area| area.contains(row, column)));
-                                match positions {
-                                    Some(positions) => {
-                                        let index = selected.len();
-                                        projected.extend(positions.iter().map(|&position| (position, index)));
-                                        selected.push(cell);
-                                    }
-                                    None => (),
+                        iter::from_fn(|| cells.next_if(|cell| cell.as_ref().is_ok_and(|cell| cell.get_position().0 == row)).and_then(Result::ok)).for_each(|cell| {
+                            let (_, column) = cell.get_position();
+                            let positions = self.positions.get(&column).filter(|_| extent.is_none_or(|area| area.contains(row, column)));
+                            match positions {
+                                Some(positions) => {
+                                    let index = selected.len();
+                                    projected.extend(positions.iter().map(|&position| (position, index)));
+                                    selected.push(cell);
                                 }
-                            });
+                                None => (),
+                            }
+                        });
                         cells.next_if(Result::is_err).and_then(Result::err).map_or(Ok(()), |error| Err(WorkbooksError::from(error)))?;
                         projected.sort_unstable_by_key(|&(position, _)| position);
-                        projected.array_windows().find(|[(first, _), (second, _)]| first == second).map_or(Ok(()), |&[(position, _), _]| {
-                            Err(ProjectionError::RepeatedCell { row, column: self.columns[position].0 })
-                        })?;
+                        projected
+                            .array_windows()
+                            .find(|[(first, _), (second, _)]| first == second)
+                            .map_or(Ok(()), |&[(position, _), _]| Err(ProjectionError::RepeatedCell { row, column: self.columns[position].0 }))?;
                         let values = projected.iter().map(|&(position, index)| (position, Some(selected[index].get_value())));
                         let values = match coverage {
                             Coverage::Overlay(_) => Either::Left(values),
                             Coverage::Replace(_) => {
                                 let mut values = values.peekable();
-                                Either::Right(columns.iter().map(move |&position| {
-                                    (position, values.next_if(|&(observed, _)| observed == position).and_then(|(_, value)| value))
-                                }))
+                                Either::Right(columns.iter().map(move |&position| (position, values.next_if(|&(observed, _)| observed == position).and_then(|(_, value)| value))))
                             }
                         };
                         self.projected(row, coverage, values)
@@ -276,60 +281,61 @@ impl Import {
     }
 
     fn in_extent(&self, extent: Option<Dimensions>) -> impl Iterator<Item = usize> {
-        self.columns.iter().enumerate().filter_map(move |(position, &(column, _))| {
-            extent.is_none_or(|area| (area.start.1..=area.end.1).contains(&column)).then_some(position)
-        })
+        self.columns.iter().enumerate().filter_map(move |(position, &(column, _))| extent.is_none_or(|area| (area.start.1..=area.end.1).contains(&column)).then_some(position))
     }
 
-    fn projected<'cell, D>(
-        &self, row: u32, coverage: Coverage, values: impl Iterator<Item = (usize, Option<&'cell D>)>,
-    ) -> Result<Option<(u32, Vec<(FieldId, LiteralValue)>)>, ProjectionError>
+    fn projected<'cell, D>(&self, row: u32, coverage: Coverage, values: impl Iterator<Item = (usize, Option<&'cell D>)>) -> Result<Option<(u32, Vec<(FieldId, LiteralValue)>)>, ProjectionError>
     where D: DataType + 'cell {
-        let fields = values.map(|(position, value)| {
-            let (column, field) = self.columns[position];
-            value.map_or(Ok(LiteralValue::Empty), |value| decode((row, column), value)).map(|value| (field, value))
-        }).collect::<Result<Vec<_>, _>>()?;
+        let fields = values
+            .map(|(position, value)| {
+                let (column, field) = self.columns[position];
+                value.map_or(Ok(LiteralValue::Empty), |value| decode((row, column), value)).map(|value| (field, value))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         Ok((!fields.is_empty() || matches!(coverage, Coverage::Replace(_))).then_some((row, fields)))
     }
 }
 
 fn decode((row, column): (u32, u32), cell: &impl DataType) -> Result<LiteralValue, ProjectionError> {
-    let temporal = cell.get_datetime_iso().and_then(|text| text.parse::<NaiveDate>().map(LiteralValue::Date)
-        .or_else(|_| text.parse::<NaiveTime>().map(LiteralValue::Time))
-        .or_else(|_| text.parse::<NaiveDateTime>().map(LiteralValue::DateTime)).ok());
-    temporal.map_or_else(|| {
-        let value = match Value::from_cell((row, column), cell)? {
-            Value::Empty => Ok(LiteralValue::Empty),
-            Value::Integer(value) => Ok(LiteralValue::Int(value)),
-            Value::Number(value) => value.is_finite().then_some(LiteralValue::Number(value)).ok_or(Refusal::Number(value)),
-            Value::Boolean(value) => Ok(LiteralValue::Boolean(value)),
-            Value::Text(value) => Ok(LiteralValue::Text(value.to_owned())),
-            Value::Error(value) => {
-                let code = excel_error(value);
-                ExcelErrorKind::try_parse(&code).map(|kind| ExcelError::new(kind).into()).ok_or_else(|| Refusal::ErrorCode(code.into_owned()))
-            }
-            Value::Date(value) => NaiveDate::from_ymd_opt(i32::from(value.year()), value.month().saturating_cast(), value.day().saturating_cast()).map(LiteralValue::Date).ok_or(Refusal::Moment),
-            Value::Time(value) => NaiveTime::from_hms_nano_opt(value.hour().saturating_cast(), value.minute().saturating_cast(), value.second().saturating_cast(), value.subsec_nanosecond().cast_unsigned()).map(LiteralValue::Time).ok_or(Refusal::Moment),
-            Value::DateTime(value) => NaiveDate::from_ymd_opt(
-                i32::from(value.year()), value.month().saturating_cast(), value.day().saturating_cast(),
-            ).and_then(|date| date.and_hms_nano_opt(
-                value.hour().saturating_cast(), value.minute().saturating_cast(), value.second().saturating_cast(), value.subsec_nanosecond().cast_unsigned(),
-            )).map(LiteralValue::DateTime).ok_or(Refusal::Moment),
-            Value::Duration(value) => TimeDelta::try_seconds(value.as_secs())
-                .and_then(|seconds| seconds.checked_add(&TimeDelta::nanoseconds(i64::from(value.subsec_nanos()))))
-                .map(LiteralValue::Duration)
-                .ok_or(Refusal::Duration),
-        };
-        value.map_err(|source| ProjectionError::Import { row, column, source })
-    }, Ok)
+    let temporal = cell.get_datetime_iso().and_then(|text| {
+        text.parse::<NaiveDate>().map(LiteralValue::Date).or_else(|_| text.parse::<NaiveTime>().map(LiteralValue::Time)).or_else(|_| text.parse::<NaiveDateTime>().map(LiteralValue::DateTime)).ok()
+    });
+    temporal.map_or_else(
+        || {
+            let value = match Value::from_cell((row, column), cell)? {
+                Value::Empty => Ok(LiteralValue::Empty),
+                Value::Integer(value) => Ok(LiteralValue::Int(value)),
+                Value::Number(value) => value.is_finite().then_some(LiteralValue::Number(value)).ok_or(Refusal::Number(value)),
+                Value::Boolean(value) => Ok(LiteralValue::Boolean(value)),
+                Value::Text(value) => Ok(LiteralValue::Text(value.to_owned())),
+                Value::Error(value) => {
+                    let code = excel_error(value);
+                    ExcelErrorKind::try_parse(&code).map(|kind| ExcelError::new(kind).into()).ok_or_else(|| Refusal::ErrorCode(code.into_owned()))
+                }
+                Value::Date(value) => NaiveDate::from_ymd_opt(i32::from(value.year()), value.month().saturating_cast(), value.day().saturating_cast()).map(LiteralValue::Date).ok_or(Refusal::Moment),
+                Value::Time(value) =>
+                    NaiveTime::from_hms_nano_opt(value.hour().saturating_cast(), value.minute().saturating_cast(), value.second().saturating_cast(), value.subsec_nanosecond().cast_unsigned())
+                        .map(LiteralValue::Time)
+                        .ok_or(Refusal::Moment),
+                Value::DateTime(value) => NaiveDate::from_ymd_opt(i32::from(value.year()), value.month().saturating_cast(), value.day().saturating_cast())
+                    .and_then(|date| {
+                        date.and_hms_nano_opt(value.hour().saturating_cast(), value.minute().saturating_cast(), value.second().saturating_cast(), value.subsec_nanosecond().cast_unsigned())
+                    })
+                    .map(LiteralValue::DateTime)
+                    .ok_or(Refusal::Moment),
+                Value::Duration(value) => TimeDelta::try_seconds(value.as_secs())
+                    .and_then(|seconds| seconds.checked_add(&TimeDelta::nanoseconds(i64::from(value.subsec_nanos()))))
+                    .map(LiteralValue::Duration)
+                    .ok_or(Refusal::Duration),
+            };
+            value.map_err(|source| ProjectionError::Import { row, column, source })
+        },
+        Ok,
+    )
 }
 
-fn date(value: NaiveDate) -> Result<civil::Date, Refusal> {
-    Ok(civil::Date::new(value.year().saturating_cast(), value.month().saturating_cast(), value.day().saturating_cast())?)
-}
+fn date(value: NaiveDate) -> Result<civil::Date, Refusal> { Ok(civil::Date::new(value.year().saturating_cast(), value.month().saturating_cast(), value.day().saturating_cast())?) }
 
 fn time(value: NaiveTime) -> Result<civil::Time, Refusal> {
-    Ok(civil::Time::new(
-        value.hour().saturating_cast(), value.minute().saturating_cast(), value.second().saturating_cast(), value.nanosecond().saturating_cast(),
-    )?)
+    Ok(civil::Time::new(value.hour().saturating_cast(), value.minute().saturating_cast(), value.second().saturating_cast(), value.nanosecond().saturating_cast())?)
 }

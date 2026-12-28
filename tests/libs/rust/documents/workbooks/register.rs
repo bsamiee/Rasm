@@ -48,10 +48,7 @@ const INSPECTOR_NOTE: &str = "Retain the original frame. Verify fixing depth bef
 fn text(value: &str) -> LiteralValue { Text(value.to_owned()) }
 
 fn expression<const N: usize>(source: &str, bindings: [(&str, FieldId); N]) -> Formula {
-    Formula {
-        expression: source.to_owned(),
-        bindings: bindings.into_iter().map(|(name, id)| (name.to_owned(), id)).collect(),
-    }
+    Formula { expression: source.to_owned(), bindings: bindings.into_iter().map(|(name, id)| (name.to_owned(), id)).collect() }
 }
 
 fn register() -> Result<(Workspace, Relation), Failure> {
@@ -83,10 +80,7 @@ fn register() -> Result<(Workspace, Relation), Failure> {
 }
 
 fn observed(mark: &str, elevation: &str, units: i64) -> Change<String> {
-    Change::Merge {
-        key: mark.to_owned(),
-        record: Record { sheet: OPENINGS, values: [(MARK, text(mark)), (ELEVATION, text(elevation)), (UNITS, Int(units))].into(), links: Default::default() },
-    }
+    Change::Merge { key: mark.to_owned(), record: Record { sheet: OPENINGS, values: [(MARK, text(mark)), (ELEVATION, text(elevation)), (UNITS, Int(units))].into(), links: Default::default() } }
 }
 
 fn publish(grid: &mut Grid, revision: u64, selection: &Selection<'_>) -> Result<Option<LiteralValue>, Failure> {
@@ -115,13 +109,15 @@ fn analytical_rows(selection: &Selection<'_>) -> Result<Vec<(RecordId, f64, f64)
     let mut writer = StreamWriter::try_new(Vec::new(), &schema)?;
     batches.try_for_each(|batch| writer.write(&batch?))?;
     let bytes = writer.into_inner()?;
-    StreamReader::try_new(bytes.as_slice(), None)?.map(|batch| {
-        let batch = batch?;
-        let key = batch.column(0).as_fixed_size_binary().value(0);
-        let id = Uuid::from_slice(key).map_err(|_| Location::caller())?;
-        let amount = |column| batch.column(column).as_primitive::<Float64Type>().value(0);
-        Ok((RecordId(id), amount(rate), amount(allowance)))
-    }).collect()
+    StreamReader::try_new(bytes.as_slice(), None)?
+        .map(|batch| {
+            let batch = batch?;
+            let key = batch.column(0).as_fixed_size_binary().value(0);
+            let id = Uuid::from_slice(key).map_err(|_| Location::caller())?;
+            let amount = |column| batch.column(column).as_primitive::<Float64Type>().value(0);
+            Ok((RecordId(id), amount(rate), amount(allowance)))
+        })
+        .collect()
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
@@ -133,21 +129,18 @@ fn refreshed_survey_keeps_opening_identity_and_publishes_one_repriced_register()
     let canal = "C-05".to_owned();
     let from_canal = |units| observed(&canal, "Canal elevation", units);
     let from_yard = |units| observed("Y-06", "Yard elevation", units);
-    survey.refresh(
-        &mut workspace, Refresh::Complete { previous: None, position: 1, absent: Departure::Leave },
-        [from_canal(1), from_yard(3)].map(Ok::<_, Failure>), |mark| match mark == &canal { true => CANAL, false => YARD },
-    )?;
+    survey.refresh(&mut workspace, Refresh::Complete { previous: None, position: 1, absent: Departure::Leave }, [from_canal(1), from_yard(3)].map(Ok::<_, Failure>), |mark| match mark == &canal {
+        true => CANAL,
+        false => YARD,
+    })?;
     workspace.edit(|edit| {
         edit.set(CANAL, NOTE, text(INSPECTOR_NOTE))?;
-        [
-            (WORKSHOP, CANAL, 418, 10, true),
-            (RIVET, CANAL, 460, 7, true),
-            (DECLINED, CANAL, 210, 5, false),
-            (GLAZIER, YARD, 680, 16, true),
-        ].into_iter().try_for_each(|(id, opening, rate, lead, approved)| {
-            edit.insert(QUOTES, id, [(RATE, Int(rate)), (LEAD, Int(lead)), (APPROVED, Boolean(approved))])?;
-            edit.link(id, FOR_OPENING, opening)
-        })
+        [(WORKSHOP, CANAL, 418, 10, true), (RIVET, CANAL, 460, 7, true), (DECLINED, CANAL, 210, 5, false), (GLAZIER, YARD, 680, 16, true)].into_iter().try_for_each(
+            |(id, opening, rate, lead, approved)| {
+                edit.insert(QUOTES, id, [(RATE, Int(rate)), (LEAD, Int(lead)), (APPROVED, Boolean(approved))])?;
+                edit.link(id, FOR_OPENING, opening)
+            },
+        )
     })?;
 
     let view = View {
@@ -163,8 +156,7 @@ fn refreshed_survey_keeps_opening_identity_and_publishes_one_repriced_register()
     grid.engine_mut().set_cell_formula("Estimate", 1, 1, parse("=SUM(Register[Allowance])")?)?;
     assert_eq!(publish(&mut grid, 1, &live.selection()?)?, Some(Number(2458.0)));
 
-    let revised = survey.refresh(&mut workspace, Refresh::Complete { previous: Some(1), position: 2, absent: Departure::Leave },
-        [Ok::<_, Failure>(from_yard(2))], |_| RecordId(Uuid::nil()))?;
+    let revised = survey.refresh(&mut workspace, Refresh::Complete { previous: Some(1), position: 2, absent: Departure::Leave }, [Ok::<_, Failure>(from_yard(2))], |_| RecordId(Uuid::nil()))?;
     assert!(live.update(&workspace, &revised)?.edited.contains(&YARD));
     assert_eq!(survey.member(&canal), Some(Member::Left(CANAL)));
     assert_eq!(workspace.value(CANAL, NOTE)?, &text(INSPECTOR_NOTE));
@@ -175,14 +167,8 @@ fn refreshed_survey_keeps_opening_identity_and_publishes_one_repriced_register()
     assert_eq!(workspace.value(CANAL, ALLOWANCE)?.as_serial_number(), Some(405.0));
 
     let before = workspace.revision();
-    let override_note = Change::Merge {
-        key: canal.clone(),
-        record: Record { sheet: OPENINGS, values: [(NOTE, text("Imported note"))].into(), links: Default::default() },
-    };
-    let rejected = survey.refresh(
-        &mut workspace, Refresh::Partial { previous: Some(2), position: 3 },
-        [from_yard(99), override_note].map(Ok::<_, Failure>), |_| RecordId(Uuid::nil()),
-    );
+    let override_note = Change::Merge { key: canal.clone(), record: Record { sheet: OPENINGS, values: [(NOTE, text("Imported note"))].into(), links: Default::default() } };
+    let rejected = survey.refresh(&mut workspace, Refresh::Partial { previous: Some(2), position: 3 }, [from_yard(99), override_note].map(Ok::<_, Failure>), |_| RecordId(Uuid::nil()));
     assert_matches!(rejected, Err(Failure::Sync(SyncError::Field(NOTE))));
     assert_eq!(workspace.revision(), before);
     assert_eq!(survey.position(), Some(&2));
@@ -191,8 +177,8 @@ fn refreshed_survey_keeps_opening_identity_and_publishes_one_repriced_register()
     let saved = serde_json::to_vec(&(workspace.snapshot(), survey))?;
     let (snapshot, mut survey): (Snapshot, Source<String, u64>) = serde_json::from_slice(&saved)?;
     let mut workspace = Workspace::try_from(snapshot)?;
-    let returned = survey.refresh(&mut workspace, Refresh::Complete { previous: Some(2), position: 3, absent: Departure::Leave },
-        [from_canal(4), from_yard(2)].map(Ok::<_, Failure>), |_| RecordId(Uuid::nil()))?;
+    let returned = survey
+        .refresh(&mut workspace, Refresh::Complete { previous: Some(2), position: 3, absent: Departure::Leave }, [from_canal(4), from_yard(2)].map(Ok::<_, Failure>), |_| RecordId(Uuid::nil()))?;
     assert!(returned.inserted.is_empty());
     assert_eq!(survey.member(&canal), Some(Member::Present(CANAL)));
     assert_eq!(workspace.find(MARK, text(&canal))?, Some(CANAL));

@@ -102,10 +102,7 @@ fn serial_date(serial: calamine::ExcelDateTime) -> Result<civil::DateTime, jiff:
     let days = serial.as_f64();
     let kind = calamine::ExcelDateTimeType::DateTime;
     let date1904 = serial == calamine::ExcelDateTime::new(days, kind, true);
-    let system = match date1904 {
-        true => DateSystem::Excel1904,
-        false => DateSystem::Excel1900,
-    };
+    let system = if date1904 { DateSystem::Excel1904 } else { DateSystem::Excel1900 };
     validate_excel_serial(system, days).map_err(|_| jiff::Error::from_args(format_args!("Excel date serial {days} is out of range for {system}")))?;
     let (year, month, day, ..) = calamine::ExcelDateTime::new(days.floor(), kind, date1904).to_ymd_hms_milli();
     civil::Date::new(year.cast_signed(), month.cast_signed(), day.cast_signed())?.at(0, 0, 0, 0).checked_add(SignedDuration::try_from_secs_f64(days.fract() * DAY.as_secs_f64())?)
@@ -114,9 +111,7 @@ fn serial_date(serial: calamine::ExcelDateTime) -> Result<civil::DateTime, jiff:
 // --- [ENCODING]
 
 #[cfg(feature = "xlsx")]
-pub(super) fn excel_date(datetime: impl IntoExcelDateTime) -> Result<ExcelDateTime, XlsxError> {
-    ExcelDateTime::from_serial_datetime(datetime.to_excel_serial_date())
-}
+pub(super) fn excel_date(datetime: impl IntoExcelDateTime) -> Result<ExcelDateTime, XlsxError> { ExcelDateTime::from_serial_datetime(datetime.to_excel_serial_date()) }
 
 pub(super) fn excel_error(error: &CellErrorType) -> Cow<'_, str> {
     match error {
@@ -127,7 +122,4 @@ pub(super) fn excel_error(error: &CellErrorType) -> Cow<'_, str> {
 }
 
 #[cfg(feature = "xlsx")]
-pub(super) fn excel_integer(value: i64) -> Result<f64, XlsxError> {
-    exact_number(value).ok_or_else(|| XlsxError::ParameterError(format!("integer {value} cannot be represented in an Excel number")))
-}
-
+pub(super) fn excel_integer(value: i64) -> Result<f64, XlsxError> { exact_number(value).ok_or_else(|| XlsxError::ParameterError(format!("integer {value} cannot be represented in an Excel number"))) }
