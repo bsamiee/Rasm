@@ -22,14 +22,14 @@ public sealed record Pad<T>(Bound<T> Value) : View.Component where T : notnull {
     public bool Snaps { get; init; }
     public Option<double> Neutral { get; init; }
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         QuantityFormat format = Value.Formatted(context.Format);
         Seq<View> ground = new Mark(new Figure.Region()) { Style = StyleRole.Well }.Cons(Behind);
         View shown = Value switch {
             Bound<UnitPoint> point => Draw(point, Grips.Point, [UnitPoint.Center.Vector]),
             Bound<UnitLine> line => Draw(line, Grips.Line, []),
             Bound<UnitRect> rect => Draw(rect, Grips.Rect(None), []),
-            _ => Value.Measured(context.Format).Match(Some: held => Numeric(held with { Fine = Fine, Neutral = Neutral }), None: () => new Readout<T>(Value).Drawn(context)),
+            _ => Value.Measured(context.Format).Match(Some: held => Numeric(held with { Fine = Fine, Neutral = Neutral }), None: () => new Readout<T>(Value).Build(context)),
         };
         return (shown with {
             BoxSizing = shown.BoxSizing with { Width = Sizing.Fill },

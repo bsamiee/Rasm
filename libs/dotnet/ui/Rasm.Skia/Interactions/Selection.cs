@@ -214,7 +214,7 @@ internal sealed record KeyChoice(Interaction.Choose Choose, HitTarget Aim) {
 
     private Option<Key> Lead => Hit.Map(static tile => tile.Key) || Tiles.Leading();
 
-    private Option<Func<Seq<Key>, IO<Transfer>>> Lift { get; } = Interactions.Lift.At(Aim.Tree, Aim.Owner.Path).Map(static lift => lift.Payload);
+    private Option<Func<Seq<Key>, IO<DataTransfer>>> Lift { get; } = Interactions.Lift.At(Aim.Tree, Aim.Owner.Path).Map(static lift => lift.Payload);
 
     private bool CanPick => Choose.Choosing.IsSome || Choose.Reordering.IsSome || Lift.IsSome;
 

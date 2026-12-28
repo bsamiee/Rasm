@@ -180,10 +180,10 @@ public closed record Interaction {
         public override View Drawn(PlotPlane plane, params Seq<View> ground) {
             HashSet<Key> selected = toHashSet(Selected.Ordered);
             Option<(PhysicalAxis Along, Axis Axis)> track = GripDrag.Single(plane);
-            View handles = new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Pinned(grip.At, Gripped(grip)) { Span = Span(grip.Key) })) {
+            View handles = new View.Plotted(plane, Value.Value.Map(Grips.Read).IfNone([]).Map(grip => new Positioned(grip.At, Gripped(grip)) { Span = Span(grip.Key) })) {
                 Key = Slots.Grips,
             }.Grown();
-            return new View.Plotted(plane, ground.Map<Pinned>(node => Changed(node)).Add(handles)) {
+            return new View.Plotted(plane, ground.Map<Positioned>(node => Changed(node)).Add(handles)) {
                 Behavior = Behavior.None with { Interaction = Value.Settable ? Some<Interaction>(this) : None },
                 Style = ElementStyle.None with { States = Value.Settable ? [] : [StyleState.Disabled] },
             };
@@ -261,7 +261,7 @@ public closed record Interaction {
                     Edited = edit => edit.Phase == EditPhase.Cancel ? Plane.Edited(edit)
                         : edit.From(Plane.Value).ToOption().Bind(next => new PlotWindow(this, Plane.Value.IfNone(next)).Showing(next))
                             .Map(plane => Plane.Write(edit.Phase, plane)).IfNone(unitIO),
-                }).Drawn(rest)).Map<Pinned>(static node => node)) {
+                }).Drawn(rest)).Map<Positioned>(static node => node)) {
                     Style = StyleRole.Well,
                     BoxSizing = BoxSizing.Content with { Aspect = rest.Proportion },
                 },
@@ -381,7 +381,7 @@ public closed record Interaction {
 
     // --- [ANSWERS]
 
-    internal static Reply Carried(IO<Transfer> lifted)
+    internal static Reply Carried(IO<DataTransfer> lifted)
         => new([], Some(new Track(static _ => new Reply([], None), static _ => [], static () => []) { Lifted = Some(lifted) }));
 
     internal Option<Reply> Began(Gesture gesture, HitTarget aim)

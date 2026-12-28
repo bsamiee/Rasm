@@ -19,7 +19,7 @@ namespace Rasm.Skia.Controls.Collections;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal sealed record ListRows<T>(CollectionView<T> Collection, CollectionRows<T> Rows, Arrangement.List List) where T : notnull {
-    internal View Drawn(Context context) {
+    internal View Build(BuildContext context) {
         CultureInfo culture = context.Format.Culture;
         Interaction.Choose choose = Collection.Chooser(Rows) with {
             Reveal = List.ScrollChosenIntoView,

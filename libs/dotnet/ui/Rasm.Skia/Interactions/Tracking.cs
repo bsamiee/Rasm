@@ -20,7 +20,7 @@ internal sealed record Tracking<TState> where TState : notnull {
     internal Func<TState, TState> Released { get; init; } = static state => state;
     internal Func<TState, Option<Vector2>> Detent { get; init; } = static _ => None;
     internal Func<TState, Option<Figure>> Preview { get; init; } = static _ => None;
-    internal Func<TState, Option<IO<Transfer>>> Lifted { get; init; } = static _ => None;
+    internal Func<TState, Option<IO<DataTransfer>>> Lifted { get; init; } = static _ => None;
 
     internal Tracking(TState start, Seq<Func<EditPhase, TState, TState, Option<IO<Unit>>>> observers, CursorShape cursor) {
         Start = start;

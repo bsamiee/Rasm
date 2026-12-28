@@ -71,7 +71,7 @@ internal Option<Reply> Performed(Gesture gesture)
             @default: static (held, act) => held.Perform.Convention.TextMoveFor(act, held.Perform.Modifiers)
                 .Bind(move => held.This.Moved(move.Direction, move.By, move.Extend)),
             copy: static held => held.This.Select.Secret ? Some(new Reply([], None))
-                : Some(held.This.Flow.Selected).Filter(static copied => copied.Length > 0).Map(static copied => Interaction.Carried(IO.pure<Transfer>(new Transfer.Text(copied)))),
+                : Some(held.This.Flow.Selected).Filter(static copied => copied.Length > 0).Map(static copied => Interaction.Carried(IO.pure<DataTransfer>(new DataTransfer.Text(copied)))),
             selectAll: static held => held.This.Spanning.Stepped(static current => Some(TextPress.Whole(current.Text)))),
         Gesture.EditText { Command: TextEditCommand.Move move } => Moved(move.Direction, move.By, move.Extend),
         Gesture.EditText { Command: TextEditCommand.Selection selection } when !Select.Secret && selection.Matches(0)
@@ -215,7 +215,7 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
 
     private Option<Reply> Copied(TextEditorState state, TextEditorState draft, bool cut)
         => Secret || !draft.Selection.HasSelection ? None
-            : Some(Preview(state, cut ? draft.Delete(CaretDirection.Backward) : state, Some(IO.pure<Transfer>(new Transfer.Text(draft.Selection.Selected)))));
+            : Some(Preview(state, cut ? draft.Delete(CaretDirection.Backward) : state, Some(IO.pure<DataTransfer>(new DataTransfer.Text(draft.Selection.Selected)))));
 
     private Reply Confirmed(TextEditorState state, bool command) {
         TextEditorState finished = state.FinishComposition();
@@ -248,7 +248,7 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
 
     // --- [SESSIONS]
 
-    private Reply Preview(TextEditorState before, TextEditorState next, Option<IO<Transfer>> lifted = default, Option<TextLayout> laid = default)
+    private Reply Preview(TextEditorState before, TextEditorState next, Option<IO<DataTransfer>> lifted = default, Option<TextLayout> laid = default)
         => Session(next, Previewed(before, next), lifted: lifted, laid: laid, tells: Enter.Editor.IsNone || before.Selection != next.Selection);
 
     private Seq<IO<Unit>> Previewed(TextEditorState before, TextEditorState next)
@@ -256,7 +256,7 @@ internal sealed record TextEntry(Interaction.Enter Enter, HitTarget Aim) {
             ? [Enter.Text.Write(EditPhase.Preview, next.Selection.Text)] : [];
 
     private Reply Session(TextEditorState state, Seq<IO<Unit>> effects, Option<Error> refused = default, Option<string> unconfirmed = default,
-        Option<IO<Transfer>> lifted = default, Option<Func<HitTarget, SKPoint, Option<TextSelection>>> selecting = default,
+        Option<IO<DataTransfer>> lifted = default, Option<Func<HitTarget, SKPoint, Option<TextSelection>>> selecting = default,
         Option<TextLayout> laid = default, bool tells = true) {
         TextSession session = new(Aim.Tree.Pane, new Key.Path(Aim.Owner.Path), state.Selection, Enter.Rules) {
             Frame = Aim.Owner.Bounds,

@@ -51,7 +51,7 @@ public sealed record SliderStyle : Monoid<SliderStyle> {
 }
 
 internal interface ISlider {
-    bool ShowsName(Context context);
+    bool ShowsName(BuildContext context);
 
     View Placed(Option<View> label = default, Seq<View> behind = default, Option<Key> columns = default);
 }
@@ -73,7 +73,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
     public Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> Ladder { get; init; }
     private Option<Key> SharedColumns { get; init; }
 
-    public bool ShowsName(Context context)
+    public bool ShowsName(BuildContext context)
         => Kind == ControlKind.Scrub || ((Kind == ControlKind.Bar || Kind == ControlKind.Dial)
             && context.Style<SliderStyle>().Combine(Style.Rules.Of<SliderStyle>()).Caption.Exists(static place => place.ShowsName));
 
@@ -82,12 +82,12 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
 
     private static StyleSheet Inked(StyleRole role, ColorValue color) => new([(role, new ViewStyle { Fills = Seq<Paint>(new Paint.Solid(color)) })]);
 
-    public override View Drawn(Context context)
+    public override View Build(BuildContext context)
         => Value.Measured(context.Format).Match(
             Some: measured => Shown(measured, context.Style<SliderStyle>(), context),
-            None: () => new Readout<T>(Value).Drawn(context));
+            None: () => new Readout<T>(Value).Build(context));
 
-    private View Shown(Measurement<T> value, SliderStyle style, Context context) {
+    private View Shown(Measurement<T> value, SliderStyle style, BuildContext context) {
         Measurement<T> measured = value with {
             Fine = Fine,
             Ordered = Ends,
@@ -116,7 +116,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
 
     // --- [CAPTIONS]
 
-    private View Captioned(Measurement<T> measured, SliderStyle style, ValueTrack track, Context context) {
+    private View Captioned(Measurement<T> measured, SliderStyle style, ValueTrack track, BuildContext context) {
         CaptionPlace place = style.Caption.IfNone(CaptionPlace.Within);
         bool within = place == CaptionPlace.Within;
         bool boxed = track is ValueTrack.Line && style.Band.IsNone;
@@ -168,7 +168,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
             AxisRange band = style.Band.IfNone(track.Band);
             Seq<double> shares = measured.Values.Map(numbers => held.Choose(index => numbers.At(index)).Map<double>(number => (float)scale.Share(number))).IfNone([]).Strict();
             Seq<View> ground = track is ValueTrack.Arc ? Behind + track.Between(0d, 1d, band).Map(static View (ring) => new Mark(ring) { Style = StyleRole.Track }).ToSeq()
-                : style.Band.Map(stated => Seq<View>(new Plotted(track.Plane, new Pinned(track.At(0d, stated.From), new Layers(Behind) { Style = StyleRole.Track }) {
+                : style.Band.Map(stated => Seq<View>(new Plotted(track.Plane, new Positioned(track.At(0d, stated.From), new Layers(Behind) { Style = StyleRole.Track }) {
                     Span = track.Along.With(new Vector2(stated.Span), 1f),
                 }).Grown())).IfNone(Behind);
             Seq<View> marks = Filled().ToSeq()
@@ -227,7 +227,7 @@ public sealed record Slider<T>(Bound<T> Value) : View.Component, ISlider where T
 
     // --- [ARROWS]
 
-    private Flex Between(Measurement<T> measured, ValueTrack track, View middle, Context context) {
+    private Flex Between(Measurement<T> measured, ValueTrack track, View middle, BuildContext context) {
         PhysicalAxis along = track.Along;
         int rising = along == PhysicalAxis.Vertical || context.RightToLeft ? -1 : 1;
         return new(along, Arrow(-rising), middle, Arrow(rising)) { Align = UnitPoint.Center, Gap = Gap.Row };

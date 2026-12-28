@@ -37,7 +37,7 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
             Spoken = Accessible.Derived with { Value = new AccessValue.Text(ColorText.Written(color, ColourSpace.Rgb)) },
         };
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Configuration gamut = Gamut.IfNone(context.Theme.Theme.ColorScheme.Gamut);
         CultureInfo culture = Value.Formatted(context.Format).Culture;
         Seq<Unicolour> offered = Swatches.IfNone(() => Value.Domain is Domain<Unicolour>.Offered choices ? choices.Items : []);
@@ -45,8 +45,8 @@ public sealed record ColorPicker(Bound<Unicolour> Value) : View.Component {
         Option<Unicolour> shown = current || Value.Reference.Map(color => In(color, gamut)) || Value.Default.Map(color => In(color, gamut));
         View patch = current.Map(Patch).IfNone(Bound.Blank) with {
             Behavior = Behavior.None with {
-                Lift = Value.Value.Map(static color => Lift.Of(_ => new Transfer.Color(color))),
-                Drop = Value.Settable ? Some(Drop.Of<Transfer.Color>((drop, _, _) => Value.Write(EditPhase.Commit, In(drop.Value, gamut)))) : None,
+                Lift = Value.Value.Map(static color => Lift.Of(_ => new DataTransfer.Color(color))),
+                Drop = Value.Settable ? Some(Drop.Of<DataTransfer.Color>((drop, _, _) => Value.Write(EditPhase.Commit, In(drop.Value, gamut)))) : None,
             },
         };
         View face = (current.Exists(static color => !color.IsInRgbGamut) ? patch.WithState(StyleState.Warning) : patch) with {

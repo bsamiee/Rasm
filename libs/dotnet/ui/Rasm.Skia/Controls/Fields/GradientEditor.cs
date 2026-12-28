@@ -29,7 +29,7 @@ public sealed record GradientEditor(Bound<ColorRamp> Value) : View.Component {
     public Option<Configuration> Gamut { get; init; }
     public ColourSpace Space { get; init; } = ColourSpace.Hsb;
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Seq<(string Name, ColorRamp Value)> offered = toSeq((Presets + Value.Domain switch {
             Domain<ColorRamp>.Offered { Items: var items } => items.Map(static ramp => (Item.Named(unit, ramp).Name, Value: ramp)),
             Domain<ColorRamp>.Any or Domain<ColorRamp>.Measured or Domain<ColorRamp>.Text or Domain<ColorRamp>.File => [],
@@ -57,7 +57,7 @@ public sealed record GradientEditor(Bound<ColorRamp> Value) : View.Component {
         }).Showing(Value);
     }
 
-    private View Stopped(View marker, Key key, QuantityFormat format, Context context) {
+    private View Stopped(View marker, Key key, QuantityFormat format, BuildContext context) {
         return Value.Settable ? new Opening(marker, Opened) { Trigger = new Trigger.Secondary() } : marker;
 
         View Opened() {

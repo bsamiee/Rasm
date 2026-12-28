@@ -33,7 +33,7 @@ internal static class Routing {
                             new InputEvent.Perform(InputAction.ShowMenu, new EventTarget.At(at)) { Modifiers = pointer.Modifiers }),
                         None: () => mount.Remodified(pointer.Modifiers)),
                 InputEvent.Pointer pointer when mount.Pointers.Capture.Exists(capture => capture switch {
-                    PointerCapture.Interaction part => part.Press.Button != pointer.Button,
+                    PointerCapture.Tracking tracking => tracking.Press.Button != pointer.Button,
                     PointerCapture.Handle or PointerCapture.Pane => pointer.Button != PointerButton.Primary,
                 }) => mount,
                 InputEvent.Pointer pointer when pointer.Phase == EditPhase.Begin => pointer.Location.Match(
@@ -172,7 +172,7 @@ internal static class Routing {
         internal Mount Replied(Reply reply, Option<Seq<Key>> busy = default) {
             Option<TextSession> entering = reply.ClearedEntering ? None : reply.Track.Bind(static held => held.Entering) || mount.Keys.Entering;
             Mount answered = mount with { Keys = mount.Keys with { Entering = entering } };
-            Mount owned = answered.Pointers.Interaction.Exists(part => !part.Current(entering)) ? answered.Routed(answered.Pointers.Uncaptured) : answered;
+            Mount owned = answered.Pointers.Tracking.Exists(tracking => !tracking.Current(entering)) ? answered.Routed(answered.Pointers.Uncaptured) : answered;
             return owned.Ran(busy, reply.Effects).Handled;
         }
 

@@ -16,7 +16,7 @@ public sealed record ResizeHandle(Bound<HashMap<Key, float>> Sizes, Key Subject,
     public Option<float> Rest { get; init; }
     public View Face { get; init; } = new Layers { Style = StyleRole.Grip }.Grown();
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         Axis axis = Plane.Axis;
         float current = axis.Constrained(Length);
         Bound<float> length = Sizes.Focused(held => held.Find(Subject).Map(axis.Constrained) || Some(current), (held, next) => held.AddOrUpdate(Subject, axis.Constrained(next))) with {

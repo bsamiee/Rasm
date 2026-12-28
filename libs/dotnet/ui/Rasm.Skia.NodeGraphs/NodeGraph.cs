@@ -110,7 +110,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Interaction.Nav
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) {
+    public override View Build(BuildContext context) {
         SolvedGraphLayout solved = Solve();
         CultureInfo culture = context.Format.Culture;
         Option<PlotPlane> overview = Plane.Proportion.Bind(ratio => solved.Bounds.Bind(rect => Plane.WithBounds(SKRect.Inflate(rect, Cell.Y, Cell.Y), ratio)));
@@ -180,7 +180,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Interaction.Nav
                 },
                 .. Toggle(held.Frame.Key, held.Frame.Title, held.Collapsed, static (graph, key, collapsed) => graph with {
                     Frames = graph.Frames.Map(frame => frame.Key == key ? frame with { Collapsed = collapsed } : frame).Strict(),
-                }).Map<View>(chevron => new Plotted(Plane, new Pinned(new Vector2(held.Box.Right, top), chevron) { Align = UnitPoint.BottomTrailing })).ToSeq(),
+                }).Map<View>(chevron => new Plotted(Plane, new Positioned(new Vector2(held.Box.Right, top), chevron) { Align = UnitPoint.BottomTrailing })).ToSeq(),
             ];
             return (View)new Layers(parts) {
                 Key = held.Frame.Key,
@@ -300,14 +300,14 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Interaction.Nav
             Option<Wire> liftWire = slot.Direction.CanEmit ? active : active || attached.Last;
             Option<Key> lifted = liftWire.Map(static wire => wire.Identity);
             MessageValue limit = slot.Port.Limit.Match<MessageValue>(Some: static most => most, None: static () => "none");
-            return new Pinned(slot.Anchor, new Layers {
+            return new Positioned(slot.Anchor, new Layers {
                 Key = handleKey,
                 Style = new(StyleRole.Port) { Series = solved.Snapshot.Series(slot.Port.Type), States = isHighlighted ? [StyleState.Highlighted] : [] },
                 Behavior = Behavior.None with {
                     Interaction = new Interaction.Choose([handleKey], Pressing(handleKey, slot.Socket, active.IsSome)) {
                         Hovered = Hovered.Map<Func<Option<Key>, IO<Unit>>>(hovered => over => hovered.Write(EditPhase.Preview, over.Map(_ => slot.Socket))),
                     },
-                    Lift = Graph.Settable ? Some(Lift.Of(_ => new Transfer.Keys([
+                    Lift = Graph.Settable ? Some(Lift.Of(_ => new DataTransfer.Keys([
                         Seq(slot.Socket.Node, slot.Socket.Port) + lifted.ToSeq(),
                     ])) with {
                         Preview = Some<Func<Vector2, View>>(pointer => Preview(solved, culture, slot, lifted, pointer)),
@@ -368,7 +368,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Interaction.Nav
         return (from text in label
                 from at in position
                 let tag = new Text(text) { Role = TypeRole.Note, Style = StyleRole.Tag }
-                select (View)new Layers(line, new Plotted(Plane, new Pinned(at, tag) { Align = UnitPoint.Center }).Grown())).IfNone(line);
+                select (View)new Layers(line, new Plotted(Plane, new Positioned(at, tag) { Align = UnitPoint.Center }).Grown())).IfNone(line);
     }
 
     // --- [SPEECH]
@@ -384,7 +384,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Interaction.Nav
 
     // --- [EDITS]
 
-    private Fin<IO<Unit>> Connected(Transfer transfer, Socket target)
+    private Fin<IO<Unit>> Connected(DataTransfer transfer, Socket target)
         => from lifted in Source(transfer).ToFin(Fault.Of(GraphReason.Unfit, transfer))
            from link in Linked(Shown, lifted.Socket, lifted.WireId, target)
            from change in Rewired(graph => Policy.Connected(graph, link.Wire, link.Replacing))
@@ -400,7 +400,7 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Interaction.Nav
                Some: wire => (end.Direction.CanReceive ? wire with { To = target } : wire with { From = target }, wire.Identity),
                None: () => (start.Direction.CanEmit && end.Direction.CanReceive ? new Wire(source, target) : new Wire(target, source), None));
 
-    private Fin<IO<Unit>> Detached(Transfer transfer)
+    private Fin<IO<Unit>> Detached(DataTransfer transfer)
         => from lifted in Source(transfer).ToFin(Fault.Of(GraphReason.Unfit, transfer))
            let attached = Shown.ConnectedTo(lifted.Socket)
            from held in (Seq(lifted.WireId, Active).Choose(id => id.Bind(key => attached.Find(wire => wire.Identity == key))).Head
@@ -413,10 +413,10 @@ public sealed record NodeGraph(Bound<Graph> Graph, Vector2 Cell, Interaction.Nav
 
     private IO<Unit> Committed(Func<Graph, Fin<Graph>> change) => Graph.Edited(new Edit<Graph>(EditPhase.Commit, change) { Value = Shown });
 
-    private static Option<(Socket Socket, Option<Key> WireId)> Source(Transfer transfer)
+    private static Option<(Socket Socket, Option<Key> WireId)> Source(DataTransfer transfer)
         => transfer switch {
-            Transfer.Keys { Paths: [[var node, var port], ..] } => (new Socket(node, port), Option<Key>.None),
-            Transfer.Keys { Paths: [[var node, var port, var id], ..] } => (new Socket(node, port), Some(id)),
-            Transfer.Keys or Transfer.Files or Transfer.Text or Transfer.Color => None,
+            DataTransfer.Keys { Paths: [[var node, var port], ..] } => (new Socket(node, port), Option<Key>.None),
+            DataTransfer.Keys { Paths: [[var node, var port, var id], ..] } => (new Socket(node, port), Some(id)),
+            DataTransfer.Keys or DataTransfer.Files or DataTransfer.Text or DataTransfer.Color => None,
         };
 }

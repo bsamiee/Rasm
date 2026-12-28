@@ -1,16 +1,13 @@
+using System.ComponentModel;
 using System.Numerics;
 using Rasm.Editing;
-using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
+using Rasm.Skia.Sessions;
 using Wacton.Unicolour;
 
 namespace Rasm.Skia.Interactions;
 
 // --- [TYPES] ---------------------------------------------------------------------------
-
-public closed partial record Interaction {
-    public sealed record Browse(FileRules Rules, Option<string> Current, Func<string, IO<Unit>> Chosen) : Interaction;
-}
 
 public closed record DataTransfer {
     public sealed record Keys(Seq<Seq<Key>> Paths) : DataTransfer;
@@ -37,6 +34,11 @@ public sealed record Lift(Func<Seq<Key>, IO<DataTransfer>> Payload) {
     public Option<Func<Vector2, View>> Preview { get; init; }
 
     public static Lift Of(Func<Seq<Key>, DataTransfer> payload) => new(keys => IO.pure(payload(keys)));
+
+    [Description("What a drag or Copy from a view takes: its own lift, else that of the nearest view around it before another choice")]
+    internal static Option<Lift> At(PaneTree tree, Seq<Key> path)
+        => path.Inits.Rev().Choose(tree.Index.Find)
+            .TakeWhile(node => node.Path == path || !node.View.Behavior.Interaction.Exists(static held => held is Interaction.Choose)).Choose(static node => node.View.Behavior.Lift).Head;
 
     public static Lift Text(Func<Key, Option<string>> text) => Of(keys => new DataTransfer.Text(string.Join('\n', keys.Choose(text))));
 }
