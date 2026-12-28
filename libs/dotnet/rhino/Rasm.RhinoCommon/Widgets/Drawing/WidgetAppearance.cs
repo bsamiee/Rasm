@@ -116,25 +116,11 @@ internal sealed class WidgetAppearance {
            from over in Pen.Traverse(pen => Draw(pipeline, active => draw(active, pen))).As()
            select unit;
 
-    internal Fin<Unit> StrokeEdges(DisplayPipeline pipeline, Primitive.Geometry geometry, Tolerances tolerances) {
-        return Pen.IsNone && Underlay.IsNone ? unit : new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }.Around(active => geometry switch {
-            { Display: not rhino_geometry_display.silhouette, Value: Mesh mesh } => Lines(active, [.. WireframePreview.MeshEdges(mesh, geometry)]),
-            { Display: not rhino_geometry_display.silhouette, Value: Curve curve } => StrokeCurve(active, curve),
-            _ => Curves(active),
-        })(pipeline);
-
-        Fin<Unit> Lines(DisplayPipeline display, Line[] lines)
-            => lines.Length is 0 ? unit : WithPens(display, (active, pen) => active.DrawLines(lines, pen));
-
-        Fin<Unit> Curves(DisplayPipeline display) {
-            Seq<Curve> edges = WireframePreview.EdgesAt(geometry, display.Viewport, display.ModelTransform, tolerances);
-            try {
-                return Strokes(display, edges);
-            } finally {
-                edges.Iter(static edge => edge.Dispose());
-            }
-        }
-    }
+    internal Fin<Unit> StrokeEdges(DisplayPipeline pipeline, Primitive.Geometry geometry, Tolerances tolerances)
+        => Pen.IsNone && Underlay.IsNone ? unit : new DrawState { ZBiasMode = ZBiasMode.TowardsCamera }.Around(display =>
+            WireframePreview.WithEdges(geometry, display.Viewport, display.ModelTransform, tolerances,
+                lines => lines.Length is 0 ? unit : WithPens(display, (active, pen) => active.DrawLines(lines, pen)),
+                curves => Strokes(display, curves)))(pipeline);
 
     internal Fin<Unit> DrawOutline(DisplayPipeline pipeline, Seq<Curve> loops, double tolerance, Option<Gradient> fill = default,
         Option<(double Pitch, double Angle)> hatch = default, (DimensionStyle.ArrowType Start, DimensionStyle.ArrowType End) arrows = default)

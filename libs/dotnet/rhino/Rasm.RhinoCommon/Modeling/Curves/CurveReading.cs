@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Modeling.Intersections;
@@ -59,12 +60,16 @@ public sealed partial class CurveMeasure {
         => Ascending(shares, rising => Conversions.Required(curve.NormalizedLengthParameters([.. rising], absoluteTolerance: 0d, span)).Map(static found => toSeq(found)));
 
     private static Fin<Seq<double>> Ascending(Seq<double> values, Func<Seq<double>, Fin<Seq<double>>> solve) {
-        Seq<double> rising = toSeq(values.Distinct().Order()).Strict();
+        Seq<double> rising = values.Count <= 1 ? values : toSeq(values.Distinct().Order()).Strict();
         return rising.IsEmpty ? rising
             : from found in solve(rising)
               from paired in Fault.Unless(found.Count == rising.Count, RhinoReason.Mismatched, (rising.Count, found.Count))
-              let answers = rising.Zip(found).ToFrozenDictionary(static row => row.First, static row => row.Second)
-              select values.Map(value => answers[value]).Strict();
+              select rising == values ? found : Restored(found);
+
+        Seq<double> Restored(Seq<double> found) {
+            Dictionary<double, double> answers = rising.Zip(found).ToDictionary(static row => row.First, static row => row.Second);
+            return values.Map(value => answers[value]).Strict();
+        }
     }
 }
 

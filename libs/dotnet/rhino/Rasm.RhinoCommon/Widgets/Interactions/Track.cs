@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Rasm.Editing.Quantities;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.PlugIns.Input;
 using Rasm.RhinoCommon.Widgets.Drawing;
 
@@ -177,15 +178,12 @@ public sealed record Track {
 
     private Fin<double> Parameter(ScalarScope scope, Curve curve, double value) => Parameters(scope, curve, Seq(value)).Map(static found => found[0]);
 
-    private Fin<Seq<double>> Parameters(ScalarScope scope, Curve curve, Seq<double> values)
-        => values.TraverseM(value => Share(scope, value).Map(share => Bounded(share, curve.IsClosed))).As()
-            .Bind(shares => ByLength ? Measured(curve, shares) : shares.Map(curve.Domain.ParameterAt).Strict());
-
-    private static Fin<Seq<double>> Measured(Curve curve, Seq<double> shares) {
-        double[] ordered = [.. shares.Distinct().Order()];
-        return Optional(curve.NormalizedLengthParameters(ordered, absoluteTolerance: 0d)).Filter(found => found.Length == ordered.Length)
-            .Map(found => toHashMap(ordered.Zip(found))).Map(parameters => shares.Map(share => parameters[share]).Strict())
-            .ToFin(Fault.Of(RhinoReason.Declined, shares));
+    private Fin<Seq<double>> Parameters(ScalarScope scope, Curve curve, Seq<double> values) {
+        bool closed = curve.IsClosed;
+        return values.TraverseM(value => Share(scope, value).Map(share => Bounded(share, closed))).As()
+            .Bind(shares => ByLength
+                ? CurveMeasure.NormalizedLength.Parameters(curve, shares).MapFail(error => Fault.Contextualize(error, RhinoReason.Declined, shares))
+                : shares.Map(curve.Domain.ParameterAt).Strict());
     }
 
     private static double Bounded(double share, bool closed) => closed ? share - double.Floor(share) : double.Clamp(share, 0d, 1d);

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using QuikGraph.Collections;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Units;
@@ -27,16 +28,19 @@ internal sealed record MeshFacets(Point3d[] Centers, Vector3d[] Normals, double[
            select new MeshFacets(read.Centers, read.Normals, read.Areas, seams.Bind(seam => Paired(tolerances.Angle, seam.Sides)
                .Map(pair => new EdgePiece(seam.Edge, default, seam.Chord, pair.First, pair.Second))).Strict());
 
+    internal static IEnumerable<Vector3d> AreaVectors(Mesh mesh) {
+        Point3d[] points = mesh.Vertices.ToPoint3dArray();
+        return mesh.Faces.Select(face => Vector3d.CrossProduct(points[face.C] - points[face.A], points[face.D] - points[face.B]) / 2d);
+    }
+
     private static (Point3d[] Centers, Vector3d[] Normals, double[] Areas, Seq<Seam> Seams) Read(Mesh mesh) {
         double outward = mesh.SolidOrientation() < 0 ? -1d : 1d;
-        Point3d[] points = mesh.Vertices.ToPoint3dArray();
         Point3d[] centers = [.. Enumerable.Range(0, mesh.Faces.Count).Select(mesh.Faces.GetFaceCenter)];
-        Vector3d[] areas = [.. mesh.Faces.Select(face => outward * Vector3d.CrossProduct(points[face.C] - points[face.A], points[face.D] - points[face.B]) / 2d)];
-        Vector3d[] normals = [.. areas.Select(static area => area.Unitize() ? area : Vector3d.Zero)];
+        Vector3d[] areas = [.. AreaVectors(mesh)];
+        Vector3d[] normals = [.. areas.Select(area => area.Unitize() ? outward * area : Vector3d.Zero)];
 
         EdgeSide Side(int face, Line chord) {
-            Vector3d reach = centers[face] - chord.PointAt(0.5d);
-            Vector3d into = reach - reach * chord.UnitTangent * chord.UnitTangent;
+            Vector3d into = centers[face] - chord.ClosestPoint(centers[face], limitToFiniteSegment: false);
             return new(face, normals[face], into.Unitize() ? into : Vector3d.Zero);
         }
 

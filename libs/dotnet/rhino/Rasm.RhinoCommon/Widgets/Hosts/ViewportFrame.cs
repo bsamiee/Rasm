@@ -222,11 +222,12 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         Option<(WidgetPart Part, Point3d Anchor, double Distance, double Depth, Option<Point3d> Surface, Option<Point3d> Image, bool Background)>
             Nearest(ViewportScreen screen, Line sight) {
             using PickContext pick = new() { View = viewport.ParentView, PickStyle = PickStyle.CrossingPick, PickLine = sight };
-            return toSeq(Spaced(_spaced.Find(viewport.Id), Placed(viewport, dpi, evaluated, part => (accepts?.Invoke(part) ?? true)
+            Fin<Tolerances> units = Tolerance(viewport);
+            return Ranked.First(Spaced(_spaced.Find(viewport.Id), Placed(viewport, dpi, evaluated, part => (accepts?.Invoke(part) ?? true)
                     && (Live(part) || (observe && part is { Input: not PartInput.Passive } or { Click.IsSome: true } or { Secondary.IsSome: true }
                         or { Step.IsSome: true } or { Scroll.IsSome: true } or { Tooltip.IsSome: true } or { Fields.IsEmpty: false }))))
-                .Choose(row => Pick(row, viewport, screen, at, dpi, pick, pipeline))
-                .OrderBy(row => (row.Background, !Live(row.Part), row.Part.Rank.IfNone(int.MaxValue), row.Distance, row.Depth))).Head;
+                .Choose(row => Pick(row, viewport, screen, at, dpi, pick, pipeline, units)),
+                row => (row.Background, !Live(row.Part), row.Part.Rank.IfNone(int.MaxValue), row.Distance, row.Depth));
         }
     }
 
@@ -279,12 +280,12 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
     }
 
     private Option<(WidgetPart Part, Point3d Anchor, double Distance, double Depth, Option<Point3d> Surface, Option<Point3d> Image, bool Background)> Pick(
-        Placement row, RhinoViewport viewport, ViewportScreen screen, Point2d pointer, double dpi, PickContext pick, DisplayPipeline? pipeline) {
+        Placement row, RhinoViewport viewport, ViewportScreen screen, Point2d pointer, double dpi, PickContext pick, DisplayPipeline? pipeline, Fin<Tolerances> units) {
         (WidgetPart part, WidgetAppearance appearance, Option<WidgetAppearance> focused, _, Transform model) = row;
         WidgetStyle style = appearance.Style;
         ScalarScope evaluated = appearance.Scope;
         Point3d anchor = part.Anchor(evaluated, model);
-        double tolerance = Tolerance(viewport).Map(static units => units.Absolute).IfFail(_document.ModelAbsoluteTolerance);
+        double tolerance = units.Map(static held => held.Absolute).IfFail(_ => _document.ModelAbsoluteTolerance);
         double radius = style.PickboxRadius.Map(radius => radius * Presence.EffectiveScale).IfNone(ModelAidSettings.MousePickboxRadius) * dpi;
         float strokeWidth = float.Max(appearance.Width, focused.Map(static look => look.Width).IfNone(0f));
         double aperture = double.Max(radius + strokeWidth / 2d, 1d);
@@ -305,12 +306,18 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
         double Distance(Point3d point, Primitive primitive)
             => screen.Project(point).Filter(_ => Admitted(point, primitive)).Map(at => at.DistanceTo(pointer)).IfNone(double.PositiveInfinity);
 
-        double Along(Curve curve, Transform placement, Primitive primitive) {
-            using NurbsCurve? outline = curve.ToNurbsCurve();
-            return outline is not null && (placement.IsIdentity || outline.Transform(placement))
+        double Segment(Line line, Primitive primitive)
+            => (model.IsIdentity || line.Transform(model)) && pick.PickFrustumTest(line, out double at, out _, out _)
+                ? double.Max(0d, Distance(line.PointAt(at), primitive) - strokeWidth / 2d) : double.PositiveInfinity;
+
+        double Along(Curve curve, Primitive primitive) {
+            using NurbsCurve? copy = model.IsIdentity && curve is NurbsCurve ? null : curve.ToNurbsCurve();
+            return (copy ?? curve) is NurbsCurve outline && (model.IsIdentity || (copy is not null && copy.Transform(model)))
                 && pick.PickFrustumTest(outline, out double parameter, out _, out _)
                 ? double.Max(0d, Distance(outline.PointAt(parameter), primitive) - strokeWidth / 2d) : double.PositiveInfinity;
         }
+
+        double EdgeGap(Seq<Curve> edges, Primitive primitive) => edges.Fold(double.PositiveInfinity, (gap, curve) => double.Min(gap, Along(curve, primitive)));
 
         Option<Point3d> Interior(Seq<Curve> outlines, Primitive primitive) {
             Curve? head = outlines.Head.ValueUnsafe();
@@ -341,23 +348,16 @@ internal sealed class ViewportFrame(RhinoDoc document, Widget widget, WidgetPres
             Primitive.Path { Through: [var point] } => MarkGap(point.Value(evaluated), primitive),
             Primitive.Geometry { Value: Rhino.Geometry.Point point } => MarkGap(point.Location, primitive),
             Primitive.Geometry { Display: rhino_geometry_display.edges or rhino_geometry_display.boundary or rhino_geometry_display.features or rhino_geometry_display.silhouette } geometry
-                => Tolerance(viewport).Map(tolerances => EdgeGap(WireframePreview.EdgesAt(geometry, viewport, model, tolerances), primitive)).IfFail(double.PositiveInfinity),
-            Primitive.Geometry { Value: Curve curve } => Along(curve, model, primitive),
+                => units.Map(tolerances => WireframePreview.WithEdges(geometry, viewport, model, tolerances,
+                    lines => lines.Aggregate(double.PositiveInfinity, (gap, line) => double.Min(gap, Segment(line, primitive))),
+                    edges => EdgeGap(edges, primitive))).IfFail(double.PositiveInfinity),
+            Primitive.Geometry { Value: Curve curve } => Along(curve, primitive),
             Primitive.Grip grip => MarkGap(grip.At.Value(evaluated), primitive, Some(grip)),
-            Primitive.Path or Primitive.Sector => primitive.WithOutline(evaluated, tolerance, outlines =>
-                outlines.Fold(double.PositiveInfinity, (gap, curve) => double.Min(gap, Along(curve, model, primitive))), double.PositiveInfinity),
+            Primitive.Path or Primitive.Sector => primitive.WithOutline(evaluated, tolerance, outlines => EdgeGap(outlines, primitive), double.PositiveInfinity),
             Primitive.Label label => LabelGap(label),
             Primitive.Geometry or Primitive.Built or Primitive.Ruler or Primitive.Shape or Primitive.Field or Primitive.Burst
                 or Primitive.Inset or Primitive.Painting or Primitive.Image or Primitive.Object or CameraPicture => double.PositiveInfinity,
         };
-
-        double EdgeGap(Seq<Curve> edges, Primitive primitive) {
-            try {
-                return edges.Fold(double.PositiveInfinity, (gap, curve) => double.Min(gap, Along(curve, model, primitive)));
-            } finally {
-                edges.Iter(static curve => curve.Dispose());
-            }
-        }
 
         bool clear = part.Primitives is [Primitive.Path { ScreenRectangle: false, Degree: 1 }]
             && appearance.Fill.Exists(static fill => fill.A is 0) && appearance.Stroke.Exists(static stroke => stroke.A is 0);

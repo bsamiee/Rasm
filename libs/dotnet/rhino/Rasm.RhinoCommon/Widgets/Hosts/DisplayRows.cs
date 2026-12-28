@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Bindings;
 using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Interactions;
 using Rhino.Runtime;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
 
@@ -114,8 +115,8 @@ internal sealed class DisplayIdentity {
             return candidates.Select(row => (Row: row, At: site(row))).Where(row =>
                     (row.At.Viewport.IsNone || row.At.Viewport == viewport)
                     && (row.At.Occurrence == local || row.At.Occurrence == target.Occurrence))
-                .GroupBy(row => (row.At.Occurrence == local, row.At.Viewport == viewport, self?.Invoke(row.Row) ?? false))
-                .OrderByDescending(static group => group.Key).FirstOrDefault()?.Take(2).ToArray() is [var owned] ? Some(owned.Row) : None;
+                .MaxByWithTies(row => (row.At.Occurrence == local, row.At.Viewport == viewport, self?.Invoke(row.Row) ?? false))
+                .Select(static row => Some(row.Row)).TrySingle();
         }
     }
 

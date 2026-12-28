@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents.Settings;
+using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Units;
 using Rasm.RhinoCommon.Widgets.Pictures;
 using Rhino.Display;
@@ -138,45 +139,45 @@ public sealed record WireframePreview {
         };
     }
 
-    internal static Seq<Curve> EdgesAt(Primitive.Geometry shape, RhinoViewport viewport, Transform model, Tolerances tolerances)
-        => shape.Value.Disposed ? [] : (shape.Display, shape.Value) switch {
-            (rhino_geometry_display.silhouette, _) => Silhouettes(shape.Value, viewport, model, tolerances),
-            (_, Brep brep) => BrepEdges(brep, shape),
-            (_, BrepFace face) => Converted(() => face.DuplicateFace(duplicateMeshes: false), brep => BrepEdges(brep, shape)),
-            (_, Extrusion extrusion) => Converted(() => extrusion.ToBrep(splitKinkyFaces: true), brep => BrepEdges(brep, shape)),
-            (_, Surface surface) => Converted(surface.ToBrep, brep => BrepEdges(brep, shape)),
-            (_, Mesh mesh) => MeshEdges(mesh, shape).Map<Curve>(static edge => new LineCurve(edge)).Strict(),
-            (_, SubD subd) => toSeq(subd.Edges).Choose(edge => Conversions.Present(Shown(shape.Display, edge.FaceCount,
-                () => edge.FaceCount is not 2 || edge.IsCrease || edge.IsSharp), edge)).Choose(static edge => Optional<Curve>(edge.ToNurbsCurve(clampEnds: true))).Strict(),
-            (_, Hatch hatch) => toSeq(hatch.Get3dCurves(outer: true)) + toSeq(hatch.Get3dCurves(outer: false)),
-            (_, Curve curve) => Optional(curve.DuplicateCurve()).ToSeq(),
-            _ => [],
+    internal static T WithEdges<T>(Primitive.Geometry shape, RhinoViewport viewport, Transform model, Tolerances tolerances, Func<Line[], T> lines, Func<Seq<Curve>, T> curves) {
+        return shape.Value.Disposed ? curves([]) : (shape.Display, shape.Value) switch {
+            (rhino_geometry_display.silhouette, _) => Owned(Silhouettes(shape.Value, viewport, model, tolerances)),
+            (_, Mesh mesh) => lines(MeshEdges(mesh, shape)),
+            (_, Curve curve) => curves([curve]),
+            (_, Brep brep) => Owned(BrepEdges(brep, shape)),
+            (_, BrepFace face) => Owned(Converted(() => face.DuplicateFace(duplicateMeshes: false), brep => BrepEdges(brep, shape))),
+            (_, Extrusion extrusion) => Owned(Converted(() => extrusion.ToBrep(splitKinkyFaces: true), brep => BrepEdges(brep, shape))),
+            (_, Surface surface) => Owned(Converted(surface.ToBrep, brep => BrepEdges(brep, shape))),
+            (_, SubD subd) => Owned(toSeq(subd.Edges).Filter(edge => Shown(shape.Display, edge.FaceCount,
+                () => edge.FaceCount is not 2 || edge.IsCrease || edge.IsSharp)).Choose(static edge => Optional<Curve>(edge.ToNurbsCurve(clampEnds: true))).Strict()),
+            (_, Hatch hatch) => Owned(toSeq(hatch.Get3dCurves(outer: true)) + toSeq(hatch.Get3dCurves(outer: false))),
+            _ => curves([]),
         };
+
+        T Owned(Seq<Curve> edges) {
+            try {
+                return curves(edges);
+            } finally {
+                edges.Iter(static edge => edge.Dispose());
+            }
+        }
+    }
 
     private static Seq<Curve> BrepEdges(Brep brep, Primitive.Geometry shape)
         => toSeq(brep.Edges).Filter(edge => Shown(shape.Display, edge.TrimCount, () => !edge.IsSmoothManifoldEdge(shape.FeatureAngle)))
             .Choose(static edge => Optional(edge.DuplicateCurve())).Strict();
 
-    internal static Seq<Line> MeshEdges(Mesh mesh, Primitive.Geometry shape) => mesh.Disposed ? [] : MeshTopologyEdges(mesh, shape);
-
-    private static Seq<Line> MeshTopologyEdges(Mesh mesh, Primitive.Geometry shape) {
+    private static Line[] MeshEdges(Mesh mesh, Primitive.Geometry shape) {
         Rhino.Geometry.Collections.MeshTopologyEdgeList edges = mesh.TopologyEdges;
-        Seq<Vector3d> normals = shape.Display is rhino_geometry_display.features
-            ? toSeq(mesh.Faces).Map(face => Normal(face, mesh)).Strict() : [];
+        Vector3d[] normals = shape.Display is rhino_geometry_display.features
+            ? [.. MeshFacets.AreaVectors(mesh).Select(static area => area.Unitize() ? area : Vector3d.Unset)] : [];
         double threshold = double.Cos(shape.FeatureAngle);
-        return toSeq(Enumerable.Range(0, edges.Count)).Filter(index => shape.Display switch {
+        return [.. Enumerable.Range(0, edges.Count).Where(index => shape.Display switch {
             rhino_geometry_display.boundary => edges.GetConnectedFaces(index) is [_],
             rhino_geometry_display.features => edges.GetConnectedFaces(index) is not [var left, var right] || edges.IsEdgeUnwelded(index)
                 || !normals[left].IsValid || !normals[right].IsValid || normals[left] * normals[right] <= threshold,
             rhino_geometry_display.@default or rhino_geometry_display.faces or rhino_geometry_display.edges or rhino_geometry_display.silhouette => true,
-        }).Map(edges.EdgeLine);
-
-        static Vector3d Normal(MeshFace face, Mesh source) {
-            Vector3d forward = source.Vertices.Point3dAt(face.C) - source.Vertices.Point3dAt(face.A);
-            Vector3d across = (face.IsTriangle ? source.Vertices.Point3dAt(face.A) : source.Vertices.Point3dAt(face.D)) - source.Vertices.Point3dAt(face.B);
-            Vector3d normal = Vector3d.CrossProduct(forward, across);
-            return normal.Unitize() ? normal : Vector3d.Unset;
-        }
+        }).Select(edges.EdgeLine)];
     }
 
     private static bool Shown(rhino_geometry_display display, int sides, Func<bool> sharp)
