@@ -23,7 +23,6 @@ namespace graphics::imaging {
 
 namespace {
 
-using scheduling::each_row;
 using scheduling::Field_chain;
 using scheduling::Handle;
 using scheduling::listed;

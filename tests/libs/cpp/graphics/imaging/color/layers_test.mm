@@ -333,10 +333,10 @@ TEST_CASE("A key on the canvas sees what the layers below laid, and a ramp on a 
         };
         const auto right = chained(across, window_key(1U, imaging_measure_red, 0, open, 0, metal_pixel_alpha_opaque));
         const std::array<const void*, 2> chains{lit.data(), right.data()};
-        const std::array layers{
-            imaging_laid_layer{.layer = layer_of(nil, blending_mode_code_normal), .picture = 1U, .transmission = 0U, .mask = 0U, .fields = 0U},
-            imaging_laid_layer{.layer = pane(layer_of(nil, blending_mode_code_normal), {.rows = {{1, 0}, {0, 1}, {-2, -0.5F}}}), .picture = 2U, .transmission = 0U, .mask = 0U, .fields = chain}
-        };
+        std::array layers{layer_of(nil, blending_mode_code_normal), pane(layer_of(nil, blending_mode_code_normal), {.rows = {{1, 0}, {0, 1}, {-2, -0.5F}}})};
+        layers.front().picture.handle = 1U;
+        layers.back().picture.handle = 2U;
+        layers.back().fields = chain;
         const imaging_layers stack{.layers = layers.data(), .layer_count = layers.size(), .fields = chains.data(), .field_count = chains.size(), .canvas = {}};
         const auto pixels =
             stage.picture(imaging_layers_plan, stack, imaging_layers_role_picture, {{imaging_layers_role_ground, ground}, {imaging_layers_role_laid, glow}, {imaging_layers_role_laid + 1U, title}});

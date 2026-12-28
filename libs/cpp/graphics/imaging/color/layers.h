@@ -63,16 +63,10 @@ typedef enum imaging_layers_role : uint32_t {
     imaging_layers_role_laid MEANING("First picture its layers name. The others take the roles after it, then come those its chains read, chain by chain")
 } imaging_layers_role;
 
-typedef struct imaging_laid_layer {
-    Layer_parameters layer MEANING("How it lies. Its pictures and fields are named by the numbers below");
-    uint32_t picture MEANING("Number of its picture, counted from 1");
-    uint32_t transmission MEANING("Number of the picture it lets light through by, counted from 1, 0 for none");
-    uint32_t mask MEANING("Number of its matte, counted from 1, 0 for none");
-    uint32_t fields MEANING("Number of its chain, counted from 1, 0 for none");
-} imaging_laid_layer;
-
 typedef struct imaging_layers {
-    const imaging_laid_layer* _Nullable layers MEANING("From the lowest to the highest");
+    const Layer_parameters* _Nullable layers MEANING(
+        "From the lowest to the highest. A picture has its number among those its layers name in place of a handle, and fields the number of a chain below, both "
+        "counted from 1. 0 for none");
     size_t layer_count;
     const void* _Nonnull const* _Nullable fields MEANING("Chains as field_graph_lower writes them with imaging_key_type as the first added type. A picture without a slot is the canvas beneath a "
                                                          "layer, and the frame of a piece counts pixels of the layer from the middle of its crop");
