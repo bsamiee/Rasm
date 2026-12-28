@@ -81,7 +81,10 @@ def both(captured: Mapping[Side, Evidence], made: Iterable[tuple[Side, Evidence]
 def framed_alike(comparison: Comparison, recorded: Mapping[Side, Evidence], /) -> Outcome[Mapping[Side, Evidence]]:
     """Cuts two recordings of one film to the part of its picture both hold, as each scanner frames it its own way.
 
-    One cut serves every moment of a clip, so the weave of a gate stays. Recordings of other pictures stay as they are, and so do those that lie over each other already.
+    One cut serves every moment of a clip, so the weave of a gate stays.
+
+    Returns:
+        Both sides, recordings of other pictures and those that lie over each other already as they were, or the fault of a picture nothing reads.
     """
     tracks = grouped(((own.source, other.source), (own, other)) for own, other in comparison.matching.pairs if not own.crop)
     chosen = tuple(pair for held in tracks.values() for pair in held[:: len(held) // 5 + 1])
