@@ -111,7 +111,7 @@ auto carried(const imaging_glyph_page& page, const scheduling_request& request) 
         within("side", page.side, 1.0, imaging_glyph_side),
         within("count", page.count, 1.0, grid_longest_side),
         within("weights", page.weights, 0.0, page.count),
-        within("letters", page.letters, reads ? 1.0 : 0.0, double{grid_longest_side} * grid_longest_side),
+        within("letters", page.letters, reads ? 1.0 : 0.0, double{grid_longest_side} * double{grid_longest_side}),
         within_limits(page, page.size, page.aspect, page.areas),
         stands_on_rows(page) && !stood ? within_limits(page, page.rows) : std::expected<void, scheduling_refusal>{});
 }

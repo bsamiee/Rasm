@@ -107,6 +107,8 @@ auto padded(const imaging_padding& asked, const scheduling_request& request) -> 
     return plan;
 }
 
+}
+
 // --- [INTERFACE]
 
 extern "C" auto imaging_padding_plan(const imaging_padding* padding, const scheduling_request* request, void* _Nullable room, std::size_t size, scheduling_refusal* _Nullable refusal) noexcept
