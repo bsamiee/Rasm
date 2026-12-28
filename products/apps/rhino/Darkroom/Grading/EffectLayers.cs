@@ -2,6 +2,7 @@ using System.Globalization;
 using Darkroom.Pictures;
 using Rasm.Editing;
 using Rasm.Editing.Fields;
+using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Color.Views;
 using Rasm.Imaging.Effects;
