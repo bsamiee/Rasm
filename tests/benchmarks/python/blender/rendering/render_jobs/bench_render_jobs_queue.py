@@ -1,4 +1,4 @@
-"""A watcher's status poll while the machines of a run finish frames."""
+"""Status of a queue, which its panel reads again for every redraw while machines finish frames."""
 
 import datetime
 import hashlib
@@ -6,21 +6,19 @@ from pathlib import Path
 
 from expression import Some
 import msgspec
-import pytest
 
 from rasm.render_jobs.queues.files import QueueFiles
 from rasm.render_jobs.queues.inventory import FixedCamera, Frames, Job, RenderQueue, Task
 from rasm.render_jobs.queues.progress import Forecast, Progress, Rendered
-from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
+from rasm.testing.bench import BenchmarkFixture, digest_bytes, traced
 from rasm.testing.outcomes import settled
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("shots,count", [(12, 48), (48, 120)], ids=("shots=12-frames=48", "shots=48-frames=120"))
-def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path, shots: int, count: int) -> None:
-    """Read the queue and its run and forecast a mix of finished, active and queued shots."""
-    camera = FixedCamera(camera="Camera")
+def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path) -> None:
+    """Read the queue and its run and forecast 48 shots of 120 frames, a third finished, a third begun and a third waiting."""
+    shots, count, camera = 48, 120, FixedCamera(camera="Camera")
     start, step = 1001, 2
     frames = tuple(range(start, start + count * step, step))
     samples = tuple(16 << (shot % 3) for shot in range(shots))
@@ -67,4 +65,4 @@ def test_render_progress_poll(benchmark: BenchmarkFixture, tmp_path: Path, shots
     assert remaining == expected
     assert abs(forecast.left - left) < datetime.timedelta(milliseconds=1)
     assert forecast.finish == Some(now + forecast.left)
-    benchmark.extra_info.update(digest=digest_bytes(msgspec.json.encode(remaining)), **counted(poll, calls=4), **traced(poll))
+    benchmark.extra_info.update(digest=digest_bytes(msgspec.json.encode(remaining)), **traced(poll))

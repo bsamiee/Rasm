@@ -7,7 +7,6 @@ version = "0.1.0"
 dependencies = [
     "expression",
     "msgspec",
-    "pytest",
     "rasm-render-jobs",
     "rasm-testing",
 ]

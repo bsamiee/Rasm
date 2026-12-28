@@ -5,14 +5,9 @@ name    = "rasm-bench-rasters"
 version = "0.1.0"
 
 dependencies = [
-    "expression",
     "numpy",
     "opencolorio",
-    "openexr",
-    "psdtags",
     "pytest",
     "rasm-rasters",
-    "rasm-records",
     "rasm-testing[arrays,ocio]",
-    "tifffile",
 ]
