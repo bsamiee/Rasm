@@ -836,10 +836,10 @@ static inline auto stochastic_tiling(const float2 point, const Tiling_start star
     return mean + sum * metal::rsqrt(metal::length_squared(share));
 }
 
-template <typename Sample>
+template <typename Sample, typename Unseen = float>
 static inline auto stochastic_tiling(
-    const float2 point, const Tiling_start start, const float sharpness, const uint seed, const Normal_scores histogram, const Sample scored, const float4 hidden = 0.0F) -> float4 {
-    return histogram.restored(stochastic_tiling(point, start, sharpness, seed, float4(0.0F), scored), hidden);
+    const float2 point, const Tiling_start start, const float sharpness, const uint seed, const Normal_scores histogram, const Sample scored, const Unseen unseen = Unseen(0.0F)) -> float4 {
+    return histogram.restored(stochastic_tiling(point, start, sharpness, seed, float4(0.0F), scored), unseen);
 }
 
 // --- [CELLULAR_NOISE]

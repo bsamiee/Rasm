@@ -280,13 +280,6 @@ struct Share_search {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [RANKS]
-
-inline auto float_of(const uint key) -> float {
-    constexpr uint sign = 1U << 31U;
-    return as_type<float>((key & sign) != 0U ? key ^ sign : 0U - key);
-}
-
 // --- [PALETTES]
 
 inline auto counted(const float4 pixel) -> bool { return pixel.a > 0.0F && present(pixel); }

@@ -58,7 +58,7 @@ inline auto fill_levels(scheduling::Plan& plan, scheduling::Resource picture, co
 
 inline auto leveled(scheduling::Plan& plan, scheduling::Resource picture, scheduling_resource content, std::uint32_t levels, const Imaging_pyramid& settings) -> scheduling::Resource {
     content.levels = std::clamp<std::uint32_t>(levels, 1U, static_cast<std::uint32_t>(std::bit_width(std::max(content.extent[0], content.extent[1]))));
-    const auto held = plan.scratch(content);
+    const auto held = content.source == scheduling_source_caller ? plan.result(content.role, content) : plan.scratch(content);
     const auto each_level = std::views::indices(content.levels) | std::views::transform([held](std::uint32_t level) { return Pyramid_level{.halvings = level, .target = held, .mip = level}; });
     fill_levels(plan, picture, content, each_level | std::ranges::to<std::vector>(), settings);
     return held;

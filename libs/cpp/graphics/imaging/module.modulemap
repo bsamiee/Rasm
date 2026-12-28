@@ -4,6 +4,7 @@ module ImagingLayout {
     umbrella "."
     exclude header "analysis/measurement.hpp"
     exclude header "analysis/pyramids.hpp"
+    exclude header "analysis/scores.hpp"
     exclude header "analysis/sorting.hpp"
     exclude header "analysis/stripes.hpp"
     exclude header "analysis/structure_tensor.hpp"
