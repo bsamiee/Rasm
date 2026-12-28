@@ -1,12 +1,10 @@
-get_filename_component(listing_include "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
-set(listing_program "${CMAKE_CURRENT_LIST_DIR}")
-set(listing_script "${listing_program}/listing.sh")
+set(listing_script "${CMAKE_CURRENT_LIST_DIR}/listing.sh")
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(package_listing output)
     set(program "${CMAKE_CURRENT_FUNCTION_LIST_DIR}")
-    cmake_path(SET include NORMALIZE "${program}/../../..")
+    get_filename_component(include "${program}/../../.." ABSOLUTE)
     cmake_parse_arguments(PARSE_ARGV 1 listing "" "INTERFACE_DIGEST;DIGEST" "PACKAGES")
     list(TRANSFORM listing_PACKAGES REPLACE "^([^/].*)$" "${include}/\\1")
     list(TRANSFORM listing_PACKAGES APPEND "/*.h" OUTPUT_VARIABLE headers)
