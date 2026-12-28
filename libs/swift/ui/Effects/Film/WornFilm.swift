@@ -188,7 +188,7 @@ extension WornFilm.Leak {
 extension WornFilm.Strip {
     fileprivate func record(on shown: Film_frame, stage: film_stage_code, after bytes: Int) -> effect_film_strip {
         var worn = wear
-        (worn.stock, worn.marking) = (stock == .measured ? .none : stock, marks.lying(wear.marking, on: shown.showing(advance, on: stage)))
+        (worn.stock, worn.marking) = (stock, marks.lying(wear.marking, on: shown.showing(advance, on: stage)))
         return effect_film_strip(wear: worn, grain: .init(simd_max(grain, .zero)), chroma: min(max(chroma, 0), 1), marked: marks.shown, rows: UInt32(bytes))
     }
 }

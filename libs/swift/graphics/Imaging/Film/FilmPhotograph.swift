@@ -145,7 +145,7 @@ extension Film_damage {
         from picture: any MTLTexture, wear: FilmWear = .init(), drawings: (any MTLTexture)? = nil, guide: (any MTLTexture)? = nil, into target: any MTLTexture
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([picture], target)
-        try RenderingError.require(stock != .none && stock != .measured, .parameters)
+        try RenderingError.require(stock != .none, .parameters)
         var record = self
         try record.marking.carry(wear)
         return [ImageGPU.kernel("imaging_film_damage", into: target, reading: [picture, drawings, guide, nil], buffers: [wear.following(record)])]
