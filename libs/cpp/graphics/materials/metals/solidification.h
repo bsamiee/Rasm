@@ -122,9 +122,9 @@ static inline auto twinned(const Crystallite crystal, const float3 fall, const f
 
 static inline auto low_flank(const Crystallite crystal, const material_crystal_habit habit, const float3 up, const float share, const Surface_location at) -> float {
     constexpr float variation = 0.6F;
-    const float half_angle = arm_half_angle(habit);
+    const float half_angle = habit.half_angle();
     const float2 fork = bearing(half_angle);
-    const auto axes = arm_axes(M_PI_F / half_angle, crystal.local.xy);
+    const auto axes = habit.arm(M_PI_F / half_angle, crystal.local.xy);
     const float2 lowest = fork * (-safe_normalize(up.xy) * axes);
     const float widest = metal::cospi(share * metal::length(up.xy));
     const bool own = lowest.x + lowest.y > widest;
@@ -163,7 +163,7 @@ static inline auto grooved(const Crystallite crystal, const float size, const fl
     const auto faced = [&](const Crystallite crystal) -> Grain_face {
         const Dendrite_ridge ridge = ridged(dendrite, habit, crystal, at);
         const Grain_face bare = with<&Grain_face::ridges, &Grain_face::tone>(
-            grooved(crystal, habit.size, groove, groove_width, at), ridge.grain, exponential_draw(toning * metal::rsqrt(crystal.population), crystal.draw.z));
+            grooved(crystal, habit.size, groove, groove_width, at), ridge.grain, log_triangular(toning * metal::rsqrt(crystal.population), crystal.draw.z));
         const auto single = [&] {
             const float3 up = at.normal() * crystal.frame;
             const float3 fall = slope * (metal::abs(up.z) * up - float3(0.0F, 0.0F, metal::copysign(1.0F, up.z)));

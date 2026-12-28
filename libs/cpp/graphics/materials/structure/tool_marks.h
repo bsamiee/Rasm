@@ -721,14 +721,13 @@ inline auto material_scratch_pattern::strips(const Strand_guide guide) const -> 
 
 inline auto material_scratch_pattern::pressed(const Tool_path path) const -> Dual<2> {
     constexpr float overlap = 9.0F / 35.0F;
-    constexpr float triangular = 2.4494897F;
     const auto borne = [&] {
         const float order = path.guide.closed ? 1.0F : alignment();
         const Dual<2> place = strips(path.guide);
         const float join = metal::rint(place.value);
         const Dual<2> visible = frequency_clamp(sqrt(place.without_unresolved_variance().slope_energy()));
         const auto stripped = [&] {
-            const auto strip = [&](const float index) { return Dual<2>(triangular * triangular_quantile(unit_draws(as_type<uint>(int(index)), path.key, 3U).x)); };
+            const auto strip = [&](const float index) { return Dual<2>(triangular_draw(unit_draws(as_type<uint>(int(index)), path.key, 3U).x)); };
             return mix(strip(join - 1.0F), strip(join), shape_coverage(join - place, lap)) * visible;
         };
         const float unseen = (1.0F - overlap * lap) * (1.0F - visible.value * visible.value);
