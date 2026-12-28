@@ -291,7 +291,7 @@ internal static class ArchPlacement {
            }.Ask(run.Document)
            from added in run.Commit($"{family.Title} arch", EditTransaction.Run(transaction =>
                from wall in placed.Wall.Traverse(revision => WallAt(run.Document, revision)).As()
-               from id in ArchObjects.Definition.Add(run.Document, placed.Arch, transaction)
+               from id in ArchObjects.Definition.Add(run.Document, placed.Arch)
                from opened in wall.Map(found => WallOpening.Open(run, found.Id, [id], transaction)).IfNone(unitIO)
                from selected in ArchEditing.Selected(run.Document, [id])
                select unit))

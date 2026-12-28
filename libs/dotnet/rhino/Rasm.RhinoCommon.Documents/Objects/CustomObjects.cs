@@ -181,14 +181,14 @@ public sealed class CustomObjectDefinition<T>(
             (DocumentEvents.SelectionChanged.In(doc).Signal() + DocumentEvents.ObjectReplaced.In(doc).Signal()
                 + DocumentEvents.GroupsChanged.In(doc).Signal() + DocumentEvents.AttributesChanged.In(doc).Signal() + CopiedGroups(doc).Signal()).PerTurn().Signal().Feed,
             commit => Commits.Commit(doc, commit.Name,
-                EditTransaction.Run(edit =>
-                    from owners in selected
-                    from admitted in IO.lift(Fault.Unless(commit.Selection.ForAll(expected => expected.IsSubsetOf(owners.Map(static row => row.Identity))),
-                        RhinoReason.Mismatched, commit.Selection))
-                    from changed in owners.Filter(row => commit.Selection.ForAll(expected => expected.Contains(row.Identity)))
-                        .IterM(row => Changed(doc, row.Owner, row.State, state => commit.Change(row.Identity, shown(row.Owner.Id, state)).Map(kept), edit))
-                    select unit),
-                new Redraw.AllViews(Deferred: true), echo: true).Map(unit)) { Atomic = true };
+                (from owners in selected
+                 from admitted in IO.lift(Fault.Unless(commit.Selection.ForAll(expected => expected.IsSubsetOf(owners.Map(static row => row.Identity))),
+                     RhinoReason.Mismatched, commit.Selection))
+                 from writes in owners.Filter(row => commit.Selection.ForAll(expected => expected.Contains(row.Identity)))
+                     .ChooseM(row => Staged(doc, row.Owner, row.State, state => commit.Change(row.Identity, shown(row.Owner.Id, state)).Map(kept)))
+                 from written in writes.IterM(identity)
+                 select written).Bracket(),
+                new Redraw.AllViews(Deferred: true), echo: true)) { Atomic = true };
     }
 
     // --- [STORAGE]
@@ -282,95 +282,74 @@ public sealed class CustomObjectDefinition<T>(
     // --- [DOCUMENTS]
 
     public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default)
-        => Commits.Commit(doc, Description.Singular, EditTransaction.Run(edit => Add(doc, state, edit, attributes, history)), new Redraw.Silent())
-            .OnMainThread;
+        => Commits.Commit(doc, Description.Singular,
+            (from made in Scopes.Acquired(ConstructParts(doc, state))
+             from owner in Place(doc, made[0], attributes, history)
+             from parts in Grouped(doc, owner, made.Tail)
+             select owner).Bracket(), new Redraw.Silent());
 
-    public IO<Guid> Add(RhinoDoc doc, T state, EditTransaction edit, Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default)
-        => (from made in Scopes.Acquired(ConstructParts(doc, state))
-            from owner in Place(doc, made[0], edit, attributes, history)
-            from parts in Grouped(doc, owner, made.Tail, edit)
-            select owner).Bracket().OnMainThread;
-
-    private IO<Guid> Place(RhinoDoc doc, RhinoObject made, EditTransaction edit, Option<ObjectAttributes> attributes, Option<HistoryRecord> history = default) {
+    private IO<Guid> Place(RhinoDoc doc, RhinoObject made, Option<ObjectAttributes> attributes, Option<HistoryRecord> history = default) {
         HistoryRecord? record = history.ValueUnsafe();
-        return edit.Apply(
-            from styled in IO.lift(() => attributes.Iter(held => made.Attributes = held))
-            from added in made switch {
-                CustomCurveObject curve => IO.lift(() => doc.Objects.AddRhinoObject(curve, record)),
-                CustomMeshObject mesh => IO.lift(() => doc.Objects.AddRhinoObject(mesh, record)),
-                CustomBrepObject brep => IO.lift(() => doc.Objects.AddRhinoObject(brep, record)),
-                CustomPointObject point => IO.lift(() => doc.Objects.AddRhinoObject(point, record)),
-                _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, made.ObjectType)),
-            }
-            from id in IO.lift(() => Conversions.Present(made.Id).Filter(id => doc.Objects.FindId(id) is not null).ToFin(Fault.Of(RhinoReason.Declined, Codec.Name)))
-            select id, id => Calls.Accepted(() => doc.Objects.Delete(id, quiet: true)));
+        return from styled in IO.lift(() => attributes.Iter(held => made.Attributes = held))
+               from added in made switch {
+                   CustomCurveObject curve => IO.lift(() => doc.Objects.AddRhinoObject(curve, record)),
+                   CustomMeshObject mesh => IO.lift(() => doc.Objects.AddRhinoObject(mesh, record)),
+                   CustomBrepObject brep => IO.lift(() => doc.Objects.AddRhinoObject(brep, record)),
+                   CustomPointObject point => IO.lift(() => doc.Objects.AddRhinoObject(point, record)),
+                   _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, made.ObjectType)),
+               }
+               from id in IO.lift(() => Conversions.Present(made.Id).Filter(id => doc.Objects.FindId(id) is not null).ToFin(Fault.Of(RhinoReason.Declined, Codec.Name)))
+               select id;
     }
 
-    private IO<Unit> Grouped(RhinoDoc doc, Guid owner, Seq<RhinoObject> parts, EditTransaction edit, Option<Group> prior = default)
+    private IO<Unit> Grouped(RhinoDoc doc, Guid owner, Seq<RhinoObject> parts, Option<Group> prior = default)
         => parts.IsEmpty ? unitIO :
             from attributes in Scopes.Acquired(Calls.Of(() => doc.Objects.FindId(owner)?.Attributes.Duplicate()))
             from independent in IO.lift(() => {
                 attributes.ObjectId = Guid.Empty;
                 attributes.RemoveFromAllGroups();
             })
-            from ids in parts.MapM(part => Place(doc, part, edit, Some(attributes)))
+            from ids in parts.MapM(part => Place(doc, part, Some(attributes)))
             let name = GroupName(owner)
             from existing in IO.lift(() => prior || Optional(doc.Groups.FindName(name))
                 .Filter(held => GroupMembers(doc, held.Index).Exists(member => member.Id == owner)))
             from joined in existing.Match(
                 Some: held => Calls.Accepted(() => doc.Groups.AddToGroup(held.Index, ids)),
-                None: () => AddGroup(doc, Some(name), owner.Cons(ids), edit))
+                None: () => AddGroup(doc, Some(name), owner.Cons(ids)))
             from members in IO.lift(() => (existing || Optional(doc.Groups.FindName(name)))
                 .Map(held => GroupMembers(doc, held.Index)).IfNone([]).Select(static member => member.Id).ToFrozenSet())
             from intact in IO.lift(() => Fault.Unless(members.Contains(owner) && ids.ForAll(members.Contains), RhinoReason.Mismatched, owner))
             select intact;
 
-    private static IO<Unit> AddGroup(RhinoDoc doc, Option<string> name, Seq<Guid> ids, EditTransaction edit)
-        => edit.Apply(IO.lift(() => Conversions.Present(name.Match(Some: label => doc.Groups.Add(label, ids), None: () => doc.Groups.Add(ids)))
-                .Bind(index => Optional(doc.Groups.FindIndex(index))).Map(static group => group.Id).ToFin(Fault.Of(RhinoReason.Declined, ids))),
-            id => Tables.Groups.TryFind(doc, id).Bind(found =>
-                found.Match(Some: group => Calls.Accepted(() => doc.Groups.Delete(group.Index)), None: () => unitIO))).Map(unit);
+    private static IO<Unit> AddGroup(RhinoDoc doc, Option<string> name, Seq<Guid> ids)
+        => EditTransaction.Keep(doc, ids)
+            >> EditTransaction.Created(
+                IO.lift(() => Conversions.Present(name.Match(Some: label => doc.Groups.Add(label, ids), None: () => doc.Groups.Add(ids))).ToFin(Fault.Of(RhinoReason.Declined, ids))),
+                index => Calls.Accepted(() => doc.Groups.IsDeleted(index) || doc.Groups.Delete(index))).Map(unit);
 
     public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)
-        => Commits.Commit(doc, Description.Singular, EditTransaction.Run(edit => Edit(doc, owner, change, edit)), new Redraw.Silent())
-            .Map(static _ => unit)
-            .OnMainThread;
+        => Commits.Commit(doc, Description.Singular,
+            (from held in IO.lift(() => State(owner))
+             from write in Staged(doc, owner, held, change)
+             from written in write.IfNone(unitIO)
+             select written).Bracket(), new Redraw.Silent());
 
-    public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change, EditTransaction edit)
-        => IO.lift(() => State(owner)).Bind(held => Changed(doc, owner, held, change, edit)).OnMainThread;
+    private IO<Option<IO<Unit>>> Staged(RhinoDoc doc, RhinoObject owner, T prior, Func<T, Fin<T>> change)
+        => IO.lift(() => change(prior)).Bind(next => EqualityComparer<T>.Default.Equals(prior, next)
+            ? IO.pure(Option<IO<Unit>>.None)
+            : from stored in IO.lift(() => Stored(owner.Geometry).ToFin(Fault.Of(RhinoReason.Missing, owner.Id)))
+              let assembly = Multipart(owner, stored)
+              from intact in IO.lift(() => Fault.Unless(Count(stored) is 1 || assembly.IsSome, RhinoReason.Mismatched, owner.Id))
+              from made in Scopes.Acquired(ConstructParts(doc, next))
+              select Some(Written(doc, owner, made, assembly.Map(static held => held.Members).IfNone(() => Seq(owner)), assembly.Map(static held => held.Group))));
 
-    private IO<Unit> Changed(RhinoDoc doc, RhinoObject owner, T prior, Func<T, Fin<T>> change, EditTransaction edit)
-        => IO.lift(() => change(prior)).Bind(next => unless(EqualityComparer<T>.Default.Equals(prior, next), (
-            from stored in IO.lift(() => Stored(owner.Geometry).ToFin(Fault.Of(RhinoReason.Missing, owner.Id)))
-            let id = owner.Id
-            from current in IO.lift(() => Fault.Unless(doc.Objects.FindId(id)?.RuntimeSerialNumber == owner.RuntimeSerialNumber,
-                RhinoReason.Taken, id))
-            let assembly = Multipart(owner, stored)
-            from intact in IO.lift(() => Fault.Unless(Count(stored) is 1 || assembly.IsSome, RhinoReason.Mismatched, id))
-            from made in Scopes.Acquired(ConstructParts(doc, next))
-            let previous = assembly.Map(static held => held.Members).IfNone(() => Seq(owner))
-            from retired in previous.Skip(made.Count).MapM(part => Retire(doc, part, edit))
-            from replaced in previous.Zip(made).MapM(pair => Replaced(doc, pair.First, pair.Second, edit))
-            from grouped in Grouped(doc, id, made.Skip(previous.Count), edit, assembly.Map(static held => held.Group))
-            select grouped).Bracket()).As());
-
-    private IO<Unit> Replaced(RhinoDoc doc, RhinoObject owner, RhinoObject next, EditTransaction edit)
-        => from original in edit.Hold(Calls.Copied(owner.Geometry))
+    private IO<Unit> Written(RhinoDoc doc, RhinoObject owner, Seq<RhinoObject> made, Seq<RhinoObject> previous, Option<Group> group)
+        => from current in IO.lift(() => Fault.Unless(doc.Objects.FindId(owner.Id)?.RuntimeSerialNumber == owner.RuntimeSerialNumber, RhinoReason.Taken, owner.Id))
            let id = owner.Id
-           let priorGrips = GripSet.Of(owner)
-           from replaced in edit.Apply(
-               ReplaceWithGrips(doc, id, next, priorGrips),
-               _ => Scopes.Acquired(IO.lift(() => Shell(original))).Bind(restored => ReplaceWithGrips(doc, id, restored, priorGrips)).Bracket())
-           select replaced;
-
-    private static IO<Unit> Retire(RhinoDoc doc, RhinoObject member, EditTransaction edit)
-        => from shape in edit.Hold(Calls.Copied(member.Geometry))
-           from attributes in edit.Hold(Calls.Of(member.Attributes.Duplicate))
-           let serial = member.RuntimeSerialNumber
-           let id = member.Id
-           from removed in edit.Apply(Calls.Accepted(() => doc.Objects.Delete(id, quiet: true)), _ => Calls.Accepted(() =>
-               doc.Objects.Undelete(serial) || doc.Objects.Add(shape, attributes) == id))
-           select removed;
+           from retired in previous.Skip(made.Count).IterM(part => Calls.Accepted(() => doc.Objects.Delete(part.Id, quiet: true)))
+           from replaced in previous.Zip(made).IterM(pair => ReplaceWithGrips(doc, pair.First.Id, pair.Second, GripSet.Of(pair.First)))
+           from grouped in Grouped(doc, id, made.Skip(previous.Count), group)
+           select grouped;
 
     private static IO<Unit> ReplaceWithGrips(RhinoDoc doc, Guid id, RhinoObject made, GripSet priorGrips)
         => use(() => new ObjRef(doc, id)).Bind(target => Calls.Accepted(() => doc.Objects.Replace(target, made))).Bracket()
@@ -491,27 +470,25 @@ public sealed class CustomObjectDefinition<T>(
            let members = current.Filter(static member => !member.IsDeleted && !member.IsInstanceDefinitionGeometry)
                .Choose(member => Copied(member).Filter(copy => changed.Contains(member.RuntimeSerialNumber) || copies.Contains((copy.Root, copy.Turn)))
                    .Map(copy => (Member: member, Copy: copy))).Strict()
-           from isolated in EditTransaction.Run(edit => members.IterM(row => DetachCopy(doc, row.Member, row.Copy, edit))
+           from isolated in EditTransaction.Joined(doc, members.IterM(row => DetachCopy(doc, row.Member, row.Copy))
                >> toSeq(members.Filter(static row => row.Copy.Turn != Guid.Empty)
                    .GroupBy(row => (row.Copy.Root, row.Copy.Turn, Motion: Stored(row.Member.Geometry).Map(Track))))
-                   .IterM(batch => GroupCopy(doc, toSeq(batch.Select(static row => row.Member)).Strict(), edit)))
+                   .IterM(batch => GroupCopy(doc, toSeq(batch.Select(static row => row.Member)).Strict())))
            from refreshed in _copiedGroups.SwapIO(_ => (doc.RuntimeSerialNumber, members.Map(static row => row.Copy.Root)
                .Concat(members.Filter(row => HasState(row.Member)).Map(static row => row.Member.Id)).Distinct().Strict()))
            select unit;
 
-    private IO<Unit> DetachCopy(RhinoDoc doc, RhinoObject member, Copy copy, EditTransaction edit) {
+    private IO<Unit> DetachCopy(RhinoDoc doc, RhinoObject member, Copy copy) {
         Seq<int> inherited = Groups(doc, member).Filter(group => GroupOwner(group.Name) == Some(copy.Root)
             || GroupMembers(doc, group.Index).Exists(source => source.Id == copy.Source || source.Id == copy.Root)).Map(static group => group.Index).Strict();
-        return when(!inherited.IsEmpty,
-            from prior in edit.Hold(Calls.Of(member.Attributes.Duplicate))
-            from next in Scopes.Acquired(Calls.Of(prior.Duplicate))
-            from separate in IO.lift(() => inherited.Iter(next.RemoveFromGroup))
-            from changed in edit.Apply(Calls.Accepted(() => doc.Objects.ModifyAttributes(member, next, quiet: true)),
-                _ => Calls.Accepted(() => doc.Objects.ModifyAttributes(member, prior, quiet: true)))
-            select changed).As();
+        return when(!inherited.IsEmpty, EditTransaction.Keep(doc, [member.Id]) >>
+            (from next in Scopes.Acquired(Calls.Of(member.Attributes.Duplicate))
+             from separate in IO.lift(() => inherited.Iter(next.RemoveFromGroup))
+             from changed in Calls.Accepted(() => doc.Objects.ModifyAttributes(member, next, quiet: true))
+             select changed).Bracket()).As();
     }
 
-    private IO<Unit> GroupCopy(RhinoDoc doc, Seq<RhinoObject> copies, EditTransaction edit) {
+    private IO<Unit> GroupCopy(RhinoDoc doc, Seq<RhinoObject> copies) {
         Seq<RhinoObject> ungrouped = copies.Filter(member => Stored(member.Geometry).Exists(stored => Count(stored) is 0
             ? OwnerOf(member).IsNone : Multipart(member, stored).IsNone)).Strict();
         return (from root in UniqueRoot(ungrouped.Filter(HasState))
@@ -519,7 +496,7 @@ public sealed class CustomObjectDefinition<T>(
                 from members in Complete(root, stored, ungrouped)
                 let ids = members.Map(static member => member.Id)
                 let name = GroupName(root.Id)
-                select AddGroup(doc, Conversions.Present(doc.Groups.FindName(name) is null, name), ids, edit))
+                select AddGroup(doc, Conversions.Present(doc.Groups.FindName(name) is null, name), ids))
             .IfNone(unitIO);
     }
 

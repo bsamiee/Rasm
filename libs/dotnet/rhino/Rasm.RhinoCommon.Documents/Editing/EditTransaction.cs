@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
@@ -10,9 +11,19 @@ namespace Rasm.RhinoCommon.Documents.Editing;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public sealed class EditTransaction {
-    private readonly record struct Restoration(Option<Guid> Object, bool Recorded, bool Created, IO<Unit> Run);
+    private readonly record struct Restoration(Option<(Guid Id, Option<Prior> Prior)> Object, bool Recorded, bool Created, IO<Unit> Run);
 
-    private readonly record struct Prior(uint Serial, Option<ObjectAttributes> Attributes, Option<(GeometryBase Geometry, ObjectAttributes Attributes)> Copy);
+    private sealed class Prior(RhinoObject found, Option<ObjectAttributes> attributes) {
+        internal uint Serial { get; } = found.RuntimeSerialNumber;
+
+        internal Option<ObjectAttributes> Attributes { get; } = attributes.Map(static row => row.Duplicate());
+
+        internal int Selection { get; } = found.IsSelected(checkSubObjects: false);
+
+        internal GripSet Grips { get; } = GripSet.Of(found);
+
+        internal Option<(GeometryBase Geometry, ObjectAttributes Attributes)> Copy { get; set; }
+    }
 
     private sealed class DocumentWrites(uint document) {
         internal uint Document { get; } = document;
@@ -27,7 +38,7 @@ public sealed class EditTransaction {
     private static readonly System.Threading.AsyncLocal<EditTransaction?> s_running = new();
 
     private readonly Stack<Restoration> _restorations = new();
-    private readonly System.Collections.Generic.HashSet<Guid> _objects = [];
+    private readonly Dictionary<Guid, Option<Prior>> _objects = [];
     private readonly Option<EditTransaction> _outer;
     private readonly Option<DocumentWrites> _writes;
     private readonly bool _undoable;
@@ -50,10 +61,10 @@ public sealed class EditTransaction {
 
     internal static IO<T> Joined<T>(RhinoDoc doc, IO<T> body) => Opened(doc, undoable: false, body, static (edit, run) => edit.Executed(run));
 
-    internal static IO<(Fin<T> Outcome, bool Shared)> Owned<T>(RhinoDoc doc, IO<T> body)
+    internal static IO<(Fin<T> Outcome, bool Shared, IO<Unit> Reselected)> Owned<T>(RhinoDoc doc, IO<T> body)
         => Opened(doc, undoable: true, body, static (edit, run) => edit.Executed(run).Try().runFin.As()
-                .Map(outcome => (outcome, edit._writes.Exists(static writes => writes.Shared))))
-            .Catch(static error => IO.pure<(Fin<T> Outcome, bool Shared)>((error, false))).As();
+                .Map(outcome => (outcome, edit._writes.Exists(static writes => writes.Shared), edit.Reselected)))
+            .Catch(static error => IO.pure<(Fin<T> Outcome, bool Shared, IO<Unit> Reselected)>((error, false, unitIO))).As();
 
     private static IO<TResult> Opened<T, TResult>(RhinoDoc doc, bool undoable, IO<T> body, Func<EditTransaction, IO<T>, IO<TResult>> run)
         => IO.env.Bind(caller => IO.env.Bind(scope =>
@@ -82,13 +93,21 @@ public sealed class EditTransaction {
         _restorations.Clear();
         _ = _outer.Filter(outer => !failed && !outer._closed).Iter(outer => outer.Adopt(held));
         bool undone = _undoable && !_writes.Exists(static writes => writes.Shared);
-        return failed ? toSeq(held.Filter(row => !(undone && row.Recorded)).OrderBy(static row => row.Created)).Map(static row => row.Run).Strict() : [];
+        return failed
+            ? toSeq(held.Filter(row => !(undone && row.Recorded)).OrderBy(static row => row.Created)).Map(static row => row.Run).Strict() + (_undoable ? [] : Seq(Reselected))
+            : [];
     }
 
     private void Adopt(Seq<Restoration> later) {
         foreach (Restoration row in later.Rev())
-            if ((!row.Recorded || _writes.IsSome) && row.Object.ForAll(_objects.Add))
+            if ((!row.Recorded || _writes.IsSome) && row.Object.ForAll(touched => Adopt(touched.Id, touched.Prior)))
                 _restorations.Push(row);
+    }
+
+    private bool Adopt(Guid id, Option<Prior> later) {
+        if (_objects.TryAdd(id, later)) return true;
+        _ = _objects[id].Filter(static held => held.Copy.IsNone).Iter(held => later.Filter(row => row.Serial == held.Serial).Iter(row => held.Copy = row.Copy));
+        return false;
     }
 
     // --- [WRITES]
@@ -121,7 +140,7 @@ public sealed class EditTransaction {
 
     internal static IO<Unit> Keep(RhinoDoc doc, Seq<Guid> ids)
         => IO.lift(() => Restoring().Iter(edit => ids.Choose(id => Optional(doc.Objects.FindId(id)))
-            .Iter(found => edit.Touch(doc, found.Id, Some(found), Optional(found.Attributes)))));
+            .Iter(found => edit.Touch(doc, found.Id, Some(found), Optional(found.Attributes), leaving: false))));
 
     internal static IO<T> Rewriting<T>(RhinoDoc doc, Seq<Guid> ids, IO<T> write)
         => from kept in Keep(doc, ids)
@@ -140,7 +159,7 @@ public sealed class EditTransaction {
                     Some((ObjectId: args.RhinoObject.Id, Left: Option<uint>.None, Prior: Optional(args.RhinoObject), Attributes: Optional(args.OldAttributes)))))
             .Subscribe(row => Running(writes).Match(
                 Some: edit => {
-                    if (!edit._closed) edit.Touch(doc, row.ObjectId, row.Prior, row.Attributes);
+                    if (!edit._closed) edit.Touch(doc, row.ObjectId, row.Prior, row.Attributes, leaving: row.Left.IsSome);
                     row.Left.Iter(serial => writes.Revisions[row.ObjectId] = serial);
                 },
                 None: () => {
@@ -161,22 +180,38 @@ public sealed class EditTransaction {
         => Optional(args.TheObject).Filter(static made => !made.IsInstanceDefinitionGeometry)
             .Map(made => (args.ObjectId, Left: Some(made.RuntimeSerialNumber), Prior: Option<RhinoObject>.None, Attributes: Option<ObjectAttributes>.None));
 
-    private void Touch(RhinoDoc doc, Guid id, Option<RhinoObject> found, Option<ObjectAttributes> attributes)
-        => _ = _writes.Filter(held => held.Document == doc.RuntimeSerialNumber && !found.Exists(static row => row.IsInstanceDefinitionGeometry) && _objects.Add(id)).Iter(writes => {
-            bool recording = doc.UndoRecordingIsActive;
-            Option<Prior> prior = found.Map(held => new Prior(
-                held.RuntimeSerialNumber,
-                attributes.Map(static row => row.Duplicate()),
-                Conversions.Present(!recording, held).Map(static row => (row.Geometry.Duplicate(), row.Attributes.Duplicate()))));
-            _ = prior.Bind(static row => row.Attributes).Iter(row => _scope.Resources.Acquire(row));
-            _ = prior.Bind(static row => row.Copy).Iter(row => {
-                _scope.Resources.Acquire(row.Geometry);
-                _scope.Resources.Acquire(row.Attributes);
-            });
-            _ = writes.Revisions.TryAdd(id, prior.Map(static row => row.Serial).IfNone(0u));
-            _restorations.Push(new(Some(id), Recorded: true, Created: false, IO.lift(() =>
-                RhinoDoc.FromRuntimeSerialNumber(writes.Document) is { IsClosing: false } open ? Restored(open, id, prior, writes) : unit)));
+    private void Touch(RhinoDoc doc, Guid id, Option<RhinoObject> found, Option<ObjectAttributes> attributes, bool leaving)
+        => _ = _writes.Filter(held => held.Document == doc.RuntimeSerialNumber && !found.Exists(static row => row.IsInstanceDefinitionGeometry)).Iter(writes => {
+            if (!_objects.ContainsKey(id)) First(writes, id, found.Map(held => new Prior(held, attributes)));
+            _ = _objects[id].Filter(held => leaving && held.Copy.IsNone && !doc.UndoRecordingIsActive)
+                .Iter(held => found.Filter(row => row.RuntimeSerialNumber == held.Serial).Iter(row => {
+                    (GeometryBase geometry, ObjectAttributes style) = (row.Geometry.Duplicate(), held.Attributes.Map(static prior => prior.Duplicate()).IfNone(row.Attributes.Duplicate));
+                    _scope.Resources.Acquire(geometry);
+                    _scope.Resources.Acquire(style);
+                    held.Copy = (geometry, style);
+                }));
         });
+
+    private void First(DocumentWrites writes, Guid id, Option<Prior> prior) {
+        _ = prior.Bind(static row => row.Attributes).Iter(row => _scope.Resources.Acquire(row));
+        _objects.Add(id, prior);
+        _ = writes.Revisions.TryAdd(id, prior.Map(static row => row.Serial).IfNone(0u));
+        _restorations.Push(new(Some((id, prior)), Recorded: true, Created: false, IO.lift(() =>
+            RhinoDoc.FromRuntimeSerialNumber(writes.Document) is { IsClosing: false } open ? Restored(open, id, prior, writes) : unit)));
+    }
+
+    private IO<Unit> Reselected
+        => IO.lift(() => _writes.Bind(static writes => Optional(RhinoDoc.FromRuntimeSerialNumber(writes.Document))).Filter(static doc => !doc.IsClosing))
+            .Bind(open => open.Traverse(doc => toSeq(_objects)
+                .Choose(static row => row.Value.Filter(static prior => prior.Selection > 0 || prior.Grips is not GripSet.Off).Map(prior => (Id: row.Key, Prior: prior))).Strict()
+                .IterM(row => Reselect(doc, row.Id, row.Prior))).As()).Map(unit);
+
+    private static IO<Unit> Reselect(RhinoDoc doc, Guid id, Prior prior)
+        => IO.lift(() => Optional(doc.Objects.FindId(id))).Bind(found => found.Traverse(live =>
+            IO.lift(() => Conversions.Present(prior.Selection > 0 && live.IsSelected(checkSubObjects: false) is 0, live).Iter(held => ignore(held.Select(
+                on: true, syncHighlight: true, persistentSelect: prior.Selection is 2, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true))))
+            >> when(prior.Grips is not GripSet.Off && !live.GripsOn,
+                Grips.Show(doc, new ObjectTarget.Ids([id]), prior.Grips).Map(unit) | @catch(static error => !error.Is(Errors.Cancelled), static _ => unitIO)).As()).As()).Map(unit);
 
     private static Fin<Unit> Restored(RhinoDoc doc, Guid id, Option<Prior> prior, DocumentWrites writes) {
         Option<RhinoObject> live = Optional(doc.Objects.FindId(id));

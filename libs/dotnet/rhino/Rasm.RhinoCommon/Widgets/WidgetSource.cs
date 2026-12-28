@@ -77,9 +77,9 @@ public static class WidgetSource {
                         Option<(RhinoObject Owner, Target<TState> Target)> target = Current();
                         return Fault.Unless(commit.Selection.ForAll(keys => keys.Count is 1 && target.Exists(row => keys.Contains(row.Target.Identity))),
                             RhinoReason.Mismatched, commit.Selection).Map(_ => target);
-                    }).Bind(selected => selected.Map(held => Commits.Commit(doc, commit.Name, EditTransaction.Run(edit =>
-                        objects.Edit(doc, held.Owner, value => commit.Change(held.Target.Identity, value), edit)),
-                        new Redraw.AllViews(Deferred: true)).Map(unit)).IfNone(unitIO)).OnMainThread) { Atomic = true };
+                    }).Bind(selected => selected.Map(held => Commits.Commit(doc, commit.Name,
+                        objects.Edit(doc, held.Owner, value => commit.Change(held.Target.Identity, value)),
+                        new Redraw.AllViews(Deferred: true))).IfNone(unitIO)).OnMainThread) { Atomic = true };
             return multipart ? new WidgetSource<TState>.State(source, new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) })
                 : new WidgetSource<TState>.State(source, new WidgetHost.Grips(doc, id)) {
                     Responses = new() {
