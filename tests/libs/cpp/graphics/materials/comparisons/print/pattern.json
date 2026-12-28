@@ -14,22 +14,22 @@
         "reference": "Ancient Patterns - Various Civilizations/Arabic/ATS_Arabic_6.png#render,hand",
         "width": 0.12,
         "families": ["ornament", "interlace", "eight-point star"],
-        "source": "Brass scrolls follow a diagonal axis in the central octagon and a horizontal axis in the corner lozenges. Repeat (1 + sqrt(2)) × 50 mm.",
+        "source": "Diagonal scroll axis in the octagon, horizontal in the corner lozenges. Repeat (1 + sqrt(2)) × 50 mm.",
         "fields": {
-            "bands": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.05, "strap": { "width": 0.145, "gap": 0.024 } },
+            "bands": { "stage": "field_ornament", "base": "octagon_stars", "size": 0.05, "place": { "origin": [0.06035534, 0.06035534, 0] }, "strap": { "width": 0.095, "gap": 0.014 } },
             "scroll": {
                 "stage": "field_stroke",
                 "period": [0.12071068, 0.12071068],
                 "width": 1,
                 "reach": 0.002,
-                "waypoints": { "unit": 0.001, "region": "M-19 -46H19L46 -19V19L19 46H-19L-46 19V-19Z", "leaf": "M0 0Q1 -1.1 2 0Q1 1.1 0 0Z", "scroll": { "width": 1.3, "clearance": 1.4, "leaf": 9, "angle": 0.87, "turn": 8.7, "shrink": 0.72, "taper": 0.79, "axis": [1, 1], "ranks": 5 } }
+                "waypoints": { "unit": 0.001, "region": "M37 4H83L116 37V83L83 116H37L4 83V37Z", "leaf": "M0 0Q1 -1.1 2 0Q1 1.1 0 0Z", "scroll": { "width": 2.2, "clearance": 0.9, "leaf": 9, "angle": 0.87, "turn": 8.7, "shrink": 0.72, "taper": 0.94, "axis": [1, 1], "ranks": 5 } }
             },
             "corner": {
                 "stage": "field_stroke",
                 "period": [0.12071068, 0.12071068],
                 "width": 1,
                 "reach": 0.002,
-                "waypoints": { "unit": 0.001, "region": "M60.355 33L87.71 60.355L60.355 87.71L33 60.355Z", "leaf": "M0 0Q1 -1.1 2 0Q1 1.1 0 0Z", "scroll": { "width": 0.95, "clearance": 1.1, "leaf": 6, "angle": 0.87, "turn": -8.7, "shrink": 0.72, "taper": 0.79, "axis": [1, 0], "ranks": 4 } }
+                "waypoints": { "unit": 0.001, "region": "M0 -32L32 0L0 32L-32 0Z", "leaf": "M0 0Q1 -1.1 2 0Q1 1.1 0 0Z", "scroll": { "width": 1.7, "clearance": 0.75, "leaf": 6, "angle": 0.87, "turn": -8.7, "shrink": 0.72, "taper": 0.94, "axis": [1, 0], "ranks": 4 } }
             }
         },
         "formed": [
