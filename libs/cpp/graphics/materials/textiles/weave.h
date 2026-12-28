@@ -204,26 +204,6 @@ struct Thread_lap {
     float shift MEANING("Meters a thread has run on where it meets its copy there");
     float round MEANING("Meters after which it comes round to its start, 0 for one that never does");
 
-    static auto of(const int2 across, const int2 along, const float2 step) -> Thread_lap {
-        struct Shared {
-            int2 left;
-            int2 first;
-            int2 second;
-        };
-
-        const Shared found = fold(
-            Steps<40U>(),
-            Shared{across, int2(1, 0), int2(0, 1)},
-            [](const uint, const Shared held) {
-                const int times = held.left.x / held.left.y;
-                return Shared{int2(held.left.y, held.left.x - times * held.left.y), held.second, held.first - times * held.second};
-            },
-            [](const Shared held) { return held.left.y != 0; });
-        const float whole = float(found.left.x);
-        const float area = metal::abs(float(across.x) * float(along.y) - float(across.y) * float(along.x));
-        return {metal::abs(whole) * step.x, metal::sign(whole) * float(found.first.x * along.x + found.first.y * along.y) * step.y, safe_div(area, metal::abs(whole)) * step.y};
-    }
-
     auto laps(const float number) const -> float { return threads > 0.0F ? metal::floor((number + 0.5F) / threads) : 0.0F; }
 };
 
@@ -291,11 +271,7 @@ inline auto material_weave::spacings() const -> metal::array<Pattern_steps, 3> {
         const Order_extent extent = order_extent(order, [&](const material_yarn_run run) { return run.pitch > 0.0F ? run.pitch : yarns_of(side, run.yarn)->pitch; });
         return float(yarn_repeat(ground.repeat()[side], uint(extent.yarns))) * extent.length / extent.yarns;
     };
-    return {
-        {Pattern_steps{float2(length(0U, ends), 0.0F), float2(0.0F, length(1U, picks)), grain},
-            dye_steps(warp.yarn.dyeing, warp.pitch, true, grain),
-            dye_steps(weft.yarn.dyeing, weft.pitch, false, grain)}
-    };
+    return {{Pattern_steps{float2(length(0U, ends), 0.0F), float2(0.0F, length(1U, picks)), grain}, warp.yarn.dyeing.steps(warp.pitch, true, grain), weft.yarn.dyeing.steps(weft.pitch, false, grain)}};
 }
 
 template <bool Embedded>
@@ -319,9 +295,11 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
     const float2 units(unit(0U), unit(1U));
     const Pattern_period period(edged ? float2(0.0F, held.period.length.y) : held.period.length, held.period.stretch);
     const Repeating_lattice frame = repeating(metal::float2x2(float2(units.x * pitch.x, 0.0F), float2(0.0F, units.y * pitch.y)), period, grain);
-    const auto lapping = [&](const uint side) {
-        const uint other = 1U - side;
-        return Thread_lap::of(int2(frame.steps[0][side], frame.steps[1][side]), int2(frame.steps[0][other], frame.steps[1][other]), float2(units[side], units[other] * pitch[other]));
+    const auto lapping = [&](const uint side) -> Thread_lap {
+        const auto taken = [&](const int2 step) { return float2(side == 0U ? step.yx : step); };
+        const Lattice_tiling whole = lattice_tiling(metal::float2x2(taken(frame.steps[0]), taken(frame.steps[1])));
+        const float run = units[1U - side] * pitch[1U - side];
+        return {float(whole.period.y) * units[side], float(whole.slant) * run, float(whole.period.x) * run};
     };
     const metal::array<Thread_lap, 2> laps{{lapping(0U), lapping(1U)}};
     const float2 facing(back ? -1.0F : 1.0F, 1.0F);
@@ -417,11 +395,10 @@ inline auto material_weave::woven(const Surface_state held) const -> Cloth_layer
         const material_dyeing dyeing = yarns->yarn.dyeing;
         const auto laid = [&] {
             const float2 across = side == 0U ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
-            const float2 place = frame.laid * (across * center + across.yx * along);
             const float home = number - laps[side].laps(number) * laps[side].threads;
-            const uint draw = branch(seed, 20U + side);
-            const auto stretched = [&] { return dyed_along(dyeing, own, repeating(dye_steps(dyeing, pitch[side], side == 0U, grain), period), place, span, as_type<uint>(int(home)), draw); };
-            return bathed(dyeing, dyeing.stretches.count > 0U ? stretched() : own, held.stock, place, frame.laid * metal::float2x2(across.yx, across * pitch[side]), home, span, draw);
+            const float2 place = frame.laid * (across * center + across.yx * along);
+            const float2 turns = repeating(dyeing.steps(pitch[side], side == 0U, grain), period).inverse * place;
+            return dyeing(own, turns, held.stock, place, frame.laid * metal::float2x2(across.yx, across * pitch[side]), home, span, branch(seed, 20U + side));
         };
         return dyeing.stretches.count + dyeing.baths.count > 0U ? laid() : own;
     };
