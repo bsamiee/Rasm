@@ -15,29 +15,16 @@
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Playback and capability reads require the main thread before session lookup", "[rhino][render]") {
+TEST_CASE("Sessions are read and controlled on the main thread alone, and an absent one reads as no rows", "[rhino][render]") {
     ON::Begin();
     const auto id = test::new_uuid();
-    SECTION("Playback") { CHECK(test::worker_then_caller(rhino_render_session_pause, id, true) == std::array{rhino_status_declined, rhino_status_missing}); }
+    const auto command = GENERATE(rhino_render_session_command_pause, rhino_render_session_command_resume, rhino_render_session_command_stop, rhino_render_session_command_close);
+    CHECK(test::worker_then_caller(rhino_render_session_control, id, command) == std::array{rhino_status_declined, rhino_status_missing});
 
-    SECTION("Session or renderer lookup") {
-        const bool by_renderer = GENERATE(false, true);
-        CAPTURE(by_renderer);
-        const rhino_render_session_request request{
-            .id = id,
-            .document = CRhinoDoc::NullRuntimeSerialNumber,
-            .order = rhino_render_session_order_most_recent,
-            .by_renderer = by_renderer,
-            .quiescent = false,
-            .initializing = false,
-            .reserved = 0U
-        };
-        rhino_render_session state{};
-        state.can_pause = true;
-        CHECK(test::off_main_thread(rhino_render_session_read, &request, &state) == rhino_status_declined);
-        CHECK_FALSE(state.can_pause);
-        CHECK(rhino_render_session_read(&request, &state) == rhino_status_missing);
-    }
+    unsigned deliveries{};
+    const rhino_render_session_request request{.id = id, .renderer = {}, .document = CRhinoDoc::NullRuntimeSerialNumber, .quiescent = false, .initializing = false, .reserved = {}};
+    CHECK(test::worker_then_caller(rhino_render_sessions_read, &request, test::counting_rows(deliveries)) == std::array{rhino_status_declined, rhino_status_missing});
+    CHECK(deliveries == 0U);
 }
 
 TEST_CASE("Window creation and overlays require the main thread before document lookup", "[rhino][render]") {

@@ -45,7 +45,7 @@ constexpr std::size_t slot_count{16U};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-struct Pipeline final : Display_registration {
+struct Pipeline final : values::Live_registration {
     values::Registration<rhino_pipeline_callbacks> callbacks;
     const ON_ClassId* identity{};
     rhino_pipeline_stage_flags replaced;
@@ -60,7 +60,7 @@ struct Pipeline final : Display_registration {
     ~Pipeline();
 };
 
-class Frame_start final : public CRhinoDisplayConduit, public Display_registration {
+class Frame_start final : public CRhinoDisplayConduit, public values::Live_registration {
 public:
     explicit Frame_start(values::Registration<rhino_frame_start_callbacks> registration);
 
@@ -246,7 +246,7 @@ auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino
                 return values::require(RegisterDisplayPipeline(&identity, id, name, pipeline.wireframe, pipeline.shaded), values::Rhino_error::declined).and_then([&] {
                     held->identity = &identity;
                     reset_pipelines();
-                    return Display_registration::adopt(std::move(held));
+                    return values::Live_registration::adopt(std::move(held));
                 });
             });
         },
@@ -264,7 +264,7 @@ auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) 
         return displays.registrations.add([&] {
             auto conduit = std::make_shared<Frame_start>(values::Registration{callbacks, displays.closing});
             conduit->Enable();
-            return values::require(conduit->IsEnabled(), values::Rhino_error::declined).and_then([&] { return Display_registration::adopt(std::move(conduit)); });
+            return values::require(conduit->IsEnabled(), values::Rhino_error::declined).and_then([&] { return values::Live_registration::adopt(std::move(conduit)); });
         });
     });
 }

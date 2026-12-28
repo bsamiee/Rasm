@@ -14,9 +14,9 @@ public enum SceneEdit {
 // --- [BENCHMARKS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Render")]
-public class SceneBatchBenchmarks {
-    private SceneBatch _pending = SceneBatch.Unchanged;
-    private SceneBatch _changes = SceneBatch.Unchanged;
+public class SceneChangesBenchmarks {
+    private SceneChanges _pending = SceneChanges.None;
+    private SceneChanges _changes = SceneChanges.None;
     private ulong _expected;
 
     [Params(256, 1_024, 4_096, 16_384)]
@@ -32,13 +32,13 @@ public class SceneBatchBenchmarks {
             (int material, DeterministicLcg after) = next.NextInt(0, 64);
             return (((uint)index, Transform.Translation(origin.X, origin.Y, origin.Z), (uint)material), after);
         }).Items;
-        _pending = new SceneBatch {
+        _pending = new SceneChanges {
             Transforms = toHashMap(rows.Select(static row => (row.Id, row.Pose))),
             Materials = toHashMap(rows.Select(static row => (row.Id, row.Material))),
         };
         _changes = Edit switch {
-            SceneEdit.MoveOne => new SceneBatch { Transforms = toHashMap(Seq((rows[0].Id, Transform.Translation(Vector3d.XAxis) * rows[0].Pose))) },
-            SceneEdit.ReplaceAll => new SceneBatch {
+            SceneEdit.MoveOne => new SceneChanges { Transforms = toHashMap(Seq((rows[0].Id, Transform.Translation(Vector3d.XAxis) * rows[0].Pose))) },
+            SceneEdit.ReplaceAll => new SceneChanges {
                 Transforms = toHashMap(rows.Select(static row => (row.Id, Transform.Translation(Vector3d.XAxis) * row.Pose))),
                 Materials = toHashMap(rows.Select(static row => (row.Id, row.Material + 1u))),
             },
@@ -47,12 +47,12 @@ public class SceneBatchBenchmarks {
     }
 
     [Benchmark]
-    public SceneBatch Combine() => _pending.Combine(_changes);
+    public SceneChanges Combine() => _pending.Combine(_changes);
 
     [GlobalCleanup]
     public void Verify() => DigestValidator.RequireEqual(nameof(Combine), _expected, Digest(Combine()));
 
-    private ulong Digest(SceneBatch merged) {
+    private ulong Digest(SceneChanges merged) {
         DigestValidator.Require(nameof(Combine), merged.Transforms.Count == Instances && merged.Materials.Count == Instances
             && _pending.Transforms.ForAll(row => merged.Transforms[row.Key] == _changes.Transforms.Find(row.Key).IfNone(row.Value))
             && _pending.Materials.ForAll(row => merged.Materials[row.Key] == _changes.Materials.Find(row.Key).IfNone(row.Value)));

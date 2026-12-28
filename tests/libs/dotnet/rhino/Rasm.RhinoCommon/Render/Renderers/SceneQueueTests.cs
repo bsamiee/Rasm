@@ -14,7 +14,7 @@ namespace Rasm.RhinoCommon.Tests.Render.Renderers;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-public sealed class SceneFeedTests(Fixtures fixtures) {
+public sealed class SceneQueueTests(Fixtures fixtures) {
     [Fact(Timeout = 30_000)]
     public async Task EditingTheAssignedEnvironmentPublishesItsNewColorWithoutReassigningIt() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
@@ -34,13 +34,13 @@ public sealed class SceneFeedTests(Fixtures fixtures) {
             })
             from active in Calls.Of(() => doc.Views.ActiveView)
             from view in use(() => new ViewInfo(active.ActiveViewport))
-            from feed in SceneFeed.Of(new FeedSource.Document(doc, view), FeedPolicy.Viewport, Some(wake))
-            from created in feed.World
-            from initial in feed.Take
+            from queue in SceneQueue.Of(new QueueSource.Document(doc, view), QueuePolicy.Viewport, Some(wake))
+            from created in queue.World
+            from initial in queue.Take
             let original = Assert.Single(initial.Environments[Usage].ToSeq())
             let colors = new HostEvent<(SceneEnvironment Environment, Color Color)>(nameof(RenderSettings.EnvironmentUsage.Background), publish => HostEvent.Of(updates).Within(_ =>
-                from batch in feed.Take
-                from received in batch.Environments.Find(Usage).Bind(identity).Traverse(changed => feed.Content(changed.Id).Map(content => {
+                from batch in queue.Take
+                from received in batch.Environments.Find(Usage).Bind(identity).Traverse(changed => queue.Content(changed.Id).Map(content => {
                     RenderEnvironment held = Assert.Single(content.Environment.ToSeq());
                     using SimulatedEnvironment current = held.SimulateEnvironment(isForDataOnly: false);
                     publish((changed, current.BackgroundColor));

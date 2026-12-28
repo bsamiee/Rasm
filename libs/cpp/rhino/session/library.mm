@@ -23,6 +23,8 @@
 #include "rhino/events/watchers.hpp"
 #include "rhino/render/contents.h"
 #include "rhino/render/holds.hpp"
+#include "rhino/render/realtime.h"
+#include "rhino/render/realtime.hpp"
 #include "rhino/session/interface_digest.h"
 #include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
@@ -41,7 +43,6 @@
 #include "rhino/viewport/picks.h"
 #include "rhino/viewport/picks.hpp"
 #include "rhino/viewport/pipelines.h"
-#include "rhino/viewport/realtime.h"
 #include "rhino/viewport/settings.h"
 #include "rhino/widgets/drawing/evaluations.hpp"
 #include "rhino/widgets/drawing/model.hpp"
@@ -119,6 +120,7 @@ Session::Session(const ON_UUID& product)
     : document{std::make_unique<rhino::document::Leases>(reserve_pools(rhino::document::Leases::pool_count))},
       events{std::make_unique<rhino::events::Watchers>(product, reserve_pools(rhino::events::Watchers::pool_count), closing.get_token())},
       render{std::make_unique<rhino::render::Display_updates>(reserve_pools(rhino::render::Display_updates::pool_count))},
+      realtime{std::make_unique<rhino::render::Realtime_modes>(reserve_pools(rhino::render::Realtime_modes::pool_count), closing.get_token())},
       viewport{std::make_shared<rhino::viewport::Displays>(reserve_pools(rhino::viewport::Displays::pool_count), closing.get_token())},
       widgets{std::make_unique<rhino::widgets::State>(product, viewport, reserve_pools(rhino::widgets::State::pool_count))} {}
 
@@ -131,7 +133,12 @@ auto release(Session& session, rhino_handle handle) -> std::expected<void, value
         return [&component, handle](
                    values::Rhino_error refusal) { return refusal == values::Rhino_error::mismatched ? component.release(handle) : std::expected<void, values::Rhino_error>{std::unexpected{refusal}}; };
     };
-    return session.document->release(handle).or_else(otherwise(*session.events)).or_else(otherwise(*session.render)).or_else(otherwise(*session.viewport)).or_else(otherwise(*session.widgets));
+    return session.document->release(handle)
+        .or_else(otherwise(*session.events))
+        .or_else(otherwise(*session.render))
+        .or_else(otherwise(*session.realtime))
+        .or_else(otherwise(*session.viewport))
+        .or_else(otherwise(*session.widgets));
 }
 
 constexpr values::Overloaded session_member{
@@ -212,6 +219,16 @@ extern "C" rhino_status rhino_content_hold_add(rhino_session* session, int32_t e
     return entry<&Session::render>(session, values::borrowed(handle), std::bind_back(&render::Display_updates::begin, expected_changes, wait_cursor));
 }
 
+// --- [REALTIME_MODES]
+
+extern "C" rhino_status rhino_realtime_mode_register(rhino_session* session, const rhino_realtime_mode* mode, rhino_realtime_callbacks callbacks, rhino_handle* handle) noexcept {
+    return entry<&Session::realtime>(session, values::borrowed(handle), std::bind_back(&render::Realtime_modes::add, callbacks), values::borrowed(mode));
+}
+
+extern "C" rhino_status rhino_realtime_state_set(rhino_session* session, rhino_handle mode, uint32_t instance, const rhino_realtime_state* state) noexcept {
+    return entry<&Session::realtime>(session, std::bind_back(&render::Realtime_modes::show, mode, instance), values::borrowed(state));
+}
+
 // --- [DRAWINGS]
 
 extern "C" rhino_status rhino_drawing_add(rhino_session* session, const rhino_drawing* drawing, rhino_handle* handle) noexcept {
@@ -233,15 +250,6 @@ extern "C" rhino_status rhino_pipeline_register(rhino_session* session, const rh
 
 extern "C" rhino_status rhino_frame_start_add(rhino_session* session, rhino_frame_start_callbacks callbacks, rhino_handle* handle) noexcept {
     return entry<&Session::viewport>(session, values::borrowed(handle), std::bind_back(viewport::add_frame_start, callbacks));
-}
-
-extern "C" rhino_status rhino_realtime_mode_register(rhino_session* session, const rhino_realtime_mode* mode, rhino_realtime_callbacks callbacks, rhino_handle* handle) noexcept {
-    return entry<&Session::viewport>(session, values::borrowed(handle), std::bind_back(viewport::register_mode, callbacks), values::borrowed(mode));
-}
-
-extern "C" rhino_status rhino_realtime_state_set(rhino_session* session, rhino_handle mode, uint32_t instance, const rhino_realtime_state* state) noexcept {
-    return entry<&Session::viewport>(
-        session, [mode, instance](const viewport::Displays& held, const rhino_realtime_state& stated) { return viewport::set_mode_state(held, mode, instance, stated); }, values::borrowed(state));
 }
 
 extern "C" rhino_status rhino_viewport_settings_add(rhino_session* session, const rhino_viewport_settings* settings, rhino_handle* handle) noexcept {

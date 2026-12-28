@@ -56,34 +56,34 @@ typedef struct rhino_render_session {
     bool valuable;
     bool canceled;
     bool can_pause;
-    uint8_t reserved;
+    bool newest;
+    bool oldest;
+    uint8_t reserved[3];
 } rhino_render_session;
-
-typedef enum rhino_render_session_order : uint32_t { rhino_render_session_order_most_recent, rhino_render_session_order_oldest } rhino_render_session_order;
 
 typedef struct rhino_render_session_request {
     rhino_uuid id;
+    rhino_uuid renderer;
     uint32_t document;
-    rhino_render_session_order order;
-    bool by_renderer;
     bool quiescent;
     bool initializing;
-    uint8_t reserved;
+    uint8_t reserved[2];
 } rhino_render_session_request;
+
+typedef enum rhino_render_session_command : uint32_t {
+    rhino_render_session_command_pause,
+    rhino_render_session_command_resume,
+    rhino_render_session_command_stop,
+    rhino_render_session_command_close
+} rhino_render_session_command;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] rhino_status rhino_render_start(uint32_t document, const rhino_render_request* request, rhino_render_launch* result);
 
-[[gnu::nothrow]] rhino_status rhino_render_session_read(const rhino_render_session_request* request, rhino_render_session* session);
+[[gnu::nothrow]] rhino_status rhino_render_sessions_read(const rhino_render_session_request* request, rhino_rows sessions);
 
-[[gnu::nothrow]] rhino_status rhino_render_sessions_read(uint32_t document, rhino_uuid renderer, bool quiescent, bool initializing, rhino_rows sessions);
-
-[[gnu::nothrow]] rhino_status rhino_render_session_pause(rhino_uuid id, bool paused);
-
-[[gnu::nothrow]] rhino_status rhino_render_session_stop(rhino_uuid id);
-
-[[gnu::nothrow]] rhino_status rhino_render_session_close(rhino_uuid id);
+[[gnu::nothrow]] rhino_status rhino_render_session_control(rhino_uuid id, rhino_render_session_command command);
 
 #pragma clang assume_nonnull end
 

@@ -2,10 +2,10 @@
 
 #include <stdint.h>
 
-#include "rhino/render/windows.h"
 #include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/identities.h"
+#include "windows.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -71,12 +71,13 @@ typedef enum rhino_realtime_mouse_click : uint32_t { rhino_realtime_mouse_click_
 
 typedef struct rhino_realtime_event {
     void* _Nullable pipeline;
-    const void* _Nullable view;
+    const rhino_render_view* _Nullable view;
     const void* _Nullable viewport;
     const void* _Nullable mesh;
     const void* _Nullable material;
     rhino_uuid session;
     rhino_uuid mode;
+    rhino_uuid viewport_id;
     uint32_t document;
     uint32_t instance;
     int32_t width;
@@ -101,24 +102,15 @@ typedef struct rhino_realtime_state {
     double progress;
     int32_t pass;
     int32_t maximum_passes;
+    uint32_t frame;
     bool started;
     bool completed;
     bool frame_available;
     bool paused;
     bool locked;
     bool post_effects;
-    uint8_t reserved[2];
+    uint8_t reserved[6];
 } rhino_realtime_state;
-
-typedef struct rhino_realtime_camera {
-    void* view;
-    void* _Nullable viewport;
-    double blur_distance;
-    double blur_aperture;
-    double blur_jitter;
-    uint32_t blur_samples;
-    rhino_focal_blur blur;
-} rhino_realtime_camera;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -126,11 +118,7 @@ typedef struct rhino_realtime_camera {
 
 [[gnu::nothrow]] rhino_status rhino_realtime_state_set(rhino_session* session, rhino_handle mode, uint32_t instance, const rhino_realtime_state* state);
 
-[[gnu::nothrow]] rhino_status rhino_realtime_camera_read(const void* view, const void* _Nullable viewport, rhino_realtime_camera* camera);
-
-[[gnu::nothrow]] rhino_status rhino_realtime_mesh_read(const void* mesh, void* copy);
-
-[[gnu::nothrow]] rhino_status rhino_realtime_material_read(const void* material, rhino_rows archive);
+[[gnu::nothrow]] rhino_status rhino_realtime_copy(const void* source, void* copy);
 
 #pragma clang assume_nonnull end
 
