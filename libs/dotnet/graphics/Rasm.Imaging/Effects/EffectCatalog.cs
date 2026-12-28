@@ -51,7 +51,7 @@ public sealed class EffectCatalog {
         Registered("fire", EffectStage.SceneLight, EffectFamily.Atmosphere,
             ["flames", "embers", "fire"], static (NoiseTexture state) => state.Warp) with { Exposure = 0f, Preset = nameof(NoiseTexture.Fire), State = NoiseTexture.Fire },
         Registered("particle-field", EffectStage.SceneLight, EffectFamily.Atmosphere,
-            ["sparks", "dust", "flakes", "bokeh"], static (ParticleField state) => state.Elements.Density.Value) with { Exposure = 0f },
+            ["motes", "dust", "bokeh", "floating lights"], static (ParticleField state) => state.Elements.Density.Value) with { Exposure = 0f },
         Registered<Weather>("weather", EffectStage.SceneLight, EffectFamily.Atmosphere, ["rain", "snow", "sleet", "storm", "blizzard"]) with { Exposure = 0f },
         Registered<WetPane>("wet-pane", EffectStage.SceneLight, EffectFamily.Optics, ["raindrops", "window", "fogged glass", "wiper", "condensation"]) with { Exposure = 0f },
         Registered<Lightning>("lightning", EffectStage.SceneLight, EffectFamily.Atmosphere, ["bolt", "storm", "arc", "electric"]) with { Exposure = 0f },
