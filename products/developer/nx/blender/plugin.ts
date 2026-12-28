@@ -32,7 +32,6 @@ const Options = Schema.Struct({
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const globIn = (dir: string, name: string) => posix.join(escapeGlob(dir), name);
-const systems = (targets: readonly string[]) => Array.dedupe(Array.getSomes(targets.map(NxWorkspace.platform)));
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
@@ -76,18 +75,13 @@ const plugin = Plugin({
             const closure = owner === undefined ? [] : (workspaces.get(owner)?.localDependencies(root) ?? []);
             const lock = yield* BlenderManifest.readLock(workspaceRoot, owner);
             const supportedPlatforms = declared.requiredPlatforms(lock).platforms;
-            const platforms = systems(supportedPlatforms);
+            const platforms = Array.dedupe(Array.getSomes(supportedPlatforms.map(NxWorkspace.platform)));
             const runningPlatforms = Option.match(
                 Option.filter(BlenderManifest.runningPlatform, (running) => supportedPlatforms.includes(running)),
                 { onNone: () => supportedPlatforms, onSome: Array.of },
             );
             const splitPack = runningPlatforms.length < supportedPlatforms.length;
-            const releasePack = !isProbe && splitPack;
-            const wheels = releasePack && closure.length > 0 ? yield* UvWorkspace.wheelPlatforms(context, closure, file) : [];
-            const native = Array.intersection(Array.getSomes(wheels.map(BlenderManifest.platform)), supportedPlatforms);
-            const releasePlatforms = systems(native);
-            const running = Option.getOrUndefined(BlenderManifest.runningPlatform);
-            const delivered = supportedPlatforms.filter((each) => (native.includes(each) ? each : (native[0] ?? running)) === running);
+            const { systems, here } = UvWorkspace.delivery(isProbe ? [] : yield* UvWorkspace.wheelPlatforms(context, closure, file), supportedPlatforms);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
             const archives = (selected: readonly string[]) => ['', ...Array.match(selected, { onEmpty: () => ['-*'], onNonEmpty: Array.map((each) => `-${each.replaceAll('-', '_')}`) })].map((suffix) => globIn(outputPath, `${escapeGlob(`${declared.id}-${declared.version}`)}${suffix}.zip`));
             const wheelStore = UndefinedOr.map(options.wheelStore, (path) => resolveOutput(path, root, projectName));
@@ -124,14 +118,14 @@ const plugin = Plugin({
                             {
                                 verb: 'pack',
                                 release: !isProbe,
-                                ...(releasePlatforms.length > 0 && { configurations: { release: releasePlatforms } }),
+                                systems,
                                 target: {
                                     executor: executor('pack'),
                                     cache: true,
                                     ...(closure.length > 0 && { dependsOn: [{ projects: closure.map(NxWorkspace.projectSelector), target: targetName('build') }] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl' }, '{projectRoot}/**/*', ...Array.fromNullishOr(owner).flatMap(lockInputs), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE')],
                                     options: { outputPath, outputs: archives(runningPlatforms), ...(wheelStore !== undefined && { wheelStore }), ...(owner !== undefined && { workspace: owner }), ...(splitPack && { platforms: runningPlatforms }), ...(builderIdentity !== undefined && { builderIdentity }) },
-                                    ...(releasePack && { configurations: { release: { platforms: delivered, outputs: archives(delivered) } } }),
+                                    ...(!isProbe && here.length > 0 && { configurations: { release: { platforms: here, outputs: archives(here) } } }),
                                     metadata: { description: `Packs ${file} archives through blender_ext.py build`, help: Plugin.help('blender_ext.py build --help') },
                                 } satisfies TargetConfiguration,
                             },

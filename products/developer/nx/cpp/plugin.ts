@@ -19,6 +19,7 @@ const TARGET_COMMANDS = new Set(['add_library', 'add_executable']);
 const DEFAULT_HOST_PACKAGES: Record.ReadonlyRecord<string, string> = { Vulkan: 'gpu', CUDA: 'gpu', OpenCL: 'gpu', OpenGL: 'gpu' };
 const DEFAULT_HOST_LINKS: Record.ReadonlyRecord<string, string> = { '^(?:-framework\\s+)?(?:Metal(?:FX)?|AppKit|UIKit)$|\\.app/Contents/+(?:Frameworks|MacOS)(?:/|$)': 'metal' };
 const TEST_COMMANDS = /^(?:add_test|\w+_(?:add|discover)_tests)$/v;
+const ARCHIVE_TIME = 946_684_800;
 const UNBOUNDED = { concurrency: 'unbounded' } as const;
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -90,7 +91,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
     const hosts = [...Record.collect(options.hostLinks, (pattern, name) => ({ name, regex: new RegExp(pattern, 'u') })), ...Record.collect({ ...DEFAULT_HOST_PACKAGES, ...options.hostPackages }, (namespace, name) => ({ name, regex: new RegExp(`^${RegExp.escape(namespace)}::`, 'u') }))];
     const hostOf = (words: readonly string[]) => hosts.find(({ regex }) => words.some((word) => regex.test(word)))?.name;
     const buildWeight = (rows: readonly { readonly jobs: number }[]) => rows.reduce((peak, { jobs }) => Math.max(peak, jobs), 1);
-    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'variant' | 'randomSeed' | 'release' | 'local'>) => ({ verb, ...extra, target: { executor: context.executor('cmake'), ...target } });
+    const rowOf = (verb: string, target: TargetConfiguration, extra?: Pick<Plugin['TargetRow'], 'merge' | 'variant' | 'randomSeed' | 'release' | 'systems' | 'local'>) => ({ verb, ...extra, target: { executor: context.executor('cmake'), ...target } });
     const defaults = context.nxJsonConfiguration.namedInputs?.['default'] ?? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'];
 
     // --- [SYSTEMS]
@@ -283,12 +284,13 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                     ...when(packed, (workflows) => {
                         const packageOptions = ({ archive, step, folder }: (typeof workflows)[number]) => {
                             const archives = outputAt(folder, 'packages', 'cpack');
+                            const built = relativeFrom(folder, directory(folder));
                             return {
                                 tree,
                                 steps: [step],
                                 commands: [
                                     ['cmake', '-E', 'rm', '-rf', relativeFrom(tree, archives)],
-                                    ['cpack', '--preset', archive, '--config', relativeFrom(folder, posix.join(directory(folder), 'CPackConfig.cmake')), '-B', relativeFrom(folder, directory(folder)), '-D', `CPACK_OUTPUT_FILE_PREFIX=${relativeFrom(folder, archives)}`],
+                                    ['cmake', '-E', 'env', `SOURCE_DATE_EPOCH=${ARCHIVE_TIME}`, 'cpack', '--preset', archive, '--config', posix.join(built, 'CPackConfig.cmake'), '-B', built, '-D', `CPACK_OUTPUT_FILE_PREFIX=${relativeFrom(folder, archives)}`],
                                 ],
                                 outputs: [NxWorkspace.fileset(archives)],
                             };
@@ -296,7 +298,7 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
                         return rowOf(
                             'pack',
                             { weight: buildWeight(workflows), cache: true, ...(workflows.length === 1 ? { options: packageOptions(workflows[0]) } : configurationsOf(workflows, packageOptions)), inputs: scopedInputs(workflows), metadata: describe(`Packages ${name} with CPack`, 'cpack --help', '--verbose') },
-                            versioned.has(root) ? { release: true } : undefined,
+                            versioned.has(root) ? { release: true, systems: [system] } : undefined,
                         );
                     }),
                 ];
@@ -358,7 +360,11 @@ const inferProjects = Effect.fnUntraced(function* (entryFile: string, context: P
         const rows = platforms.flatMap((system) => (system === preferred ? project : inferenceOf(system).projectOf(member)).rows.map((row) => ({ ...row, platforms: [system] })));
         return { root: member.root, edges: linking[member.root] ?? [], project: { name, metadata: { platforms, ...(host !== undefined && { host }) }, ...(rows.some(({ release }) => release === true) && { release: {} }), namedInputs: { default: [...defaults, ...memberInputs] }, targets: rows } };
     });
-    const projects = Record.fromIterableWith(inferred, ({ root, project }) => [root, project]);
+    const released = new Map(inferred.filter(({ project }) => project.release !== undefined).map(({ root, project }) => [root, project.name] as const));
+    const links = inferred.flatMap(({ edges }) => edges.map(({ source, target }) => [source, target] as const));
+    const { reachable } = Traversal([...released.keys()], links);
+    const foundations = new Map([...released].filter(([root]) => reachable([root]).length === 1 && reachable([root], 'incoming').length > 1));
+    const projects = Record.fromIterableWith(inferred, ({ root, project }) => [root, { ...project, tags: reachable([root]).flatMap((each) => Array.fromNullishOr(foundations.get(each))) }]);
     const disposable = [...buildTrees.map(Struct.get('folder')), ...buildTrees.flatMap(({ vcpkg }) => vcpkg.caches)].filter((folder) => NxWorkspace.isContained(folder) && !NxWorkspace.ancestorsOrSelf(tree).includes(folder));
     const manifests = Array.dedupeWith(
         buildTrees.flatMap(({ vcpkg }) => vcpkg.manifests.map((manifest) => ({ manifest, installed: vcpkg.installed }))),
