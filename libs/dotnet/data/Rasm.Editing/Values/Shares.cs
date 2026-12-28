@@ -7,7 +7,7 @@ namespace Rasm.Editing.Values;
 public sealed record Share(double Weight, double Part) {
     public bool Held { get; init; }
 
-    [Description("Weight it had before it was pushed to nothing, which it returns in")]
+    [Description("Weight it had before it was pushed to nothing, so that it can return in its old proportion")]
     internal double Remembered { get; init; }
 
     internal double Proportion => Weight > 0d ? Weight : Remembered;
