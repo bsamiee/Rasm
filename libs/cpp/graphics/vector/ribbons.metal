@@ -21,12 +21,6 @@ constant bool identified_stated [[function_constant(vector_ribbon_constant_ident
 constant bool inked_stated [[function_constant(vector_ribbon_constant_inked)]];
 constant bool moves_stated [[function_constant(vector_ribbon_constant_moves)]];
 constant bool sketched_stated [[function_constant(vector_ribbon_constant_sketched)]];
-constant bool gathers = is_function_constant_defined(gathers_stated) && gathers_stated;
-constant bool identified = is_function_constant_defined(identified_stated) && identified_stated;
-constant bool inked = is_function_constant_defined(inked_stated) && inked_stated;
-constant bool moves = is_function_constant_defined(moves_stated) && moves_stated;
-constant bool sketched = is_function_constant_defined(sketched_stated) && sketched_stated;
-constant bool reads = gathers || moves;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -63,8 +57,8 @@ struct Ribbon_fragment {
 
 struct Ribbon_ink {
     float4 color [[color(0)]];
-    half mark [[color(1), function_constant(gathers)]];
-    uint identity [[color(2), function_constant(identified)]];
+    half mark [[color(1), function_constant(gathers_stated)]];
+    uint identity [[color(2), function_constant(identified_stated)]];
 };
 
 namespace {
@@ -263,6 +257,7 @@ struct Ribbon_line {
         const float2 placed = safe_div(float2(along, piece.whole), float2(scaled ? 1.0F : rate));
         const Band band = Pen_widths{widths, stroke, placed.y}.at(placed.x);
         const float widened = scaled ? view.scale * nearness : 1.0F;
+        const bool sketched = is_function_constant_defined(sketched_stated) && sketched_stated;
         const float pressed = metal::mix(piece.start.z, piece.end.z, seen) * (sketched ? hand.pressed(safe_div(along, piece.whole)) : 1.0F);
         const float half_width = pressed * safe_div(band.left - band.right, stroke.width);
         const float aside = (stroke.offset + (sketched ? hand.stray(along) : 0.0F)) * widened + pressed * safe_div(band.left + band.right - 2.0F * stroke.offset, stroke.width);
@@ -376,10 +371,12 @@ struct Ribbon_line {
     metal::mesh_grid_properties grid,
     const device vector_ribbon* const ribbons [[buffer(vector_ribbon_slot_ribbons)]],
     const device vector_stroke* const strokes [[buffer(vector_ribbon_slot_strokes)]],
-    const device vector_sketch* const sketches [[buffer(vector_ribbon_slot_sketches), function_constant(sketched)]],
+    const device vector_sketch* const sketches [[buffer(vector_ribbon_slot_sketches), function_constant(sketched_stated)]],
     const uint index [[threadgroup_position_in_grid]]) {
     constexpr uint most_passes = 8U;
     const vector_ribbon ribbon = ribbons[index];
+    const bool gathers = is_function_constant_defined(gathers_stated) && gathers_stated;
+    const bool sketched = is_function_constant_defined(sketched_stated) && sketched_stated;
     const uint passes = sketched ? metal::clamp(sketches[ribbon.stroke].passes, 1U, most_passes) : 1U;
     const uint layers = (passes + uint(ribbon.beneath != vector_none)) * (gathers ? 2U : 1U);
     const uint pieces = metal::subsat(ribbon.end.piece + 1U, ribbon.start.piece);
@@ -397,7 +394,7 @@ struct Ribbon_line {
     const device vector_joint* const joints [[buffer(vector_ribbon_slot_joints)]],
     const device float* const distances [[buffer(vector_ribbon_slot_distances)]],
     const device vector_stroke* const strokes [[buffer(vector_ribbon_slot_strokes)]],
-    const device vector_sketch* const sketches [[buffer(vector_ribbon_slot_sketches), function_constant(sketched)]],
+    const device vector_sketch* const sketches [[buffer(vector_ribbon_slot_sketches), function_constant(sketched_stated)]],
     constant vector_ribbon_view& view [[buffer(vector_ribbon_slot_view)]],
     const uint group [[threadgroup_position_in_grid]],
     const uint lane [[thread_index_in_threadgroup]]) {
@@ -407,6 +404,9 @@ struct Ribbon_line {
     const uint base = (group % payload.groups) * vector_ribbon_group_pieces;
     const uint count = metal::min(metal::subsat(payload.pieces + payload.tips, base), uint(vector_ribbon_group_pieces));
     const uint place = base + lane;
+    const bool gathers = is_function_constant_defined(gathers_stated) && gathers_stated;
+    const bool sketched = is_function_constant_defined(sketched_stated) && sketched_stated;
+    const bool inked = is_function_constant_defined(inked_stated) && inked_stated;
     const uint turn = layer / (gathers ? 2U : 1U);
     const bool halo = ribbon.beneath != vector_none && turn == 0U;
     const uint pass = turn - uint(ribbon.beneath != vector_none && !halo);
@@ -525,19 +525,24 @@ struct Ribbon_line {
 }
 
 [[fragment]] auto vector_ribbon_fragment(const Ribbon_fragment input [[stage_in]],
-    const float4 color [[color(0), function_constant(reads)]],
-    const half mark [[color(1), function_constant(gathers)]],
-    const uint identity [[color(2), function_constant(identified)]],
+    const float4 color [[color(0)]],
+    const half mark [[color(1), function_constant(gathers_stated)]],
+    const uint identity [[color(2), function_constant(identified_stated)]],
     const device vector_ribbon* const ribbons [[buffer(vector_ribbon_slot_ribbons)]],
     const device vector_stroke* const strokes [[buffer(vector_ribbon_slot_strokes)]],
     constant vector_ribbon_view& view [[buffer(vector_ribbon_slot_view)]],
-    const device vector_sketch* const sketches [[buffer(vector_ribbon_slot_sketches), function_constant(sketched)]],
+    const device vector_sketch* const sketches [[buffer(vector_ribbon_slot_sketches), function_constant(sketched_stated)]],
     const device float* const dashes [[buffer(vector_ribbon_slot_dashes)]],
     const device vector_width* const widths [[buffer(vector_ribbon_slot_widths)]],
     const device vector_paint* const paints [[buffer(vector_ribbon_slot_paints)]],
-    const device vector_medium* const media [[buffer(vector_ribbon_slot_media), function_constant(inked)]],
-    constant vector_page& page [[buffer(vector_ribbon_slot_page), function_constant(inked)]],
-    const metal::texture2d<float> heights [[texture(0), function_constant(inked)]]) -> Ribbon_ink {
+    const device vector_medium* const media [[buffer(vector_ribbon_slot_media), function_constant(inked_stated)]],
+    constant vector_page& page [[buffer(vector_ribbon_slot_page), function_constant(inked_stated)]],
+    const metal::texture2d<float> heights [[texture(0), function_constant(inked_stated)]]) -> Ribbon_ink {
+    const bool gathers = is_function_constant_defined(gathers_stated) && gathers_stated;
+    const bool identified = is_function_constant_defined(identified_stated) && identified_stated;
+    const bool sketched = is_function_constant_defined(sketched_stated) && sketched_stated;
+    const bool inked = is_function_constant_defined(inked_stated) && inked_stated;
+    const bool moves = is_function_constant_defined(moves_stated) && moves_stated;
     const Ribbon_piece piece = input.piece;
     const vector_ribbon ribbon = ribbons[piece.ribbon];
     const float2 pixel = input.corner.position.xy;
