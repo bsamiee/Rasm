@@ -127,7 +127,7 @@ public struct Warp: DrawnEffect {
                 refusal: maps.firstNonNil { entry in entry.map.refusal } ?? (!fits ? .textureInputs : images.allSatisfy { image in image == images.first } ? nil : .distinctImages))
     }
 
-    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draw(in: frame).refusals + steps.flatMap { step in step.maps(in: frame).flatMap(\.refusals) } }
+    public func refusals(in frame: EffectFrame) -> [RenderingError.Refusal] { draw(in: frame).refusals + steps.flatMap { step in step.maps(in: frame).flatMap(\.refusals) + ((step as? UnreadEffect)?.refusals(in: frame) ?? []) } }
 
     public func encode(_ textures: EffectTextures, in frame: EffectFrame, into graph: inout PassGraph) throws(RenderingError) {
         let source = try textures.content()
@@ -139,6 +139,45 @@ public struct Warp: DrawnEffect {
     public static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.share == rhs.share && (lhs.edges, lhs.fringe, lhs.exposure) == (rhs.edges, rhs.fringe, rhs.exposure)
             && (lhs.sides, lhs.sampling, lhs.taps, lhs.content) == (rhs.sides, rhs.sampling, rhs.taps, rhs.content) && lhs.steps.elementsEqual(rhs.steps) { lhs, rhs in lhs.matches(rhs) }
+    }
+}
+
+// --- [DOCUMENTS] -----------------------------------------------------------------------
+
+extension Warp: Codable {
+    private enum CodingKeys: CodingKey { case steps, share, edges, fringe, exposure, sides, sampling, taps, content }
+
+    public init(from decoder: any Decoder) throws(any Error) {
+        let (stated, parts, plain) = (try decoder.container(keyedBy: CodingKeys.self), DesignParts.of(decoder.userInfo), Self {})
+        let steps: [JSONValue] = try stated.decode(forKey: .steps)
+        self.init(
+            share: try stated.decode(forKey: .share, default: plain.share), edges: try stated.decode(forKey: .edges), fringe: try stated.decode(forKey: .fringe, default: plain.fringe),
+            exposure: try stated.decode(forKey: .exposure, default: plain.exposure), sides: try stated.decode(forKey: .sides, default: plain.sides),
+            sampling: try stated.decode(forKey: .sampling, default: plain.sampling), taps: try stated.decode(forKey: .taps, default: plain.taps),
+            content: try stated.decode(forKey: .content, default: plain.content)
+        ) { steps.map { step in step.warpStep(by: parts) } }
+    }
+
+    public func encode(to encoder: any Encoder) throws(any Error) {
+        let parts = DesignParts.of(encoder.userInfo)
+        var stated = encoder.container(keyedBy: CodingKeys.self)
+        try stated.encode(steps.map { step throws(RenderingError) in try step.statement(by: parts) }, forKey: .steps)
+        try stated.encode(share, forKey: .share)
+        try stated.encodeIfPresent(edges, forKey: .edges)
+        try stated.encode(fringe, forKey: .fringe)
+        try stated.encode(exposure, forKey: .exposure)
+        try stated.encode(sides, forKey: .sides)
+        try stated.encode(sampling, forKey: .sampling)
+        try stated.encode(taps, forKey: .taps)
+        try stated.encode(content, forKey: .content)
+    }
+}
+
+extension JSONValue {
+    fileprivate func warpStep(by parts: DesignParts) -> any WarpStep {
+        let effect = effect(by: parts)
+        return effect as? any WarpStep
+            ?? UnreadEffect(self, for: .refused(.init(.unfit, at: self["effect"]?.text, stating: "\(self["effect"]?.text ?? "Nothing") moves no place of a picture, so a warp takes no step from it")))
     }
 }
 

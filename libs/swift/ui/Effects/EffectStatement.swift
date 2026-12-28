@@ -6,9 +6,11 @@ public import Rendering
 
 public protocol UnkeptEffect: Effect {}
 
-public struct UnreadEffect: DrawnEffect {
+public struct UnreadEffect: WarpStep {
     public let refusal: RenderingError.Refusal
     fileprivate let stated: JSONValue
+
+    public func maps(in _: EffectFrame) -> [WarpMap] { [] }
 
     public func draw(in _: EffectFrame) -> EffectDraw { .unchanged }
 

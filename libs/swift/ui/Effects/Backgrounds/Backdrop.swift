@@ -1,4 +1,5 @@
 public import EffectsLayout
+internal import Encoding
 public import Rendering
 internal import SwiftUI
 
@@ -6,10 +7,10 @@ internal import SwiftUI
 
 public protocol BackdropRecord: NativeRecord, Sendable { func shown(after cycles: Double, colors: Int) -> Self }
 
-@dynamicMemberLookup public struct Backdrop<Record: BackdropRecord & BitwiseCopyable>: BackgroundEffect {
+@DefaultedCodable @dynamicMemberLookup public struct Backdrop<Record: BackdropRecord & BitwiseCopyable>: BackgroundEffect {
     public var record: Record
     public var colors: [EffectColor]
-    public var cyclesPerSecond: Double
+    public var cyclesPerSecond: Double = 0
 
     public init(_ record: Record, colors: [EffectColor], cyclesPerSecond: Double = 0) { (self.record, self.colors, self.cyclesPerSecond) = (record, colors, cyclesPerSecond) }
 
