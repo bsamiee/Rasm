@@ -95,7 +95,7 @@ public sealed record ResponseTrack<T>(Bound<Response<T>> Value, Scale Along) : V
         return Value.Tracked(track, (Value.Settable && blends.Count > 1 ? Seq<View>(Value.Blending(blends, format.Culture) with { Kind = ControlKind.Menu }) : []) + Tools);
     }
 
-    private View Painted(Response<T> response, Scale along)
+    private static View Painted(Response<T> response, Scale along)
         => (response, response.Knots) switch {
             (_, []) => Bound.Blank,
             (Response<Unicolour> colors, _) => ColorPicker.Patched(new Paint.Gradient(colors.Blend == ResponseBlend.Step
