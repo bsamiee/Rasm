@@ -176,7 +176,7 @@ public static class Details {
 
     private static bool FollowsPaper(RhinoDoc doc, HatchPattern pattern)
         => pattern is { FillType: HatchPatternFillType.Lines, AlwaysModelDistances: false }
-            && (doc.ModelSpaceHatchScalingEnabled || (pattern.PatternUnitSystem is not UnitSystem.None && doc.ModelUnits != doc.PageUnits));
+            && (doc.ModelSpaceHatchScalingEnabled || (pattern.PatternUnitSystem is not Rhino.UnitSystem.None && doc.ModelUnits != doc.PageUnits));
 
     private static IO<DetailReading> Reading(Guid id, DetailView geometry, ObjectAttributes attributes, Option<bool> active, Seq<Layer> layers, LengthUnit page,
         IO<ViewportInfo> projection)
