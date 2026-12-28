@@ -33,7 +33,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)materials/**/*.h" Exclude="@(MaterialInterface)" MethodClassName="MaterialTypes" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Relief;Rasm.Imaging.Shading" Presets="false" />
+        <BindingHeader Include="$(NativeSources)materials/*/**/*.h;$(NativeSources)materials/bake.h;$(NativeSources)materials/composition.h;$(NativeSources)materials/forming.h;$(NativeSources)materials/lit_texel.h;$(NativeSources)materials/program.h;$(NativeSources)materials/slots.h;$(NativeSources)materials/stage.h;$(NativeSources)materials/texel.h;$(NativeSources)materials/texture_maps.h" MethodClassName="MaterialTypes" Access="Public" Namespace="$(RootNamespace)" Using="Rasm.Imaging.Relief;Rasm.Imaging.Shading" Presets="false" />
     </ItemGroup>
 
     <ItemGroup Label="Listing">

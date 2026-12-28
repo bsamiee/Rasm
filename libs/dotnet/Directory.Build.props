@@ -16,7 +16,7 @@
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Native Interface">
-        <BindingHeader Access="Public" IncludeDirectory="$(NativeIncludeRoot)" />
+        <BindingHeader IncludeDirectory="$(NativeIncludeRoot)" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

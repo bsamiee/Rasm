@@ -32,6 +32,6 @@
 
     <ItemGroup Label="Bindings">
         <InterfaceHeader Include="$(NativeSources)materials/**/*.h" />
-        <BindingHeader Include="@(MaterialInterface)" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
+        <BindingHeader Include="$(NativeSources)materials/lighting.h;$(NativeSources)materials/materials.h;$(NativeSources)materials/preview.h" Access="Public" LibraryPath="$(InterfaceLibrary)" Presets="false" Using="Rasm.Imaging.Relief;Rasm.Imaging.Shading;Rasm.Metal.Commands" />
     </ItemGroup>
 </Project>

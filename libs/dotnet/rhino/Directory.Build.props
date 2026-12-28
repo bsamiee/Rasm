@@ -14,7 +14,7 @@
     </ItemDefinitionGroup>
 
     <ItemDefinitionGroup Label="Native Interface">
-        <BindingHeader Access="Internal" LibraryPath="rasm-rhino" LibraryScope="Process" DigestEntry="rhino_interface_verify" />
+        <BindingHeader LibraryPath="rasm-rhino" LibraryScope="Process" DigestEntry="rhino_interface_verify" />
         <BindingRemap DeclarationPrefix="rhino_" />
     </ItemDefinitionGroup>
 

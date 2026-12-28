@@ -13,8 +13,4 @@
         <ImageRecord Include="$(NativeSources)imaging/color/blue_noise.h;$(NativeSources)imaging/procedural/shapes.h" MethodClassName="ProceduralTypes" />
         <ImageRecord Include="$(NativeSources)imaging/relief/*.h" Exclude="$(NativeSources)imaging/relief/measurement.h" MethodClassName="ReliefTypes" />
     </ItemGroup>
-
-    <ItemGroup Label="Material Interface">
-        <MaterialInterface Include="$(NativeSources)materials/materials.h;$(NativeSources)materials/lighting.h;$(NativeSources)materials/preview.h" />
-    </ItemGroup>
 </Project>

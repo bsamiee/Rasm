@@ -20,7 +20,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(NativeSources)meshes/*.h" LibraryPath="$(InterfaceLibrary)" />
+        <BindingHeader Include="$(NativeSources)meshes/*.h" Access="Public" LibraryPath="$(InterfaceLibrary)" />
         <BindingRemap Include="MeshAxes" Declaration="metal_packed_float3x3" />
     </ItemGroup>
 </Project>
