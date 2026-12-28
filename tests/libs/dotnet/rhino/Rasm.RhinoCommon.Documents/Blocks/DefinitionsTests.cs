@@ -82,6 +82,27 @@ public sealed class DefinitionsTests {
         Assert.Equal(original, known);
     }
 
+    [Fact]
+    public async Task GeometryGivenAnewIsKnownByTheIdOfTheMemberItMatches() {
+        using Point first = new(Point3d.Origin);
+        using Point second = new(new Point3d(2, 3, 5));
+        using Point added = new(new Point3d(7, 11, 13));
+        (HashMap<Point3d, Guid> before, HashMap<Point3d, Guid> after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            HashMap<Point3d, Guid> Known(Guid id) {
+                InstanceDefinition panel = Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id));
+                return PlacedRecord.Names(panel).Map(names => toHashMap(panel.GetObjects().Select(member => (Assert.IsType<Point>(member.Geometry).Location, names[member.Id])))).ThrowIfFail();
+            }
+
+            return from definition in Definitions.Add(doc, new DefinitionMetadata("Panel"), Point3d.Origin, [new GeometryPair(first, None), new GeometryPair(second, None)])
+                   let before = Known(definition)
+                   from written in Definitions.ModifyGeometry(doc, definition, [new GeometryPair(added, None), new GeometryPair(second, None), new GeometryPair(first, None)])
+                   select (before, Known(definition));
+        }));
+
+        Assert.Equal((before[first.Location], before[second.Location]), (after[first.Location], after[second.Location]));
+        Assert.DoesNotContain(after[added.Location], before.Values);
+    }
+
     // --- [REFUSALS]
 
     [Theory]

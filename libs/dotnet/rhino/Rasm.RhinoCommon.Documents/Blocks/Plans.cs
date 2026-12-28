@@ -1,11 +1,11 @@
 using Rasm.Storage.Files;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.DocObjects.Custom;
 
 namespace Rasm.RhinoCommon.Documents.Blocks;
 
@@ -25,47 +25,42 @@ public closed record PlannedMember {
             Shape shape => Fault.Unless(shape.Geometry.IsValidWithLog(out string log), RhinoReason.Invalid, log, index),
         };
 
-    internal IO<(GeometryBase Geometry, ObjectAttributes Attributes)> In(RhinoDoc doc, int index)
-        => from geometry in this switch {
-            Shape shape => IO.pure(shape.Geometry),
-            Instance instance => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(instance.Definition), index, instance.Definition))
-                .Bind(found => use(() => new InstanceReferenceGeometry(found.Id, instance.Xform))).Map(static GeometryBase (made) => made),
-        }
-           from defaults in use(doc.CreateDefaultAttributes)
-           from attributes in Scopes.Retained(defaults, EditStage.InPlace<ObjectAttributes>().Apply(defaults, Attributes))
+    internal IO<Option<GeometryBase>> Shaped(RhinoDoc doc)
+        => this switch {
+            Shape shape => IO.pure(Some(shape.Geometry)),
+            Instance instance => IO.lift(() => Optional(doc.InstanceDefinitions.Find(instance.Definition)))
+                .Bind(found => found.Traverse(row => use(() => new InstanceReferenceGeometry(row.Id, instance.Xform))).As())
+                .Map(static made => made.Map<GeometryBase>(static reference => reference)),
+        };
+
+    private IO<ObjectAttributes> Dressed(RhinoDoc doc, Vector3d offset, Option<RhinoObject> origin)
+        => from held in use(doc.CreateDefaultAttributes)
+           from kept in IO.lift(() => origin.Iter(stored => {
+               UserData.Copy(stored.Attributes, held);
+               _ = held.Transform(Transform.Translation(-offset));
+               held.ObjectId = stored.Id;
+           }))
+           from dressed in Scopes.Retained(held, EditStage.InPlace<ObjectAttributes>().Apply(held, Attributes))
+           select dressed;
+
+    internal IO<(GeometryBase Geometry, ObjectAttributes Attributes)> In(RhinoDoc doc, int index, Vector3d offset, Option<RhinoObject> origin)
+        => from shaped in Shaped(doc)
+           from geometry in IO.lift(() => Conversions.Required(shaped, index, this))
+           from attributes in Dressed(doc, offset, origin)
            select (geometry, attributes);
 
-    internal IO<bool> Matches(RhinoDoc doc, Point3d origin, RhinoObject stored, double tolerance)
-        => (from defaults in use(doc.CreateDefaultAttributes)
-            from expected in Scopes.Retained(defaults, EditStage.InPlace<ObjectAttributes>().Apply(defaults, Attributes))
-            from actual in use(() => stored.Attributes.Duplicate())
-            from matched in IO.lift(() => {
-                Vector3d offset = Point3d.Origin - origin;
-                bool recorded = expected.SharedDictionary.ForAll(wanted => actual.SharedDictionary.Exists(held =>
-                    held.Dictionary.Covers(wanted.Dictionary) && TransformsClose(Transform.Translation(offset) * wanted.Transform, held.Transform, tolerance)));
-                _ = Seq(expected, actual).Iter(static held => held.SharedDictionary.Iter(records => held.UserData.Remove(records)));
-                (expected.ObjectId, actual.ObjectId) = (Guid.Empty, Guid.Empty);
-                if (!recorded || !ComponentContent.Same(expected, actual))
-                    return false;
-
-                using GeometryBase? translated = this is Shape source && origin != Point3d.Origin ? source.Geometry.DuplicateShallow() : null;
-                return (this, stored.Geometry) switch {
-                    (Instance instance, InstanceReferenceGeometry reference) => doc.InstanceDefinitions.Find(instance.Definition)?.Id == reference.ParentIdefId
-                        && TransformsClose(Transform.Translation(offset) * instance.Xform, reference.Xform, tolerance),
-                    (Instance, _) => false,
-                    (Shape shape, var live) when origin == Point3d.Origin => GeometryBase.GeometryEquals(shape.Geometry, live),
-                    (Shape, var live) => Conversions.Required(translated).Bind(copy => Fault.Unless(copy.Translate(offset), RhinoReason.Declined, origin)
-                        .Map(_ => GeometryBase.GeometryEquals(copy, live))),
-                };
-            })
-            select matched).Bracket();
-
-    private static bool TransformsClose(Transform left, Transform right, double tolerance)
-        => left.ToDoubleArray(rowDominant: true).Zip(right.ToDoubleArray(rowDominant: true)).All(pair => Math.Abs(pair.First - pair.Second) <= Math.Max(tolerance, RhinoMath.ZeroTolerance));
+    internal IO<bool> Wears(RhinoDoc doc, Vector3d offset, RhinoObject stored)
+        => Dressed(doc, offset, Some(stored)).Bind(dressed => IO.lift(() => {
+            _ = dressed.Transform(Transform.Translation(offset));
+            dressed.Mode = stored.Attributes.Mode;
+            return ComponentContent.Same(stored.Attributes, dressed);
+        })).Bracket();
 }
 
 public closed record PlannedDefinition(DefinitionMetadata Metadata) {
-    public sealed record Embedded(DefinitionMetadata Metadata, Point3d BasePoint, Seq<PlannedMember> Members) : PlannedDefinition(Metadata);
+    public sealed record Embedded(DefinitionMetadata Metadata, Point3d BasePoint, Seq<PlannedMember> Members) : PlannedDefinition(Metadata) {
+        internal Vector3d Offset => Point3d.Origin - BasePoint;
+    }
 
     public sealed record FromFile(DefinitionMetadata Metadata, FilePath Path) : PlannedDefinition(Metadata) {
         public InstanceDefinitionUpdateType Update { get; init; } = InstanceDefinitionUpdateType.Linked;
@@ -118,9 +113,9 @@ public static class Plans {
             let steps = RowPlan.Matched(rows.Filter(static row => !row.IsReference), ordered, static row => row.Name, static spec => spec.Metadata.Name, Names, prune)
             from writes in steps.MapM(step => step switch {
                 RowPlan<InstanceDefinition, PlannedDefinition>.Create create => IO.pure(Some((Step: step,
-                    Write: Put(doc, None, create.Spec).Map(static row => new RowChanges { Created = [ComponentIdentity.Of(row)] })))),
+                    Write: Put(doc, None, create.Spec, []).Map(static row => new RowChanges { Created = [ComponentIdentity.Of(row)] })))),
                 RowPlan<InstanceDefinition, PlannedDefinition>.Change change => Stored(doc, change.Row, change.Spec).Map(stored =>
-                    Conversions.Present(!stored || DefinitionMetadata.Of(change.Row) != change.Spec.Metadata,
+                    Conversions.Present(!stored.Same || DefinitionMetadata.Of(change.Row) != change.Spec.Metadata,
                         (Step: step, Write: Changed(doc, change.Row, change.Spec, stored)))),
                 RowPlan<InstanceDefinition, PlannedDefinition>.Remove or RowPlan<InstanceDefinition, PlannedDefinition>.Order =>
                     IO.pure(Option<(RowPlan<InstanceDefinition, PlannedDefinition> Step, IO<RowChanges> Write)>.None),
@@ -142,16 +137,16 @@ public static class Plans {
 
     // --- [CHANGES]
 
-    private static IO<RowChanges> Changed(RhinoDoc doc, InstanceDefinition live, PlannedDefinition spec, bool stored)
-        => from row in stored ? IO.pure(live) : Put(doc, Some(live), spec)
+    private static IO<RowChanges> Changed(RhinoDoc doc, InstanceDefinition live, PlannedDefinition spec, (bool Same, Seq<Option<RhinoObject>> Origins) stored)
+        => from row in stored.Same ? IO.pure(live) : Put(doc, Some(live), spec, stored.Origins)
            from described in unless(DefinitionMetadata.Of(row) == spec.Metadata, Definitions.Described(doc, row, spec.Metadata)).As()
            select new RowChanges { Changed = [ComponentIdentity.Of(row)] };
 
-    private static IO<InstanceDefinition> Put(RhinoDoc doc, Option<InstanceDefinition> live, PlannedDefinition planned) {
+    private static IO<InstanceDefinition> Put(RhinoDoc doc, Option<InstanceDefinition> live, PlannedDefinition planned, Seq<Option<RhinoObject>> origins) {
         Option<InstanceDefinition> linked = live.Filter(static row => row.IsLinkedType);
         return planned switch {
             PlannedDefinition.Embedded embedded =>
-                (from members in embedded.Members.Map((member, index) => member.In(doc, index)).MapM(identity)
+                (from members in embedded.Members.Map((member, index) => member.In(doc, index, embedded.Offset, origins.At(index).Bind(identity))).MapM(identity)
                  from freed in linked.Traverse(row => Links.Own(doc, row)).As()
                  from row in Definitions.Defined(doc, embedded.Metadata, embedded.BasePoint,
                      members.Map(static member => member.Geometry), members.Map(static member => member.Attributes), live)
@@ -178,23 +173,19 @@ public static class Plans {
 
     // --- [COMPARISON]
 
-    private static IO<bool> Stored(RhinoDoc doc, InstanceDefinition live, PlannedDefinition planned)
+    private static IO<(bool Same, Seq<Option<RhinoObject>> Origins)> Stored(RhinoDoc doc, InstanceDefinition live, PlannedDefinition planned)
         => planned switch {
-            PlannedDefinition.Embedded embedded => live.IsLinkedType ? IO.pure(value: false) : Holds(doc, embedded, Conversions.Rows(live.GetObjects())),
-            PlannedDefinition.FromFile source => IO.lift(() => source.Loads(live)
+            PlannedDefinition.Embedded embedded =>
+                from shapes in embedded.Members.MapM(member => member.Shaped(doc)
+                    .Bind(shaped => shaped.Traverse(shape => Definitions.Offset(shape, embedded.Offset)).As()))
+                from paired in IO.lift(() => Definitions.Paired(live, shapes, doc.ModelAbsoluteTolerance))
+                from same in paired.Whole && !live.IsLinkedType
+                    ? embedded.Members.Zip(paired.Origins.Somes()).ForAllM(pair => pair.First.Wears(doc, embedded.Offset, pair.Second))
+                    : IO.pure(value: false)
+                select (same, paired.Origins),
+            PlannedDefinition.FromFile source => IO.lift(() => (source.Loads(live)
                 && live.SkipNestedLinkedDefinitions == source.SkipNested
                 && (!live.IsLinkedType || PathStyle.Of(live) == source.Paths)
-                && !live.ArchiveFileStatus.Outdated),
+                && !live.ArchiveFileStatus.Outdated, Seq<Option<RhinoObject>>())),
         };
-
-    private static IO<bool> Holds(RhinoDoc doc, PlannedDefinition.Embedded embedded, Seq<RhinoObject> stored)
-        => stored.Count != embedded.Members.Count
-            ? IO.pure(value: false)
-            : embedded.Members.FoldM(Some(stored), (remaining, wanted) => remaining.Match(
-                    Some: rows => rows.FoldM(Option<RhinoObject>.None, (found, row) => found.IsSome
-                            ? IO.pure(found)
-                            : wanted.Matches(doc, embedded.BasePoint, row, doc.ModelAbsoluteTolerance).Map(matched => Conversions.Present(matched, row)))
-                        .Map(found => found.Map(taken => rows.Filter(row => !ReferenceEquals(row, taken)).Strict())),
-                    None: static () => IO.pure(Option<Seq<RhinoObject>>.None)))
-                .Map(static remaining => remaining.IsSome);
 }

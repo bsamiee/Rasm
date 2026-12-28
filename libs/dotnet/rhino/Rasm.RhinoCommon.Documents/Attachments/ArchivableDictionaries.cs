@@ -98,13 +98,6 @@ public static class ArchivableDictionaries {
             return accepted.Bind(set => Fault.Unless(set, RhinoReason.Declined, key));
         }
 
-        internal bool Covers(ArchivableDictionary wanted)
-            => wanted.All(pair => dictionary.TryGetValue(pair.Key, out object held) && (held, pair.Value) switch {
-                (ArchivableDictionary left, ArchivableDictionary right) => left.Version == right.Version && left.Count == right.Count && left.Covers(right),
-                (GeometryBase left, GeometryBase right) => GeometryBase.GeometryEquals(left, right),
-                var (left, right) => Conversions.Same(left, right),
-            });
-
         public Fin<Unit> Erase(string key)
             => Fault.Unless(!dictionary.ContainsKey(key) || (dictionary.Set(key, val: false) && dictionary.Remove(key)), RhinoReason.Unwritable, key);
     }

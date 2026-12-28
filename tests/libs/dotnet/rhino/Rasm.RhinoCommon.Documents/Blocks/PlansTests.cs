@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Globalization;
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -151,7 +152,7 @@ public sealed class PlansTests {
         DictionaryCodec<int> foreign = DictionaryCodec.Json<int>("Survey", 1);
         PlannedDefinition Planned(int value) => new PlannedDefinition.Embedded(new DefinitionMetadata("Panel"), new Point3d(1, 1, 1),
             [new PlannedMember.Shape(mark) { Attributes = [count.Save<ObjectAttributes>(value)] }]);
-        (int settled, int changed, int held) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (int settled, int changed, int held, int others) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from made in Plans.Reconcile(doc, [Planned(17)])
             let definition = Assert.Single(made.Created).Id
             from kept in Definitions.EditMembers(doc, definition, _ => [foreign.Save<ObjectAttributes>(5)])
@@ -159,8 +160,44 @@ public sealed class PlansTests {
             from changed in Plans.Plan(doc, [Planned(18)])
             from written in Plans.Reconcile(doc, [Planned(18)])
             let member = Assert.Single(Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(definition)).GetObjects())
-            select (settled.Count, changed.Count, Assert.Single(count.Read(member).ThrowIfFail().ToSeq()))));
+            select (settled.Count, changed.Count, Assert.Single(count.Read(member).ThrowIfFail().ToSeq()), Assert.Single(foreign.Read(member).ThrowIfFail().ToSeq()))));
 
-        Assert.Equal((0, 1, 18), (settled, changed, held));
+        Assert.Equal((0, 1, 18, 5), (settled, changed, held, others));
+    }
+
+    [Fact]
+    public async Task MembersAPlanRewritesKeepTheirFirstIdsAndWhatWasStoredOnEach() {
+        using LineCurve twin = new(Point3d.Origin, new Point3d(1, 0, 0));
+        using LineCurve single = new(new Point3d(5, 0, 0), new Point3d(6, 0, 0));
+        using LineCurve reshaped = new(new Point3d(5, 0, 0), new Point3d(6, 1, 0));
+        DictionaryCodec<int> survey = DictionaryCodec.Json<int>("Survey", 1);
+        PlannedDefinition Planned(string name, LineCurve last) => new PlannedDefinition.Embedded(new DefinitionMetadata("Panel"), new Point3d(1, 1, 1),
+            Seq(twin, twin, last).Map(shape => (PlannedMember)new PlannedMember.Shape(shape) {
+                Attributes = [Step.Set<ObjectAttributes, string>(static held => held.Name, static (held, value) => held.Name = value, name)],
+            }).Strict());
+        (Guid[] original, (Guid, Option<int>)[] renamed, (Guid, Option<int>)[] changed, int settled) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
+            InstanceDefinition Panel(Guid id) => Assert.IsType<InstanceDefinition>(doc.InstanceDefinitions.FindId(id));
+            (Guid, Option<int>)[] Stored(Guid id) {
+                InstanceDefinition panel = Panel(id);
+                IReadOnlyDictionary<Guid, Guid> names = PlacedRecord.Names(panel).ThrowIfFail();
+                return [.. panel.GetObjects().Select(member => (names[member.Id], survey.Read(member).ThrowIfFail()))];
+            }
+
+            return from made in Plans.Reconcile(doc, [Planned("Oak", single)])
+                   let definition = Assert.Single(made.Created).Id
+                   let original = Panel(definition).GetObjects().Select(static member => member.Id).ToArray()
+                   from surveyed in Definitions.EditMembers(doc, definition, member => [survey.Save<ObjectAttributes>(System.Array.IndexOf(original, member.Id))])
+                   from everyName in Plans.Reconcile(doc, [Planned("Ash", single)])
+                   let renamed = Stored(definition)
+                   from oneShape in Plans.Reconcile(doc, [Planned("Ash", reshaped)])
+                   let changed = Stored(definition)
+                   from settled in Plans.Plan(doc, [Planned("Ash", reshaped)])
+                   select (original, renamed, changed, settled.Count);
+        }));
+
+        (Guid, Option<int>)[] expected = [.. original.Select(static (id, index) => (id, Some(index)))];
+        Assert.Equal(expected.ToHashSet(), renamed.ToHashSet());
+        Assert.Equal(expected.ToHashSet(), changed.ToHashSet());
+        Assert.Equal(0, settled);
     }
 }

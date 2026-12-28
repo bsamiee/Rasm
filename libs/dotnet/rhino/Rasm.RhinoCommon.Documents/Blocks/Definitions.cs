@@ -260,6 +260,43 @@ public static class Definitions {
 
     internal static IO<InstanceDefinition> At(RhinoDoc doc, int index, object? subject = null) => IO.lift(() => Conversions.Required(doc.InstanceDefinitions[index], subject: subject ?? index));
 
+    // --- [PAIRING]
+
+    internal static IO<GeometryBase> Offset(GeometryBase shape, Vector3d offset)
+        => offset.IsZero ? IO.pure(shape) : use(shape.DuplicateShallow).Bind(copy => Calls.Accepted(() => copy.Translate(offset)).Map(_ => copy));
+
+    internal static (Seq<Option<RhinoObject>> Origins, bool Whole) Paired(InstanceDefinition row, Seq<Option<GeometryBase>> shapes, double tolerance) {
+        double slack = Math.Max(tolerance, RhinoMath.ZeroTolerance);
+        Seq<(RhinoObject Object, GeometryBase Shape, BoundingBox Extent)> members = Conversions.Rows(row.GetObjects())
+            .Map(static member => (Object: member, Shape: member.Geometry, Extent: Extent(member.Geometry))).Strict();
+        (Seq<Option<RhinoObject>> origins, HashSet<Guid> taken) = shapes.Fold((Origins: Seq<Option<RhinoObject>>(), Taken: HashSet<Guid>()), (held, wanted) => {
+            Option<RhinoObject> found = wanted.Map(static shape => (Shape: shape, Extent: Extent(shape))).Bind(shape => members
+                .Find(member => Meets(member.Extent, shape.Extent) && !held.Taken.Contains(member.Object.Id) && Alike(member.Shape, shape.Shape))
+                .Map(static member => member.Object));
+            return (held.Origins.Add(found), found.Fold(held.Taken, static (known, item) => known.Add(item.Id)));
+        });
+        Option<RhinoObject> remaining = members.Count - taken.Count is 1 && origins.Count(static origin => origin.IsNone) is 1
+            ? members.Find(member => !taken.Contains(member.Object.Id)).Map(static member => member.Object)
+            : None;
+        return (origins.Map(origin => origin || remaining).Strict(), taken.Count == members.Count && taken.Count == shapes.Count);
+
+        static BoundingBox Extent(GeometryBase shape)
+            => shape is InstanceReferenceGeometry { Xform: var xform } ? new BoundingBox(xform * Point3d.Origin, xform * Point3d.Origin) : shape.GetBoundingBox(accurate: false);
+
+        bool Meets(BoundingBox left, BoundingBox right)
+            => !left.IsValid || !right.IsValid
+                || (left.Min.X <= right.Max.X + slack && right.Min.X <= left.Max.X + slack
+                    && left.Min.Y <= right.Max.Y + slack && right.Min.Y <= left.Max.Y + slack
+                    && left.Min.Z <= right.Max.Z + slack && right.Min.Z <= left.Max.Z + slack);
+
+        bool Alike(GeometryBase left, GeometryBase right)
+            => (left, right) switch {
+                (InstanceReferenceGeometry held, InstanceReferenceGeometry wanted) => held.ParentIdefId == wanted.ParentIdefId
+                    && held.Xform.ToDoubleArray(rowDominant: true).Zip(wanted.Xform.ToDoubleArray(rowDominant: true)).All(pair => Math.Abs(pair.First - pair.Second) <= slack),
+                _ => GeometryBase.GeometryEquals(left, right),
+            };
+    }
+
     // --- [WRITES]
 
     internal static IO<T> Edit<T>(RhinoDoc doc, Guid definition, Func<InstanceDefinition, IO<T>> edit, bool ignoreDeleted = true, [CallerMemberName] string operation = "")
@@ -279,8 +316,24 @@ public static class Definitions {
             ? Scopes.Retained(held, s_dress.Apply(held, [PlacedRecord.Name.Save<ObjectAttributes>(first)]))
             : IO.pure(held)));
 
+    private static IO<Seq<ObjectAttributes>> Named(RhinoDoc doc, InstanceDefinition row, Vector3d offset, Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes)
+        => from members in IO.lift(() => toHashSet(Conversions.Rows(row.GetObjects()).Map(static member => member.Id)))
+           from known in attributes.Exists(held => members.Contains(held.ObjectId))
+               ? IO.pure(attributes)
+               : (from shapes in geometry.MapM(shape => Offset(shape, offset).Map(Some))
+                  from paired in IO.lift(() => Paired(row, shapes, doc.ModelAbsoluteTolerance))
+                  from marked in attributes.Zip(paired.Origins).MapM(static pair => pair.Second.Match(
+                      Some: origin => use(pair.First.Duplicate).Bind(copy => IO.lift(() => {
+                          copy.ObjectId = origin.Id;
+                          return copy;
+                      })),
+                      None: () => IO.pure(pair.First)))
+                  select marked)
+           from named in Named(row, known)
+           select named;
+
     private static IO<Unit> Replaced(RhinoDoc doc, InstanceDefinition row, Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes)
-        => Named(row, attributes).Bind(named => Reshaped(doc, row, Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(row.Index, geometry, named))));
+        => Named(doc, row, Vector3d.Zero, geometry, attributes).Bind(named => Reshaped(doc, row, Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(row.Index, geometry, named))));
 
     private static IO<T> Reshaped<T>(RhinoDoc doc, InstanceDefinition row, IO<T> write) {
         int index = row.Index;
@@ -305,10 +358,11 @@ public static class Definitions {
 
     internal static IO<InstanceDefinition> Defined(
         RhinoDoc doc, DefinitionMetadata metadata, Point3d basePoint, Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes, Option<InstanceDefinition> replaced)
-        => Defined(doc, replaced, IO.lift(() => Conversions.Present(doc.InstanceDefinitions.Add(
-                metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
-                basePoint, geometry, attributes, replaced.IsSome))
-            .ToFin(Fault.Of(RhinoReason.Declined, metadata.Name))), metadata.Name);
+        => replaced.Match(Some: row => Named(doc, row, Point3d.Origin - basePoint, geometry, attributes), None: () => IO.pure(attributes))
+            .Bind(named => Defined(doc, replaced, IO.lift(() => Conversions.Present(doc.InstanceDefinitions.Add(
+                    metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
+                    basePoint, geometry, named, replaced.IsSome))
+                .ToFin(Fault.Of(RhinoReason.Declined, metadata.Name))), metadata.Name));
 
     private static IO<int> Created(RhinoDoc doc, IO<int> insert)
         => EditTransaction.Created(insert, index => Calls.Accepted(() => doc.InstanceDefinitions.Delete(index, deleteReferences: true, quiet: true)));
