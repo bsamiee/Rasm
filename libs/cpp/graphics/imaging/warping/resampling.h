@@ -24,7 +24,7 @@ enum { warp_most_moments = 32, warp_most_taps = 1024, warp_most_frames = 1024, w
 
 enum {
     warp_constant_contents MEANING("warp_content of each plane, four bits apiece, the first plane lowest"),
-    warp_constant_kinds MEANING("A bit for each warp_map_code in the chain, so a pipeline holds the maps it runs. Every kind where it is left out"),
+    warp_constant_kinds MEANING("A bit for each warp_map_code in the chain, so a pipeline holds the maps it runs"),
     warp_constant_followed MEANING("True where numbers of the chain follow fields")
 };
 

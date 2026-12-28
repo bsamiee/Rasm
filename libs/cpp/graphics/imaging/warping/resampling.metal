@@ -15,7 +15,7 @@
 // --- [VALUES] --------------------------------------------------------------------------
 
 constant uint warp_contents [[function_constant(warp_constant_contents)]];
-constant uint warp_stated_kinds [[function_constant(warp_constant_kinds)]];
+constant uint warp_kinds [[function_constant(warp_constant_kinds)]];
 constant bool warp_followed [[function_constant(warp_constant_followed)]];
 
 namespace {
@@ -91,11 +91,11 @@ struct Chains {
     float2 pixel;
     bool posed;
 
-    static auto over(const device uchar* const buffer, const uint2 drawn, const uint2 held = uint2(0U), const bool posed = false) -> Chains {
+    static auto over(const device uchar* const buffer, const uint2 held = uint2(0U), const bool posed = false) -> Chains {
         const Warp_sampling stated = *reinterpret_cast<const device Warp_sampling*>(buffer);
-        const float2 result = float2(stated.whole.x > 0U ? uint2(stated.whole.x, stated.whole.y) : drawn);
+        const float2 result = float2(uint2(stated.whole.x, stated.whole.y));
         const Sample_region region = stated.region;
-        const float2 extent = region.right > region.left ? float2(region.right - region.left, region.bottom - region.top) : held.x > 0U ? float2(held) : result;
+        const float2 extent = region.right > region.left ? float2(region.right - region.left, region.bottom - region.top) : float2(held);
         return {buffer, stated, extent, extent / result, posed};
     }
 
@@ -110,8 +110,7 @@ struct Chains {
     auto first() const -> const device uchar* { return step_after<Warp_sampling>(buffer); }
 
     [[gnu::always_inline]] auto chain(const device uchar* const moment, const float seconds) const -> Warp_chain<Table_host> {
-        const uint kinds = is_function_constant_defined(warp_stated_kinds) ? warp_stated_kinds : ~0U;
-        return {moment + sizeof(metal_step_header), next_record(moment), extent, stated.period(extent), {extent, pixel}, stated.time + seconds, kinds, posed};
+        return {moment + sizeof(metal_step_header), next_record(moment), extent, stated.period(extent), {extent, pixel}, stated.time + seconds, warp_kinds, posed};
     }
 
     [[gnu::always_inline]] auto walk(const uint moment, const float2 start) const -> Warp_walk<5> {
@@ -136,7 +135,7 @@ auto holds(const warp_content content) -> bool {
     const device Warp_frame* const frames [[buffer(1)]]) {
     const uint2 pixel = grid_position();
     const uint2 held = texture_extent(frames[0].picture);
-    const Chains chains = Chains::over(buffer, texture_extent(outputs[0]), held, holds(warp_content_normal) || holds(warp_content_depth) || holds(warp_content_inverse_depth));
+    const Chains chains = Chains::over(buffer, held, holds(warp_content_normal) || holds(warp_content_depth) || holds(warp_content_inverse_depth));
     const float2 extent = chains.extent;
     const float2 start = chains.start(pixel);
     const Warp_sampling sampling = chains.sampling(start);
@@ -150,10 +149,10 @@ auto holds(const warp_content content) -> bool {
     const float frosted = glazed ? metal::min(metal::abs(strength(start)), 1.0F) : 0.0F;
 
     each(Steps<uint(warp_most_planes)>((uint(sizeof(uint) * CHAR_BIT) - metal::clz(warp_contents) + 3U) / 4U), [&](const uint plane) __attribute__((always_inline)) {
-        const device Warp_frame* const own = frames + plane * metal::max(sampling.frames, 1U);
+        const device Warp_frame* const own = frames + plane * sampling.frames;
         const Source source{
             own,
-            with<&Warp_sampling::frames>(sampling, metal::max(sampling.frames, 1U)),
+            sampling,
             extent,
             float2(held),
             float2(texture_extent(own[0].picture)),
@@ -222,7 +221,7 @@ auto holds(const warp_content content) -> bool {
 [[kernel]] void imaging_warp_places(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const buffer [[buffer(0)]], const constant Warp_placement& placement [[buffer(1)]]) {
     const uint2 pixel = grid_position();
-    const Chains chains = Chains::over(buffer, texture_extent(output));
+    const Chains chains = Chains::over(buffer);
     const float2 extent = chains.extent;
     const float2 start = chains.start(pixel);
     const Warp_sampling sampling = chains.sampling(start);
@@ -245,13 +244,13 @@ auto holds(const warp_content content) -> bool {
     };
 
     const uint2 tile = grid_position();
-    const uint cuts = metal::clamp(regions.cuts, 1U, uint(warp_most_cuts));
-    const Chains whole = Chains::over(buffer, uint2(0U));
+    const uint cuts = regions.cuts;
+    const Chains whole = Chains::over(buffer);
     const float2 extent = whole.extent;
     const float2 first = metal::min(float2(tile * regions.tile + uint2(whole.stated.origin.x, whole.stated.origin.y)) * whole.pixel, extent);
     const float2 cell = (metal::min(first + float(regions.tile) * whole.pixel, extent) - first) / float(cuts);
     const Chains chains = with<&Chains::pixel>(whole, cell);
-    const uint moments = metal::clamp(chains.stated.moments, 1U, uint(warp_most_moments));
+    const uint moments = chains.stated.moments;
     const Bounds bounds = fold(Steps<uint(warp_most_cuts) * uint(warp_most_cuts) * uint(warp_most_moments)>(metal::all(cell > 0.0F) ? cuts * cuts * moments : 0U),
         Bounds{float4(INFINITY), float2(INFINITY)},
         [&](const uint index, const Bounds held) __attribute__((always_inline)) {
