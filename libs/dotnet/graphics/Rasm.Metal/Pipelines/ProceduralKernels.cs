@@ -1,6 +1,4 @@
-using System.IO.Hashing;
 using System.Numerics;
-using System.Runtime.InteropServices;
 using Rasm.Imaging;
 using Rasm.Imaging.Cameras;
 using Rasm.Imaging.Color;
@@ -147,10 +145,7 @@ internal static class ProceduralKernels {
                 scope.Record(nameof(Planners.imaging_noise_mask_plan), _ => new imaging_noise_mask {
                     domain = held.Mask.Domain, frames = (uint)held.Mask.Frames, seed = held.Mask.Seed, spread = held.Mask.Deviation, persistence = held.Mask.Persistence,
                 }, held.Extent, ((uint)imaging_noise_mask_role.mask, destination), [])),
-            ProceduralField.Patches patches => Dispatch(KernelRecord.Of(new field_patches {
-                reach = patches.Reach, finest = patches.Finest, exponent = patches.Exponent, share = patches.Share, rise = patches.Rise, stretch = patches.Stretch,
-                seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([patches.Seed])),
-            }).Called(ShaderFunction.ImagingPatches), []),
+            ProceduralField.Patches patches => Selections.Patched(patches, generated.Extent),
             ProceduralField.Distance distance => Interpreted(distance.Field, distance.Frame, static header => KernelRecord.Of(header).Called(ShaderFunction.Distance)),
             ProceduralField.ScatterCoverage scattered => new Work.Kernel(KernelRecord.Of(bind => new metal_scatter_coverage_parameters {
                 scatter = Scattering(scattered.Elements, plane => bind(plane)), softness = scattered.Softness,

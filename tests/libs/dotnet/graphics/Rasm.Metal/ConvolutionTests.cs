@@ -69,6 +69,7 @@ public sealed class ConvolutionTests {
 
         PixelFrame actual = TestHost.Renderer.Rendered(empty, extent).Run();
 
-        Assert.All(actual.Block.ToArray(), static channel => Assert.Equal(0f, channel));
+        Vector4[] texels = [.. actual.View.Span];
+        Assert.All(texels, static pixel => Assert.Equal(Vector4.UnitW, pixel));
     }
 }

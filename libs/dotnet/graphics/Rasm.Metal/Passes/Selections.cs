@@ -1,7 +1,12 @@
+using System.ComponentModel;
+using System.IO.Hashing;
 using System.Numerics;
+using System.Runtime.InteropServices;
+using MathNet.Numerics.Distributions;
 using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Masks;
+using Rasm.Imaging.Patterns;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Commands;
 using Rasm.Metal.Pictures;
@@ -14,19 +19,48 @@ namespace Rasm.Metal.Passes;
 
 internal static class Selections {
     internal static Fin<Work> Plan(Picture.Masked pass)
-        => Chain(pass.Input, pass.Masks, pass.Input.Content.Code(), pass.Before).Map(chain => Work.Transform(pass.Input, chain, Selected));
+        => Chain(pass.Input, pass.Masks, pass.Input.Content.Code(), pass.Before).Map(chain => Work.Transform(pass.Input, chain, static (scope, held, source, destination) => Selected(scope, held, Some(source), destination)));
 
-    private static unsafe IO<Unit> Selected(CommandScope scope, FieldChain<Picture> chain, MPSImage source, MPSImage destination)
-        => from extent in IO.lift(source.Dimensions)
+    [Description("Where a noise stands above the level that leaves the share asked for, as an even cover, as its height there, or as a mix of the two")]
+    internal static Fin<Work> Patched(ProceduralField.Patches patches, PixelExtent extent) {
+        return Lowered(patches is { Reach: > 0f, Share: > 0f } ? Raised() : [FieldNode<Picture>.Of(field_kind.value, new field_value())])
+            .Map(chain => Work.Draw(chain, extent, static (scope, held, destination) => Selected(scope, held, None, destination)));
+
+        Seq<FieldNode<Picture>> Raised() {
+            const double Crest = 3.5d;
+            double lift = Normal.InvCDF(0d, 1d, double.Min(patches.Share, double.BitDecrement(1d)));
+            FieldNode<Picture> noise = FieldNode<Picture>.Of(field_kind.noise, new field_noise {
+                wavelength = new Vector3(patches.Reach * float.Max(patches.Stretch, 1f), patches.Reach, 0f), basis = metal_noise_basis_code.perlin,
+                seed = XxHash32.HashToUInt32(MemoryMarshal.AsBytes<HashSeed>([patches.Seed])),
+                octaves = new metal_octaves_parameters {
+                    detail = float.Clamp(float.Log2(patches.Reach / patches.Finest), 0f, (float)metal_octaves_limit.count - 1f), roughness = float.Exp2(1f - patches.Exponent / 2f), lacunarity = 2f,
+                },
+            });
+            FieldNode<Picture> even = Combined(field_operation.above, 1u, other: 1f - patches.Share, lane: field_lane.y);
+            Seq<FieldNode<Picture>> height = [
+                noise, Combined(field_operation.greatest, 1u, other: (float)-lift), Combined(field_operation.sum, 2u, other: (float)lift),
+                Combined(field_operation.product, 3u, other: (float)(1d / (Crest + double.Max(lift, 0.5d - Crest)))),
+            ];
+            return patches.Rise switch {
+                <= 0f => [noise, even],
+                >= 1f => height,
+                var rise => [.. height, even, Combined(field_operation.over, 5u, 4u, share: rise)],
+            };
+        }
+    }
+
+    private static unsafe IO<Unit> Selected(CommandScope scope, FieldChain<Picture> chain, Option<MPSImage> source, MPSImage destination)
+        => from extent in IO.lift(destination.Dimensions)
            from pictures in chain.Pictures.MapM(scope.Image)
-           from selected in scope.Record(nameof(NativeMethods.imaging_selection_plan), pins => new imaging_selection { fields = pins.Of(chain.Bytes) }, extent,
-               ((uint)imaging_selection_role.matte, destination),
-               ((uint)imaging_selection_role.picture, Some(source)).Cons(pictures.Map(static (picture, index) => ((uint)imaging_selection_role.followed + (uint)index, Some(picture)))))
+           from selected in scope.Record(nameof(NativeMethods.imaging_selection_plan), pins => new imaging_selection {
+               canvas = new imaging_canvas { extent = new Vector2(extent.Width, extent.Height) / extent.ShortSide }, fields = pins.Of(chain.Bytes),
+           }, extent, ((uint)imaging_selection_role.matte, destination),
+               ((uint)imaging_selection_role.picture, source).Cons(pictures.Map(static (picture, index) => ((uint)imaging_selection_role.followed + (uint)index, Some(picture)))))
            select selected;
 
     // --- [FIELDS]
 
-    internal static unsafe Fin<FieldChain<Picture>> Chain(
+    internal static Fin<FieldChain<Picture>> Chain(
         Picture canvas, Seq<Mask> masks, metal_pixel_alpha alpha, Option<Picture> before = default, ReadOnlyMemory<byte> record = default) {
         Seq<FieldNode<Picture>> fields = masks.Fold(before.ToSeq().Map(static held => FieldNode<Picture>.Over(Some(held))), (held, mask) => Joined(held, mask, alpha));
         int half = masks.Count / 2;
@@ -34,8 +68,11 @@ internal static class Selections {
             : fields.Count > ShadingTypes.field_steps_limit && half > 0
                 ? Chain(canvas, masks.Skip(half), alpha, Some<Picture>(new Picture.Masked(canvas, masks.Take(half).Strict()) { Before = before }), record)
                 : masks.Bind(static mask => Keys(mask.Key)).TraverseM(static key => Fault.Unless(key.Softness is >= 0f and < float.PositiveInfinity, ImagingReason.Range, key)).As()
-                    .Bind(_ => new FieldGraph<Picture>(fields) { Results = [(uint)fields.Count], Added = ((nint)NativeMethods.imaging_key_type(), 1) }.Lowered(record));
+                    .Bind(_ => Lowered(fields, record));
     }
+
+    private static unsafe Fin<FieldChain<Picture>> Lowered(Seq<FieldNode<Picture>> fields, ReadOnlyMemory<byte> record = default)
+        => new FieldGraph<Picture>(fields) { Results = [(uint)fields.Count], Added = ((nint)NativeMethods.imaging_key_type(), 1) }.Lowered(record);
 
     private static Seq<FieldNode<Picture>> Joined(Seq<FieldNode<Picture>> before, Mask mask, metal_pixel_alpha canvas) {
         Seq<MaskKey> keys = Keys(mask.Key);
@@ -63,6 +100,8 @@ internal static class Selections {
         });
     }
 
-    private static FieldNode<Picture> Combined(field_operation operation, uint first, uint second = 0u, float other = 0f)
-        => FieldNode<Picture>.Of(field_kind.combination, new field_combination { operation = operation, first = first, second = second, other = new Vector4(other), share = 1f });
+    private static FieldNode<Picture> Combined(field_operation operation, uint first, uint second = 0u, float other = 0f, float share = 1f, field_lane lane = field_lane.x)
+        => FieldNode<Picture>.Of(field_kind.combination, new field_combination {
+            operation = operation, first = first, first_lane = lane, second = second, other = new Vector4(other), share = share,
+        });
 }
