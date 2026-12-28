@@ -10,7 +10,8 @@ typedef struct SUBJECT(pattern) material_set_corner {
     packed_float2 place PARAMETER(parameter_unit_meter, -1000.0F, 1000.0F, "Corner of the finished outline on the wall, y up");
     float bulge PARAMETER(parameter_unit_one, -1.0F, 1.0F, "Bulge of the side that leaves it: tangent of a quarter of its arc, 0 straight, above 0 away from the material");
     uint16_t ring MEANING("Closed line of its unit it lies on: 0 for the outline, which runs counterclockwise, 1 and on for holes, which run clockwise. The last corner of a line joins its first");
-    uint16_t sawn MEANING("1 where the side that leaves it was cut, 0 where it was molded");
+    uint8_t sawn MEANING("1 where the side that leaves it was cut, 0 where it was molded");
+    uint8_t joint MEANING("Entry of the joints that side faces, counted from 1, 0 where it faces none or none is named");
 } material_set_corner;
 
 ROWS(material_set_corner);
@@ -106,9 +107,10 @@ typedef struct material_unit_measure {
     packed_float3 low MEANING("Corner of what the layout fills on the wall, minus infinity where it runs on");
     packed_float3 high;
     packed_float2 repeat MEANING("Width and height after which the units come round again, 0 on a side where they do not");
+    float widest MEANING("Widest joint the units may stand apart by");
 } material_unit_measure;
 
-static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 60U && sizeof(material_unit_site) == 16U);
+static_assert(sizeof(material_unit_search) == 44U && sizeof(material_unit_totals) == 8U && sizeof(material_unit_measure) == 64U && sizeof(material_unit_site) == 16U);
 static_assert(sizeof(material_set_corner) == 16U && alignof(material_set_corner) == 4U && sizeof(material_unit_choice) == 32U);
 static_assert(sizeof(material_set_unit) == 88U && alignof(material_set_unit) == 4U && __builtin_offsetof(material_set_unit, address) == 52U);
 static_assert(sizeof(material_unit_object) == 80U && alignof(material_unit_object) == 8U);

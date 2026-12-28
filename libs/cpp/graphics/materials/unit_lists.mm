@@ -4,6 +4,8 @@
 #import <Metal/MTLTypes.h>
 #include <cavc/polyline.hpp>
 #include <cavc/polylinecombine.hpp>
+#include <cavc/staticspatialindex.hpp>
+#include <simd/simd.h>
 
 #include <algorithm>
 #include <array>
@@ -70,6 +72,7 @@ struct Layout_record {
 
     std::vector<const char* _Nullable> kinds;
     std::map<std::uint32_t, const char* _Nullable> lots;
+    std::vector<std::uint32_t> joints;
 };
 
 struct Unit_search {
@@ -82,6 +85,7 @@ struct Set_units {
     packed_float2 repeat{};
     std::vector<material_set_unit> units{};
     std::vector<material_set_corner> corners{};
+    std::vector<material_set_joint> joints{};
 };
 
 struct Unit_count {
@@ -132,6 +136,28 @@ struct Share {
 struct Shape {
     cavc::Polyline<double> outline;
     std::vector<cavc::Polyline<double>> holes{};
+};
+
+struct Joint_side {
+    simd_double2 from;
+    simd_double2 along;
+    double length;
+    double bulge;
+    std::size_t unit;
+    std::size_t before;
+    std::size_t after;
+    std::uint8_t joint;
+    double gap{std::numeric_limits<double>::infinity()};
+
+    auto outward() const -> simd_double2 { return {along.y, -along.x}; }
+};
+
+struct Joint_pair {
+    std::size_t first;
+    std::size_t second;
+    double gap;
+    double low;
+    double high;
 };
 
 struct Bound_layout {
@@ -448,28 +474,27 @@ auto corners_of(const Shape& shape, std::span<const material_set_corner> before)
     const auto starts = before | std::views::chunk_by([](const material_set_corner& a, const material_set_corner& b) static { return a.ring == b.ring; }) | std::views::transform([&](auto&& ring) {
         return static_cast<std::size_t>(&*std::ranges::begin(ring) - before.data());
     }) | std::ranges::to<std::vector>();
-    const auto sawn = [&](const cavc::Vector2<double>& at) {
+    const auto stated = [&](const cavc::Vector2<double>& at) {
         constexpr auto touching = 0x1p-20;
         const auto kept = std::views::zip(molded, starts) | std::views::transform([&](const auto& entry) {
             const cavc::ClosestPoint<double> nearest{std::get<0>(entry), at};
-            return nearest.distance() < touching ? std::optional{before[std::get<1>(entry) + nearest.index()].sawn} : std::nullopt;
+            return nearest.distance() < touching ? std::optional{before[std::get<1>(entry) + nearest.index()]} : std::nullopt;
         });
-        const auto found = std::ranges::find_if(kept, [](const std::optional<std::uint16_t>& side) static { return side.has_value(); });
-        return found != std::ranges::end(kept) ? **found : std::uint16_t{1U};
+        const auto found = std::ranges::find_if(kept, [](const std::optional<material_set_corner>& side) static { return side.has_value(); });
+        return found != std::ranges::end(kept) ? **found : material_set_corner{.sawn = 1U};
     };
     const auto written = [&](std::vector<material_set_corner> made, const auto& entry) {
-        const auto& [ring, stated] = entry;
-        auto line = stated;
+        const auto& [ring, shaped] = entry;
+        auto line = shaped;
         std::ranges::for_each(std::views::repeat(0, (cavc::getArea(line) > 0.0) != (ring == 0) ? 1 : 0), [&](int) { cavc::invertDirection(line); });
         made.append_range(std::views::indices(line.size()) | std::views::transform([&](std::size_t index) {
             const auto& from = line[index];
             const auto& to = line[(index + 1U) % line.size()];
-            return material_set_corner{
-                .place = {static_cast<float>(from.x()), static_cast<float>(from.y())},
-                .bulge = static_cast<float>(from.bulge()),
-                .ring = static_cast<std::uint16_t>(ring),
-                .sawn = sawn(cavc::segMidpoint(from, to))
-            };
+            auto corner = stated(cavc::segMidpoint(from, to));
+            corner.place = {static_cast<float>(from.x()), static_cast<float>(from.y())};
+            corner.bulge = static_cast<float>(from.bulge());
+            corner.ring = static_cast<std::uint16_t>(ring);
+            return corner;
         }));
         return made;
     };
@@ -522,6 +547,7 @@ auto layout_record(const material_design& design, std::span<const material_node>
             };
             const auto number = [&](const Address& at) { return got<material_lot>(made.at(at)).name; };
             const auto objects = places("material_unit_object");
+            const auto joint = [&](const Address& at) { return got<material_joint_width>(made.at(at)).name; };
             return Layout_record{
                 .stage = &stage,
                 .made = made,
@@ -530,6 +556,7 @@ auto layout_record(const material_design& design, std::span<const material_node>
                 .objects = objects,
                 .choices = places("material_unit_choice"),
                 .edges = edges_of(made, objects, object),
+                .joints = places("material_joint_width") | std::views::transform(joint) | std::ranges::to<std::vector>(),
                 .kinds = named(design, surface - 1U, inner, "material_unit_kind"),
                 .lots = std::views::zip(places("material_lot") | std::views::transform(number), named(design, surface - 1U, inner, "material_lot"))
                         | std::ranges::to<std::map<std::uint32_t, const char* _Nullable>>(),
@@ -658,7 +685,7 @@ auto arranged(std::span<const material_set_unit> units, std::span<const material
 auto cut_out(const Layout_record& record, const Set_units& whole, std::span<const material_unit_region> faces, const material_unit_measure& measure) -> Set_units {
     const auto box = std::array{measure.low.x, measure.low.y, measure.high.x, measure.high.y};
     const auto straight = [&] {
-        const auto corner = [](float x, float y) static { return material_set_corner{.place = {x, y}, .bulge = 0.0F, .ring = 0U, .sawn = 0U}; };
+        const auto corner = [](float x, float y) static { return material_set_corner{.place = {x, y}, .bulge = 0.0F, .ring = 0U, .sawn = 0U, .joint = 0U}; };
         return std::vector{corner(box[0U], box[1U]), corner(box[2U], box[1U]), corner(box[2U], box[3U]), corner(box[0U], box[3U])};
     };
     const bool bounded = std::ranges::all_of(box, [](float limit) static { return std::isfinite(limit); });
@@ -686,6 +713,120 @@ auto cut_out(const Layout_record& record, const Set_units& whole, std::span<cons
     };
     return measure.listing == material_unit_listing_loose ? std::ranges::fold_left(whole.units, Set_units{}, cut) : whole;
 }
+
+// --- [JOINTS]
+
+auto joint_sides(const Set_units& found) -> std::vector<Joint_side> {
+    std::vector<Joint_side> sides{};
+    sides.reserve(found.corners.size());
+    std::ranges::for_each(std::views::enumerate(found.units), [&](const auto& entry) {
+        const auto& [number, unit] = entry;
+        const auto outline = std::span{found.corners}.subspan(unit.first_corner, unit.corner_count);
+        std::ranges::for_each(outline | std::views::chunk_by([](const material_set_corner& a, const material_set_corner& b) static { return a.ring == b.ring; }), [&](auto&& ring) {
+            const auto first = sides.size();
+            const auto count = static_cast<std::size_t>(std::ranges::distance(ring));
+            sides.append_range(std::views::indices(count) | std::views::transform([&](std::size_t index) {
+                const auto& from = ring[static_cast<std::ptrdiff_t>(index)];
+                const auto& to = ring[static_cast<std::ptrdiff_t>((index + 1U) % count)];
+                const simd_double2 start{from.place.x, from.place.y};
+                const simd_double2 chord = simd_double2{to.place.x, to.place.y} - start;
+                const auto length = simd_length(chord);
+                return Joint_side{
+                    .from = start,
+                    .along = chord / std::max(length, std::numeric_limits<double>::min()),
+                    .length = length,
+                    .bulge = from.bulge,
+                    .unit = static_cast<std::size_t>(number),
+                    .before = first + (index + count - 1U) % count,
+                    .after = first + (index + 1U) % count,
+                    .joint = from.joint
+                };
+            }));
+        });
+    });
+    return sides;
+}
+
+auto facing(std::span<const Joint_side> sides, const Set_units& found, double widest) -> std::vector<Joint_pair> {
+    constexpr auto touching = 1e-6;
+    constexpr auto shortest = 1e-5;
+    constexpr auto opposite = -0.9999;
+    const auto reach = widest + touching;
+    cavc::StaticSpatialIndex<double> index{sides.size()};
+    const auto box = [](const Joint_side& side) static { return std::pair{simd_min(side.from, side.from + side.along * side.length), simd_max(side.from, side.from + side.along * side.length)}; };
+    std::ranges::for_each(sides, [&](const Joint_side& side) {
+        const auto [low, high] = box(side);
+        index.add(low.x, low.y, high.x, high.y);
+    });
+    index.finish();
+    std::vector<Joint_pair> pairs{};
+    std::vector<std::size_t> stack{};
+    std::ranges::for_each(std::views::indices(sides.size()), [&](std::size_t first) {
+        const auto& side = sides[first];
+        const auto [low, high] = box(side);
+        const auto met = [&](std::size_t second) {
+            const auto& other = sides[second];
+            const auto across = other.from - side.from;
+            const auto gap = simd_dot(across, side.outward());
+            const auto end = simd_dot(across, side.along);
+            const Joint_pair pair{.first = first, .second = second, .gap = std::max(gap, 0.0), .low = std::max(end - other.length, 0.0), .high = std::min(end, side.length)};
+            const bool straight = side.bulge == 0.0 && other.bulge == 0.0 && simd_dot(side.along, other.along) < opposite;
+            const bool apart = side.unit != other.unit && found.units[side.unit].region == found.units[other.unit].region;
+            pairs.append_range(std::views::repeat(pair, first < second && straight && apart && gap >= -touching && gap <= reach && pair.high - pair.low > shortest ? 1 : 0));
+            return true;
+        };
+        index.visitQuery(low.x - reach, low.y - reach, high.x + reach, high.y + reach, met, stack);
+    });
+    return pairs;
+}
+
+auto joints_of(const Set_units& found, std::span<const std::uint32_t> names, double widest) -> std::vector<material_set_joint> {
+    auto sides = joint_sides(found);
+    const auto pairs = sides.empty() ? std::vector<Joint_pair>{} : facing(sides, found, widest);
+    std::ranges::for_each(pairs, [&](const Joint_pair& pair) {
+        sides[pair.first].gap = std::min(sides[pair.first].gap, pair.gap);
+        sides[pair.second].gap = std::min(sides[pair.second].gap, pair.gap);
+    });
+    const auto middle = [&](const Joint_pair& pair) {
+        constexpr auto touching = 1e-6;
+        const auto& side = sides[pair.first];
+        const auto& other = sides[pair.second];
+        const auto start = side.from + side.outward() * (0.5 * pair.gap);
+        const auto turn = simd_dot(other.from - side.from, side.along);
+        const auto met = [&](double stated, std::initializer_list<std::pair<bool, std::size_t>> beside) {
+            const auto crossing = [&](const std::pair<bool, std::size_t>& candidate) -> std::optional<double> {
+                const auto& next = sides[candidate.second];
+                const auto area = side.along.x * next.along.y - side.along.y * next.along.x;
+                const auto toward = next.from + next.outward() * (0.5 * next.gap) - start;
+                const auto found_at = (toward.x * next.along.y - toward.y * next.along.x) / area;
+                const bool near = std::abs(found_at - stated) <= 4.0 * std::max({pair.gap, next.gap, touching});
+                return candidate.first && std::isfinite(next.gap) && std::abs(area) > 1e-3 && near ? std::optional{found_at} : std::nullopt;
+            };
+            const auto crossings = beside | std::views::transform(crossing);
+            const auto first = std::ranges::find_if(crossings, [](const std::optional<double>& held) static { return held.has_value(); });
+            return first != std::ranges::end(crossings) ? **first : stated;
+        };
+        const auto low = met(pair.low, {{pair.low <= touching, side.before}, {pair.low <= turn - other.length + touching, other.after}});
+        const auto high = met(pair.high, {{pair.high >= side.length - touching, side.after}, {pair.high >= turn - touching, other.before}});
+        const auto place = [&](double at) {
+            const auto point = start + side.along * at;
+            return packed_float2{static_cast<float>(point.x), static_cast<float>(point.y)};
+        };
+        const auto entry = std::size_t{std::max(side.joint, other.joint)};
+        return material_set_joint{
+            .from = place(low),
+            .to = place(high),
+            .bulge = 0.0F,
+            .width = static_cast<float>(pair.gap),
+            .joint = entry > 0U && entry <= names.size() ? names[entry - 1U] : 0U,
+            .region = found.units[side.unit].region,
+            .units = {static_cast<std::uint32_t>(side.unit), static_cast<std::uint32_t>(other.unit)}
+        };
+    };
+    return pairs | std::views::transform(middle) | std::ranges::to<std::vector>();
+}
+
+// --- [STARTS]
 
 auto start_of(const Set_units& found, const Unit_count& count, material_landing along, material_landing up) -> material_unit_start {
     const auto edges = [&](std::size_t lane) {
@@ -731,6 +872,7 @@ auto write(const Layout_record& record, const Set_units& found, Unit_count count
     fill(found.corners, list.corners, list.corner_capacity, list.corner_count);
     fill(count.tallies, list.tallies, list.tally_capacity, list.tally_count);
     fill(count.orders, list.orders, list.order_capacity, list.order_count);
+    fill(found.joints, list.joints, list.joint_capacity, list.joint_count);
     const auto laid = found.units | std::views::transform([](const material_set_unit& unit) static { return std::to_array(unit.address); }) | std::ranges::to<std::set>();
     list.unplaced =
         static_cast<std::size_t>(std::ranges::count_if(record.choices, [&](const Address& at) { return !laid.contains(std::to_array(got<material_unit_choice>(record.made.at(at)).address)); }));
@@ -810,6 +952,7 @@ auto set_out(const Library& library, const Layout_record& record, const material
                     .transform([&](const Set_units& found) {
                         auto cut = cut_out(record, found, regions, measure);
                         cut.repeat = measure.repeat;
+                        cut.joints = joints_of(cut, record.joints, double{measure.widest});
                         return cut;
                     });
             });

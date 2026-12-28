@@ -53,12 +53,12 @@ struct Unit_rows {
         metal::all(uint2(at, first + count - 1U) < uint2(search.unit_capacity, search.corner_capacity)) ? store() : void();
     }
 
-    auto write(const constant material_unit_search& search, const packed_float3 stock, const Listed_unit unit, const float4 piece, const float4 whole) const -> void {
+    auto write(const constant material_unit_search& search, const packed_float3 stock, const Listed_unit unit, const float4 piece, const float4 whole, const uint4 joints) const -> void {
         const bool4 sawn(piece.xy > whole.xy, piece.zw < whole.zw);
         write(search, stock, unit, 4U, [&](const uint index) {
             const bool2 beyond(index == 1U || index == 2U, index > 1U);
             const uint4 sides(1U, 2U, 3U, 0U);
-            return material_set_corner{metal::select(piece.xy, piece.zw, beyond), 0.0F, 0U, ushort(sawn[sides[index]])};
+            return material_set_corner{metal::select(piece.xy, piece.zw, beyond), 0.0F, 0U, uchar(sawn[sides[index]]), uchar(metal::min(joints[sides[index]], 255U))};
         });
     }
 };
@@ -119,7 +119,8 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                     unit.whole.high[inward] - unit.whole.low[inward],
                     unit.piece.high[inward] - unit.piece.low[inward]},
                 piece,
-                whole);
+                whole,
+                uint4(unit.low_joints[frame.lanes.x], unit.low_joints[frame.lanes.y], unit.high_joints[frame.lanes.x], unit.high_joints[frame.lanes.y]));
         };
         return (solid && frame.holds(stands_in(whole, piece)) ? listed() : void(), held + 1U);
     };
@@ -160,7 +161,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                 const float2 half_extent = place.half_extent - 0.5F * float2(laid.joint);
                 const auto corner = [&](const uint index) {
                     const float2 side(index == 1U || index == 2U ? 1.0F : -1.0F, index > 1U ? 1.0F : -1.0F);
-                    return material_set_corner{set(place.middle + side * half_extent), 0.0F, 0U, 0U};
+                    return material_set_corner{set(place.middle + side * half_extent), 0.0F, 0U, 0U, 0U};
                 };
 
                 const bool level = place.axis.x > 0.0F;
@@ -211,7 +212,7 @@ static inline auto stands_in(const float4 whole, const float4 piece) -> float2 {
                         const float turned = metal::abs(bulge) > 1.0F ? M_PI_F - half_turn : half_turn;
                         return metal::copysign(metal::tan(0.5F * turned), bulge);
                     };
-                    return material_set_corner{set(from), bulge != 0.0F ? bent() : 0.0F, 0U, 0U};
+                    return material_set_corner{set(from), bulge != 0.0F ? bent() : 0.0F, 0U, 0U, 0U};
                 };
                 const auto listed = [&] {
                     rows.write(search,
@@ -297,13 +298,17 @@ MATERIAL_STAGE(material_shade_variation);
     };
     const float2 cell = fold(Steps<material_cell_corners>(), float2(side), reached);
     const float3 largest = laid.bonded() ? float3(side) : float3(2.0F * metal::max(cell.x, cell.y));
+    const auto wider = [&](const uint index, const float held) { return metal::max3(held, laid.joints.first[index].width, laid.joints.first[index].most); };
+    const float plain = metal::max(laid.joint.x, laid.joint.y) * (1.0F + site.stretch);
+    const float widest = laid.bonded() ? fold(Steps<field_rows_limit>(laid.joints.count), 0.0F, wider) : plain;
     measure = material_unit_measure{
         listing_of(laid, wall),
         float3(laid.pitch(), laid.sides().z),
         largest,
         metal::select(float3(-INFINITY, -INFINITY, 0.0F), float3(wall.low), ended),
         metal::select(float3(INFINITY), float3(wall.high), ended),
-        metal::select(repeat_of(laid), float2(site.tile), float2(site.tile) > 0.0F)
+        metal::select(repeat_of(laid), float2(site.tile), float2(site.tile) > 0.0F),
+        widest
     };
 }
 
