@@ -31,8 +31,9 @@ internal static class SceneLightRows {
             Ordered = false,
             Identity = Some<Func<LightState, Key>>(static light => PanelInterface.KeyOf(light.Id)),
             Selected = s_focused,
-            Added = Row.Run<Workspace>(Word("Add"), static workspace => SceneLighting.Editable(workspace).Map(_ => FinishingPanel.Interface.Ask(workspace.Document,
-                PanelLayout.Choices("SceneLight.Add", LightAddition.All[0], LightAddition.All, static addition => addition.Face), addition => SceneLighting.Add(workspace, addition)))),
+            Added = Row.Run<Workspace>(Word("Add"), static workspace => SceneLighting.Editable(workspace).Map(_ => SceneLighting.Additions(workspace)).Map(additions =>
+                FinishingPanel.Interface.Ask(workspace.Document, PanelLayout.Choices("SceneLight.Add", 0, toSeq(Range(0, additions.Count)),
+                    index => new Item<int>(additions[index].Name) { Section = additions[index].Section }), index => additions[index].Add))),
             Face = Face,
         },
         Note("Empty", static workspace => workspace.SceneLights.IsEmpty),

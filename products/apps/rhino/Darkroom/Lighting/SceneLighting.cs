@@ -82,14 +82,18 @@ internal static class SceneLighting {
 
     // --- [EDITS]
 
-    internal static IO<Unit> Add(Workspace workspace, LightAddition addition)
-        => addition switch {
-            LightAddition.Single { Command: var command } => Drawn(workspace, command),
-            LightAddition.Rig { Preset.Lights: var lights } => Rigged(workspace, lights),
-            LightAddition.Matched { Match: var match } => StockDialog.File(Word(LocalText.Culture, "LikePicture"), new FileRules(FileChoice.Open) {
-                Kinds = [(Word(LocalText.Culture, "LikePicture"), toSeq(ImageFile.Extensions))],
-            }, workspace.Document).Bind(file => match.Arranged(file)).Bind(lights => Rigged(workspace, lights)),
-        };
+    internal static Seq<(string Name, Option<string> Section, IO<Unit> Add)> Additions(Workspace workspace) {
+        string likePicture = Word(LocalText.Culture, "LikePicture");
+        return [
+            .. Seq((Command: "PointLight", Style: LightStyle.WorldPoint), (Command: "Spotlight", Style: LightStyle.WorldSpot), (Command: "RectangularLight", Style: LightStyle.WorldRectangular),
+                    (Command: "LinearLight", Style: LightStyle.WorldLinear), (Command: "DirectionalLight", Style: LightStyle.WorldDirectional))
+                .Map(row => (Word(LocalText.Culture, row.Style.ToString()), Option<string>.None, Drawn(workspace, row.Command))),
+            .. RigPreset.Items.Map(preset => (preset.Name, Some(Word(LocalText.Culture, "Rig")), Rigged(workspace, preset.Lights))),
+            .. RigMatch.Named.Map(style => (style.Name, Some(likePicture), StockDialog.File(likePicture, new FileRules(FileChoice.Open) {
+                Kinds = [(likePicture, toSeq(ImageFile.Extensions))],
+            }, workspace.Document).Bind(file => style.Match.Arranged(file)).Bind(lights => Rigged(workspace, lights)))),
+        ];
+    }
 
     private static IO<Unit> Rigged(Workspace workspace, Seq<RigLight> lights)
         => Picking(workspace, from subjects in Prompt.Of(Word(LocalText.Culture, "PickSubjects"), new ObjectRequest(SurfaceTarget.Shapes) { End = new SelectionEnd.OnEnter() },
