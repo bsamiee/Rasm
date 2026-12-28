@@ -551,6 +551,21 @@
             "size_spread": 0.4,
             "cloud_density": 0.4
         },
+        "silver_print": {
+            "title": "Black and white print",
+            "source": "Fitted to a 16 mm print of Steamboat Willie, 1928, steamboat-willie-16mm-film-scan-4k-lossless on archive.org, Public Domain Mark 1.0, to 0.0077 at a density of 0.33 and 0.0079 at 0.97 through 48 um and to its power at 18, 27, 37 and 52 cycles/mm, 0.48, 0.22, 0.12 and 0.06 of that at 10, each within 2%. It holds the grain of every copy before it and the lens of the scanner, so its clouds are wide and thin",
+            "layers": [
+                {
+                    "speeds": [
+                        { "mass": 0.2474, "share": 0.465 },
+                        { "mass": 0.0403, "share": 0.374 },
+                        { "mass": 1.0586, "share": 0.161 }
+                    ]
+                }
+            ],
+            "size_spread": 0.4,
+            "cloud_density": 0.0013
+        },
         "silver_paper": {
             "layers": [
                 {

@@ -57,7 +57,7 @@ typedef struct SUBJECT(pattern) Film_layer_crystals {
 typedef struct SUBJECT(pattern) Film_granularity {
     Film_layer_crystals layers MEANING("Crystals of each layer")[film_layer_limit];
     float size_spread PARAMETER(parameter_unit_one, 0.0F, 1.5F, "Deviation of the logarithm of crystal area among crystals of one speed");
-    float cloud_density PARAMETER(parameter_unit_one, 0.01F, 4.0F, "Density at the center of one dye cloud, which sets its radius");
+    float cloud_density PARAMETER(parameter_unit_one, 0.0005F, 4.0F, "Density at the center of one dye cloud, which sets its radius. Copies leave wide and thin ones") USUAL(0.02F, 1.0F);
 } Film_granularity;
 
 typedef struct SUBJECT(light) Film_halation {
