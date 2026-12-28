@@ -40,14 +40,17 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 
 | [INDEX] | [PASS]      | [METRICS]                                              | [HOSTS]     |
 | :-----: | :---------- | :----------------------------------------------------- | :---------- |
-|  [01]   | `counted`   | `instructions`, `cycles`                               | Darwin      |
-|  [02]   | `traced`    | `peak_bytes`, `gen0_collections` to `gen2_collections` | All         |
+|  [01]   | `counted`   | `instructions`                                         | Darwin      |
+|  [02]   | `traced`    | `peak_bytes`                                           | All         |
 |  [03]   | `allocated` | `alloc_count`                                          | Not Windows |
 |  [04]   | `written`   | `written_bytes`                                        | Not Windows |
 |  [05]   | `waited`    | `resident_peak_bytes` of a child process               | Not Windows |
 
+- Give a round enough calls to take 20 µs or more. The gate ignores 500 ns of the time one call takes, which is more than a filtered log entry
+- Report a metric a named change moves, as each one more raises the pairs of rounds a run needs
 - `digest` in `extra_info` takes `digest_bytes` of the checked result
-- `traced` misses native buffers, which the subject's `test` suite bounds
+- `traced` counts Python objects and NumPy arrays. It misses other native buffers, which the subject's `test` suite bounds
+- `waited` starts the program through a small one, as Linux counts the memory of the process starting a program into its peak
 - Memory budgets (`limit_memory`, `limit_leaks`, `limit_leaked_objects`) sit in the subject's cached `test` suite
 - `rasm.testing.bench` loads `pytest-memray` off Windows. A suite's `limit_leaks` takes a `filter_fn` leaving out what the profiler allocates itself
 
@@ -69,11 +72,11 @@ Passes of `rasm.testing.bench` run outside timed rounds, and cases merge their r
 ## [05]-[BREAKS]
 
 Each row names the production change that turns its cases red and the metric that change moves:
-- `bench_records_faults` `test_accumulated`, `test_accumulated_faults`, `test_completed`: an effect builder or one more pass per result (`wall_ns`, `instructions`)
-- `bench_records_files` `test_record_file_write`: `RecordFile.write` encoding twice, or syncing past the staged file (`written_bytes`)
+- `bench_records_faults` `test_accumulated`, `test_accumulated_faults`, `test_completed`: an effect builder or one more pass per result, and work added per call in the case of 25,000 short reads (`wall_ns`)
+- `bench_records_files` `test_record_file_write`: `RecordFile.write` syncing or writing the file twice at 100 records (`wall_ns`, `written_bytes`), or encoding it twice at 10,000 (`wall_ns`)
 - `bench_records_files` `test_record_file_read`: `RecordFile.read` decoding to builtins in place of its typed decoder (`wall_ns`, `alloc_count`)
-- `bench_records_hashes` `test_content_hash`: `content_hash` re-encoding each mapping to order its keys (`wall_ns`, `instructions`)
-- `bench_records_hashes` `test_content_hash_arrays`: `content_hash` widening a whole plane to `float64` in place of chunks (`peak_bytes`, `wall_ns`)
+- `bench_records_hashes` `test_content_hash`: `content_hash` re-encoding each mapping to order its keys at 10,000 records, or building a codec on each call at one (`wall_ns`)
+- `bench_records_hashes` `test_content_hash_arrays`: `content_hash` widening a whole plane in place of chunks (`peak_bytes`, `wall_ns`)
 - `bench_records_hashes` `test_file_hash`: `file_hash` reading the whole file before hashing it (`peak_bytes`)
 - `bench_records_trees` `test_tree_diff`, `test_tree_patched`: `diff` or `patched` finding nodes by scanning rows in place of the keyed index, or `diff` matching siblings by more than one sorted pass (`wall_ns`)
 - `bench_records_trees` `test_tree_updates_from`, `test_tree_reversals`: `updates_from` or `reversals` rebuilding nodes the trees do not share (`wall_ns`, `peak_bytes`)
@@ -84,10 +87,10 @@ Each row names the production change that turns its cases red and the metric tha
 - `bench_typography_plans`: plan rule or `Metrics.measured` reshaping a line in place of reading the cache (`wall_ns`, `instructions`)
 - `bench_typography_requirements`: requirement measuring outlines or pieces per glyph pair in place of once per glyph (`wall_ns`)
 - `bench_typography_runs`: warm `Binary` building its HarfBuzz font, shape plan, or outline cache again (`wall_ns`, `alloc_count`)
-- `bench_cli_invocations` `test_invoked`: dispatch opening telemetry or reading settings again inside a held scope (`wall_ns`)
-- `bench_cli_invocations` `test_invoked_cold`: `--version` importing telemetry, settings, or arrays at start (`wall_ns`, `resident_peak_bytes`)
-- `bench_telemetry_entries` `test_logger_disabled`: disabled entry merging context or formatting before its level check (`wall_ns`)
-- `bench_telemetry_entries` `test_handler_formatted`, `test_relayed`: per-key redaction walks, or relay decoding before splitting (`wall_ns`)
+- `bench_cli_application` `test_version`: `--version` loading telemetry, results, or arrays at start, which also fails the case (`wall_ns`, `resident_peak_bytes`)
+- `bench_cli_application` `test_results`: a command loading more before its first line at 4 results, or spending more on each line at 65,536 (`wall_ns`)
+- `bench_telemetry_logs` `test_logger_disabled`: disabled entry merging context or formatting before its level check (`wall_ns`)
+- `bench_telemetry_logs` `test_handler_formatted`, `test_relay_output`: per-key redaction walks, or relay decoding before splitting (`wall_ns`)
 
 ### [05.1]-[BLENDER]
 
