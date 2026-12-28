@@ -124,7 +124,7 @@ private:
 struct Block {
     std::span<const std::byte> bytes;
 
-    explicit Block(const void* first)
+    explicit Block(const void* first [[clang::lifetimebound]])
         : bytes{borrowed(static_cast<const std::byte*>(first), std::size_t{static_cast<const vector_block*>(first)->length} * vector_block_alignment)} {}
 
     auto header() const -> const vector_block& { return *static_cast<const vector_block*>(__builtin_assume_aligned(bytes.data(), alignof(vector_block))); }
@@ -441,7 +441,7 @@ auto sized(std::span<const Window> windows, std::uint64_t bytes, Count count) {
 
 class Picture_plan {
 public:
-    Picture_plan(Plan& plan, const Block& block, const vector_viewing& viewing, std::span<Window> windows)
+    Picture_plan(Plan& plan, const Block& block, const vector_viewing& viewing, std::span<Window> windows [[clang::lifetimebound]])
         : plan_{std::ref(plan)},
           block_{block},
           viewing_{viewing},

@@ -539,7 +539,7 @@ auto mixed(std::span<const vector_paint> paints) -> Mixed_paints {
 
 class Block_writer {
 public:
-    explicit Block_writer(std::span<std::byte> room)
+    explicit Block_writer(std::span<std::byte> room [[clang::lifetimebound]])
         : room_{room} {}
 
     template <std::ranges::contiguous_range Rows>
