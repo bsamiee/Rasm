@@ -1,4 +1,5 @@
 internal import CoreGraphics
+internal import CoreGraphics
 package import Encoding
 package import Foundation
 internal import ShadingLayout
