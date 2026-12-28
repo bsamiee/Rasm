@@ -202,8 +202,8 @@ static inline auto shade_deposit(const metal_surface_properties host, const mate
         const auto filmed = host.film_weight > 0.0F ? host
                                                     : with<&metal_surface_properties::film_weight, &metal_surface_properties::film_thickness, &metal_surface_properties::film_ior>(
                                                           host, 1.0F - matter.porosity, micrometers * depth, matter.ior);
-        const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::conductor, &metal_surface_properties::transmission>(
-            filmed, hiding.base, hiding.metamerism, host.conductor * passed, shading::stained_through(host, passed.rgb));
+        const auto veiled = with<&metal_surface_properties::base, &metal_surface_properties::metamerism, &metal_surface_properties::conductor>(
+            shading::stained_through(filmed, passed.rgb), hiding.base, hiding.metamerism, host.conductor * passed);
         return phase_mixed(veiled, cover, metal::saturate(1.0F - shown));
     };
     return depth > 0.0F ? covered() : host;
