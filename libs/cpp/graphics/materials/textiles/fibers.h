@@ -500,7 +500,7 @@ template <uint Finest, typename Near, typename Far>
             }) * ((1.0F - distance) / float(count));
         };
         const auto seen = distance.value < 1.0F ? close() : decltype(far(0.0F)){};
-        const auto distant = [&] {
+        const auto distant = [&]() __attribute__((always_inline)) {
             const Dual<2> draw = grain_deviation(at, feature, 0.0F, 0.0F, seed);
             return seen + far(width).scattered(plane_field(at, draw)) * distance;
         };

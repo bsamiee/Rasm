@@ -129,7 +129,7 @@ typedef struct ROLE(finish, 0.1F) SUBJECT(relief) material_metal_finish {
             smooth,
             float2(0.0F),
             surface.film_weight * (1.0F - opened));
-        const float cut = metal::abs(tool.grit.grooves.depth) * tool.grit.unevenness;
+        const float cut = lane > 0.0F ? metal::max(tool.depth(), metal::abs(tool.grit.scored().depth)) * tool.grit.unevenness : 0.0F;
         const Dual<2> relief = contact.relief.height + struck.rise * landing - wear * (cut * area);
         const auto finished = widened(hazed(tooled, haze, haze_spread), metric_relief(at, relief).slope_covariance * safe_div(1.0F, area) + metal::float2x2(0.5F * bared * bared));
         const float share = taken.over(area);
