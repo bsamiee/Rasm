@@ -15,7 +15,10 @@ from rasm.records.faults import Fault, Outcome, Reason
 
 _SHARPNESS: Final = 2.0 ** numpy.arange(-3.0, 6.5, 0.5)
 _BRIGHTEST: Final = float(numpy.finfo(numpy.float16).max)
+_GLARE: Final = 16.0
 _LUMINANCE: Final = (0.2126, 0.7152, 0.0722)
+_REACH: Final = 0.3
+_SETTLING: Final = 16
 _SWEEPS: Final = 4
 _TRACE: Final = 0.02
 
@@ -37,12 +40,14 @@ class _Fit(msgspec.Struct, frozen=True):
 def lighting_of(plane: NDArray[numpy.float32], /, *, lamps: Annotated[int, msgspec.Meta(ge=0, le=16)] = 3) -> Outcome[ReferenceLighting]:
     """Finds the even light of a picture, and as many lamps as change it by more than a trace.
 
+    A sun or a bare bulb outshines the rest too far to be fitted with it. It becomes a lamp first, with all the light it gives.
+
     Args:
         plane: Linear Rec.709 light of shape `(height, width, 3)`, or 4 with the coverage last and the light multiplied by it, as Blender and EXR hold it.
         lamps: Most lamps to find.
 
     Returns:
-        Ok(setup, its lamps in the order they were found, the one that changes the picture most first), or an `ABSENT` fault for a picture that covers nothing.
+        Ok(setup, its suns from the brightest, then its other lamps, the one that changes the picture most first), or an `ABSENT` fault for a picture that covers nothing.
     """
     wide = plane.shape[1] >= plane.shape[0]
     return (
@@ -58,11 +63,37 @@ def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
     shone = numpy.divide(numpy.maximum(swatch[..., :3], 0.0), covered[..., None], out=numpy.zeros((rows, columns, 3)), where=covered[..., None] > 0.0)
     light = numpy.nan_to_num(shone, nan=0.0, posinf=_BRIGHTEST)
     level = light @ _LUMINANCE
-    usual = max(float((level * covered).sum()) / max(float(covered.sum()), 2.0**-30), 2.0**-30)
-    weight = covered / numpy.square(level + usual)
+    cover = float(covered.sum())
+    usual = float((level * covered).sum()) / cover
+    trace = _TRACE * usual * cover
+    for _ in range(_SETTLING):
+        usual = float((numpy.minimum(level, _GLARE * usual) * covered).sum()) / cover
+    held = numpy.minimum(1.0, _GLARE * usual / numpy.maximum(level, 2.0**-30))[..., None]
+    glare, light, level = light * (1.0 - held), light * held, numpy.minimum(level, _GLARE * usual)
+    weight = covered / numpy.square(level + max(usual, 2.0**-30))
     whole = float(weight.sum())
     xs, ys = (2.0 * numpy.arange(columns) + 1.0) / columns - 1.0, 1.0 - (2.0 * numpy.arange(rows) + 1.0) / rows
     down, across = (numpy.exp(-_SHARPNESS[:, None, None] * numpy.square(places[:, None] - places)) for places in (ys, xs))
+
+    def colored(share: NDArray[numpy.float64]) -> tuple[Gel, float]:
+        most = float(share.max())
+        red, green, blue = map(float, share / most) if most > 0.0 else (1.0, 1.0, 1.0)
+        return Gel(color=(red, green, blue)), most
+
+    def suns(places: NDArray[numpy.float64], shone: NDArray[numpy.float64], count: int) -> tuple[Highlight, ...]:
+        if not (count and shone.size):
+            return ()
+        levels = shone @ _LUMINANCE
+        near = numpy.square(places - places[levels.argmax()]).sum(axis=1) < _REACH**2
+        total = float(levels[near].sum())
+        if total <= trace:
+            return suns(places[~near], shone[~near], count)
+        x, y = map(float, levels[near] @ places[near] / total)
+        spread = float(levels[near] @ numpy.square(places[near] - (x, y)).sum(axis=1)) / total
+        sharpness = 1.0 / max(spread, 1.0 / float(_SHARPNESS[-1]))
+        glow = numpy.outer(numpy.exp(-sharpness * numpy.square(ys - y)), numpy.exp(-sharpness * numpy.square(xs - x)))
+        gel, intensity = colored(shone[near].sum(axis=0) / float((glow * covered).sum()))
+        return (Highlight(center=(x, y), sharpness=sharpness, intensity=intensity, gel=gel), *suns(places[~near], shone[~near], count - 1))
 
     def seen(rising: NDArray[numpy.float64], plane: NDArray[numpy.float64], crossing: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         return numpy.asarray(rising.transpose(0, 2, 1) @ plane @ crossing)
@@ -92,25 +123,22 @@ def _setup(swatch: NDArray[numpy.float64], lamps: int, /) -> ReferenceLighting:
                 break
         return fit
 
+    outshining = numpy.nonzero((glare @ _LUMINANCE) * covered)
+    found_suns = suns(numpy.stack((xs[outshining[1]], ys[outshining[0]]), axis=1), (glare * covered[..., None])[outshining], lamps)
     fit = solved(())
-    trace = _TRACE * fit.error
-    for _ in range(lamps):
+    least = _TRACE * fit.error
+    for _ in range(lamps - len(found_suns)):
         found = settled(solved((*fit.glows, brightest(fit)))) if fit.error > 0.0 else fit
-        if fit.error - found.error <= trace:
+        if fit.error - found.error <= least:
             break
         fit = found
-
-    def colored(share: NDArray[numpy.float64]) -> tuple[Gel, float]:
-        most = float(share.max())
-        red, green, blue = map(float, share / most) if most > 0.0 else (1.0, 1.0, 1.0)
-        return Gel(color=(red, green, blue)), most
 
     def lamp(glow: _Glow, light: tuple[Gel, float]) -> Highlight:
         (scale, row, column), (gel, intensity) = glow, light
         return Highlight(center=(float(xs[column]), float(ys[row])), sharpness=float(_SHARPNESS[scale]), intensity=intensity, gel=gel)
 
     (tint, even), *lit = map(colored, fit.shares)
-    return ReferenceLighting(tint=tint, level=even, highlights=tuple(found for found in starmap(lamp, zip(fit.glows, lit, strict=True)) if found.intensity > 0.0))
+    return ReferenceLighting(tint=tint, level=even, highlights=(*found_suns, *(found for found in starmap(lamp, zip(fit.glows, lit, strict=True)) if found.intensity > 0.0)))
 
 
 def _shared(shared: NDArray[numpy.float64], held: NDArray[numpy.float64], /) -> NDArray[numpy.float64]:

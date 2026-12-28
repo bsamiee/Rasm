@@ -82,6 +82,18 @@ def test_a_cut_out_picture_is_read_by_the_light_of_what_it_covers() -> None:
     assert len(refused(lighting_of(numpy.zeros_like(plane)), Reason.ABSENT)) == 1
 
 
+@pytest.mark.parametrize("sun, most", [(4000.0, 9.0), (numpy.inf, numpy.finfo(numpy.float32).max)])
+def test_a_sun_is_a_lamp_at_its_place_and_the_rest_of_the_photograph_keeps_its_light(sun: float, most: float) -> None:
+    """The sun outweighs all else in the light, half floats keep it as infinity, and a broken pixel is dark."""
+    x, y = numpy.meshgrid((2.0 * numpy.arange(240) + 1.0) / 240.0 - 1.0, 1.0 - (2.0 * numpy.arange(160) + 1.0) / 160.0)
+    plane = numpy.full((160, 240, 3), 0.2, dtype=numpy.float32)
+    plane[numpy.hypot(x + 0.5, y - 0.6) < 0.05], plane[numpy.hypot(x - 0.7, y + 0.6) < 0.01] = sun, numpy.nan
+    found = settled(lighting_of(plane, lamps=1))
+    (lamp,) = found.highlights
+    assert (*lamp.center, found.level) == pytest.approx((-0.5, 0.6, 0.2), abs=0.03)
+    assert 7.0 < lamp.intensity * numpy.pi / (4.0 * lamp.sharpness) < most
+
+
 def test_a_black_photograph_gives_a_setup_without_light() -> None:
     """No cell weighs an unlit picture into a color or a lamp."""
     assert settled(lighting_of(numpy.zeros((8, 12, 3), dtype=numpy.float32))) == ReferenceLighting(tint=WHITE)
