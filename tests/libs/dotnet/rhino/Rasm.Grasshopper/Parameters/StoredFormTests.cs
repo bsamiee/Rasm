@@ -42,7 +42,7 @@ public sealed class StoredFormTests {
     [Fact]
     public Task AVersionKeyMustBeReadableByGrasshopperAndRejectAnInvalidStoredValue()
         => RhinoHost.RunAsync(IO.lift(static () => {
-            ITypeAssistant<OutputVersion> assistant = TypeAssistantServer.Find<OutputVersion>();
+            ITypeAssistant<OutputVersion> assistant = Assert.IsAssignableFrom<ITypeAssistant<OutputVersion>>(TypeAssistantServer.Find<OutputVersion>());
             Node archive = Node.Create(nameof(OutputVersion));
             Assert.True(assistant.Write(archive, "Saved", OutputVersion.From(37).ThrowIfFail()));
             archive.Integer32("External", 41);

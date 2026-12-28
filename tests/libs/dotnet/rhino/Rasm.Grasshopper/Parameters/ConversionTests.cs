@@ -85,7 +85,7 @@ public sealed class ConversionTests {
                 IParameter socket = graph.Component.Parameters.Input(0);
                 Node archive = Node.Create();
                 socket.Store(archive);
-                archive.FindNode(nameof(IParameter<>.PersistentData)).ReplaceItem(new Item("τ", "Former.Rain, Former"));
+                Assert.IsType<Node>(archive.FindNode(nameof(IParameter<>.PersistentData))).ReplaceItem(new Item("τ", "Former.Rain, Former"));
                 IParameter<Wear> reopened = Assert.IsType<IParameter<Wear>>(Activator.CreateInstance(socket.GetType(), archive), exactMatch: false);
                 Assert.Equal(new Wear.Even(0.25), Assert.Single(reopened.PersistentData.NonNullItems));
             })
