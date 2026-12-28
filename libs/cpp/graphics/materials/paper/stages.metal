@@ -16,5 +16,6 @@ MATERIAL_STAGE(material_printed_sheet);
 MATERIAL_STAGE(material_corrugation);
 MATERIAL_SPACINGS(material_corrugation);
 MATERIAL_STAGE(material_board_edge);
+MATERIAL_STAGE(material_book_block);
 MATERIAL_STAGE(material_cockling);
 MATERIAL_STAGE(material_foxing);

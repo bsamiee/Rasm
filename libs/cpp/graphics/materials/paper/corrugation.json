@@ -18,6 +18,22 @@
         "c": { "base": "a", "flutes": "c_flute" },
         "e": { "source": "Billerud Flute, 2026: 120 g/m2", "flutes": "e_flute", "caliper": 0.000165 }
     },
+    "material_book_block": {
+        "parchment": {
+            "source": "Walters W.102, CC0, tail edge, 107 leaves in 43 mm. Wave heights and lengths and openings estimated from the scan. Gathering count, spacing and recess assumed.",
+            "leaves": 107,
+            "gatherings": 7,
+            "face": 0.0286,
+            "pitch": 0.0004,
+            "spacing": 0.000045,
+            "wavelength": [0.02, 0.06],
+            "wave": [0.001, 0.003],
+            "length": [0.005, 0.02],
+            "opening": 0.002,
+            "recess": 0.0007,
+            "seed": 13
+        }
+    },
     "material_board_edge": {
         "single_wall_c": { "source": "C flute between liners of 135 g/m2, Smurfit Kappa Kraftliner", "walls": ["c"], "liner": 0.000185, "squeezed": 0.08, "recess": 0.012, "fray": 2.5e-5, "medium": [0.36, 0.24, 0.14], "seed": 1 },
         "double_wall_bc": { "source": "B over C flute, liners of 170 g/m2, Smurfit Kappa Kraftliner", "base": "single_wall_c", "walls": ["b", "c"], "liner": 0.000235, "squeezed": 0.06, "seed": 2 },

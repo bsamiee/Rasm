@@ -40,9 +40,25 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_board_edge {
     STAGE
 } material_board_edge;
 
+typedef struct ROLE(finish, 0.1F) SUBJECT(form) material_book_block {
+    uint32_t leaves PARAMETER(parameter_unit_one, 1, 100000, "Leaves in the block");
+    uint32_t gatherings PARAMETER(parameter_unit_one, 1, 100000, "Groups of leaves that bend together");
+    float face PARAMETER(parameter_unit_meter, -100.0F, 100.0F, "Height of the first leaf on the material plane");
+    float pitch PARAMETER(parameter_unit_meter, 0.000001F, 0.01F, "Mean thickness of a leaf with the air beside it");
+    float spacing PARAMETER(parameter_unit_meter, 0.0F, 0.01F, "Air between leaves in one gathering");
+    packed_float2 wavelength PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Shortest and longest wave along the edge");
+    packed_float2 wave PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Least and greatest height of a wave from trough to crest");
+    packed_float2 length PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Shortest and longest opening between gatherings");
+    float opening PARAMETER(parameter_unit_meter, 0.0F, 0.1F, "Greatest separation between gatherings at the middle of an opening");
+    float recess PARAMETER(parameter_unit_meter, 0.0F, 1.0F, "Depth seen between parted leaves");
+    uint32_t seed SEED("Draw of the gatherings");
+    STAGE
+} material_book_block;
+
 #ifdef __METAL_VERSION__
 
 #include "graphics/materials/structure/roughness.h"
+#include "graphics/shading/fields/filtered.h"
 #include "graphics/shading/fields/noise.h"
 #include "graphics/shading/fields/repeats.h"
 #include "graphics/shading/fields/shapes.h"
@@ -103,6 +119,50 @@ typedef struct ROLE(finish, 0.2F) SUBJECT(form) material_board_edge {
             held.local_visibility * metal::mix(1.0F, shaded, open.value),
             held.constituent + uint(waved * (1.0F - lined) > lined))
         .raised(open * -recess);
+}
+
+[[gnu::always_inline]] inline auto material_book_block::operator()(const Surface_state held) const -> Surface_state {
+    struct Boundary {
+        Dual<2> middle;
+        Dual<2> gap;
+    };
+
+    const Dual<2> along = plane_axis(held.stock, float2(1.0F, 0.0F));
+    const Dual<2> down = plane_axis(held.stock, float2(0.0F, 1.0F)) - face;
+    const float groups = float(metal::max(1U, metal::min(leaves, gatherings)));
+    const float sheets = metal::max(float(leaves), 1.0F) / groups;
+    const float depth = sheets * pitch;
+    const auto boundary = [&](const float index) __attribute__((always_inline)) -> Boundary {
+        const float4 draw = unit_draws(seed, uint(index));
+        const float period = metal::mix(wavelength.x, wavelength.y, draw.x);
+        const float height = metal::min(metal::mix(wave.x, wave.y, draw.y), depth - pitch);
+        const auto bend = [&] { return cospi(2.0F * (along / period + draw.z)) * (0.5F * height * frequency_clamp(metal::length(along.slope) / period)); };
+        const auto parted = [&] {
+            const Dual<2> cell = along / metal::max(length.x, length.y) + draw.w;
+            const float slot = metal::floor(cell.value);
+            const float4 own = unit_draws(int2(int(index), int(slot)), branch(seed, 1U));
+            const float span = metal::mix(length.x, length.y, own.x) / metal::max(length.x, length.y);
+            const Dual<2> offset = cell - slot - metal::mix(0.5F * span, 1.0F - 0.5F * span, own.y);
+            const float width = metal::min(opening, depth - pitch - height) * own.z;
+            return span > 0.0F ? max(1.0F - squared(offset * (2.0F / span)), 0.0F) * (0.5F * width) : Dual<2>();
+        };
+        return {index * depth + (period > 0.0F ? bend() : Dual<2>()), index > 0.0F && index < groups && opening > 0.0F && metal::max(length.x, length.y) > 0.0F ? parted() : Dual<2>()};
+    };
+    const float nearest = metal::clamp(metal::rint(down.value / depth), 0.0F, groups);
+    const Boundary seam = boundary(nearest);
+    const bool after = nearest <= 0.0F || (nearest < groups && down.value >= seam.middle.value);
+    const Boundary other = boundary(nearest + (after ? 1.0F : -1.0F));
+    const float first = nearest - float(!after);
+    const float count = metal::rint((first + 1.0F) * sheets) - metal::rint(first * sheets);
+    const Dual<2> start = after ? seam.middle + seam.gap : other.middle + other.gap;
+    const Dual<2> end = after ? other.middle - other.gap : seam.middle - seam.gap;
+    const Dual<2> inside = max(start - down, down - end);
+    const Dual<2> leaf = (down - start) * count / (end - start);
+    const Dual<2> lined = spacing > 0.0F ? periodic_coverage(leaf, 1.0F, metal::saturate(spacing / pitch)) : Dual<2>();
+    const Dual<2> air = seam.gap.value > 0.0F ? max(lined, 1.0F - shape_coverage(inside)) : lined;
+    const Dual<2> outer = max((first <= 0.0F ? start : boundary(0.0F).middle) - down, down - (first + 1.0F >= groups ? end : boundary(groups).middle));
+    const auto cut = with<&shading_surface_properties::opacity, &shading_surface_properties::thin_wall>(held.surface, held.surface.opacity * shape_coverage(outer).value, 0.0F);
+    return held.with<&Surface_state::surface, &Surface_state::edge, &Surface_state::local_visibility>(cut, max(held.edge, outer), held.local_visibility * (1.0F - air.value)).raised(-air * recess);
 }
 
 #endif

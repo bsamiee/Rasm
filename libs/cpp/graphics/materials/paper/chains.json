@@ -208,6 +208,14 @@
                 }
             ]
         },
+        "parchment_book_edge": {
+            "source": "Tail edge of Walters W.102, CC0. Cut color and tooth estimated with a parchment paper stock.",
+            "width": 0.1,
+            "stages": [
+                { "stage": "material_paper", "base": "parchment" },
+                { "stage": "material_book_block", "base": "parchment" }
+            ]
+        },
         "corrugated_board_edge": {
             "width": 0.04,
             "stages": [
