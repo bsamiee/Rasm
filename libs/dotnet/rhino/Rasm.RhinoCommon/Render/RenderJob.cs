@@ -240,6 +240,9 @@ public sealed unsafe record RenderJob {
     public Option<PictureTiles> Tiles { get; init; }
     public Seq<MaterialOverride> Materials { get; init; }
     public Seq<Step<RenderSettings>> Settings { get; init; }
+
+    [Description("What the render alone changes after the other settings, as a sky drawn for its hour. A look at the size, the camera or the settings leaves it out")]
+    public Seq<Step<RenderSettings>> Staged { get; init; }
     public RunMode Mode { get; init; } = RunMode.Scripted;
     public bool Preview { get; init; }
 
@@ -258,6 +261,7 @@ public sealed unsafe record RenderJob {
         => this with {
             Camera = frame.Camera || Camera,
             Settings = Settings + frame.Settings,
+            Staged = Staged + frame.Staged,
             Time = frame.Time || Time,
             PreviousCamera = previous || PreviousCamera || frame.Camera,
         };
@@ -374,7 +378,7 @@ public sealed unsafe record RenderJob {
             from held in Scopes.Acquired(s_running.SwapIO(jobs => jobs.TryAdd(serial, invocation))
                     .Bind(jobs => IO.lift(jobs.Find(serial).Filter(active => ReferenceEquals(active, invocation)).ToFin(Fault.Of(RhinoReason.Taken, serial)))),
                 _ => s_running.SwapIO(jobs => jobs.Remove(serial)).Map(unit))
-            from result in RenderSettingsSource.Within(doc, Steps, body(held)).Scoped(Some(scope))
+            from result in RenderSettingsSource.Within(doc, Steps + Staged, body(held)).Scoped(Some(scope))
             select result).Bracket();
 
     private IO<Placement> Placed(RhinoDoc doc)

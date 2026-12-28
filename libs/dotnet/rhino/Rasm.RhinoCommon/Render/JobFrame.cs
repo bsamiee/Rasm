@@ -17,6 +17,9 @@ namespace Rasm.RhinoCommon.Render;
 [Description("One picture of a shot: its number, its moment, the camera it is taken through and what it changes in the settings of the job")]
 public sealed record JobFrame(Option<SequenceNumber> Number = default, Option<NodaTime.Duration> Time = default) {
     public Seq<Step<RenderSettings>> Settings { get; init; }
+
+    [Description("What the render of this picture alone changes, after the staged steps of the job")]
+    public Seq<Step<RenderSettings>> Staged { get; init; }
     public Option<CameraView> Camera { get; init; }
 
     public SequenceNumber Position => Number.IfNone(SequenceNumber.MinValue);

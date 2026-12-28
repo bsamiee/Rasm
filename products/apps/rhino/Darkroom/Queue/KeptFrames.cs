@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Net.Mime;
@@ -34,7 +35,12 @@ internal sealed partial class KeptSize {
     public NamePart File { get; }
 }
 
-internal sealed record KeptGeneration(Guid Entry, SequenceNumber Moment, long Generation, DateTime Written);
+[Description("One print of a moment. It is the same print wherever it is read, as a drive or a copy can round the time of its file")]
+internal sealed record KeptGeneration(Guid Entry, SequenceNumber Moment, long Generation, DateTime Written) {
+    public bool Equals(KeptGeneration? other) => other is not null && (Entry, Moment, Generation) == (other.Entry, other.Moment, other.Generation);
+
+    public override int GetHashCode() => HashCode.Combine(Entry, Moment, Generation);
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -257,7 +263,7 @@ internal static class KeptFrames {
         => Scanned(folder => Located(folder, kept, size)).Bind(located => located.Traverse(path =>
             from run in GradeEffect.Run(Some(doc), EffectChain.Empty)
             from archive in FrameArchive.Read(path)
-            from frame in GradedFrame.Open(run, archive.Rendered(doc) with { Shot = Shot(doc, kept) })
+            from frame in GradedFrame.Open(run with { Supplied = SolvedMatter.Shown }, archive.Rendered(doc) with { Shot = Shot(doc, kept) })
             select frame).As());
 
     internal static IO<T> Reading<T>(RhinoDoc doc, KeptGeneration kept, KeptSize size, Func<RenderedView, IO<T>> read)
@@ -347,7 +353,7 @@ internal static class RenderPreview {
                }
                from job in tile.JobFor(doc).Map(planned => planned with { Camera = Some(cropped), Closes = true })
                from selected in tile.PreviewMoment(doc, source.Moment.To(), None)
-               let moment = new JobFrame(Some(source.Moment), prior.Time) { Settings = selected.Moment.Settings }
+               let moment = new JobFrame(Some(source.Moment), prior.Time) { Settings = selected.Moment.Settings, Staged = selected.Moment.Staged }
                from accepted in Accept(doc, job.At(moment), settings)
                from stamp in DocumentStamp.Of(doc)
                from merged in job.At(moment).Render(doc, view =>

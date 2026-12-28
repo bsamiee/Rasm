@@ -5,6 +5,7 @@ using Rasm.Editing.Fields;
 using Rasm.Editing.Properties;
 using Rasm.Imaging.Analysis;
 using Rasm.Imaging.Files;
+using Rasm.Imaging.Skies;
 using Rasm.Metal;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Modes;
@@ -142,6 +143,13 @@ internal static class SceneLighting {
             from lights in IO.lift(rig.Lights)
             from placed in Rigged(doc, lights)
             select placed) { Terms = row.Terms }).Strict())),
+        ("Sky", static doc => IO.pure(s_weathers.Map(row => new Addition(Word($"Sky.{row.Name}"), _ => row.Weather.Light(doc, Word("Sky")))).Strict())),
+    ];
+
+    [Description("Weathers a model can stand in. The hour comes from its sun")]
+    private static readonly Seq<(string Name, Sky Weather)> s_weathers = [
+        ("Clear", Sky.Default), (nameof(Sky.Overcast), Sky.Overcast), (nameof(Sky.Fair), Sky.Fair), (nameof(Sky.Towering), Sky.Towering),
+        (nameof(Sky.Thunderstorm), Sky.Thunderstorm), (nameof(Sky.Foggy), Sky.Foggy), (nameof(Sky.Dusty), Sky.Dusty),
     ];
 
     private static IO<(RigTarget Subject, RigBasis Facing)> Surrounded(RhinoDoc doc, string prompt)

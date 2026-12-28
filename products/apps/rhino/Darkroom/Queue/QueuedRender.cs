@@ -10,6 +10,7 @@ using NodaTime;
 using Rasm.Editing.Properties;
 using Rasm.Editing.Values;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Skies;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render;
@@ -122,8 +123,13 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
         => Series.Match(
             Some: series => series.Moves
                 ? SizedMotion(doc, series, opening).Bind(static motion => IO.lift(JobFrame.Of(motion)))
-                : JobFrame.Of(doc, series.Sequence, series.Rate),
+                : Hours(doc, series),
             None: static () => IO.pure(Seq<JobFrame>()));
+
+    [Description("Hours of a study of the sun, each under its own sky where one lights the model and this view has no environment of its own")]
+    private IO<Seq<JobFrame>> Hours(RhinoDoc doc, AnimationSeries series)
+        => JobFrame.Of(doc, series.Sequence, series.Rate).Bind(moments =>
+            series.Sun.Filter(_ => Environment.IsNone).Map(window => SkyLighting.Through(doc, window, moments)).IfNone(() => IO.pure(moments)));
 
     internal IO<(JobFrame Moment, Option<CameraView> Previous)> PreviewMoment(RhinoDoc doc, int index, Option<CameraView> opening)
         => Series.Match(
@@ -132,7 +138,7 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
                 from moment in IO.lift(JobFrame.At(motion, index))
                 from previous in index is 0 ? IO.pure(moment.Camera) : IO.lift(motion.Frame(index - 1)).Map(Some)
                 select (moment, previous)
-                : from moments in JobFrame.Of(doc, series.Sequence, series.Rate)
+                : from moments in Hours(doc, series)
                   from selected in IO.lift(moments.At(index).ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
                   select (selected, Option<CameraView>.None),
             None: () => IO.pure((new JobFrame(), Option<CameraView>.None)));
@@ -142,9 +148,11 @@ internal sealed record QueuedRender([property: Key] Guid Id, RenderView View) {
            from environment in Environment.Traverse(id => Contents.Find<RenderEnvironment>(doc, id)).As()
            let resolved = this with { SourceId = None, View = source }
            from camera in Framing.IsSome || Subject.IsSome ? resolved.Camera(doc).Bind(framed => IO.lift(resolved.OutputCamera(framed))).Map(Some) : IO.pure(Option<CameraView>.None)
+           from sky in Sun.IsSome && Environment.IsNone && Series.ForAll(static series => series.Moves) ? SkyLighting.Of(doc) : IO.pure(Option<Sky>.None)
            from memory in IO.lift(static () => GC.GetGCMemoryInfo().TotalAvailableMemoryBytes)
            select resolved.Job with {
                Camera = camera,
+               Staged = sky.Map(weather => weather.Lighting(doc)).ToSeq(),
                Tiles = Conversions.Present((Region.IsNone || Size.Pixels.IsSome) && source.Source is not RenderSettings.RenderingSources.SnapShot,
                    PictureTiles.Within(memory / 4, GradedFrame.BytesPerPixel)),
            };

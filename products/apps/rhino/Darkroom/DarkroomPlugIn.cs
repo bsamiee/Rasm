@@ -8,8 +8,10 @@ using Darkroom.Styles;
 using NodaTime.TimeZones;
 using NodaTime;
 using Rasm.Metal;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.Render.Lighting;
 using Rasm.RhinoCommon.Settings;
 
 namespace Darkroom;
@@ -27,6 +29,6 @@ internal abstract class DarkroomPlugIn : IDefined<PlugInDefinition> {
         Commands = [FinishingPanel.Interface.Open, Overlays.Command, .. GradeCommands.All, OutputCapture.Command, OutputExport.Command, LightingSetups.Command, ViewportStyleEditor.Command, SceneLighting.Command, CameraCommands.Camera, QueueCommands.Queue],
         Stored = [ValueHistory.Archive],
         Logger = PlugInTelemetry.Logger(MetalRenderer.InstrumentationName),
-        Startup = [GradeEffect.Snapshots, GradeEffect.Requested, LookLibrary.Follow, FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Follow],
+        Startup = [GradeEffect.Snapshots, GradeEffect.Requested, LookLibrary.Follow, SolvedMatter.Follow, FinishingPanel.Interface.Follow(QueueInspection.Observe), QueueRun.Follow, SkyLighting.Stored, DocumentEvents.Each(static doc => SkyLighting.Follow(doc))],
     };
 }
