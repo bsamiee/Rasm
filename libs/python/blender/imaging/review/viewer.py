@@ -172,7 +172,7 @@ class HistoryBrowser(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def browsed(self, addon: Addon, context: bpy.types.Context) -> Outcome[Browsing]:
         """Returns the window manager's browser."""
-        return combined(self.browsing.bound(addon), context_member(context, bpy.types.WindowManager)).map(lambda bound, window_manager: bound.struct(window_manager))
+        return self.browsing.read(addon, context)
 
     def chosen(self, addon: Addon, context: bpy.types.Context) -> Outcome[StoredRender]:
         """Returns the stored render the gallery shows and every command reads: the last of the shown one's camera before it, or the picked one."""

@@ -59,7 +59,7 @@ def delivered(addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[tuple[str,
 
 frames: Final = Frames()
 scopes: Final = Scopes(frames=frames)
-proof: Final = SoftProof(frames=frames, destination=delivered, follows=(delivery.record.attachment,))
+proof: Final = SoftProof(frames=frames, destination=delivered, follows=(delivery.attachment,))
 history: Final = HistoryBrowser(icon="SPLIT_VERTICAL", frames=frames, view=exposed, follow_scene=True)
 meter: Final = AutoExposure(catalog=effect_chain.catalog, exposure=exposure, stops=item_key(Exposure.stops), gain=gain)
 calibration: Final = ChartCalibration(charts=ChartEditing(horizontal=FLIP, vertical=VERTICAL), effects=effect_chain.commands)

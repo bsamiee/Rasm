@@ -25,7 +25,7 @@ from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.screens.areas import AreaQuery
-from rasm.addons.settings.attachments import Attachment, TextRecord
+from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.definitions import property_definitions
 from rasm.datablocks.operators import call_operator
 from rasm.datablocks.rna.conditions import JobRunning
@@ -143,13 +143,13 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     latest: Callable[[Addon, bpy.types.Context], Outcome[tuple[FinishedPicture, ...]]]
     offered: Mapping[str, Mapping[str, Value]] = MappingProxyType({})
     key: ClassVar[Identifier] = "delivery"
-    record: ClassVar[TextRecord[DeliverySettings]] = TextRecord(key=key, form=DeliverySettings)
+    attachment: ClassVar[Attachment[DeliverySettings]] = Attachment(key=key, form=DeliverySettings, owner=bpy.types.WindowManager, text=True)
 
     # --- [WRITES]
 
     def settings(self, addon: Addon) -> Outcome[DeliverySettings]:
         """Returns the settings of the open file."""
-        return combined(self.record.attachment.bound(addon), context_member(bpy.context, bpy.types.WindowManager)).map(lambda attached, manager: attached.struct(manager))
+        return self.attachment.read(addon, bpy.context)
 
     def proofed(self, addon: Addon, scene: bpy.types.Scene) -> Outcome[Option[Deliverable]]:
         """Returns the active deliverable, absent while the list is empty."""
@@ -283,7 +283,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             key=self.key,
             title="Deliver",
             items=(
-                Form(self.record.attachment, controls={"deliverables": self._listed}),
+                Form(self.attachment, controls={"deliverables": self._listed}),
                 Layout.row(Button(shown, text="Deliver"), Button(cameras, text="All Cameras"), align=True),
                 Layout(self.draw_status, prerequisites=(self.stopping, self.opening)),
             ),
@@ -323,7 +323,7 @@ class Delivery(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers the list, the paths its files go to and the state of a delivery."""
-        return (self.record, ScenePaths.attachment, STATUS)
+        return (self.attachment, ScenePaths.attachment, STATUS)
 
     def declarations(self, addon: Addon) -> Declarations:
         """Returns the commands, and the reader that delivers what a queue renders."""

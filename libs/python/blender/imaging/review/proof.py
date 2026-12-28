@@ -17,7 +17,7 @@ from rasm.addons.drawing.canvas import Canvas
 from rasm.addons.drawing.overlays import Overlay
 from rasm.addons.layout.items import Label, Layout
 from rasm.addons.layout.properties import properties
-from rasm.addons.lifecycle.callbacks import Settings, Subscription
+from rasm.addons.lifecycle.callbacks import Subscription
 from rasm.addons.panels import Panel
 from rasm.addons.rectangles import Rect
 from rasm.addons.registration.declarations import Declaration, Declarations
@@ -110,7 +110,7 @@ class SoftProof(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     frames: Frames
     destination: Callable[[Addon, bpy.types.Scene], Outcome[Option[tuple[str, Depth]]]] | None = None
-    follows: tuple[Settings, ...] = ()
+    follows: tuple[Attachment[bpy.types.PropertyGroup], ...] = ()
     warning: Color = (1.0, 0.0, 1.0, 0.75)
 
     @cached_property

@@ -328,12 +328,7 @@ def pass_file_add(call: Call[bpy.types.PropertyGroup]) -> Outcome[OperatorResult
     name = call.properties.name
 
     def added(source: FileSocket) -> Outcome[OperatorResult]:
-        return (
-            context_member(call.context, bpy.types.ViewLayer)
-            .bind(lambda layer: ROUTING.read(call.addon, layer))
-            .bind(lambda routing: write(routing.files.add(), {"name": name, "output": source.output.name}))
-            .map(lambda _: Finished())
-        )
+        return ROUTING.read(call.addon, call.context).bind(lambda routing: write(routing.files.add(), {"name": name, "output": source.output.name})).map(lambda _: Finished())
 
     return (
         unlisted(call.addon, call.context)

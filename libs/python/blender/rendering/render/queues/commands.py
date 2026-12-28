@@ -23,7 +23,7 @@ from rasm.addons.operators.results import Finished
 from rasm.addons.panels import Panel
 from rasm.addons.registration.declarations import Declaration, Declarations
 from rasm.addons.registration.registries import CliCommand
-from rasm.addons.settings.attachments import TextRecord
+from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.preferences import Preference
 from rasm.blend_files.packing import Pack, pack
 from rasm.blend_files.session import save_blend
@@ -82,7 +82,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     temporal: FollowUp | None = None
     planning: Callable[[Addon, Plan], Outcome[Plan]] | None = None
     preparing: Callable[[Addon, Plan], Outcome[Plan]] | None = None
-    record: ClassVar[TextRecord[SentPlan]] = TextRecord(key="queue", form=SentPlan)
+    sent: ClassVar[Attachment[SentPlan]] = Attachment(key="queue", form=SentPlan, owner=bpy.types.WindowManager, text=True)
     key: ClassVar[Identifier] = "render_queue"
 
     # --- [COMMANDS]
@@ -153,7 +153,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
 
     def bound(self, addon: Addon) -> Outcome[Dispatcher]:
         """Binds dispatcher to identity stores, render sets, routing, render, planning, and queue preference."""
-        return combined(self.sets.bound(addon), FileOutputs.bound(addon), QueueRun.record.attachment.bound(addon)).map(
+        return combined(self.sets.bound(addon), FileOutputs.bound(addon), QueueRun.sent.bound(addon)).map(
             lambda sets, routing, run: Dispatcher(addon, QUEUES[addon], sets, routing, run, self.render, self.planning, self.preparing, self.preference, self.temporal)
         )
 
@@ -234,7 +234,7 @@ class QueueRun[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dic
     @property
     def prerequisites(self) -> tuple[Declaration, ...]:
         """Registers queue state, render sets, framing, output routing, and the renderer."""
-        return (self.record, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *FileOutputs.prerequisites, RENDERS)
+        return (self.sent, QUEUES, *self.sets.prerequisites, FrameSize.attachment, *FileOutputs.prerequisites, RENDERS)
 
     def declarations(self, addon: Addon) -> Outcome[Declarations]:
         """Registers commands and the queue observation started after each registration and file load."""

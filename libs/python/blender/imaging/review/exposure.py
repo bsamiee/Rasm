@@ -278,8 +278,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tru
 
         def pick_meter_region(call: Call[PickPoint], box: Rect) -> Outcome[OperatorResult]:
             """Meter the pixels you click on."""
-            settings = context_member(call.context, bpy.types.Scene).bind(partial(self.attachment.read, call.addon))
-            return settings.bind(lambda held: held.framed(box)).map(lambda _: Finished(reports=(("INFO", "Metering the picked region"),)))
+            return self.attachment.read(call.addon, call.context).bind(lambda held: held.framed(box)).map(lambda _: Finished(reports=(("INFO", "Metering the picked region"),)))
 
         return rectangle_picker("CROSSHAIR", PickPoint, pick_meter_region)
 

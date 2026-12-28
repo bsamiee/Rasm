@@ -182,7 +182,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         def fit(chosen: Calibrating) -> Outcome[Calibrated]:
             return self.calibrated(call.addon, chosen, reference_space=chosen.space if exported else PyOpenColorIO.ROLE_SCENE_LINEAR)
 
-        return context_member(call.context, bpy.types.Scene).bind(lambda scene: self.calibrations.read(call.addon, scene)).bind(fit)
+        return self.calibrations.read(call.addon, call.context).bind(fit)
 
     # --- [COMMANDS]
 
