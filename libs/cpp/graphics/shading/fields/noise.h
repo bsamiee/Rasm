@@ -717,7 +717,7 @@ static inline auto shard_noise(const float sharpness, const uint seed, const uin
             const auto broken = [&](const metal::matrix<float, 3, L> offset, const metal::matrix<float, 3, L> direction, const float3 squared) __attribute__((always_inline)) -> Dual<L> {
                 const auto window = impulse_window(squared);
                 const float3 points = lanes_of<3, float>([&](const int lane) { return metal::dot(offset[lane], direction[lane]); });
-                const auto scaled = [&](const metal::matrix<float, 3, L> axes, const float3 weights) {
+                const auto scaled = [&](const auto axes, const float3 weights) {
                     return metal::matrix<float, 3, L>(axes[0] * weights.x, axes[1] * weights.y, axes[2] * weights.z);
                 };
                 const auto radial = metal::transpose(offset);
