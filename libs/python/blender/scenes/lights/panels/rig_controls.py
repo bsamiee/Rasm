@@ -7,7 +7,7 @@ import inspect
 from typing import Annotated
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
+from expression import Ok, Some
 from expression.collections import seq
 import msgspec
 import numpy
@@ -28,11 +28,11 @@ from rasm.datablocks.objects.selection import active_object
 from rasm.datablocks.rna.enums import enum_items
 from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.writes import written
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.stores import Store
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import Property
 from rasm.image_data.settings import ImageSettings
 from rasm.lighting_design.references.presets import DISTRIBUTIONS, GELS, REFERENCES
 from rasm.lighting_design.references.setups import ReferenceLighting
@@ -98,7 +98,7 @@ class GelPick(bpy.types.PropertyGroup):
 class LightRig(msgspec.Struct, frozen=True, kw_only=True):
     """Rig settings, placement commands and reference image controls."""
 
-    retention: Option[Callable[[Addon], Outcome[Retention]]] = NOTHING
+    retention: Callable[[Addon], Outcome[Retention]] | None = None
 
     @contextmanager
     def declarations(self, addon: Addon) -> Generator[Declarations]:
@@ -125,30 +125,31 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
                 RIG_WORLD,
                 REFERENCE_IMAGE,
                 Handler(bpy.app.handlers.depsgraph_update_post, when_updated((bpy.types.Image,), referenced)),
-                self.section(),
+                self.panel(),
                 self.references(),
             )
 
-    def section(self) -> Section:
+    def panel(self) -> Panel:
         """Returns active rig setup with the place, pick, arrange, and remove buttons in its header."""
-        return Section(
+        return Panel(
             key="light_rig",
-            header=tuple(OperatorButton(target=command) for command in (rig_place, rig_pick, rig_arrange, rig_remove)),
-            store=Some(
-                Store(
-                    attachment=RIG_SETTINGS,
-                    host=Some(Member(root=bpy.types.LayerObjects, path=("active",))),
+            items=(
+                Form(
+                    RIG_SETTINGS,
+                    host=DataPath(bpy.types.LayerObjects, "active"),
                     retention=self.retention,
-                    fields={"reference": lambda member: Property(target=member, control=lambda layout, owner, key: layout.template_ID_preview(owner, key, open="image.open"))},
-                )
+                    controls={"reference": lambda member: Property(member, draw=lambda layout, owner, key, _addon: layout.template_ID_preview(owner, key, open="image.open"))},
+                ),
             ),
+            header=tuple(Button(command) for command in (rig_place, rig_pick, rig_arrange, rig_remove)),
+            default_closed=True,
         )
 
     @staticmethod
-    def references() -> Section:
+    def references() -> Panel:
         """Returns the reference pick, draw, gel, and apply buttons."""
         commands = (rig_reference_pick, rig_reference_draw, rig_reference_gel, rig_reference_apply)
-        return Section(key="rig_reference", rows=tuple(OperatorButton(target=command) for command in commands))
+        return Panel(key="rig_reference", items=tuple(Button(command) for command in commands), default_closed=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

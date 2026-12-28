@@ -35,10 +35,10 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.sections import Section
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import Property
 from rasm.lights.emitters import emitting, objects_in
 from rasm.lights.panels.lists import picked
 from rasm.lights.worlds.environment import effective_worlds
@@ -119,31 +119,35 @@ class Assignment(ScopeForm):
 
 
 class LightGroupEdits(msgspec.Struct, frozen=True, kw_only=True):
-    """Light group operators and section."""
+    """Light group operators and panel."""
 
     children: ClassVar[Ownership[bpy.types.Object]] = Ownership(kind=bpy.types.Object, key="split_child", persistence=Persistence.USED)
     cycles: ClassVar[Equals] = Equals(descriptor=Descriptor(root=bpy.types.Context, owner=("scene", "render"), prop=bpy.types.RenderSettings.bl_rna.properties["engine"]), accepted=("CYCLES",))
 
     def declarations(self, _addon: Addon) -> Declarations:
-        """Returns lobe child ownerships and section."""
-        return LightGroupEdits.children, self.section()
+        """Returns lobe child ownerships and panel."""
+        return LightGroupEdits.children, self.panel()
 
     @staticmethod
-    def section() -> Section:
+    def panel() -> Panel:
         """Returns active object light group field and operators."""
-        active = Some(lambda context: context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active)))
-        return Section(
+        return Panel(
             key="light_groups",
-            rows=(
-                Property(target=Member(root=bpy.types.Object, path=("lightgroup",), reach=active), search=Some(Member(root=bpy.types.ViewLayer, path=("lightgroups",)))),
-                *(OperatorButton(target=command) for command in (light_groups_assign, light_group_select, light_split, light_split_toggle, light_unsplit)),
+            items=(
+                Property(DataPath(bpy.types.Object, "lightgroup", owner=_active_object), search=DataPath(bpy.types.ViewLayer, "lightgroups")),
+                *(Button(command) for command in (light_groups_assign, light_group_select, light_split, light_split_toggle, light_unsplit)),
             ),
+            default_closed=True,
         )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [LOOKUPS]
+
+
+def _active_object(_addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Object]:
+    return context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active))
 
 
 def light_group(name: str, /) -> str:

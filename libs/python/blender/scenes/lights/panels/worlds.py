@@ -1,27 +1,27 @@
 """Draw environment controls for native world ray slots."""
 
 import bpy
-from expression import Some
 from expression.collections import seq
 
 from rasm.datablocks.rna.structs import BpyStruct
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.sections import Section
 from rasm.lights.worlds.atmosphere import SKY_DEFAULT, SKY_FIELDS, SOLAR_ANGLES
 from rasm.lights.worlds.backdrops import Backdrop, BackdropSource, RaySlot
 from rasm.nodes.interfaces.records import item_key
 from rasm.records.names import label
+from rasm.addons.addon import Addon
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.panels import Panel
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def backdrop_section(member: Member, /) -> Section:
+def backdrop_panel(member: DataPath, /) -> Panel:
     """Draws controls for the ray slot named by the backdrop member."""
-    field = str(member.path[0])
-    return Section(key=item_key("environment", field), title=Some("Reflection" if field == RaySlot.GLOSSY.name.lower() else label(field)), holder=Some(member), rows=(_draw_backdrop,))
+    field = member.path
+    return Panel(key=item_key("environment", field), title="Reflection" if field == RaySlot.GLOSSY.name.lower() else label(field), items=(_draw_backdrop,), data=member, default_closed=True)
 
 
-def _draw_backdrop(layout: bpy.types.UILayout, holder: BpyStruct, _context: bpy.types.Context, /) -> None:
+def _draw_backdrop(layout: bpy.types.UILayout, _context: bpy.types.Context, holder: BpyStruct, _addon: Addon, /) -> None:
     if not isinstance(holder, Backdrop):
         return
     seq.iter(lambda member: layout.prop(holder, member))(("source", "strength", "tint", "use_temperature", *(("temperature",) if holder.use_temperature else ())))

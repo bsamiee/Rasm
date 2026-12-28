@@ -25,12 +25,12 @@ from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import assigned, written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.stores import Store
-from rasm.lights.panels.worlds import backdrop_section
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import Property
+from rasm.lights.panels.worlds import backdrop_panel
 from rasm.lights.worlds.atmosphere import angular_sky, Sky, SKY_DEFAULT
 from rasm.lights.worlds.backdrops import active_slots, Backdrop, BackdropSource, Environment, RaySlot
 from rasm.lights.worlds.clouds import cloud_density, CLOUD_MATERIAL, CLOUD_MESH, CLOUD_OBJECT, cloud_place
@@ -49,9 +49,9 @@ type WorldUpdate = Callable[[bpy.types.Scene, Addon], Outcome[None]]
 
 
 class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Environment attachment, owned worlds, operators, and section."""
+    """Environment attachment, owned worlds, operators, and panel."""
 
-    retention: Option[Callable[[Addon], Outcome[Retention]]] = NOTHING
+    retention: Callable[[Addon], Outcome[Retention]] | None = None
     synchronize: Option[WorldUpdate] = NOTHING
 
     @staticmethod
@@ -88,24 +88,20 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         """Returns attachment, ownership, and operators."""
         return self.binding, self.ownership, CLOUD_OBJECT, CLOUD_MESH, CLOUD_MATERIAL, *cloud_density.group.imported_ownership(), cloud_place, *self.commands
 
-    def section(self) -> Section:
+    def panel(self) -> Panel:
         """Returns environment, world settings, and place and restore buttons."""
-        return Section(
+        return Panel(
             key="environment",
-            rows=tuple(
-                Property(target=Member(root=bpy.types.Context, path=("scene", "world", prop.identifier)))
-                for prop in bpy.types.World.bl_rna.properties
-                if prop.identifier.startswith(("sun_", "use_sun_")) or prop.identifier in {"lightgroup", "probe_resolution", "use_eevee_finite_volume"}
+            items=(
+                *tuple(
+                    Property(DataPath(bpy.types.Context, f"scene.world.{prop.identifier}"))
+                    for prop in bpy.types.World.bl_rna.properties
+                    if prop.identifier.startswith(("sun_", "use_sun_")) or prop.identifier in {"lightgroup", "probe_resolution", "use_eevee_finite_volume"}
+                ),
+                Form(self.binding, host=DataPath(bpy.types.Context, "scene.world.node_tree"), retention=self.retention, controls={slot.name.lower(): backdrop_panel for slot in RaySlot}),
             ),
-            header=(*(OperatorButton(target=target) for target in self.commands), OperatorButton(target=cloud_place, keywords={"text": "Add Cloud Layer"})),
-            store=Some(
-                Store(
-                    attachment=self.binding,
-                    host=Some(Member(root=bpy.types.Context, path=("scene", "world", "node_tree"))),
-                    retention=self.retention,
-                    fields={slot.name.lower(): backdrop_section for slot in RaySlot},
-                )
-            ),
+            header=(*(Button(target) for target in self.commands), Button(cloud_place, text="Add Cloud Layer")),
+            default_closed=True,
         )
 
 

@@ -19,7 +19,7 @@ from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
-from rasm.addons.settings.attachments import Attached, Attachment
+from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import reconciling
 from rasm.datablocks.animation import curves
 from rasm.datablocks.animation.curves import Animation, Keyframes
@@ -31,14 +31,14 @@ from rasm.datablocks.objects.geometry import shaped, VERTEX
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.limits import storable_floats
 from rasm.datablocks.rna.paths import RnaPath
-from rasm.datablocks.rna.structs import context_member, RnaOwner
+from rasm.datablocks.rna.structs import context_member
 from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.rows import ConditionalRow, RowDraw
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.stores import Store
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.text import Label
 from rasm.lighting_design.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 from rasm.lights.groups import Lobe
 from rasm.lights.solar_studies import sited, SunSetup
@@ -57,42 +57,10 @@ CAMERA_ALONE: Final[Mapping[RnaPath, Value]] = MappingProxyType(dict[RnaPath, Va
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
-class SolarCaption(ConditionalRow, frozen=True, kw_only=True):
-    """Row of sunrise, solar noon, sunset, day length, and sun position at start."""
-
-    @staticmethod
-    @lru_cache
-    def lines(site: Site, start: datetime.datetime, *, refraction: bool) -> Outcome[tuple[str, ...]]:
-        """Returns the first moment's position and its day events, reused across redraws."""
-
-        def text(day: SolarDay, position: SunPosition) -> tuple[str, ...]:
-            sun = f"Azimuth {math.degrees(float(position.azimuth[0])):.2f}°, elevation {math.degrees(float(position.elevation[0])):.2f}°"
-            match day.light:
-                case Daylight(sunrise=sunrise, sunset=sunset):
-                    return (f"Sunrise {sunrise:%H:%M}", f"Solar noon {day.noon:%H:%M}", f"Sunset {sunset:%H:%M}", f"Day length {sunset - sunrise}", sun)
-                case Polar() as polar:
-                    return (f"Solar noon {day.noon:%H:%M}", f"Polar {polar.name.lower()}", sun)
-
-        moment = Study(start=start, frames=1, step=datetime.timedelta(0))
-        return combined(SolarDay.of(site, start.date()), moment.positions(site, refraction=refraction)).map(text)
-
-    def drawn(self, addon: Addon) -> Outcome[RowDraw]:
-        """Binds the scene's solar caption to its registered attachment."""
-
-        def shown(attached: Attached[SunSetup], layout: bpy.types.UILayout, _holder: RnaOwner, context: bpy.types.Context) -> None:
-            def lines(scene: bpy.types.Scene) -> Outcome[tuple[str, ...]]:
-                setup = attached.struct(scene)
-                return sited(setup).bind(lambda held: self.lines(held[0], held[1].start, refraction=setup.refraction))
-
-            seq.iter(lambda text: layout.label(text=text))(context_member(context, bpy.types.Scene).to_option().bind(addon.log.logging_faults(lines)).default_value(()))
-
-        return SceneSun.attachment.bound(addon).map(lambda attached: self.conditioned(partial(shown, attached)))
-
-
 class SceneSun(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Register a scene's solar study, sun, path geometry and environment controls."""
 
-    retention: Option[Callable[[Addon], Outcome[Retention]]] = NOTHING
+    retention: Callable[[Addon], Outcome[Retention]] | None = None
 
     @staticmethod
     def resited(scene: IdReference[bpy.types.Scene], addon: Addon) -> Outcome[Option[str]]:
@@ -113,7 +81,7 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return WorldEnvironment(retention=self.retention, synchronize=Some(synchronize_sun))
 
     def declarations(self, addon: Addon) -> Declarations:
-        """Returns attachments, ownerships, explicit operators, and section without Undo-bypassing msgbus subscriptions."""
+        """Returns attachments, ownerships, explicit operators, and panel without Undo-bypassing msgbus subscriptions."""
         return (
             SceneSun.attachment,
             *self.environment.declarations(addon),
@@ -126,20 +94,44 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             sun_place,
             sun_sync,
             sun_remove,
-            self.section(),
+            self.panel(),
         )
 
-    def section(self) -> Section:
+    def panel(self) -> Panel:
         """Returns scene sun setup with solar caption and explicit place, sync, and remove buttons."""
-        return Section(
-            key="sun",
-            rows=(SolarCaption(),),
-            header=(OperatorButton(target=sun_place), OperatorButton(target=sun_sync), OperatorButton(target=sun_remove)),
-            store=Some(Store(attachment=SceneSun.attachment, retention=self.retention)),
+        return Panel(
+            key="sun", items=(Label(solar_caption), Form(SceneSun.attachment, retention=self.retention)), header=(Button(sun_place), Button(sun_sync), Button(sun_remove)), default_closed=True
         )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [CAPTION]
+
+
+def solar_caption(addon: Addon, context: bpy.types.Context) -> tuple[str, ...]:
+    """Returns sunrise, solar noon, sunset, day length and the sun's position at the start of the scene's study."""
+
+    def read(setup: SunSetup) -> Outcome[tuple[str, ...]]:
+        return sited(setup).bind(lambda held: _solar_events(held[0], held[1].start, refraction=setup.refraction))
+
+    scene = context_member(context, bpy.types.Scene).to_option()
+    return scene.bind(lambda held: addon.log.to_option(SceneSun.attachment.read(addon, held).bind(read))).default_value(())
+
+
+@lru_cache
+def _solar_events(site: Site, start: datetime.datetime, *, refraction: bool) -> Outcome[tuple[str, ...]]:
+    def text(day: SolarDay, position: SunPosition) -> tuple[str, ...]:
+        sun = f"Azimuth {math.degrees(float(position.azimuth[0])):.2f}°, elevation {math.degrees(float(position.elevation[0])):.2f}°"
+        match day.light:
+            case Daylight(sunrise=sunrise, sunset=sunset):
+                return (f"Sunrise {sunrise:%H:%M}", f"Solar noon {day.noon:%H:%M}", f"Sunset {sunset:%H:%M}", f"Day length {sunset - sunrise}", sun)
+            case Polar() as polar:
+                return (f"Solar noon {day.noon:%H:%M}", f"Polar {polar.name.lower()}", sun)
+
+    moment = Study(start=start, frames=1, step=datetime.timedelta(0))
+    return combined(SolarDay.of(site, start.date()), moment.positions(site, refraction=refraction)).map(text)
+
 
 # --- [PLACEMENT]
 

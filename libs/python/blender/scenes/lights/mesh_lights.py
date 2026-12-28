@@ -15,7 +15,7 @@ import numpy
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Finished
-from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.declarations import Declarations
 from rasm.addons.settings.attachments import Attachment
 from rasm.addons.settings.forms import reconciling
 from rasm.datablocks.errors import BlenderReason
@@ -29,11 +29,11 @@ from rasm.datablocks.rna.limits import storable_floats
 from rasm.datablocks.rna.structs import bpy_type, context_member
 from rasm.datablocks.rna.writes import written
 from rasm.datablocks.snapshots.records import Snapshot
-from rasm.editors.elements.menus import Append
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.sections import Section
-from rasm.editors.layout.stores import Store
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.forms import Form
+from rasm.editors.interface.menus import Append
+from rasm.editors.interface.panels import Panel
 from rasm.lights.photometry import TEMPERATURE
 from rasm.nodes.expressions.lowering import lower_expressions
 from rasm.nodes.expressions.terms import Expr, mixed
@@ -60,9 +60,9 @@ class MeshLight(bpy.types.PropertyGroup):
 
 
 class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
-    """Mesh light attachment, add operator, and section."""
+    """Mesh light attachment, add operator, and panel."""
 
-    retention: Option[Callable[[Addon], Outcome[Retention]]] = NOTHING
+    retention: Callable[[Addon], Outcome[Retention]] | None = None
 
     @staticmethod
     def reshaped(light: IdReference[bpy.types.Object], addon: Addon) -> Outcome[Option[str]]:
@@ -74,14 +74,12 @@ class MeshLights(msgspec.Struct, frozen=True, kw_only=True):
     material: ClassVar[Ownership[bpy.types.Material]] = Ownership(kind=bpy.types.Material, key="mesh_light", persistence=Persistence.USED)
 
     def declarations(self, _addon: Addon) -> Outcome[Declarations]:
-        """Returns attachment, ownerships, add operator, its Add Light menu entry, and section."""
-        return bpy_type(bpy.types.Menu, VIEW3D_MT_light_add.__name__).map(
-            lambda menu: (self.attachment, self.light, self.material, Append(target=menu, rows=(OperatorButton(target=mesh_light_add),)), *declared_by((self.section(),)))
-        )
+        """Returns attachment, ownerships, add operator, its Add Light menu entry, and panel."""
+        return bpy_type(bpy.types.Menu, VIEW3D_MT_light_add.__name__).map(lambda menu: (self.attachment, self.light, self.material, Append(target=menu, items=(Button(mesh_light_add),)), self.panel()))
 
-    def section(self) -> Section:
-        """Returns mesh light section of active object."""
-        return Section(key="mesh_light", store=Some(Store(attachment=MeshLights.attachment, host=Some(Member(root=bpy.types.LayerObjects, path=("active",))), retention=self.retention)))
+    def panel(self) -> Panel:
+        """Returns mesh light panel of active object."""
+        return Panel(key="mesh_light", items=(Form(MeshLights.attachment, host=DataPath(bpy.types.LayerObjects, "active"), retention=self.retention),), default_closed=True)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

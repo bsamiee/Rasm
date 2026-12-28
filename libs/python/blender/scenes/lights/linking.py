@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from contextlib import ExitStack
+from functools import partial
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final
 
@@ -11,7 +12,7 @@ import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.calls import OperatorCall
-from rasm.addons.operators.operator import Call, Operator
+from rasm.addons.operators.operator import Call, Draw, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.ids.ownership import Ownership, Persistence
@@ -19,12 +20,10 @@ from rasm.datablocks.objects.collections import collection_entries, created, rel
 from rasm.datablocks.objects.selection import active_object
 from rasm.datablocks.rna.descriptors import Descriptor
 from rasm.datablocks.rna.enums import enum_items
-from rasm.datablocks.rna.structs import context_member, struct_at
+from rasm.datablocks.rna.structs import BpyStruct, context_member, struct_at
 from rasm.datablocks.rna.writes import edited
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.rows import realized, RowDraw
-from rasm.editors.layout.widgets import LightLinking
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.items import Layout
 from rasm.records.faults import completed, Outcome
 from rasm.records.transactions import commit
 
@@ -57,26 +56,20 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
         """Returns set ownerships and the unlink operator."""
         return *self.sets.values(), light_linking_unlink
 
-    def drawn(self, addon: Addon, /) -> Outcome[RowDraw]:
-        """Returns each set's native 5.4 linking collection widget inside a shared row with its stock link and unlink buttons."""
+    def drawn(self, addon: Addon, /) -> Outcome[Draw[BpyStruct]]:
+        """Returns the draw of every set, one under the other."""
+        return Layout(*(partial(self._draw_set, link) for link in self.sets)).drawn(addon)
 
-        def reach(context: bpy.types.Context) -> Option[bpy.types.ObjectLightLinking]:
-            return context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active)).map(lambda item: item.light_linking)
-
-        return realized(
-            tuple(
-                LightLinking(
-                    target=Member(root=bpy.types.ObjectLightLinking, path=link.path, reach=Some(reach)),
-                    controls=(
-                        OperatorButton(target=OperatorCall(LINKERS[link], {LINK_STATE.prop.identifier: LINK_STATE.prop.default}), keywords={"icon": "ADD", "text": ""}),
-                        OperatorButton(target=OperatorCall(bpy.ops.object.light_linking_unlink_from_collection), keywords={"icon": "REMOVE", "text": ""}),
-                        OperatorButton(target=OperatorCall(light_linking_unlink, {"collection": link.prop.identifier})),
-                    ),
-                )
-                for link in self.sets
-            ),
-            addon,
-        )
+    @staticmethod
+    def _draw_set(link: Descriptor, layout: bpy.types.UILayout, context: bpy.types.Context, _data: BpyStruct, addon: Addon) -> None:
+        """Draws the collection of a set on the active object beside the buttons that link and unlink the selected ones."""
+        for emitter in context_member(context, bpy.types.ViewLayer).to_option().bind(lambda layer: option.of_optional(layer.objects.active)).to_list():
+            row = layout.row()
+            row.column().template_light_linking_collection(row, emitter.light_linking, link.prop.identifier)
+            buttons = row.column(align=True)
+            Button(OperatorCall(LINKERS[link], {LINK_STATE.prop.identifier: LINK_STATE.prop.default}), text="", icon="ADD").draw(buttons, context, addon)
+            Button(bpy.ops.object.light_linking_unlink_from_collection, text="", icon="REMOVE").draw(buttons, context, addon)
+            Button(OperatorCall(light_linking_unlink, {"collection": link.prop.identifier})).draw(buttons, context, addon)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -7,14 +7,14 @@ from typing import Annotated
 
 from bl_ui.space_view3d import VIEW3D_MT_select_object
 import bpy
-from expression import Ok, Option, option, Some, try_downcast
+from expression import Ok, Option, option, try_downcast
 import msgspec
 
 from rasm.addons.addon import Addon
 from rasm.addons.operators.operator import Call, Operator
 from rasm.addons.operators.results import Cancelled, Finished, OperatorResult
 from rasm.addons.operators.scopes import ScopeForm
-from rasm.addons.registration.declarations import Declarations, declared_by
+from rasm.addons.registration.declarations import Declarations
 from rasm.datablocks.errors import bpy_call
 from rasm.datablocks.ids.scopes import Scenes
 from rasm.datablocks.objects.selection import active_object
@@ -24,12 +24,12 @@ from rasm.datablocks.rna.values import Value
 from rasm.datablocks.rna.writes import WriteReport
 from rasm.datablocks.snapshots.records import Snapshot
 from rasm.datablocks.snapshots.recovery import Recovery
-from rasm.editors.elements.menus import Append
-from rasm.editors.layout.buttons import OperatorButton
-from rasm.editors.layout.controls import Property
-from rasm.editors.layout.lists.items import ItemList
-from rasm.editors.layout.members import Member
-from rasm.editors.layout.sections import Section
+from rasm.editors.interface.buttons import Button
+from rasm.editors.interface.data_paths import DataPath
+from rasm.editors.interface.lists import UIList
+from rasm.editors.interface.menus import Append
+from rasm.editors.interface.panels import Panel
+from rasm.editors.interface.properties import Property
 from rasm.lights.emitters import emitters, emitting, objects_in, strengths
 from rasm.lights.photometry import TEMPERATURE
 from rasm.records.faults import accumulated, combined, completed, Outcome
@@ -58,14 +58,14 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
     """Emitter list with solo, bulk, and select operators."""
 
     def declarations(self, _addon: Addon) -> Outcome[Declarations]:
-        """Returns the emissive select menu entry and the light list section."""
-        return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (Append(target=menu, rows=(OperatorButton(target=emissives_select),)), *declared_by((self.section(),))))
+        """Returns the emissive select menu entry and the light list panel."""
+        return bpy_type(bpy.types.Menu, VIEW3D_MT_select_object.__name__).map(lambda menu: (Append(target=menu, items=(Button(emissives_select),)), self.panel()))
 
     @staticmethod
-    def section() -> Section:
+    def panel() -> Panel:
         """Returns emitter list, active 5.4 light controls, and operator buttons."""
 
-        def light(kind: type[bpy.types.Light], context: bpy.types.Context) -> Option[bpy.types.Light]:
+        def light(kind: type[bpy.types.Light], _addon: Addon, context: bpy.types.Context) -> Option[bpy.types.Light]:
             return (
                 context_member(context, bpy.types.ViewLayer)
                 .to_option()
@@ -73,25 +73,25 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
                 .bind(lambda item: option.of_optional(try_downcast(kind, item.data)))
             )
 
-        return Section(
+        return Panel(
             key="light_list",
-            title=Some("Lights"),
-            rows=(
-                ItemList[bpy.types.PropertyGroup, bpy.types.Object](
+            title="Lights",
+            items=(
+                UIList(
                     key="emitters",
-                    collection=Member(root=bpy.types.Scene, path=("objects",)),
-                    active=Some(Member(root=bpy.types.LayerObjects, path=("active",))),
+                    collection=DataPath(bpy.types.Scene, "objects"),
+                    active=DataPath(bpy.types.LayerObjects, "active"),
                     cells=(
-                        Property(target=Member(root=bpy.types.Object, path=("hide_viewport",)), keywords={"text": "", "icon_only": True}),
-                        Property(target=Member(root=bpy.types.Object, path=("hide_render",)), keywords={"text": "", "icon_only": True}),
-                        Property(target=Member(root=bpy.types.Object, path=("lightgroup",)), keywords={"text": ""}, search=Some(Member(root=bpy.types.ViewLayer, path=("lightgroups",)))),
+                        Property(DataPath(bpy.types.Object, "hide_viewport"), text="", icon_only=True),
+                        Property(DataPath(bpy.types.Object, "hide_render"), text="", icon_only=True),
+                        Property(DataPath(bpy.types.Object, "lightgroup"), text="", search=DataPath(bpy.types.ViewLayer, "lightgroups")),
                     ),
-                    where=Some(lambda _context, _ui, item: Ok(emitting(item))),
-                    order=Some("type"),
-                    side=(OperatorButton(target=light_solo), OperatorButton(target=light_unsolo)),
+                    side=(Button(light_solo), Button(light_unsolo)),
+                    sort_by="type",
+                    where=lambda _addon, _context, _ui, item: Ok(emitting(item)),
                 ),
                 *(
-                    Property(target=Member(root=kind, path=(member,), reach=Some(partial(light, kind))))
+                    Property(DataPath(kind, member, owner=partial(light, kind)))
                     for kind, members in (
                         (bpy.types.Light, ("exposure", "normalize", "use_temperature", "temperature")),
                         (bpy.types.PointLight, ("energy", "shadow_soft_size")),
@@ -101,9 +101,10 @@ class LightList(msgspec.Struct, frozen=True, kw_only=True):
                     )
                     for member in members
                 ),
-                OperatorButton(target=light_bulk),
-                OperatorButton(target=emissives_select),
+                Button(light_bulk),
+                Button(emissives_select),
             ),
+            default_closed=True,
         )
 
 
