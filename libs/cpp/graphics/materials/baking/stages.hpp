@@ -81,7 +81,7 @@ struct Stages {
 
     auto formings() const -> std::span<const Forming_plan> { return plans_; }
 
-    auto dispatches_of(const Forming_step& step) const -> std::vector<Dispatch>;
+    auto dispatches_of(const Forming_plan& plan, const Forming_step& step) const -> std::vector<Dispatch>;
 
     auto tile_texels() const -> std::size_t { return std::size_t{side} * side; }
 

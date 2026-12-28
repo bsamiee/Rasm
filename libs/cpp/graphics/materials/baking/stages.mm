@@ -251,10 +251,8 @@ struct Stages::Tile_run {
 
     // --- [STEPS]
 
-    auto called(const Forming_step& step, std::map<std::size_t, id<MTLBuffer> _Nullable> buffers) -> Pass {
-        const id<MTLBuffer> ground = ground_of(step);
+    auto called(const Forming_step& step, id<MTLBuffer> ground, const std::map<std::size_t, id<MTLBuffer> _Nullable>& buffers) -> Pass {
         std::ranges::for_each(stages.evaluations.needed(step.node), [&](std::size_t evaluation) { evaluate(step, ground, evaluation); });
-        buffers.emplace(3U, ground);
         const auto [kernel, workload] = stages.forming(step);
         auto pass = Recorder::pass(kernel, tile, {}, buffers, region());
         stages.evaluations.bind(pass, step.node);
@@ -285,16 +283,18 @@ struct Stages::Tile_run {
     }
 
     auto lose(const Forming_step& step) -> void {
-        auto losing = called(step, {});
+        const id<MTLBuffer> ground = ground_of(step);
+        auto losing = called(step, ground, {{3U, ground}});
         bind(losing, 4U, range(losses(), step.taken, sizeof(Stored_loss)));
         bind(losing, 5U, range(places(), step.moved, stages.place_size_));
         recorder.enqueue(losing);
     }
 
     auto form(const Forming_step& step) -> void {
+        const id<MTLBuffer> ground = ground_of(step);
         const id<MTLBuffer> after = state(step.after);
         const id<MTLBuffer> _Nullable found = known(step.found);
-        auto forming = called(step, {{4U, after}, {5U, known(step.second)}});
+        auto forming = called(step, ground, {{4U, after}, {5U, known(step.second)}});
         auto history = below(step);
         history.top = address(depths(), step.top, depth_size);
         history.base = address(depths(), step.base, depth_size);
@@ -302,6 +302,8 @@ struct Stages::Tile_run {
         history.found = address(found, 1U, 1U);
         std::ranges::for_each(filled(found), [&](id<MTLBuffer> met) { forming.reached.push_back(met); });
         remember(forming, history);
+        std::ranges::for_each(ground != after ? std::optional{ground} : std::nullopt,
+            [&](id<MTLBuffer> before) { recorder.enqueue(Recorder::pass({.name = "material_copied"}, tile, {}, {{3U, before}, {4U, after}, {5U, step.worn != 0U ? reached() : nil}}, region())); });
         recorder.enqueue(forming);
         surround(step, surveyed(&Stage_surveys::output, step.node + 1U), nil, after);
     }
@@ -475,11 +477,12 @@ auto Stages::forming(const Forming_step& step) const -> Dispatch {
     return step.work == Forming_work::start ? Dispatch{.kernel = {.name = "material_placed"}} : step.work == Forming_work::depths ? Dispatch{.kernel = {.name = "material_depths"}} : stage();
 }
 
-auto Stages::dispatches_of(const Forming_step& step) const -> std::vector<Dispatch> {
+auto Stages::dispatches_of(const Forming_plan& plan, const Forming_step& step) const -> std::vector<Dispatch> {
     const bool forms = step.work == Forming_work::loss || (step.work == Forming_work::stage && (step.taken == 0U || step.worn != 0U));
     auto made = (forms ? evaluations.needed(step.node) : std::vector<std::size_t>{})
                 | std::views::transform([&](std::size_t evaluation) { return evaluating(step, evaluation); })
                 | std::ranges::to<std::vector>();
+    made.insert(made.end(), plan.copies(step) ? 1U : 0U, Dispatch{.kernel = {.name = "material_copied"}});
     made.push_back(forming(step));
     return made;
 }
@@ -493,7 +496,8 @@ auto Stages::form(const Tile& tile, metal_grid_origin continued, std::size_t cou
     const auto resumes = [&](const Surface_cut& cut) {
         const auto found = cut.tiles.find(key);
         const auto fits = [&](const Kept_tile& kept) {
-            return cut.begun.size() == plan.steps.size() || std::ranges::equal(std::array{kept.depths.length, kept.losses.length, kept.places.length}, history, std::greater_equal{});
+            return std::ranges::all_of(plan.live_at(cut.begun.size()), [&](std::size_t value) { return kept.states.contains(value); })
+                   && (cut.begun.size() == plan.steps.size() || std::ranges::equal(std::array{kept.depths.length, kept.losses.length, kept.places.length}, history, std::greater_equal{}));
         };
         return finishes && found != cut.tiles.end() && fits(found->second);
     };

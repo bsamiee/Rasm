@@ -7,6 +7,13 @@
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
+[[kernel]] void material_copied(
+    constant Material_region& region [[buffer(2)]], const device Surface_state* before [[buffer(3)]], device Surface_state* state [[buffer(4)]], const device uchar* reached [[buffer(5)]]) {
+    const uint index = Bake_pixel{region}.index;
+    const auto copy = [&] { state[index] = before[index]; };
+    (reached != nullptr && reached[index] == 0U) ? void() : copy();
+}
+
 [[kernel]] void material_depths(const device Material_reading* readings [[buffer(0)]],
     constant uint& count [[buffer(1)]],
     constant Material_region& region [[buffer(2)]],

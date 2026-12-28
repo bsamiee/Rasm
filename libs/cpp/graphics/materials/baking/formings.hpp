@@ -56,6 +56,8 @@ struct Forming_plan {
 
     auto live_at(std::size_t step) const -> std::vector<std::size_t>;
 
+    auto copies(const Forming_step& step) const -> bool { return step.work == Forming_work::stage && slots[step.before] != slots[step.after]; }
+
     auto nodes() const -> std::vector<std::size_t>;
 };
 
