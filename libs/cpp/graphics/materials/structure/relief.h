@@ -41,29 +41,20 @@ typedef struct material_population {
 template <uint Most>
 struct Ranking {
     static constexpr constant uint lanes = 4U;
-    metal::array<float4, Most / lanes> orders;
-    metal::array<uint4, Most / lanes> visits = {};
-
-    Ranking() {
-        each([&](const uint group) { orders[group] = INFINITY; }, metal::make_integer_sequence<uint, Most / lanes>{});
-    }
+    static constexpr constant uint groups = Most / lanes;
+    metal::array<float4, groups> orders = collected<groups>([](const uint) { return float4(INFINITY); });
+    metal::array<uint4, groups> visits = {};
 
     auto order(const uint rank) const -> float { return orders[rank / lanes][rank % lanes]; }
 
     auto visit(const uint rank) const -> uint { return visits[rank / lanes][rank % lanes]; }
 
     auto met(const float order, const uint visit) const -> Ranking {
-        Ranking next;
-        each(
-            [&](const uint group) {
-                const float4 before(group > 0U ? orders[group - 1U].w : -INFINITY, orders[group].xyz);
-                const uint4 earlier(group > 0U ? visits[group - 1U].w : 0U, visits[group].xyz);
-                const bool4 kept = orders[group] <= order;
-                next.orders[group] = metal::select(metal::max(before, order), orders[group], kept);
-                next.visits[group] = metal::select(metal::select(uint4(visit), earlier, before > order), visits[group], kept);
-            },
-            metal::make_integer_sequence<uint, Most / lanes>{});
-        return next;
+        const auto before = [&](const uint group) { return float4(group > 0U ? orders[group - 1U].w : -INFINITY, orders[group].xyz); };
+        const auto earlier = [&](const uint group) { return uint4(group > 0U ? visits[group - 1U].w : 0U, visits[group].xyz); };
+        return {collected<groups>([&](const uint group) { return metal::select(metal::max(before(group), order), orders[group], orders[group] <= order); }), collected<groups>([&](const uint group) {
+                    return metal::select(metal::select(uint4(visit), earlier(group), before(group) > order), visits[group], orders[group] <= order);
+                })};
     }
 };
 
